@@ -91,6 +91,13 @@ subtest 'a solo tenant generates session resources' => sub {
     is scalar( grep { $_ eq $owner->id } @$teachers ), 2, 'every one taught by the only person in the tenant';
 };
 
+subtest 'a solo tenant writes no sessions or pricing plans' => sub {
+    my $count  = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( sessions session_events pricing_plans ) };
+    my @before = $count->();
+    is scalar generate( {} )->@*, 1, 'the session resource was made';
+    is_deeply [ $count->() ], \@before, 'and the sessions, session_events and pricing_plans counts are unchanged';
+};
+
 subtest 'an explicit choice still wins over the fallback' => sub {
     my $other = Registry::DAO::User->create( $db, {
         username => 'hired_help', name => 'Hired Help',

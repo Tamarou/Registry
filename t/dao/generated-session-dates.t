@@ -118,6 +118,18 @@ subtest 'generate events makes one session resource per location' => sub {
     }
 };
 
+subtest 'no sessions or pricing plans rows are written' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Glaze Club', status => 'published', metadata => {} } );
+    my $count   = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( sessions session_events pricing_plans ) };
+    my @before  = $count->();
+
+    my ($result) = generate( $project, $monday->ymd, location('The Loft') );
+    ok !$result->{errors}, 'generation succeeded'
+        or diag 'errors: ' . join '; ', ( $result->{errors} // [] )->@*;
+
+    is_deeply [ $count->() ], \@before, 'sessions, session_events and pricing_plans counts are unchanged';
+};
+
 # Resource->create_session gives every day of a session one start time.
 subtest 'a location whose days start at different times is refused, and nothing is made' => sub {
     my $project = Registry::DAO::Project->create( $db, { name => 'Wheel Club', status => 'published', metadata => {} } );
