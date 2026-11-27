@@ -1,12 +1,12 @@
+# ABOUTME: program-location-assignment's generate step: one session resource per configured location, with its days.
+# ABOUTME: Writes no sessions or pricing plans; the complete page sends an admin to session-setup to price them.
 use 5.42.0;
 
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::GenerateEvents :isa(Registry::DAO::WorkflowStep) {
 
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Schedule;
+use Registry::DAO::Resource;
 use Registry::DAO::User;
 use DateTime;
 
@@ -23,19 +23,21 @@ method process ($db, $form_data, $run = undef) {
         my $generation_params = $form_data->{generation_params};
         
         # Validate required parameters
-        unless ($generation_params->{start_date} && $generation_params->{duration_weeks}) {
+        # The start is a date (or epoch seconds) and the weeks 1 to 52, as the form allows.
+        unless ( ref $generation_params eq 'HASH'
+            && ( $generation_params->{start_date} // '' ) =~ /\A(?:[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2})\z/
+            && eval { $self->parse_start_date( $generation_params->{start_date} ) }
+            && ( $generation_params->{duration_weeks} // '' ) =~ /\A[1-9][0-9]?\z/
+            && $generation_params->{duration_weeks} <= 52 ) {
             return {
                 next_step => $self->id,
-                errors => ['Start date and duration are required'],
+                errors => ['Choose a start date and from 1 to 52 weeks'],
                 data => $self->prepare_data($db)
             };
         }
         
-        # Validate teacher assignments if provided
         my $teacher_assignments = $form_data->{teacher_assignments} || {};
-        my $schedule = Registry::DAO::Schedule->new();
-        my @assignment_errors;
-        
+
         # A tenant of one has nobody to pick: the teacher select only renders
         # when other users exist, and events.teacher_id is NOT NULL, so a solo
         # operator could not schedule anything at all -- every location failed
@@ -45,9 +47,13 @@ method process ($db, $form_data, $run = undef) {
         # business they are the teacher, and the /:workflow guard means there
         # is always an authenticated user here. Anyone who wants somebody else
         # teaching assigns them on this same screen; this only fills the gap.
-        my $acting_user_id = $data->{user_id};
+        # Over HTTP the controller keeps only `user` on the run; user_id
+        # arrives in the form data, which no step saved.
+        my $acting_user_id = $data->{user_id} // ( ref $data->{user} eq 'HASH' ? $data->{user}{id} : undef );
 
-        # Generate events for each configured location
+        # All the locations' sessions or none, so a refusal can be fixed and
+        # sent again without making the earlier locations twice.
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my @created_sessions;
         for my $location (@{$data->{configured_locations}}) {
             my $location_teacher_id =
@@ -69,6 +75,9 @@ method process ($db, $form_data, $run = undef) {
             );
             
             if ($session_data->{error}) {
+                # Roll back first: a failed insert leaves the transaction
+                # unable to run prepare_data's queries.
+                undef $tx;
                 return {
                     next_step => $self->id,
                     errors => [$session_data->{error}],
@@ -82,7 +91,8 @@ method process ($db, $form_data, $run = undef) {
         # Store results in workflow data
         $run->data->{created_sessions} = \@created_sessions;
         $run->save($db);
-        
+        $tx->commit if $tx;
+
         return { next_step => 'complete' };
     }
     
@@ -93,140 +103,56 @@ method process ($db, $form_data, $run = undef) {
     };
 }
 
+# One session resource for $location: its days are the schedule's weekdays
+# from the start date for the given weeks, each at that weekday's time in the
+# location's zone, taught by $teacher_id. Nothing is priced here; an admin
+# prices the session in session-setup. Returns what the complete page shows,
+# or { error }.
 method create_session_for_location ($db, $project_data, $location, $params, $teacher_id = undef) {
-    # Only a tenant admin publishes a price. $project_data is the run's data,
-    # whose `user` the controller seeds from the session on every request and
-    # no step result can write, so a role posted in the form never reaches it.
-    my $override =
-      ( ( $project_data->{user} // {} )->{role} // '' ) eq 'admin'
-      ? $location->{pricing_override}
-      : undef;
+    my $schedule = ref $location->{schedule} eq 'HASH' ? $location->{schedule} : {};
+    my %start_on = map {
+        my $offset = $self->day_name_to_offset($_);
+        defined $offset ? ( $offset + 1 => $schedule->{$_} ) : ()
+    } keys %$schedule;
+    return { error => "$location->{name} has no weekly schedule to make its days from" } unless %start_on;
 
-    try {
-        # Create session for this location
-        my $session = Registry::DAO::Session->create($db, {
-            project_id => $project_data->{project_id},
-            location_id => $location->{id},
-            name => "$project_data->{project_name} at $location->{name}",
-            notes => $project_data->{project_description},
-            capacity => $location->{capacity},
-            # Morgan's choice, made beside capacity on configure-location:
-            # whether a full session collects a queue. Absent means on, which
-            # is how every session behaved before the control existed.
-            waitlist_enabled => (
-                exists $location->{waitlist_enabled}
-                ? ( $location->{waitlist_enabled} ? 1 : 0 )
-                : 1
-            ),
-            status => 'draft',
-            metadata => {
-                program_assignment => 'generated',
-                schedule => $location->{schedule},
-                pricing_override => $override,
-                notes => $location->{notes}
-            }
-        });
+    # Resource->create_session takes one start time for all of a session's days.
+    my ( $start, @other ) = sort { $a cmp $b } keys %{ { reverse %start_on } };
+    return { error => "$location->{name} starts at different times on different days; add it as separate sessions in session setup" }
+        if @other;
+    return { error => "$location->{name}'s start time is not a local time like 15:30" }
+        unless $start =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
 
-        # Link a pricing plan to the new session from the per-location override,
-        # so the session is actually priced and appears on the storefront. An
-        # override of 0 produces a free, registerable session. Without this the
-        # override is collected but dropped and the session has no price (#218).
-        if ( defined $override && $override ne '' ) {
-            require Registry::DAO::PricingPlan;
-            Registry::DAO::PricingPlan->create($db, {
-                session_id => $session->id,
-                plan_name  => 'Standard',
-                plan_type  => 'standard',
-                # The admin enters the override in dollars; the column is cents.
-                amount_cents => int( $override * 100 + 0.5 ),
-            });
-        }
+    my $first = $self->parse_start_date( $params->{start_date} );
+    my @days  = grep { $start_on{ $_->day_of_week } }
+        map { $first->clone->add( days => $_ ) } 0 .. 7 * $params->{duration_weeks} - 1;
+    return { error => "None of $location->{name}'s weekdays falls in those weeks" } unless @days;
 
-        # Generate events based on pattern
-        my @events = $self->generate_events_for_session(
-            $db, $session, $location, $params, $teacher_id
-        );
+    my $name = "$project_data->{project_name} at $location->{name}";
+    my ( $session, $shifted ) = eval { Registry::DAO::Resource->create_session( $db, {
+        name        => $name,
+        capacity    => $location->{capacity},
+        waitlist    => ref $location->{waitlist} eq 'HASH' ? $location->{waitlist} : { kind => 'none' },
+        project_id  => $project_data->{project_id},
+        location_id => $location->{id},
+        teacher_id  => $teacher_id,
+        days        => [ map { $_->ymd } @days ],
+        start       => $start,
+        # The old generator's length for every day.
+        minutes     => 60,
+    } ) };
+    # The error itself names rows, so it is not shown.
+    return { error => "Could not add the session for $location->{name}" } unless $session;
 
-        # The dates went onto the events; the session needs its own range or
-        # the storefront cannot list it, because ProgramListing filters on
-        # s.end_date. Derived from the events just created rather than from
-        # the parameters, so the range cannot disagree with them (#400).
-        $session->refresh_date_range($db);
-
-        return {
-            session_id => $session->id,
-            session_name => $session->name,
-            location_name => $location->{name},
-            events_created => scalar(@events),
-            event_ids => [map { $_->id } @events]
-        };
-    } catch ($error) {
-        return { error => "Failed to create session for $location->{name}: $error" };
-    }
-}
-
-method generate_events_for_session ($db, $session, $location, $params, $teacher_id = undef) {
-    my @events;
-    # The generate-events form submits an ISO date (YYYY-MM-DD); accept an
-    # epoch too for programmatic callers.
-    my $start_date = $self->parse_start_date($params->{start_date});
-    my $duration_weeks = $params->{duration_weeks};
-    my $schedule = $location->{schedule};
-    
-    # Generate events for each day in the schedule
-    for my $week (0 .. $duration_weeks - 1) {
-        for my $day_name (keys %$schedule) {
-            my $day_offset = $self->day_name_to_offset($day_name);
-            next unless defined $day_offset;
-            
-            my $event_date = $start_date->clone->add(
-                weeks => $week,
-                days => $day_offset
-            );
-            
-            my $time_str = $schedule->{$day_name};
-            my ($hour, $minute) = split ':', $time_str;
-            $event_date->set_hour($hour)->set_minute($minute);
-            
-            # Create event with teacher assignment if provided
-            my $event_data = {
-                session_id => $session->id,
-                time => $event_date->iso8601,
-                duration => 60, # Default 1 hour duration
-                location_id => $location->{id},
-                project_id => $session->project_id,
-                metadata => {
-                    generated_from => 'location_assignment',
-                    week_number => $week + 1,
-                    day_name => $day_name
-                }
-            };
-
-            # Add teacher assignment if provided
-            if ($teacher_id) {
-                $event_data->{teacher_id} = $teacher_id;
-
-                # Check for conflicts if teacher assignment is specified
-                my $schedule_dao = Registry::DAO::Schedule->new();
-                my $conflicts = $schedule_dao->check_conflicts($db, $teacher_id, {
-                    time => $event_date->epoch,
-                    duration => 60,
-                    location_id => $location->{id}
-                });
-
-                if (@$conflicts) {
-                    # For now, continue with assignment but add conflict info to metadata
-                    $event_data->{metadata}{teacher_conflicts} = $conflicts;
-                }
-            }
-            
-            my $event = Registry::DAO::Event->create($db, $event_data);
-            
-            push @events, $event;
-        }
-    }
-    
-    return @events;
+    return {
+        resource_id   => $session->id,
+        session_name  => $name,
+        location_id   => $location->{id},
+        location_name => $location->{name},
+        capacity      => $session->capacity,
+        days          => scalar @days,
+        shifted       => $shifted,
+    };
 }
 
 method parse_start_date ($value) {

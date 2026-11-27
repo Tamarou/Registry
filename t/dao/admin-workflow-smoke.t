@@ -387,14 +387,14 @@ subtest 'Location Assignment: GenerateEvents step' => sub {
     elsif ($result && $result->{next_step} && $result->{next_step} ne $step->id) {
         is($result->{next_step}, 'complete', 'advances to complete');
 
-        # Verify DB side effects: a session and four weekly events (two days
+        # Verify DB side effects: a session resource and its days (two days
         # per week for four weeks = 8 events) actually got written with the
         # correct shape.
         my $session_count = $db->query(
-            'SELECT COUNT(*) FROM sessions WHERE name LIKE ?',
+            'SELECT COUNT(*) FROM resources WHERE name LIKE ?',
             '%Dr Phillips Elementary%'
         )->array->[0];
-        is($session_count, 1, 'session row written');
+        is($session_count, 1, 'session resource written');
 
         my $event_count = $db->query(
             'SELECT COUNT(*) FROM events WHERE location_id = ? AND teacher_id = ?',
