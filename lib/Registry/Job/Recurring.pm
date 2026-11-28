@@ -15,6 +15,8 @@ package Registry::Job::Recurring {
         send_notifications   => { delay => 300,  priority => 7 },
         # Ops can also run it at once: ./registry minion job -e instalment_reconcile
         instalment_reconcile => { delay => 3600, priority => 5 },
+        # Ends the places whose grace under a missed payment has run out.
+        missed_payment_grace => { delay => 3600, priority => 5 },
         waitlist_expiration  => { delay => 300,  priority => 6 },
         process_waitlist     => { delay => 600,  priority => 6 },
     );

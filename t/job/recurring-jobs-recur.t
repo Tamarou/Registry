@@ -27,6 +27,7 @@ my %INTERVAL = (
     expire_entitlements  => 300,
     send_notifications   => 300,
     instalment_reconcile => 3600,
+    missed_payment_grace => 3600,
     waitlist_expiration  => 300,
     process_waitlist     => 600,
 );

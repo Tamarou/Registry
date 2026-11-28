@@ -698,6 +698,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # Paid for a place the missed payment already ended: nobody's to undo here.
             require Registry::DAO::Entitlement;
             Registry::DAO::Entitlement->paid_after_ended( $db, $row->{id}, $invoice );
+            # Paid for a place that owed it: the place is no longer past due on it.
+            Registry::DAO::Entitlement->paid_owed( $db, $row->{id}, $invoice );
             return;
         }
 

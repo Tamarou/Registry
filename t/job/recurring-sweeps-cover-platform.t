@@ -34,7 +34,7 @@ $app->log->level('fatal');
 $app->import_workflows;    # attendance_check runs the attendance-check workflow
 
 # The sweeps that walk the tenant list and report what they covered.
-my @PER_TENANT = qw( attendance_check expire_entitlements instalment_reconcile process_waitlist
+my @PER_TENANT = qw( attendance_check expire_entitlements instalment_reconcile missed_payment_grace process_waitlist
                      send_notifications waitlist_expiration );
 
 # The platform's row names its own Stripe account, as every tenant's does.

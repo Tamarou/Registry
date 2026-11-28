@@ -348,13 +348,7 @@ their failures. It keeps its units and stays in effect while past due.
         my $policy = $self->offer_version($db)->policies->{missed_payment} or return undef;
         my $kind   = $policy->{kind} // '';
 
-        my ($child) = map { $_->child_name } grep {defined}
-            Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );
-        $child //= 'the child';
-        my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
-        $place //= 'the booking';
-        my $what = sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place );
-        require Registry::DAO::Notification;
+        my ( $what, $child ) = $self->_instalment_text( $db, $invoice );
 
         my $tell = sub ( $why, $subject, $message ) { $class->_tell_once( $db, $eid, $invoice_id, $why, $subject, $message ) };
 
@@ -375,22 +369,9 @@ their failures. It keeps its units and stays in effect while past due.
             return undef;
         }
 
-        my $payer = $self->payer_user_id // $self->holder_user_id;
-        my $mail  = sub ( $subject, $message ) {
-            return Registry::DAO::Notification->create( $db, {
-                user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
-                metadata => { entitlement_id => $eid, invoice_id => $invoice_id },
-            } ) if $payer;
-            $tell->( 'no_payer', 'A missed instalment could not be emailed',
-                "Nobody holds or pays for this place, so the family was not told about the $what." );
-        };
-
         if ( $kind eq 'end' ) {
-            $self->end( $db, 'unpaid', $invoice_id );
-            $mail->( 'Your place has ended',
-                "Your $what could not be collected after Stripe's last retry, so the place has ended." );
-            $tell->( 'ended', 'An instalment was missed and the place ended',
-                "Stripe could not collect the $what after its last retry, so the place ended." );
+            $self->_end_unpaid( $db, $invoice_id, $what,
+                "after Stripe's last retry", "Stripe could not collect the $what after its last retry" );
             return 'ended';
         }
 
@@ -414,8 +395,100 @@ their failures. It keeps its units and stays in effect while past due.
         $tell->( 'missed', 'An instalment was missed',
             "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
             . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
-        $mail->( 'Your instalment could not be collected', "Your $what could not be collected. Pay it here: $url.$deadline" );
+        $self->_mail_payer( $db, $invoice_id, $what, 'Your instalment could not be collected',
+            "Your $what could not be collected. Pay it here: $url.$deadline" );
         return $kind eq 'grace' ? 'grace' : 'kept';
+    }
+
+    # What an instalment invoice is, in words, for the family and the admins:
+    # ( "$33.33 instalment for Ana in Chess", the child's name ).
+    method _instalment_text ( $db, $invoice ) {
+        my ($child) = map { $_->child_name } grep {defined}
+            Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );
+        $child //= 'the child';
+        my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
+        $place //= 'the booking';
+        return ( sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place ), $child );
+    }
+
+    # Emails whoever pays for it; with nobody to email, tells the admins so.
+    method _mail_payer ( $db, $invoice_id, $what, $subject, $message ) {
+        require Registry::DAO::Notification;
+        my $payer = $payer_user_id // $holder_user_id;
+        return Registry::DAO::Notification->create( $db, {
+            user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
+            metadata => { entitlement_id => $id, invoice_id => $invoice_id },
+        } ) if $payer;
+        __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'no_payer', 'A missed instalment could not be emailed',
+            "Nobody holds or pays for this place, so the family was not told about the $what." );
+    }
+
+    # Ends it unpaid on missed invoice $invoice_id: the payer is told (no pay
+    # link: the invoice is voided with the schedule), the admins alerted. The
+    # caller queues the schedule cancel, which also voids the invoice.
+    method _end_unpaid ( $db, $invoice_id, $what, $payer_why, $admin_why ) {
+        $self->end( $db, 'unpaid', $invoice_id );
+        $self->_mail_payer( $db, $invoice_id, $what, 'Your place has ended',
+            "Your $what could not be collected $payer_why, so the place has ended." );
+        __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'ended', 'An instalment was missed and the place ended',
+            "$admin_why, so the place ended." );
+    }
+
+    # Every invoice it still owes, earliest failure first.
+    method owed_invoice_ids ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( 'entitlement_past_due_invoices', 'invoice_id',
+            { entitlement_id => $id }, { -asc => [ 'failed_at', 'invoice_id' ] } )->arrays->flatten->to_array;
+    }
+
+    # Ends every active place whose grace has run out with its invoices still
+    # unpaid, and returns their ids; the caller queues each schedule cancel.
+    # Stripe is the record: each owed invoice is read from $stripe (a client
+    # for the studio's account) under the entitlement's lock, so a payment
+    # landing meanwhile finds it ended and alerts the admins. A place Stripe
+    # reports paid is kept (the paid event or the reconcile settles it); any
+    # invoice no longer open (voided, uncollectible) is the studio's to
+    # decide, so the admins are told once and it is kept. A place whose
+    # invoices cannot be read is left for the next run: $failed->($id, $error).
+    sub end_lapsed_grace ( $class, $db, $stripe, $failed = sub { } ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my @ended;
+        my $past_due = $db->select( 'entitlements', 'id', { state => 'active', past_due_since => { '!=' => undef } },
+            { -asc => 'past_due_since' } )->arrays->flatten->to_array;
+        for my $eid (@$past_due) {
+            try {
+                push @ended, $eid if $class->_end_if_grace_lapsed( $db, $stripe, $eid );
+            }
+            catch ($e) { $failed->( $eid, $e ) }
+        }
+        return \@ended;
+    }
+
+    sub _end_if_grace_lapsed ( $class, $db, $stripe, $eid ) {
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } );
+        return unless $self && $self->state eq 'active' && $self->is_past_due;
+        my ($by) = $self->grace_deadline($db) or return;
+        return unless $db->query( 'SELECT ?::timestamptz <= now()', $by )->array->[0];
+
+        my %at = map { $_ => $stripe->retrieve_invoice($_) } @{ $self->owed_invoice_ids($db) };
+        return if grep { ( $_->{status} // '' ) eq 'paid' } values %at;
+        if ( my ($closed) = grep { ( $at{$_}{status} // '' ) ne 'open' } sort keys %at ) {
+            $class->_tell_once( $db, $eid, $closed, 'grace_unconfirmed', 'A place whose grace ran out was kept',
+                "Stripe reports invoice $closed as $at{$closed}{status}, not open, so Registry did not end the place "
+                . 'whose grace ran out: end it by hand if it is owed.' );
+            $tx->commit if $tx;
+            return;
+        }
+
+        my ($first) = @{ $self->owed_invoice_ids($db) } or return;
+        my ($what)  = $self->_instalment_text( $db, $at{$first} );
+        my ( undef, $date ) = $self->grace_deadline($db);
+        $self->_end_unpaid( $db, $first, $what, "before its grace ended on $date",
+            "Stripe has not collected the $what, and its grace ended on $date" );
+        $tx->commit if $tx;
+        return 1;
     }
 
     # When a grace policy ends the place, as ( the instant, the date shown to
@@ -464,6 +537,17 @@ their failures. It keeps its units and stays in effect while past due.
             "Stripe collected instalment invoice $invoice->{id} after the place had already ended for a missed payment. "
             . 'By hand, refund it or reinstate the place.' );
         return 1;
+    }
+
+    # Row $row_id's invoice $invoice was paid: that invoice is no longer owed,
+    # and an active entitlement owing nothing else is past due no more. An
+    # ended one keeps what it owed as history.
+    sub paid_owed ( $class, $db, $row_id, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
+        my $self = $eid && $class->find( $db, { id => $eid } );
+        $self->clear_past_due( $db, $invoice->{id} ) if $self && $self->state eq 'active';
+        return $self;
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed
