@@ -153,11 +153,10 @@ field $_stripe_client = undef;
     # present to satisfy a card challenge and the card is saved; this covers
     # what is left, charged automatically against that card.
     #
-    # `start` is instalment_schedule_start's choice. `second_due` starts it on
-    # part two's due date. `now` starts it at once (on the checkout date) with
-    # a $0 period for the part already paid, so its anchor is the checkout
-    # day. Either way no phase prorates or moves the anchor, so Stripe charges
-    # the stored due dates, in at most three phases however many parts.
+    # The schedule starts on part two's due date, so Stripe's billing anchor
+    # is that day and it charges Instalments::due_dates from there, in at most
+    # three phases however many parts. No $0 opening phase (adding a paid price
+    # to an all-zero subscription resets the anchor) and no proration.
     sub instalment_schedule_params ( $args ) {
         my $recurring = $RECURRING{ $args->{cadence} // '' }
             or die "no Stripe interval for cadence '" . ( $args->{cadence} // '' ) . "'\n";
@@ -167,12 +166,10 @@ field $_stripe_client = undef;
 
         my $phases = instalment_phases(
             $instalments, $currency, $args->{description} // 'Enrollment' );
-        my $now = ( $args->{start} // '' ) eq 'now';
-        unshift @$phases, { %{ $phases->[0] }, unit_amount => 0, iterations => 1 } if $now;
 
         my %params = (
             customer   => $args->{customer},
-            start_date => $now ? 'now' : _epoch_for_date( $instalments->[0]{due_date} ),
+            start_date => _epoch_for_date( $instalments->[0]{due_date} ),
 
             # It ends. An instalment plan is a fixed number of charges, and a
             # schedule that renewed would bill a family for a camp that finished
@@ -217,39 +214,6 @@ field $_stripe_client = undef;
         }
 
         return \%params;
-    }
-
-    # Is $invoice the $0 opening period a schedule bills for the part paid at
-    # checkout? Its first invoice, priced at nothing before any credit or
-    # discount. Not amount_due: an instalment paid from credit balance or
-    # under a 100% coupon is due nothing and is still that month's.
-    sub is_opening_invoice ( $invoice ) {
-        my $subtotal = $invoice->{subtotal};
-        return ( $invoice->{billing_reason} // '' ) eq 'subscription_create'
-            && defined $subtotal && !ref $subtotal && $subtotal eq '0' ? 1 : 0;
-    }
-
-    # How a schedule for $parts (part one paid at checkout) on $cadence must
-    # start, made on UTC date $today, for Stripe to charge exactly the stored
-    # due dates: 'second_due', 'now', or undef when no start can.
-    #
-    # Stripe bills on its anchor's day, clamped to shorter months ("a billing
-    # cycle anchor date of January 31 bills ... February 28 ..., then March
-    # 31, April 30"), and a schedule anchors where it starts. From part two's
-    # date that is exact when counting on from it gives the stored dates:
-    # weekly, or a day of the month a shorter month never clamps. A Jan 31
-    # plan's Feb 28 would go on to Mar 28, so it starts now, which anchors on
-    # the 31st only on the checkout date itself. Never backdated: Stripe bills
-    # the elapsed time of a past start. Nothing starts once part two is due,
-    # as it could bill a missed period at once.
-    sub instalment_schedule_start ( $cadence, $parts, $today ) {
-        my @later = @{$parts}[ 1 .. $#$parts ];
-        return undef if !@later || $today ge $later[0]{due_date};
-        require Registry::PriceOps::Instalments;
-        my $counted = Registry::PriceOps::Instalments::due_dates(
-            { count => scalar @later, cadence => $cadence }, $later[0]{due_date} );
-        return 'second_due' if "@$counted" eq join ' ', map { $_->{due_date} } @later;
-        return $today eq $parts->[0]{due_date} ? 'now' : undef;
     }
 
     # YYYY-MM-DD to an epoch second, which is what Stripe takes. Noon UTC rather
@@ -338,13 +302,11 @@ field $_stripe_client = undef;
         my $now  = Registry::DAO::Entitlement->find( $raw, { id => $eid } );
         my $gone = __PACKAGE__->schedule_cancelled( $raw, $id, $eid ) || !$now || $now->state ne 'active';
 
-        # No start makes Stripe charge the stored dates (part two is already
-        # due, or a month-end plan was not scheduled on its checkout date): so
-        # nothing is made, and the studio arranges the rest by hand.
+        # Part two already due: a schedule made now could bill the missed
+        # period at once, so nothing is made and the studio arranges the rest
+        # by hand. Dates are ISO, so they compare as strings.
         my @today = gmtime;
-        my $start = instalment_schedule_start( $plan->{cadence}, \@parts,
-            sprintf( '%04d-%02d-%02d', $today[5] + 1900, $today[4] + 1, $today[3] ) );
-        my $late  = !$start;
+        my $late  = sprintf( '%04d-%02d-%02d', $today[5] + 1900, $today[4] + 1, $today[3] ) ge $remaining[0]{due_date};
 
         if ( $gone || $late ) {
             # An earlier attempt may have made one at Stripe and died before
@@ -374,10 +336,8 @@ field $_stripe_client = undef;
         my $card = $intent->{payment_method}
             or die "payment $id saved no card\n";
 
-        # A $0 opening phase when it starts now, then the parts'
-        # (instalment_schedule_params).
         my $schedule = $self->_schedule_at_stripe( $client, $customer, $pct, $eid,
-            ( $start eq 'now' ) + @{ instalment_phases( \@remaining, lc $currency, $description ) } );
+            scalar @{ instalment_phases( \@remaining, lc $currency, $description ) } );
         $schedule ||= $client->create_subscription_schedule( {
             %{ instalment_schedule_params( {
                 customer          => $customer,
@@ -393,7 +353,6 @@ field $_stripe_client = undef;
                     _idempotency_key           => "instalment_schedule:$eid:product",
                 })->{id},
                 instalments       => \@remaining,
-                start             => $start,
             } ) },
             _idempotency_key => "instalment_schedule:$eid:schedule",
         } );

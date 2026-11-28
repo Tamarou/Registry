@@ -11,14 +11,16 @@ our @EXPORT_OK = qw( due_dates parts fits );
 
 my %MONTHS = ( monthly => 1, quarterly => 3 );
 
-# $plan's count due dates from $first_date: weekly every seven days; monthly
-# and quarterly a whole number of months from the first, clamped to the end
-# of the month, as Stripe bills a schedule (2027-01-31, 02-28, 03-31, 04-30).
+# $plan's count due dates from $first_date, as Stripe bills them: part one
+# is $first_date (taken at checkout); the schedule for the rest starts on part
+# two, so weekly is every seven days, and monthly and quarterly are a whole
+# number of months from part two's date, clamped to a short month but anchored
+# on part two (2027-01-31, 02-28, 03-28, 04-28), not on the first.
 sub due_dates ( $plan, $first_date ) {
     my ( $count, $cadence ) = $plan->@{qw( count cadence )};
     die "unknown cadence '$cadence'\n" unless $cadence eq 'weekly' || $MONTHS{$cadence};
     return [ map {
-        $cadence eq 'weekly' ? _plus_days( $first_date, 7 * $_ ) : _plus_months( $first_date, $MONTHS{$cadence} * $_ )
+        $cadence eq 'weekly' ? _plus_days( $first_date, 7 * $_ ) : _month_part( $first_date, $MONTHS{$cadence}, $_ )
     } 0 .. $count - 1 ];
 }
 
@@ -51,7 +53,12 @@ sub _date ($date) {
 
 sub _plus_days ( $date, $days ) { _date($date)->add( days => $days )->ymd }
 
-# 'limit' keeps the day, or the month's last day when it has fewer.
-sub _plus_months ( $date, $months ) { _date($date)->add( months => $months, end_of_month => 'limit' )->ymd }
+# Part $k (from 0): the first date, then part two ($step months on, 'limit'
+# keeping the day or the month's last), then whole steps from part two.
+sub _month_part ( $first, $step, $k ) {
+    return $first unless $k;
+    my $second = _date($first)->add( months => $step, end_of_month => 'limit' )->ymd;
+    return _date($second)->add( months => $step * ( $k - 1 ), end_of_month => 'limit' )->ymd;
+}
 
 1;

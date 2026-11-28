@@ -129,8 +129,8 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
     }
 
     # The date instalment parts are stamped from: today's UTC date, as the
-    # charge is dated (CompleteSessionCheckout) and the schedule's start
-    # compares (Payment::instalment_schedule_start). The plan's fit is judged
+    # charge is dated (CompleteSessionCheckout), and Stripe's schedule is
+    # dated from (Instalments::due_dates). The plan's fit is judged
     # from no earlier a date (InstalmentPaymentPlan->refusal).
     method today ( $db, $resource_id ) {
         return $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD')} )->array->[0];

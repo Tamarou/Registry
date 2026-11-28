@@ -11,23 +11,25 @@ subtest 'weekly due dates are seven days apart' => sub {
     is_deeply due_dates( { count => 3, cadence => 'weekly' }, '2027-05-31' ), [qw( 2027-05-31 2027-06-07 2027-06-14 )];
 };
 
-subtest 'quarterly due dates clamp to the end of the month' => sub {
-    is_deeply due_dates( { count => 2, cadence => 'quarterly' }, '2027-11-30' ), [qw( 2027-11-30 2028-02-29 )];
-};
-
-subtest 'monthly due dates anchor to the first, not the one before' => sub {
+subtest 'part one is the first date; the rest anchor on part two, as Stripe bills a schedule that starts there' => sub {
     is_deeply due_dates( { count => 4, cadence => 'monthly' }, '2027-01-31' ),
-        [qw( 2027-01-31 2027-02-28 2027-03-31 2027-04-30 )], 'as Stripe bills a schedule anchored on the 31st';
-    is_deeply due_dates( { count => 3, cadence => 'quarterly' }, '2027-08-31' ),
-        [qw( 2027-08-31 2027-11-30 2028-02-29 )], 'quarterly across a year end and a leap day';
+        [qw( 2027-01-31 2027-02-28 2027-03-28 2027-04-28 )], 'monthly from 31 Jan: part two clamps, then stays on its day';
+    is_deeply due_dates( { count => 4, cadence => 'quarterly' }, '2027-01-31' ),
+        [qw( 2027-01-31 2027-04-30 2027-07-30 2027-10-30 )], 'quarterly from 31 Jan';
+    is_deeply due_dates( { count => 3, cadence => 'monthly' }, '2028-01-30' ),
+        [qw( 2028-01-30 2028-02-29 2028-03-29 )], '30 Jan in a leap year';
+    is_deeply due_dates( { count => 4, cadence => 'monthly' }, '2027-01-15' ),
+        [qw( 2027-01-15 2027-02-15 2027-03-15 2027-04-15 )], 'a mid-month date is unmoved';
+    is_deeply due_dates( { count => 2, cadence => 'quarterly' }, '2027-11-30' ), [qw( 2027-11-30 2028-02-29 )];
+    is_deeply due_dates( { count => 1, cadence => 'monthly' }, '2027-01-31' ), [qw( 2027-01-31 )], 'one part is just the first';
 };
 
 subtest 'parts split evenly with the remainder on the last' => sub {
     is_deeply parts( 10000, { count => 3, cadence => 'monthly' }, '2027-01-31' ), [
         { amount_cents => 3333, due_date => '2027-01-31' },
         { amount_cents => 3333, due_date => '2027-02-28' },
-        { amount_cents => 3334, due_date => '2027-03-31' },
-    ], 'each part with its due date, each a whole number of months from the first';
+        { amount_cents => 3334, due_date => '2027-03-28' },
+    ], 'each part with its due date';
 };
 
 subtest 'a surcharge is added before the split' => sub {

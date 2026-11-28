@@ -234,7 +234,7 @@ subtest 'a released schedule has its subscription cancelled and admins told' => 
     is $told, 1, 'and the admins are told once';
 };
 
-# Started on the checkout date, a schedule made on or after part two's due
+# Started on part two's due date, a schedule made on or after part two's due
 # date could bill a missed period at once: nothing is made, and the studio
 # arranges the rest by hand.
 subtest 'a job run after due date two creates no schedule and alerts admins' => sub {
@@ -254,22 +254,6 @@ subtest 'a job run after due date two creates no schedule and alerts admins' => 
     my $told = $db->select( 'notifications', [qw( subject message )], { user_id => $admin->id } )->hashes;
     is $told->size, 1, 'the admins are told';
     like $told->[0]{message}, qr/\Q$child\E.*\Q$session\E.*by hand/s, 'to arrange the child\'s instalments by hand';
-};
-
-# Stripe can only charge Feb 28 then Mar 31 from an anchor on the 31st, set
-# by starting on the checkout date itself. Run any later, the dates Stripe
-# would charge are not the ones the family was shown.
-subtest 'a month-end plan not scheduled on its checkout date is arranged by hand' => sub {
-    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'month-end-admin', user_type => 'admin' } );
-    my $c = instalment_checkout( $db, slug => $seller, cadence => 'monthly', first_date => '2027-01-31' );
-    my $scheduled;
-    my $calls = with_stripe( sub { $scheduled = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) } );
-    is $scheduled, undef, 'nothing is scheduled';
-    is_deeply [ grep { $_->[0] =~ /\Acreate_/ } @$calls ], [], 'nothing is made at Stripe';
-    is_deeply rows($c), [], 'or recorded';
-    my $told = $db->select( 'notifications', ['message'], { user_id => $admin->id } )->hashes;
-    is $told->size, 1, 'the admins are told';
-    like $told->[0]{message}, qr/by hand/, 'to arrange them by hand';
 };
 
 # Told before Stripe is asked, and recorded, so neither a failed cancel nor

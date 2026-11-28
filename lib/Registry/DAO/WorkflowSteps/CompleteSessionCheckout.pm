@@ -76,7 +76,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         }
 
         # An instalment line's parts are dated from the charge's UTC date, as
-        # the schedule's start compares them (Payment::instalment_schedule_start);
+        # the schedule is dated from them (Instalments::due_dates);
         # the hold dated them before the charge. A plan that, so dated, would
         # end after its session's last day no longer fits: refused, never clamped.
         my %parts;

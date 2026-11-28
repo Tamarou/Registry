@@ -151,18 +151,6 @@ subtest 'a bound completed row is left as it is, with no second fee' => sub {
     is_deeply rows('sub_sched_ir_bound_done'), $before, 'no row changed';
 };
 
-subtest 'the opening $0 invoice is neither settled nor flagged' => sub {
-    build_set('sub_sched_ir_opening');
-    my $before = rows('sub_sched_ir_opening');
-    @logs = ();
-    run_job( { sub_sched_ir_opening => 'sub_ir_opening' },
-        { sub_ir_opening => [ { %{ paid_invoice( 'in_ir_opening', 1_600_000_000 ) },
-            billing_reason => 'subscription_create', subtotal => 0, amount_due => 0, amount_paid => 0 } ] } );
-    is_deeply rows('sub_sched_ir_opening'), $before, 'no row changed';
-    is scalar( grep { $_->[0] eq 'error' && $_->[1] =~ /sub_sched_ir_opening/ } @logs ), 0,
-        'and nothing is flagged';
-};
-
 subtest 'an instalment paid from credit is settled' => sub {
     build_set('sub_sched_ir_credit');
     run_job( { sub_sched_ir_credit => 'sub_ir_credit' },
