@@ -12,6 +12,8 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO;
 use Registry::DAO::Workflow;
@@ -173,6 +175,12 @@ subtest 'admin creates location, program, session, events, pricing' => sub {
         amount_cents => 30000,
     });
     ok $pricing, 'Pricing plan created';
+
+    # What the storefront lists: a session resource with days, and a version selling it.
+    my $listed = make_session($db, name => 'Week 1 - Jun 1-5', project_id => $program->id,
+        location_id => $location->id, teacher_id => $admin->id, capacity => 16,
+        days => [ map { days_from_now($_) } 30 .. 34 ]);
+    session_offer($db, $listed, price_cents => 30000);
 };
 
 # ============================================================
@@ -201,12 +209,8 @@ subtest 'storefront loads programs from tenant schema' => sub {
 
         my @sessions = @{$prog->{sessions}};
         ok scalar @sessions >= 1, 'Program has at least one session';
-        is $sessions[0]->{capacity}, 16, 'Session capacity is 16';
-        # Price loading is optional -- the storefront works without it
-        # TODO: Investigate why pricing_plans batch query doesn't find plans
-        #       in the tenant schema context
-        pass 'Session data loaded (pricing query is a known gap)';
-        is $sessions[0]->{enrolled_count}, 0, 'No enrollments yet';
+        is $sessions[0]->{free}, 16, 'Session has all 16 seats free';
+        is $sessions[0]->{from_cents}, 30000, 'Session is priced for anyone at $300';
     } else {
         # Storefront workflow wasn't copied (copy_workflow function may not exist)
         # Verify the data exists in the tenant schema directly

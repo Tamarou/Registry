@@ -350,6 +350,17 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         } @$conditions ];
     }
 
+    # Whether some child could still meet its conditions at $at: none is a
+    # closed early bird, and none is the platform's offer to itself. What a
+    # storefront may announce without naming a child.
+    method could_be_chosen ( $db, $at ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return !grep {
+            $_->{kind} eq 'holder_is_offerer'
+                || ( $_->{kind} eq 'before' && !$MET{before}->( $db, $_, {}, $at ) )
+        } @$conditions;
+    }
+
     # Every current version buying $resource_id, each { version, unmet }, by
     # price, offer name, then id: the child in $ctx may choose those with no
     # unmet conditions, and the first of them is preselected.

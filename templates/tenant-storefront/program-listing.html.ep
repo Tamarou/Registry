@@ -2,8 +2,6 @@
 % title stash('page_title') || 'Programs';
 % stash no_container => 1, enable_background_effects => 1;
 
-% my $registration_workflow_default = 'summer-camp-registration';
-
 <div class="landing-page">
   <nav class="landing-nav">
     <div class="landing-logo"><%= title %></div>
@@ -67,63 +65,51 @@
             <div class="landing-features-grid">
               % for my $prog (@$group) {
                 % my $project = $prog->{project};
-                % my $reg_workflow = ($project->metadata || {})->{registration_workflow} || $registration_workflow_default;
-                % my $first_session = $prog->{sessions}[0];
 
                 <article class="landing-feature-card">
                   <h3 class="landing-feature-title"><%= $project->name %></h3>
-
-                  % if ($first_session && $first_session->{location_name}) {
-                    <p class="landing-feature-subtitle"><%= $first_session->{location_name} %></p>
-                  % }
-
-                  % if ($first_session) {
-                    <p class="landing-feature-description">
-                      <%= $first_session->{session}->start_date %> &ndash; <%= $first_session->{session}->end_date %>
-                    </p>
-                  % }
 
                   % if ($project->notes) {
                     <p class="landing-feature-description"><%= $project->notes %></p>
                   % }
 
-                  %# What a parent decides on, and what the card used to leave
-                  %# out: ProgramListing computed both of these and nothing
-                  %# rendered them, so the choice was made on a name and a pair
-                  %# of dates. Availability is only shown when the session has
-                  %# a capacity to count against -- an unlimited one has no
-                  %# number to give, and "0 spots left" would be a lie.
-                  % if ($first_session) {
-                    <p class="landing-feature-meta">
-                      % if (defined $first_session->{best_price}) {
-                        <span class="landing-feature-price"><%= $first_session->{best_price} %></span>
-                      % }
-                      % if ($first_session->{is_full}) {
-                        <span class="landing-feature-availability is-full">Full</span>
-                      % } elsif (defined $first_session->{available_spots}) {
-                        %# One text node, not three: a number on its own line
-                        %# reads the same to a person and differently to
-                        %# anything matching the phrase.
-                        <span class="landing-feature-availability"><%= $first_session->{available_spots} %> <%= $first_session->{available_spots} == 1 ? 'spot' : 'spots' %> left</span>
-                      % }
-                    </p>
-                  % }
+                  <ul class="landing-feature-description">
+                    % for my $session (@{ $prog->{sessions} }) {
+                      <li>
+                        <strong><%= $session->{name} %></strong>
+                        <br><%= $session->{location} %>
+                        <br><%= $session->{first_day} %> &ndash; <%= $session->{last_day} %>,
+                        <%= join ', ', @{ $session->{weekdays} } %> from <%= $session->{start} %>
 
-                  <div class="landing-cta-container" style="margin-top: var(--space-4);">
-                    % if ($first_session) {
-                      <form method="POST"
-                            action="/tenant-storefront/<%= $run->id %>/callcc/<%= $reg_workflow %>">
-                        <input type="hidden" name="session_id" value="<%= $first_session->{session}->id %>">
-                        <input type="hidden" name="program_id" value="<%= $project->id %>">
-                        % if ($first_session->{location_id}) {
-                          <input type="hidden" name="location_id" value="<%= $first_session->{location_id} %>">
+                        %# What a parent decides on. The price is the one anyone can
+                        %# get; cheaper prices that need something of the family are
+                        %# announced, never advertised. Free seats are the session
+                        %# resource's.
+                        <p class="landing-feature-meta">
+                          % if (defined $session->{from_price}) {
+                            <span class="landing-feature-price">From <%= $session->{from_price} %></span>
+                          % }
+                          % if ($session->{conditions_words}) {
+                            <span class="landing-feature-conditions"><%= $session->{conditions_words} %></span>
+                          % }
+                          % if ($session->{free} <= 0) {
+                            <span class="landing-feature-availability is-full"><%= $session->{waitlist} ? 'Join the waitlist' : 'Full' %></span>
+                          % } else {
+                            %# One text node, not three: a number on its own line
+                            %# reads the same to a person and differently to
+                            %# anything matching the phrase.
+                            <span class="landing-feature-availability"><%= $session->{free} %> <%= $session->{free} == 1 ? 'spot' : 'spots' %> left</span>
+                          % }
+                        </p>
+
+                        % if ($session->{free} > 0) {
+                          <div class="landing-cta-container" style="margin-top: var(--space-4);">
+                            <a href="<%= $session->{checkout_url} %>" class="landing-cta-button">Register</a>
+                          </div>
                         % }
-                        <button type="submit" class="landing-cta-button">
-                          <%= $first_session->{is_full} ? 'Join Waitlist' : 'Register' %>
-                        </button>
-                      </form>
+                      </li>
                     % }
-                  </div>
+                  </ul>
                 </article>
               % }
             </div>

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Tests for CTA functionality on the tenant storefront landing page.
-# ABOUTME: Verifies callcc registration forms, program display, and accessibility.
+# ABOUTME: Verifies the link into session-checkout, program display, and accessibility.
 
 use 5.42.0;
 use warnings;
@@ -12,12 +12,13 @@ use Test::Mojo;
 use lib qw(lib t/lib);
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry;
 use Registry::DAO qw(Workflow);
 use Mojo::Home;
 use YAML::XS qw(Load);
-use DateTime;
 
 # Setup test database for app initialization
 my $t_db = Test::Registry::DB->new;
@@ -64,43 +65,22 @@ my $today        = DateTime->now;
 my $future_start = $today->clone->add(days => 30)->ymd;
 my $future_end   = $today->clone->add(days => 37)->ymd;
 
-my $session = $db->create(Session => {
-    name       => 'CTA Test Session',
-    start_date => $future_start,
-    end_date   => $future_end,
-    status     => 'published',
-    capacity   => 16,
-    metadata   => {},
-});
+my $session = make_session($db->db, name => 'CTA Test Session', project_id => $program->id,
+    location_id => $location->id, teacher_id => $teacher->id, capacity => 16,
+    days => [ map { days_from_now($_) } 30 .. 34 ]);
+session_offer($db->db, $session, price_cents => 30000);
 
-my $event = $db->create(Event => {
-    time        => "$future_start 09:00:00",
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-});
-$session->add_events($db->db, $event->id);
-
-# Test callcc registration CTA on landing page
+# Test the registration CTA on the landing page
 subtest 'Registration CTA on landing page' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
-    # Program name is visible
     $t->content_like(qr/Art Camp CTA Test/, 'Program name visible on storefront');
 
-    # Register button exists as callcc form
     my $dom = $t->tx->res->dom;
-    my $callcc_form = $dom->at('form[action*="callcc"]');
-    ok $callcc_form, 'callcc registration form exists';
-
-    if ($callcc_form) {
-        like $callcc_form->attr('action'), qr{/tenant-storefront/.+/callcc/},
-            'CTA links to registration workflow via callcc';
-    }
+    my $link = $dom->at('a[href="/session-checkout"]');
+    ok $link, 'the session links into session-checkout';
+    is $dom->find('form[action*="callcc"]')->size, 0, 'with no callcc registration form';
 };
 
 # Test CTA accessibility
@@ -108,12 +88,13 @@ subtest 'CTA accessibility' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
-    # Register buttons are accessible submit buttons
-    $t->element_exists('button[type="submit"]', 'CTA is a proper submit button');
+    # A link, because it goes to another page; it names what it does.
+    like $t->tx->res->dom->at('a[href="/session-checkout"]')->text, qr/Register/,
+        'the CTA is a link that says Register';
 };
 
-# Test CTA with custom registration workflow
-subtest 'CTA respects registration_workflow metadata' => sub {
+# A program's old registration_workflow metadata no longer picks the checkout
+subtest 'CTA ignores a program registration_workflow metadata' => sub {
     use Mojo::JSON qw(encode_json);
     $db->db->update('projects',
         { metadata => encode_json({ registration_workflow => 'tenant-signup' }) },
@@ -124,13 +105,8 @@ subtest 'CTA respects registration_workflow metadata' => sub {
       ->status_is(200);
 
     my $dom = $t->tx->res->dom;
-    my $callcc_form = $dom->at('form[action*="callcc"]');
-    ok $callcc_form, 'callcc form found';
-
-    if ($callcc_form) {
-        like $callcc_form->attr('action'), qr{/callcc/tenant-signup},
-            'CTA targets custom registration workflow from metadata';
-    }
+    ok $dom->at('a[href="/session-checkout"]'), 'the CTA still links into session-checkout';
+    ok !$dom->at('a[href*="tenant-signup"]'), 'and does not link to the metadata workflow';
 };
 
 done_testing();

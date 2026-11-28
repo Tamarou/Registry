@@ -109,12 +109,8 @@ subtest 'hero section has headline and subtitle' => sub {
 
     # CTA links to tenant-signup
     my $dom = $t->tx->res->dom;
-    my $cta = $dom->at('form[action*="callcc"]');
-    ok $cta, 'callcc form found';
-    if ($cta) {
-        like $cta->attr('action'), qr{/callcc/tenant-signup},
-            'CTA targets tenant-signup workflow';
-    }
+    my $cta = $dom->at('a[href="/tenant-signup"]');
+    ok $cta, 'Get Started link to tenant-signup found';
 };
 
 # ============================================================

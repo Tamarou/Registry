@@ -17,7 +17,9 @@ use Test::Registry::Helpers qw(
     workflow_url
     workflow_process_step_url
     authenticate_as
+    days_from_now
 );
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::User;
@@ -112,6 +114,12 @@ subtest 'tenant has programs and sessions' => sub {
     });
 
     ok $session, 'Session created with events and pricing';
+
+    # What the storefront lists: a session resource with days, and a version selling it.
+    my $listed = make_session($dao->db, name => 'Week 1 - Jun 1-5', project_id => $program->id,
+        location_id => $location->id, teacher_id => $teacher->id, capacity => 16,
+        days => [ map { days_from_now($_) } 30 .. 34 ]);
+    session_offer($dao->db, $listed, price_cents => 0);
 };
 
 # ============================================================
