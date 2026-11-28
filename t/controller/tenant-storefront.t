@@ -161,6 +161,16 @@ subtest 'a full session with a waitlist queue offers the waitlist' => sub {
     like entry('Week 3 - Full')->all_text, qr/Join the waitlist/;
 };
 
+subtest 'a session with no published version is not listed' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/Week 4 - Unpriced/);
+};
+
+subtest 'a started session is not listed' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/Week 0 - Started/);
+};
+
 subtest 'a draft program is not listed' => sub {
     $t->get_ok('/tenant-storefront')->status_is(200)
       ->content_unlike(qr/Draft Pottery|Draft Session/);
