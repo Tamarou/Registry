@@ -7,7 +7,7 @@ use utf8;
 use Exporter 'import';
 use DateTime;
 
-our @EXPORT_OK = qw( due_dates parts fits phase_dates );
+our @EXPORT_OK = qw( due_dates parts fits cadence_dates );
 
 my %MONTHS = ( monthly => 1, quarterly => 3 );
 
@@ -24,16 +24,21 @@ sub due_dates ( $plan, $first_date ) {
     } 0 .. $count - 1 ];
 }
 
-# The dates a Stripe schedule phase of $count iterations bills from its start,
-# which Stripe reports: weekly every seven days, monthly and quarterly a whole
-# number of months from the start, clamped, as Stripe bills an anchor.
-sub phase_dates ( $cadence, $start, $count ) {
+# The dates a Stripe schedule bills, from the start of its first phase to the
+# end of its last, which Stripe reports (the end is the date after the last
+# charge): every interval from $start, anchored on it, while before $end.
+# Weekly is seven days; monthly and quarterly whole months, clamped to a
+# short month as Stripe bills an anchor.
+sub cadence_dates ( $cadence, $start, $end ) {
     die "unknown cadence '$cadence'\n" unless $cadence eq 'weekly' || $MONTHS{$cadence};
-    return [ map {
-        $cadence eq 'weekly'
-            ? _plus_days( $start, 7 * $_ )
-            : _date($start)->add( months => $MONTHS{$cadence} * $_, end_of_month => 'limit' )->ymd
-    } 0 .. $count - 1 ];
+    my @dates;
+    for ( my $k = 0 ; ; $k++ ) {
+        my $date = $cadence eq 'weekly'
+            ? _plus_days( $start, 7 * $k )
+            : _date($start)->add( months => $MONTHS{$cadence} * $k, end_of_month => 'limit' )->ymd;
+        return \@dates if $date ge $end;
+        push @dates, $date;
+    }
 }
 
 # $total_cents as [ { amount_cents, due_date } ]: the surcharge first, then an

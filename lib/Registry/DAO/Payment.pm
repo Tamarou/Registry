@@ -218,21 +218,21 @@ field $_stripe_client = undef;
     }
 
     # The dates Stripe will charge a schedule's instalments, from the phases it
-    # reports: each phase's start and its iterations. Undef when it reports
-    # none we can read (or not $count of them): the estimate then stands.
-    # shortcut: dates inside a phase are counted from its reported start, as
-    # Stripe bills an anchor; read the upcoming invoices if that is ever wrong.
+    # returns (each has a start_date and an end_date, no iterations): every
+    # interval from the first phase's start, anchored on it, while before the
+    # last phase's end, each phase's start being one of them. Undef when that
+    # is not $count dates, or Stripe returned no readable phases.
     sub schedule_charge_dates ( $cadence, $schedule, $count ) {
         my @phases = @{ $schedule->{phases} // [] } or return undef;
-        my @dates;
         for my $p (@phases) {
-            my ( $start, $n ) = @$p{qw( start_date iterations )};
-            return undef unless defined $start && $start =~ /\A[0-9]+\z/a && defined $n && $n =~ /\A[1-9][0-9]*\z/a;
-            my @t = gmtime $start;
-            push @dates, @{ Registry::PriceOps::Instalments::phase_dates(
-                $cadence, sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ), $n ) };
+            return undef unless !grep { !defined $p->{$_} || $p->{$_} !~ /\A[0-9]+\z/a } qw( start_date end_date );
         }
-        return @dates == $count ? \@dates : undef;
+        my $ymd = sub ($epoch) { my @t = gmtime $epoch; sprintf '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] };
+        my $dates = Registry::PriceOps::Instalments::cadence_dates(
+            $cadence, $ymd->( $phases[0]{start_date} ), $ymd->( $phases[-1]{end_date} ) );
+        my %on = map { $_ => 1 } @$dates;
+        my @off = grep { !$on{ $ymd->( $_->{start_date} ) } } @phases;
+        return @$dates == $count && !@off ? $dates : undef;
     }
 
     # YYYY-MM-DD to an epoch second, which is what Stripe takes. Noon UTC rather
@@ -380,6 +380,8 @@ field $_stripe_client = undef;
         # were an estimate, and where Stripe's differ its are stored, logged and
         # told to the studio (below, once the rows are committed).
         my $charged = schedule_charge_dates( $plan->{cadence}, $schedule, scalar @remaining );
+        warn "Stripe's schedule for entitlement $eid has no dates Registry can read: its estimate stands\n"
+            unless $charged;
         my @estimate = map { $_->{due_date} } @remaining;
         my @changed;
         for my $i ( 0 .. $#remaining ) {

@@ -194,6 +194,7 @@ subtest 'a tenant with no revenue share still gets its money' => sub {
 # recorded with the account the client was bound to, which is the subject.
 
 use Test::Registry::DB;
+use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
@@ -233,7 +234,7 @@ sub with_stripe_calls ( $code, $listed = [] ) {
     };
     local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
         push @calls, [ create_subscription_schedule => $s->stripe_account, $p ];
-        return { id => 'sub_sched_' . scalar @calls };
+        return { id => 'sub_sched_' . scalar @calls, phases => phases_of($p) };
     };
     $code->();
     return \@calls;
@@ -294,6 +295,29 @@ subtest 'a month-end plan is scheduled from part two, whatever day the job runs'
     is $params->{start_date}, Registry::DAO::Payment::_epoch_for_date('2027-02-28'), 'starting on Feb 28, the anchor';
     is_deeply [ map { $params->{"phases[$_][items][0][price_data][unit_amount]"} } 0 .. 3 ],
         [ 3333, 3334, undef, undef ], 'parts two and three only';
+};
+
+# Stripe's phase object has start_date and end_date, never iterations: the
+# dates it charges are each interval from the first phase's start to the last end.
+use Test::Registry::StripeSchedule qw( phases_of );
+subtest 'the dates Stripe charges are read from its phases as it returns them' => sub {
+    my $params = Registry::DAO::Payment::instalment_schedule_params( {
+        customer => 'c', payment_method => 'p', revenue_share_pct => 0, currency => 'usd', product => 'prod',
+        cadence => 'monthly', entitlement_id => 'e',
+        instalments => [ map { { amount_cents => $_->[0], due_date => $_->[1] } }
+            [ 3333, '2027-02-28' ], [ 3333, '2027-03-28' ], [ 3334, '2027-04-28' ] ],
+    } );
+    my $made = { phases => phases_of($params) };
+    ok !( grep { exists $_->{iterations} } @{ $made->{phases} } ), 'the swap returns no iterations, as Stripe does';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $made, 3 ),
+        [qw( 2027-02-28 2027-03-28 2027-04-28 )], 'two phases, three charges';
+
+    my $month_end = phases_of( { %$params, start_date => Registry::DAO::Payment::_epoch_for_date('2027-01-31') } );
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => { phases => $month_end }, 3 ),
+        [qw( 2027-01-31 2027-02-28 2027-03-31 )], 'a month-end anchor clamps and returns to its day, as Stripe bills it';
+    is Registry::DAO::Payment::schedule_charge_dates( monthly => $made, 2 ), undef, 'a count that is not the schedule\'s is no reading';
+    is Registry::DAO::Payment::schedule_charge_dates( monthly => { phases => [ { items => [] } ] }, 1 ), undef,
+        'phases without dates are no reading';
 };
 
 sub params_with_pct ( $pct ) {
@@ -414,14 +438,14 @@ sub with_keyed_stripe ( $code, %on ) {
     };
     local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
         my $schedule = $make->( sub_sched => $p );
+        $schedule->{phases} //= phases_of($p);
         # Listed as Stripe lists it: the fee under default_settings, one
         # entry per phase (its price an id, so no amount to read).
         push @stripe_schedules, { %$schedule, customer => $p->{customer},
             status => 'not_started', metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
             default_settings => {
                 application_fee_percent => $p->{'default_settings[application_fee_percent]'} },
-            phases => [ map { { items => [ { price => 'price_x', quantity => 1 } ] } }
-                grep { /\Aphases\[\d+\]\[iterations\]\z/ } keys %$p ] }
+            phases => phases_of($p) }
             unless grep { $_->{id} eq $schedule->{id} } @stripe_schedules;
         # Once: the hook may itself schedule, and must not fire inside itself.
         if ( my $hook = delete $on{schedule_made} ) { $hook->() }

@@ -8,6 +8,7 @@ use lib qw(lib t/lib);
 use experimental qw(signatures);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Mojo;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
@@ -96,7 +97,7 @@ subtest 'a job that fails once and succeeds on retry makes one schedule' => sub 
     local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
         die "Connect timeout\n" unless $tries++;
         push @made, "sub_sched_sr_$tries";
-        return { id => $made[-1] };
+        return { id => $made[-1], phases => phases_of($p) };
     };
 
     my $info = run($job);
@@ -264,7 +265,7 @@ sub made_but_never_recorded ( $c, $job, $cancel ) {
         push @at, { id => 'sub_sched_unrecorded', status => 'not_started', customer => 'cus_sr',
             metadata => { entitlement_id => $eid },
             default_settings => { application_fee_percent => $p->{'default_settings[application_fee_percent]'} },
-            phases => [ map { {} } grep { /\Aphases\[\d+\]\[iterations\]\z/ } keys %$p ] };
+            phases => phases_of($p) };
         return $at[-1];
     };
     local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
