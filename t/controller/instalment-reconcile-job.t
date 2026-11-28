@@ -74,12 +74,20 @@ sub paid_invoice ( $id, $created ) {
 
 # Stripe's side: each schedule names its subscription, and each subscription
 # lists its paid invoices. Runs the job to its end and returns what was asked.
+# What Stripe says of a subscription, where it is not an active one.
+our %SUBSCRIPTIONS;
+
 sub run_job ( $schedules, $invoices ) {
     my @asked;
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
         push @asked, [ schedule => $s->stripe_account, $id ];
         return { id => $id, subscription => $schedules->{$id} };
+    };
+    local *Registry::Service::Stripe::retrieve_subscription = sub ( $s, $id ) {
+        push @asked, [ subscription => $s->stripe_account, $id ];
+        return { id => $id, object => 'subscription', status => 'active', cancellation_details => { reason => undef },
+            %{ $SUBSCRIPTIONS{$id} // {} } };
     };
     local *Registry::Service::Stripe::list_invoices = sub ( $s, $p ) {
         push @asked, [ invoices => $s->stripe_account, $p ];
@@ -216,6 +224,25 @@ subtest 'an open invoice Stripe is still retrying is left alone' => sub {
         { sub_ir_retrying => [ { %{ open_invoice( 'in_ir_retrying', 1_700_000_000 ) }, next_payment_attempt => 1_900_000_000 } ] } );
     is Registry::DAO::Entitlement->find( $tdb, { id => $e->id } )->state, 'active', 'still active';
     is rows($sched)->[0]{status}, 'pending', 'and nothing recorded';
+};
+
+subtest 'an open invoice on a cancelled subscription is not a missed payment' => sub {
+    for my $case (
+        [ 'canceled by the studio' => { status => 'canceled', cancellation_details => { reason => 'cancellation_requested' } }, 'active' ],
+        [ 'canceled by Stripe for non-payment' => { status => 'canceled', cancellation_details => { reason => 'payment_failed' } }, 'unpaid' ],
+        [ 'unpaid' => { status => 'unpaid' }, 'unpaid' ],
+        [ 'past_due' => { status => 'past_due' }, 'unpaid' ],
+    ) {
+        my ( $name, $subscription, $expect ) = @$case;
+        ( my $tag = $name ) =~ s/\W+/_/g;
+        my $sched = "sub_sched_ir_cancel_$tag";
+        my $e = build_set( $sched, policy => { kind => 'end' } );
+        local %SUBSCRIPTIONS = ( "sub_ir_cancel_$tag" => $subscription );
+        run_job( { $sched => "sub_ir_cancel_$tag" },
+            { "sub_ir_cancel_$tag" => [ open_invoice( "in_ir_cancel_$tag", 1_700_000_000 ) ] } );
+        is Registry::DAO::Entitlement->find( $tdb, { id => $e->id } )->state,
+            ( $expect eq 'active' ? 'active' : 'unpaid' ), "$name: the place " . ( $expect eq 'active' ? 'is kept' : 'ends' );
+    }
 };
 
 done_testing;

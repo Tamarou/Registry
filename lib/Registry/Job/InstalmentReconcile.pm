@@ -93,10 +93,24 @@ class Registry::Job::InstalmentReconcile {
         # missed_payment policy is not lost with it. Idempotent per invoice.
         my $open = $stripe->list_invoices(
             { subscription => $sub_id, status => 'open', limit => 100 } )->{data} // [];
+        # "No next attempt" also follows a subscription cancelled by hand, when
+        # Stripe turns off collection on its open invoices: that is not a missed
+        # payment. Only a subscription still billing, or one Stripe itself
+        # cancelled for non-payment, has a final failure. Asked only when an
+        # invoice looks final.
+        my $billing;
         for my $invoice ( sort { ( $a->{created} // 0 ) <=> ( $b->{created} // 0 ) } @$open ) {
             next unless defined $invoice->{id} && !ref $invoice->{id};
             next unless ( $invoice->{billing_reason} // '' ) =~ /\Asubscription_(?:create|cycle|update)\z/;
             next if $invoice->{next_payment_attempt} || !( $invoice->{attempt_count} // 0 );
+            $billing //= do {
+                my $subscription = $stripe->retrieve_subscription($sub_id);
+                my $status = $subscription->{status} // '';
+                $status =~ /\A(?:active|past_due|unpaid)\z/
+                    || ( $status eq 'canceled' && ( $subscription->{cancellation_details}{reason} // '' ) eq 'payment_failed' )
+                    ? 1 : 0;
+            };
+            next unless $billing;
 
             my $tx = $db->begin;
             my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
