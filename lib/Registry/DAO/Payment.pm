@@ -517,15 +517,31 @@ field $_stripe_client = undef;
         return undef unless $entitlement->state eq 'unpaid';
         my $invoice_id = $entitlement->ended_reason // '';
         return undef unless $invoice_id =~ /\Ain_\w+\z/;
-        # It ended on the first invoice it owed; it may owe later ones, each as payable.
+        # It ended on the first invoice it owed; it may owe later ones, and Stripe
+        # may have finalized its next month's: each is as payable.
+        my $raw    = ($db isa Registry::DAO) ? $db->db : $db;
         my $client = $self->stripe_client;
-        my @voided = grep {defined} map { $self->_void_if_open( $client, $_ ) }
-            $invoice_id, grep { $_ ne $invoice_id } @{ $entitlement->owed_invoice_ids($db) };
+        my %seen;
+        my @voided = grep {defined} map { $self->_void_if_open( $raw, $client, $_ ) }
+            grep { !$seen{$_}++ } $invoice_id, @{ $entitlement->owed_invoice_ids($raw) },
+            @{ __PACKAGE__->bound_invoice_ids( $raw, $entitlement->id ) };
         return $voided[0];
     }
 
-    method _void_if_open ( $client, $invoice_id ) {
-        return undef unless ( $client->retrieve_invoice($invoice_id)->{status} // '' ) eq 'open';
+    # The invoices Stripe has made for entitlement $eid's rows still waiting on one.
+    sub bound_invoice_ids ( $class, $db, $eid ) {
+        return $db->query( q{
+            SELECT DISTINCT metadata->>'stripe_invoice_id' FROM payments
+             WHERE entitlement_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL
+        }, $eid )->arrays->flatten->to_array;
+    }
+
+    # Voids $invoice_id when it is open. An invoice voided, or found void, will
+    # never be paid, so the row bound to it is cancelled: owed by no one.
+    method _void_if_open ( $db, $client, $invoice_id ) {
+        my $at = $client->retrieve_invoice($invoice_id)->{status} // '';
+        if ( $at eq 'void' ) { __PACKAGE__->_cancel_row_of( $db, $invoice_id ); return undef }
+        return undef unless $at eq 'open';
         # No idempotency key: Stripe stores an idempotent request's result even when
         # it failed, so a refusal (a bank payment still processing) would be replayed
         # on every retry. The status re-read above makes a repeat harmless.
@@ -534,7 +550,15 @@ field $_stripe_client = undef;
             return undef if ( $client->retrieve_invoice($invoice_id)->{status} // '' ) =~ /\A(?:paid|void|uncollectible)\z/;
             die $e;
         }
+        __PACKAGE__->_cancel_row_of( $db, $invoice_id );
         return $invoice_id;
+    }
+
+    sub _cancel_row_of ( $class, $db, $invoice_id ) {
+        return $db->query( q{
+            UPDATE payments SET status = 'cancelled'
+             WHERE metadata->>'stripe_invoice_id' = ? AND status IN ('pending', 'failed')
+        }, $invoice_id )->rows;
     }
 
     # Cancels every live schedule at Stripe naming $entitlement that no row

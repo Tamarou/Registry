@@ -117,3 +117,40 @@ subtest 'every invoice the place still owed is voided, not only the first' => su
         'both open invoices are voided at Stripe, so neither can be paid for a place that is gone';
     is $got, 'in_owed_first', 'the first is the one reported';
 };
+
+# A schedule row of $c's entitlement, bound to Stripe invoice $invoice_id.
+sub bound_row ( $c, $seq, $status, $invoice_id ) {
+    return $db->insert( 'payments', {
+        user_id => $c->{parent}, amount_cents => 3333, currency => 'USD', status => $status,
+        instalment_seq => $seq, instalment_count => 4, stripe_schedule_id => 'sub_sched_void',
+        entitlement_id => $c->{entitlement}->id,
+        metadata => { -json => { stripe_invoice_id => $invoice_id } },
+    }, { returning => 'id' } )->hash->{id};
+}
+
+sub row_status ($id) { $db->select( 'payments', 'status', { id => $id } )->array->[0] }
+
+subtest 'the row of an invoice voided, or found void, is cancelled, so nothing shows it owed' => sub {
+    for my $at (qw( open void )) {
+        my $c = ended();
+        my $row = bound_row( $c, 2, 'failed', 'in_missed_1' );
+        with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) }, 'in_missed_1', $at );
+        is row_status($row), 'cancelled', "invoice $at: its failed row is cancelled";
+    }
+    my $c = ended();
+    my $row = bound_row( $c, 2, 'failed', 'in_missed_1' );
+    with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) }, 'in_missed_1', 'paid' );
+    is row_status($row), 'failed', 'a paid invoice leaves its row as it is';
+};
+
+subtest 'an invoice Stripe finalized for the next instalment is voided with the place, and its row cancelled' => sub {
+    my $c = ended();
+    my $failed = bound_row( $c, 2, 'failed',  'in_missed_1' );
+    my $next   = bound_row( $c, 3, 'pending', 'in_next_month' );
+    my $paid   = bound_row( $c, 4, 'completed', 'in_already_paid' );
+    my ($calls) = with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) }, 'in_missed_1', 'open' );
+    is_deeply [ sort map { $_->[1] } grep { $_->[0] eq 'void_invoice' } @$calls ], [qw( in_missed_1 in_next_month )],
+        'both open invoices are voided, and a paid one is not asked about';
+    is row_status($next), 'cancelled', "the next month's row is cancelled";
+    is row_status($paid), 'completed', 'a row that took money is not';
+};
