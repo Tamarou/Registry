@@ -112,7 +112,10 @@ class Registry::Job::InstalmentSchedule {
     method act_on ( $db, $entitlement, $act ) {
         my $payment = $entitlement->payment($db)
             or die 'entitlement ' . $entitlement->id . " was made by no payment\n";
-        return $payment->$act( $db, $entitlement );
+        my $schedule = $payment->$act( $db, $entitlement );
+        # A place ended for a missed payment leaves its invoice payable: void it.
+        $payment->void_missed_invoice( $db, $entitlement ) if $act eq 'cancel_instalment_schedule';
+        return $schedule;
     }
 
     # Both who can act: the tenant's admins, whose family it is, and the

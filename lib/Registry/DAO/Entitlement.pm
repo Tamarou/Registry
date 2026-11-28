@@ -356,12 +356,7 @@ their failures. It keeps its units and stays in effect while past due.
         my $what = sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place );
         require Registry::DAO::Notification;
 
-        # Told once per invoice and reason: a redelivery finds the first telling.
-        my $tell = sub ( $why, $subject, $message ) {
-            my $meta = { entitlement_id => $eid, invoice_id => $invoice_id, why => $why };
-            return if $db->query( 'SELECT 1 FROM notifications WHERE metadata @> ?::jsonb', { json => $meta } )->rows;
-            Registry::DAO::Notification->alert_admins( $db, $subject, "$message (Entitlement $eid.)", $meta );
-        };
+        my $tell = sub ( $why, $subject, $message ) { $class->_tell_once( $db, $eid, $invoice_id, $why, $subject, $message ) };
 
         my $days = $policy->{days};
         unless ( $kind =~ /\A(?:keep_and_owe|end|grace)\z/ && ( $kind ne 'grace' || ( defined $days && $days =~ /\A[1-9]\d*\z/ ) ) ) {
@@ -444,6 +439,31 @@ their failures. It keeps its units and stays in effect while past due.
             WITH d AS (SELECT (past_due_since AT TIME ZONE $1)::date + $2::int + 1 AS day FROM entitlements WHERE id = $3)
             SELECT (day::timestamp AT TIME ZONE $1)::text, to_char(day, 'FMMonth FMDD, YYYY') FROM d WHERE day IS NOT NULL
         }, $tz, $policy->{days}, $id )->array // [] };
+    }
+
+    # Tells the tenant's admins once per entitlement, invoice and reason: a
+    # redelivery finds the first telling.
+    sub _tell_once ( $class, $db, $eid, $invoice_id, $why, $subject, $message ) {
+        require Registry::DAO::Notification;
+        my $meta = { entitlement_id => $eid, invoice_id => $invoice_id, why => $why };
+        return if $db->query( 'SELECT 1 FROM notifications WHERE metadata @> ?::jsonb', { json => $meta } )->rows;
+        Registry::DAO::Notification->alert_admins( $db, $subject, "$message (Entitlement $eid.)", $meta );
+    }
+
+    # Row $row_id's invoice $invoice was paid. When the place it was for
+    # already ended unpaid on that very invoice, the family has paid for a
+    # place that is gone: the admins are told to refund it or reinstate the
+    # place by hand. Nothing else changes. True when told.
+    sub paid_after_ended ( $class, $db, $row_id, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
+        return 0 unless $eid;
+        my $self = $class->find( $db, { id => $eid } );
+        return 0 unless $self && $self->state eq 'unpaid' && ( $self->ended_reason // '' ) eq ( $invoice->{id} // '' );
+        $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_after_ended', 'An instalment was paid after its place ended',
+            "Stripe collected instalment invoice $invoice->{id} after the place had already ended for a missed payment. "
+            . 'By hand, refund it or reinstate the place.' );
+        return 1;
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed

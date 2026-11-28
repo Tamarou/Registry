@@ -694,6 +694,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # as an intent does; recorded once, by the delivery that completed it.
             Registry::DAO::Payment->find( $db, { id => $row->{id} } )
                 ->record_platform_fee( $db, $invoice );
+
+            # Paid for a place the missed payment already ended: nobody's to undo here.
+            require Registry::DAO::Entitlement;
+            Registry::DAO::Entitlement->paid_after_ended( $db, $row->{id}, $invoice );
             return;
         }
 

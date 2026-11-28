@@ -276,3 +276,16 @@ subtest 'the grace deadline is a date in the studio zone, ending at the end of t
     is $db->query( q{SELECT ?::timestamptz = '2026-07-09 00:00 America/New_York'::timestamptz}, $at )->array->[0], 1,
         'and the place ends at local midnight starting the 9th, so the 8th is paid up to its last minute';
 };
+
+subtest 'an invoice paid after its place ended alerts the admins once' => sub {
+    my $s = setup( { kind => 'end' } );
+    deliver( 'invoice.payment_failed', invoice($s) );
+    is entitlement($s)->state, 'unpaid', 'the place ended';
+    my $alerts = admin_alerts();
+    deliver( 'invoice.paid', invoice( $s, status => 'paid', amount_paid => 3333 ) ) for 1 .. 2;
+    is admin_alerts(), $alerts + 1, 'the admins are told once, whatever the redelivery';
+    ok scalar( grep { $_->{message} =~ /already ended.*refund it or reinstate/s }
+        @{ $db->select( 'notifications', 'message', { user_id => $admin->id } )->hashes->to_array } ),
+        'to refund it or reinstate the place by hand';
+    is entitlement($s)->state, 'unpaid', 'and Registry changes nothing itself';
+};
