@@ -22,7 +22,7 @@ my $made = 0;
 # instalment_checkout($db, %o): { payment, entitlement, line, plan, session,
 # version, parent } for one child paying a session in instalments. %o: count
 # (3) and cadence (monthly) of the plan, price_cents (10000), first_date
-# (today), parent (a user id), slug (the charge's tenant_slug, which names
+# (today), missed_payment (the version's policy, keep_and_owe), parent (a user id), slug (the charge's tenant_slug, which names
 # the Stripe account it was made on) and status (completed).
 sub instalment_checkout ( $db, %o ) {
     my $n    = ++$made;
@@ -33,7 +33,7 @@ sub instalment_checkout ( $db, %o ) {
     my $version = session_offer( $db, $session,
         price_cents   => $o{price_cents} // 10000,
         payment_plans => [$plan],
-        policies      => { refund => { kind => 'none' }, missed_payment => { kind => 'keep_and_owe' } } );
+        policies      => { refund => { kind => 'none' }, missed_payment => $o{missed_payment} // { kind => 'keep_and_owe' } } );
 
     my $parent = $o{parent}
         // Test::Registry::Fixtures::create_user( $db, { username => "ic-parent-$n-$$" } )->id;

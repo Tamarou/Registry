@@ -332,6 +332,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         # also a Stripe move, applied to entitlements after the COMMIT.
         my $move;
 
+        # Set when an instalment's missed_payment policy ended its entitlement:
+        # its Stripe schedule is cancelled after the COMMIT.
+        my $cancel;
+
         try {
             # Transaction-local, as in _settle_event.
             Registry::DAO::Tenant->use_schema_for_transaction( $db, $slug );
@@ -341,7 +345,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # tenant billing: that is the platform's own subscriptions.
             if ( $event->{type} =~ INSTALMENT_INVOICE
                     && $self->_invoice_is_instalment($db, $schedule) ) {
-                $self->_process_instalment_invoice($db, $event, $schedule);
+                $cancel = $self->_process_instalment_invoice($db, $event, $schedule);
             }
             # Ours, but billed before schedule_instalments_for committed its
             # rows: unclaimed, so Stripe retries once they are there. Only
@@ -387,7 +391,18 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         }
 
         $self->_start_stripe_move( $slug, $event ) if $move;
+        $self->_queue_schedule_cancel( $cancel, $slug ) if $cancel;
         $self->render( status => 200, text => 'OK' );
+    }
+
+    # Queues the cancel of entitlement $eid's instalment schedule. The entitlement
+    # is already ended, so a failure here is logged: the job's own alert covers
+    # Stripe failing, and a studio can cancel the schedule by hand.
+    method _queue_schedule_cancel ($eid, $slug) {
+        require Registry::Job::InstalmentSchedule;
+        try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
+                cancel_instalment_schedule => $eid, $slug ) }
+        catch ($e) { $self->app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e") }
     }
 
     # The settlement itself: claim, work, commit. Nothing here reaches the
@@ -690,6 +705,12 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         my $why = $invoice->{last_finalization_error}{message}
             // 'The card was declined.';
         Registry::DAO::Payment->fail_instalment( $db, $row->{id}, $why, $intent, $invoice_id );
+
+        # Stripe's last retry (no next attempt): the version's missed_payment
+        # policy applies. The entitlement of an ended one, for its cancel job.
+        require Registry::DAO::Entitlement;
+        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice ) // '';
+        return $applied eq 'ended' ? Registry::DAO::Payment->find( $db, { id => $row->{id} } )->entitlement_id : undef;
     }
 
     # Refund what the capacity gate demoted, after its transaction committed.

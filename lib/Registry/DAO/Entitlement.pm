@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
+    use Registry::DAO::FamilyMember;
     use Carp qw( croak );
 
     field $id :param :reader;
@@ -319,6 +320,67 @@ their failures. It keeps its units and stays in effect while past due.
         }, $id, $id )->array->[0];
         $tx->commit if $tx;
         return $self;
+    }
+
+    # Stripe's final failed retry of instalment row $row_id, which $invoice
+    # reports: applies the missed_payment policy of the version the row's
+    # entitlement was sold under. 'kept' (keep_and_owe: past due, admins
+    # alerted, payer sent the pay link), 'grace' (the same, with a deadline)
+    # or 'ended' (unpaid, its seat freed; the caller queues the schedule
+    # cancel). undef, changing nothing, when Stripe is still retrying
+    # (next_payment_attempt is set), no longer reports the invoice open (paid,
+    # voided), the row is not a failed one, the entitlement is gone or ended,
+    # or this invoice was applied already. Locked on the entitlement, so two
+    # deliveries take turns and the second finds the first's mark.
+    sub apply_missed_payment ( $class, $db, $row_id, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return undef if $invoice->{next_payment_attempt} || ( $invoice->{status} // '' ) ne 'open';
+        my $invoice_id = $invoice->{id};
+        return undef unless defined $invoice_id && !ref $invoice_id;
+
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id, status => 'failed' } )->array // [] };
+        return undef unless $eid;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } );
+        return undef unless $self && $self->state eq 'active';
+
+        my $policy = $self->offer_version($db)->policies->{missed_payment} or return undef;
+        my $kind   = $policy->{kind};
+        if ( $kind eq 'end' ) {
+            $self->end( $db, 'unpaid', $invoice_id );
+            return 'ended';
+        }
+        return undef if $db->select( 'entitlement_past_due_invoices', 1,
+            { entitlement_id => $eid, invoice_id => $invoice_id } )->rows;
+        $self->mark_past_due( $db, $invoice_id );
+
+        my ($child) = map { $_->child_name } grep {defined}
+            Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );
+        $child //= 'the child';
+        my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
+        $place //= 'the booking';
+        my $what = sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place );
+        my $url  = $invoice->{hosted_invoice_url} // '';
+
+        my $deadline = '';
+        if ( $kind eq 'grace' ) {
+            my ($by) = $db->query( q{SELECT to_char(past_due_since + make_interval(days => ?), 'FMMonth FMDD, YYYY')
+                                       FROM entitlements WHERE id = ?}, $policy->{days}, $eid )->array->@*;
+            $deadline = " If it is not paid by $by, ${child}'s place ends.";
+        }
+
+        require Registry::DAO::Notification;
+        Registry::DAO::Notification->alert_admins( $db, 'An instalment was missed',
+            "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
+            . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' )
+            . " (Entitlement $eid.)", { entitlement_id => $eid } );
+        Registry::DAO::Notification->create( $db, {
+            user_id => $self->payer_user_id // $self->holder_user_id, type => 'general', channel => 'email',
+            subject => 'Your instalment could not be collected',
+            message => "Your $what could not be collected. Pay it here: $url.$deadline",
+            metadata => { entitlement_id => $eid, invoice_id => $invoice_id },
+        } );
+        return $kind eq 'grace' ? 'grace' : 'kept';
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed

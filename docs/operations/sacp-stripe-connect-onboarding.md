@@ -1046,6 +1046,37 @@ Behavior by scenario:
   fresh UUID and persists it before creating the new intent. The fresh key
   guarantees a genuinely new charge on the next attempt.
 
+### Stripe retry settings for instalments
+
+A family paying in instalments is billed by a Stripe subscription schedule on
+the studio's own Stripe account. When an instalment's card keeps failing,
+Registry acts only once Stripe has stopped retrying that invoice: it applies
+the `missed_payment` policy the version was published with (`keep_and_owe`,
+`end` or `grace`). Registry reads this from the `invoice.payment_failed`
+event: `next_payment_attempt` is null (no retry left) and the invoice
+`status` is still `open`. It does not guess at retries of its own.
+
+Each studio must set this on its own Stripe account (test mode first):
+
+1. Retries: Billing > Revenue recovery > Retries (older accounts: Settings >
+   Billing > Subscriptions and emails > Manage failed payments). Smart
+   Retries or a custom schedule both work.
+2. "If all retries for a payment fail": choose **Leave the subscription
+   past-due**. Not "Cancel the subscription" and not "Mark the subscription as
+   unpaid". The later instalments keep billing under `keep_and_owe`, and the
+   invoice must stay payable, because the pay link Registry emails is that
+   invoice's hosted page. If an invoice setting offers a choice for the
+   failed invoice, leave it **as-is**: never void it or mark it uncollectible
+   (Registry then shows that month as closed, and the family cannot pay it).
+3. Do not turn on Stripe **Automations** for subscription payment failures.
+   Stripe documents that with Automations `next_payment_attempt` is no
+   longer set in `invoice.payment_failed` (it is set on `invoice.updated`),
+   so every failed attempt would look like the last one, and an `end` policy
+   would end a place after its first declined card.
+
+If Stripe cancels a schedule anyway, Registry alerts the studio's admins and
+changes nothing on its own.
+
 ---
 
 ## 7. Pre-launch Stripe test suite
