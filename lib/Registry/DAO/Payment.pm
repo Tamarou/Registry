@@ -469,6 +469,15 @@ field $_stripe_client = undef;
                AND NOT COALESCE(metadata->'cancelled_schedules', '[]') @> jsonb_build_array(?::text)
         }, $eid, $id, $eid );
         my $schedule = __PACKAGE__->instalment_schedule_of( $raw, $eid );
+        # The schedule itself too, so a cancel Stripe reports is known as ours
+        # by its id: a later schedule for the entitlement is not covered.
+        $raw->query( q{
+            UPDATE payments
+               SET metadata = jsonb_set( COALESCE(metadata, '{}'), '{cancelled_schedule_ids}',
+                       COALESCE(metadata->'cancelled_schedule_ids', '[]') || to_jsonb(?::text) )
+             WHERE id = ?
+               AND NOT COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
+        }, $schedule, $id, $schedule ) if $schedule;
         $txn->commit;
 
         # None recorded: an attempt may still have made one at Stripe before
@@ -644,6 +653,14 @@ field $_stripe_client = undef;
             SELECT 1 FROM payments
              WHERE id = ? AND COALESCE(metadata->'cancelled_schedules', '[]') @> jsonb_build_array(?::text)
         }, $payment_id, $eid )->rows;
+    }
+
+    # Did payment $payment_id ask Stripe to cancel schedule $schedule?
+    sub schedule_cancel_requested ( $class, $db, $payment_id, $schedule ) {
+        return $db->query( q{
+            SELECT 1 FROM payments
+             WHERE id = ? AND COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
+        }, $payment_id, $schedule )->rows;
     }
 
     # The Stripe schedule billing entitlement $eid's instalments, or undef.

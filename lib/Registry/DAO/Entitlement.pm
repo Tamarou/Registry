@@ -583,8 +583,8 @@ their failures. It keeps its units and stays in effect while past due.
     # managed) on its own. Registry changes nothing -- an absent schedule is no
     # reason to end or keep a place -- but the admins are told, once per
     # schedule, when an active place still has instalments nothing will bill.
-    # A cancel Registry asked for is recorded on its checkout payment before
-    # Stripe is, and is not news. True when told.
+    # A cancel Registry asked for is recorded, by schedule id, on its checkout
+    # payment before Stripe is, and is not news. True when told.
     sub schedule_cancelled_at_stripe ( $class, $db, $schedule ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
@@ -594,7 +594,7 @@ their failures. It keeps its units and stays in effect while past due.
         $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
         my $self = $class->find( $db, { id => $eid } ) or return 0;
         return 0 unless $self->state eq 'active';
-        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancelled( $db, $self->payment_id, $eid );
+        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancel_requested( $db, $self->payment_id, $schedule );
         my ( $count, $cents ) = Registry::DAO::Payment->unbilled_instalments( $db, $schedule );
         return 0 unless $count;
         my ( undef, $child, $place ) = $self->_instalment_text( $db, {} );

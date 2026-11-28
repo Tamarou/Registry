@@ -185,3 +185,26 @@ subtest 'two events for one cancel in flight together give one alert' => sub {
     Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $second, $s->{sched} );
     is scalar( @{ alerts() } ), $seen + 1, 'one alert in all';
 };
+
+subtest 'a registry cancel is of one schedule: a later schedule Stripe cancels still alerts' => sub {
+    my $s = setup();
+    $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('stripe_account_id', ?::text) WHERE id = ?},
+        $account, $s->{payment}->id );
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $c, $id ) { { id => $id, status => 'active' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+        Registry::DAO::Payment->find( $db, { id => $s->{payment}->id } )->cancel_instalment_schedule( $db, $s->{entitlement} );
+    }
+    my $seen = @{ alerts() };
+
+    # The studio made the family's instalments again, on a schedule of its own.
+    my $again = { %$s, sched => "$s->{sched}_again", sub => "$s->{sub}_again" };
+    $db->insert( 'payments', {
+        user_id => $s->{parent}, amount_cents => 3333, currency => 'USD', status => 'pending',
+        instalment_seq => 2, instalment_count => 3, stripe_schedule_id => $again->{sched},
+        entitlement_id => $s->{eid}, metadata => { -json => { instalment_of => $s->{payment}->id } },
+    } );
+    deliver( schedule_canceled($again) );
+    is scalar( @{ alerts() } ), $seen + 1, 'Stripe cancelling the new schedule alerts, the old one being the one Registry cancelled';
+};
