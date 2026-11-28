@@ -106,3 +106,61 @@ subtest 'an unexpected cancel alerts once and changes nothing' => sub {
     is_deeply state_of($s), $before, 'no entitlement, row or seat changes';
     is $before->{state}, 'active', 'the place is still active';
 };
+
+subtest 'a cancel registry requested gives no alert' => sub {
+    my $s = setup();
+    $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('stripe_account_id', ?::text) WHERE id = ?},
+        $account, $s->{payment}->id );
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $c, $id ) { { id => $id, status => 'active' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+        Registry::DAO::Payment->find( $db, { id => $s->{payment}->id } )->cancel_instalment_schedule( $db, $s->{entitlement} );
+    }
+    # Stripe's report can beat the settling of the rows: the record is what says it was ours.
+    $db->update( 'payments', { status => 'pending' }, { stripe_schedule_id => $s->{sched} } );
+    my $seen = @{ alerts() };
+
+    deliver( schedule_canceled($s) );
+    deliver( subscription_deleted($s) );
+
+    is scalar( @{ alerts() } ), $seen, 'neither event alerts';
+    is_deeply state_of($s)->{rows}, [qw( pending pending )], 'and nothing changed';
+};
+
+subtest 'a redelivered cancel gives no second alert' => sub {
+    my $s    = setup();
+    my $seen = @{ alerts() };
+
+    deliver( schedule_canceled($s), id => "evt_cancelled_once_$$" );
+    deliver( schedule_canceled($s), id => "evt_cancelled_once_$$" );
+    is scalar( @{ alerts() } ), $seen + 1, 'the same event again is told once';
+
+    deliver( subscription_deleted($s) );
+    is scalar( @{ alerts() } ), $seen + 1, 'and the subscription that ended with the schedule adds none';
+};
+
+subtest 'only a cancel that leaves instalments unscheduled on an active place alerts' => sub {
+    my $s    = setup();
+    my $seen = @{ alerts() };
+    deliver( subscription_deleted($s) );
+    is scalar( @{ alerts() } ), $seen + 1, 'a subscription deleted with its schedule alerts';
+
+    $seen = @{ alerts() };
+    deliver( subscription_deleted( setup(), schedule => undef ) );
+    is scalar( @{ alerts() } ), $seen, 'a released schedule\'s subscription names no schedule and alerts nothing';
+
+    my $unknown = { %{ setup() }, sched => 'sub_sched_not_ours' };
+    deliver( schedule_canceled($unknown) );
+    is scalar( @{ alerts() } ), $seen, 'a schedule Registry did not record alerts nothing';
+
+    my $done = setup();
+    $db->update( 'payments', { status => 'completed' }, { stripe_schedule_id => $done->{sched} } );
+    deliver( subscription_deleted($done) );
+    is scalar( @{ alerts() } ), $seen, 'a schedule that ran its course, every part billed, alerts nothing';
+
+    my $ended = setup();
+    $ended->{entitlement}->end( $db, 'unpaid', 'in_x' );
+    deliver( schedule_canceled($ended) );
+    is scalar( @{ alerts() } ), $seen, 'a place that already ended alerts nothing';
+};
