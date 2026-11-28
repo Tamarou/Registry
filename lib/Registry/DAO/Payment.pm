@@ -821,6 +821,23 @@ field $_stripe_client = undef;
         }, $entitlement_id )->rows;
     }
 
+    # The entitlement the instalment schedule $schedule bills, or undef.
+    sub entitlement_for_schedule ( $class, $db, $schedule ) {
+        return ( $db->query( q{
+            SELECT entitlement_id FROM payments
+             WHERE stripe_schedule_id = ? AND entitlement_id IS NOT NULL LIMIT 1
+        }, $schedule )->array // [] )->[0];
+    }
+
+    # The rows of $schedule no invoice has taken and nothing has settled, as
+    # ( how many, their cents ): what a cancelled schedule no longer bills.
+    sub unbilled_instalments ( $class, $db, $schedule ) {
+        return @{ $db->query( q{
+            SELECT count(*), coalesce(sum(amount_cents), 0) FROM payments
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+        }, $schedule )->array };
+    }
+
     # The schedules whose instalment set still has a row owed.
     sub schedules_with_owed_instalments ( $class, $db ) {
         return $db->query( q{

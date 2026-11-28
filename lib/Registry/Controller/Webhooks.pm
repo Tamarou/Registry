@@ -169,6 +169,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     use constant INSTALMENT_INVOICE =>
         qr/\Ainvoice\.(?:paid|payment_failed|voided|marked_uncollectible)\z/;
 
+    # Stripe cancelling a schedule, or the subscription the schedule managed.
+    use constant SCHEDULE_CANCELLED =>
+        qr/\A(?:subscription_schedule\.canceled|customer\.subscription\.deleted)\z/;
+
     # Claim a Stripe move and store it with its account, tenant and payload,
     # left unprocessed. Nothing it names is changed here. A failure to store
     # rolls the claim back and answers 500, so Stripe's redelivery is not
@@ -257,6 +261,11 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         return $self->_settle_connect_event( $db, $event, $slug, undef )
             if ( $event->{type} // '' ) eq 'refund.updated'
                 && $self->_holds_pending_refund( $db, $slug, $event->{data}{object}{id} );
+
+        # Settled here, not stored: customer.subscription.deleted is a customer
+        # event, but nothing would apply it.
+        return $self->_settle_connect_event( $db, $event, $slug, undef )
+            if ( $event->{type} // '' ) =~ SCHEDULE_CANCELLED;
 
         return $self->_store_stripe_move( $db, $event, $tenant )
             if ( $event->{type} // '' ) =~ STRIPE_MOVES;
@@ -368,6 +377,16 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             elsif ( $event->{type} eq 'account.updated'
                     && ( $event->{data}{object}{id} // '' ) eq $account ) {
                 $self->_process_account_updated($db, $event);
+            }
+            elsif ( $event->{type} =~ SCHEDULE_CANCELLED ) {
+                # A subscription's schedule is a string, or an object when expanded;
+                # a released subscription names none.
+                my $object   = $event->{data}{object} // {};
+                my $cancelled = $event->{type} =~ /\Asubscription_schedule/ ? $object->{id} : $object->{schedule};
+                $cancelled = $cancelled->{id} if ref $cancelled eq 'HASH';
+                require Registry::DAO::Entitlement;
+                Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $db, $cancelled )
+                    if defined $cancelled && !ref $cancelled;
             }
             elsif ( $event->{type} eq 'refund.updated' ) {
                 $move = ( $self->_process_refund_updated($db, $event) // '' ) eq 'succeeded';

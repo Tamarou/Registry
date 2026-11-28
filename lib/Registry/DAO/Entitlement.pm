@@ -408,7 +408,7 @@ their failures. It keeps its units and stays in effect while past due.
         $child //= 'the child';
         my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
         $place //= 'the booking';
-        return ( sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place ), $child );
+        return ( sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place ), $child, $place );
     }
 
     # Emails whoever pays for it; with nobody to email, tells the admins so.
@@ -576,6 +576,30 @@ their failures. It keeps its units and stays in effect while past due.
         $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_unmatched', 'An instalment was paid that no row records',
             "Stripe collected invoice $invoice->{id}, the $what, but no instalment is open to record it. "
             . 'By hand, refund it or reinstate the place.' );
+        return 1;
+    }
+
+    # Stripe cancelled instalment schedule $schedule (or the subscription it
+    # managed) on its own. Registry changes nothing -- an absent schedule is no
+    # reason to end or keep a place -- but the admins are told, once per
+    # schedule, when an active place still has instalments nothing will bill.
+    # A cancel Registry asked for is recorded on its checkout payment before
+    # Stripe is, and is not news. True when told.
+    sub schedule_cancelled_at_stripe ( $class, $db, $schedule ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        my $eid  = Registry::DAO::Payment->entitlement_for_schedule( $db, $schedule ) or return 0;
+        my $self = $class->find( $db, { id => $eid } ) or return 0;
+        return 0 unless $self->state eq 'active';
+        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancelled( $db, $self->payment_id, $eid );
+        my ( $count, $cents ) = Registry::DAO::Payment->unbilled_instalments( $db, $schedule );
+        return 0 unless $count;
+        my ( undef, $child, $place ) = $self->_instalment_text( $db, {} );
+        $class->_tell_once( $db, $eid, $schedule, 'cancelled_at_stripe', 'Stripe cancelled a family\'s instalments',
+            sprintf( 'Stripe cancelled the instalments for %s in %s; %d payments of $%.2f are no longer scheduled. '
+                . 'Nothing in Registry changed. Registry will not bill them: if the family still owes them, '
+                . 'collect them from the family some other way; if the place should end, end it in Registry.',
+                $child, $place, $count, $cents / 100 ) );
         return 1;
     }
 

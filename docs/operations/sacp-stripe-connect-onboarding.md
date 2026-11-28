@@ -160,6 +160,8 @@ is missing, and the Connect endpoint then answers every delivery with 500
      `invoice.marked_uncollectible`
    - `account.updated`
    - `refund.updated`
+   - `subscription_schedule.canceled`, `customer.subscription.deleted` (a
+     schedule Stripe cancelled on its own; see section 6)
    - the refund, dispute and customer events Registry stores (`STRIPE_MOVES`
      in `Webhooks.pm`): `charge.refunded`, `charge.refund.updated`,
      `refund.*`, `charge.dispute.*`, `customer.*`
@@ -186,10 +188,11 @@ account wins and a warning is logged.
 | `payment_intent.succeeded` for a payment Registry did not make (no or non-UUID `metadata.payment_id`, no such payment, or not the intent Registry stored), such as SACP's own Terminal or counter sale | 200, logged, ignored |
 | `payment_intent.succeeded` for an intent Registry created and later replaced (listed in the payment's `metadata.superseded_intent_ids`) | nothing settles, staff are alerted, and the `superseded_refund` job refunds it in full (section 6) |
 | `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | the subscription is read from SACP's account with `expand[]=schedule`; only an invoice whose schedule Registry recorded, with `billing_reason` `subscription_create`, `subscription_cycle` or `subscription_update`, marks an instalment row |
+| `subscription_schedule.canceled`, `customer.subscription.deleted` for a schedule Registry made | when its place is still active and instalments are left unbilled, alerts the admins once per schedule and changes nothing (section 6); not one Registry cancelled itself |
 | `account.updated` | mirrors `charges_enabled` and `details_submitted` onto the tenant row, when the account in the event is the one it was delivered for |
 | `refund.updated` for a refund Registry holds as pending | settles that refund (section 6, "Refunds"); once it has succeeded it is also stored and applied to the bookings, as below |
 | a refund (`refund.*`, `charge.refund.updated`, or `charge.refunded` when it lists its refunds) of a payment Registry made for SACP | **stored, then applied**: the row in `registry.webhook_events` keeps the account, tenant and payload, and an `entitlement-stripe-move` run applies it in the background, setting `processed_at`. A succeeded full refund ends the bookings that payment bought and frees their seats; a partial one is recorded against them and leaves them in effect; pending, failed and canceled refunds change nothing. The offer's refund policy does not gate this: Stripe has already moved the money. If the run fails three times, SACP's admins are alerted. |
-| other refund, dispute and customer events (`charge.dispute.*`, `customer.*`, and refunds of payments Registry did not make) | **stored, not applied**: the row keeps the account, tenant and payload, with `processed_at` NULL. Nothing in Registry changes. |
+| other refund, dispute and customer events (`charge.dispute.*`, `customer.*` except `customer.subscription.deleted`, and refunds of payments Registry did not make) | **stored, not applied**: the row keeps the account, tenant and payload, with `processed_at` NULL. Nothing in Registry changes. |
 | anything else | claimed, logged as not handled, 200 |
 
 To see what has been stored unapplied:
@@ -1101,9 +1104,19 @@ Registry's: Registry's email goes out once Stripe has stopped retrying, with
 the pay link, or for `end` to say the place has ended. Decide whether the
 studio wants both.
 
-*Coming (Task 23):* if Stripe cancels a schedule on its own, Registry will
-alert the studio's admins and change nothing itself. Until then a cancelled
-schedule is not reported.
+**If Stripe cancels a schedule anyway.** Registry listens for
+`subscription_schedule.canceled` and `customer.subscription.deleted` on the
+Connect endpoint (add both in 3.2). When one names a schedule Registry made
+for a place that is still active and still has instalments no invoice has
+taken, the studio's admins get one alert: "Stripe cancelled the instalments
+for <child> in <place>; N payments of $X are no longer scheduled. Nothing in
+Registry changed." Registry does not end the place, refund, or make a new
+schedule: an absent schedule says nothing about whether the family should
+keep the place. The studio decides: collect the money some other way, or end
+the place in Registry. The two events for one cancel give one alert, and a
+redelivery gives none. A cancel Registry asked for itself (a drop, an end or
+a transfer) raises no alert, and neither does a place that already ended or a
+schedule that finished billing every part.
 
 ---
 
