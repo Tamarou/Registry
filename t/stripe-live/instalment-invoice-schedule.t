@@ -97,4 +97,34 @@ subtest "an invoice's subscription names the schedule Registry stored" => sub {
         'and its billing_reason is one the Connect webhook accepts as an instalment';
 };
 
+# The fields Registry's missed_payment policy reads from a failed invoice
+# (Webhooks _process_instalment_invoice, Entitlement->apply_missed_payment).
+subtest 'a declined instalment invoice reports what the missed_payment policy reads' => sub {
+    my $bad = $stripe->create_customer({
+        email => 'declined@tamarou.com', 'metadata[purpose]' => 'registry-test-suite' });
+    push @customers, $bad->{id};
+    my $bad_pm = $stripe->_await( $stripe->create_payment_method_async({
+        type => 'card', 'card[token]' => 'tok_chargeCustomerFail' }) );
+    $stripe->_await( $stripe->attach_payment_method_async( $bad_pm->{id}, $bad->{id} ) );
+
+    my $params = Registry::DAO::Payment::instalment_schedule_params({
+        product => $product->{id}, customer => $bad->{id}, payment_method => $bad_pm->{id},
+        revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+        entitlement_id => '00000000-0000-4000-8000-000000000002',
+        instalments => [ { amount_cents => 3333, due_date => '2027-07-01' }, { amount_cents => 3334, due_date => '2027-08-01' } ],
+    });
+    $params->{start_date} = 'now';
+    my $schedule = eval { $stripe->create_subscription_schedule($params) };
+    ok $schedule, 'the schedule was created' or do { diag $@; return };
+    push @schedules, $schedule->{id};
+
+    my $subscription = $stripe->_await( $stripe->retrieve_subscription_async( $schedule->{subscription} ) );
+    my $invoice = $stripe->_await( $stripe->retrieve_invoice_async( $subscription->{latest_invoice} ) );
+    is $invoice->{status}, 'open', 'a declined invoice stays open, so it is still payable';
+    ok exists $invoice->{next_payment_attempt}, 'it reports next_payment_attempt (null when Stripe will not retry)';
+    cmp_ok $invoice->{attempt_count}, '>=', 1, 'and how many attempts were made';
+    like $invoice->{hosted_invoice_url}, qr{^https://}, 'and the hosted page the family pays on';
+    like $invoice->{amount_due}, qr/^\d+$/, 'and what is due';
+};
+
 done_testing;
