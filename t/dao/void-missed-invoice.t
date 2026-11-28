@@ -33,7 +33,7 @@ sub ended ($invoice_id = 'in_missed_1') {
 # Stripe's side: invoice $id is at $status; a void changes it. $on{void_dies}
 # makes the void fail with Stripe's error, the invoice then being at $on{then}.
 sub with_stripe ( $code, $id, $status, %on ) {
-    my @calls;
+    my ( @calls, $void_calls );
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $inv ) {
         push @calls, [ retrieve_invoice => $inv ];
@@ -41,7 +41,7 @@ sub with_stripe ( $code, $id, $status, %on ) {
     };
     local *Registry::Service::Stripe::void_invoice = sub ( $s, $inv, $p = {} ) {
         push @calls, [ void_invoice => $inv, $p ];
-        if ( $on{void_dies} ) { $status = $on{then}; die "Stripe invalid_request_error: Only open invoices can be voided\n" }
+        if ( $on{void_dies} && !( $on{once} && $void_calls++ ) ) { $status = $on{then}; die "Stripe invalid_request_error: Only open invoices can be voided\n" }
         $status = 'void';
         return { id => $inv, object => 'invoice', status => 'void' };
     };
@@ -50,14 +50,15 @@ sub with_stripe ( $code, $id, $status, %on ) {
     return ( \@calls, $result, $@ );
 }
 
-subtest 'an open missed invoice is voided under one key' => sub {
+subtest 'an open missed invoice is voided' => sub {
     my $c = ended();
     my ( $calls, $got ) = with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) },
         'in_missed_1', 'open' );
     is $got, 'in_missed_1', 'the invoice it voided';
     my ($void) = grep { $_->[0] eq 'void_invoice' } @$calls;
     is $void->[1], 'in_missed_1', 'Stripe is asked to void it';
-    is $void->[2]{_idempotency_key}, "void_invoice:" . $c->{entitlement}->id . ":in_missed_1", 'under a key naming the entitlement and invoice';
+    ok !exists $void->[2]{_idempotency_key},
+        'with no idempotency key: Stripe stores a refused request and would replay the refusal on every retry';
 };
 
 subtest 'a paid or voided invoice is left alone' => sub {
@@ -78,6 +79,16 @@ subtest 'a void that lost a race to payment is tolerated, one that failed is not
     ( undef, undef, $err ) = with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) },
         'in_missed_1', 'open', void_dies => 1, then => 'open' );
     like $err, qr/Only open invoices/, 'still open and not voided: the job must retry';
+};
+
+subtest 'a void Stripe refused once voids when the job retries' => sub {
+    my $c = ended();
+    my ( $calls, undef, $err ) = with_stripe( sub {
+        eval { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) };    # the refused attempt: the job dies and retries
+        $c->{payment}->void_missed_invoice( $db, $c->{entitlement} );
+    }, 'in_missed_1', 'open', void_dies => 1, once => 1, then => 'open' );
+    is $err, '', 'the retry succeeds';
+    is scalar( grep { $_->[0] eq 'void_invoice' } @$calls ), 2, 'asking Stripe again, not replaying the refusal';
 };
 
 subtest 'an entitlement not ended for a missed payment asks Stripe nothing' => sub {

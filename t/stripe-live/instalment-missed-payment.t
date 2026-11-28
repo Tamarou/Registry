@@ -102,14 +102,12 @@ subtest "Stripe's last failed attempt reports no next attempt and leaves the inv
     like $last->{hosted_invoice_url}, qr{^https://}, 'and still has its pay link';
 };
 
-# Task 21's cancel job voids an ended place's open invoice, under this key.
-subtest 'an open missed invoice is voided under an idempotency key, and again harmlessly' => sub {
-    my $key = "void_invoice:00000000-0000-4000-8000-0000000000f1:$invoice->{id}";
-    my $voided = $stripe->void_invoice( $invoice->{id}, { _idempotency_key => $key } );
+# Task 21's cancel job voids an ended place's open invoice, with no
+# idempotency key (Stripe would replay a refused void on every retry).
+subtest 'an open missed invoice is voided' => sub {
+    my $voided = $stripe->void_invoice( $invoice->{id} );
     is $voided->{status}, 'void', 'Stripe voids it';
     is $stripe->retrieve_invoice( $invoice->{id} )->{status}, 'void', 'and reports it void';
-    my $again = $stripe->void_invoice( $invoice->{id}, { _idempotency_key => $key } );
-    is $again->{status}, 'void', 'the same key replays the same answer';
 };
 
 done_testing;

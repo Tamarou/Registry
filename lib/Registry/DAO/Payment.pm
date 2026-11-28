@@ -496,8 +496,7 @@ field $_stripe_client = undef;
 
     # An entitlement ended unpaid left its missed invoice open and payable on
     # the family's pay link; a payment then would be money for a place that is
-    # gone. Voids that invoice at Stripe, under one key per entitlement and
-    # invoice. Left alone when it is no longer open (paid, void, uncollectible),
+    # gone. Voids that invoice at Stripe. Left alone when it is no longer open (paid, void, uncollectible),
     # including when it was paid between the look and the void; a void that
     # fails with the invoice still open dies, so the job retries. The invoice
     # id, or undef when nothing was voided.
@@ -507,8 +506,10 @@ field $_stripe_client = undef;
         return undef unless $invoice_id =~ /\Ain_\w+\z/;
         my $client = $self->stripe_client;
         return undef unless ( $client->retrieve_invoice($invoice_id)->{status} // '' ) eq 'open';
-        my $eid = $entitlement->id;
-        try { $client->void_invoice( $invoice_id, { _idempotency_key => "void_invoice:$eid:$invoice_id" } ) }
+        # No idempotency key: Stripe stores an idempotent request's result even when
+        # it failed, so a refusal (a bank payment still processing) would be replayed
+        # on every retry. The status re-read above makes a repeat harmless.
+        try { $client->void_invoice($invoice_id) }
         catch ($e) {
             return undef if ( $client->retrieve_invoice($invoice_id)->{status} // '' ) =~ /\A(?:paid|void|uncollectible)\z/;
             die $e;
