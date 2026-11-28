@@ -137,7 +137,7 @@ subtest 'grace marks past due with its deadline' => sub {
     my ($by) = $db->query( q{SELECT to_char(past_due_since + interval '7 days', 'FMMonth FMDD, YYYY')
                                FROM entitlements WHERE id = ?}, $s->{eid} )->array->@*;
     my $child = $db->query( 'SELECT child_name FROM family_members WHERE id = ?', $e->holder_family_member_id )->array->[0];
-    like payer_mail($s)->[0]{message}, qr/If it is not paid by \Q$by\E, \Q$child\E's place ends\./,
+    like payer_mail($s)->[0]{message}, qr/If it is not paid before [A-Z][a-z]+ \d+, \d{4}, \Q$child\E's place ends\./,
         'the payer is told the deadline';
 };
 
@@ -263,4 +263,16 @@ subtest 'a cancel that cannot be queued alerts the admins' => sub {
     is admin_alerts(), $alerts + 2, 'and the admins are told the schedule was not cancelled';
     ok scalar( grep { $_->{message} =~ /could not queue the cancel/ && $_->{message} =~ /\Q$s->{eid}\E/ }
         @{ $db->select( 'notifications', 'message', { user_id => $admin->id } )->hashes->to_array } ), 'saying which place and why';
+};
+
+subtest 'the grace deadline is a date in the studio zone, ending at the end of that local day' => sub {
+    my $s = setup( { kind => 'grace', days => 7 } );
+    # 2026-07-01 23:30 in the studio's New York, which is already 2 July in UTC.
+    my $created = 1782963000;
+    deliver( 'invoice.payment_failed', invoice($s), created => $created );
+    like payer_mail($s)->[0]{message}, qr/If it is not paid before July 9, 2026, /,
+        'seven days after the local 1 July is the 8th, so it is paid before the 9th';
+    my ($at) = entitlement($s)->grace_deadline($db);
+    is $db->query( q{SELECT ?::timestamptz = '2026-07-09 00:00 America/New_York'::timestamptz}, $at )->array->[0], 1,
+        'and the place ends at local midnight starting the 9th, so the 8th is paid up to its last minute';
 };

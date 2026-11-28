@@ -412,9 +412,8 @@ their failures. It keeps its units and stays in effect while past due.
         my $url      = $invoice->{hosted_invoice_url} // '';
         my $deadline = '';
         if ( $kind eq 'grace' ) {
-            my ($by) = $db->query( q{SELECT to_char(past_due_since + make_interval(days => ?), 'FMMonth FMDD, YYYY')
-                                       FROM entitlements WHERE id = ?}, $days, $eid )->array->@*;
-            $deadline = " If it is not paid by $by, ${child}'s place ends.";
+            my ( undef, $by ) = $self->grace_deadline($db);
+            $deadline = " If it is not paid before $by, ${child}'s place ends.";
         }
 
         $tell->( 'missed', 'An instalment was missed',
@@ -422,6 +421,29 @@ their failures. It keeps its units and stays in effect while past due.
             . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
         $mail->( 'Your instalment could not be collected', "Your $what could not be collected. Pay it here: $url.$deadline" );
         return $kind eq 'grace' ? 'grace' : 'kept';
+    }
+
+    # When a grace policy ends the place, as ( the instant, the date shown to
+    # the family ): the studio's local midnight that starts the day after
+    # (days) days past its earliest unpaid failure, so the last local day to
+    # pay is paid up to its last minute. The studio's zone is its session's
+    # location, UTC when it has none. Empty when it is not past due or its
+    # policy is not grace; the T22 sweep ends a place once the instant is past.
+    method grace_deadline ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $policy = $self->offer_version($db)->policies->{missed_payment} // {};
+        return () unless ( $policy->{kind} // '' ) eq 'grace' && $policy->{days};
+        my ($tz) = @{ $db->query( q{
+            SELECT l.time_zone FROM entitlement_units u
+              JOIN events e ON e.session_resource_id = u.resource_id
+              JOIN locations l ON l.id = e.location_id
+             WHERE u.entitlement_id = ? ORDER BY e.time LIMIT 1
+        }, $id )->array // [] };
+        $tz //= 'UTC';
+        return @{ $db->query( q{
+            WITH d AS (SELECT (past_due_since AT TIME ZONE $1)::date + $2::int + 1 AS day FROM entitlements WHERE id = $3)
+            SELECT (day::timestamp AT TIME ZONE $1)::text, to_char(day, 'FMMonth FMDD, YYYY') FROM d WHERE day IS NOT NULL
+        }, $tz, $policy->{days}, $id )->array // [] };
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed
