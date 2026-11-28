@@ -87,6 +87,23 @@ class Registry::Job::InstalmentReconcile {
                   . _printable($schedule) . ': paid invoice ' . _printable($invoice_id)
                   . ' matches no owed row; Stripe collected it but no payment records it' );
         }
+
+        # An open invoice Stripe has stopped retrying is a final failure whose
+        # webhook was dropped: applied as the webhook would, so the version's
+        # missed_payment policy is not lost with it. Idempotent per invoice.
+        my $open = $stripe->list_invoices(
+            { subscription => $sub_id, status => 'open', limit => 100 } )->{data} // [];
+        for my $invoice ( sort { ( $a->{created} // 0 ) <=> ( $b->{created} // 0 ) } @$open ) {
+            next unless defined $invoice->{id} && !ref $invoice->{id};
+            next unless ( $invoice->{billing_reason} // '' ) =~ /\Asubscription_(?:create|cycle|update)\z/;
+            next if $invoice->{next_payment_attempt} || !( $invoice->{attempt_count} // 0 );
+
+            my $tx = $db->begin;
+            my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
+                $db, { type => 'invoice.payment_failed', data => { object => $invoice } }, $schedule );
+            $tx->commit;
+            Registry::Controller::Webhooks->new( app => $app )->_queue_schedule_cancel( $cancel, $tenant->{slug} ) if $cancel;
+        }
     }
 
     sub _printable ($v) { Registry::Controller::Webhooks::_printable($v) }
