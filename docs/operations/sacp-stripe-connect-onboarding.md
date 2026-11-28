@@ -1053,8 +1053,10 @@ the studio's own Stripe account. When an instalment's card keeps failing,
 Registry acts only once Stripe has stopped retrying that invoice: it applies
 the `missed_payment` policy the version was published with (`keep_and_owe`,
 `end` or `grace`). Registry reads this from the `invoice.payment_failed`
-event: `next_payment_attempt` is null (no retry left) and the invoice
-`status` is still `open`. It does not guess at retries of its own.
+event (or, if the webhook was lost, from the `instalment_reconcile` job
+reading Stripe's open invoices): `next_payment_attempt` is null (no retry
+left) and the invoice `status` is still `open`. It does not guess at retries
+of its own, and dates the past-due mark from the time Stripe's event carries.
 
 Each studio must set this on its own Stripe account (test mode first):
 
@@ -1062,20 +1064,46 @@ Each studio must set this on its own Stripe account (test mode first):
    Billing > Subscriptions and emails > Manage failed payments). Smart
    Retries or a custom schedule both work.
 2. "If all retries for a payment fail": choose **Leave the subscription
-   past-due**. Not "Cancel the subscription" and not "Mark the subscription as
-   unpaid". The later instalments keep billing under `keep_and_owe`, and the
-   invoice must stay payable, because the pay link Registry emails is that
-   invoice's hosted page. If an invoice setting offers a choice for the
-   failed invoice, leave it **as-is**: never void it or mark it uncollectible
-   (Registry then shows that month as closed, and the family cannot pay it).
+   past-due**. Not "Cancel the subscription", not "Mark the subscription as
+   unpaid", and not **Pause the subscription**: a paused subscription
+   generates no further invoices, so later instalments silently stop
+   billing. Under `keep_and_owe` and `grace` the later instalments keep
+   billing and the invoice must stay payable, because the pay link Registry
+   emails is that invoice's hosted page. Leave the failed invoice as it is:
+   never void it or mark it uncollectible by hand (Registry then shows that
+   month as closed and the family cannot pay it). Under `end`, Registry
+   itself voids the open invoice once it has cancelled the schedule.
 3. Do not turn on Stripe **Automations** for subscription payment failures.
    Stripe documents that with Automations `next_payment_attempt` is no
    longer set in `invoice.payment_failed` (it is set on `invoice.updated`),
-   so every failed attempt would look like the last one, and an `end` policy
-   would end a place after its first declined card.
+   so every failed attempt would look like the last one. Registry will not
+   end a place on an attempt count of one (it alerts the studio's admins
+   instead), but under `keep_and_owe` and `grace` it would mark a family past
+   due on their first declined card.
+4. Keep the Connect webhook endpoint on API version `2024-12-18.acacia` (see
+   3.2). Registry reads `invoice.subscription` and `invoice.payment_intent`
+   from that version; a newer endpoint version moves both, and the
+   instalment path then skips the event without a message.
 
-If Stripe cancels a schedule anyway, Registry alerts the studio's admins and
-changes nothing on its own.
+**When Stripe makes one attempt and stops.** Stripe's own documentation lists
+the cases where it does not retry, so the first decline is final and the
+policy applies at once: no payment method on file, a hard decline code from
+the issuer, an India-issued card, a disconnected Connect account, and
+payment methods that do not retry (Cash App Pay, Amazon Pay). Under `end`,
+Registry still refuses to end a place on a single attempt: it alerts the
+admins, who end it by hand if the family really owes it. Under `keep_and_owe`
+and `grace` the policy applies on that first decline.
+
+**Stripe's own emails.** Stripe can send the family its own failed-payment
+and "update your card" emails (Billing > Revenue recovery > Customer
+emails). Those come from the studio's Stripe account and are separate from
+Registry's: Registry's email goes out once Stripe has stopped retrying, with
+the pay link, or for `end` to say the place has ended. Decide whether the
+studio wants both.
+
+*Coming (Task 23):* if Stripe cancels a schedule on its own, Registry will
+alert the studio's admins and change nothing itself. Until then a cancelled
+schedule is not reported.
 
 ---
 
