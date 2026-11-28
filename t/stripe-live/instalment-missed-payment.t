@@ -100,6 +100,16 @@ subtest "Stripe's last failed attempt reports no next attempt and leaves the inv
     is $last->{status}, 'open', 'the invoice is still open';
     cmp_ok $last->{attempt_count}, '>', $seen[0]{attempt_count}, 'after more attempts than the first';
     like $last->{hosted_invoice_url}, qr{^https://}, 'and still has its pay link';
+
+    # What InstalmentReconcile reads: the open invoice, with its last charge expanded.
+    my ($listed) = grep { $_->{id} eq $invoice->{id} }
+        @{ $stripe->list_invoices( { subscription => $sub, status => 'open', limit => 100, 'expand[]' => 'data.charge' } )->{data} // [] };
+    ok $listed, 'the open invoice is listed';
+    is ref $listed->{charge}, 'HASH', 'with its last charge expanded';
+    like $listed->{charge}{created}, qr/^\d+$/, 'and when that attempt was made';
+
+    # What decides whether it is a missed payment: the subscription is still billing.
+    like $stripe->retrieve_subscription($sub)->{status}, qr/^(?:active|past_due|unpaid|canceled)$/, 'the subscription reports a status';
 };
 
 # Task 21's cancel job voids an ended place's open invoice, with no

@@ -92,7 +92,7 @@ class Registry::Job::InstalmentReconcile {
         # webhook was dropped: applied as the webhook would, so the version's
         # missed_payment policy is not lost with it. Idempotent per invoice.
         my $open = $stripe->list_invoices(
-            { subscription => $sub_id, status => 'open', limit => 100 } )->{data} // [];
+            { subscription => $sub_id, status => 'open', limit => 100, 'expand[]' => 'data.charge' } )->{data} // [];
         # "No next attempt" also follows a subscription cancelled by hand, when
         # Stripe turns off collection on its open invoices: that is not a missed
         # payment. Only a subscription still billing, or one Stripe itself
@@ -114,7 +114,9 @@ class Registry::Job::InstalmentReconcile {
 
             my $tx = $db->begin;
             my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
-                $db, { type => 'invoice.payment_failed', data => { object => $invoice } }, $schedule );
+                $db, { type => 'invoice.payment_failed', data => { object => $invoice },
+                    # When the last attempt failed, as Stripe records it: the charge it made.
+                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule );
             $tx->commit;
             Registry::Controller::Webhooks->new( app => $app )->_queue_schedule_cancel( $cancel, $tenant->{slug} ) if $cancel;
         }

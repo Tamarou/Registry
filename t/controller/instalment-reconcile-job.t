@@ -245,4 +245,19 @@ subtest 'an open invoice on a cancelled subscription is not a missed payment' =>
     }
 };
 
+subtest 'past due dates from the last failed charge Stripe reports' => sub {
+    my $sched = 'sub_sched_ir_charge';
+    my $e = build_set( $sched, policy => { kind => 'keep_and_owe' } );
+    my $charged = time - 5 * 86400;
+    run_job( { $sched => 'sub_ir_charge' }, { sub_ir_charge => [ {
+        %{ open_invoice( 'in_ir_charge', 1_700_000_000 ) },
+        charge => { id => 'ch_ir_charge', object => 'charge', created => $charged, status => 'failed' } } ] } );
+    my ($since) = $tdb->query( 'SELECT extract(epoch FROM past_due_since)::bigint FROM entitlements WHERE id = ?', $e->id )->array->@*;
+    is $since, $charged, "past_due_since is the charge's created, not the time the job ran";
+
+    my $b = build_set( 'sub_sched_ir_nocharge', policy => { kind => 'keep_and_owe' } );
+    run_job( { sub_sched_ir_nocharge => 'sub_ir_nocharge' }, { sub_ir_nocharge => [ open_invoice( 'in_ir_nocharge', 1_700_000_000 ) ] } );
+    ok Registry::DAO::Entitlement->find( $tdb, { id => $b->id } )->is_past_due, 'with no charge on the invoice it is past due from now';
+};
+
 done_testing;
