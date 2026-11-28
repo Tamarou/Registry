@@ -683,6 +683,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         $row //= Registry::DAO::Payment->next_unbound_instalment( $db, $schedule ) or do {
             $self->app->log->info(
                 "instalment invoice for schedule $schedule matched no owed row");
+            # Stripe took the money: a row nothing can record it on is news.
+            if ($paid) { require Registry::DAO::Entitlement; Registry::DAO::Entitlement->paid_unmatched( $db, $schedule, $invoice ) }
             return;
         };
 
@@ -695,10 +697,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             Registry::DAO::Payment->find( $db, { id => $row->{id} } )
                 ->record_platform_fee( $db, $invoice );
 
-            # Paid for a place the missed payment already ended: nobody's to undo here.
+            # No longer owed; or paid for a place that ended meanwhile, which the admins are told of.
             require Registry::DAO::Entitlement;
-            Registry::DAO::Entitlement->paid_after_ended( $db, $row->{id}, $invoice );
-            # Paid for a place that owed it: the place is no longer past due on it.
             Registry::DAO::Entitlement->paid_owed( $db, $row->{id}, $invoice );
             return;
         }

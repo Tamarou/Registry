@@ -206,3 +206,58 @@ subtest 'keep_and_owe is never ended by the sweep' => sub {
     is cancel_jobs($s), 0, 'with no cancel queued';
     is_deeply $asked, [], 'asking Stripe nothing';
 };
+
+# A payment on invoice $id of $s's schedule, as Stripe reports it.
+sub pay ( $s, $id ) { deliver( 'invoice.paid', invoice( $s, id => $id, status => 'paid', amount_paid => 3333 ), created => time ) }
+
+sub told ( $s, $like ) {
+    return $db->select( 'notifications', 'count(*)', { user_id => $admin->id, message => { -like => "%$like%$s->{eid}%" } } )->array->[0];
+}
+
+subtest 'a payment after the sweep ended the place alerts the admins, on the first invoice and on a later one' => sub {
+    my $s = setup( { kind => 'grace', days => 7 } );
+    missed( $s, 9 );
+    my $second = "in_grace_second_$s->{eid}";
+    entitlement($s)->mark_past_due( $db, $second, undef );
+    sweep('open');
+    is entitlement($s)->state, 'unpaid', 'the place ended on the first invoice it owed';
+
+    pay( $s, $second );
+    is told( $s, 'after the place had already ended' ), 1, 'the family paying the second invoice alerts the admins';
+    pay( $s, "in_grace_$s->{eid}" );
+    is told( $s, 'after the place had already ended' ), 2, 'and so does the first, once each';
+    pay( $s, $second );
+    is told( $s, 'after the place had already ended' ), 2, 'a redelivery tells no one again';
+};
+
+subtest 'a payment waits for the sweep on the place, then finds it ended' => sub {
+    my $s = setup( { kind => 'grace', days => 7 } );
+    missed( $s, 9 );
+    my $sweeper = $dao->connect_schema($slug)->db;
+    my $tx = $sweeper->begin;
+    $sweeper->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $s->{eid} );
+
+    $db->query(q{SET lock_timeout = '300ms'});
+    my $err = do { local $@; eval { Registry::DAO::Entitlement->paid_owed( $db, $s->{rows}[0], invoice( $s, status => 'paid' ) ); 1 } ? '' : $@ };
+    $db->query('RESET lock_timeout');
+    like $err, qr/lock timeout/, 'the payment is held while the sweep owns the place';
+    ok entitlement($s)->is_past_due, 'and cleared nothing';
+    undef $tx;    # released: the sweep gave the place up
+};
+
+subtest 'an invoice paid after a cancel took its row, matching nothing, alerts the admins once' => sub {
+    my $s = setup( { kind => 'keep_and_owe' } );
+    $db->query( q{UPDATE payments SET status = 'cancelled' WHERE entitlement_id = ? AND instalment_seq > 1}, $s->{eid} );
+    my $child = $db->select( 'family_members', 'child_name', { id => entitlement($s)->holder_family_member_id } )->array->[0];
+
+    pay( $s, 'in_late_one' );
+    is told( $s, 'in_late_one' ), 1, 'the admins are told';
+    my ($msg) = map { $_->{message} } grep { $_->{message} =~ /in_late_one/ }
+        @{ $db->select( 'notifications', 'message', { user_id => $admin->id } )->hashes->to_array };
+    like $msg, qr/\$33\.33/, 'with the amount';
+    like $msg, qr/\Q$child\E/, 'and the child';
+    like $msg, qr/refund .*reinstate|reinstate .*refund/i, 'and what to do by hand';
+    pay( $s, 'in_late_one' );
+    is told( $s, 'in_late_one' ), 1, 'a redelivery tells no one again';
+};
+

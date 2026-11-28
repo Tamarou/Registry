@@ -523,31 +523,43 @@ their failures. It keeps its units and stays in effect while past due.
         Registry::DAO::Notification->alert_admins( $db, $subject, "$message (Entitlement $eid.)", $meta );
     }
 
-    # Row $row_id's invoice $invoice was paid. When the place it was for
-    # already ended unpaid on that very invoice, the family has paid for a
-    # place that is gone: the admins are told to refund it or reinstate the
-    # place by hand. Nothing else changes. True when told.
-    sub paid_after_ended ( $class, $db, $row_id, $invoice ) {
-        $db = $db->db if $db isa Registry::DAO;
-        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
-        return 0 unless $eid;
-        my $self = $class->find( $db, { id => $eid } );
-        return 0 unless $self && $self->state eq 'unpaid' && ( $self->ended_reason // '' ) eq ( $invoice->{id} // '' );
-        $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_after_ended', 'An instalment was paid after its place ended',
-            "Stripe collected instalment invoice $invoice->{id} after the place had already ended for a missed payment. "
-            . 'By hand, refund it or reinstate the place.' );
-        return 1;
-    }
-
-    # Row $row_id's invoice $invoice was paid: that invoice is no longer owed,
-    # and an active entitlement owing nothing else is past due no more. An
-    # ended one keeps what it owed as history.
+    # Row $row_id's invoice $invoice was paid. Under the entitlement's lock,
+    # so it is read as the sweep that may be ending it left it: an active one
+    # no longer owes that invoice (and is past due no more when it owes
+    # nothing else); one ended unpaid on that invoice, or on any it owed, has
+    # been paid for by a family whose place is gone, so the admins are told
+    # once to refund it or reinstate the place by hand. An ended one keeps what
+    # it owed as history. The entitlement, or undef.
     sub paid_owed ( $class, $db, $row_id, $invoice ) {
         $db = $db->db if $db isa Registry::DAO;
         my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
-        my $self = $eid && $class->find( $db, { id => $eid } );
-        $self->clear_past_due( $db, $invoice->{id} ) if $self && $self->state eq 'active';
+        return undef unless $eid;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } ) or return undef;
+        my $paid = $invoice->{id} // '';
+        if ( $self->state eq 'active' ) { $self->clear_past_due( $db, $paid ) }
+        elsif ( $self->state eq 'unpaid'
+                && ( ( $self->ended_reason // '' ) eq $paid || grep { $_ eq $paid } @{ $self->owed_invoice_ids($db) } ) ) {
+            $class->_tell_once( $db, $eid, $paid, 'paid_after_ended', 'An instalment was paid after its place ended',
+                "Stripe collected instalment invoice $paid after the place had already ended for a missed payment. "
+                . 'By hand, refund it or reinstate the place.' );
+        }
         return $self;
+    }
+
+    # Invoice $invoice was paid on $schedule, but no row of it is open to take
+    # it (a cancel settled them, or Stripe billed past the plan): the family
+    # has paid and nothing records it, so the admins are told once per
+    # invoice to refund it or reinstate the place by hand. True when told.
+    sub paid_unmatched ( $class, $db, $schedule, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { stripe_schedule_id => $schedule, entitlement_id => { '!=' => undef } }, { limit => 1 } )->array // [] };
+        my $self = $eid && $class->find( $db, { id => $eid } ) or return 0;
+        my ($what) = $self->_instalment_text( $db, { amount_due => $invoice->{amount_paid} // $invoice->{amount_due} } );
+        $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_unmatched', 'An instalment was paid that no row records',
+            "Stripe collected invoice $invoice->{id}, the $what, but no instalment is open to record it. "
+            . 'By hand, refund it or reinstate the place.' );
+        return 1;
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed
