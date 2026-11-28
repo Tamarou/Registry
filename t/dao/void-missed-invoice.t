@@ -33,16 +33,16 @@ sub ended ($invoice_id = 'in_missed_1') {
 # Stripe's side: invoice $id is at $status; a void changes it. $on{void_dies}
 # makes the void fail with Stripe's error, the invoice then being at $on{then}.
 sub with_stripe ( $code, $id, $status, %on ) {
-    my ( @calls, $void_calls );
+    my ( @calls, $void_calls, %voided );
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $inv ) {
         push @calls, [ retrieve_invoice => $inv ];
-        return { id => $inv, object => 'invoice', status => $status };
+        return { id => $inv, object => 'invoice', status => $voided{$inv} ? 'void' : $status };
     };
     local *Registry::Service::Stripe::void_invoice = sub ( $s, $inv, $p = {} ) {
         push @calls, [ void_invoice => $inv, $p ];
         if ( $on{void_dies} && !( $on{once} && $void_calls++ ) ) { $status = $on{then}; die "Stripe invalid_request_error: Only open invoices can be voided\n" }
-        $status = 'void';
+        $voided{$inv} = 1;
         return { id => $inv, object => 'invoice', status => 'void' };
     };
     local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi } };
@@ -103,4 +103,17 @@ subtest 'the cancel job voids it after the schedule' => sub {
     my ( $calls ) = with_stripe( sub {
         Registry::Job::InstalmentSchedule->new->act_on( $db, $c->{entitlement}, 'cancel_instalment_schedule' ) }, 'in_missed_1', 'open' );
     ok scalar( grep { $_->[0] eq 'void_invoice' } @$calls ), 'the open invoice was voided';
+};
+
+subtest 'every invoice the place still owed is voided, not only the first' => sub {
+    my $c = instalment_checkout( $db, slug => $seller, missed_payment => { kind => 'grace', days => 7 } );
+    $c->{entitlement}->mark_past_due( $db, 'in_owed_first',  '2026-11-01 00:00+00' );
+    $c->{entitlement}->mark_past_due( $db, 'in_owed_second', '2026-11-08 00:00+00' );
+    $c->{entitlement} = $c->{entitlement}->end( $db, 'unpaid', 'in_owed_first' );
+
+    my ( $calls, $got ) = with_stripe( sub { $c->{payment}->void_missed_invoice( $db, $c->{entitlement} ) },
+        'in_owed_first', 'open' );
+    is_deeply [ map { $_->[1] } grep { $_->[0] eq 'void_invoice' } @$calls ], [qw( in_owed_first in_owed_second )],
+        'both open invoices are voided at Stripe, so neither can be paid for a place that is gone';
+    is $got, 'in_owed_first', 'the first is the one reported';
 };

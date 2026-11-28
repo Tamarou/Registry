@@ -485,13 +485,26 @@ field $_stripe_client = undef;
         my $client = $self->stripe_client;
         my $at     = $client->retrieve_subscription_schedule($schedule);
         my $status = $at->{status} // '';
-        return $schedule if $status =~ /\A(?:canceled|completed)\z/;
+        # A completed schedule has billed every part: its rows are what happened.
+        return $schedule if $status eq 'completed';
         if ( $status eq 'released' ) {
             $self->_cancel_released( $raw, $client, $eid, $schedule, $at->{released_subscription} );
-            return $schedule;
         }
-        $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) );
+        elsif ( $status ne 'canceled' ) {
+            $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) );
+        }
+        __PACKAGE__->cancel_unbilled_instalments( $raw, $schedule );
         return $schedule;
+    }
+
+    # Nothing will bill the rows of a cancelled schedule that no invoice has
+    # taken: cancelled, so they are owed by no one. A row Stripe invoiced
+    # stays as it is, for that invoice to settle. The number of rows changed.
+    sub cancel_unbilled_instalments ( $class, $db, $schedule ) {
+        return $db->query( q{
+            UPDATE payments SET status = 'cancelled'
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+        }, $schedule )->rows;
     }
 
     # An entitlement ended unpaid left its missed invoice open and payable on
@@ -504,7 +517,14 @@ field $_stripe_client = undef;
         return undef unless $entitlement->state eq 'unpaid';
         my $invoice_id = $entitlement->ended_reason // '';
         return undef unless $invoice_id =~ /\Ain_\w+\z/;
+        # It ended on the first invoice it owed; it may owe later ones, each as payable.
         my $client = $self->stripe_client;
+        my @voided = grep {defined} map { $self->_void_if_open( $client, $_ ) }
+            $invoice_id, grep { $_ ne $invoice_id } @{ $entitlement->owed_invoice_ids($db) };
+        return $voided[0];
+    }
+
+    method _void_if_open ( $client, $invoice_id ) {
         return undef unless ( $client->retrieve_invoice($invoice_id)->{status} // '' ) eq 'open';
         # No idempotency key: Stripe stores an idempotent request's result even when
         # it failed, so a refusal (a bank payment still processing) would be replayed
