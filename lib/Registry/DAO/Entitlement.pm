@@ -589,6 +589,9 @@ their failures. It keeps its units and stays in effect while past due.
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
         my $eid  = Registry::DAO::Payment->entitlement_for_schedule( $db, $schedule ) or return 0;
+        # Stripe sends two events for one cancel, each in its own transaction:
+        # the second waits here and finds the first's alert.
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
         my $self = $class->find( $db, { id => $eid } ) or return 0;
         return 0 unless $self->state eq 'active';
         return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancelled( $db, $self->payment_id, $eid );

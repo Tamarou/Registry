@@ -16,6 +16,7 @@ use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
@@ -163,4 +164,24 @@ subtest 'only a cancel that leaves instalments unscheduled on an active place al
     $ended->{entitlement}->end( $db, 'unpaid', 'in_x' );
     deliver( schedule_canceled($ended) );
     is scalar( @{ alerts() } ), $seen, 'a place that already ended alerts nothing';
+};
+
+subtest 'two events for one cancel in flight together give one alert' => sub {
+    my $s    = setup();
+    my $seen = @{ alerts() };
+
+    # The first event's transaction is open with its alert uncommitted when the
+    # second arrives on its own connection: it must wait, then find the alert.
+    my $first  = Registry::DAO->new( url => $t_db->uri, schema => $slug )->db;
+    my $second = Registry::DAO->new( url => $t_db->uri, schema => $slug )->db;
+    $second->query(q{SET lock_timeout = '300ms'});
+
+    my $tx = $first->begin;
+    ok Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $first, $s->{sched} ), 'the first event tells the admins';
+    eval { Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $second, $s->{sched} ); 1 };
+    like $@, qr/lock timeout/, 'the second waits on the entitlement rather than reading no alert';
+    $tx->commit;
+
+    Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $second, $s->{sched} );
+    is scalar( @{ alerts() } ), $seen + 1, 'one alert in all';
 };
