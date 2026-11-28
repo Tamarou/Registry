@@ -82,9 +82,9 @@ sub invoice ( $s, %more ) {
     };
 }
 
-sub deliver ( $type, $invoice ) {
+sub deliver ( $type, $invoice, %event ) {
     Test::Registry::StripeWebhook::post_connect( $t, {
-        type => $type, account => $account, data => { object => $invoice } } )->status_is(200);
+        type => $type, account => $account, data => { object => $invoice }, %event } )->status_is(200);
 }
 
 sub entitlement ($s) { Registry::DAO::Entitlement->find( $db, { id => $s->{eid} } ) }
@@ -189,4 +189,13 @@ subtest 'a failure that reports the invoice paid applies nothing' => sub {
     deliver( 'invoice.payment_failed', invoice( $s, status => 'paid' ) );
     is entitlement($s)->state, 'active', 'Stripe says it is paid, whatever order the events came in';
     is cancel_jobs($s), 0, 'no cancel queued';
+};
+
+subtest 'past due dates from when Stripe says the invoice failed' => sub {
+    my $s = setup( { kind => 'keep_and_owe' } );
+    my $created = time - 3 * 86400;
+    deliver( 'invoice.payment_failed', invoice($s), created => $created );
+    my ($since) = $db->query( 'SELECT extract(epoch FROM past_due_since)::bigint FROM entitlements WHERE id = ?',
+        $s->{eid} )->array->@*;
+    is $since, $created, "past_due_since is the event's created, not the delivery time";
 };

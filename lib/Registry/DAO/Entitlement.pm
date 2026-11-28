@@ -331,8 +331,9 @@ their failures. It keeps its units and stays in effect while past due.
     # (next_payment_attempt is set), no longer reports the invoice open (paid,
     # voided), the row is not a failed one, the entitlement is gone or ended,
     # or this invoice was applied already. Locked on the entitlement, so two
-    # deliveries take turns and the second finds the first's mark.
-    sub apply_missed_payment ( $class, $db, $row_id, $invoice ) {
+    # deliveries take turns and the second finds the first's mark. $created is
+    # the Stripe event's time, which dates the past-due mark.
+    sub apply_missed_payment ( $class, $db, $row_id, $invoice, $created = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         return undef if $invoice->{next_payment_attempt} || ( $invoice->{status} // '' ) ne 'open';
         my $invoice_id = $invoice->{id};
@@ -352,7 +353,11 @@ their failures. It keeps its units and stays in effect while past due.
         }
         return undef if $db->select( 'entitlement_past_due_invoices', 1,
             { entitlement_id => $eid, invoice_id => $invoice_id } )->rows;
-        $self->mark_past_due( $db, $invoice_id );
+        # Past due from when Stripe says the failure happened ($created, the
+        # event's epoch seconds), not from when it was delivered here.
+        my ($failed_at) = $db->query( 'SELECT to_timestamp(?)::text', $created )->array->@*
+            if defined $created && !ref $created && $created =~ /\A\d{1,11}\z/;
+        $self->mark_past_due( $db, $invoice_id, $failed_at );
 
         my ($child) = map { $_->child_name } grep {defined}
             Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );

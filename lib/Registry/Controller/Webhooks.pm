@@ -709,7 +709,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         # Stripe's last retry (no next attempt): the version's missed_payment
         # policy applies. The entitlement of an ended one, for its cancel job.
         require Registry::DAO::Entitlement;
-        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice ) // '';
+        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice, $event->{created} ) // '';
         return $applied eq 'ended' ? Registry::DAO::Payment->find( $db, { id => $row->{id} } )->entitlement_id : undef;
     }
 
