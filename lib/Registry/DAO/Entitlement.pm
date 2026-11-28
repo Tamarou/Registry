@@ -442,7 +442,9 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Ends every active place whose grace has run out with its invoices still
-    # unpaid, and returns their ids; the caller queues each schedule cancel.
+    # unpaid, and returns their ids. $ended->($id) is called as each one's end
+    # commits, for the caller to queue its schedule cancel then, not after
+    # the whole sweep.
     # Stripe is the record: each owed invoice is read from $stripe (a client
     # for the studio's account) under the entitlement's lock, so a payment
     # landing meanwhile finds it ended and alerts the admins. A place Stripe
@@ -450,18 +452,33 @@ their failures. It keeps its units and stays in effect while past due.
     # invoice no longer open (voided, uncollectible) is the studio's to
     # decide, so the admins are told once and it is kept. A place whose
     # invoices cannot be read is left for the next run: $failed->($id, $error).
-    sub end_lapsed_grace ( $class, $db, $stripe, $failed = sub { } ) {
+    sub end_lapsed_grace ( $class, $db, $stripe, $failed = sub { }, $ended = sub { } ) {
         $db = $db->db if $db isa Registry::DAO;
         my @ended;
         my $past_due = $db->select( 'entitlements', 'id', { state => 'active', past_due_since => { '!=' => undef } },
             { -asc => 'past_due_since' } )->arrays->flatten->to_array;
         for my $eid (@$past_due) {
             try {
-                push @ended, $eid if $class->_end_if_grace_lapsed( $db, $stripe, $eid );
+                if ( $class->_end_if_grace_lapsed( $db, $stripe, $eid ) ) {
+                    push @ended, $eid;
+                    $ended->($eid);
+                }
             }
             catch ($e) { $failed->( $eid, $e ) }
         }
         return \@ended;
+    }
+
+    # Places ended unpaid whose Stripe schedule is not recorded as cancelled:
+    # a cancel that was never queued or whose queueing was lost. Ids.
+    sub unpaid_with_live_schedule ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT e.id FROM entitlements e JOIN payments p ON p.id = e.payment_id
+             WHERE e.state = 'unpaid'
+               AND EXISTS ( SELECT 1 FROM payments r WHERE r.entitlement_id = e.id AND r.stripe_schedule_id IS NOT NULL )
+               AND NOT COALESCE(p.metadata->'cancelled_schedules', '[]') @> to_jsonb(e.id::text)
+        } )->arrays->flatten->to_array;
     }
 
     sub _end_if_grace_lapsed ( $class, $db, $stripe, $eid ) {

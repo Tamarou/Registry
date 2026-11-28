@@ -36,16 +36,20 @@ class Registry::Job::MissedPaymentGrace {
     }
 
     # The places of $tenant whose grace ran out, ended and their schedules'
-    # cancel queued as the webhook does for an `end` policy.
+    # cancel queued as each ends, as the webhook does for an `end` policy;
+    # then the cancel of any unpaid place whose schedule is still live, which
+    # an earlier run may have ended and lost the queueing of.
     method end_tenant ($app, $tenant) {
-        my $db     = $app->dao( $tenant->{slug} )->db;
-        my $stripe = Registry::Service::Stripe->from_env->for_account( $tenant->{account} );
-        my $ids = Registry::DAO::Entitlement->end_lapsed_grace( $db, $stripe, sub ( $eid, $e ) {
-            ( my $reason = "$e" ) =~ s/\s+/ /g;
-            $app->log->error("missed_payment_grace: tenant $tenant->{slug} entitlement $eid failed: $reason");
-        } );
+        my $db       = $app->dao( $tenant->{slug} )->db;
+        my $stripe   = Registry::Service::Stripe->from_env->for_account( $tenant->{account} );
         my $webhooks = Registry::Controller::Webhooks->new( app => $app );
-        $webhooks->_queue_schedule_cancel( $_, $tenant->{slug} ) for @$ids;
+        my $ids = Registry::DAO::Entitlement->end_lapsed_grace( $db, $stripe,
+            sub ( $eid, $e ) {
+                ( my $reason = "$e" ) =~ s/\s+/ /g;
+                $app->log->error("missed_payment_grace: tenant $tenant->{slug} entitlement $eid failed: $reason");
+            },
+            sub ($eid) { $webhooks->_queue_schedule_cancel( $eid, $tenant->{slug} ) } );
+        $webhooks->_queue_schedule_cancel( $_, $tenant->{slug} ) for Registry::DAO::Entitlement->unpaid_with_live_schedule($db)->@*;
         return [ map { "$tenant->{slug}:$_" } @$ids ];
     }
 }

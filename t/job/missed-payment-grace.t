@@ -261,3 +261,60 @@ subtest 'an invoice paid after a cancel took its row, matching nothing, alerts t
     is told( $s, 'in_late_one' ), 1, 'a redelivery tells no one again';
 };
 
+subtest 'the sweep queues each cancel as its place ends, and re-queues one that was lost' => sub {
+    my ( $one, $two ) = ( setup( { kind => 'grace', days => 7 } ), setup( { kind => 'grace', days => 7 } ) );
+    missed( $_, 9 ) for $one, $two;
+    my $one_queued_when_two_read;
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $id ) {
+            $one_queued_when_two_read = cancel_jobs($one) if $id eq "in_grace_$two->{eid}" && entitlement($one)->state eq 'unpaid';
+            return { id => $id, object => 'invoice', status => 'open', amount_due => 3333 };
+        };
+        my $id = $minion->enqueue('missed_payment_grace');
+        $minion->perform_jobs_in_foreground( { id => $id } );
+    }
+    is $one_queued_when_two_read, 1, 'the first place has its cancel queued before the second is even looked at';
+    is cancel_jobs($_), 1, 'each ended place has its cancel queued' for $one, $two;
+
+    my $lost = setup( { kind => 'grace', days => 7 } );
+    entitlement($lost)->end( $db, 'unpaid', 'in_lost' );
+    is cancel_jobs($lost), 0, 'an unpaid place whose cancel was never queued';
+    sweep('open');
+    is cancel_jobs($lost), 1, 'has it queued by the next sweep';
+
+    my $done = setup( { kind => 'grace', days => 7 } );
+    entitlement($done)->end( $db, 'unpaid', 'in_done' );
+    $db->query( q{UPDATE payments SET metadata = jsonb_set(metadata, '{cancelled_schedules}', to_jsonb(?::text[])) WHERE id = ?},
+        [ $done->{eid} ], $done->{payment}->id );
+    sweep('open');
+    is cancel_jobs($done), 0, 'one whose schedule is recorded cancelled is left alone';
+};
+
+subtest 'one tenant whose Stripe fails does not stop the sweep for the others' => sub {
+    my $other_slug    = "grace_other_$$";
+    my $other_account = "acct_grace_other_$$";
+    Registry::DAO::Tenant->provision( $dao->db, {
+        name => "Grace Other $$", slug => $other_slug, users => [$admin], stripe_connect_account_id => $other_account,
+    } );
+    my $odb = $dao->connect_schema($other_slug)->db;
+    my $c   = instalment_checkout( $odb, missed_payment => { kind => 'grace', days => 7 } );
+    $c->{entitlement}->mark_past_due( $odb, 'in_other_tenant', scalar $odb->query(q{SELECT (now() - interval '9 days')::text})->array->[0] );
+
+    my $s = setup( { kind => 'grace', days => 7 } );
+    missed( $s, 9 );
+
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_invoice = sub ( $client, $id ) {
+            die "Stripe api_connection_error: unreachable\n" if $client->stripe_account eq $account;
+            return { id => $id, object => 'invoice', status => 'open', amount_due => 3333 };
+        };
+        my $id = $minion->enqueue('missed_payment_grace');
+        $minion->perform_jobs_in_foreground( { id => $id } );
+        is $minion->job($id)->info->{state}, 'finished', 'the sweep finished';
+    }
+    is entitlement($s)->state, 'active', "the tenant whose Stripe failed keeps its place for the next run";
+    is Registry::DAO::Entitlement->find( $odb, { id => $c->{entitlement}->id } )->state, 'unpaid',
+        "and the other tenant's lapsed place still ended";
+};
