@@ -249,3 +249,18 @@ subtest 'a payer nobody can email alerts the admins and still applies the policy
     ok entitlement($s)->is_past_due, 'it is past due';
     ok admin_alerts() >= $alerts + 1, 'the admins are told, with no one to email';
 };
+
+subtest 'a cancel that cannot be queued alerts the admins' => sub {
+    my $s = setup( { kind => 'end' } );
+    my $alerts = admin_alerts();
+    {
+        no warnings 'redefine';
+        local *Minion::enqueue = sub { die "minion is down\n" };
+        deliver( 'invoice.payment_failed', invoice($s) );
+    }
+    is entitlement($s)->state, 'unpaid', 'the place still ended';
+    # one for the ended place, one for the schedule left running
+    is admin_alerts(), $alerts + 2, 'and the admins are told the schedule was not cancelled';
+    ok scalar( grep { $_->{message} =~ /could not queue the cancel/ && $_->{message} =~ /\Q$s->{eid}\E/ }
+        @{ $db->select( 'notifications', 'message', { user_id => $admin->id } )->hashes->to_array } ), 'saying which place and why';
+};

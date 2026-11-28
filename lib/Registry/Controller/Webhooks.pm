@@ -396,13 +396,24 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     }
 
     # Queues the cancel of entitlement $eid's instalment schedule. The entitlement
-    # is already ended, so a failure here is logged: the job's own alert covers
-    # Stripe failing, and a studio can cancel the schedule by hand.
+    # is already ended and committed, so a failure to queue cannot undo it: the
+    # tenant's admins are told, since the schedule would keep billing.
     method _queue_schedule_cancel ($eid, $slug) {
         require Registry::Job::InstalmentSchedule;
         try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
                 cancel_instalment_schedule => $eid, $slug ) }
-        catch ($e) { $self->app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e") }
+        catch ($e) {
+            $self->app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e");
+            try {
+                require Registry::DAO::Notification;
+                Registry::DAO::Notification->alert_admins( $self->app->dao('registry')->connect_schema($slug)->db,
+                    'Instalments were not cancelled',
+                    "Registry ended entitlement $eid for a missed payment but could not queue the cancel of its "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "dashboard, or ask Registry support. ($e)", { entitlement_id => $eid } );
+            }
+            catch ($e2) { $self->app->log->error("could not alert the admins of tenant $slug about entitlement $eid: $e2") }
+        }
     }
 
     # The settlement itself: claim, work, commit. Nothing here reaches the
