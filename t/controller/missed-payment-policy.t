@@ -21,6 +21,7 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::Tenant;
 use Registry::Service::Stripe;
 use Mojo::Promise;
+use Mojo::JSON;
 
 local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_local_platform_missed';
 local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_connect_missed';
@@ -88,6 +89,10 @@ sub deliver ( $type, $invoice, %event ) {
 }
 
 sub entitlement ($s) { Registry::DAO::Entitlement->find( $db, { id => $s->{eid} } ) }
+
+sub admin_alerts ($s = undef) {
+    return $db->select( 'notifications', 'count(*)', { user_id => $admin->id } )->array->[0];
+}
 
 sub payer_mail ($s) {
     return $db->select( 'notifications', [qw( subject message )], { user_id => $s->{parent}->id } )->hashes->to_array;
@@ -198,4 +203,49 @@ subtest 'past due dates from when Stripe says the invoice failed' => sub {
     my ($since) = $db->query( 'SELECT extract(epoch FROM past_due_since)::bigint FROM entitlements WHERE id = ?',
         $s->{eid} )->array->@*;
     is $since, $created, "past_due_since is the event's created, not the delivery time";
+};
+
+subtest 'end tells the payer the place ended, without a pay link, and alerts the admins' => sub {
+    my $s = setup( { kind => 'end' } );
+    my $alerts = admin_alerts();
+    deliver( 'invoice.payment_failed', invoice($s) );
+    is scalar( @{ payer_mail($s) } ), 1, 'the payer is emailed';
+    like payer_mail($s)->[0]{message}, qr/place .*ended|ended/i, 'it says the place ended';
+    unlike payer_mail($s)->[0]{message}, qr/\Q$s->{url}\E|https?:/, 'with no pay link';
+    is admin_alerts(), $alerts + 1, 'and the admins are alerted';
+};
+
+subtest 'end does not end on a first attempt that Stripe stopped, and alerts instead' => sub {
+    my $s = setup( { kind => 'end' } );
+    my $alerts = admin_alerts();
+    deliver( 'invoice.payment_failed', invoice( $s, attempt_count => 1 ) ) for 1 .. 2;
+    is entitlement($s)->state, 'active', 'still active: one attempt may be Automations hiding the retries';
+    is admin_alerts(), $alerts + 1, 'the admins are alerted once';
+    is cancel_jobs($s), 0, 'no cancel queued';
+};
+
+subtest 'a policy the code cannot apply alerts and changes nothing' => sub {
+    # The database refuses an unknown kind, so only a grace without its days can reach here.
+    for my $bad ( { kind => 'grace' } ) {
+        my $s = setup( { kind => 'keep_and_owe' } );
+        # Published versions are immutable, and the vocabulary refuses these; so the trigger is lifted for this one write.
+        $db->query('ALTER TABLE offer_versions DISABLE TRIGGER offer_versions_immutable');
+        $db->query( q{UPDATE offer_versions SET policies = jsonb_set(policies, '{missed_payment}', ?::jsonb) WHERE id = ?},
+            Mojo::JSON::encode_json($bad), $s->{version}->id );
+        $db->query('ALTER TABLE offer_versions ENABLE TRIGGER offer_versions_immutable');
+        my $alerts = admin_alerts();
+        deliver( 'invoice.payment_failed', invoice($s) );
+        ok !entitlement($s)->is_past_due && entitlement($s)->state eq 'active', "$bad->{kind} without what it needs: no change";
+        is admin_alerts(), $alerts + 1, 'the admins are alerted';
+        is scalar( @{ payer_mail($s) } ), 0, 'and no email goes out';
+    }
+};
+
+subtest 'a payer nobody can email alerts the admins and still applies the policy' => sub {
+    my $s = setup( { kind => 'keep_and_owe' } );
+    $db->query( 'UPDATE entitlements SET payer_user_id = NULL WHERE id = ?', $s->{eid} );
+    my $alerts = admin_alerts();
+    deliver( 'invoice.payment_failed', invoice($s) );
+    ok entitlement($s)->is_past_due, 'it is past due';
+    ok admin_alerts() >= $alerts + 1, 'the admins are told, with no one to email';
 };

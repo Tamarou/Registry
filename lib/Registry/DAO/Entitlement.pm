@@ -346,18 +346,7 @@ their failures. It keeps its units and stays in effect while past due.
         return undef unless $self && $self->state eq 'active';
 
         my $policy = $self->offer_version($db)->policies->{missed_payment} or return undef;
-        my $kind   = $policy->{kind};
-        if ( $kind eq 'end' ) {
-            $self->end( $db, 'unpaid', $invoice_id );
-            return 'ended';
-        }
-        return undef if $db->select( 'entitlement_past_due_invoices', 1,
-            { entitlement_id => $eid, invoice_id => $invoice_id } )->rows;
-        # Past due from when Stripe says the failure happened ($created, the
-        # event's epoch seconds), not from when it was delivered here.
-        my ($failed_at) = $db->query( 'SELECT to_timestamp(?)::text', $created )->array->@*
-            if defined $created && !ref $created && $created =~ /\A\d{1,11}\z/;
-        $self->mark_past_due( $db, $invoice_id, $failed_at );
+        my $kind   = $policy->{kind} // '';
 
         my ($child) = map { $_->child_name } grep {defined}
             Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );
@@ -365,26 +354,73 @@ their failures. It keeps its units and stays in effect while past due.
         my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
         $place //= 'the booking';
         my $what = sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place );
-        my $url  = $invoice->{hosted_invoice_url} // '';
+        require Registry::DAO::Notification;
 
+        # Told once per invoice and reason: a redelivery finds the first telling.
+        my $tell = sub ( $why, $subject, $message ) {
+            my $meta = { entitlement_id => $eid, invoice_id => $invoice_id, why => $why };
+            return if $db->query( 'SELECT 1 FROM notifications WHERE metadata @> ?::jsonb', { json => $meta } )->rows;
+            Registry::DAO::Notification->alert_admins( $db, $subject, "$message (Entitlement $eid.)", $meta );
+        };
+
+        my $days = $policy->{days};
+        unless ( $kind =~ /\A(?:keep_and_owe|end|grace)\z/ && ( $kind ne 'grace' || ( defined $days && $days =~ /\A[1-9]\d*\z/ ) ) ) {
+            $tell->( 'policy', 'A missed instalment has no usable policy',
+                "Stripe could not collect the $what, but its offer's missed_payment policy is not one Registry can apply, so nothing was changed." );
+            return undef;
+        }
+
+        # Stripe stopped after one attempt. Under Stripe's Automations
+        # next_payment_attempt is never set on this event, so a first failure
+        # looks final: ending a place on it would be a guess.
+        if ( $kind eq 'end' && ( $invoice->{attempt_count} // 0 ) <= 1 ) {
+            $tell->( 'first_attempt', 'A missed instalment was not ended',
+                "Stripe stopped after one attempt at the $what, so Registry did not end the place: "
+                . 'check the studio Stripe retry settings (not Automations), then end it by hand if it is owed.' );
+            return undef;
+        }
+
+        my $payer = $self->payer_user_id // $self->holder_user_id;
+        my $mail  = sub ( $subject, $message ) {
+            return Registry::DAO::Notification->create( $db, {
+                user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
+                metadata => { entitlement_id => $eid, invoice_id => $invoice_id },
+            } ) if $payer;
+            $tell->( 'no_payer', 'A missed instalment could not be emailed',
+                "Nobody holds or pays for this place, so the family was not told about the $what." );
+        };
+
+        if ( $kind eq 'end' ) {
+            $self->end( $db, 'unpaid', $invoice_id );
+            $mail->( 'Your place has ended',
+                "Your $what could not be collected after Stripe's last retry, so the place has ended." );
+            $tell->( 'ended', 'An instalment was missed and the place ended',
+                "Stripe could not collect the $what after its last retry, so the place ended." );
+            return 'ended';
+        }
+
+        return undef if $db->select( 'entitlement_past_due_invoices', 1,
+            { entitlement_id => $eid, invoice_id => $invoice_id } )->rows;
+
+        # Past due from when Stripe says the failure happened ($created, the
+        # event's epoch seconds), not from when it was delivered here.
+        my $failed_at;
+        ($failed_at) = $db->query( 'SELECT to_timestamp(?)::text', $created )->array->@*
+            if defined $created && !ref $created && $created =~ /\A\d{1,11}\z/;
+        $self->mark_past_due( $db, $invoice_id, $failed_at );
+
+        my $url      = $invoice->{hosted_invoice_url} // '';
         my $deadline = '';
         if ( $kind eq 'grace' ) {
             my ($by) = $db->query( q{SELECT to_char(past_due_since + make_interval(days => ?), 'FMMonth FMDD, YYYY')
-                                       FROM entitlements WHERE id = ?}, $policy->{days}, $eid )->array->@*;
+                                       FROM entitlements WHERE id = ?}, $days, $eid )->array->@*;
             $deadline = " If it is not paid by $by, ${child}'s place ends.";
         }
 
-        require Registry::DAO::Notification;
-        Registry::DAO::Notification->alert_admins( $db, 'An instalment was missed',
+        $tell->( 'missed', 'An instalment was missed',
             "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
-            . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' )
-            . " (Entitlement $eid.)", { entitlement_id => $eid } );
-        Registry::DAO::Notification->create( $db, {
-            user_id => $self->payer_user_id // $self->holder_user_id, type => 'general', channel => 'email',
-            subject => 'Your instalment could not be collected',
-            message => "Your $what could not be collected. Pay it here: $url.$deadline",
-            metadata => { entitlement_id => $eid, invoice_id => $invoice_id },
-        } );
+            . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
+        $mail->( 'Your instalment could not be collected', "Your $what could not be collected. Pay it here: $url.$deadline" );
         return $kind eq 'grace' ? 'grace' : 'kept';
     }
 
