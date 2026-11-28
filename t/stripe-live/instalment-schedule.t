@@ -260,8 +260,11 @@ subtest 'stripe cancels the subscription a released schedule let go of' => sub {
     my $key = "cancel_subscription:$ENTITLEMENT:$$:" . time;
     my $cancelled = $stripe->cancel_subscription( $sub, { _idempotency_key => $key } );
     is $cancelled->{status}, 'canceled', 'the cancel Registry sends is accepted';
-    is $stripe->cancel_subscription( $sub, { _idempotency_key => $key } )->{status}, 'canceled',
-        'and a retry under the same key answers the same';
+    # Stripe honours idempotency keys on POST only: a second DELETE of a
+    # cancelled subscription is "No such subscription". So a retry of
+    # Payment::_cancel_released reads the status first and stops here.
+    is $stripe->retrieve_subscription($sub)->{status}, 'canceled',
+        'a retry reads it as already cancelled, which is where _cancel_released stops';
 };
 
 subtest 'schedule is not on the platform account' => sub {
