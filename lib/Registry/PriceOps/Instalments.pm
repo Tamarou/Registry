@@ -7,7 +7,7 @@ use utf8;
 use Exporter 'import';
 use DateTime;
 
-our @EXPORT_OK = qw( due_dates parts fits );
+our @EXPORT_OK = qw( due_dates parts fits phase_dates );
 
 my %MONTHS = ( monthly => 1, quarterly => 3 );
 
@@ -21,6 +21,18 @@ sub due_dates ( $plan, $first_date ) {
     die "unknown cadence '$cadence'\n" unless $cadence eq 'weekly' || $MONTHS{$cadence};
     return [ map {
         $cadence eq 'weekly' ? _plus_days( $first_date, 7 * $_ ) : _month_part( $first_date, $MONTHS{$cadence}, $_ )
+    } 0 .. $count - 1 ];
+}
+
+# The dates a Stripe schedule phase of $count iterations bills from its start,
+# which Stripe reports: weekly every seven days, monthly and quarterly a whole
+# number of months from the start, clamped, as Stripe bills an anchor.
+sub phase_dates ( $cadence, $start, $count ) {
+    die "unknown cadence '$cadence'\n" unless $cadence eq 'weekly' || $MONTHS{$cadence};
+    return [ map {
+        $cadence eq 'weekly'
+            ? _plus_days( $start, 7 * $_ )
+            : _date($start)->add( months => $MONTHS{$cadence} * $_, end_of_month => 'limit' )->ymd
     } 0 .. $count - 1 ];
 }
 

@@ -5,7 +5,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use Registry::PriceOps::Instalments qw( due_dates parts fits );
+use Registry::PriceOps::Instalments qw( due_dates parts fits phase_dates );
 
 subtest 'weekly due dates are seven days apart' => sub {
     is_deeply due_dates( { count => 3, cadence => 'weekly' }, '2027-05-31' ), [qw( 2027-05-31 2027-06-07 2027-06-14 )];
@@ -22,6 +22,14 @@ subtest 'part one is the first date; the rest anchor on part two, as Stripe bill
         [qw( 2027-01-15 2027-02-15 2027-03-15 2027-04-15 )], 'a mid-month date is unmoved';
     is_deeply due_dates( { count => 2, cadence => 'quarterly' }, '2027-11-30' ), [qw( 2027-11-30 2028-02-29 )];
     is_deeply due_dates( { count => 1, cadence => 'monthly' }, '2027-01-31' ), [qw( 2027-01-31 )], 'one part is just the first';
+};
+
+subtest 'a schedule phase bills from its own start, a whole interval at a time' => sub {
+    is_deeply phase_dates( weekly    => '2027-02-28', 3 ), [qw( 2027-02-28 2027-03-07 2027-03-14 )];
+    is_deeply phase_dates( monthly   => '2027-02-28', 3 ), [qw( 2027-02-28 2027-03-28 2027-04-28 )];
+    is_deeply phase_dates( monthly   => '2027-01-31', 3 ), [qw( 2027-01-31 2027-02-28 2027-03-31 )], 'anchored on its start, not the one before';
+    is_deeply phase_dates( quarterly => '2027-04-30', 2 ), [qw( 2027-04-30 2027-07-30 )];
+    is_deeply phase_dates( monthly   => '2027-03-15', 1 ), [qw( 2027-03-15 )];
 };
 
 subtest 'parts split evenly with the remainder on the last' => sub {

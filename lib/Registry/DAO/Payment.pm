@@ -8,6 +8,7 @@ class Registry::DAO::Payment :isa(Registry::DAO::Object) {
 use Registry::Service::Stripe;
 use Registry::PriceOps::RevenueShare;
 use Registry::PriceOps::PlatformTerms ();
+use Registry::PriceOps::Instalments ();
 use Mojo::JSON qw(encode_json from_json);
 use Mojo::Promise ();
 use experimental 'keyword_any';
@@ -216,6 +217,24 @@ field $_stripe_client = undef;
         return \%params;
     }
 
+    # The dates Stripe will charge a schedule's instalments, from the phases it
+    # reports: each phase's start and its iterations. Undef when it reports
+    # none we can read (or not $count of them): the estimate then stands.
+    # shortcut: dates inside a phase are counted from its reported start, as
+    # Stripe bills an anchor; read the upcoming invoices if that is ever wrong.
+    sub schedule_charge_dates ( $cadence, $schedule, $count ) {
+        my @phases = @{ $schedule->{phases} // [] } or return undef;
+        my @dates;
+        for my $p (@phases) {
+            my ( $start, $n ) = @$p{qw( start_date iterations )};
+            return undef unless defined $start && $start =~ /\A[0-9]+\z/a && defined $n && $n =~ /\A[1-9][0-9]*\z/a;
+            my @t = gmtime $start;
+            push @dates, @{ Registry::PriceOps::Instalments::phase_dates(
+                $cadence, sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ), $n ) };
+        }
+        return @dates == $count ? \@dates : undef;
+    }
+
     # YYYY-MM-DD to an epoch second, which is what Stripe takes. Noon UTC rather
     # than midnight, so a timezone offset cannot move a due date onto the
     # previous day and charge a family a month early.
@@ -357,6 +376,23 @@ field $_stripe_client = undef;
             _idempotency_key => "instalment_schedule:$eid:schedule",
         } );
 
+        # Stripe is the source of truth for when a family is charged: our dates
+        # were an estimate, and where Stripe's differ its are stored, logged and
+        # told to the studio (below, once the rows are committed).
+        my $charged = schedule_charge_dates( $plan->{cadence}, $schedule, scalar @remaining );
+        my @estimate = map { $_->{due_date} } @remaining;
+        my @changed;
+        for my $i ( 0 .. $#remaining ) {
+            next unless $charged && $charged->[$i] ne $remaining[$i]{due_date};
+            push @changed, $i;
+            $remaining[$i]{due_date} = $charged->[$i];
+        }
+        if (@changed) {
+            my ($at) = grep { $metadata->{lines}[$_] == $line } 0 .. $#{ $metadata->{lines} };
+            $raw->query( q{UPDATE payments SET metadata = jsonb_set(metadata, ?::text[], to_jsonb(?::text)) WHERE id = ?},
+                "{lines,$at,parts," . ( $_ + 1 ) . ",due_date}", $remaining[$_]{due_date}, $id ) for @changed;
+        }
+
         # Recorded in one transaction. A crash before the COMMIT leaves a
         # schedule at Stripe with no record here; the retry's Idempotency-Key
         # gets that same schedule back, so it is recorded once.
@@ -388,6 +424,20 @@ field $_stripe_client = undef;
         }
 
         $txn->commit;
+
+        if (@changed) {
+            warn sprintf "Stripe will charge entitlement %s's instalments on %s, not %s\n",
+                $eid, join( ', ', @$charged ), join( ', ', @estimate );
+            my ($child) = @{ $raw->select( 'family_members', 'child_name',
+                { id => $entitlement->holder_family_member_id } )->array // [] };
+            my ($session) = @{ $raw->select( 'resources', 'name', { id => $line->{resource_id} } )->array // [] };
+            require Registry::DAO::Notification;
+            Registry::DAO::Notification->alert_admins( $raw, 'Instalment dates changed',
+                sprintf( 'The instalments for %s in %s will be charged by Stripe on %s, not on the dates '
+                       . 'shown to the family when they enrolled (%s). The family\'s dates now follow Stripe\'s. (Entitlement %s.)',
+                    $child // 'a child', $session // 'a session', join( ', ', @$charged ), join( ', ', @estimate ), $eid ),
+                { entitlement_id => $eid } );
+        }
         return $schedule->{id};
     }
 
