@@ -108,20 +108,19 @@ sub advance ( $clock, $to ) {
 }
 
 # Registry's schedule for a child's $100 in $count on $cadence, made at 13:00
-# UTC on the checkout date $first as schedule_instalments_for makes it, then
-# run by a test clock past each later due date. Returns the schedule and,
-# for each invoice Stripe raised other than the $0 opening one, [ its date,
-# its subtotal, how many proration lines it has ].
+# UTC on the checkout date $first, starting on part two's due date as
+# schedule_instalments_for makes it, then run by a test clock past each later
+# due date. Returns the schedule, the parts, and for each invoice Stripe
+# raised [ its date, its subtotal, how many proration lines it has ].
 my $ENTITLEMENT = '00000000-0000-4000-8000-0000000000e1';
 my $last_customer;
 sub billed ( $cadence, $first, $count = 3, $past_the_end = 0 ) {
     my $parts = Registry::PriceOps::Instalments::parts( 10000, { count => $count, cadence => $cadence }, $first );
-    my $start = Registry::DAO::Payment::instalment_schedule_start( $cadence, $parts, $first );
     my ( $clock, $cus, $card ) = clocked_customer( noon($first) + 3600 );
     my $made = $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
         product => $product->{id}, customer => $cus, payment_method => $card,
         revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp',
-        cadence => $cadence, entitlement_id => $ENTITLEMENT, start => $start,
+        cadence => $cadence, entitlement_id => $ENTITLEMENT,
         instalments => [ @{$parts}[ 1 .. $#$parts ] ],
     } ) );
     advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 1 .. $#$parts ];
@@ -135,12 +134,19 @@ sub billed ( $cadence, $first, $count = 3, $past_the_end = 0 ) {
     $last_customer = $cus;
     return ( $made, $parts, [ map { [ ymd( $_->{created} ), $_->{subtotal},
                   scalar grep { $_->{proration} } @{ $_->{lines}{data} // [] } ] }
-        sort { $a->{created} <=> $b->{created} }
-        grep { !Registry::DAO::Payment::is_opening_invoice($_) } @$invoices ] );
+        sort { $a->{created} <=> $b->{created} } @$invoices ] );
 }
 
 # What the family was shown: each later part's due date and amount, unprorated.
 sub shown ($parts) { [ map { [ $_->{due_date}, $_->{amount_cents}, 0 ] } @{$parts}[ 1 .. $#$parts ] ] }
+
+# Stripe is the source of truth: the dates Registry would store from the
+# schedule Stripe made (Payment::schedule_charge_dates) are the dates of the
+# invoices it raised.
+sub stored_dates_are_charged ( $cadence, $made, $parts, $charged ) {
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( $cadence, $made, $#$parts ),
+        [ map { $_->[0] } @$charged ], 'the dates Registry stores from the schedule are the invoices\' dates';
+}
 
 # Each phase's price, as Stripe stored it: [ unit_amount, interval, interval_count ].
 sub stored_prices ( $schedule ) {
@@ -163,27 +169,31 @@ subtest 'stripe accepts a weekly schedule on a connected account' => sub {
     is_deeply stored_prices($made), [ [ 3333, 'week', 1 ], [ 3334, 'week', 1 ] ],
         'the even share and the remainder, every week';
     is_deeply $charged, shown($parts), 'Stripe charged each part on its stored due date, unprorated';
+    stored_dates_are_charged( weekly => $made, $parts, $charged );
 };
 
 subtest 'stripe accepts a quarterly schedule on a connected account' => sub {
     my ( $made, $parts, $charged ) = eval { billed( quarterly => '2027-01-31' ) };
     ok $made, 'the quarterly schedule was created and run' or do { diag $@; return };
-    is_deeply stored_prices($made), [ [ 0, 'month', 3 ], [ 3333, 'month', 3 ], [ 3334, 'month', 3 ] ],
-        'a $0 opening quarter, then every three months, not every month';
-    is_deeply $charged, shown($parts), 'charged Apr 30 and Jul 31, as Instalments::due_dates has them';
+    is_deeply stored_prices($made), [ [ 3333, 'month', 3 ], [ 3334, 'month', 3 ] ],
+        'every three months, not every month';
+    is_deeply $charged, shown($parts), 'charged Apr 30 and Jul 30, as Instalments::due_dates has them';
+    stored_dates_are_charged( quarterly => $made, $parts, $charged );
 };
 
 subtest 'stripe charges month-end instalments on their stored due dates' => sub {
     my ( $made, $parts, $charged ) = eval { billed( monthly => '2027-01-31', 4 ) };
-    ok $made, 'started on the checkout date' or do { diag $@; return };
-    is_deeply $charged, shown($parts), 'Feb 28, Mar 31 and Apr 30, unprorated';
+    ok $made, 'started on part two' or do { diag $@; return };
+    is_deeply $charged, shown($parts), 'Feb 28, Mar 28 and Apr 28, unprorated';
+    stored_dates_are_charged( monthly => $made, $parts, $charged );
 };
 
 # $100 in three is 33.33, 33.33, 33.34: a phase change before the last part.
-subtest 'a month-end schedule bills nothing more after its last part' => sub {
+subtest 'a month-end schedule with unequal parts bills nothing more after its last part' => sub {
     my ( $made, $parts, $charged ) = eval { billed( monthly => '2027-01-31', 3, 1 ) };
     ok $made, 'run a month past its last due date' or do { diag $@; return };
-    is_deeply $charged, shown($parts), 'Feb 28 and Mar 31 only, unprorated: no invoice on Apr 30';
+    is_deeply $charged, shown($parts), 'Feb 28 and Mar 28 only, unprorated: no invoice on Apr 28';
+    stored_dates_are_charged( monthly => $made, $parts, $charged );
     is $stripe->retrieve_subscription_schedule( $made->{id} )->{status}, 'completed', 'the schedule completed';
     is $stripe->_await( $stripe->retrieve_customer_async($last_customer) )->{balance}, 0,
         'and left the family no credit or debit balance';
@@ -193,6 +203,7 @@ subtest 'stripe charges a mid-month plan from part two on its stored due dates' 
     my ( $made, $parts, $charged ) = eval { billed( monthly => '2027-01-15' ) };
     ok $made, 'started on part two' or do { diag $@; return };
     is_deeply $charged, shown($parts), 'Feb 15 and Mar 15, unprorated';
+    stored_dates_are_charged( monthly => $made, $parts, $charged );
 };
 
 subtest 'stripe accepts fifty-two weekly parts' => sub {
@@ -201,7 +212,6 @@ subtest 'stripe accepts fifty-two weekly parts' => sub {
     my $made = eval { $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
         product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
         revenue_share_pct => 2.5, currency => 'usd', cadence => 'weekly', entitlement_id => $ENTITLEMENT,
-        start => Registry::DAO::Payment::instalment_schedule_start( weekly => $parts, $first ),
         instalments => [ @{$parts}[ 1 .. $#$parts ] ],
     } ) ) };
     ok $made, 'it was created' or do { diag $@; return };
