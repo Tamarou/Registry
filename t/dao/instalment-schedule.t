@@ -298,6 +298,30 @@ subtest 'dates Stripe reports across a phase of several iterations are stored, a
     is $db->select( 'notifications', ['id'], { user_id => $admin->id } )->rows, 0, 'and no one told';
 };
 
+# The rows and the alert commit together: a failure telling the admins leaves
+# nothing recorded, so the retry records the rows and tells them, once.
+subtest 'a failed alert leaves no rows, and the retry records them and alerts once' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'atomic-admin', user_type => 'admin' } );
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-01-31' );
+    my @phases = ( phase_at( '2027-03-01', '2027-04-01' ), phase_at( '2027-04-01', '2027-05-01' ) );
+    $db->query( q{CREATE FUNCTION refuse_dates_alert() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'notifications are down'; END $$} );
+    $db->query( q{CREATE TRIGGER refuse_dates_alert BEFORE INSERT ON notifications
+        FOR EACH ROW WHEN (NEW.subject = 'Instalment dates changed') EXECUTE FUNCTION refuse_dates_alert()} );
+    local $SIG{__WARN__} = sub { };
+    my $died = !eval { with_stripe( sub { $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) },
+        sub { undef }, phases => \@phases ); 1 };
+    ok $died, 'the run fails';
+    is_deeply rows($c), [], 'and records no instalment';
+    $db->query('DROP TRIGGER refuse_dates_alert ON notifications');
+
+    with_stripe( sub { Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )
+            ->schedule_instalments_for( $db, $c->{entitlement} ) }, sub { undef }, phases => \@phases );
+    is_deeply [ map { $_->{due_date} } rows($c)->@* ], [qw( 2027-03-01 2027-04-01 )], 'the retry records Stripe\'s dates';
+    is $db->select( 'notifications', ['id'], { user_id => $admin->id, subject => 'Instalment dates changed' } )->rows, 1,
+        'and the admins are told once';
+};
+
 subtest 'a schedule with no dates Registry can read keeps the estimate, and says so' => sub {
     my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-01-31' );
     my @warned;

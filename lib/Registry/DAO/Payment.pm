@@ -425,8 +425,8 @@ field $_stripe_client = undef;
             } );
         }
 
-        $txn->commit;
-
+        # Told in the transaction that records the rows, so neither can happen
+        # without the other: a failure here retries both.
         if (@changed) {
             warn sprintf "Stripe will charge entitlement %s's instalments on %s, not %s\n",
                 $eid, join( ', ', @$charged ), join( ', ', @estimate );
@@ -440,6 +440,7 @@ field $_stripe_client = undef;
                     $child // 'a child', $session // 'a session', join( ', ', @$charged ), join( ', ', @estimate ), $eid ),
                 { entitlement_id => $eid } );
         }
+        $txn->commit;
         return $schedule->{id};
     }
 
