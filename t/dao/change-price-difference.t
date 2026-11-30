@@ -291,4 +291,75 @@ subtest 'the refund is limited to this entitlement\'s own share and comes from t
         'the later payment gives back its 3000 of difference, not its fee; the checkout payment the rest';
 };
 
+subtest 'a target that went off sale after the hold refunds the charge and keeps the seat' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ( $run ) = decided( $e, $target );
+    charged( held($run) );
+    $studio->query( q{UPDATE events SET status = 'closed' WHERE session_resource_id = ?}, $target->id );
+    ok !$target->on_sale($studio), 'the target is no longer on sale';
+
+    @refunds = ();
+    my $done = completed($run);
+    ok $done->{errors}, 'the change is refused';
+    is reread($e)->state, 'active', 'the entitlement is where it was';
+    is $studio->select( 'entitlements', 'count(*)', { transferred_from_entitlement_id => $e->id } )->array->[0], 0,
+        'and nothing was transferred';
+    my ($charge) = change_payments($run)->@*;
+    is_deeply [ map { [ $_->{payment_intent}, $_->{amount} ] } @refunds ],
+        [ [ 'pi_cpd_' . $charge->{id}, 4000 ] ], 'the whole charge is refunded';
+    is $studio->select( 'holds', 'state', { workflow_run_id => $run->id } )->array->[0], 'released', 'the hold is let go';
+};
+
+subtest 'a target the child already holds refunds the charge' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ( $run ) = decided( $e, $target );
+    charged( held($run) );
+    # The same child books the target some other way while the run waits.
+    Registry::DAO::Entitlement->grant( $studio, { holder_user_id => $e->holder_user_id, offer_version_id => $to->id,
+        payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', resource_id => $target->id, units => 1 } );
+
+    @refunds = ();
+    my $done = completed($run);
+    ok $done->{errors}, 'the change is refused';
+    is reread($e)->state, 'active', 'the entitlement is where it was';
+    is scalar @refunds, 1, 'and the charge is refunded';
+    is $refunds[0]{amount}, 4000, 'in full';
+};
+
+subtest 'a transfer keeps the seat count, so a target whose units differ is no target' => sub {
+    my $session = make_session($studio);
+    my $other   = make_session($studio);
+    my $to = session_offer( $studio, $other, price_cents => 30000, units_per_acceptance => 2, per_booking_cap => 1,
+        policies => { refund => { kind => 'none' }, change => change('same_offer') } );
+    my $v = session_offer( $studio, $session, price_cents => 30000,
+        policies => { refund => { kind => 'none' }, change => change( { offer_ids => [ $to->offer_id ] } ) } );
+    my $e = booking( $v, $session );
+    is_deeply [ map { $_->{resource}->id } $e->change_targets($studio)->@* ], [],
+        'a target selling two seats per acceptance is not offered to a booking of one';
+
+    my $cap = session_offer( $studio, scalar make_session($studio), price_cents => 30000, per_booking_cap => 1,
+        policies => { refund => { kind => 'none' }, change => change('same_offer') } );
+    my $two = session_offer( $studio, scalar make_session($studio), price_cents => 30000, units_per_acceptance => 1,
+        per_booking_cap => 2,
+        policies => { refund => { kind => 'none' }, change => change( { offer_ids => [ $cap->offer_id ] } ) } );
+    my ($two_session) = $two->covered_resources($studio)->@*;
+    my $e2 = booking( $two, $two_session, 60000, units => 2 );
+    is_deeply [ map { $_->{resource}->id } $e2->change_targets($studio)->@* ], [],
+        'nor one whose cap is below the acceptances held';
+
+    my $same = session_offer( $studio, scalar make_session($studio), price_cents => 30000,
+        policies => { refund => { kind => 'none' }, change => change('same_offer') } );
+    my $fits = session_offer( $studio, scalar make_session($studio), price_cents => 30000,
+        policies => { refund => { kind => 'none' }, change => change( { offer_ids => [ $same->offer_id ] } ) } );
+    my ($fits_session) = $fits->covered_resources($studio)->@*;
+    my $e3 = booking( $fits, $fits_session );
+    is scalar $e3->change_targets($studio)->@*, 1, 'a target of the same units is offered';
+};
+
 done_testing;

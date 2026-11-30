@@ -824,7 +824,7 @@ their failures. It keeps its units and stays in effect while past due.
             at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
         my ( %seen, @out );
         for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
-            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) }
+            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
                 map { $_->{version} } grep { !$_->{unmet}->@* }
                 Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
             push @out, { resource => $r, version => $pick } if $pick;
@@ -848,6 +848,15 @@ their failures. It keeps its units and stays in effect while past due.
         $db = $db->db if $db isa Registry::DAO;
         return $db->select( 'entitlement_units', 'count(*)', { entitlement_id => $id } )->array->[0]
             / $self->offer_version($db)->units_per_acceptance;
+    }
+
+    # A transfer carries the seats it holds, so a target version takes them
+    # only if it sells the same seats per acceptance and its per-booking cap
+    # allows that many acceptances; a move under its own version always does.
+    method seats_fit ( $db, $own, $target ) {
+        return 1 if $target->id eq $own->id;
+        return $target->units_per_acceptance == $own->units_per_acceptance
+            && $self->acceptances($db) <= $target->per_booking_cap;
     }
 
     # Ends it as transferred to its successor $new_id (the reason), before

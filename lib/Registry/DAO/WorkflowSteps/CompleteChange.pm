@@ -81,6 +81,14 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             $run->update_data( $db, { change_hold => { %$change, hold_id => $hold->id } } );
         }
 
+        # Under the target's lock, as a booking is: the place may have gone off sale, or the child
+        # taken a place there some other way, while the person paid. Then nothing moves and
+        # the charge is refunded in full.
+        my $target = Registry::DAO::Resource->locked( $db, $hold->resource_id );
+        my $unfit  = !$target->on_sale($db) ? 'the place you chose is no longer on sale'
+            : $entitlement->holder_has_place_in( $db, $target->id ) ? 'the child already has a place there' : undef;
+        return $self->_refuse( $db, $tx, $run, $data, $entitlement, $payment, $hold, $unfit ) if $unfit;
+
         # Read again now it is locked, so convert sees its current state.
         $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
         my $moved = $entitlement;
@@ -115,6 +123,32 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         } } @$sources ], made => 1 };
         $run->update_data( $db, { change_refund => $refund } );
         return $refund;
+    }
+
+    # The paid change cannot be made ($why): the hold is let go, nothing moves and the whole
+    # charge is refunded, as a paid booking is when its class has gone (CompleteBooking). The
+    # platform's fee is kept, as on every refund (ADR 003). Decided once, under the run's lock.
+    method _refuse ( $db, $tx, $run, $data, $entitlement, $payment, $hold, $why ) {
+        $hold->release($db);
+        my $told = "Your change could not be made: $why, so your booking has not moved.";
+        unless ( ref $payment ) {
+            $tx->commit if $tx;
+            return $self->_stay($told);
+        }
+        my $refund = { made => 0, why => $why, refunds => [ {
+            payment_id      => $payment->id,
+            entitlement_id  => $entitlement->id,
+            amount_cents    => $payment->amount_cents,
+            idempotency_key => 'refund:change:' . $run->id . ':' . $payment->id,
+        } ] };
+        $run->update_data( $db, { change_refund => $refund } );
+        Registry::DAO::Notification->alert_admins( $db,
+            'A paid change could not be made: it is being refunded',
+            sprintf( 'Payment %s was made for a change, but %s. The booking was not moved. Registry is refunding the '
+                . 'payment in full; the platform fee is kept.', $payment->id, $why ),
+            { workflow_run_id => $run->id, payment_id => $payment->id } );
+        $tx->commit if $tx;
+        return $self->_refund( $db, $run, $refund );
     }
 
     # Asks Stripe for each refund recorded on the run, one after another, under its key, so the
