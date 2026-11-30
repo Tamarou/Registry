@@ -73,6 +73,14 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
                 grep { $_->payment_share_cents } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} );
         @entitlements = grep { defined } @entitlements;
         return unless @entitlements;
+        # A refund Registry asked for names its entitlement (on the refund, or by the
+        # key it was sent under): that entitlement's alone. Anything else, a
+        # dashboard refund, is shared among the payment's entitlements.
+        my $key = Registry::DAO::Payment->refund_key_of( $db, $payment->{id}, $refund->{id} ) // '';
+        my ($asked) = ( $refund->{metadata} // {} )->{entitlement_id} // $key =~ /\Arefund:entitlement:([0-9a-f-]{36}):/;
+        if ( defined $asked && !ref $asked and my ($own) = grep { $_->id eq $asked } @entitlements ) {
+            @entitlements = ($own);
+        }
         # Another event reporting the same refund adds nothing.
         return if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
             $refund->{id}, [ map { $_->id } @entitlements ] )->rows;

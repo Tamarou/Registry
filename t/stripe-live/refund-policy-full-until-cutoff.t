@@ -125,6 +125,8 @@ subtest 'one refund of the share with the fee kept, and none on a second request
     my $refunds = refunds_of($intent);
     is scalar @$refunds, 1, 'Stripe holds one refund';
     is $refunds->[0]{amount}, 3000, "for the entitlement's 3000 cents, not the 5000-cent payment";
+    is_deeply [ @{ $refunds->[0]{metadata} }{qw( entitlement_id payment_id )} ], [ $e->id, $payment->id ],
+        'carrying the entitlement and payment it is for, which Stripe reports back';
 
     my $fee_id = Test::Registry::StripeConfirm::charge_for_settled( $intent, $acct )->{application_fee};
     is Test::Registry::StripeConfirm::_get("/application_fees/$fee_id")->{amount_refunded}, 0,

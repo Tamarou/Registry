@@ -69,13 +69,13 @@ Registry::DAO::WorkflowStep->create( $db, {
 my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow->id, slug => 'apply' } );
 
 # Stripe reports refund $id of $cents on $payment's intent: stored, then applied.
-sub reported ( $payment, $id, $cents ) {
+sub reported ( $payment, $id, $cents, %extra ) {
     my $event = "evt_$id";
     $db->insert( 'registry.webhook_events', {
         stripe_event_id => $event, event_type => 'refund.created', account => $ACCOUNT, tenant_id => $tenant,
         payload => { -json => { type => 'refund.created', account => $ACCOUNT, data => { object => {
             id => $id, object => 'refund', amount => $cents, status => 'succeeded',
-            payment_intent => $payment->stripe_payment_intent_id } } } },
+            payment_intent => $payment->stripe_payment_intent_id, %extra } } } },
     } );
     my $run = $workflow->new_run($db);
     $run->update_data( $db, { stripe_event_id => $event } );
@@ -168,6 +168,37 @@ subtest "a session's refund cutoff counts from its first day" => sub {
     like $refusal->( $before->(23) ), qr/24 hours before it starts/, '23 hours before the first day it is refused, though the last day is far off';
 };
 
+# Two children on one cart charge of 5000: A's share is 3000, B's 2000.
+sub shared_cart () {
+    my $cart = payment(5000);
+    my $a = seat( payment_id => $cart->id, payment_share_cents => 3000 );
+    my $b = seat( payment_id => $cart->id, payment_share_cents => 2000 );
+    return ( $cart, $a, $b );
+}
+
+subtest "a drop's refund of a shared cart goes to the child who dropped" => sub {
+    my ( $cart, $a, $b ) = shared_cart();
+    is_deeply [ map { $_->{amount_cents} } @{ request($a) } ], [3000], 'A is asked 3000 of the 5000';
+    reported( $cart, 're_cart_1', 3000, metadata => { entitlement_id => $a->id, payment_id => $cart->id } );
+    is reread($a)->state, 'refunded', 'A ends refunded';
+    is $b->refunded_cents($db), 0, 'B is untouched';
+    is reread($b)->state, 'active', 'and keeps its seat';
+
+    my ( $cart2, $c, $d ) = shared_cart();
+    # The refund's own metadata lost: the key it was recorded under names the child.
+    my $key = 'refund:entitlement:' . $c->id . ':' . $cart2->id;
+    $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('recorded_refunds', jsonb_build_object(?::text, ?::text)) WHERE id = ?},
+        're_cart_2', $key, $cart2->id );
+    reported( $cart2, 're_cart_2', 3000 );
+    is reread($c)->state, 'refunded', 'a refund recorded under the entitlement key goes to that entitlement too';
+    is $d->refunded_cents($db), 0, 'and not to its sibling';
+
+    my ( $cart3, $e, $f ) = shared_cart();
+    reported( $cart3, 're_cart_3', 2500 );
+    is_deeply [ $e->refunded_cents($db), $f->refunded_cents($db) ], [ 1500, 1000 ],
+        'a refund Registry did not ask for (the dashboard) is still shared in proportion';
+};
+
 # ApplyRefundPolicy in a one-step workflow, run for $e as an admin asking.
 my $drop = Registry::DAO::Workflow->create( $db, {
     name => 'Refund paid so far test', slug => 'refund-paid-so-far-test',
@@ -223,6 +254,8 @@ subtest 'a drop refunds every payment and cancels the instalments' => sub {
         'against the checkout charge and each instalment charge';
     is_deeply [ map { $_->{_idempotency_key} } @{ $calls{refunds} } ],
         [ map { 'refund:entitlement:' . $e->id . ':' . $_->id } $cart, @rows ], 'under a key for each';
+    is_deeply [ map { [ @$_{qw( metadata[entitlement_id] metadata[payment_id] )} ] } @{ $calls{refunds} } ],
+        [ map { [ $e->id, $_->id ] } $cart, @rows ], 'each refund names its entitlement and payment for Stripe to carry';
     is $result->{refund_requested}{amount_cents}, 27000, 'the step reports 27000 requested';
     is cancel_jobs($e), 1, 'and the cancel of its schedule is queued';
 

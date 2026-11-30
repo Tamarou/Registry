@@ -194,6 +194,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
                     amount_cents    => $cents,
                     reason          => 'requested_by_customer',
                     idempotency_key => $request->{idempotency_key},
+                    metadata        => { entitlement_id => $entitlement->id, payment_id => $request->{payment}->id },
                 } )->then( sub ($refund) {
                     push @sent, { payment_id => $request->{payment}->id, amount_cents => $cents,
                         refund_id => $refund->{id}, status => $refund->{status} };

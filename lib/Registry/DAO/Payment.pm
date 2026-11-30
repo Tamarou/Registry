@@ -877,6 +877,12 @@ field $_stripe_client = undef;
         }, $entitlement_id, $payment_id )->array->[0];
     }
 
+    # The idempotency key refund $refund_id of payment $payment_id was sent under, or undef.
+    sub refund_key_of ( $class, $db, $payment_id, $refund_id ) {
+        return $db->query( q{SELECT metadata->'recorded_refunds'->>?::text FROM payments WHERE id = ?},
+            $refund_id, $payment_id )->array->[0];
+    }
+
     # Has a refund under idempotency $key been sent for this payment, done or pending?
     method refund_sent ( $db, $key ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -3010,6 +3016,9 @@ SQL
             payment_intent => $stripe_payment_intent_id,
             amount         => $refund_cents,
             reason         => $reason,
+            # Which entitlement the refund is for, so Stripe's report of it
+            # can be applied to that entitlement alone.
+            ( map { ( "metadata[$_]" => $args->{metadata}{$_} ) } sort keys %{ $args->{metadata} // {} } ),
             $args->{idempotency_key}
                 ? ( _idempotency_key => $args->{idempotency_key} ) : (),
         })->then(sub ($refund) {
