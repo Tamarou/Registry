@@ -6,10 +6,13 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::WorkflowStep) {
+    use List::Util qw( sum0 );
     use Mojo::JSON qw( encode_json );
     use Mojo::Promise;
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Notification;
     use Registry::DAO::Payment;
+    use Registry::Job::InstalmentSchedule;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 
     # Why $entitlement gets no refund at $at (default the clock) under the
@@ -28,9 +31,9 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         # Anything else is refused, never read as a full refund.
         return "This booking's offer has no refund policy this step applies ($kind): nothing is refunded"
             unless $kind eq 'full_until_cutoff' && ( defined $policy->{cutoff_at} xor defined $policy->{cutoff_hours} );
-        return 'This booking was not paid for, so there is nothing to refund'
-            unless $entitlement->payment_id && $entitlement->payment_share_cents;
-        return 'This booking has already been refunded in full' unless $class->remaining_cents( $db, $entitlement ) > 0;
+        my $parts = $class->parts( $db, $entitlement );
+        return 'This booking was not paid for, so there is nothing to refund' unless @$parts;
+        return 'This booking has already been refunded in full' unless grep { $_->{unrefunded_cents} > 0 } @$parts;
 
         my ( $cutoff, $until ) = defined $policy->{cutoff_at}
             ? ( $policy->{cutoff_at}, $policy->{cutoff_at} )
@@ -43,28 +46,104 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         return;
     }
 
-    # Its share of its payment less what has been refunded against it.
-    sub remaining_cents ( $class, $db, $entitlement ) {
-        return $entitlement->payment_share_cents - $entitlement->refunded_cents($db);
+    # What it has paid so far, payment by payment, oldest first: each
+    # entitlement of its chain's share of the payment that created it, then
+    # that entitlement's instalment and change payments. Each is { payment_id,
+    # unrefunded_cents }, what Registry has recorded as paid there less what
+    # has been refunded against it (a mirror of what Stripe holds; process
+    # asks Stripe again before it sends).
+    sub parts ( $class, $db, $entitlement ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my @parts;
+        for my $e ( $entitlement->chain($db)->@* ) {
+            my @paid = $e->payment_id && $e->payment_share_cents
+                ? ( { id => $e->payment_id, amount_cents => $e->payment_share_cents } ) : ();
+            push @paid, Registry::DAO::Payment->paid_rows( $db, $e->id )->@*;
+            push @parts, map { {
+                payment_id       => $_->{id},
+                unrefunded_cents => $_->{amount_cents} - Registry::DAO::Payment->refunded_on_payment( $db, $e->id, $_->{id} ),
+            } } @paid;
+        }
+        return \@parts;
     }
 
-    # Records on its payment the refund to ask Stripe for: what is left of
-    # this entitlement's share, under a key derived from the entitlement, so a
-    # retry or a double submit is one refund. Returns { payment, amount_cents,
-    # idempotency_key }.
+    # Records on each payment the refund to ask Stripe for: what is left of
+    # this entitlement's part of it (its share of a cart charge, or the whole
+    # of an instalment or change payment), under a key derived from the
+    # entitlement and the payment, so a retry or a double submit is one
+    # refund. Returns [ { payment, amount_cents, idempotency_key } ], the
+    # checkout share first and the newest payment last.
     sub request ( $class, $db, $entitlement ) {
         $db = $db->db if $db isa Registry::DAO;
-        my %request = (
-            amount_cents    => $class->remaining_cents( $db, $entitlement ),
-            idempotency_key => 'refund:entitlement:' . $entitlement->id,
-        );
-        $db->query( q{
-            UPDATE payments
-               SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('entitlement_refund_requests',
-                       COALESCE(metadata->'entitlement_refund_requests', '{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb))
-             WHERE id = ?
-        }, $entitlement->id, encode_json( \%request ), $entitlement->payment_id );
-        return { %request, payment => $entitlement->payment($db) };
+        my @requests;
+        for my $part ( grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@* ) {
+            my %request = (
+                amount_cents    => $part->{unrefunded_cents},
+                idempotency_key => 'refund:entitlement:' . $entitlement->id . ':' . $part->{payment_id},
+            );
+            $db->query( q{
+                UPDATE payments
+                   SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('entitlement_refund_requests',
+                           COALESCE(metadata->'entitlement_refund_requests', '{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb))
+                 WHERE id = ?
+            }, $entitlement->id, encode_json( \%request ), $part->{payment_id} );
+            push @requests, { %request, payment => scalar Registry::DAO::Payment->find( $db, { id => $part->{payment_id} } ) };
+        }
+        return \@requests;
+    }
+
+    # The refund policy cancels the remaining instalments: a retried job
+    # cancels the Stripe schedule of each instalment entitlement of the chain
+    # (Payment->cancel_instalment_schedule), as a missed payment's does. The
+    # admins are told when it cannot be queued, since Stripe would keep billing.
+    sub stop_instalments ( $class, $db, $entitlement ) {
+        for my $e ( grep { $_->payment_id && $class->_on_instalments( $db, $_ ) } $entitlement->chain($db)->@* ) {
+            my $slug = $e->payment($db)->metadata->{tenant_slug};
+            try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
+                    cancel_instalment_schedule => $e->id, $slug ) }
+            catch ($err) {
+                Registry::DAO::Notification->alert_admins( $db, 'Instalments were not cancelled',
+                    'Registry is refunding entitlement ' . $e->id . " (tenant $slug) but could not queue the cancel of its "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "dashboard, or ask Registry support. ($err)", { entitlement_id => $e->id } );
+            }
+        }
+    }
+
+    sub _on_instalments ( $class, $db, $e ) {
+        my ($plan) = grep { $_->{id} eq $e->payment_plan_id } $e->offer_version($db)->payment_plans($db)->@*;
+        return ( $plan->{kind} // '' ) eq 'instalments';
+    }
+
+    # What Stripe lets be refunded of $request's payment: its charge less what
+    # it has refunded, the figure the refund is capped at. Stripe is the
+    # source of truth, so a request above it is cut to it and the studio's
+    # admins are told the two differ. A refund already sent under the request's
+    # key is not looked up: its own refund is in that figure. Resolves to the
+    # cents to send, 0 for none.
+    sub stripe_headroom ( $class, $db, $entitlement, $request ) {
+        my $payment = $request->{payment};
+        my $cents   = $request->{amount_cents};
+        return Mojo::Promise->resolve($cents) if $payment->refund_sent( $db, $request->{idempotency_key} );
+        return Mojo::Promise->resolve->then( sub {
+            $payment->stripe_client->retrieve_payment_intent_async( $payment->stripe_payment_intent_id,
+                { 'expand[]' => 'latest_charge' } );
+        } )->catch( sub ($error) {
+            die Registry::DAO::Payment::REFUND_NOT_SENT . ": Stripe's record of payment " . $payment->id . " could not be read: $error";
+        } )->then( sub ($intent) {
+            my $charge = $intent->{latest_charge};
+            die Registry::DAO::Payment::REFUND_NOT_SENT . ': Stripe shows no charge for payment ' . $payment->id . "\n"
+                unless ref $charge eq 'HASH' && defined $charge->{amount} && defined $charge->{amount_refunded};
+            my $left = $charge->{amount} - $charge->{amount_refunded};
+            if ( $left < $cents ) {
+                Registry::DAO::Notification->alert_admins( $db, 'Stripe and Registry disagree on a refund',
+                    'Registry asked to refund ' . sprintf( '%.2f', $cents / 100 ) . ' of payment ' . $payment->id
+                    . " for entitlement " . $entitlement->id . ', but Stripe shows only ' . sprintf( '%.2f', $left / 100 )
+                    . ' of its charge not yet refunded. ' . ( $left > 0 ? 'That much was refunded.' : 'Nothing was refunded.' )
+                    . ' Check the charge in the studio\'s Stripe dashboard.', { entitlement_id => $entitlement->id, payment_id => $payment->id } );
+            }
+            return $left < $cents ? ( $left > 0 ? $left : 0 ) : $cents;
+        } );
     }
 
     # The refund terms its page shows: the offer's name and its stamped refund
@@ -97,27 +176,42 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             return { refund_refused => $refusal };
         }
 
-        my $request = __PACKAGE__->request( $db, $entitlement );
-        my $payment = $request->{payment};
-        # From a resolved promise, so a guard's REFUND_NOT_SENT is a rejection
-        # the failure branch reports rather than a 500.
-        return Mojo::Promise->resolve->then( sub {
-            $payment->refund_async( $db, {
-                amount_cents    => $request->{amount_cents},
-                reason          => 'requested_by_customer',
-                idempotency_key => $request->{idempotency_key},
+        my $requests = __PACKAGE__->request( $db, $entitlement );
+        __PACKAGE__->stop_instalments( $db, $entitlement );
+
+        # One refund per payment, in turn, from a resolved promise, so a
+        # guard's REFUND_NOT_SENT is a rejection the failure branch reports
+        # rather than a 500. A retry finds the refunds already made by their keys.
+        my ( @sent, $failed_on );
+        my $chain = Mojo::Promise->resolve;
+        for my $request (@$requests) {
+            $chain = $chain->then( sub {
+                $failed_on = $request->{payment};
+                return __PACKAGE__->stripe_headroom( $db, $entitlement, $request );
+            } )->then( sub ($cents) {
+                return unless $cents;
+                return $request->{payment}->refund_async( $db, {
+                    amount_cents    => $cents,
+                    reason          => 'requested_by_customer',
+                    idempotency_key => $request->{idempotency_key},
+                } )->then( sub ($refund) {
+                    push @sent, { payment_id => $request->{payment}->id, amount_cents => $cents,
+                        refund_id => $refund->{id}, status => $refund->{status} };
+                } );
             } );
-        } )->then(
-            sub ($refund) {
+        }
+        return $chain->then(
+            sub {
                 return { refund_requested => {
                     entitlement_id => $entitlement->id,
-                    amount_cents   => $request->{amount_cents},
-                    refund_id      => $refund->{id},
-                    status         => $refund->{status},
+                    amount_cents   => sum0( map { $_->{amount_cents} } @sent ),
+                    refund_id      => ( $sent[0] // {} )->{refund_id},
+                    status         => ( $sent[0] // {} )->{status},
+                    refunds        => \@sent,
                 } };
             },
             sub ($error) {
-                $payment->record_refund_failure( $db, $error );
+                $failed_on->record_refund_failure( $db, $error ) if $failed_on;
                 my $message = "$error" =~ s/\s+\z//r;
                 my $sent    = Registry::DAO::Payment->classify_refund_failure($error) eq 'not_sent'
                     ? 'Nothing was sent to Stripe' : 'Stripe may or may not have it; asking again is safe';

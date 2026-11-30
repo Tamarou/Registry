@@ -856,6 +856,38 @@ field $_stripe_client = undef;
     }
 
     # The schedules whose instalment set still has a row owed.
+    # The payments of entitlement $entitlement_id that took money besides the
+    # one that created it (instalment and change payments), oldest first.
+    sub paid_rows ( $class, $db, $entitlement_id ) {
+        return $db->query( q{
+            SELECT id, amount_cents FROM payments
+             WHERE entitlement_id = ? AND status = ANY(?)
+             ORDER BY coalesce(completed_at, created_at), instalment_seq NULLS LAST, id
+        }, $entitlement_id, $class->_settled_statuses )->hashes->to_array;
+    }
+
+    # Cents of payment $payment_id refunded against entitlement $entitlement_id.
+    # A refund recorded before refunds named their payment was of the
+    # entitlement's own checkout payment.
+    sub refunded_on_payment ( $class, $db, $entitlement_id, $payment_id ) {
+        return $db->query( q{
+            SELECT coalesce(sum(r.amount_cents), 0)
+              FROM entitlement_refunds r JOIN entitlements e ON e.id = r.entitlement_id
+             WHERE r.entitlement_id = ? AND coalesce(r.payment_id, e.payment_id) = ?
+        }, $entitlement_id, $payment_id )->array->[0];
+    }
+
+    # Has a refund under idempotency $key been sent for this payment, done or pending?
+    method refund_sent ( $db, $key ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM payments, jsonb_each_text(COALESCE(metadata->'recorded_refunds', '{}')) r
+                            WHERE payments.id = ? AND r.value = ?)
+                OR EXISTS (SELECT 1 FROM payments, jsonb_each(COALESCE(metadata->'pending_refunds', '{}')) p
+                            WHERE payments.id = ? AND p.value->>'key' = ?)
+        }, $id, $key, $id, $key )->array->[0];
+    }
+
     sub schedules_with_owed_instalments ( $class, $db ) {
         return $db->query( q{
             SELECT DISTINCT stripe_schedule_id FROM payments

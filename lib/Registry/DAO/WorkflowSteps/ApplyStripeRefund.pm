@@ -8,6 +8,8 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::WorkflowStep) {
     use List::Util qw( sum0 );
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Notification;
+    use Registry::DAO::Payment;
 
     # The refunds stored Connect event $event reports, each naming its
     # payment_intent: a refund.* event carries one; charge.refunded lists the
@@ -51,29 +53,43 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     }
 
     # A succeeded refund of a payment Registry made here, matched by the intent
-    # stored on that payment. It is shared among the payment's entitlements in
-    # proportion to what each has not yet had refunded, rounding down, the
-    # leftover cents one each to the largest remainders (ties: the one created
-    # first). One whose refunds reach its share ends as refunded.
+    # stored on that payment. A cart charge is shared among the entitlements it
+    # bought in proportion to what each has not yet had refunded of its share,
+    # rounding down, the leftover cents one each to the largest remainders
+    # (ties: the one created first); an instalment or change payment belongs
+    # to its one entitlement. Each part is recorded against its payment.
+    # What the entitlement's chain has paid so far reaching nothing ends the
+    # chain's current entitlement as refunded.
     method _apply ( $db, $refund ) {
         return unless ( $refund->{status} // '' ) eq 'succeeded';
         my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $refund->{amount} // '';
         return unless $amount;
-        my $payment = $db->query( 'SELECT id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
+        my $payment = $db->query( 'SELECT id, amount_cents, entitlement_id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
             $refund->{payment_intent} )->hash or return;
 
-        my @entitlements = sort { $a->created_at cmp $b->created_at || $a->id cmp $b->id }
-            grep { $_->payment_share_cents } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} );
+        my @entitlements = $payment->{entitlement_id}
+            ? ( scalar Registry::DAO::Entitlement->find( $db, { id => $payment->{entitlement_id} } ) )
+            : sort { $a->created_at cmp $b->created_at || $a->id cmp $b->id }
+                grep { $_->payment_share_cents } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} );
+        @entitlements = grep { defined } @entitlements;
         return unless @entitlements;
         # Another event reporting the same refund adds nothing.
         return if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
             $refund->{id}, [ map { $_->id } @entitlements ] )->rows;
 
-        my @left  = map { my $l = $_->payment_share_cents - $_->refunded_cents($db); $l > 0 ? $l : 0 } @entitlements;
+        my @left  = map {
+            my $l = ( $payment->{entitlement_id} ? $payment->{amount_cents} : $_->payment_share_cents )
+                - Registry::DAO::Payment->refunded_on_payment( $db, $_->id, $payment->{id} );
+            $l > 0 ? $l : 0
+        } @entitlements;
         my $total = sum0(@left) or return;
         if ( $amount > $total ) {
-            warn "Stripe refund $refund->{id} of $amount cents on payment $payment->{id} is more than its "
-               . "entitlements' unrefunded $total cents; $total applied\n";
+            # Stripe holds the record: the refund stands there, and the admins hear that Registry's books differ.
+            my $message = "Stripe refund $refund->{id} of $amount cents on payment $payment->{id} is more than its "
+               . "entitlements' unrefunded $total cents; $total applied";
+            warn "$message\n";
+            Registry::DAO::Notification->alert_admins( $db, 'Stripe and Registry disagree on a refund',
+                "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } );
             $amount = $total;
         }
         my @part = do { use integer; map { $amount * $_ / $total } @left };
@@ -84,9 +100,19 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
         for my $i ( 0 .. $#entitlements ) {
             next unless $part[$i];
             my $e = $entitlements[$i];
-            $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id} } );
-            $e->end( $db, 'refunded', $refund->{id} ) if $part[$i] == $left[$i] && $e->state eq 'active';
+            $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id}, payment_id => $payment->{id} } );
+            my $head = $self->_current( $db, $e );
+            $head->end( $db, 'refunded', $refund->{id} ) if $head->state eq 'active' && $head->paid_cents($db) <= 0;
         }
+    }
+
+    # The entitlement $e was transferred to, and it in turn, until the one
+    # nothing took over from; $e itself when it was never transferred.
+    method _current ( $db, $e ) {
+        while ( my $next = $db->query( 'SELECT id FROM entitlements WHERE transferred_from_entitlement_id = ?', $e->id )->array ) {
+            $e = Registry::DAO::Entitlement->find( $db, { id => $next->[0] } );
+        }
+        return $e;
     }
 }
 

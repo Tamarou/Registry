@@ -148,7 +148,7 @@ subtest 'customer asks before the cutoff and the refund is requested' => sub {
     my ( $t, $action ) = to_terms( $holder, $e );
     $t->content_like( qr/full refund until 24 hours before the class starts/i, 'the cutoff is shown' );
     $t->post_ok( $action => form => {} );
-    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id },
+    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id },
         "a refund of the booking's share is requested";
     # This payment names no seller account, so Stripe is never asked; the walk
     # to the done page against Stripe is t/stripe-live/refund-policy-full-until-cutoff.t.
@@ -230,7 +230,7 @@ subtest 'double submit requests one refund' => sub {
     my ( $t, $action ) = to_terms( $holder, $e );
     $t->post_ok( $action => form => {} ) for 1 .. 2;
     my $requests = Registry::DAO::Payment->find( $db, { id => $paid->id } )->metadata->{entitlement_refund_requests};
-    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id } },
+    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id } },
         'one request for the share, under the one key Stripe sees';
 };
 

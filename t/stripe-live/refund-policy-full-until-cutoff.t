@@ -73,11 +73,11 @@ sub offer_version () {
 
 sub reread ($payment) { Registry::DAO::Payment->find( $tdb, { id => $payment->id } ) }
 
-# A real $50 direct charge under 2.5% terms, settled. One entitlement of
+# A real direct charge of $cents (default $50) under 2.5% terms, settled. One entitlement of
 # $share cents of it is the one refunded.
-sub paid_entitlement ( $share = 3000 ) {
+sub paid_entitlement ( $share = 3000, $cents = 5000 ) {
     my $payment = Registry::DAO::Payment->create( $tdb, {
-        user_id => person(), amount_cents => 5000, metadata => { tenant_slug => $slug } } );
+        user_id => person(), amount_cents => $cents, metadata => { tenant_slug => $slug } } );
     settle( $payment->create_payment_intent_async( $tdb, { description => 'Refund policy live' } ) );
     my $intent = reread($payment)->stripe_payment_intent_id;
     is Test::Registry::StripeConfirm::confirm( $intent, undef, $acct )->{status}, 'succeeded',
@@ -163,6 +163,27 @@ subtest 'the entitlement-refund walk ends with the refund requested' => sub {
     $run = Registry::DAO::WorkflowRun->find( $tdb, { id => $run->id } );
     is $run->next_step($tdb)->slug, 'done', 'the walk goes on to the done page';
     is scalar @{ refunds_of($intent) }, 1, 'Stripe holds one refund';
+};
+
+# The headroom ApplyRefundPolicy reads (an expanded latest_charge: amount and
+# amount_refunded) and the fee Registry computes for a charge, against what
+# Stripe holds.
+subtest 'stripe reports what is left to refund and the fee Registry computed' => sub {
+    my ( $e, $payment, $intent ) = paid_entitlement( 600, 1020 );
+
+    my $before = Test::Registry::StripeConfirm::_get( "/payment_intents/$intent?expand[]=latest_charge", $acct )->{latest_charge};
+    is $before->{amount} - $before->{amount_refunded}, 1020, 'before a refund Stripe shows the whole charge left';
+    my $charge = Test::Registry::StripeConfirm::charge_for_settled( $intent, $acct );
+    is Registry::DAO::Payment::application_fee_cents( 1020, '0.025' ), 26, 'a half cent (25.5) rounds to even in Registry';
+    is $charge->{application_fee_amount}, 26, 'and Stripe took that fee: it takes the amount it is sent';
+    is Test::Registry::StripeConfirm::_get( '/application_fees/' . $charge->{application_fee} )->{amount}, 26,
+        "as the application fee object's amount";
+
+    my $result = apply($e);
+    ok !$result->{errors}, 'the share is refunded' or diag explain $result;
+    my $after = Test::Registry::StripeConfirm::_get( "/payment_intents/$intent?expand[]=latest_charge", $acct )->{latest_charge};
+    is $after->{amount_refunded}, 600, 'Stripe now shows 600 refunded';
+    is $after->{amount} - $after->{amount_refunded}, 420, 'and 420 of the charge left to refund';
 };
 
 done_testing;
