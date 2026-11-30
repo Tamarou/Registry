@@ -84,7 +84,7 @@ subtest 'cancelling a schedule reports the schedule and the subscription it mana
 # and then cancelled. So a studio cancelling the subscription directly sends the
 # deleted event with no schedule on it, and Registry finds the schedule through
 # the customer's schedules (Webhooks::_schedule_cancelled).
-subtest 'cancelling the subscription directly releases the schedule, found through the customer' => sub {
+subtest 'cancelling the subscription directly names the schedule, and the customer finds it too' => sub {
     my $params = Registry::DAO::Payment::instalment_schedule_params({
         product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
         revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
@@ -104,8 +104,9 @@ subtest 'cancelling the subscription directly releases the schedule, found throu
     diag 'the deleted event names schedule: ' . ( $deleted->{data}{object}{schedule} // 'null' );
     is $deleted->{data}{object}{customer}, $customer->{id}, 'and names the customer';
 
-    my $released = event_of( 'subscription_schedule.released', sub ($o) { ( $o->{id} // '' ) eq $schedule->{id} } );
-    ok $released, 'the schedule was released first';
+    # Seen in CI (PR #517): Stripe does not release the schedule first; the
+    # deleted event still names it, so Registry's direct path finds the place.
+    is $deleted->{data}{object}{schedule}, $schedule->{id}, 'the deleted event still names its schedule';
 
     my $list = $stripe->list_subscription_schedules({ customer => $customer->{id}, limit => 100 });
     my ($found) = grep { ( $_->{released_subscription} // '' ) eq $sub_id || ( $_->{subscription} // '' ) eq $sub_id } @{ $list->{data} };

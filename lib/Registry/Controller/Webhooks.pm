@@ -327,9 +327,9 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     }
 
     # The schedule a cancel names: a schedule's own id, or the schedule a deleted
-    # subscription still names. A subscription a studio cancelled directly is
-    # first released from its schedule, so it names none; the customer's
-    # schedules on this account are then asked for the one that released it.
+    # subscription still names (Stripe still names it when a studio cancels the
+    # subscription directly, seen live). Should a deleted subscription name none,
+    # the customer's schedules on this account are asked for the one it belonged to.
     # shortcut: reads the customer's first 100 schedules, as _cancel_unrecorded.
     method _schedule_cancelled ($db, $event, $slug, $account) {
         my $object = $event->{data}{object} // {};
