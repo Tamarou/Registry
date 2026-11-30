@@ -973,7 +973,8 @@ field $_stripe_client = undef;
                     name => $first->{description} // 'Enrollment', 'metadata[entitlement_id]' => $eid,
                     _idempotency_key => "$key:product" } )->then( sub ($made) { $made->{id} } )
                 : Mojo::Promise->resolve(undef);
-            return $product->then( sub ($product_id) { +{ kind => 'update', params => resettle_params( {
+            return $product->then( sub ($product_id) { +{ kind => 'update', $changed ? ( due_epoch => _epoch_for_date( $first->{due_date} ) ) : (),
+                params => resettle_params( {
                 schedule => $at, rows => $changed ? \@rows : [], entitlement_id => $eid, key => $key,
                 cadence => $plan->{cadence}, currency => lc( $first->{currency} // 'usd' ),
                 description => $first->{description} // 'Enrollment', product => $product_id } ) } } );
@@ -1004,6 +1005,18 @@ field $_stripe_client = undef;
                 $class->_follow_stripe_dates( $db, $entitlement, $plan, $schedule, $now ) if $sent->{kind} eq 'update';
             }
             $told->();
+            $opt{record}->($db) if $opt{record};
+            $tx->commit if $tx;
+            return $result;
+        }, sub ($error) {
+            # A refused update is tried again, until the day its first part falls due: a request that
+            # starts a phase in the past is refused for ever, and the rows are as Stripe holds them.
+            die $error unless $sent && $sent->{due_epoch} && $sent->{due_epoch} <= time;
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            ( my $why = "$error" ) =~ s/\s+\z//;
+            $tell->( 'A change could not re-price instalments',
+                "Stripe refused the update ($why) and the date of the first part to re-price has passed, so it is not tried again; "
+              . 'the rows were left as Stripe holds them' );
             $opt{record}->($db) if $opt{record};
             $tx->commit if $tx;
             return $result;

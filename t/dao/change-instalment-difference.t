@@ -652,6 +652,37 @@ subtest 'a failure or an invoice Stripe reports waits for a change that holds th
     is $studio->select( 'payments', 'status', { id => $row } )->array->[0], 'failed', 'as a failure';
 };
 
+subtest 'an update whose first part has fallen due is not retried for ever' => sub {
+    my $subject = 'A change could not re-price instalments';
+    my $c = booking( 27000, 30000 );
+    my ($run) = decided($c);
+    $run->process( $studio, step('hold-target'), {} );
+    my $sent = 0;
+    my $done;
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+            $sent++;
+            return Mojo::Promise->reject("Stripe invalid_request_error: start_date is in the past\n");
+        };
+        $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        ok $done->{retry}, 'while its date is ahead a refusal is retried';
+        # The day the first re-priced part falls due.
+        $studio->query( q{UPDATE workflow_runs SET data = jsonb_set(data, '{change_resettle,plan,due_epoch}', '1') WHERE id = ?}, $run->id );
+        my $before = told($subject)->@*;
+        $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        ok !$done->{retry}, 'once it has passed it is not';
+        my @told = told($subject)->@*;
+        is scalar @told - $before, 1, 'and the admins are told';
+        like $told[-1], qr/refused.*has passed|has passed.*refused/s, 'why';
+        my $asked = $sent;
+        settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        is $sent, $asked, 'nothing more is asked of Stripe';
+        is scalar told($subject)->@*, scalar @told, 'nor the admins told again';
+    }
+    is_deeply owed($c), [ 9000, 9000 ], 'the rows stay as Stripe holds them';
+};
+
 is_deeply [ take_warnings() ], [], 'nothing else was warned';
 
 done_testing;
