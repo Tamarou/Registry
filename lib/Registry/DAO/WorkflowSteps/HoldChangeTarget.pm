@@ -38,11 +38,19 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         my $live = Registry::PriceOps::Hold->live_sql('holds');
         $db->query( "UPDATE holds SET state = 'released' WHERE workflow_run_id = ? AND $live", $run->id );
 
-        my $target_id = $form_data->{target_occurrence_id};
-        my ($target) = grep { $_->id eq ( $target_id // '' ) } $choose->targets( $db, $entitlement )->@*;
-        return { stay => 1, errors => ['Choose one of the listed occurrences'] } unless $target;
+        # Chosen at choose-destination, and listed again now: it may have filled or closed since.
+        my $target_id = $data->{change_destination_id};
+        my ($listed) = grep { $_->{resource}->id eq ( $target_id // '' ) } $choose->targets( $db, $entitlement )->@*;
+        return { stay => 1, errors => ['Choose one of the listed occurrences'] } unless $listed;
+        my ( $target, $to ) = $listed->@{qw( resource version )};
 
         my $version = $entitlement->offer_version($db);
+        # A target its own stamped version does not buy is a transfer: it is
+        # granted the version the holder chose it at, on the plan that pays as
+        # theirs did. One it buys is a move in place, keeping the stamp.
+        my $transfer = $to->offer_id ne $version->offer_id || !$version->buys( $db, $target->id )
+            ? { offer_version_id => $to->id, payment_plan_id => $to->plan_like( $db, $entitlement->payment_plan($db) )->{id} }
+            : undef;
         my $minutes = $self->metadata->{hold_minutes} // $HOLD_MINUTES;
         my $seats   = $choose->seats( $db, $entitlement );
         # The listing read the target's room unlocked; place re-checks it under
@@ -70,6 +78,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
                 hold_id              => $hold->id,
                 fee_cents            => $fee,
                 offer_version_id     => $version->id,
+                $transfer ? ( transfer => $transfer ) : (),
             },
             # What the pay step charges, against this hold; a zero fee owes nothing.
             owed_payment => $fee ? {

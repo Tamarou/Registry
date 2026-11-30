@@ -756,13 +756,64 @@ their failures. It keeps its units and stays in effect while past due.
         return scalar Registry::DAO::OfferVersion->find( $db, { id => $offer_version_id } );
     }
 
-    # Where a change may move it: the occurrences its stamped version covers,
-    # less the one it holds. 01a20416-6e27 filters these by time and room.
+    # Where a change may move it, each { resource, version }, by the `targets`
+    # of the change policy it was sold under. same_offer: the occurrences its
+    # stamped version covers, which it keeps (today's rule; 01a20416-6e27
+    # filters these by time and room). A list of offers, or same_program: the
+    # on-sale resources those offers' current versions cover, or whose days or
+    # occurrence belong to the project it holds, each at the cheapest version
+    # its holder may choose now (choosable_for) that offers its payment plan;
+    # a resource no version qualifies is no target. Never one its holder
+    # already has a place in, which includes the one it holds.
     method change_targets ($db) {
         $db = $db->db if $db isa Registry::DAO;
-        my %own = map { $_ => 1 } $db->select( 'entitlement_units', 'resource_id',
-            { entitlement_id => $id } )->arrays->flatten->each;
-        return [ grep { !$own{ $_->id } } $self->offer_version($db)->covered_resources($db)->@* ];
+        require Registry::DAO::Offer;
+        my $own     = $self->offer_version($db);
+        my $targets = ( $own->policies->{change} // {} )->{targets} // 'same_offer';
+        my @held    = $self->unit_resource_ids($db);
+        my $holder  = $holder_user_id // $holder_family_member_id // $holder_tenant_id;
+        my $free    = sub ($r) {
+            return !( $holder && $db->query( q{
+                SELECT EXISTS (SELECT 1 FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
+                                WHERE u.resource_id = ? AND ? IN (e.holder_user_id, e.holder_family_member_id, e.holder_tenant_id)
+                                  AND } . __PACKAGE__->in_effect_sql( 'e', 'tstzrange(now(), NULL)' ) . ')',
+                $r->id, $holder )->array->[0] );
+        };
+
+        return [ map { { resource => $_, version => $own } } grep { $free->($_) } $own->covered_resources($db)->@* ]
+            if $targets eq 'same_offer';
+
+        my %listed = ref $targets eq 'HASH' ? map { $_ => 1 } $targets->{offer_ids}->@* : ();
+        my @resources = ref $targets eq 'HASH'
+            ? map { $_->covered_resources($db)->@* } grep {defined}
+              map { my $o = Registry::DAO::Offer->find( $db, { id => $_ } ); $o && $o->current_version($db) } sort keys %listed
+            : map { Registry::DAO::Resource->in_program_of( $db, $_ )->@* } @held;
+        my $plan = $self->payment_plan($db);
+        my $ctx  = { holder_family_member_id => $holder_family_member_id, cart_lines => [],
+            at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
+        my ( %seen, @out );
+        for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
+            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) }
+                map { $_->{version} } grep { !$_->{unmet}->@* }
+                Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
+            push @out, { resource => $r, version => $pick } if $pick;
+        }
+        return \@out;
+    }
+
+    # Ends it as transferred to its successor $new (the reason is the new id),
+    # and gives $new the instalment payments still pending against it.
+    method transfer ( $db, $new ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $ended = $self->end( $db, 'transferred', $new->id );
+        $db->query( q{UPDATE payments SET entitlement_id = ? WHERE entitlement_id = ? AND status = 'pending'},
+            $new->id, $id );
+        return $ended;
+    }
+
+    # The payment plan it was sold under: its stamped version's plan of its id.
+    method payment_plan ($db) {
+        return ( grep { $_->{id} eq $payment_plan_id } $self->offer_version($db)->payment_plans($db)->@* )[0];
     }
 
     # Entitlements in effect at $t, narrowed by $filter.

@@ -391,6 +391,8 @@ subtest 'reschedule from the day view starts a change for exactly that booking' 
 
     my $form = $t->tx->res->dom->at('#workflow-content form');
     $t->post_ok( $form->attr('action') => form => { target_occurrence_id => $to->id } )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => {} )->status_is(302);
     like my $next = $t->tx->res->headers->location, qr{/complete-change\z}, 'a $0 change needs no payment';
     $t->get_ok($next)->status_is(200);
     $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => {} )->status_is(302);

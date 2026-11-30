@@ -1,26 +1,16 @@
-%# ABOUTME: entitlement-change step: the person picks the occurrence to move to; its seats are held while they pay.
-%# ABOUTME: Lists the run's change_targets, which ChooseChangeTarget wrote: still to start and with room.
+%# ABOUTME: entitlement-change step: confirms the place chosen; continuing holds its seats while the person pays.
+%# ABOUTME: Shows the run's change_destination_id among the listed change_targets; nothing is posted but the continue.
 % extends 'layouts/workflow';
-% title 'Choose a new time';
+% title 'Hold your new place';
 % stash description => 'The seats are held for you while you finish.';
-% my $targets = stash('change_targets') // [];
+% my ($chosen) = grep { $_->{id} eq (stash('change_destination_id') // '') } @{ stash('change_targets') // [] };
 %= include 'entitlement-change/_errors'
 
 <form method="POST" action="<%= $action %>">
-  % if (@$targets) {
-  <fieldset>
-    <legend>Move to</legend>
-    % for my $target (@$targets) {
-    <div>
-      <input type="radio" id="target-<%= $target->{id} %>" name="target_occurrence_id" value="<%= $target->{id} %>" required>
-      <label for="target-<%= $target->{id} %>"><%= $target->{name} %></label>
-    </div>
-    % }
-  </fieldset>
-  <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Hold this time</button>
-  </div>
-  % } else {
-  <p>There is no other time with room for this booking.</p>
+  % if ($chosen) {
+  <p>Move to <strong><%= $chosen->{name} %></strong>.</p>
   % }
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Hold these seats</button>
+  </div>
 </form>

@@ -110,6 +110,12 @@ sub submit ( $t, %fields ) {
     return $next;
 }
 
+# Chooses $to as the destination on the page's form, then holds it on the next; returns the URL after.
+sub hold_at ( $t, $to ) {
+    submit( $t, target_occurrence_id => $to->id );
+    return submit($t);
+}
+
 sub holds_on ($resource) {
     my $live = Registry::PriceOps::Hold->live_sql('holds');
     $db->query( "SELECT count(*) FROM holds WHERE resource_id = ? AND $live", $resource->id )->array->[0];
@@ -128,7 +134,7 @@ sub payments_of ($run) {
 sub to_payment ( $holder, $e, $to ) {
     my $t = client($holder);
     $t->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
-    my $url = submit( $t, target_occurrence_id => $to->id );
+    my $url = hold_at( $t, $to );
     like $url, qr{/pay\z}, 'the walk stops at the payment page';
     return ( $t, run_of($url) );
 }
@@ -141,9 +147,9 @@ subtest 'customer changes entitlement through workflow' => sub {
     my $t = client($holder);
     $t->get_ok('/entitlement-change')->status_is(200);
     ok form_of($t)->at( 'input[name="entitlement_id"][value="' . $e->id . '"]' ), 'the holder is offered their booking';
-    like submit( $t, entitlement_id => $e->id ), qr{/hold-target\z}, 'on to the occurrences';
+    like submit( $t, entitlement_id => $e->id ), qr{/choose-destination\z}, 'on to the occurrences';
     ok form_of($t)->at( 'input[name="target_occurrence_id"][value="' . $to->id . '"]' ), 'the other occurrence is offered';
-    like submit( $t, target_occurrence_id => $to->id ), qr{/complete-change\z},
+    like hold_at( $t, $to ), qr{/complete-change\z},
         'with no fee the payment page is skipped';
     like submit($t), qr{/done\z}, 'completing lands on the done page';
 
@@ -173,7 +179,7 @@ subtest 'an admin changes a customer\'s entitlement for them' => sub {
     my $e = booking( $version, $from, member('parent') );
     my $t = client( member('admin') );
     $t->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
-    like submit( $t, target_occurrence_id => $to->id ), qr{/complete-change\z}, 'the admin holds the target';
+    like hold_at( $t, $to ), qr{/complete-change\z}, 'the admin holds the target';
     submit($t);
     is_deeply $e->units( $db, $to->id ), [1], 'the customer holds the target occurrence';
 };
@@ -186,6 +192,8 @@ subtest 'staff started change with a fee is refused until the payer is decided' 
     my $form = form_of($t) or return fail 'the target page has a form';
     my $run  = run_of( $form->attr('action') );
     $t->post_ok( $form->attr('action') => form => { target_occurrence_id => $to->id } )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);
     $t->get_ok( $t->tx->res->headers->location )
         ->content_like( qr/This change has a fee, so the booker must start it from their booking\./, 'refused with why' );
     is holds_on($to), 0, 'no seat is held in the target';
@@ -250,7 +258,7 @@ subtest 'stranger cannot change entitlement' => sub {
     my $free_e = booking( $free, $free_from, $holder );
     my $mine   = client($holder);
     $mine->get_ok( '/entitlement-change?entitlement_id=' . $free_e->id )->status_is(200);
-    my $complete = submit( $mine, target_occurrence_id => $free_to->id );
+    my $complete = hold_at( $mine, $free_to );
     like $complete, qr{/complete-change\z}, 'the holder reaches the confirmation';
     $other->post_ok( $complete => form => {} );
     is_deeply $free_e->units( $db, $free_to->id ), [], 'posting the holder\'s confirmation moves nothing';
@@ -332,7 +340,7 @@ subtest 'abandoned walk frees seat after hold lapses' => sub {
         $run->id );
     my $again = client($second);
     $again->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
-    like submit( $again, target_occurrence_id => $to->id ), qr{/pay\z},
+    like hold_at( $again, $to ), qr{/pay\z},
         'once the hold lapses another customer holds the seat';
 };
 

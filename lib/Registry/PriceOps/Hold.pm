@@ -76,7 +76,7 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
         $entitlement->take_units( $db, $resource_id, @free[ 0 .. $units - 1 ] );
         # Expiring with its occurrence, it now ends with the new one: ending
         # with the old, the new occurrence's seats would free early and resell.
-        if ( $resource->event_id
+        if ( ( $resource->event_id || $resource->is_session($db) )
             && ( $entitlement->offer_version($db)->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence' ) {
             my ( undef, $ends ) = $resource->occurrence_window($db);
             $entitlement->end_period_at( $db, $ends );

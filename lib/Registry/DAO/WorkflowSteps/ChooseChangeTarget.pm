@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Offer;
     use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 
@@ -20,8 +21,10 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         }
         return {
             change_entitlement_id => $entitlement->id,
-            change_targets        => [ map { { id => $_->id, name => $_->name } }
-                __PACKAGE__->targets( $db, $entitlement )->@* ],
+            change_targets        => [ map { {
+                id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
+                offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
+            } } __PACKAGE__->targets( $db, $entitlement )->@* ],
         };
     }
 
@@ -77,10 +80,12 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return "This booking's offer says it cannot be changed" unless ( $policy->{kind} // '' ) eq 'window';
         my ($resource_id) = $db->select( 'entitlement_units', 'resource_id',
             { entitlement_id => $entitlement->id } )->arrays->flatten->each;
+        # An occurrence's one day, or a session's first day, in its location's zone.
         my $local = $db->query( q{
             SELECT (e.time AT TIME ZONE l.time_zone) - make_interval(hours => ?) AS wall, l.time_zone
-              FROM resources r JOIN events e ON e.id = r.event_id JOIN locations l ON l.id = e.location_id
-             WHERE r.id = ?
+              FROM resources r JOIN events e ON e.id = r.event_id OR e.session_resource_id = r.id
+              JOIN locations l ON l.id = e.location_id
+             WHERE r.id = ? ORDER BY e.time LIMIT 1
         }, $policy->{window_hours}, $resource_id )->hash;
         my $cutoff = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local->@{qw( wall time_zone )} )
             ->{instant};
@@ -90,12 +95,12 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return;
     }
 
-    # The occurrences $entitlement may move to now: its change targets that
-    # are on sale (published and still to start, as a booking asks) and have
-    # room for every seat it holds.
+    # Where $entitlement may move to now, each { resource, version }: its
+    # change targets that are on sale (published and still to start, as a
+    # booking asks) and have room for every seat it holds.
     sub targets ( $class, $db, $entitlement ) {
         my $seats = $class->seats( $db, $entitlement );
-        return [ grep { $_->on_sale($db) && $_->free_units($db) >= $seats }
+        return [ grep { $_->{resource}->on_sale($db) && $_->{resource}->free_units($db) >= $seats }
                 $entitlement->change_targets($db)->@* ];
     }
 

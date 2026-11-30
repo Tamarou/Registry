@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Change qw( destined );
 use Test::Registry::Mojo;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
@@ -110,7 +111,7 @@ sub held_run ( $entitlement, $target ) {
     $run->update_data( $studio, { user_id => $entitlement->holder_user_id, __tenant_slug => $SLUG,
         user => { id => $entitlement->holder_user_id } } );
     $run->process( $studio, step('choose-target'), { entitlement_id => $entitlement->id } );
-    my $held = $run->process( $studio, step('hold-target'), { target_occurrence_id => $target->id } );
+    my $held = destined( $run, $studio, $target->id )->process( $studio, step('hold-target'), {} );
     die 'hold refused: ' . explain $held->{errors} if $held->{errors};
     return reload($run);
 }
@@ -452,7 +453,7 @@ subtest 'hold refused once charge started' => sub {
     my $run  = held_run( $e, $to );
     my $hold = reload($run)->data->{change_hold}{hold_id};
     fee_payment($run);
-    my $again = $run->process( $studio, step('hold-target'), { target_occurrence_id => $later->id } );
+    my $again = destined( $run, $studio, $later->id )->process( $studio, step('hold-target'), {} );
     ok $again->{errors}, 'holding again once the fee charge started is refused';
     is reload($run)->data->{change_hold}{hold_id}, $hold, 'the run keeps the hold the charge is for';
     is $studio->select( 'holds', 'state', { id => $hold } )->array->[0], 'held', 'which stays held';

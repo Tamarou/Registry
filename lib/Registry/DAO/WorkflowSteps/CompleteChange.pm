@@ -8,6 +8,8 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
     use Registry::DAO::Notification;
+    use Registry::DAO::OfferVersion;
+    use Registry::DAO::Resource;
     use Registry::DAO::Payment;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
     use Registry::PriceOps::Hold;
@@ -73,9 +75,31 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
         # Read again now it is locked, so convert sees its current state.
         $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
-        $hold->convert( $db, $entitlement );
+        if ( my $to = $change->{transfer} ) { $self->_transfer( $db, $hold, $entitlement, $to ) }
+        else                                { $hold->convert( $db, $entitlement ) }
         $tx->commit if $tx;
         return {};
+    }
+
+    # Another offer: the hold becomes a new entitlement to the target under
+    # the version and plan chosen, for the same holder and payer under the
+    # terms they agreed to and with no payment of its own; the old ends
+    # transferred, and its pending instalment rows follow the new one.
+    method _transfer ( $db, $hold, $old, $to ) {
+        my $version  = Registry::DAO::OfferVersion->find( $db, { id => $to->{offer_version_id} } );
+        my $resource = Registry::DAO::Resource->find( $db, { id => $hold->resource_id } );
+        my ( undef, $ends ) = ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence'
+            ? $resource->occurrence_window($db) : ();
+        my $new = $hold->convert( $db, {
+            ( map { defined $old->$_ ? ( $_ => $old->$_ ) : () }
+                qw( holder_user_id holder_family_member_id holder_tenant_id payer_user_id terms_version ) ),
+            offer_version_id                => $version->id,
+            payment_plan_id                 => $to->{payment_plan_id},
+            starts_at                       => 'now',
+            ends_at                         => $ends,
+            transferred_from_entitlement_id => $old->id,
+        } );
+        $old->transfer( $db, $new );
     }
 
     # Paid: 1 for a zero fee, or this run's own payment when it completed for

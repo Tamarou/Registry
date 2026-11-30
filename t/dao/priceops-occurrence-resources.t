@@ -150,7 +150,7 @@ subtest 'change targets are the other covered occurrences' => sub {
     my ( $offer, @occ ) = class_with_occurrences(3);
     Registry::DAO::Resource->for_occurrence( $studio, event_of( class_in() ) );    # another class's
     my $e = Registry::DAO::Entitlement->grant( $studio, seat_sale( $offer, $occ[1], person() ) );
-    is_deeply ids( $e->change_targets($studio)->@* ), ids( @occ[ 0, 2 ] ),
+    is_deeply ids( map { $_->{resource} } $e->change_targets($studio)->@* ), ids( @occ[ 0, 2 ] ),
         'the other occurrences its stamped version covers, not its own';
 };
 
