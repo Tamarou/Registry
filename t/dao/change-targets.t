@@ -168,7 +168,8 @@ subtest 'a target uses the sibling version the holder qualifies for' => sub {
 
 subtest 'a cross-offer change transfers and moves pending rows' => sub {
     my $plans = [ instalment_plan( id => 'parts' ) ];
-    my ( $target, $to ) = offered( 'same_offer', payment_plans => $plans, price_cents => 33000 );
+    # The same price as the booking's three parts of $100: a dearer one would be settled against the rows (change-instalment-difference.t).
+    my ( $target, $to ) = offered( 'same_offer', payment_plans => $plans, price_cents => 30000 );
     my ( $session, $v ) = offered( { offer_ids => [ $to->offer_id ] }, payment_plans => $plans );
     my $e = booking( $v, $session, payment_plan_id => 'parts', payer_user_id => person(), terms_version => '2026-11-01' );
     my $paid = $studio->insert( 'payments', { user_id => $e->payer_user_id, amount_cents => 10000, currency => 'USD',

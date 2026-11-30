@@ -9,6 +9,8 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
     use List::Util ();
     use Registry::DAO::Entitlement;
     use Registry::DAO::OfferVersion;
+    use Registry::DAO::Payment;
+    use Registry::PriceOps::Instalments ();
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 
     method process ( $db, $form_data, $run = undef ) {
@@ -52,25 +54,42 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
         $to = $class->stamped( $db, $entitlement, $to, $resource_id );
         my $policy = $entitlement->offer_version($db)->policies->{change} // {};
         my $fee    = $policy->{fee_cents} // 0;
-        # shortcut: an instalment entitlement is charged the fee alone and its difference is not
-        # settled yet (Task 29 spreads it over the payments still to come); until then it moves at
-        # whatever price. Upgrade when Task 29 lands.
+        # A move to another version's place on instalments is settled against the instalments still to
+        # come, not charged now: only the fee is. What it owes is the target's total on the plan it
+        # would be paid by, less what the chain has paid and still owes of its own.
         my $instalments = ( ( $entitlement->payment_plan($db) // {} )->{kind} // '' ) eq 'instalments';
-        my $difference  = $instalments || $to->id eq $entitlement->offer_version_id ? 0
+        my $moving      = $to->id ne $entitlement->offer_version_id;
+        my $difference  = !$moving ? 0
+            : $instalments ? $class->_instalment_difference( $db, $entitlement, $to )
             : $entitlement->acceptances($db) * $to->price_cents - $entitlement->paid_cents($db);
         my $mode = Registry::DAO::OfferVersion->price_difference_for($policy);
         return { errors => ['This booking can move only to the same price'] } if $mode eq 'same_price_only' && $difference;
-        my $refund = $mode eq 'charge_and_refund' && $difference < 0 ? -$difference : 0;
+        my $settle = $instalments && $moving ? Registry::DAO::Payment->instalment_settlement( $db, $entitlement->id, $difference ) : undef;
+        return { errors => ['This booking has no instalments left to settle a dearer price against. Ask the studio.'] }
+            if $settle && $difference > 0 && !@{ $settle->{rows} };
+        my $refund = $mode ne 'charge_and_refund' || $difference >= 0 ? 0 : $settle ? $settle->{excess_cents} : -$difference;
         # Refused before any charge, not after the move: Stripe is asked only for what the card can give back.
         return { errors => ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the studio.'] }
             if $refund && List::Util::sum0( map { $_->{cents} } $entitlement->refund_sources( $db, $refund )->@* ) < $refund;
         return {
             difference_cents => $difference,
             fee_cents        => $fee,
-            charge_cents     => $fee + ( $difference > 0 ? $difference : 0 ),
+            charge_cents     => $fee + ( $difference > 0 && !$instalments ? $difference : 0 ),
             refund_cents     => $refund,
             offer_version_id => $to->id,
+            $instalments ? ( schedule_delta_cents => $difference ) : (),
         };
+    }
+
+    # What moving $entitlement, on instalments, to $to costs more than it agreed to pay: the target's
+    # total for the acceptances held, on the plan that pays as the entitlement's does (a surcharge
+    # is part of it), less what the chain has paid and still owes.
+    sub _instalment_difference ( $class, $db, $entitlement, $to ) {
+        my $plan  = $to->plan_like( $db, $entitlement->payment_plan($db) );
+        my $total = List::Util::sum0( map { $_->{amount_cents} }
+            Registry::PriceOps::Instalments::parts( $entitlement->acceptances($db) * $to->price_cents, $plan,
+                $db->query(q{SELECT (now() AT TIME ZONE 'UTC')::date::text})->array->[0] )->@* );
+        return $total - $entitlement->paid_cents($db) - Registry::DAO::Payment->owed_instalment_cents( $db, $entitlement->id );
     }
 
     # What the page shows: the outcome if the move can be made, otherwise why not.

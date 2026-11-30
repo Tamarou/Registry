@@ -570,7 +570,8 @@ their failures. It keeps its units and stays in effect while past due.
     # invoice to refund it or reinstate the place by hand. True when told.
     sub paid_unmatched ( $class, $db, $schedule, $invoice ) {
         $db = $db->db if $db isa Registry::DAO;
-        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { stripe_schedule_id => $schedule, entitlement_id => { '!=' => undef } }, { limit => 1 } )->array // [] };
+        require Registry::DAO::Payment;
+        my $eid  = Registry::DAO::Payment->entitlement_for_schedule( $db, $schedule );
         my $self = $eid && $class->find( $db, { id => $eid } ) or return 0;
         my ($what) = $self->_instalment_text( $db, { amount_due => $invoice->{amount_paid} // $invoice->{amount_due} } );
         $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_unmatched', 'An instalment was paid that no row records',
@@ -594,7 +595,7 @@ their failures. It keeps its units and stays in effect while past due.
         $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
         my $self = $class->find( $db, { id => $eid } ) or return 0;
         return 0 unless $self->state eq 'active';
-        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancel_requested( $db, $self->payment_id, $schedule );
+        return 0 if Registry::DAO::Payment->schedule_cancel_requested( $db, $eid, $schedule );
         my ( $count, $cents ) = Registry::DAO::Payment->unbilled_instalments( $db, $schedule );
         return 0 unless $count;
         my ( undef, $child, $place ) = $self->_instalment_text( $db, {} );

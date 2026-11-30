@@ -710,12 +710,14 @@ field $_stripe_client = undef;
         }, $payment_id, $eid )->rows;
     }
 
-    # Did payment $payment_id ask Stripe to cancel schedule $schedule?
-    sub schedule_cancel_requested ( $class, $db, $payment_id, $schedule ) {
+    # Did a checkout payment of entitlement $eid's chain ask Stripe to cancel schedule
+    # $schedule? A transferred place has no payment of its own: its schedule was made, and
+    # is cancelled, under the member of the chain that was paid for.
+    sub schedule_cancel_requested ( $class, $db, $eid, $schedule ) {
         return $db->query( q{
-            SELECT 1 FROM payments
-             WHERE id = ? AND COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
-        }, $payment_id, $schedule )->rows;
+            SELECT 1 FROM payments p JOIN entitlements e ON e.payment_id = p.id
+             WHERE e.id = ANY(?::uuid[]) AND COALESCE(p.metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
+        }, $class->entitlement_family( $db, $eid ), $schedule )->rows;
     }
 
     # The Stripe schedule billing entitlement $eid's instalments, or undef.
@@ -725,6 +727,184 @@ field $_stripe_client = undef;
              WHERE entitlement_id = ANY(?::uuid[]) AND stripe_schedule_id IS NOT NULL LIMIT 1
         }, $class->entitlement_family( $db, $eid ) )->array;
         return $row && $row->[0];
+    }
+
+    # --- A transfer's price difference, settled against the instalments still to come ---
+
+    # What entitlement $eid's chain still owes on its instalments: rows pending or failed.
+    sub owed_instalment_cents ( $class, $db, $eid ) {
+        return $db->query( q{
+            SELECT coalesce(sum(amount_cents), 0) FROM payments
+             WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL AND status IN ('pending', 'failed')
+        }, $class->entitlement_family( $db, $eid ) )->array->[0];
+    }
+
+    # The rows of $eid's schedule a change may still re-price, earliest first: owed, not yet
+    # invoiced by Stripe, and due after today (UTC), since Stripe raises a part's invoice on its
+    # date and a row it may already have invoiced is left as Stripe holds it.
+    sub settleable_instalments ( $class, $db, $eid ) {
+        my $schedule = $class->instalment_schedule_of( $db, $eid ) or return [];
+        return $db->query( q{
+            SELECT id, amount_cents, instalment_seq, due_date::text AS due_date, metadata->>'description' AS description,
+                   currency, metadata->>'stripe_account_id' AS stripe_account_id
+              FROM payments
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+               AND due_date > (now() AT TIME ZONE 'UTC')::date
+             ORDER BY instalment_seq
+        }, $schedule )->hashes->to_array;
+    }
+
+    # $delta cents (dearer positive, cheaper negative) spread evenly over @amounts, the remainder
+    # on the last. A part cannot go below nothing: what it cannot give, the others do.
+    sub _spread ( $delta, @amounts ) {
+        return @amounts unless @amounts;
+        if ( $delta >= 0 ) {
+            my $each = int( $delta / @amounts );
+            @amounts = map { $_ + $each } @amounts;
+            $amounts[-1] += $delta - $each * @amounts;
+            return @amounts;
+        }
+        my $left = -$delta;
+        while ( $left > 0 ) {
+            my @open = grep { $amounts[$_] > 0 } 0 .. $#amounts or last;
+            my $each = int( $left / @open );
+            if ($each) { for my $i (@open) { my $take = $each < $amounts[$i] ? $each : $amounts[$i]; $amounts[$i] -= $take; $left -= $take } }
+            else       { my $i = $open[-1]; my $take = $left < $amounts[$i] ? $left : $amounts[$i]; $amounts[$i] -= $take; $left -= $take }
+        }
+        return @amounts;
+    }
+
+    # How $delta settles against $eid's schedule: { rows => [ { id, was, amount_cents, due_date } ],
+    # excess_cents }. A dearer price is added to the rows still to come and a cheaper one taken off
+    # them; what a cheaper price takes off beyond what they hold is the excess.
+    sub instalment_settlement ( $class, $db, $eid, $delta ) {
+        my @rows  = $class->settleable_instalments( $db, $eid )->@*;
+        my $total = 0;
+        $total += $_->{amount_cents} for @rows;
+        my @new = _spread( $delta, map { $_->{amount_cents} } @rows );
+        return {
+            rows => [ map { { %{ $rows[$_] }, was => $rows[$_]{amount_cents}, amount_cents => $new[$_] } } 0 .. $#rows ],
+            excess_cents => $delta < 0 && -$delta > $total ? -$delta - $total : 0,
+        };
+    }
+
+    # The request that re-points $args->{schedule} (as Stripe returned it) to $args->{entitlement_id}
+    # and re-prices $args->{rows}, the parts still to come with their new amounts and due dates.
+    # Phases that began before the first of them are kept, the one running ending where it starts,
+    # so nothing already billed is touched and nothing is backdated; its parts follow in new
+    # phases. No proration, for the update and for every phase.
+    sub resettle_params ( $args ) {
+        my ( $schedule, $rows ) = @$args{qw( schedule rows )};
+        my %p = ( proration_behavior => 'none', 'metadata[entitlement_id]' => $args->{entitlement_id},
+            _idempotency_key => $args->{key} );
+        return \%p unless @{ $rows // [] };
+        my $status = $schedule->{status} // '';
+        die "Stripe schedule $schedule->{id} is $status: its instalments cannot be re-priced\n"
+            unless $status =~ /\A(?:not_started|active)\z/;
+
+        my $from = _epoch_for_date( $rows->[0]{due_date} );
+        my @kept = grep { $_->{start_date} < $from && $_->{end_date} > time } @{ $schedule->{phases} // [] };
+        my $at   = 0;
+        for my $phase (@kept) {
+            my $price = $phase->{items}[0]{price};
+            $price = $price->{id} if ref $price eq 'HASH';
+            $p{"phases[$at][start_date]"}            = $phase->{start_date};
+            $p{"phases[$at][end_date]"}              = $phase->{end_date} < $from ? $phase->{end_date} : $from;
+            $p{"phases[$at][proration_behavior]"}    = 'none';
+            $p{"phases[$at][items][0][price]"}       = $price;
+            $at++;
+        }
+        my $recurring = $RECURRING{ $args->{cadence} // '' } or die "no Stripe interval for cadence '" . ( $args->{cadence} // '' ) . "'\n";
+        $p{"phases[$at][start_date]"} = @kept ? $from : $schedule->{phases}[0]{start_date};
+        for my $phase ( @{ instalment_phases( [ map { { amount_cents => $_->{amount_cents} } } @$rows ], $args->{currency}, $args->{description} ) } ) {
+            $p{"phases[$at][iterations]"}                                           = $phase->{iterations};
+            $p{"phases[$at][proration_behavior]"}                                   = 'none';
+            $p{"phases[$at][items][0][price_data][currency]"}                       = $phase->{currency};
+            $p{"phases[$at][items][0][price_data][unit_amount]"}                    = $phase->{unit_amount};
+            $p{"phases[$at][items][0][price_data][product]"}                        = $args->{product};
+            $p{"phases[$at][items][0][price_data][recurring][interval]"}            = $recurring->[0];
+            $p{"phases[$at][items][0][price_data][recurring][interval_count]"}      = $recurring->[1];
+            $at++;
+        }
+        return \%p;
+    }
+
+    # Settles $difference (the price of the place moved to less what the chain agreed to pay) against
+    # $entitlement's instalments still to come, and re-points the Stripe schedule that bills them to
+    # $entitlement, in one update of it. Stripe is asked first and the rows are written from what it
+    # answers, so Registry never holds amounts or dates Stripe does not. Resolves to { schedule,
+    # excess_cents }: the cents a cheaper price took off beyond what the instalments held, which the
+    # change policy's price_difference then refunds (charge_and_refund) or keeps (any other). Under
+    # $opt{key} (resettle:<run>) so a retry is one update; $opt{record}, when given, runs in the
+    # transaction that writes the rows.
+    sub resettle_instalments ( $class, $db, $entitlement, $difference, %opt ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $eid      = $entitlement->id;
+        my $schedule = $class->instalment_schedule_of( $db, $eid );
+        my $settle   = $class->instalment_settlement( $db, $eid, $difference );
+        require Registry::DAO::Entitlement;
+        require Registry::DAO::OfferVersion;
+        my $from     = $entitlement->transferred_from_entitlement_id;
+        my $moved_from = $from && Registry::DAO::Entitlement->find( $db, { id => $from } );
+        my $mode     = Registry::DAO::OfferVersion->price_difference_for(
+            ( $moved_from // $entitlement )->offer_version($db)->policies->{change} // {} );
+        my $result   = { schedule => $schedule, excess_cents => $mode eq 'charge_and_refund' ? $settle->{excess_cents} : 0 };
+        return Mojo::Promise->resolve($result) unless $schedule;
+
+        my @rows   = $settle->{rows}->@*;
+        my ($any)  = $db->query( 'SELECT id FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq LIMIT 1', $schedule )->array->@*;
+        my $client = $class->find( $db, { id => ( $rows[0] // { id => $any } )->{id} } )->stripe_client;
+        my $plan   = $entitlement->payment_plan($db);
+        my $key    = $opt{key} // "resettle:$eid";
+
+        return $client->retrieve_subscription_schedule_async($schedule)->then( sub ($at) {
+            my $changed = grep { $_->{amount_cents} != $_->{was} } @rows;
+            my $pointed = ( $at->{metadata}{entitlement_id} // '' ) eq $eid;
+            return $at if ( $at->{status} // '' ) =~ /\A(?:completed|canceled|released)\z/ || ( $pointed && !$changed );
+            return Mojo::Promise->resolve(undef)->then( sub {
+                return $changed ? $client->create_product_async( {
+                    name => $rows[0]{description} // 'Enrollment', 'metadata[entitlement_id]' => $eid,
+                    _idempotency_key => "$key:product" } )->then( sub ($product) { $product->{id} } ) : undef;
+            } )->then( sub ($product) {
+                return $client->update_subscription_schedule_async( $schedule, resettle_params( {
+                    schedule => $at, rows => $changed ? \@rows : [], entitlement_id => $eid, key => $key,
+                    cadence => $plan->{cadence}, currency => lc( $rows[0]{currency} // 'usd' ),
+                    description => $rows[0]{description} // 'Enrollment', product => $product } ) );
+            } );
+        } )->then( sub ($now) {
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            for my $row ( grep { $_->{amount_cents} != $_->{was} } @rows ) {
+                $db->query( q{UPDATE payments SET amount_cents = ? WHERE id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL},
+                    $row->{amount_cents}, $row->{id} );
+            }
+            $class->_follow_stripe_dates( $db, $entitlement, $plan, $schedule, $now );
+            $opt{record}->($db) if $opt{record};
+            $tx->commit if $tx;
+            return $result;
+        } );
+    }
+
+    # Brings the due dates of $schedule's rows to those Stripe reports in $now, its schedule, and tells
+    # the studio's admins where they differed: Stripe charges on its dates, which Registry only estimated.
+    sub _follow_stripe_dates ( $class, $db, $entitlement, $plan, $schedule, $now ) {
+        my $rows    = $db->query( q{
+            SELECT id, instalment_seq, due_date::text AS due_date FROM payments
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+             ORDER BY instalment_seq }, $schedule )->hashes->to_array;
+        my ($count) = $db->query( 'SELECT count(*) FROM payments WHERE stripe_schedule_id = ?', $schedule )->array->@*;
+        my $charged = schedule_charge_dates( $plan->{cadence}, $now, $count );
+        unless ($charged) {
+            warn "Stripe's schedule $schedule has no dates Registry can read: its estimate stands\n";
+            return;
+        }
+        my @differ = grep { $charged->[ $_->{instalment_seq} - 2 ] ne $_->{due_date} } @$rows or return;
+        $db->query( 'UPDATE payments SET due_date = ? WHERE id = ?', $charged->[ $_->{instalment_seq} - 2 ], $_->{id} ) for @differ;
+        warn sprintf "Stripe will charge schedule %s's instalments on %s\n", $schedule, join ', ', @$charged;
+        require Registry::DAO::Notification;
+        Registry::DAO::Notification->alert_admins( $db, 'Instalment dates changed',
+            sprintf( 'After a change of place, Stripe will charge the instalments of entitlement %s on %s. '
+                   . 'The family\'s dates now follow Stripe\'s.', $entitlement->id, join ', ', @$charged ),
+            { entitlement_id => $entitlement->id } );
     }
 
     # This cart charge's line for $entitlement: its child in the session it
@@ -893,12 +1073,28 @@ field $_stripe_client = undef;
         }, $entitlement_id )->rows;
     }
 
-    # The entitlement the instalment schedule $schedule bills, or undef.
+    # The entitlement the instalment schedule $schedule bills, or undef: the head
+    # of the chain its rows belong to. A transfer leaves a schedule's paid rows on
+    # the entitlement it ended and moves the rest to its successor, so the rows
+    # alone do not name one; the one nothing was transferred from is the place now.
     sub entitlement_for_schedule ( $class, $db, $schedule ) {
         return ( $db->query( q{
-            SELECT entitlement_id FROM payments
-             WHERE stripe_schedule_id = ? AND entitlement_id IS NOT NULL LIMIT 1
+            WITH RECURSIVE down AS (
+                SELECT id FROM entitlements
+                 WHERE id IN (SELECT entitlement_id FROM payments WHERE stripe_schedule_id = ?)
+                UNION
+                SELECT e.id FROM entitlements e JOIN down d ON e.transferred_from_entitlement_id = d.id
+            )
+            SELECT d.id FROM down d
+             WHERE NOT EXISTS (SELECT 1 FROM entitlements s WHERE s.transferred_from_entitlement_id = d.id)
+             ORDER BY d.id LIMIT 1
         }, $schedule )->array // [] )->[0];
+    }
+
+    # The member of $entitlement's chain that the schedule's checkout payment made, as the
+    # entitlement that payment records the schedule against; undef when none did.
+    sub schedule_owner ( $class, $db, $entitlement ) {
+        return ( grep { $_->payment_id } $entitlement->chain($db)->@* )[0];
     }
 
     # The rows of $schedule no invoice has taken and nothing has settled, as

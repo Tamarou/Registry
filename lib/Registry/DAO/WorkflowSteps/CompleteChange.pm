@@ -34,9 +34,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $self->_stay('Choose an occurrence to change to') unless $hold;
         # Decided once, under the run's lock: the refund a made or refused change owes is asked
         # again on every return, under its keys, until Stripe has it.
-        if ( ref $data->{change_refund} eq 'HASH' ) {
+        if ( ref $data->{change_refund} eq 'HASH' || ref $data->{change_resettle} eq 'HASH' ) {
             $tx->commit if $tx;
-            return $self->_refund( $db, $run, $data->{change_refund} );
+            return $self->_after_move( $db, $run, $data );
         }
         return {} if $hold->state eq 'converted';
         # What was priced is what is held: decide and hold agree on the place, and so must this.
@@ -97,13 +97,53 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         # Read again now it is locked, so convert sees its current state.
         $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
         my $owes  = $self->_refund_decided( $db, $run, $data, $entitlement, $change );
+        # A dearer price on instalments is settled against the ones still to come; if none is left
+        # to settle against (Stripe has invoiced them since it was decided), the move waits for the studio.
+        my $delta = ref $data->{change_outcome} eq 'HASH' ? $data->{change_outcome}{schedule_delta_cents} // 0 : 0;
+        if ( $change->{transfer} && $delta > 0
+                && !@{ Registry::DAO::Payment->instalment_settlement( $db, $entitlement->id, $delta )->{rows} } ) {
+            my $why = 'the instalments it was to be settled against have been billed';
+            return $self->_needs_admin( $db, $tx, $run, $data, $payment, $why ) if ref $payment;
+            return $self->_stay("This booking cannot move: $why. The studio can sort it out with you.");
+        }
         my $moved = $entitlement;
         if ( my $to = $change->{transfer} ) { $moved = $self->_transfer( $db, $hold, $entitlement, $to ) }
         else                                { $hold->convert( $db, $entitlement ) }
         Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $moved->id ) if ref $payment;
         my $refund = $self->_refund_owed( $db, $run, $moved, $owes );
+        # The schedule that bills the rest is the new entitlement's now: Stripe is told after the commit.
+        my $resettle = $change->{transfer} && Registry::DAO::Payment->instalment_schedule_of( $db, $moved->id )
+            ? { entitlement_id => $moved->id, delta_cents => $delta } : undef;
+        $run->update_data( $db, { change_resettle => $resettle } ) if $resettle;
         $tx->commit if $tx;
-        return $refund ? $self->_refund( $db, $run, $refund ) : {};
+        return $self->_after_move( $db, $run, { change_refund => $refund, change_resettle => $resettle } );
+    }
+
+    # What is asked of Stripe once the move is committed, under keys so each return asks it once: the
+    # schedule that bills the rest of a transfer's instalments is re-pointed and re-priced, then
+    # what the change refunds is refunded. A failure is handed to the driver to retry.
+    method _after_move ( $db, $run, $data ) {
+        my $resettle = $data->{change_resettle};
+        my $settled  = ref $resettle eq 'HASH' && !$resettle->{done}
+            ? $self->_resettle( $db, $run, $resettle ) : Mojo::Promise->resolve( {} );
+        return $settled->then( sub ($result) {
+            return $result if $result->{retry};
+            return ref $data->{change_refund} eq 'HASH' ? $self->_refund( $db, $run, $data->{change_refund} ) : $result;
+        } );
+    }
+
+    # Re-points the Stripe schedule of the moved entitlement's instalments to it and settles the
+    # decided difference against the rows still to come; recorded as done in the transaction that
+    # writes the rows, so a return after it settles nothing twice.
+    method _resettle ( $db, $run, $resettle ) {
+        my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $resettle->{entitlement_id} } );
+        return Registry::DAO::Payment->resettle_instalments( $db, $entitlement, $resettle->{delta_cents},
+            key    => 'resettle:' . $run->id,
+            record => sub ($tx_db) { $run->update_data( $tx_db, { change_resettle => { %$resettle, done => 1 } } ) },
+        )->then(
+            sub ($) { {} },
+            sub ($error) { { retry => sprintf( "change resettle on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) } },
+        );
     }
 
     # The refund the change owes, decided again now the entitlement is locked: what was paid so

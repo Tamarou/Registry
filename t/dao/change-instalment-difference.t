@@ -1,0 +1,219 @@
+#!/usr/bin/env perl
+# ABOUTME: A transfer of an instalment-paid entitlement settles its price difference against the instalments still to come.
+# ABOUTME: Walks real change runs; the Stripe schedule calls are swapped in place and answer with Stripe's object shapes.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Mojo::Promise;
+use Test::Registry::DB;
+use Test::Registry::Offers qw( instalment_plan );
+use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::StripeSchedule qw( phases_of );
+use Test::Registry::Async qw( settle );
+
+use Registry::DAO;
+use Registry::DAO::Entitlement;
+use Registry::DAO::Payment;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
+use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRun;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+
+my $SLUG    = "cid_$$";
+my $ACCOUNT = "acct_cid_$$";
+my $admin   = Registry::DAO::User->create( $db, {
+    username => "cid_admin_$$", email => "cid_admin_$$\@test.example", name => 'CID Admin', user_type => 'admin' } );
+Registry::DAO::Tenant->provision( $db, {
+    name => "CID $$", slug => $SLUG, users => [$admin],
+    stripe_connect_account_id => $ACCOUNT, stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
+give_tenant_terms( $db, $SLUG, { rate => '0.025' } );
+my $studio = $dao->connect_schema($SLUG)->db;
+
+# Stripe's side of the schedule. Every call is recorded; each answers as Stripe's object does.
+my ( %SCHEDULE, @updates, @refunds );
+{
+    no warnings 'redefine';
+    *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cid', payment_method => 'pm_cid' } };
+    *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [] } };
+    *Registry::Service::Stripe::create_product = sub ( $s, $p ) { { id => 'prod_cid' } };
+    *Registry::Service::Stripe::create_product_async = sub ( $s, $p ) { Mojo::Promise->resolve( { id => 'prod_cid' } ) };
+    *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+        my $id = 'sub_sched_cid_' . ( keys(%SCHEDULE) + 1 ) . "_$$";
+        $SCHEDULE{$id} = { id => $id, object => 'subscription_schedule', status => 'not_started',
+            metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
+            current_phase => undef, phases => phases_of($p) };
+        return $SCHEDULE{$id};
+    };
+    *Registry::Service::Stripe::retrieve_subscription_schedule_async = sub ( $s, $id, $p = {} ) {
+        Mojo::Promise->resolve( $SCHEDULE{$id} );
+    };
+    # An update names phases from the first one's start_date, as a not-started schedule's does.
+    *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+        push @updates, { id => $id, %$p };
+        my $now = $SCHEDULE{$id};
+        $now->{metadata}{entitlement_id} = $p->{'metadata[entitlement_id]'} if $p->{'metadata[entitlement_id]'};
+        $now->{phases} = phases_of( { %$p, start_date => $p->{'phases[0][start_date]'} } ) if $p->{'phases[0][iterations]'};
+        Mojo::Promise->resolve($now);
+    };
+    *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
+        push @refunds, {%$p};
+        Mojo::Promise->resolve( { id => 're_cid_' . @refunds, object => 'refund', amount => $p->{amount}, currency => 'usd',
+            payment_intent => $p->{payment_intent}, status => 'succeeded' } );
+    };
+    *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
+        my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {
+            id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
+    };
+}
+
+my $workflow = Registry::DAO::Workflow->create( $studio,
+    { slug => 'change-instalment-test', name => 'Change instalments test', description => 'instalment differences under test' } );
+$workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
+    [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
+    [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],
+    [ 'decide'             => 'Registry::DAO::WorkflowSteps::DecideChange' ],
+    [ 'hold-target'        => 'Registry::DAO::WorkflowSteps::HoldChangeTarget' ],
+    [ 'pay'                => 'Registry::DAO::WorkflowSteps::PayChangeDifference' ],
+    [ 'complete-change'    => 'Registry::DAO::WorkflowSteps::CompleteChange' ];
+
+sub step ($slug) { $workflow->get_step( $studio, { slug => $slug } ) }
+sub reload ($run) { Registry::DAO::WorkflowRun->find( $studio, { id => $run->id } ) }
+
+# A child paying a $price session in three monthly parts, with its schedule made at Stripe, and the
+# $target_price session it may move to, sold on the same plan. %o: mode (price_difference), fee.
+sub booking ( $price, $target_price, %o ) {
+    my $session = make_session($studio);
+    my $to = session_offer( $studio, $session, price_cents => $target_price,
+        payment_plans => [ instalment_plan() ],
+        policies => { refund => { kind => 'none' }, missed_payment => { kind => 'keep_and_owe' } } );
+    my $c = instalment_checkout( $studio, slug => $SLUG, price_cents => $price, change => {
+        kind => 'window', window_hours => 48, fee_cents => $o{fee} // 0,
+        targets => { offer_ids => [ $to->offer_id ] }, price_difference => $o{mode} // 'charge_and_refund' } );
+    $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} );
+    ( $c->{target} ) = $to->covered_resources($studio)->@*;
+    $c->{to} = $to;
+    return $c;
+}
+
+# The run that moves $c's child to its target, through to decide; and what decide answered.
+sub decided ($c) {
+    my $run = $workflow->new_run($studio);
+    $run->update_data( $studio, { user_id => $c->{parent}, __tenant_slug => $SLUG, user => { id => $c->{parent} } } );
+    for my $pair ( [ 'choose-target', { entitlement_id => $c->{entitlement}->id } ],
+        [ 'choose-destination', { target_occurrence_id => $c->{target}->id } ] ) {
+        my $r = $run->process( $studio, step( $pair->[0] ), $pair->[1] );
+        die "$pair->[0] refused: @{ $r->{errors} }" if $r->{errors};
+    }
+    my $result = $run->process( $studio, step('decide'), {} );
+    return ( reload($run), $result );
+}
+
+# The run held at the target, charged if it owes anything, and completed; what completing answered.
+sub through ($run) {
+    my $held = $run->process( $studio, step('hold-target'), {} );
+    die "hold refused: @{ $held->{errors} }" if $held->{errors};
+    $run = reload($run);
+    if ( $run->data->{owed_payment} ) {
+        my $payment = step('pay')->owed_payment( $studio, $run )->{payment};
+        $payment->_record_intent( $studio, { id => 'pi_cid_' . $payment->id, client_secret => 'x_secret' } );
+        Registry::DAO::Payment->find( $studio, { id => $payment->id } )->mark_completed( $studio, 'pi_cid_' . $payment->id );
+    }
+    return settle( $run->process( $studio, step('complete-change'), {} ) );
+}
+
+sub moved_to ($c) { Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $c->{entitlement}->id } ) }
+
+# What the schedule's rows are owed, by part.
+sub owed ($c) {
+    return [ map { $_->[0] } $studio->query( q{
+        SELECT amount_cents FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq }, $c->{schedule} )->arrays->each ];
+}
+
+subtest 'a dearer target raises the pending rows' => sub {
+    my $c = booking( 27000, 30000 );
+    is_deeply owed($c), [ 9000, 9000 ], 'two parts are still to come, of $90 each';
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    my $outcome = $run->data->{change_outcome};
+    is $outcome->{difference_cents}, 3000, 'a $270 booking moving to $300 is $30 dearer';
+    is $outcome->{schedule_delta_cents}, 3000, 'which is settled against the schedule';
+    is $outcome->{charge_cents}, 0, 'and charges nothing now';
+    @updates = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply owed($c), [ 10500, 10500 ], 'each pending row carries half of it';
+    my $new = moved_to($c) or return fail 'no transfer';
+    is $studio->select( 'payments', 'count(*)', { stripe_schedule_id => $c->{schedule}, entitlement_id => $new->id } )->array->[0], 2,
+        'both rows are the new entitlement\'s';
+};
+
+subtest 'a cheaper target lowers the pending rows' => sub {
+    my $c = booking( 27000, 18000 );
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    my $outcome = $run->data->{change_outcome};
+    is $outcome->{schedule_delta_cents}, -9000, 'a $270 booking moving to $180 is $90 cheaper';
+    is $outcome->{refund_cents}, 0, 'and all of it comes off the instalments, so nothing is refunded';
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply owed($c), [ 4500, 4500 ], 'each pending row is lowered by half of it';
+    is_deeply \@refunds, [], 'Stripe is asked for no refund';
+};
+
+subtest 'schedule params carry proration_behavior none' => sub {
+    my $c = booking( 27000, 30000 );
+    my ( $run ) = decided($c);
+    @updates = ();
+    through($run);
+    is scalar @updates, 1, 'the schedule is updated once' or return diag explain \@updates;
+    my ($u) = @updates;
+    is $u->{id}, $c->{schedule}, 'the child\'s own schedule';
+    is $u->{proration_behavior}, 'none', 'with no proration';
+    my @phase_keys = grep { /\Aphases\[\d+\]\[proration_behavior\]\z/ } keys %$u;
+    ok @phase_keys && !grep( { $u->{$_} ne 'none' } @phase_keys ), 'and none on any phase';
+    is $u->{_idempotency_key}, 'resettle:' . $run->id, 'under a key named for the run';
+    is $u->{'metadata[entitlement_id]'}, moved_to($c)->id, 'naming the new entitlement';
+    is $u->{'phases[0][items][0][price_data][unit_amount]'}, 10500, 'and the new part';
+    is $u->{'phases[0][iterations]'}, 2, 'for both parts still to come';
+};
+
+subtest 'a delta beyond the pending total refunds the excess' => sub {
+    my $c = booking( 27000, 7000 );
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    my $outcome = $run->data->{change_outcome};
+    is $outcome->{schedule_delta_cents}, -20000, 'a $270 booking moving to $70 is $200 cheaper';
+    is $outcome->{refund_cents}, 2000, 'the $180 still to come is not enough, so $20 is refunded';
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply owed($c), [ 0, 0 ], 'the pending rows are zero';
+    is scalar @refunds, 1, 'one refund is asked of Stripe' or return;
+    is $refunds[0]{amount}, 2000, 'of the excess';
+    is $refunds[0]{payment_intent}, $c->{payment}->stripe_payment_intent_id, 'on the payment that took the first part';
+};
+
+subtest 'under charge_only the excess is kept' => sub {
+    my $c = booking( 27000, 7000, mode => 'charge_only' );
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    is $run->data->{change_outcome}{refund_cents}, 0, 'nothing is owed back';
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply owed($c), [ 0, 0 ], 'the pending rows are still zero';
+    is_deeply \@refunds, [], 'and Stripe is asked for no refund';
+};
+
+done_testing;
