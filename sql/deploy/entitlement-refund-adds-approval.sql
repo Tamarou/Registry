@@ -2,7 +2,7 @@
 -- ABOUTME: A refund now waits for an admin when its policy asks for approval; only an approved refund is sent.
 
 -- Deploy registry:entitlement-refund-adds-approval to pg
--- requires: entitlement-refunds-name-their-payment
+-- requires: entitlement-change-adds-decide
 
 BEGIN;
 
