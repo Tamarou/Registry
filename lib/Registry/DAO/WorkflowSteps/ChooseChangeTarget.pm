@@ -1,5 +1,5 @@
 # ABOUTME: entitlement-change step: checks a change against the entitlement's stamped policy and lists its targets.
-# ABOUTME: Targets are the other occurrences its sold-under offer version covers that are on sale and have room.
+# ABOUTME: Targets are what its change policy lists (its own offer's places, listed offers, or its program) that are on sale and have room.
 use 5.42.0;
 use utf8;
 
