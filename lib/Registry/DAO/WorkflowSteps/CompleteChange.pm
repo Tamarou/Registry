@@ -176,7 +176,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # driver's retries and the person's return ask it once. A failure is recorded on its
     # payment and handed to the driver to retry; its last attempt puts the run before the admins.
     method _refund ( $db, $run, $refund ) {
-        my $done = $refund->{made} ? {} : $self->_stay(
+        my $done = $refund->{made} ? {} : $refund->{told} ? $self->_stay( $refund->{told} ) : $self->_stay(
             sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
             $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100 );
         my ( $current, $failed_key );
@@ -257,28 +257,48 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     }
 
     # A paid change that cannot be made ($why): the entitlement stays where it
-    # was and the fee is kept. Recorded on the run and put before the admins.
-    # The person is told so; the driver is asked to retry (a seat may free
-    # up), and its last attempt halts the run.
+    # was and the fee is kept, but the price difference charged with it is
+    # refunded (the platform's fee is kept, as on every refund). Recorded on
+    # the run and put before the admins. The person is told so; a change with
+    # nothing to refund has the driver asked to retry (a seat may free up), and
+    # its last attempt halts the run.
     method _needs_admin ( $db, $tx, $run, $data, $payment, $why ) {
+        my $change  = $data->{change_hold};
+        my $back    = ref $payment ? ( $change->{charge_cents} // 0 ) - ( $change->{fee_cents} // 0 ) : 0;
+        my $told    = "Your change fee is paid, but $why, so your booking has not moved. The studio has been told and will sort it out with you.";
+        my $refund;
         unless ( $data->{change_needs_admin} ) {
             $run->update_data( $db, { change_needs_admin => {
                 payment_id           => $payment->id,
-                entitlement_id       => $data->{change_hold}{entitlement_id},
-                target_occurrence_id => $data->{change_hold}{target_occurrence_id},
+                entitlement_id       => $change->{entitlement_id},
+                target_occurrence_id => $change->{target_occurrence_id},
                 reason               => $why,
             } } );
             Registry::DAO::Notification->alert_admins( $db,
                 'A paid change could not be made: it needs an admin',
-                sprintf( 'The change fee on payment %s was paid, but %s. The booking was not moved '
-                    . 'and the fee was not refunded.', $payment->id, $why ),
+                sprintf( 'The change on payment %s was paid, but %s. The booking was not moved. %s',
+                    $payment->id, $why, $back > 0
+                        ? sprintf( 'The price difference of %d cents is being refunded; the change fee of %d cents was not refunded.',
+                            $back, $change->{fee_cents} // 0 )
+                        : 'The change fee was not refunded.' ),
                 { workflow_run_id => $run->id, payment_id => $payment->id } );
         }
+        if ( $back > 0 ) {
+            $told  = sprintf 'Your change could not be made: %s, so your booking has not moved. $%.2f of your payment is being refunded; '
+                . 'the change fee is kept. The studio has been told and will sort it out with you.', $why, $back / 100;
+            $refund = { made => 0, told => $told, refunds => [ {
+                payment_id      => $payment->id,
+                entitlement_id  => $change->{entitlement_id},
+                amount_cents    => $back,
+                idempotency_key => 'refund:change:' . $run->id . ':' . $payment->id,
+            } ] };
+            $run->update_data( $db, { change_refund => $refund } );
+        }
         $tx->commit if $tx;
+        return $self->_refund( $db, $run, $refund ) if $refund;
         return {
             stay   => 1,
-            errors => ["Your change fee is paid, but $why, so your booking has not moved. "
-                . 'The studio has been told and will sort it out with you.'],
+            errors => [$told],
             retry  => sprintf( "change on run %s is paid but %s: it needs an admin\n", $run->id, $why ),
         };
     }

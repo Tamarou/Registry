@@ -565,4 +565,43 @@ subtest 'a move is priced by the version it will be stamped with' => sub {
     is $outcome->{offer_version_id}, $v1->id, 'and the outcome names the version it keeps';
 };
 
+# A dearer change ($300 to $330, fee $10) held and paid: 4000 charged.
+sub paid_dearer () {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    return ( $e, $to, $target, charged( held($run) ) );
+}
+
+sub admin_alerts ($like) {
+    return scalar grep { ( $_->{subject} // '' ) =~ $like || ( $_->{message} // '' ) =~ $like }
+        $studio->select( 'notifications', '*' )->hashes->each;
+}
+
+subtest 'a paid change that cannot be made refunds the difference and keeps only the fee' => sub {
+    for my $case ( [ ended => sub ( $e, $to, $target, $run ) { $e->end( $studio, 'expired', 'test' ) } ],
+                   [ full  => sub ( $e, $to, $target, $run ) {
+                       $studio->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE workflow_run_id = ?}, $run->id );
+                       Registry::DAO::Entitlement->grant( $studio, { holder_user_id => person(), offer_version_id => $to->id,
+                           payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', resource_id => $target->id,
+                           units => $target->free_units($studio) } );
+                   } ] ) {
+        my ( $name, $spoil ) = @$case;
+        my ( $e, $to, $target, $run ) = paid_dearer();
+        $spoil->( $e, $to, $target, $run );
+        @refunds = ();
+        my $done = completed($run);
+        ok $done->{errors}, "$name: the person is told the booking has not moved";
+        is_deeply [ map { $_->{amount} } @refunds ], [3000], "$name: the \$30 difference is refunded";
+        my ($charge) = change_payments($run)->@*;
+        is $refunds[0]{payment_intent}, $charge->{stripe_payment_intent_id}, "$name: from the change payment";
+        is reload($run)->data->{change_needs_admin}{payment_id}, $charge->{id}, "$name: the run is marked for an admin";
+        ok admin_alerts(qr/difference.*refund|fee.*kept/i), "$name: and the alert says the difference is refunded and the fee kept";
+        my $again = completed($run);
+        is scalar @refunds, 1, "$name: asking again refunds nothing more";
+    }
+};
+
 done_testing;
