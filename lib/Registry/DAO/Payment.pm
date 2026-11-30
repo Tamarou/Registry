@@ -523,18 +523,39 @@ field $_stripe_client = undef;
     # fails with the invoice still open dies, so the job retries. The invoice
     # id, or undef when nothing was voided.
     method void_missed_invoice ( $db, $entitlement ) {
-        return undef unless $entitlement->state eq 'unpaid';
-        my $invoice_id = $entitlement->ended_reason // '';
-        return undef unless $invoice_id =~ /\Ain_\w+\z/;
+        my $raw    = ($db isa Registry::DAO) ? $db->db : $db;
+        # Ended for a missed payment, or refunded in a drop: a place that is gone
+        # (or going) must not leave an invoice a family can still pay.
+        my $unpaid = $entitlement->state eq 'unpaid';
+        return undef unless $unpaid || __PACKAGE__->refund_requested( $raw, $entitlement->id );
+        my $invoice_id = $unpaid ? $entitlement->ended_reason // '' : '';
+        return undef if $unpaid && $invoice_id !~ /\Ain_\w+\z/;
         # It ended on the first invoice it owed; it may owe later ones, and Stripe
         # may have finalized its next month's: each is as payable.
-        my $raw    = ($db isa Registry::DAO) ? $db->db : $db;
         my $client = $self->stripe_client;
         my %seen;
         my @voided = grep {defined} map { $self->_void_if_open( $raw, $client, $_ ) }
-            grep { !$seen{$_}++ } $invoice_id, @{ $entitlement->owed_invoice_ids($raw) },
+            grep { length && !$seen{$_}++ } $invoice_id, @{ $entitlement->owed_invoice_ids($raw) },
             @{ __PACKAGE__->bound_invoice_ids( $raw, $entitlement->id ) };
         return $voided[0];
+    }
+
+    # Records, at once, that payment $payment_id's schedule for entitlement
+    # $eid is cancelled, as cancel_instalment_schedule does before it asks Stripe.
+    sub mark_schedule_cancelled ( $class, $db, $payment_id, $eid ) {
+        $db->query( q{
+            UPDATE payments
+               SET metadata = jsonb_set( COALESCE(metadata, '{}'), '{cancelled_schedules}',
+                       COALESCE(metadata->'cancelled_schedules', '[]') || to_jsonb(?::text) )
+             WHERE id = ?
+               AND NOT COALESCE(metadata->'cancelled_schedules', '[]') @> jsonb_build_array(?::text)
+        }, $eid, $payment_id, $eid );
+    }
+
+    # Has a refund of entitlement $eid been requested, on any payment?
+    sub refund_requested ( $class, $db, $eid ) {
+        return $db->query( q{SELECT 1 FROM payments WHERE metadata->'entitlement_refund_requests'->>?::text IS NOT NULL LIMIT 1},
+            $eid )->rows;
     }
 
     # The invoices Stripe has made for entitlement $eid's rows still waiting on one.

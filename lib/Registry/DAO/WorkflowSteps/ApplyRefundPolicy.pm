@@ -98,6 +98,8 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
     # admins are told when it cannot be queued, since Stripe would keep billing.
     sub stop_instalments ( $class, $db, $entitlement ) {
         for my $e ( grep { $_->payment_id && $class->_on_instalments( $db, $_ ) } $entitlement->chain($db)->@* ) {
+            # At once, so an instalment paid before the job runs is known as paid after the drop.
+            Registry::DAO::Payment->mark_schedule_cancelled( $db, $e->payment_id, $e->id );
             my $slug = $e->payment($db)->metadata->{tenant_slug};
             try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
                     cancel_instalment_schedule => $e->id, $slug ) }
@@ -108,6 +110,44 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
                     . "dashboard, or ask Registry support. ($err)", { entitlement_id => $e->id } );
             }
         }
+    }
+
+    # Asks Stripe for $request's refund, cut to its charge's headroom. Resolves
+    # to { payment_id, amount_cents, refund_id, status }, or undef when Stripe
+    # has nothing left to refund there.
+    sub send_request ( $class, $db, $entitlement, $request ) {
+        my $payment = $request->{payment};
+        return $class->stripe_headroom( $db, $entitlement, $request )->then( sub ($cents) {
+            return unless $cents;
+            return $payment->refund_async( $db, {
+                amount_cents    => $cents,
+                reason          => 'requested_by_customer',
+                idempotency_key => $request->{idempotency_key},
+                metadata        => { entitlement_id => $entitlement->id, payment_id => $payment->id },
+            } )->then( sub ($refund) {
+                return { payment_id => $payment->id, amount_cents => $cents, refund_id => $refund->{id}, status => $refund->{status} };
+            } );
+        } );
+    }
+
+    # Instalment row $row_id took money after its entitlement's drop asked for a
+    # refund and its schedule was cancelled: the entitlement, or undef.
+    sub paid_after_drop ( $class, $db, $row_id ) {
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
+        my $e = $eid && Registry::DAO::Entitlement->find( $db, { id => $eid } ) or return undef;
+        return undef unless $e->payment_id && Registry::DAO::Payment->refund_requested( $db, $eid )
+            && Registry::DAO::Payment->schedule_cancelled( $db, $e->payment_id, $eid );
+        return $e;
+    }
+
+    # Refunds row $row_id, which took money after a drop, under the key a re-drop
+    # would use. A promise of what was sent.
+    sub refund_after_drop ( $class, $db, $row_id ) {
+        return Mojo::Promise->resolve->then( sub {
+            my $e = $class->paid_after_drop( $db, $row_id ) or return;
+            my ($request) = grep { $_->{payment}->id eq $row_id } $class->request( $db, $e )->@*;
+            return $request && $class->send_request( $db, $e, $request );
+        } );
     }
 
     sub _on_instalments ( $class, $db, $e ) {
@@ -187,19 +227,8 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         for my $request (@$requests) {
             $chain = $chain->then( sub {
                 $failed_on = $request->{payment};
-                return __PACKAGE__->stripe_headroom( $db, $entitlement, $request );
-            } )->then( sub ($cents) {
-                return unless $cents;
-                return $request->{payment}->refund_async( $db, {
-                    amount_cents    => $cents,
-                    reason          => 'requested_by_customer',
-                    idempotency_key => $request->{idempotency_key},
-                    metadata        => { entitlement_id => $entitlement->id, payment_id => $request->{payment}->id },
-                } )->then( sub ($refund) {
-                    push @sent, { payment_id => $request->{payment}->id, amount_cents => $cents,
-                        refund_id => $refund->{id}, status => $refund->{status} };
-                } );
-            } );
+                return __PACKAGE__->send_request( $db, $entitlement, $request );
+            } )->then( sub ($sent) { push @sent, $sent if $sent } );
         }
         return $chain->then(
             sub {
