@@ -120,18 +120,20 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $by    = Registry::DAO::User->find( $db, { id => $admin } );
         my $says  = length $note ? ": $note" : '';
         my $meta  = { entitlement_request_id => $request->{id}, entitlement_id => $request->{entitlement_id} };
+        # A subject is one line: a name's or the note's own line breaks would otherwise end it.
+        my $line = sub ($text) { $text =~ s/\s+/ /gr };
 
         if ( my $payer = $entitlement->payer_user_id // $entitlement->holder_user_id ) {
             Registry::DAO::Notification->create( $db, {
                 user_id => $payer, type => 'general', channel => 'email',
-                subject => "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ),
+                subject => $line->( "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ) ),
                 message => $to eq 'approved'
                     ? "The studio approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
                     : "The studio declined your request for $what$says",
                 metadata => $meta } );
         }
         Registry::DAO::Notification->alert_admins( $db,
-            "The request for $what was $to",
+            $line->("The request for $what was $to"),
             ( $by ? $by->name || $by->username : 'An admin' ) . " $to the request for $what$says", $meta );
     }
 }

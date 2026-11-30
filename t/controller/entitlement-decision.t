@@ -22,6 +22,8 @@ use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Resource;
+use Email::Sender::Simple;
+use Registry::DAO::Notification;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
@@ -241,6 +243,22 @@ subtest 'a decision whose notice fails is not taken, so no run is stranded' => s
     $retry->post_ok( form_of($retry)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )->status_is(302);
     is queued_drives(), $before + 1, 'once the notice can be written, the decision is taken and the run queued';
     is notices_to( $holder, 'Your request for %' ), 1, 'with one notice';
+};
+
+subtest 'the note reaches the family, in the email body and not across lines of its subject' => sub {
+    my ( $e, $paid, $run, $request, $holder ) = parked();
+    my $t = decision_page( $admin, $request );
+    $t->post_ok( form_of($t)->attr('action') => form => {
+        request_id => $request->id, decision => 'decline', note => "Class is full.\r\nBcc: x\@evil.test\n  Try the next term" } )->status_is(302);
+    my $notice = Registry::DAO::Notification->find( $db, { user_id => $holder->id } );
+    unlike $notice->subject, qr/[\r\n]/, 'the subject has no line breaks';
+    like $notice->subject, qr/declined: Class is full\. Bcc: x\@evil\.test Try the next term\z/, 'the note is in it, on one line';
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    $notice->send_email($db);
+    my ($sent) = Email::Sender::Simple->default_transport->deliveries;
+    ok $sent, 'the notice was delivered';
+    like $sent->{email}->get_body, qr/Try the next term/, 'the note is in the body the family reads';
+    unlike $sent->{email}->get_body, qr/No content available/, 'not the empty fallback';
 };
 
 subtest 'staff get 403 from entitlement-decision' => sub {

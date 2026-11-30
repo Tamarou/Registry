@@ -80,6 +80,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     method _template_name_for_type {
         return 'attendance_alert'     if $type eq 'attendance_missing';
         return 'attendance_alert'     if $type eq 'attendance_reminder';
+        return 'message_notification' if $type eq 'general';
         return 'message_notification' if $type eq 'message_announcement';
         return 'message_notification' if $type eq 'message_update';
         return 'message_notification' if $type eq 'message_emergency';
@@ -92,7 +93,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
-        return '';  # general and unknown types use fallback
+        return '';  # unknown types use fallback
     }
 
     # Build template variables from notification data and user profile
@@ -108,7 +109,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 location   => $meta->{location_name}  || $meta->{location} || '',
             );
         }
-        if ($type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
+        # general: a subject and a message, which used to render as "No content available."
+        if ($type eq 'general' || $type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
             return (
                 name    => $name,
                 subject => $subject,
