@@ -749,6 +749,17 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->array->[0];
     }
 
+    # Is $eid an instalments entitlement whose checkout is paid and whose schedule has not been made,
+    # so that it has no instalment rows yet? Changing it now would leave the schedule job to run
+    # for an entitlement that ended.
+    sub schedule_not_made ( $class, $db, $eid ) {
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM entitlements e JOIN payments p ON p.id = e.payment_id
+                            WHERE e.id = ? AND e.plan_kind = 'instalments' AND p.status = 'completed')
+               AND NOT EXISTS (SELECT 1 FROM payments WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL)
+        }, $eid, $class->entitlement_family( $db, $eid ) )->array->[0];
+    }
+
     # The rows of $eid's schedule a change may still re-price, earliest first: owed, not yet
     # invoiced by Stripe, and due after today (UTC), since Stripe raises a part's invoice on its
     # date and a row it may already have invoiced is left as Stripe holds it.

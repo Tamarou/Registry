@@ -66,14 +66,16 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return 'This change has a fee, so the booker must start it from their booking.';
     }
 
-    # Why $entitlement may not change while a payment is outstanding, or nothing. A change moves
+    # Why $entitlement may not change while its payments are not set up or one is outstanding, or nothing. A change moves
     # the booking onto an entitlement that no missed-payment rule or grace sweep looks at, so a debt
     # (past due, a failed instalment, an invoice Stripe has raised and not had paid) is paid first.
     sub outstanding ( $class, $db, $entitlement ) {
         require Registry::DAO::Payment;
-        return undef unless $entitlement->is_past_due || Registry::DAO::Payment->payment_outstanding( $db, $entitlement->id );
         my $holder = $entitlement->holder_family_member_id;
         my ($child) = $holder ? $db->select( 'family_members', 'child_name', { id => $holder } )->array->@* : ();
+        return ( $child ? "$child's payments are" : 'The payments for this booking are' ) . ' not set up yet; try again shortly'
+            if Registry::DAO::Payment->schedule_not_made( $db, $entitlement->id );
+        return undef unless $entitlement->is_past_due || Registry::DAO::Payment->payment_outstanding( $db, $entitlement->id );
         return ( $child ? "$child's booking" : 'This booking' ) . ' has a payment outstanding; pay it before changing';
     }
 

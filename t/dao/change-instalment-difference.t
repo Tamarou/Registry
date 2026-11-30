@@ -116,7 +116,7 @@ sub booking ( $price, $target_price, %o ) {
     my $c = instalment_checkout( $studio, slug => $SLUG, price_cents => $price, count => $o{count} // 3, change => {
         kind => 'window', window_hours => 48, fee_cents => $o{fee} // 0,
         targets => { offer_ids => [ $to->offer_id ] }, price_difference => $o{mode} // 'charge_and_refund' } );
-    $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} );
+    $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} ) if $o{schedule} // 1;
     ( $c->{target} ) = $to->covered_resources($studio)->@*;
     $c->{to} = $to;
     return $c;
@@ -594,6 +594,14 @@ subtest 'dates are read from the phases Stripe returns, however many it leaves o
     is scalar( take_warnings() ), 1, 'the change in dates is said';
     is_deeply $dates->(), [ '2027-02-10', '2027-03-11', '2027-04-11' ],
         'the part that was billed keeps its date and the parts to come follow the phases Stripe returned';
+};
+
+subtest 'a booking whose instalments are not set up yet cannot be changed, and is told to try shortly' => sub {
+    my $c = booking( 27000, 30000, schedule => 0 );
+    my $r = chosen($c);
+    like $r->{errors}[0], qr/\AInstalment child \d+'s payments are not set up yet; try again shortly\z/, 'choosing it is refused, with that';
+    $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} );
+    ok !chosen($c)->{errors}, 'and once the schedule is made it is not';
 };
 
 is_deeply [ take_warnings() ], [], 'nothing else was warned';

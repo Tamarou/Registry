@@ -12,6 +12,12 @@ use Test::Registry::StripeConnect;
 use Registry::Service::Stripe;
 use Registry::DAO::Payment;
 use Registry::PriceOps::Instalments ();
+use Test::Registry::DB;
+use Test::Registry::Async qw( settle );
+use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
 
 plan skip_all => 'STRIPE_SECRET_KEY (sk_test_) not set'
     unless Test::Registry::StripeConnect::available();
@@ -67,8 +73,8 @@ sub advance ( $clock, $to ) {
 # $first, on a test clock. Returns the clock, the parts and the schedule as Stripe made it.
 my $OLD = '00000000-0000-4000-8000-0000000000e1';
 my $NEW = '00000000-0000-4000-8000-0000000000e2';
-sub scheduled ( $first, $count ) {
-    my $parts = Registry::PriceOps::Instalments::parts( 10000, { count => $count, cadence => 'monthly' }, $first );
+sub scheduled ( $first, $count, $price = 10000 ) {
+    my $parts = Registry::PriceOps::Instalments::parts( $price, { count => $count, cadence => 'monthly' }, $first );
     my ( $clock, $cus, $card ) = clocked_customer( noon($first) + 3600 );
     my $made = $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
         product => $product->{id}, customer => $cus, payment_method => $card,
@@ -117,15 +123,17 @@ subtest 'stripe accepts a re-priced schedule that has not started, and bills the
         [ map { $_->[0] } @$charged ], 'and the dates Registry stores from the schedule are the invoices\' dates';
 };
 
-subtest 'stripe accepts a re-priced schedule that is running, and bills only what follows at the new price' => sub {
-    my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 4 ) };
-    ok $made, 'a schedule of three parts after the first' or do { diag $@; return };
+subtest 'stripe accepts a re-priced schedule that is running, from two phases, and bills only what follows at the new price' => sub {
+    # $100.01 in five: 2000, 2000, 2000, 2000, 2001, so the schedule has a phase of three and one of one.
+    my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 5, 10001 ) };
+    ok $made, 'a schedule of four parts after the first' or do { diag $@; return };
+    is scalar @{ $made->{phases} }, 2, 'in two phases';
 
-    # Part two is billed; then $6 is added to the two parts still to come.
+    # Part two is billed; then $10.00 is added to the three parts still to come, unevenly: 2333, 2333, 2335.
     advance( $clock, noon( $parts->[1]{due_date} ) + 2 * 3600 );
     my $running = $stripe->retrieve_subscription_schedule( $made->{id} );
     is $running->{status}, 'active', 'the schedule is running';
-    my $params = resettle( $running, $parts, 2, [ 2800, 2800 ] );
+    my $params = resettle( $running, $parts, 2, [ 2333, 2333, 2335 ] );
     my $updated = eval { $stripe->_await( $stripe->update_subscription_schedule_async( $made->{id}, $params ) ) };
     ok $updated, 'Stripe accepts the update' or do { diag $@; return };
     is $updated->{metadata}{entitlement_id}, $NEW, 'which names the new entitlement';
@@ -133,9 +141,9 @@ subtest 'stripe accepts a re-priced schedule that is running, and bills only wha
 
     advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 2 .. $#$parts ];
     my $charged = invoiced( $made->{id} );
-    is_deeply $charged, [ [ $parts->[1]{due_date}, 2500, 0 ], map { [ $parts->[$_]{due_date}, 2800, 0 ] } 2, 3 ],
+    is_deeply $charged, [ [ $parts->[1]{due_date}, 2000, 0 ], map { [ $parts->[ $_ + 2 ]{due_date}, ( 2333, 2333, 2335 )[$_], 0 ] } 0 .. 2 ],
         'Stripe billed the part already due at its old price and the rest at the new, on their stored dates, unprorated';
-    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $stripe->retrieve_subscription_schedule( $made->{id} ), 3 ),
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $stripe->retrieve_subscription_schedule( $made->{id} ), 4 ),
         [ map { $_->[0] } @$charged ], 'and the dates Registry stores from the schedule are the invoices\' dates';
     is $stripe->retrieve_subscription_schedule( $made->{id} )->{status}, 'completed', 'the schedule ended after its last part';
 };
@@ -149,6 +157,53 @@ subtest 'stripe accepts a schedule re-pointed with no change of price' => sub {
     ok $updated, 'Stripe accepts it' or do { diag $@; return };
     is $updated->{metadata}{entitlement_id}, $NEW, 'and names the new entitlement';
     is scalar @{ $updated->{phases} }, scalar @{ $made->{phases} }, 'with its phases as they were';
+};
+
+# Registry's own settlement, from its rows to Stripe and back: the rows of a schedule on the tenant's account.
+subtest 'resettle_instalments re-prices a running schedule from the rows, and the invoices carry the fee' => sub {
+    my $t_db   = Test::Registry::DB->new;
+    my $dao    = $t_db->db;
+    my $db     = $dao->db;
+    my $slug   = "rsl_$$";
+    my $admin  = Registry::DAO::User->create( $db, { username => "rsl_admin_$$", email => "rsl_$$\@test.example", name => 'Rsl', user_type => 'admin' } );
+    Registry::DAO::Tenant->provision( $db, { name => "Rsl $$", slug => $slug, users => [$admin],
+        stripe_connect_account_id => $acct, stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
+    give_tenant_terms( $db, $slug, { rate => '0.025' } );
+    my $studio = $dao->connect_schema($slug)->db;
+
+    my $c = instalment_checkout( $studio, slug => $slug, count => 5, price_cents => 10001, first_date => '2027-01-15' );
+    my $parts = Registry::PriceOps::Instalments::parts( 10001, $c->{plan}, '2027-01-15' );
+    my ( $clock, $cus, $card ) = clocked_customer( noon('2027-01-15') + 3600 );
+    my $made = $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+        product => $product->{id}, customer => $cus, payment_method => $card, revenue_share_pct => 2.5, currency => 'usd',
+        description => 'Summer Camp', cadence => 'monthly', entitlement_id => $OLD, instalments => [ @{$parts}[ 1 .. $#$parts ] ],
+    } ) );
+    my @ids = map { $studio->insert( 'payments', {
+        user_id => $c->{parent}, amount_cents => $parts->[$_]{amount_cents}, currency => 'USD', status => 'pending',
+        instalment_seq => $_ + 1, instalment_count => 5, due_date => $parts->[$_]{due_date}, stripe_schedule_id => $made->{id},
+        entitlement_id => $c->{entitlement}->id,
+        metadata => { -json => { instalment_of => $c->{payment}->id, stripe_account_id => $acct, tenant_slug => $slug, description => 'Summer Camp' } },
+    }, { returning => 'id' } )->hash->{id} } 1 .. 4;
+
+    # Part two is billed and paid as Stripe's invoice says it is; then the place is $10.00 dearer.
+    advance( $clock, noon( $parts->[1]{due_date} ) + 2 * 3600 );
+    Registry::DAO::Payment->complete_instalment( $studio, $ids[0], 'pi_live_part_two', 'in_live_part_two' );
+    my $settled = eval { settle( Registry::DAO::Payment->resettle_instalments( $studio, $c->{entitlement}, 1000, key => "resettle:$$:" . time ) ) };
+    ok $settled, 'Registry settles it against Stripe' or do { diag $@; return };
+    is_deeply $studio->query( q{SELECT amount_cents FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq}, $made->{id} )->arrays->flatten->to_array,
+        [ 2000, 2333, 2333, 2335 ], 'the rows still to come carry $10.00 between them, the remainder on the last';
+    is $stripe->retrieve_subscription_schedule( $made->{id} )->{metadata}{entitlement_id}, $c->{entitlement}->id, 'and Stripe\'s schedule names the entitlement';
+
+    advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 2 .. $#$parts ];
+    my $sub = $stripe->retrieve_subscription_schedule( $made->{id} )->{subscription};
+    $sub = $sub->{id} if ref $sub;
+    my @invoices = sort { $a->{created} <=> $b->{created} } @{ $stripe->list_invoices( { subscription => $sub, limit => 100 } )->{data} // [] };
+    is_deeply [ map { $_->{subtotal} } @invoices ], [ 2000, 2333, 2333, 2335 ], 'Stripe billed the rows\' amounts';
+    is_deeply $studio->query( q{SELECT due_date::text FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq}, $made->{id} )->arrays->flatten->to_array,
+        [ map { ymd( $_->{created} ) } @invoices ], 'on the rows\' dates';
+    # Our share is the application fee on each invoice, re-priced or not: 2.5%, to the cent Stripe rounds to.
+    ok !grep( { abs( ( $_->{application_fee_amount} // -1 ) - $_->{subtotal} * 0.025 ) > 1 } @invoices ),
+        'each invoice carries our 2.5% as its application fee' or diag join ', ', map { "$_->{subtotal}:" . ( $_->{application_fee_amount} // 'none' ) } @invoices;
 };
 
 done_testing;
