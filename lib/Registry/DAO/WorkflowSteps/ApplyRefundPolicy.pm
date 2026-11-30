@@ -35,6 +35,10 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         return 'This booking was not paid for, so there is nothing to refund' unless @$parts;
         return 'This booking has already been refunded in full' unless grep { $_->{unrefunded_cents} > 0 } @$parts;
 
+        # A drop already honoured (its refund requested, its schedule cancelled) is
+        # finished on retry whatever the clock says, or the family is stranded half way.
+        return if Registry::DAO::Payment->refund_requested( $db, $entitlement->id );
+
         my ( $cutoff, $until ) = defined $policy->{cutoff_at}
             ? ( $policy->{cutoff_at}, $policy->{cutoff_at} )
             : ( $db->query( 'SELECT min(s) - make_interval(hours => ?) FROM unnest(?::timestamptz[]) s',

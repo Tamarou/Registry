@@ -199,6 +199,16 @@ subtest "a drop's refund of a shared cart goes to the child who dropped" => sub 
         'a refund Registry did not ask for (the dashboard) is still shared in proportion';
 };
 
+subtest 'a retry after the cutoff is not refused once the drop was honoured' => sub {
+    my $c = instalment_checkout( $db, count => 3, price_cents => 27000, slug => $SELLER,
+        refund => { kind => 'full_until_cutoff', cutoff_at => '2020-01-01T00:00:00Z' } );
+    my $refusal = sub { Registry::DAO::WorkflowSteps::ApplyRefundPolicy->refusal( $db, $c->{entitlement} ) };
+    like $refusal->(), qr/only until 2020-01-01/, 'a first ask past the cutoff is refused';
+    # The drop was honoured before the cutoff and asked Stripe, then failed part way; the schedule is cancelled.
+    request( $c->{entitlement} );
+    is $refusal->(), undef, 'its retry is let through, or the family is left with a cancelled schedule and no refund';
+};
+
 # ApplyRefundPolicy in a one-step workflow, run for $e as an admin asking.
 my $drop = Registry::DAO::Workflow->create( $db, {
     name => 'Refund paid so far test', slug => 'refund-paid-so-far-test',
