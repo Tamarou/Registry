@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use POSIX ();
 use Test::More;
+use Minion;
 use Mojo::IOLoop;
 use Mojo::JSON qw( encode_json decode_json );
 use Test::Registry::DB;
@@ -259,6 +260,21 @@ subtest 'the note reaches the family, in the email body and not across lines of 
     ok $sent, 'the notice was delivered';
     like $sent->{email}->get_body, qr/Try the next term/, 'the note is in the body the family reads';
     unlike $sent->{email}->get_body, qr/No content available/, 'not the empty fallback';
+};
+
+subtest 'a resume that cannot be queued is put before the admins, as a decision' => sub {
+    my ( $e, $paid, $run, $request ) = parked();
+    my $t = decision_page( $admin, $request );
+    {
+        no warnings 'redefine';
+        local *Minion::enqueue = sub { die "queue is down\n" };
+        $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )->status_is(302);
+    }
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'approved', 'the decision stands';
+    my ($told) = $db->query( q{SELECT subject, message FROM notifications WHERE user_id = ? AND metadata->>'workflow_run_id' = ?},
+        $admin->id, $run->id )->hashes->each;
+    is $told->{subject}, 'A decision was not carried on: finish it by hand', 'the admins are told, as a decision and not a checkout';
+    like $told->{message}, qr/waiting on an admin's decision/, 'in words that fit';
 };
 
 subtest 'staff get 403 from entitlement-decision' => sub {

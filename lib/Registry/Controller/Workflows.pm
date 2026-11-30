@@ -603,8 +603,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
     # nobody present, with the attempts the Connect webhook gives it. A queue
     # that refuses is logged and put before the tenant's admins.
-    method _drive_later ($run) {
-        my $slug = $run->data->{__tenant_slug} // 'registry';
+    method _drive_later ( $run, $what = 'checkout' ) {
+        # The tenant being served: the run is one of its own, whatever its data says.
+        my $slug = $self->tenant // 'registry';
         try {
             $self->app->minion->enqueue( continue_workflow_run =>
                 [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
@@ -613,10 +614,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             $self->app->log->error( 'Workflow: could not queue continue_workflow_run for run '
                   . $run->id . ': ' . ( $e =~ s/\s+\z//r ) );
             require Registry::DAO::Notification;
+            my $detail = $what eq 'decision'
+                ? 'was waiting on an admin\'s decision, which is made'
+                : 'has Stripe work to finish (such as a refund)';
             Registry::DAO::Notification->alert_admins( $self->dao->db,
-                'A checkout was not carried on: finish it by hand',
-                sprintf( 'Workflow run %s has Stripe work to finish (such as a refund) but its driver could not '
-                    . 'be queued. Continue it by hand.', $run->id ), { workflow_run_id => $run->id } );
+                "A $what was not carried on: finish it by hand",
+                sprintf( 'Workflow run %s %s but its driver could not be queued. Continue it by hand.', $run->id, $detail ),
+                { workflow_run_id => $run->id } );
         }
     }
 
@@ -631,7 +635,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # names it; its driver queues now that the step has committed.
         if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
             my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
-            $self->_drive_later($waiting) if $waiting;
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
         }
 
         # Check for validation errors from workflow steps.
