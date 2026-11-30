@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
+    use Registry::DAO::WorkflowSteps::DecideChange;
     use Registry::PriceOps::Hold;
 
     # Long enough to pay the fee; the step's metadata may say otherwise.
@@ -44,6 +45,19 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         return { stay => 1, errors => ['Choose one of the listed occurrences'] } unless $listed;
         my ( $target, $to ) = $listed->@{qw( resource version )};
 
+        # What the change costs was decided at the step before; the place listed now
+        # must still cost that, or the person is asked again.
+        my $decided = $data->{change_outcome};
+        return { stay => 1, errors => ['Choose where to move this booking'] } unless ref $decided eq 'HASH';
+        my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to );
+        return { stay => 1, errors => $outcome->{errors} } if $outcome->{errors};
+        return { stay => 1, errors => ['The price of that place has changed: choose where to move this booking again'] }
+            if ( $decided->{target_occurrence_id} // '' ) ne $target_id
+            || grep { ( $decided->{$_} // '' ) ne $outcome->{$_} } keys %$outcome;
+        if ( my $refusal = $choose->fee_refusal( $entitlement, $data->{user}, $outcome->{charge_cents} ) ) {
+            return { stay => 1, errors => [$refusal] };
+        }
+
         my $version = $entitlement->offer_version($db);
         # A target its own stamped version does not buy is a transfer: it is
         # granted the version the holder chose it at, on the plan that pays as
@@ -77,16 +91,17 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
                 target_occurrence_id => $target->id,
                 hold_id              => $hold->id,
                 fee_cents            => $fee,
+                charge_cents         => $outcome->{charge_cents},
                 offer_version_id     => $version->id,
                 $transfer ? ( transfer => $transfer ) : (),
             },
-            # What the pay step charges, against this hold; a zero fee owes nothing.
-            owed_payment => $fee ? {
+            # What the pay step charges, against this hold; a zero charge owes nothing.
+            owed_payment => $outcome->{charge_cents} ? {
                 offer_version_id => $version->id,
                 payment_plan     => $entitlement->payment_plan_id,
-                amount_cents     => $fee,
-                description      => 'Change fee',
-                purpose          => 'change_fee',
+                amount_cents     => $outcome->{charge_cents},
+                description      => $outcome->{charge_cents} == $fee ? 'Change fee' : 'Change fee and price difference',
+                purpose          => 'change',
                 hold_id          => $hold->id,
             } : undef,
         } );

@@ -129,7 +129,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # tenant is the id signup provisioning writes; a posted one would read
         # as already provisioned and hand the run someone else's tenant.
         # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
-        # change steps decide; the fee charge reads change_hold.fee_cents as the amount owed.
+        # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
+        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
         # change_needs_admin marks a paid change an admin must settle.
         # refund_entitlement_id is the booking a refund is asked of; only the
         # refund chooser writes it, once the booking is the asker's.
@@ -150,7 +151,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in

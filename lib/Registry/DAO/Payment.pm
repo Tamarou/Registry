@@ -910,6 +910,12 @@ field $_stripe_client = undef;
         }, $schedule )->array };
     }
 
+    # Gives payment $payment_id to entitlement $entitlement_id: what it paid
+    # for the change that made or moved it.
+    sub attach_to_entitlement ( $class, $db, $payment_id, $entitlement_id ) {
+        $db->query( q{UPDATE payments SET entitlement_id = ? WHERE id = ?}, $entitlement_id, $payment_id );
+    }
+
     # The schedules whose instalment set still has a row owed.
     # The payments of entitlement $entitlement_id that took money besides the
     # one that created it (instalment and change payments), oldest first.

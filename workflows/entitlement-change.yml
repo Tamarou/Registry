@@ -1,5 +1,5 @@
 # ABOUTME: A customer, or an admin or staff member for them, moves an entitlement to another occurrence or session its change policy lists.
-# ABOUTME: Choose the booking, choose where it goes, hold the target, pay the change fee (passed through on a zero fee), then move it.
+# ABOUTME: Choose the booking, choose where it goes, decide the price difference, hold the target, pay (passed through on a zero charge), then move it.
 
 name: Entitlement Change
 description: Move a booking to another occurrence or session its offer lists, under the change policy it was sold with
@@ -13,12 +13,15 @@ steps:
   - slug: choose-destination
     description: Choose where to move the booking to
     class: Registry::DAO::WorkflowSteps::ChooseChangeDestination
+  - slug: decide
+    description: Work out what the change costs or returns
+    class: Registry::DAO::WorkflowSteps::DecideChange
   - slug: hold-target
     description: Hold the seats at the place chosen
     class: Registry::DAO::WorkflowSteps::HoldChangeTarget
   - slug: pay
-    description: Pay the change fee
-    class: Registry::DAO::WorkflowSteps::PayChangeFee
+    description: Pay what the change costs
+    class: Registry::DAO::WorkflowSteps::PayChangeDifference
   - slug: complete-change
     description: Move the booking onto the held occurrence
     class: Registry::DAO::WorkflowSteps::CompleteChange

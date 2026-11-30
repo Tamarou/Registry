@@ -626,18 +626,56 @@ their failures. It keeps its units and stays in effect while past due.
     # What has been paid for it so far, over its chain: each entitlement's
     # share of the payment that created it and its instalment and change
     # payments that took money (refunded or not), less what was refunded
-    # against each.
+    # against each. A change payment's fee (metadata change_fee_cents) is the
+    # studio's charge for changing, not part of the place's price.
     method paid_cents ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
         my @ids = map { $_->id } $self->chain($db)->@*;
         return $db->query( q{
             SELECT (SELECT coalesce(sum(payment_share_cents), 0) FROM entitlements WHERE id = ANY(?::uuid[]))
-                 + (SELECT coalesce(sum(amount_cents), 0) FROM payments
+                 + (SELECT coalesce(sum(amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0)), 0) FROM payments
                      WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))
                  - (SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds
                      WHERE entitlement_id = ANY(?::uuid[]))
         }, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->array->[0];
+    }
+
+    # Where $cents of what it has paid is given back from, the latest payment
+    # first: each { payment_id, entitlement_id, cents } is a payment of the
+    # chain's (a change payment, then the checkout payments newest chain
+    # member first) and the chain member it belongs to, limited to what that
+    # member paid by it and has not had refunded, never past what its payment
+    # has left. Adds up to less than $cents when the chain has not paid so much.
+    # shortcut: refunds recorded against a member count against its checkout
+    # payment, since entitlement_refunds does not name the payment yet; once
+    # T24's payment_id column is there, use Payment->refunded_on_payment.
+    method refund_sources ( $db, $cents ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        my @chain = reverse $self->chain($db)->@*;
+        my @from  = $db->query( q{
+            SELECT id AS payment_id, entitlement_id,
+                   amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) - coalesce(refunded_cents, 0) AS cents
+              FROM payments
+             WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?) AND metadata->>'purpose' = 'change'
+             ORDER BY coalesce(completed_at, created_at) DESC, id
+        }, [ map { $_->id } @chain ], Registry::DAO::Payment->_settled_statuses )->hashes->each;
+        for my $member ( grep { $_->payment_id } @chain ) {
+            my ($left) = $db->query( q{SELECT amount_cents - coalesce(refunded_cents, 0) FROM payments WHERE id = ?},
+                $member->payment_id )->array->@*;
+            my $own = $member->payment_share_cents - $member->refunded_cents($db);
+            push @from, { payment_id => $member->payment_id, entitlement_id => $member->id,
+                cents => $own < $left ? $own : $left };
+        }
+        my @out;
+        for my $source ( grep { $_->{cents} > 0 } @from ) {
+            last unless $cents > 0;
+            my $take = $source->{cents} < $cents ? $source->{cents} : $cents;
+            push @out, { %$source, cents => $take };
+            $cents -= $take;
+        }
+        return \@out;
     }
 
     # Ends as `expired` each active entitlement whose stamped expiry policy is
@@ -771,14 +809,7 @@ their failures. It keeps its units and stays in effect while past due.
         my $own     = $self->offer_version($db);
         my $targets = ( $own->policies->{change} // {} )->{targets} // 'same_offer';
         my @held    = $self->unit_resource_ids($db);
-        my $holder  = $holder_user_id // $holder_family_member_id // $holder_tenant_id;
-        my $free    = sub ($r) {
-            return !( $holder && $db->query( q{
-                SELECT EXISTS (SELECT 1 FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
-                                WHERE u.resource_id = ? AND ? IN (e.holder_user_id, e.holder_family_member_id, e.holder_tenant_id)
-                                  AND } . __PACKAGE__->in_effect_sql( 'e', 'tstzrange(now(), NULL)' ) . ')',
-                $r->id, $holder )->array->[0] );
-        };
+        my $free    = sub ($r) { !$self->holder_has_place_in( $db, $r->id ) };
 
         return [ map { { resource => $_, version => $own } } grep { $free->($_) } $own->covered_resources($db)->@* ]
             if $targets eq 'same_offer';
@@ -799,6 +830,24 @@ their failures. It keeps its units and stays in effect while past due.
             push @out, { resource => $r, version => $pick } if $pick;
         }
         return \@out;
+    }
+
+    # Has its holder a place in effect in resource $resource_id, in this or any other entitlement?
+    method holder_has_place_in ( $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $holder = $holder_user_id // $holder_family_member_id // $holder_tenant_id or return 0;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
+                            WHERE u.resource_id = ? AND ? IN (e.holder_user_id, e.holder_family_member_id, e.holder_tenant_id)
+                              AND } . __PACKAGE__->in_effect_sql( 'e', 'tstzrange(now(), NULL)' ) . ')',
+            $resource_id, $holder )->array->[0];
+    }
+
+    # Its seats as acceptances of the version it holds.
+    method acceptances ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( 'entitlement_units', 'count(*)', { entitlement_id => $id } )->array->[0]
+            / $self->offer_version($db)->units_per_acceptance;
     }
 
     # Ends it as transferred to its successor $new_id (the reason), before

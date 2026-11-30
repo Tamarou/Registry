@@ -9,7 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
-use Test::Registry::Change qw( destined );
+use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
 use Registry::DAO::Offer;
@@ -64,8 +64,10 @@ sub occurrences ( $change, @hours ) {
 
 # An entitlement under $version holding $units seats of $resource.
 sub booking ( $version, $resource, $units = 1, %more ) {
+    my $holder = person();
     return Registry::DAO::Entitlement->grant( $studio, {
-        holder_user_id   => person(),
+        holder_user_id   => $holder,
+        paid_for( $studio, $SLUG, $holder, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -129,6 +131,7 @@ subtest 'change lists same offer and holds target' => sub {
         target_occurrence_id => $target->id,
         hold_id              => $holds->[0]{id},
         fee_cents            => 1000,
+        charge_cents         => 1000,
         offer_version_id     => $version->id,
     }, 'and the run carries the change with the stamped fee';
 };
@@ -319,6 +322,7 @@ subtest 'client change data ignored' => sub {
         target_occurrence_id => $target->id,
         hold_id              => $holds->[0]{id},
         fee_cents            => 1000,
+        charge_cents         => 1000,
         offer_version_id     => $version->id,
     }, 'the change comes from the stamped policy and the placed hold only';
     is_deeply Registry::DAO::WorkflowRun->find( $studio, { id => $run->id } )->data->{change_hold}, $data->{change_hold},

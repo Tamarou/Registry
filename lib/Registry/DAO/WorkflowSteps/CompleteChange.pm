@@ -1,5 +1,5 @@
-# ABOUTME: entitlement-change step: once the change fee is paid, moves the entitlement onto the held target.
-# ABOUTME: Reads only the run's server-owned change_hold and owed_payment_id, never the form; moving twice moves once.
+# ABOUTME: entitlement-change step: once the change is paid, moves the entitlement onto the held target and refunds a cheaper price's difference.
+# ABOUTME: Reads only the run's server-owned change_hold, change_outcome and owed_payment_id, never the form; moving twice moves once.
 use 5.42.0;
 use utf8;
 
@@ -13,6 +13,8 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     use Registry::DAO::Payment;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
     use Registry::PriceOps::Hold;
+    use List::Util ();
+    use Mojo::Promise;
 
     my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
 
@@ -28,6 +30,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $hold    = defined $hold_id && !ref $hold_id && $hold_id =~ $UUID
             && Registry::PriceOps::Hold->find( $db, { id => $hold_id, workflow_run_id => $run->id }, 'id' );
         return $self->_stay('Choose an occurrence to change to') unless $hold;
+        # Decided once, under the run's lock: the refund a made or refused change owes is asked
+        # again on every return, under its keys, until Stripe has it.
+        if ( ref $data->{change_refund} eq 'HASH' ) {
+            $tx->commit if $tx;
+            return $self->_refund( $db, $run, $data->{change_refund} );
+        }
         return {} if $hold->state eq 'converted';
 
         # Whoever completes it must be allowed to change this booking, as at
@@ -75,10 +83,66 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
         # Read again now it is locked, so convert sees its current state.
         $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
-        if ( my $to = $change->{transfer} ) { $self->_transfer( $db, $hold, $entitlement, $to ) }
+        my $moved = $entitlement;
+        if ( my $to = $change->{transfer} ) { $moved = $self->_transfer( $db, $hold, $entitlement, $to ) }
         else                                { $hold->convert( $db, $entitlement ) }
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $moved->id ) if ref $payment;
+        my $refund = $self->_refund_owed( $db, $run, $data, $moved );
         $tx->commit if $tx;
-        return {};
+        return $refund ? $self->_refund( $db, $run, $refund ) : {};
+    }
+
+    # What the decided refund_cents gives back, from the latest payments of what was paid for
+    # $moved, each limited to its own share; recorded on the run in the move's own transaction.
+    # Short of what was decided is told to the admins: Stripe holds what was paid.
+    method _refund_owed ( $db, $run, $data, $moved ) {
+        my $outcome = $data->{change_outcome};
+        my $owed    = ref $outcome eq 'HASH' ? $outcome->{refund_cents} // 0 : 0;
+        return undef unless $owed;
+        my $sources = $moved->refund_sources( $db, $owed );
+        my $short   = $owed - List::Util::sum0( map { $_->{cents} } @$sources );
+        Registry::DAO::Notification->alert_admins( $db, 'A change owed more than was paid',
+            sprintf( 'Booking %s changed on run %s and was owed %d cents back, but only %d cents of its payments can be '
+                . 'refunded. The rest is not refunded; check the charges in the studio\'s Stripe dashboard.',
+                $moved->id, $run->id, $owed, $owed - $short ),
+            { workflow_run_id => $run->id } ) if $short;
+        return undef unless @$sources;
+        my $refund = { refunds => [ map { {
+            payment_id      => $_->{payment_id},
+            entitlement_id  => $_->{entitlement_id},
+            amount_cents    => $_->{cents},
+            idempotency_key => 'refund:change:' . $run->id . ':' . $_->{payment_id},
+        } } @$sources ], made => 1 };
+        $run->update_data( $db, { change_refund => $refund } );
+        return $refund;
+    }
+
+    # Asks Stripe for each refund recorded on the run, one after another, under its key, so the
+    # driver's retries and the person's return ask it once. A failure is recorded on its
+    # payment and handed to the driver to retry; its last attempt puts the run before the admins.
+    method _refund ( $db, $run, $refund ) {
+        my $done = $refund->{made} ? {} : $self->_stay(
+            sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
+            $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100 );
+        my $current;
+        my $chain = Mojo::Promise->resolve;
+        for my $ask ( $refund->{refunds}->@* ) {
+            $chain = $chain->then( sub {
+                $current = Registry::DAO::Payment->find( $db, { id => $ask->{payment_id} } );
+                return $current->refund_async( $db, {
+                    amount_cents    => $ask->{amount_cents},
+                    idempotency_key => $ask->{idempotency_key},
+                    metadata        => { entitlement_id => $ask->{entitlement_id} },
+                } );
+            } );
+        }
+        return $chain->then(
+            sub ($) { $done },
+            sub ($error) {
+                $current->record_refund_failure( $db, $error, undef ) if $current;
+                return { %$done, retry => sprintf( "change refund on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) };
+            },
+        );
     }
 
     # Another offer: the hold becomes a new entitlement to the target under
@@ -105,19 +169,20 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             transferred_from_entitlement_id => $old->id,
         } );
         $old->move_pending_payments( $db, $new->id );
+        return $new;
     }
 
     # Paid: 1 for a zero fee, or this run's own payment when it completed for
     # exactly the stamped fee under the stamped version; otherwise 0.
     method _paid ( $db, $run, $data ) {
         my $change = $data->{change_hold};
-        return 1 unless $change->{fee_cents};
+        return 1 unless $change->{charge_cents};
         my $id = $data->{owed_payment_id};
         return 0 unless defined $id && !ref $id && $id =~ $UUID;
         my $payment = Registry::DAO::Payment->find( $db, { id => $id } ) or return 0;
         return $payment->status eq 'completed'
             && ( $payment->metadata->{workflow_run_id} // '' ) eq $run->id
-            && $payment->amount_cents == $change->{fee_cents}
+            && $payment->amount_cents == $change->{charge_cents}
             && ( $payment->offer_version_id // '' ) eq ( $change->{offer_version_id} // "\0" )
             ? $payment : 0;
     }

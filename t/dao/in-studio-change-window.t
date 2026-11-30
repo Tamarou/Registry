@@ -8,7 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Change qw( destined );
+use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Fork qw( forget_inherited_handles reap );
@@ -67,6 +67,7 @@ sub booking ( $version, $resource, $units = 1, $holder = person() ) {
     my ( undef, $ends ) = $resource->occurrence_window($db);
     return Registry::DAO::Entitlement->grant( $db, {
         holder_user_id   => $holder,
+        paid_for( $db, 'registry', $holder, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',

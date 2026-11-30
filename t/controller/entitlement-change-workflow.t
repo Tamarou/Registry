@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Change qw( paid_for );
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
@@ -77,6 +78,7 @@ sub booking ( $version, $resource, $holder, $units = 1 ) {
     my ( undef, $ends ) = $resource->occurrence_window($db);
     return Registry::DAO::Entitlement->grant( $db, {
         holder_user_id   => $holder->id,
+        paid_for( $db, 'registry', $holder->id, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -110,9 +112,11 @@ sub submit ( $t, %fields ) {
     return $next;
 }
 
-# Chooses $to as the destination on the page's form, then holds it on the next; returns the URL after.
+# Chooses $to as the destination on the page's form, accepts what it costs on the next, then holds it
+# on the one after; returns the URL after.
 sub hold_at ( $t, $to ) {
     submit( $t, target_occurrence_id => $to->id );
+    submit($t);
     return submit($t);
 }
 
@@ -192,6 +196,8 @@ subtest 'staff started change with a fee is refused until the payer is decided' 
     my $form = form_of($t) or return fail 'the target page has a form';
     my $run  = run_of( $form->attr('action') );
     $t->post_ok( $form->attr('action') => form => { target_occurrence_id => $to->id } )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);    # decide: what it costs
     $t->get_ok( $t->tx->res->headers->location )->status_is(200);
     $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);
     $t->get_ok( $t->tx->res->headers->location )
@@ -399,7 +405,7 @@ subtest 'paid change with no seat left shows a friendly page' => sub {
     my $form = form_of($t);
     $t->post_ok( $form->attr('action') => form => {} )->status_is(302);
     $t->get_ok( $t->tx->res->headers->location )->status_is(200)
-        ->content_like( qr/fee is paid/i, 'the person is told their fee is paid' )
+        ->content_like( qr/have paid \$10\.00/i, 'the person is told what they have paid' )
         ->content_like( qr/studio/i, 'and that the studio will sort it out' );
     is_deeply $e->units( $db, $from->id ), [1], 'the booking stays where it was';
 };

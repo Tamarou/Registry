@@ -641,7 +641,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         Registry::DAO::Notification->alert_platform( $db,
             'A payment for the wrong amount was refused and is being refunded', $why, $meta );
         # Told by what the payment was for: a change fee buys a reschedule, not a booking.
-        my $fee = ( $payment->metadata->{purpose} // '' ) eq 'change_fee';
+        my $fee = ( $payment->metadata->{purpose} // '' ) =~ /\Achange(?:_fee)?\z/;
         Registry::DAO::Notification->create( $db, {
             user_id  => $payment->user_id, type => 'general', channel => 'email',
             subject  => 'Your payment could not be accepted and is being refunded',

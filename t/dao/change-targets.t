@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Change qw( paid_for );
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms instalment_plan );
 use Test::Registry::Sessions qw( make_session session_offer );
@@ -55,8 +56,10 @@ sub program_of ($session) {
 }
 
 sub booking ( $version, $resource, %more ) {
+    my $holder = person();
     return Registry::DAO::Entitlement->grant( $studio, {
-        holder_user_id   => person(),
+        holder_user_id   => $holder,
+        $more{payer_user_id} || $more{holder_family_member_id} ? () : paid_for( $studio, $SLUG, $holder, $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -73,6 +76,7 @@ my $workflow = Registry::DAO::Workflow->create( $studio,
 $workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],
+    [ 'decide'             => 'Registry::DAO::WorkflowSteps::DecideChange' ],
     [ 'hold-target'        => 'Registry::DAO::WorkflowSteps::HoldChangeTarget' ],
     [ 'complete-change'    => 'Registry::DAO::WorkflowSteps::CompleteChange' ];
 
@@ -84,7 +88,7 @@ sub change_to ( $entitlement, $target ) {
     my $run = $workflow->new_run($studio);
     $run->update_data( $studio, { user => { id => $entitlement->holder_user_id // $entitlement->payer_user_id } } );
     for my $pair ( [ 'choose-target', { entitlement_id => $entitlement->id } ],
-        [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
+        [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'decide', {} ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
         my $result = $run->process( $studio, step( $pair->[0] ), $pair->[1] );
         return $result if $result->{errors};
     }

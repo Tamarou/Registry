@@ -8,7 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Change qw( destined );
+use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Mojo;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
@@ -82,8 +82,10 @@ sub occurrences ( $change, @hours ) {
 # until that occurrence ends, as end-of-occurrence expiry stamps it.
 sub booking ( $version, $resource, $units = 1 ) {
     my ( undef, $ends ) = $resource->occurrence_window($studio);
+    my $holder = person();
     return Registry::DAO::Entitlement->grant( $studio, {
-        holder_user_id   => person(),
+        holder_user_id   => $holder,
+        paid_for( $studio, $SLUG, $holder, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
