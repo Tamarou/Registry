@@ -1039,8 +1039,11 @@ field $_stripe_client = undef;
     # the studio's admins where they differed: Stripe charges on its dates, which Registry only estimated.
     # The dates are read from the phases Stripe returns, and the last of them is the last part that
     # bills, so a schedule whose early phases were left out, or that ends sooner, still lines up.
-    # shortcut: dates are anchored on the first phase returned; a month-end plan whose past phases
-    # were omitted may drift a day, which the next check against Stripe would show.
+    # shortcut: dates are anchored on the first phase Stripe returns, and nothing re-checks them. When
+    # its past phases were left out, a month-end plan anchors on a later month and its dates can come
+    # out up to three days early (Jan 31 to Feb 28 is the clamp); that is the safe direction, since a
+    # part is then refused for re-pricing sooner and never re-priced after Stripe has invoiced it.
+    # Upgrade by reading the original anchor from the first part's stored date if it ever shows.
     sub _follow_stripe_dates ( $class, $db, $entitlement, $plan, $schedule, $now ) {
         my $rows = $db->query( q{
             SELECT id, instalment_seq, due_date::text AS due_date FROM payments
