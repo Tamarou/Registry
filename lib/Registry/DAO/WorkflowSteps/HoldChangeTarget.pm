@@ -49,7 +49,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         # must still cost that, or the person is asked again.
         my $decided = $data->{change_outcome};
         return { stay => 1, errors => ['Choose where to move this booking'] } unless ref $decided eq 'HASH';
-        my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to );
+        my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to, $target->id );
         return { stay => 1, errors => $outcome->{errors} } if $outcome->{errors};
         return { stay => 1, errors => ['The price of that place has changed: choose where to move this booking again'] }
             if ( $decided->{target_occurrence_id} // '' ) ne $target_id
@@ -62,8 +62,9 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         # A target its own stamped version does not buy is a transfer: it is
         # granted the version the holder chose it at, on the plan that pays as
         # theirs did. One it buys is a move in place, keeping the stamp.
-        my $transfer = $to->offer_id ne $version->offer_id || !$version->buys( $db, $target->id )
-            ? { offer_version_id => $to->id, payment_plan_id => $to->plan_like( $db, $entitlement->payment_plan($db) )->{id} }
+        my $stamp    = Registry::DAO::WorkflowSteps::DecideChange->stamped( $db, $entitlement, $to, $target->id );
+        my $transfer = $stamp->id ne $version->id
+            ? { offer_version_id => $stamp->id, payment_plan_id => $stamp->plan_like( $db, $entitlement->payment_plan($db) )->{id} }
             : undef;
         my $minutes = $self->metadata->{hold_minutes} // $HOLD_MINUTES;
         my $seats   = $choose->seats( $db, $entitlement );

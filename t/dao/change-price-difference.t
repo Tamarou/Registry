@@ -28,6 +28,7 @@ use Registry::DAO::WorkflowStep;
 use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 use Registry::DAO::WorkflowSteps::ApplyStripeRefund;
 use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
+use Registry::DAO::WorkflowSteps::DecideChange;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -528,6 +529,40 @@ subtest 'a refund that arrives between decide and complete lowers what the chang
     @refunds = ();
     ok !completed($run)->{errors}, 'the change completes';
     is_deeply [ map { $_->{amount} } @refunds ], [1000], 'with $20 already given back, only the $10 still owed is refunded';
+};
+
+subtest 'a goodwill refund does not block or recharge a reschedule under the same version' => sub {
+    my $class = $studio->insert( 'projects', { name => 'Wheel gw', slug => 'wheel-gw' }, { returning => 'id' } )->hash->{id};
+    my @occ = map {
+        my $room = $studio->insert( 'locations', { time_zone => 'America/New_York', name => "GW$_", slug => "gw-$_" },
+            { returning => 'id' } )->hash->{id};
+        my $event = $studio->insert( 'events', { project_id => $class, location_id => $room, teacher_id => person(),
+            time => \"now() + interval '$_ hours'", duration => 90, capacity => 4, status => 'published' },
+            { returning => 'id' } )->hash->{id};
+        Registry::DAO::Resource->for_occurrence( $studio, $event );
+    } 72, 96;
+    my $version = Registry::DAO::Offer->create( $studio, { name => 'Wheel class gw' } )->draft( $studio,
+        offer_terms( undef, class_project_id => $class, policies => {
+            refund => { kind => 'none' }, change => change('same_offer', price_difference => 'charge_and_refund'),
+            expiry => { kind => 'end_of_occurrence' } } ) )->publish($studio);
+    my $e = booking( $version, $occ[0], 2000 );
+    $e->record_refund( $studio, { amount_cents => 500, stripe_refund_id => "re_gw_$$", payment_id => $e->payment_id } );
+    my ( $run, $decision ) = decided( $e, $occ[1] );
+    ok !$decision->{errors}, 'the move is not refused for the $5 given back' or diag explain $decision;
+    is_deeply outcome($run), { difference_cents => 0, fee_cents => 1000, charge_cents => 1000, refund_cents => 0 },
+        'and owes the fee alone: no recharge of the $5, no refund';
+};
+
+subtest 'a move is priced by the version it will be stamped with' => sub {
+    my ( $sa, $sb ) = map { scalar make_session($studio) } 1, 2;
+    my $offer = Registry::DAO::Offer->create( $studio, { name => 'Two sessions' } );
+    my $policies = { refund => { kind => 'none' }, change => change('same_offer', price_difference => 'charge_and_refund') };
+    my $v1 = $offer->draft( $studio, offer_terms( undef, resource_ids => [ $sa->id, $sb->id ], price_cents => 30000, policies => $policies ) )->publish($studio);
+    my $e  = booking( $v1, $sa, 30000 );
+    my $v2 = $offer->draft( $studio, offer_terms( undef, resource_ids => [ $sa->id, $sb->id ], price_cents => 20000, policies => $policies ) )->publish($studio);
+    my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $studio, $e, $v2, $sb->id );
+    is $outcome->{difference_cents}, 0, 'its own version buys the place, so it stays $300 and the cheaper new version is not the price';
+    is $outcome->{offer_version_id}, $v1->id, 'and the outcome names the version it keeps';
 };
 
 done_testing;

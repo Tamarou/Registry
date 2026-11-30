@@ -31,21 +31,31 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
         my $want = $run->data->{change_destination_id};
         my ($listed) = grep { $_->{resource}->id eq ( $want // '' ) } $choose->targets( $db, $entitlement )->@*;
         return { errors => ['Choose one of the listed occurrences'] } unless $listed;
-        my $outcome = $class->outcome( $db, $entitlement, $listed->{version} );
+        my $outcome = $class->outcome( $db, $entitlement, $listed->{version}, $want );
         return $outcome->{errors} ? $outcome : { change_outcome => { %$outcome, target_occurrence_id => $want } };
     }
 
+    # The version a move of $entitlement to a place sold at $to, in resource $resource_id, is stamped
+    # with: its own when it buys that place (a move in place), otherwise $to (a transfer).
+    sub stamped ( $class, $db, $entitlement, $to, $resource_id ) {
+        my $own = $entitlement->offer_version($db);
+        return $to->offer_id eq $own->offer_id && $own->buys( $db, $resource_id ) ? $own : $to;
+    }
+
     # { difference_cents, fee_cents, charge_cents, refund_cents, offer_version_id } for moving
-    # $entitlement to a place sold at version $to, or { errors }. hold-target asks it again
-    # and holds only a place whose outcome is the one decided.
-    sub outcome ( $class, $db, $entitlement, $to ) {
+    # $entitlement to the place $resource_id sold at version $to, or { errors }. The price is the
+    # stamped version's. hold-target asks it again and holds only a place whose outcome is the one
+    # decided. A move under its own version has no difference, however its price was refunded or
+    # discounted since, so a goodwill refund neither blocks nor recharges a reschedule.
+    sub outcome ( $class, $db, $entitlement, $to, $resource_id ) {
+        $to = $class->stamped( $db, $entitlement, $to, $resource_id );
         my $policy = $entitlement->offer_version($db)->policies->{change} // {};
         my $fee    = $policy->{fee_cents} // 0;
         # shortcut: an instalment entitlement is charged the fee alone and its difference is not
         # settled yet (Task 29 spreads it over the payments still to come); until then it moves at
         # whatever price. Upgrade when Task 29 lands.
         my $instalments = ( ( $entitlement->payment_plan($db) // {} )->{kind} // '' ) eq 'instalments';
-        my $difference  = $instalments ? 0
+        my $difference  = $instalments || $to->id eq $entitlement->offer_version_id ? 0
             : $entitlement->acceptances($db) * $to->price_cents - $entitlement->paid_cents($db);
         my $mode = Registry::DAO::OfferVersion->price_difference_for($policy);
         return { errors => ['This booking can move only to the same price'] } if $mode eq 'same_price_only' && $difference;

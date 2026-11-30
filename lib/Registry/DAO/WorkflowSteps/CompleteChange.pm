@@ -112,7 +112,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $to  = $change->{transfer}
             ? Registry::DAO::OfferVersion->find( $db, { id => $change->{transfer}{offer_version_id} } )
             : $entitlement->offer_version($db);
-        my $now = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to );
+        my $now = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to, $change->{target_occurrence_id} );
         if ( $now->{errors} ) {
             Registry::DAO::Notification->alert_admins( $db, 'A change no longer prices as it was decided',
                 sprintf( 'Booking %s changed on run %s, but now %s, so the %d cents it was owed back were not refunded.',
