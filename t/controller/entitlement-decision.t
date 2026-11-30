@@ -218,6 +218,28 @@ subtest 'an admin told it was decided can go back to the queue' => sub {
     ok !form_of($t), 'and shows no request';
 };
 
+subtest 'a decision whose notice fails is not taken, so no run is stranded' => sub {
+    my ( $e, $paid, $run, $request, $holder ) = parked();
+    my $t = decision_page( $admin, $request );
+    my $action = form_of($t)->attr('action');
+    # A real failure in the notice: the database refuses the payer's row.
+    $db->query( q{CREATE FUNCTION ed_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no notices today'; END $$} );
+    $db->query( q{CREATE TRIGGER ed_refuse BEFORE INSERT ON notifications FOR EACH ROW
+                  WHEN (NEW.subject LIKE 'Your request for%') EXECUTE FUNCTION ed_refuse()} );
+    my $before = queued_drives();
+    $t->post_ok( $action => form => { request_id => $request->id, decision => 'approve', note => '' } );
+    isnt $t->tx->res->code, 302, 'the decision is not reported as taken';
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'pending', 'the request is still pending, not approved with nobody told';
+    is queued_drives(), $before, 'and nothing was queued';
+    $db->query('DROP TRIGGER ed_refuse ON notifications');
+    $db->query('DROP FUNCTION ed_refuse()');
+
+    my $retry = decision_page( $admin, $request );
+    $retry->post_ok( form_of($retry)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )->status_is(302);
+    is queued_drives(), $before + 1, 'once the notice can be written, the decision is taken and the run queued';
+    is notices_to( $holder, 'Your request for %' ), 1, 'with one notice';
+};
+
 subtest 'staff get 403 from entitlement-decision' => sub {
     my ( $e, $paid, $run, $request ) = parked();
     client( member('staff') )->get_ok( '/entitlement-decision?request_id=' . $request->id )->status_is(403);

@@ -97,11 +97,15 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         }
 
         my $to = $decision eq 'approve' ? 'approved' : 'declined';
+        # One transaction: a decision whose notice cannot be written is not taken, so a decided
+        # request always has its run queued by the controller and its family told.
+        my $tx = $db->begin;
         my $taken = Registry::DAO::EntitlementRequest->find( $db, { id => $request->{id} } )
             ->decide( $db, $to, $admin, length $note ? $note : undef );
         return again() unless $taken;
 
         $self->_notify( $db, $request, $to, $note, $admin );
+        $tx->commit;
         return { decision_state => $to, decision_run_id => $request->{workflow_run_id} };
     }
 
