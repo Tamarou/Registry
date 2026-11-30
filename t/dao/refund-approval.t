@@ -295,4 +295,30 @@ subtest 'apply trusts an approved request, not the flag alone' => sub {
     is cancel_jobs($e) + cancel_jobs($other), 0, 'and no schedule was cancelled';
 };
 
+subtest 'a refund above the approved outcome tells the admins' => sub {
+    my ( $e, $cart, @rows ) = instalments( { %$open, approval => 'required' } );
+    my $run = asked($e);
+    drive($run);
+    # While the request waited, a fourth part of 9000 was billed and paid.
+    payment( 9000, entitlement_id => $e->id, instalment_seq => 4, instalment_count => 4,
+        stripe_schedule_id => 'sub_sched_ra_' . $e->id );
+    Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->decide( $db, 'approved', $admin );
+
+    my %calls;
+    my %swap = stripe( \%calls );
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = $swap{retrieve_payment_intent_async};
+    local *Registry::Service::Stripe::create_refund_async           = $swap{create_refund_async};
+    $db->insert( 'users', { username => 'ra-admin-' . ++$made, user_type => 'admin' } );
+    my $told = sub { $db->query( q{SELECT count(*) FROM notifications WHERE subject = 'A refund is larger than the one approved'} )->array->[0] };
+    my $before = $told->();
+    drive( reread($run) );
+    is scalar @{ $calls{refunds} }, 4, 'what was paid so far is refunded, the new part too';
+    my $admins = $db->query(q{SELECT count(*) FROM users WHERE user_type = 'admin' AND deactivated_at IS NULL})->array->[0];
+    is $told->() - $before, $admins, 'each admin is told once';
+    my $body = $db->query( q{SELECT message FROM notifications WHERE subject = 'A refund is larger than the one approved' ORDER BY created_at DESC LIMIT 1} )->array->[0];
+    like $body, qr/270\.00/, 'naming the approved amount';
+    like $body, qr/360\.00/, 'and the amount sent';
+};
+
 done_testing;

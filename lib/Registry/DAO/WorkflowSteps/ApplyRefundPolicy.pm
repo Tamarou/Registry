@@ -248,6 +248,16 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         }
 
         my $requests = __PACKAGE__->request( $db, $entitlement );
+        # What was paid so far is what is refunded, so an instalment billed while the
+        # request waited is refunded too; the admins who approved less are told.
+        my $approved = ( $run->data->{refund_outcome} // {} )->{amount_cents};
+        my $sending  = sum0( map { $_->{amount_cents} } @$requests );
+        if ( defined $approved && $sending > $approved ) {
+            Registry::DAO::Notification->alert_admins( $db, 'A refund is larger than the one approved',
+                sprintf( 'The refund approved for entitlement %s was %.2f, but %.2f was paid by the time it was sent, '
+                    . 'so %.2f is being refunded.', $entitlement->id, $approved / 100, $sending / 100, $sending / 100 ),
+                { entitlement_id => $entitlement->id } );
+        }
         __PACKAGE__->stop_instalments( $db, $entitlement );
 
         # One refund per payment, in turn, from a resolved promise, so a
