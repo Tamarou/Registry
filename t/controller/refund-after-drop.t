@@ -163,6 +163,7 @@ my $change = Registry::DAO::Workflow->create( $db,
 $change->add_step( $db, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],
+    [ 'decide'             => 'Registry::DAO::WorkflowSteps::DecideChange' ],
     [ 'hold-target'        => 'Registry::DAO::WorkflowSteps::HoldChangeTarget' ],
     [ 'complete-change'    => 'Registry::DAO::WorkflowSteps::CompleteChange' ];
 
@@ -171,7 +172,7 @@ sub change_to ( $e, $target ) {
     my $run = $change->new_run($db);
     $run->update_data( $db, { user => { id => $e->payer_user_id } } );
     for my $pair ( [ 'choose-target', { entitlement_id => $e->id } ],
-        [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
+        [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'decide', {} ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
         my $result = $run->process( $db, $change->get_step( $db, { slug => $pair->[0] } ), $pair->[1] );
         die join ' ', @{ $result->{errors} } if $result->{errors};
     }
