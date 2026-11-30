@@ -12,6 +12,9 @@ DECLARE
     wf uuid;
 BEGIN
     FOR wf IN SELECT id FROM registry.workflows WHERE slug = 'entitlement-change' LOOP
+        -- A change run may hold seats; holds.workflow_run_id has no cascade, and
+        -- the run is going, so its holds go first and free the seats.
+        DELETE FROM registry.holds          WHERE workflow_run_id IN (SELECT id FROM registry.workflow_runs WHERE workflow_id = wf);
         DELETE FROM registry.workflow_runs  WHERE workflow_id = wf;
         DELETE FROM registry.workflow_steps WHERE workflow_id = wf;
         DELETE FROM registry.workflows      WHERE id = wf;
