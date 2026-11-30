@@ -11,6 +11,7 @@ use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
 use Registry::Job::ExpireEntitlements;
 use Registry::Job::InstalmentReconcile;
+use Registry::Job::MissedPaymentGrace;
 use Registry::Job::InstalmentSchedule;
 use Registry::Job::SendNotifications;
 use Registry::Job::SupersededRefund;
@@ -182,6 +183,7 @@ class Registry :isa(Mojolicious) {
         Registry::Job::ExpireEntitlements->register($self);
         Registry::Job::InstalmentReconcile->register($self);
         Registry::Job::InstalmentSchedule->register($self);
+        Registry::Job::MissedPaymentGrace->register($self);
         Registry::Job::SendNotifications->register($self);
         Registry::Job::SupersededRefund->register($self);
         Registry::Job::ProcessWaitlist->register($self);

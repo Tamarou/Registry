@@ -160,6 +160,8 @@ is missing, and the Connect endpoint then answers every delivery with 500
      `invoice.marked_uncollectible`
    - `account.updated`
    - `refund.updated`
+   - `subscription_schedule.canceled`, `customer.subscription.deleted` (a
+     schedule Stripe cancelled on its own; see section 6)
    - the refund, dispute and customer events Registry stores (`STRIPE_MOVES`
      in `Webhooks.pm`): `charge.refunded`, `charge.refund.updated`,
      `refund.*`, `charge.dispute.*`, `customer.*`
@@ -186,10 +188,11 @@ account wins and a warning is logged.
 | `payment_intent.succeeded` for a payment Registry did not make (no or non-UUID `metadata.payment_id`, no such payment, or not the intent Registry stored), such as SACP's own Terminal or counter sale | 200, logged, ignored |
 | `payment_intent.succeeded` for an intent Registry created and later replaced (listed in the payment's `metadata.superseded_intent_ids`) | nothing settles, staff are alerted, and the `superseded_refund` job refunds it in full (section 6) |
 | `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | the subscription is read from SACP's account with `expand[]=schedule`; only an invoice whose schedule Registry recorded, with `billing_reason` `subscription_create`, `subscription_cycle` or `subscription_update`, marks an instalment row |
+| `subscription_schedule.canceled`, `customer.subscription.deleted` for a schedule Registry made | when its place is still active and instalments are left unbilled, alerts the admins once per schedule and changes nothing (section 6); not one Registry cancelled itself |
 | `account.updated` | mirrors `charges_enabled` and `details_submitted` onto the tenant row, when the account in the event is the one it was delivered for |
 | `refund.updated` for a refund Registry holds as pending | settles that refund (section 6, "Refunds"); once it has succeeded it is also stored and applied to the bookings, as below |
 | a refund (`refund.*`, `charge.refund.updated`, or `charge.refunded` when it lists its refunds) of a payment Registry made for SACP | **stored, then applied**: the row in `registry.webhook_events` keeps the account, tenant and payload, and an `entitlement-stripe-move` run applies it in the background, setting `processed_at`. A succeeded full refund ends the bookings that payment bought and frees their seats; a partial one is recorded against them and leaves them in effect; pending, failed and canceled refunds change nothing. The offer's refund policy does not gate this: Stripe has already moved the money. If the run fails three times, SACP's admins are alerted. |
-| other refund, dispute and customer events (`charge.dispute.*`, `customer.*`, and refunds of payments Registry did not make) | **stored, not applied**: the row keeps the account, tenant and payload, with `processed_at` NULL. Nothing in Registry changes. |
+| other refund, dispute and customer events (`charge.dispute.*`, `customer.*` except `customer.subscription.deleted`, and refunds of payments Registry did not make) | **stored, not applied**: the row keeps the account, tenant and payload, with `processed_at` NULL. Nothing in Registry changes. |
 | anything else | claimed, logged as not handled, 200 |
 
 To see what has been stored unapplied:
@@ -1045,6 +1048,77 @@ Behavior by scenario:
 - Retry after a decline: `rotate_idempotency_token` replaces the token with a
   fresh UUID and persists it before creating the new intent. The fresh key
   guarantees a genuinely new charge on the next attempt.
+
+### Stripe retry settings for instalments
+
+A family paying in instalments is billed by a Stripe subscription schedule on
+the studio's own Stripe account. When an instalment's card keeps failing,
+Registry acts only once Stripe has stopped retrying that invoice: it applies
+the `missed_payment` policy the version was published with (`keep_and_owe`,
+`end` or `grace`). Registry reads this from the `invoice.payment_failed`
+event (or, if the webhook was lost, from the `instalment_reconcile` job
+reading Stripe's open invoices): `next_payment_attempt` is null (no retry
+left) and the invoice `status` is still `open`. It does not guess at retries
+of its own, and dates the past-due mark from the time Stripe's event carries.
+
+Each studio must set this on its own Stripe account (test mode first):
+
+1. Retries: Billing > Revenue recovery > Retries (older accounts: Settings >
+   Billing > Subscriptions and emails > Manage failed payments). Smart
+   Retries or a custom schedule both work.
+2. "If all retries for a payment fail": choose **Leave the subscription
+   past-due**. Not "Cancel the subscription", not "Mark the subscription as
+   unpaid", and not **Pause the subscription**: a paused subscription
+   generates no further invoices, so later instalments silently stop
+   billing. Under `keep_and_owe` and `grace` the later instalments keep
+   billing and the invoice must stay payable, because the pay link Registry
+   emails is that invoice's hosted page. Leave the failed invoice as it is:
+   never void it or mark it uncollectible by hand (Registry then shows that
+   month as closed and the family cannot pay it). Under `end`, Registry
+   itself voids the open invoice once it has cancelled the schedule.
+3. Do not turn on Stripe **Automations** for subscription payment failures.
+   Stripe documents that with Automations `next_payment_attempt` is no
+   longer set in `invoice.payment_failed` (it is set on `invoice.updated`),
+   so every failed attempt would look like the last one. Registry will not
+   end a place on an attempt count of one (it alerts the studio's admins
+   instead), but under `keep_and_owe` and `grace` it would mark a family past
+   due on their first declined card.
+4. Keep the Connect webhook endpoint on API version `2024-12-18.acacia` (see
+   3.2). Registry reads `invoice.subscription` and `invoice.payment_intent`
+   from that version; a newer endpoint version moves both, and the
+   instalment path then skips the event without a message.
+
+**When Stripe makes one attempt and stops.** Stripe's own documentation lists
+the cases where it does not retry, so the first decline is final and the
+policy applies at once: no payment method on file, a hard decline code from
+the issuer, an India-issued card, a disconnected Connect account, and
+payment methods that do not retry (Cash App Pay, Amazon Pay). Under `end`,
+Registry still refuses to end a place on a single attempt: it alerts the
+admins, who end it by hand if the family really owes it. Under `keep_and_owe`
+and `grace` the policy applies on that first decline.
+
+**Stripe's own emails.** Stripe can send the family its own failed-payment
+and "update your card" emails (Billing > Revenue recovery > Customer
+emails). Those come from the studio's Stripe account and are separate from
+Registry's: Registry's email goes out once Stripe has stopped retrying, with
+the pay link, or for `end` to say the place has ended. Decide whether the
+studio wants both.
+
+**If Stripe cancels a schedule anyway.** Registry listens for
+`subscription_schedule.canceled` and `customer.subscription.deleted` on the
+Connect endpoint (add both in 3.2). When one names a schedule Registry made
+for a place that is still active and still has instalments no invoice has
+taken, the studio's admins get one alert: "Stripe cancelled the instalments
+for <child> in <place>; N payments of $X are no longer scheduled. Nothing in
+Registry changed." Registry does not end the place, refund, or make a new
+schedule: an absent schedule says nothing about whether the family should
+keep the place. The studio decides: collect the money some other way, or end
+the place in Registry. A subscription cancelled directly in the studio's Stripe dashboard is
+reported too: its deleted event still names the schedule, and should one ever
+name none, Registry finds the schedule through the customer's schedules on that account. The two events for one cancel give one alert, and a
+redelivery gives none. A cancel Registry asked for itself (a drop, an end or
+a transfer) raises no alert, and neither does a place that already ended or a
+schedule that finished billing every part.
 
 ---
 

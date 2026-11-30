@@ -469,6 +469,15 @@ field $_stripe_client = undef;
                AND NOT COALESCE(metadata->'cancelled_schedules', '[]') @> jsonb_build_array(?::text)
         }, $eid, $id, $eid );
         my $schedule = __PACKAGE__->instalment_schedule_of( $raw, $eid );
+        # The schedule itself too, so a cancel Stripe reports is known as ours
+        # by its id: a later schedule for the entitlement is not covered.
+        $raw->query( q{
+            UPDATE payments
+               SET metadata = jsonb_set( COALESCE(metadata, '{}'), '{cancelled_schedule_ids}',
+                       COALESCE(metadata->'cancelled_schedule_ids', '[]') || to_jsonb(?::text) )
+             WHERE id = ?
+               AND NOT COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
+        }, $schedule, $id, $schedule ) if $schedule;
         $txn->commit;
 
         # None recorded: an attempt may still have made one at Stripe before
@@ -485,13 +494,80 @@ field $_stripe_client = undef;
         my $client = $self->stripe_client;
         my $at     = $client->retrieve_subscription_schedule($schedule);
         my $status = $at->{status} // '';
-        return $schedule if $status =~ /\A(?:canceled|completed)\z/;
+        # A completed schedule has billed every part: its rows are what happened.
+        return $schedule if $status eq 'completed';
         if ( $status eq 'released' ) {
             $self->_cancel_released( $raw, $client, $eid, $schedule, $at->{released_subscription} );
-            return $schedule;
         }
-        $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) );
+        elsif ( $status ne 'canceled' ) {
+            $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) );
+        }
+        __PACKAGE__->cancel_unbilled_instalments( $raw, $schedule );
         return $schedule;
+    }
+
+    # Nothing will bill the rows of a cancelled schedule that no invoice has
+    # taken: cancelled, so they are owed by no one. A row Stripe invoiced
+    # stays as it is, for that invoice to settle. The number of rows changed.
+    sub cancel_unbilled_instalments ( $class, $db, $schedule ) {
+        return $db->query( q{
+            UPDATE payments SET status = 'cancelled'
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+        }, $schedule )->rows;
+    }
+
+    # An entitlement ended unpaid left its missed invoice open and payable on
+    # the family's pay link; a payment then would be money for a place that is
+    # gone. Voids that invoice at Stripe. Left alone when it is no longer open (paid, void, uncollectible),
+    # including when it was paid between the look and the void; a void that
+    # fails with the invoice still open dies, so the job retries. The invoice
+    # id, or undef when nothing was voided.
+    method void_missed_invoice ( $db, $entitlement ) {
+        return undef unless $entitlement->state eq 'unpaid';
+        my $invoice_id = $entitlement->ended_reason // '';
+        return undef unless $invoice_id =~ /\Ain_\w+\z/;
+        # It ended on the first invoice it owed; it may owe later ones, and Stripe
+        # may have finalized its next month's: each is as payable.
+        my $raw    = ($db isa Registry::DAO) ? $db->db : $db;
+        my $client = $self->stripe_client;
+        my %seen;
+        my @voided = grep {defined} map { $self->_void_if_open( $raw, $client, $_ ) }
+            grep { !$seen{$_}++ } $invoice_id, @{ $entitlement->owed_invoice_ids($raw) },
+            @{ __PACKAGE__->bound_invoice_ids( $raw, $entitlement->id ) };
+        return $voided[0];
+    }
+
+    # The invoices Stripe has made for entitlement $eid's rows still waiting on one.
+    sub bound_invoice_ids ( $class, $db, $eid ) {
+        return $db->query( q{
+            SELECT DISTINCT metadata->>'stripe_invoice_id' FROM payments
+             WHERE entitlement_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL
+        }, $eid )->arrays->flatten->to_array;
+    }
+
+    # Voids $invoice_id when it is open. An invoice voided, or found void, will
+    # never be paid, so the row bound to it is cancelled: owed by no one.
+    method _void_if_open ( $db, $client, $invoice_id ) {
+        my $at = $client->retrieve_invoice($invoice_id)->{status} // '';
+        if ( $at eq 'void' ) { __PACKAGE__->_cancel_row_of( $db, $invoice_id ); return undef }
+        return undef unless $at eq 'open';
+        # No idempotency key: Stripe stores an idempotent request's result even when
+        # it failed, so a refusal (a bank payment still processing) would be replayed
+        # on every retry. The status re-read above makes a repeat harmless.
+        try { $client->void_invoice($invoice_id) }
+        catch ($e) {
+            return undef if ( $client->retrieve_invoice($invoice_id)->{status} // '' ) =~ /\A(?:paid|void|uncollectible)\z/;
+            die $e;
+        }
+        __PACKAGE__->_cancel_row_of( $db, $invoice_id );
+        return $invoice_id;
+    }
+
+    sub _cancel_row_of ( $class, $db, $invoice_id ) {
+        return $db->query( q{
+            UPDATE payments SET status = 'cancelled'
+             WHERE metadata->>'stripe_invoice_id' = ? AND status IN ('pending', 'failed')
+        }, $invoice_id )->rows;
     }
 
     # Cancels every live schedule at Stripe naming $entitlement that no row
@@ -577,6 +653,14 @@ field $_stripe_client = undef;
             SELECT 1 FROM payments
              WHERE id = ? AND COALESCE(metadata->'cancelled_schedules', '[]') @> jsonb_build_array(?::text)
         }, $payment_id, $eid )->rows;
+    }
+
+    # Did payment $payment_id ask Stripe to cancel schedule $schedule?
+    sub schedule_cancel_requested ( $class, $db, $payment_id, $schedule ) {
+        return $db->query( q{
+            SELECT 1 FROM payments
+             WHERE id = ? AND COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
+        }, $payment_id, $schedule )->rows;
     }
 
     # The Stripe schedule billing entitlement $eid's instalments, or undef.
@@ -752,6 +836,23 @@ field $_stripe_client = undef;
                AND NOT EXISTS ( SELECT 1 FROM payments o
                                  WHERE o.entitlement_id = e.id AND o.stripe_schedule_id IS NOT NULL )
         }, $entitlement_id )->rows;
+    }
+
+    # The entitlement the instalment schedule $schedule bills, or undef.
+    sub entitlement_for_schedule ( $class, $db, $schedule ) {
+        return ( $db->query( q{
+            SELECT entitlement_id FROM payments
+             WHERE stripe_schedule_id = ? AND entitlement_id IS NOT NULL LIMIT 1
+        }, $schedule )->array // [] )->[0];
+    }
+
+    # The rows of $schedule no invoice has taken and nothing has settled, as
+    # ( how many, their cents ): what a cancelled schedule no longer bills.
+    sub unbilled_instalments ( $class, $db, $schedule ) {
+        return @{ $db->query( q{
+            SELECT count(*), coalesce(sum(amount_cents), 0) FROM payments
+             WHERE stripe_schedule_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
+        }, $schedule )->array };
     }
 
     # The schedules whose instalment set still has a row owed.

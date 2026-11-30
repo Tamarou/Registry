@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
+    use Registry::DAO::FamilyMember;
     use Carp qw( croak );
 
     field $id :param :reader;
@@ -319,6 +320,290 @@ their failures. It keeps its units and stays in effect while past due.
         }, $id, $id )->array->[0];
         $tx->commit if $tx;
         return $self;
+    }
+
+    # Stripe's final failed retry of instalment row $row_id, which $invoice
+    # reports: applies the missed_payment policy of the version the row's
+    # entitlement was sold under. 'kept' (keep_and_owe: past due, admins
+    # alerted, payer sent the pay link), 'grace' (the same, with a deadline)
+    # or 'ended' (unpaid, its seat freed; the caller queues the schedule
+    # cancel). undef, changing nothing, when Stripe is still retrying
+    # (next_payment_attempt is set), no longer reports the invoice open (paid,
+    # voided), the row is not a failed one, the entitlement is gone or ended,
+    # or this invoice was applied already. Locked on the entitlement, so two
+    # deliveries take turns and the second finds the first's mark. $created is
+    # the Stripe event's time, which dates the past-due mark.
+    sub apply_missed_payment ( $class, $db, $row_id, $invoice, $created = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return undef if $invoice->{next_payment_attempt} || ( $invoice->{status} // '' ) ne 'open';
+        my $invoice_id = $invoice->{id};
+        return undef unless defined $invoice_id && !ref $invoice_id;
+
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id, status => 'failed' } )->array // [] };
+        return undef unless $eid;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } );
+        return undef unless $self && $self->state eq 'active';
+
+        my $policy = $self->offer_version($db)->policies->{missed_payment} or return undef;
+        my $kind   = $policy->{kind} // '';
+
+        my ( $what, $child ) = $self->_instalment_text( $db, $invoice );
+
+        my $tell = sub ( $why, $subject, $message ) { $class->_tell_once( $db, $eid, $invoice_id, $why, $subject, $message ) };
+
+        my $days = $policy->{days};
+        unless ( $kind =~ /\A(?:keep_and_owe|end|grace)\z/ && ( $kind ne 'grace' || ( defined $days && $days =~ /\A[1-9]\d*\z/ ) ) ) {
+            $tell->( 'policy', 'A missed instalment has no usable policy',
+                "Stripe could not collect the $what, but its offer's missed_payment policy is not one Registry can apply, so nothing was changed." );
+            return undef;
+        }
+
+        # Stripe stopped after one attempt. Under Stripe's Automations
+        # next_payment_attempt is never set on this event, so a first failure
+        # looks final: ending a place on it would be a guess.
+        if ( $kind eq 'end' && ( $invoice->{attempt_count} // 0 ) <= 1 ) {
+            $tell->( 'first_attempt', 'A missed instalment was not ended',
+                "Stripe stopped after one attempt at the $what, so Registry did not end the place: "
+                . 'check the studio Stripe retry settings (not Automations), then end it by hand if it is owed.' );
+            return undef;
+        }
+
+        if ( $kind eq 'end' ) {
+            $self->_end_unpaid( $db, $invoice_id, $what,
+                "after Stripe's last retry", "Stripe could not collect the $what after its last retry" );
+            return 'ended';
+        }
+
+        return undef if $db->select( 'entitlement_past_due_invoices', 1,
+            { entitlement_id => $eid, invoice_id => $invoice_id } )->rows;
+
+        # Past due from when Stripe says the failure happened ($created, the
+        # event's epoch seconds), not from when it was delivered here.
+        my $failed_at;
+        ($failed_at) = $db->query( 'SELECT to_timestamp(?)::text', $created )->array->@*
+            if defined $created && !ref $created && $created =~ /\A\d{1,11}\z/;
+        $self->mark_past_due( $db, $invoice_id, $failed_at );
+
+        my $url      = $invoice->{hosted_invoice_url} // '';
+        my $deadline = '';
+        if ( $kind eq 'grace' ) {
+            my ( undef, $by ) = $self->grace_deadline($db);
+            $deadline = " If it is not paid before $by, ${child}'s place ends.";
+        }
+
+        $tell->( 'missed', 'An instalment was missed',
+            "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
+            . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
+        $self->_mail_payer( $db, $invoice_id, $what, 'Your instalment could not be collected',
+            "Your $what could not be collected. Pay it here: $url.$deadline" );
+        return $kind eq 'grace' ? 'grace' : 'kept';
+    }
+
+    # What an instalment invoice is, in words, for the family and the admins:
+    # ( "$33.33 instalment for Ana in Chess", the child's name ).
+    method _instalment_text ( $db, $invoice ) {
+        my ($child) = map { $_->child_name } grep {defined}
+            Registry::DAO::FamilyMember->find( $db, { id => $self->holder_family_member_id // '' } );
+        $child //= 'the child';
+        my ($place) = map { $_->name } map { Registry::DAO::Resource->find( $db, { id => $_ } ) } $self->unit_resource_ids($db);
+        $place //= 'the booking';
+        return ( sprintf( '$%.2f instalment for %s in %s', ( $invoice->{amount_due} // 0 ) / 100, $child, $place ), $child, $place );
+    }
+
+    # Emails whoever pays for it; with nobody to email, tells the admins so.
+    method _mail_payer ( $db, $invoice_id, $what, $subject, $message ) {
+        require Registry::DAO::Notification;
+        my $payer = $payer_user_id // $holder_user_id;
+        return Registry::DAO::Notification->create( $db, {
+            user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
+            metadata => { entitlement_id => $id, invoice_id => $invoice_id },
+        } ) if $payer;
+        __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'no_payer', 'A missed instalment could not be emailed',
+            "Nobody holds or pays for this place, so the family was not told about the $what." );
+    }
+
+    # Ends it unpaid on missed invoice $invoice_id: the payer is told (no pay
+    # link: the invoice is voided with the schedule), the admins alerted. The
+    # caller queues the schedule cancel, which also voids the invoice.
+    method _end_unpaid ( $db, $invoice_id, $what, $payer_why, $admin_why ) {
+        $self->end( $db, 'unpaid', $invoice_id );
+        $self->_mail_payer( $db, $invoice_id, $what, 'Your place has ended',
+            "Your $what could not be collected $payer_why, so the place has ended." );
+        __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'ended', 'An instalment was missed and the place ended',
+            "$admin_why, so the place ended." );
+    }
+
+    # Every invoice it still owes, earliest failure first.
+    method owed_invoice_ids ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( 'entitlement_past_due_invoices', 'invoice_id',
+            { entitlement_id => $id }, { -asc => [ 'failed_at', 'invoice_id' ] } )->arrays->flatten->to_array;
+    }
+
+    # Ends every active place whose grace has run out with its invoices still
+    # unpaid, and returns their ids. $ended->($id) is called as each one's end
+    # commits, for the caller to queue its schedule cancel then, not after
+    # the whole sweep.
+    # Stripe is the record: each owed invoice is read from $stripe (a client
+    # for the studio's account) under the entitlement's lock, so a payment
+    # landing meanwhile finds it ended and alerts the admins. A place Stripe
+    # reports paid is kept (the paid event or the reconcile settles it); any
+    # invoice no longer open (voided, uncollectible) is the studio's to
+    # decide, so the admins are told once and it is kept. A place whose
+    # invoices cannot be read is left for the next run: $failed->($id, $error).
+    sub end_lapsed_grace ( $class, $db, $stripe, $failed = sub { }, $ended = sub { } ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my @ended;
+        my $past_due = $db->select( 'entitlements', 'id', { state => 'active', past_due_since => { '!=' => undef } },
+            { -asc => 'past_due_since' } )->arrays->flatten->to_array;
+        for my $eid (@$past_due) {
+            try {
+                if ( $class->_end_if_grace_lapsed( $db, $stripe, $eid ) ) {
+                    push @ended, $eid;
+                    $ended->($eid);
+                }
+            }
+            catch ($e) { $failed->( $eid, $e ) }
+        }
+        return \@ended;
+    }
+
+    # Places ended unpaid whose Stripe schedule is not recorded as cancelled:
+    # a cancel that was never queued or whose queueing was lost. Ids.
+    sub unpaid_with_live_schedule ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT e.id FROM entitlements e JOIN payments p ON p.id = e.payment_id
+             WHERE e.state = 'unpaid'
+               AND EXISTS ( SELECT 1 FROM payments r WHERE r.entitlement_id = e.id AND r.stripe_schedule_id IS NOT NULL )
+               AND NOT COALESCE(p.metadata->'cancelled_schedules', '[]') @> to_jsonb(e.id::text)
+        } )->arrays->flatten->to_array;
+    }
+
+    sub _end_if_grace_lapsed ( $class, $db, $stripe, $eid ) {
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } );
+        return unless $self && $self->state eq 'active' && $self->is_past_due;
+        my ($by) = $self->grace_deadline($db) or return;
+        return unless $db->query( 'SELECT ?::timestamptz <= now()', $by )->array->[0];
+
+        my %at = map { $_ => $stripe->retrieve_invoice($_) } @{ $self->owed_invoice_ids($db) };
+        return if grep { ( $_->{status} // '' ) eq 'paid' } values %at;
+        if ( my ($closed) = grep { ( $at{$_}{status} // '' ) ne 'open' } sort keys %at ) {
+            $class->_tell_once( $db, $eid, $closed, 'grace_unconfirmed', 'A place whose grace ran out was kept',
+                "Stripe reports invoice $closed as $at{$closed}{status}, not open, so Registry did not end the place "
+                . 'whose grace ran out: end it by hand if it is owed.' );
+            $tx->commit if $tx;
+            return;
+        }
+
+        my ($first) = @{ $self->owed_invoice_ids($db) } or return;
+        my ($what)  = $self->_instalment_text( $db, $at{$first} );
+        my ( undef, $date ) = $self->grace_deadline($db);
+        $self->_end_unpaid( $db, $first, $what, "before its grace ended on $date",
+            "Stripe has not collected the $what, and its grace ended on $date" );
+        $tx->commit if $tx;
+        return 1;
+    }
+
+    # When a grace policy ends the place, as ( the instant, the date shown to
+    # the family ): the studio's local midnight that starts the day after
+    # (days) days past its earliest unpaid failure, so the last local day to
+    # pay is paid up to its last minute. The studio's zone is its session's
+    # location, UTC when it has none. Empty when it is not past due or its
+    # policy is not grace; the T22 sweep ends a place once the instant is past.
+    method grace_deadline ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $policy = $self->offer_version($db)->policies->{missed_payment} // {};
+        return () unless ( $policy->{kind} // '' ) eq 'grace' && $policy->{days};
+        my ($tz) = @{ $db->query( q{
+            SELECT l.time_zone FROM entitlement_units u
+              JOIN events e ON e.session_resource_id = u.resource_id
+              JOIN locations l ON l.id = e.location_id
+             WHERE u.entitlement_id = ? ORDER BY e.time LIMIT 1
+        }, $id )->array // [] };
+        $tz //= 'UTC';
+        return @{ $db->query( q{
+            WITH d AS (SELECT (past_due_since AT TIME ZONE $1)::date + $2::int + 1 AS day FROM entitlements WHERE id = $3)
+            SELECT (day::timestamp AT TIME ZONE $1)::text, to_char(day, 'FMMonth FMDD, YYYY') FROM d WHERE day IS NOT NULL
+        }, $tz, $policy->{days}, $id )->array // [] };
+    }
+
+    # Tells the tenant's admins once per entitlement, invoice and reason: a
+    # redelivery finds the first telling.
+    sub _tell_once ( $class, $db, $eid, $invoice_id, $why, $subject, $message ) {
+        require Registry::DAO::Notification;
+        my $meta = { entitlement_id => $eid, invoice_id => $invoice_id, why => $why };
+        return if $db->query( 'SELECT 1 FROM notifications WHERE metadata @> ?::jsonb', { json => $meta } )->rows;
+        Registry::DAO::Notification->alert_admins( $db, $subject, "$message (Entitlement $eid.)", $meta );
+    }
+
+    # Row $row_id's invoice $invoice was paid. Under the entitlement's lock,
+    # so it is read as the sweep that may be ending it left it: an active one
+    # no longer owes that invoice (and is past due no more when it owes
+    # nothing else); one ended unpaid on that invoice, or on any it owed, has
+    # been paid for by a family whose place is gone, so the admins are told
+    # once to refund it or reinstate the place by hand. An ended one keeps what
+    # it owed as history. The entitlement, or undef.
+    sub paid_owed ( $class, $db, $row_id, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
+        return undef unless $eid;
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } ) or return undef;
+        my $paid = $invoice->{id} // '';
+        if ( $self->state eq 'active' ) { $self->clear_past_due( $db, $paid ) }
+        elsif ( $self->state eq 'unpaid'
+                && ( ( $self->ended_reason // '' ) eq $paid || grep { $_ eq $paid } @{ $self->owed_invoice_ids($db) } ) ) {
+            $class->_tell_once( $db, $eid, $paid, 'paid_after_ended', 'An instalment was paid after its place ended',
+                "Stripe collected instalment invoice $paid after the place had already ended for a missed payment. "
+                . 'By hand, refund it or reinstate the place.' );
+        }
+        return $self;
+    }
+
+    # Invoice $invoice was paid on $schedule, but no row of it is open to take
+    # it (a cancel settled them, or Stripe billed past the plan): the family
+    # has paid and nothing records it, so the admins are told once per
+    # invoice to refund it or reinstate the place by hand. True when told.
+    sub paid_unmatched ( $class, $db, $schedule, $invoice ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { stripe_schedule_id => $schedule, entitlement_id => { '!=' => undef } }, { limit => 1 } )->array // [] };
+        my $self = $eid && $class->find( $db, { id => $eid } ) or return 0;
+        my ($what) = $self->_instalment_text( $db, { amount_due => $invoice->{amount_paid} // $invoice->{amount_due} } );
+        $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_unmatched', 'An instalment was paid that no row records',
+            "Stripe collected invoice $invoice->{id}, the $what, but no instalment is open to record it. "
+            . 'By hand, refund it or reinstate the place.' );
+        return 1;
+    }
+
+    # Stripe cancelled instalment schedule $schedule (or the subscription it
+    # managed) on its own. Registry changes nothing -- an absent schedule is no
+    # reason to end or keep a place -- but the admins are told, once per
+    # schedule, when an active place still has instalments nothing will bill.
+    # A cancel Registry asked for is recorded, by schedule id, on its checkout
+    # payment before Stripe is, and is not news. True when told.
+    sub schedule_cancelled_at_stripe ( $class, $db, $schedule ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        my $eid  = Registry::DAO::Payment->entitlement_for_schedule( $db, $schedule ) or return 0;
+        # Stripe sends two events for one cancel, each in its own transaction:
+        # the second waits here and finds the first's alert.
+        $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        my $self = $class->find( $db, { id => $eid } ) or return 0;
+        return 0 unless $self->state eq 'active';
+        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancel_requested( $db, $self->payment_id, $schedule );
+        my ( $count, $cents ) = Registry::DAO::Payment->unbilled_instalments( $db, $schedule );
+        return 0 unless $count;
+        my ( undef, $child, $place ) = $self->_instalment_text( $db, {} );
+        $class->_tell_once( $db, $eid, $schedule, 'cancelled_at_stripe', 'Stripe cancelled a family\'s instalments',
+            sprintf( 'Stripe cancelled the instalments for %s in %s; %d payments of $%.2f are no longer scheduled. '
+                . 'Nothing in Registry changed. Registry will not bill them: if the family still owes them, '
+                . 'collect them from the family some other way; if the place should end, end it in Registry.',
+                $child, $place, $count, $cents / 100 ) );
+        return 1;
     }
 
     # Only an active entitlement is past due; an ended one keeps its owed
