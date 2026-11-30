@@ -239,4 +239,60 @@ subtest 'a second request for a booking already waiting is refused' => sub {
     ok !Registry::DAO::EntitlementRequest->for_run( $db, $second->id ), 'and opens none';
 };
 
+# Runs the apply step alone on a run for $e whose data says $data, as a forged or buggy run would.
+sub apply_with ( $e, %data ) {
+    my $run = $flow->new_run($db);
+    $run->update_data( $db, { refund_entitlement_id => $e->id, user => { id => $admin, role => 'admin' }, %data } );
+    return ( $run, settle( $run->process( $db, $flow->get_step( $db, { slug => 'apply' } ), {} ) ) );
+}
+
+subtest 'apply without approval refuses and sends nothing' => sub {
+    my ( $e, $cart, @rows ) = instalments($open);
+    my %calls;
+    my %swap = stripe( \%calls );
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = $swap{retrieve_payment_intent_async};
+    local *Registry::Service::Stripe::create_refund_async           = $swap{create_refund_async};
+
+    my ( undef, $result ) = apply_with($e);
+    like "@{ $result->{errors} // [] }", qr/not been approved/, 'a run nobody approved is refused';
+    is scalar @{ $calls{refunds} // [] }, 0, 'nothing is sent to Stripe';
+    is cancel_jobs($e), 0, 'and no schedule is cancelled';
+    ok !Registry::DAO::Payment->refund_requested( $db, $e->id ), 'nor is a drop recorded';
+};
+
+subtest 'apply trusts an approved request, not the flag alone' => sub {
+    my ( $e, $cart, @rows ) = instalments( { %$open, approval => 'required' } );
+    my $other = ( instalments( { %$open, approval => 'required' } ) )[0];
+    my %calls;
+    my %swap = stripe( \%calls );
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = $swap{retrieve_payment_intent_async};
+    local *Registry::Service::Stripe::create_refund_async           = $swap{create_refund_async};
+
+    my ( $run, $result ) = apply_with( $e, refund_approved => 1 );
+    like "@{ $result->{errors} // [] }", qr/no approved request/, 'a flag with no request, under a policy that needs one, is refused';
+
+    my $pending = Registry::DAO::EntitlementRequest->open( $db, {
+        entitlement_id => $e->id, kind => 'refund', workflow_run_id => $run->id,
+        outcome => { amount_cents => 27000 }, requested_by => $admin } );
+    $result = settle( $run->process( $db, $flow->get_step( $db, { slug => 'apply' } ), {} ) );
+    like "@{ $result->{errors} // [] }", qr/not approved/, 'a flag with a pending request is refused';
+
+    $pending->decide( $db, 'declined', $admin, 'No' );
+    $result = settle( $run->process( $db, $flow->get_step( $db, { slug => 'apply' } ), {} ) );
+    like "@{ $result->{errors} // [] }", qr/not approved/, 'and so is a declined one';
+
+    # An approved request, but for another child's booking.
+    my ( $run2 ) = apply_with( $e, refund_approved => 1 );
+    Registry::DAO::EntitlementRequest->open( $db, {
+        entitlement_id => $other->id, kind => 'refund', workflow_run_id => $run2->id,
+        outcome => { amount_cents => 27000 }, requested_by => $admin } )->decide( $db, 'approved', $admin );
+    $result = settle( $run2->process( $db, $flow->get_step( $db, { slug => 'apply' } ), {} ) );
+    like "@{ $result->{errors} // [] }", qr/not for this run's booking/, 'an approved request for another booking is refused';
+
+    is scalar @{ $calls{refunds} // [] }, 0, 'nothing was sent';
+    is cancel_jobs($e) + cancel_jobs($other), 0, 'and no schedule was cancelled';
+};
+
 done_testing;

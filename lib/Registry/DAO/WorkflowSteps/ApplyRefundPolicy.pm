@@ -12,6 +12,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
     use Registry::DAO::Notification;
+    use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
     use Registry::Job::InstalmentSchedule;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
@@ -229,8 +230,19 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
 
         return { stay => 1, errors => ['This refund has not been approved'] } unless $run->data->{refund_approved};
 
-        # The cutoff is judged when it was asked, not when an admin got to it.
+        # The flag alone is not trusted: a request, if the run has one, must be approved
+        # and about this booking, and a policy that needs approval needs a request.
         my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        my $needs = Registry::DAO::OfferVersion->approval_for( $entitlement->offer_version($db)->policies->{refund} // {} ) eq 'required';
+        if ($asked) {
+            return { stay => 1, errors => ["This request is not for this run's booking"] }
+                unless $asked->kind eq 'refund' && $asked->entitlement_id eq $entitlement->id;
+            return { stay => 1, errors => ['This refund was not approved'] } unless $asked->state eq 'approved';
+        }
+        elsif ($needs) {
+            return { stay => 1, errors => ['This refund has no approved request'] };
+        }
+        # The cutoff is judged when it was asked, not when an admin got to it.
         if ( my $refusal = __PACKAGE__->refusal( $db, $entitlement, $asked && $asked->created_at ) ) {
             return { refund_refused => $refusal };
         }
