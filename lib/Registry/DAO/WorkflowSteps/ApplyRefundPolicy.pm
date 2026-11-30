@@ -80,6 +80,9 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
     sub request ( $class, $db, $entitlement ) {
         $db = $db->db if $db isa Registry::DAO;
         my @requests;
+        # Known as dropped even when no money is left to ask for.
+        my ($paid) = grep { $_->payment_id } $entitlement->chain($db)->@*;
+        Registry::DAO::Payment->record_drop( $db, $paid->payment_id, $entitlement->id ) if $paid;
         for my $part ( grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@* ) {
             my %request = (
                 amount_cents    => $part->{unrefunded_cents},
@@ -139,8 +142,11 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
     sub paid_after_drop ( $class, $db, $row_id ) {
         my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { id => $row_id } )->array // [] };
         my $e = $eid && Registry::DAO::Entitlement->find( $db, { id => $eid } ) or return undef;
-        return undef unless $e->payment_id && Registry::DAO::Payment->refund_requested( $db, $eid )
-            && Registry::DAO::Payment->schedule_cancelled( $db, $e->payment_id, $eid );
+        # A place that changed offers has no payment of its own: its schedule
+        # was made, and is cancelled, under the member of its chain that was paid for.
+        return undef unless Registry::DAO::Payment->refund_requested( $db, $eid )
+            && grep { $_->payment_id && Registry::DAO::Payment->schedule_cancelled( $db, $_->payment_id, $_->id ) }
+                $e->chain($db)->@*;
         return $e;
     }
 

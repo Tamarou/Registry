@@ -374,7 +374,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         my $cancel;
 
         # Set when an instalment was paid after its entitlement's drop asked for
-        # a refund: that row is refunded after the COMMIT.
+        # a refund: a retried job refunds it, queued in this transaction.
         my $refund_row;
 
         try {
@@ -387,6 +387,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             if ( $event->{type} =~ INSTALMENT_INVOICE
                     && $self->_invoice_is_instalment($db, $schedule) ) {
                 ( $cancel, $refund_row ) = $self->_process_instalment_invoice($db, $event, $schedule);
+                if ($refund_row) {
+                    require Registry::Job::RefundPaidInstalment;
+                    Registry::Job::RefundPaidInstalment->enqueue( Registry::Job::RefundPaidInstalment->minion, $refund_row, $slug );
+                }
             }
             # Ours, but billed before schedule_instalments_for committed its
             # rows: unclaimed, so Stripe retries once they are there. Only
@@ -437,23 +441,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
         $self->_start_stripe_move( $slug, $event ) if $move;
         $self->_queue_schedule_cancel( $cancel, $slug ) if $cancel;
-        $self->_refund_paid_after_drop( $refund_row, $slug ) if $refund_row;
         $self->render( status => 200, text => 'OK' );
-    }
-
-    # Refunds instalment row $row_id, paid after its entitlement's drop, once the
-    # event is committed. A refund that fails is for the admins to make by hand.
-    method _refund_paid_after_drop ($row_id, $slug) {
-        require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
-        require Registry::DAO::Notification;
-        my $db = $self->app->dao('registry')->connect_schema($slug)->db;
-        Registry::DAO::WorkflowSteps::ApplyRefundPolicy->refund_after_drop( $db, $row_id )->catch( sub ($err) {
-            $self->app->log->error("could not refund instalment $row_id paid after a drop (tenant $slug): $err");
-            eval { Registry::DAO::Notification->alert_admins( $db, 'An instalment paid after a drop was not refunded',
-                "Registry could not refund instalment payment $row_id, paid after the booking was dropped. "
-                . "Refund it by hand in the studio's Stripe dashboard. ($err)", { payment_id => $row_id } ) };
-        } );
-        return;
     }
 
     # Queues the cancel of entitlement $eid's instalment schedule. The entitlement

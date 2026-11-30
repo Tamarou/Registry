@@ -552,18 +552,52 @@ field $_stripe_client = undef;
         }, $eid, $payment_id, $eid );
     }
 
-    # Has a refund of entitlement $eid been requested, on any payment?
+    # Entitlement $eid and every one it was transferred from or to: a place
+    # that changed offers is one place to its payer and to Stripe's schedule.
+    sub entitlement_family ( $class, $db, $eid ) {
+        return $db->query( q{
+            WITH RECURSIVE up AS (
+                SELECT id, transferred_from_entitlement_id AS prev FROM entitlements WHERE id = ?
+                UNION ALL
+                SELECT e.id, e.transferred_from_entitlement_id FROM entitlements e JOIN up ON e.id = up.prev
+            ), down AS (
+                SELECT id FROM entitlements WHERE id = ?
+                UNION ALL
+                SELECT e.id FROM entitlements e JOIN down d ON e.transferred_from_entitlement_id = d.id
+            )
+            SELECT id FROM up UNION SELECT id FROM down
+        }, $eid, $eid )->arrays->flatten->to_array;
+    }
+
+    # Has a refund of entitlement $eid (or of its place before or after a
+    # transfer) been requested, on any payment?
     sub refund_requested ( $class, $db, $eid ) {
-        return $db->query( q{SELECT 1 FROM payments WHERE metadata->'entitlement_refund_requests'->>?::text IS NOT NULL LIMIT 1},
-            $eid )->rows;
+        return $db->query( q{
+            SELECT 1 FROM payments p, unnest(?::text[]) f
+             WHERE p.metadata->'entitlement_refund_requests'->>f IS NOT NULL LIMIT 1
+        }, $class->entitlement_family( $db, $eid ) )->rows;
+    }
+
+    # Records that a refund of entitlement $eid was asked for on payment
+    # $payment_id even when it asks for no money (nothing was left unrefunded),
+    # so the drop is known to the schedule's cancel and to a later-paid invoice.
+    # A real request on the payment replaces it.
+    sub record_drop ( $class, $db, $payment_id, $eid ) {
+        $db->query( q{
+            UPDATE payments
+               SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('entitlement_refund_requests',
+                       COALESCE(metadata->'entitlement_refund_requests', '{}'::jsonb)
+                       || jsonb_build_object(?::text, COALESCE(metadata->'entitlement_refund_requests'->?::text, '{"amount_cents":0}'::jsonb)))
+             WHERE id = ?
+        }, $eid, $eid, $payment_id );
     }
 
     # The invoices Stripe has made for entitlement $eid's rows still waiting on one.
     sub bound_invoice_ids ( $class, $db, $eid ) {
         return $db->query( q{
             SELECT DISTINCT metadata->>'stripe_invoice_id' FROM payments
-             WHERE entitlement_id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL
-        }, $eid )->arrays->flatten->to_array;
+             WHERE entitlement_id = ANY(?::uuid[]) AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL
+        }, $class->entitlement_family( $db, $eid ) )->arrays->flatten->to_array;
     }
 
     # Voids $invoice_id when it is open. An invoice voided, or found void, will
@@ -688,8 +722,8 @@ field $_stripe_client = undef;
     sub instalment_schedule_of ( $class, $db, $eid ) {
         my $row = $db->query( q{
             SELECT stripe_schedule_id FROM payments
-             WHERE entitlement_id = ? AND stripe_schedule_id IS NOT NULL LIMIT 1
-        }, $eid )->array;
+             WHERE entitlement_id = ANY(?::uuid[]) AND stripe_schedule_id IS NOT NULL LIMIT 1
+        }, $class->entitlement_family( $db, $eid ) )->array;
         return $row && $row->[0];
     }
 

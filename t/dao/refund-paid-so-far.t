@@ -364,4 +364,12 @@ subtest 'a refund from the dashboard that ends an instalment entitlement cancels
     ok Registry::DAO::Payment->schedule_cancelled( $db, $cart->id, $e->id ), 'and recorded as cancelled';
 };
 
+subtest 'a drop with nothing left to refund is still recorded as a drop' => sub {
+    my ( $e, $cart, @rows ) = paid_in_instalments();
+    reported( $_->[0], $_->[1], 9000 ) for [ $cart, 're_nil_1' ], [ $rows[0], 're_nil_2' ], [ $rows[1], 're_nil_3' ];
+    ok !Registry::DAO::Payment->refund_requested( $db, $e->id ), 'no refund of it was ever asked for';
+    is scalar @{ request($e) }, 0, 'nothing is left to ask for';
+    ok Registry::DAO::Payment->refund_requested( $db, $e->id ), 'but the drop is recorded, for the cancel and a later-paid invoice';
+};
+
 done_testing;
