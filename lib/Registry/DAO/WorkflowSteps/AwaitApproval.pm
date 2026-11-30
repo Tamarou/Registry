@@ -35,7 +35,7 @@ class Registry::DAO::WorkflowSteps::AwaitApproval :isa(Registry::DAO::WorkflowSt
         if ( $request->state eq 'pending' ) {
             # A booking that ended while the request waited has nothing left to decide.
             my $booking = Registry::DAO::Entitlement->find( $db, { id => $request->entitlement_id } );
-            $request->moot($db) if $booking && $booking->state ne 'active';
+            $request->moot($db) if !$booking || $booking->state ne 'active';
         }
         return { stay => 1 } if $request->state eq 'pending';
         return { refund_refused => 'This booking ended before the studio decided, so nothing was refunded.' }
