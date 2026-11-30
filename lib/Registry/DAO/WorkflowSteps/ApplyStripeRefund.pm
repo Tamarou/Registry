@@ -98,7 +98,8 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
                . "entitlements' unrefunded $total cents; $total applied";
             warn "$message\n";
             Registry::DAO::Notification->alert_admins( $db, 'Stripe and Registry disagree on a refund',
-                "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } );
+                "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
             $amount = $total;
         }
         my @part = do { use integer; map { $amount * $_ / $total } @left };

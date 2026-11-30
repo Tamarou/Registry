@@ -300,8 +300,13 @@ subtest 'a refund is cut to what Stripe shows left on the charge' => sub {
 
     drop($e);
     is_deeply [ map { $_->{amount} } @{ $calls{refunds} } ], [ 9000, 9000, 6000 ], "the last is cut to Stripe's 6000";
-    ok $db->query( q{SELECT count(*) FROM notifications WHERE subject = 'Stripe and Registry disagree on a refund'} )->array->[0] > $told,
-        'and the admins are told the two differ';
+    my $count = sub { $db->query( q{SELECT count(*) FROM notifications WHERE subject = 'Stripe and Registry disagree on a refund'} )->array->[0] };
+    ok $count->() > $told, 'and the admins are told the two differ';
+    my $once = $count->();
+    # The retry finds the same disagreement (the refund under that key was made, and a new key is a new ask).
+    $db->query( q{UPDATE payments SET metadata = metadata - 'recorded_refunds' WHERE id = ?}, $rows[1]->id );
+    drop($e);
+    is $count->(), $once, 'asked again, they are not told a second time';
 };
 
 subtest 'a charge Stripe has refunded in full is not refunded again' => sub {

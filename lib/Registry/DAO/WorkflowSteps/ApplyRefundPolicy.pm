@@ -179,7 +179,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             die Registry::DAO::Payment::REFUND_NOT_SENT . ': Stripe shows no charge for payment ' . $payment->id . "\n"
                 unless ref $charge eq 'HASH' && defined $charge->{amount} && defined $charge->{amount_refunded};
             my $left = $charge->{amount} - $charge->{amount_refunded};
-            if ( $left < $cents ) {
+            if ( $left < $cents && Registry::DAO::Payment->claim_disagreement( $db, $payment->id ) ) {
                 Registry::DAO::Notification->alert_admins( $db, 'Stripe and Registry disagree on a refund',
                     'Registry asked to refund ' . sprintf( '%.2f', $cents / 100 ) . ' of payment ' . $payment->id
                     . " for entitlement " . $entitlement->id . ', but Stripe shows only ' . sprintf( '%.2f', $left / 100 )

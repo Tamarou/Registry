@@ -898,6 +898,15 @@ field $_stripe_client = undef;
         }, $entitlement_id, $payment_id )->array->[0];
     }
 
+    # Claims, once, that the admins have been told Stripe and Registry disagree
+    # on payment $payment_id. True for the first claim only.
+    sub claim_disagreement ( $class, $db, $payment_id ) {
+        return $db->query( q{
+            UPDATE payments SET metadata = COALESCE(metadata, '{}') || '{"stripe_disagreement_told": true}'
+             WHERE id = ? AND metadata->>'stripe_disagreement_told' IS NULL
+        }, $payment_id )->rows;
+    }
+
     # The idempotency key refund $refund_id of payment $payment_id was sent under, or undef.
     sub refund_key_of ( $class, $db, $payment_id, $refund_id ) {
         return $db->query( q{SELECT metadata->'recorded_refunds'->>?::text FROM payments WHERE id = ?},
