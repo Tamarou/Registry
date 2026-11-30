@@ -352,6 +352,21 @@ whose seats per acceptance differ, or whose per-booking cap is below the
 acceptances held, is not offered. Instalment entitlements pay the fee only until
 Task 29 settles their difference over the payments still to come.
 
+**A transfer on instalments settles the difference against the payments still
+to come.** The difference is the target's total on the plan, less what the chain
+has paid and still owes; only the change fee is charged. `DecideChange` writes it
+as `schedule_delta_cents`, and `CompleteChange` settles it after the move
+commits (`Payment->resettle_instalments`): it asks Stripe to update the child's
+schedule once, under `resettle:<run>`, with `proration_behavior none` and no
+backdating, naming the new entitlement in its metadata, then writes the rows
+from Stripe's answer, dates included. Only rows Stripe has not invoiced and that
+are due after today are re-priced; the remainder of an uneven spread is on the
+last. A cheaper price takes only what those rows hold off them; the excess
+beyond is refunded under `charge_and_refund` and kept under `charge_only`. With
+no such row left, a dearer price is refused. A schedule belongs to the head of
+its chain (`Payment->entitlement_for_schedule`), and a cancel from any member
+runs under the key of the entitlement the checkout made.
+
 **Steps no person is waiting on** run through the background driver: the
 second half of a change once Stripe reports the payment, and every
 `entitlement-stripe-move` run. See

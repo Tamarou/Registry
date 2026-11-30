@@ -1,0 +1,154 @@
+#!/usr/bin/env perl
+# ABOUTME: The update Registry sends to re-price and re-point an instalment schedule is one the real Stripe API accepts.
+# ABOUTME: Runs each schedule on a test clock and reads back the invoices Stripe raises; requires STRIPE_SECRET_KEY (sk_test_).
+
+use 5.42.0;
+use warnings;
+use utf8;
+use lib qw(lib t/lib);
+use experimental qw(signatures);
+use Test::More;
+use Test::Registry::StripeConnect;
+use Registry::Service::Stripe;
+use Registry::DAO::Payment;
+use Registry::PriceOps::Instalments ();
+
+plan skip_all => 'STRIPE_SECRET_KEY (sk_test_) not set'
+    unless Test::Registry::StripeConnect::available();
+
+my $platform = Registry::Service::Stripe->from_env;
+
+# Set once the tenant account exists; cleanup acts on that account.
+my $stripe;
+my @clocks;
+END {
+    local $?;
+    my $s = $stripe or return;
+
+    # Deleting a test clock deletes its customers and their schedules.
+    for my $id (@clocks) {
+        eval { $s->_await( $s->_request_async( 'DELETE', "test_helpers/test_clocks/$id" ) ); 1 }
+            or warn "# could not delete $id: $@";
+    }
+    # The product is left behind on purpose: Stripe refuses to delete a product that has prices.
+}
+
+my $acct = Test::Registry::StripeConnect::ready_account();
+like $acct, qr/^acct_/, "a charges_enabled connected account ($acct)";
+$stripe = $platform->for_account($acct);
+
+my $product = $stripe->_await( $stripe->create_product_async( {
+    name => 'Summer Camp', 'metadata[purpose]' => 'registry-test-suite' } ) );
+like $product->{id}, qr/^prod_/, 'a product for the session being sold';
+
+sub api ( $method, $path, $params = {} ) { $stripe->_await( $stripe->_request_async( $method, $path, $params ) ) }
+sub noon ($ymd) { Registry::DAO::Payment::_epoch_for_date($ymd) }
+sub ymd ($epoch) { my @t = gmtime $epoch; sprintf '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] }
+
+sub clocked_customer ($at) {
+    my $clock = api( POST => 'test_helpers/test_clocks', { frozen_time => $at, name => 'registry resettle' } );
+    push @clocks, $clock->{id};
+    my $cus  = $stripe->create_customer( { test_clock => $clock->{id}, 'metadata[purpose]' => 'registry-test-suite' } );
+    my $card = api( POST => 'payment_methods', { type => 'card', 'card[token]' => 'tok_visa' } );
+    api( POST => "payment_methods/$card->{id}/attach", { customer => $cus->{id} } );
+    return ( $clock, $cus->{id}, $card->{id} );
+}
+
+sub advance ( $clock, $to ) {
+    api( POST => "test_helpers/test_clocks/$clock->{id}/advance", { frozen_time => $to } );
+    for ( 1 .. 120 ) {
+        return if api( GET => "test_helpers/test_clocks/$clock->{id}" )->{status} eq 'ready';
+        sleep 2;
+    }
+    die "test clock $clock->{id} did not reach " . ymd($to) . "\n";
+}
+
+# The schedule Registry makes for a child's $100 in $count monthly parts, checked out at 13:00 UTC on
+# $first, on a test clock. Returns the clock, the parts and the schedule as Stripe made it.
+my $OLD = '00000000-0000-4000-8000-0000000000e1';
+my $NEW = '00000000-0000-4000-8000-0000000000e2';
+sub scheduled ( $first, $count ) {
+    my $parts = Registry::PriceOps::Instalments::parts( 10000, { count => $count, cadence => 'monthly' }, $first );
+    my ( $clock, $cus, $card ) = clocked_customer( noon($first) + 3600 );
+    my $made = $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+        product => $product->{id}, customer => $cus, payment_method => $card,
+        revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp',
+        cadence => 'monthly', entitlement_id => $OLD,
+        instalments => [ @{$parts}[ 1 .. $#$parts ] ],
+    } ) );
+    return ( $clock, $parts, $made );
+}
+
+# What Registry sends to settle $amounts against the parts of $parts from index $from on.
+sub resettle ( $schedule, $parts, $from, $amounts ) {
+    return Registry::DAO::Payment::resettle_params( {
+        schedule => $schedule, entitlement_id => $NEW, key => "resettle:$$:" . time,
+        cadence => 'monthly', currency => 'usd', description => 'Summer Camp', product => $product->{id},
+        rows => [ map { { due_date => $parts->[ $from + $_ ]{due_date}, amount_cents => $amounts->[$_] } } 0 .. $#$amounts ],
+    } );
+}
+
+# The invoices Stripe raised for the schedule's subscription: [ date, subtotal, proration lines ], oldest first.
+sub invoiced ($id) {
+    my $sub = $stripe->retrieve_subscription_schedule($id)->{subscription};
+    $sub = $sub->{id} if ref $sub;
+    my $invoices = $stripe->list_invoices( { subscription => $sub, limit => 100 } )->{data} // [];
+    return [ map { [ ymd( $_->{created} ), $_->{subtotal}, scalar grep { $_->{proration} } @{ $_->{lines}{data} // [] } ] }
+        sort { $a->{created} <=> $b->{created} } @$invoices ];
+}
+
+subtest 'stripe accepts a re-priced schedule that has not started, and bills the new parts' => sub {
+    my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 4 ) };
+    ok $made, 'a schedule of three parts after the first' or do { diag $@; return };
+
+    # $10 cheaper over three parts: 2167, 2167, 2166 (the remainder on the last).
+    my $params = resettle( $stripe->retrieve_subscription_schedule( $made->{id} ), $parts, 1, [ 2167, 2167, 2166 ] );
+    is $params->{proration_behavior}, 'none', 'with no proration';
+    my $updated = eval { $stripe->_await( $stripe->update_subscription_schedule_async( $made->{id}, $params ) ) };
+    ok $updated, 'Stripe accepts the update' or do { diag $@; return };
+    is $updated->{metadata}{entitlement_id}, $NEW, 'which names the new entitlement';
+    is $updated->{phases}[0]{start_date}, $made->{phases}[0]{start_date}, 'and has not moved when the schedule starts';
+
+    advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 1 .. $#$parts ];
+    my $charged = invoiced( $made->{id} );
+    is_deeply $charged, [ map { [ $parts->[$_]{due_date}, ( 2167, 2167, 2166 )[ $_ - 1 ], 0 ] } 1 .. 3 ],
+        'Stripe raised each part at its new price on its stored date, unprorated';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $stripe->retrieve_subscription_schedule( $made->{id} ), 3 ),
+        [ map { $_->[0] } @$charged ], 'and the dates Registry stores from the schedule are the invoices\' dates';
+};
+
+subtest 'stripe accepts a re-priced schedule that is running, and bills only what follows at the new price' => sub {
+    my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 4 ) };
+    ok $made, 'a schedule of three parts after the first' or do { diag $@; return };
+
+    # Part two is billed; then $6 is added to the two parts still to come.
+    advance( $clock, noon( $parts->[1]{due_date} ) + 2 * 3600 );
+    my $running = $stripe->retrieve_subscription_schedule( $made->{id} );
+    is $running->{status}, 'active', 'the schedule is running';
+    my $params = resettle( $running, $parts, 2, [ 2800, 2800 ] );
+    my $updated = eval { $stripe->_await( $stripe->update_subscription_schedule_async( $made->{id}, $params ) ) };
+    ok $updated, 'Stripe accepts the update' or do { diag $@; return };
+    is $updated->{metadata}{entitlement_id}, $NEW, 'which names the new entitlement';
+    is $updated->{current_phase}{start_date}, $running->{current_phase}{start_date}, 'and leaves the running phase\'s start where it was';
+
+    advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 2 .. $#$parts ];
+    my $charged = invoiced( $made->{id} );
+    is_deeply $charged, [ [ $parts->[1]{due_date}, 2500, 0 ], map { [ $parts->[$_]{due_date}, 2800, 0 ] } 2, 3 ],
+        'Stripe billed the part already due at its old price and the rest at the new, on their stored dates, unprorated';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $stripe->retrieve_subscription_schedule( $made->{id} ), 3 ),
+        [ map { $_->[0] } @$charged ], 'and the dates Registry stores from the schedule are the invoices\' dates';
+    is $stripe->retrieve_subscription_schedule( $made->{id} )->{status}, 'completed', 'the schedule ended after its last part';
+};
+
+subtest 'stripe accepts a schedule re-pointed with no change of price' => sub {
+    my ( undef, $parts, $made ) = eval { scheduled( '2027-01-15', 3 ) };
+    ok $made, 'a schedule' or do { diag $@; return };
+    my $params = resettle( $made, $parts, 1, [] );
+    is_deeply [ sort grep { !/\A_/ } keys %$params ], [ qw( metadata[entitlement_id] proration_behavior ) ], 'asking only for its metadata';
+    my $updated = eval { $stripe->_await( $stripe->update_subscription_schedule_async( $made->{id}, $params ) ) };
+    ok $updated, 'Stripe accepts it' or do { diag $@; return };
+    is $updated->{metadata}{entitlement_id}, $NEW, 'and names the new entitlement';
+    is scalar @{ $updated->{phases} }, scalar @{ $made->{phases} }, 'with its phases as they were';
+};
+
+done_testing;

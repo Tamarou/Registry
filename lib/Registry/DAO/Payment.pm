@@ -803,7 +803,10 @@ field $_stripe_client = undef;
             unless $status =~ /\A(?:not_started|active)\z/;
 
         my $from = _epoch_for_date( $rows->[0]{due_date} );
-        my @kept = grep { $_->{start_date} < $from && $_->{end_date} > time } @{ $schedule->{phases} // [] };
+        # Phases that ended before the running one began are past, and may be left out; a phase that
+        # began before the first part to re-price is kept, so what is billed already is not touched.
+        my $running = ( $schedule->{current_phase} // {} )->{start_date} // 0;
+        my @kept = grep { $_->{start_date} < $from && $_->{end_date} > $running } @{ $schedule->{phases} // [] };
         my $at   = 0;
         for my $phase (@kept) {
             my $price = $phase->{items}[0]{price};
