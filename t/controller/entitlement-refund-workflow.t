@@ -114,7 +114,7 @@ subtest 'customer gets stamped policy outcome' => sub {
     my $t = client($holder);
     $t->get_ok('/entitlement-refund')->status_is(200);
     ok form_of($t)->at( 'input[name="entitlement_id"][value="' . $e->id . '"]' ), 'the holder is offered their booking';
-    like submit( $t, entitlement_id => $e->id ), qr{/apply\z}, 'on to the refund terms';
+    like submit( $t, entitlement_id => $e->id ), qr{/decide\z}, 'on to the refund terms';
     $t->content_like( qr/all sales are final/i, "the offer's refund terms are shown" );
     like submit($t), qr{/done\z}, 'asking lands on the done page';
     $t->content_like( qr/all sales are final: it gives no refunds/i, 'the customer is told the sale is final' );
@@ -133,12 +133,12 @@ subtest 'entitlement-refund admits parent admin and staff and refuses an anonymo
 
 my $full = { kind => 'full_until_cutoff', cutoff_hours => 24 };
 
-# $user walks to the refund terms of $e. Returns the client and the apply URL.
+# $user walks to the refund terms of $e. Returns the client and the decide URL.
 sub to_terms ( $user, $e ) {
     my $t = client($user);
     $t->get_ok( '/entitlement-refund?entitlement_id=' . $e->id )->status_is(200);
     my $action = form_of($t)->attr('action');
-    like $action, qr{/apply\z}, 'the link lands on the refund terms';
+    like $action, qr{/decide\z}, 'the link lands on the refund terms';
     return ( $t, $action );
 }
 
@@ -147,7 +147,9 @@ subtest 'customer asks before the cutoff and the refund is requested' => sub {
     my ( $e, $paid ) = booking( $holder, $full );
     my ( $t, $action ) = to_terms( $holder, $e );
     $t->content_like( qr/full refund until 24 hours before the class starts/i, 'the cutoff is shown' );
-    $t->post_ok( $action => form => {} );
+    # Nothing needs an admin's approval, so asking goes on to the step that sends it.
+    like submit($t), qr{/apply\z}, 'asking is approved by the policy and goes on to send the refund';
+    $t->post_ok( form_of($t)->attr('action') => form => {} );
     is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id },
         "a refund of the booking's share is requested";
     # This payment names no seller account, so Stripe is never asked; the walk
@@ -228,7 +230,9 @@ subtest 'double submit requests one refund' => sub {
     my $holder = member('parent');
     my ( $e, $paid ) = booking( $holder, $full );
     my ( $t, $action ) = to_terms( $holder, $e );
-    $t->post_ok( $action => form => {} ) for 1 .. 2;
+    like submit($t), qr{/apply\z}, 'asking goes on to send the refund';
+    my $send = form_of($t)->attr('action');
+    $t->post_ok( $send => form => {} ) for 1 .. 2;
     my $requests = Registry::DAO::Payment->find( $db, { id => $paid->id } )->metadata->{entitlement_refund_requests};
     is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id } },
         'one request for the share, under the one key Stripe sees';

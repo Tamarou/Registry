@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
     use Mojo::JSON qw( encode_json );
     use Mojo::Promise;
     use Registry::DAO::Entitlement;
+    use Registry::DAO::EntitlementRequest;
     use Registry::DAO::Notification;
     use Registry::DAO::Payment;
     use Registry::Job::InstalmentSchedule;
@@ -71,6 +72,19 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         return \@parts;
     }
 
+    sub idempotency_key ( $class, $entitlement, $payment_id ) { 'refund:entitlement:' . $entitlement->id . ':' . $payment_id }
+
+    # What a refund would ask for, with nothing recorded or sent: the cents
+    # in all and the request for each payment, as `request` would make them.
+    sub outcome ( $class, $db, $entitlement ) {
+        my @requests = map { {
+            payment_id      => $_->{payment_id},
+            amount_cents    => $_->{unrefunded_cents},
+            idempotency_key => $class->idempotency_key( $entitlement, $_->{payment_id} ),
+        } } grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@*;
+        return { amount_cents => sum0( map { $_->{amount_cents} } @requests ), requests => \@requests };
+    }
+
     # Records on each payment the refund to ask Stripe for: what is left of
     # this entitlement's part of it (its share of a cart charge, or the whole
     # of an instalment or change payment), under a key derived from the
@@ -86,7 +100,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         for my $part ( grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@* ) {
             my %request = (
                 amount_cents    => $part->{unrefunded_cents},
-                idempotency_key => 'refund:entitlement:' . $entitlement->id . ':' . $part->{payment_id},
+                idempotency_key => $class->idempotency_key( $entitlement, $part->{payment_id} ),
             );
             $db->query( q{
                 UPDATE payments
@@ -196,23 +210,14 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         } );
     }
 
-    # The refund terms its page shows: the offer's name and its stamped refund
-    # policy, in the offer's words.
-    method prepare_template_data ( $db, $run, $params = {} ) {
-        $db = $db->db if $db isa Registry::DAO;
-        my $id = $run->data->{refund_entitlement_id};
-        my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } )
-            or return {};
-        my $version = $entitlement->offer_version($db);
-        return {
-            offer_name => $db->select( 'offers', 'name', { id => $version->offer_id } )->array->[0],
-            refund     => $version->policies->{refund} // {},
-        };
-    }
+    # Nothing to ask when there is nothing to send: a refusal or a decline only passes through.
+    method nothing_to_ask ( $db, $run ) { $run->data->{refund_refused} || defined $run->data->{refund_declined} }
 
-    # The run names the entitlement (refund_entitlement_id).
+    # The run names the entitlement (refund_entitlement_id). Only a run whose
+    # refund was approved (by its policy, or by an admin) sends anything.
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        return {} if $run && ( $run->data->{refund_refused} || defined $run->data->{refund_declined} );
         my $id = $run ? $run->data->{refund_entitlement_id} : undef;
         my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );
         return { stay => 1, errors => ['Choose a booking to refund'] } unless $entitlement;
@@ -222,7 +227,11 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             return { stay => 1, errors => [$stranger] };
         }
 
-        if ( my $refusal = __PACKAGE__->refusal( $db, $entitlement ) ) {
+        return { stay => 1, errors => ['This refund has not been approved'] } unless $run->data->{refund_approved};
+
+        # The cutoff is judged when it was asked, not when an admin got to it.
+        my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        if ( my $refusal = __PACKAGE__->refusal( $db, $entitlement, $asked && $asked->created_at ) ) {
             return { refund_refused => $refusal };
         }
 

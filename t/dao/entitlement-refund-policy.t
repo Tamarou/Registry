@@ -99,7 +99,7 @@ my $step = Registry::DAO::WorkflowStep->find( $tdb, { workflow_id => $workflow->
 sub apply ($entitlement) {
     my $run = $workflow->new_run($tdb);
     # An admin of the tenant asks, as the workflow's chooser lets them.
-    $run->update_data( $tdb, { refund_entitlement_id => $entitlement->id, user => { id => $admin->id, role => 'admin' } } );
+    $run->update_data( $tdb, { refund_entitlement_id => $entitlement->id, refund_approved => 1, user => { id => $admin->id, role => 'admin' } } );
     return settle( $run->process( $tdb, $step, {} ) );
 }
 

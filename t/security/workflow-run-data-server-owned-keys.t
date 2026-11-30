@@ -277,6 +277,18 @@ subtest 'a refund target cannot be planted by a client' => sub {
     }
 };
 
+subtest 'a refund approval cannot be planted by a client' => sub {
+    # refund_approved is what ApplyRefundPolicy sends on; only the refund's own
+    # steps write it and its outcome, decline and refusal, from the policy or an admin's decision.
+    for my $key (qw( refund_approved refund_declined refund_refused refund_outcome )) {
+        for my $form ( { $key => '1' }, { "${key}[x]" => '1' } ) {
+            my $run = run_on_second_step();
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
+        }
+    }
+};
+
 subtest 'an agreed terms version cannot be planted by a client' => sub {
     # agreed_terms_version is what the booking is stamped with; only
     # Registry::Terms::record_agreement writes it, as the version /terms serves.

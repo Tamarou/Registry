@@ -220,7 +220,7 @@ my $drop_step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $drop->
 
 sub drop ($e) {
     my $run = $drop->new_run($db);
-    $run->update_data( $db, { refund_entitlement_id => $e->id, user => { id => person(), role => 'admin' } } );
+    $run->update_data( $db, { refund_entitlement_id => $e->id, refund_approved => 1, user => { id => person(), role => 'admin' } } );
     return settle( $run->process( $db, $drop_step, {} ) );
 }
 

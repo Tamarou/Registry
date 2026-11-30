@@ -106,7 +106,7 @@ my $step = Registry::DAO::WorkflowStep->find( $tdb, { workflow_id => $workflow->
 sub apply ($e) {
     my $run = $workflow->new_run($tdb);
     # The tenant's owner asks, as the workflow's chooser lets an admin.
-    $run->update_data( $tdb, { refund_entitlement_id => $e->id, user => { id => $owner->id, role => 'admin' } } );
+    $run->update_data( $tdb, { refund_entitlement_id => $e->id, refund_approved => 1, user => { id => $owner->id, role => 'admin' } } );
     return settle( $run->process( $tdb, $step, {} ) );
 }
 
@@ -159,7 +159,7 @@ subtest 'the entitlement-refund walk ends with the refund requested' => sub {
     my $run    = $refund->new_run($tdb);
     $run->update_data( $tdb, { user => { id => $owner->id, role => 'admin' } } );
 
-    $run->process( $tdb, $refund->get_step( $tdb, { slug => 'choose' } ), { entitlement_id => $e->id } );
+    $run->process( $tdb, $refund->get_step( $tdb, { slug => $_ } ), { entitlement_id => $e->id } ) for qw( choose decide await-approval );
     my $result = settle( $run->process( $tdb, $refund->get_step( $tdb, { slug => 'apply' } ), {} ) );
     like $result->{refund_requested}{refund_id}, qr/^re_/, 'Stripe answered with a refund' or diag explain $result;
     $run = Registry::DAO::WorkflowRun->find( $tdb, { id => $run->id } );
