@@ -915,15 +915,17 @@ field $_stripe_client = undef;
               . 'Check the schedule in the studio\'s Stripe dashboard and settle the difference with the family by hand.',
                 { entitlement_id => $eid } );
         };
+        # Only for a schedule that was settled: on one Stripe has ended nothing was forgiven.
+        my $forgave = sub {
+            return unless $settle->{waived_cents};
+            my ($child) = $entitlement->holder_family_member_id
+                ? $db->select( 'family_members', 'child_name', { id => $entitlement->holder_family_member_id } )->array->@* : ();
+            Registry::DAO::Notification->alert_admins( $db, 'A change forgave a small remainder',
+                sprintf( 'A cheaper place for %s left %d cents of instalments to pay, less than the %d cents Stripe will charge, '
+                       . 'so they were forgiven. (Entitlement %s.)', $child // 'a child', $settle->{waived_cents},
+                    min_charge_cents( $rows[0]{currency} ), $eid ), { entitlement_id => $eid } );
+        };
         my $told = sub {
-            if ( $opt{waived_cents} ) {
-                my ($child) = $entitlement->holder_family_member_id
-                    ? $db->select( 'family_members', 'child_name', { id => $entitlement->holder_family_member_id } )->array->@* : ();
-                Registry::DAO::Notification->alert_admins( $db, 'A change forgave a small remainder',
-                    sprintf( 'A cheaper place for %s left %d cents of instalments to pay, less than the %d cents Stripe will charge, '
-                           . 'so they were forgiven. (Entitlement %s.)', $child // 'a child', $opt{waived_cents},
-                        min_charge_cents( $rows[0]{currency} ), $eid ), { entitlement_id => $eid } );
-            }
             $tell->( 'A change left instalments unsettled', 'there were no instalments left to settle against' ) if !@rows && $difference;
             $tell->( 'A change left instalments unsettled',
                 "it took $result->{excess_cents} cents more off than the refund decided ($opt{refund_cents} cents)" )
@@ -994,6 +996,7 @@ field $_stripe_client = undef;
                      WHERE id = ? AND status = 'pending' AND metadata->>'stripe_invoice_id' IS NULL
                 }, $_->{amount_cents}, $_->{amount_cents}, $_->{id} ) for grep { $_->{amount_cents} != $_->{was} } @rows;
                 $class->_follow_stripe_dates( $db, $entitlement, $plan, $schedule, $now ) if $sent->{kind} eq 'update';
+                $forgave->();
             }
             $told->();
             $opt{record}->($db) if $opt{record};

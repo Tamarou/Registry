@@ -694,6 +694,26 @@ subtest 'an update whose first part has fallen due is not retried for ever' => s
     is_deeply owed($c), [ 9000, 9000 ], 'the rows stay as Stripe holds them';
 };
 
+subtest 'a forgiven remainder is told from the settlement, and only when something is forgiven' => sub {
+    my $forgave = 'A change forgave a small remainder';
+    my $c = bigger( 55000, 5005 );
+    my $before = told($forgave)->@*;
+    # Called as it is without a move's frozen rows: the remainder is the settlement's own.
+    my $made = settle( Registry::DAO::Payment->resettle_instalments( $studio, $c->{entitlement}, -49995, key => "resettle:direct:$$" ) );
+    my @told = told($forgave)->@*;
+    is scalar @told - $before, 1, 'the admins are told';
+    like $told[-1], qr/ 5 cents /, 'of the five cents';
+
+    # A schedule Stripe has ended is not touched, so nothing was forgiven.
+    my $d = bigger( 55000, 5005 );
+    my ($run) = decided($d);
+    $run->process( $studio, step('hold-target'), {} );
+    $SCHEDULE{ $d->{schedule} }{status} = 'completed';
+    $before = told($forgave)->@*;
+    settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    is scalar told($forgave)->@*, $before, 'not told of a remainder on a schedule that was left alone';
+};
+
 is_deeply [ take_warnings() ], [], 'nothing else was warned';
 
 done_testing;
