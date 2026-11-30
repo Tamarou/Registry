@@ -264,7 +264,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
         # Settled here, not stored: customer.subscription.deleted is a customer
         # event, but nothing would apply it.
-        return $self->_settle_connect_event( $db, $event, $slug, undef )
+        return $self->_schedule_cancelled( $db, $event, $slug, $account )
             if ( $event->{type} // '' ) =~ SCHEDULE_CANCELLED;
 
         return $self->_store_stripe_move( $db, $event, $tenant )
@@ -326,6 +326,34 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         return $self->_settle_connect_event( $db, $event, $slug, undef );
     }
 
+    # The schedule a cancel names: a schedule's own id, or the schedule a deleted
+    # subscription still names. A subscription a studio cancelled directly is
+    # first released from its schedule, so it names none; the customer's
+    # schedules on this account are then asked for the one that released it.
+    # shortcut: reads the customer's first 100 schedules, as _cancel_unrecorded.
+    method _schedule_cancelled ($db, $event, $slug, $account) {
+        my $object = $event->{data}{object} // {};
+        my $named  = $event->{type} =~ /\Asubscription_schedule/ ? $object->{id} : $object->{schedule};
+        $named = $named->{id} if ref $named eq 'HASH';
+        return $self->_settle_connect_event( $db, $event, $slug, defined $named && !ref $named ? { id => $named } : undef )
+            if defined $named || $event->{type} =~ /\Asubscription_schedule/;
+
+        my ( $sub, $customer ) = @$object{qw( id customer )};
+        return $self->_settle_connect_event( $db, $event, $slug, undef )
+            unless defined $sub && !ref $sub && defined $customer && !ref $customer;
+        $self->render_later;
+        return Registry::Service::Stripe->from_env->for_account($account)
+            ->list_subscription_schedules_async( { customer => $customer, limit => 100 } )
+            ->then( sub ($list) {
+                my ($found) = grep { ( $_->{released_subscription} // '' ) eq $sub || ( $_->{subscription} // '' ) eq $sub }
+                    @{ $list->{data} // [] };
+                $self->_settle_connect_event( $db, $event, $slug, $found ? { id => $found->{id} } : undef );
+            } )->catch( sub ($err) {
+                $self->app->log->error( "Connect webhook event $event->{id}: schedules of $customer lookup failed: $err" );
+                $self->render( status => 500, text => 'Webhook processing failed' );
+            } );
+    }
+
     # Claim, work, commit for a Connect event in the tenant's schema. $sched
     # is the schedule object Stripe says an invoice's subscription belongs to,
     # if any; its id is Stripe's, its metadata the seller's.
@@ -379,14 +407,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
                 $self->_process_account_updated($db, $event);
             }
             elsif ( $event->{type} =~ SCHEDULE_CANCELLED ) {
-                # A subscription's schedule is a string, or an object when expanded;
-                # a released subscription names none.
-                my $object   = $event->{data}{object} // {};
-                my $cancelled = $event->{type} =~ /\Asubscription_schedule/ ? $object->{id} : $object->{schedule};
-                $cancelled = $cancelled->{id} if ref $cancelled eq 'HASH';
                 require Registry::DAO::Entitlement;
-                Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $db, $cancelled )
-                    if defined $cancelled && !ref $cancelled;
+                Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $db, $schedule ) if defined $schedule;
             }
             elsif ( $event->{type} eq 'refund.updated' ) {
                 $move = ( $self->_process_refund_updated($db, $event) // '' ) eq 'succeeded';

@@ -80,4 +80,36 @@ subtest 'cancelling a schedule reports the schedule and the subscription it mana
     is $sub_event->{data}{object}{schedule}, $schedule->{id}, 'and its schedule field is the schedule id string';
 };
 
+# Stripe's docs: a subscription managed by a schedule is first released from it
+# and then cancelled. So a studio cancelling the subscription directly sends the
+# deleted event with no schedule on it, and Registry finds the schedule through
+# the customer's schedules (Webhooks::_schedule_cancelled).
+subtest 'cancelling the subscription directly releases the schedule, found through the customer' => sub {
+    my $params = Registry::DAO::Payment::instalment_schedule_params({
+        product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
+        revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+        entitlement_id => '00000000-0000-4000-8000-000000000003',
+        instalments => [ { amount_cents => 3333, due_date => '2027-07-01' }, { amount_cents => 3334, due_date => '2027-08-01' } ],
+    });
+    $params->{start_date} = 'now';
+    my $schedule = eval { $stripe->create_subscription_schedule($params) };
+    ok $schedule, 'the schedule was created' or do { diag $@; return };
+    push @schedules, $schedule->{id};
+    my $sub_id = $schedule->{subscription};
+
+    $stripe->cancel_subscription($sub_id);
+
+    my $deleted = event_of( 'customer.subscription.deleted', sub ($o) { ( $o->{id} // '' ) eq $sub_id } );
+    ok $deleted, 'customer.subscription.deleted was sent';
+    diag 'the deleted event names schedule: ' . ( $deleted->{data}{object}{schedule} // 'null' );
+    is $deleted->{data}{object}{customer}, $customer->{id}, 'and names the customer';
+
+    my $released = event_of( 'subscription_schedule.released', sub ($o) { ( $o->{id} // '' ) eq $schedule->{id} } );
+    ok $released, 'the schedule was released first';
+
+    my $list = $stripe->list_subscription_schedules({ customer => $customer->{id}, limit => 100 });
+    my ($found) = grep { ( $_->{released_subscription} // '' ) eq $sub_id || ( $_->{subscription} // '' ) eq $sub_id } @{ $list->{data} };
+    is $found && $found->{id}, $schedule->{id}, "so the customer's schedules name the subscription's schedule";
+};
+
 done_testing;

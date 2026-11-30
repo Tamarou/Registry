@@ -1113,7 +1113,9 @@ for <child> in <place>; N payments of $X are no longer scheduled. Nothing in
 Registry changed." Registry does not end the place, refund, or make a new
 schedule: an absent schedule says nothing about whether the family should
 keep the place. The studio decides: collect the money some other way, or end
-the place in Registry. The two events for one cancel give one alert, and a
+the place in Registry. A subscription cancelled directly in the studio's Stripe dashboard is first
+released from its schedule, so its deleted event names no schedule; Registry
+then finds the schedule through the customer's schedules on that account. The two events for one cancel give one alert, and a
 redelivery gives none. A cancel Registry asked for itself (a drop, an end or
 a transfer) raises no alert, and neither does a place that already ended or a
 schedule that finished billing every part.

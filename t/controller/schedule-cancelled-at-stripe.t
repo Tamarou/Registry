@@ -21,6 +21,7 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
 use Registry::Service::Stripe;
+use Mojo::Promise;
 
 local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_local_platform_cancelled';
 local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_connect_cancelled';
@@ -40,6 +41,19 @@ Registry::DAO::Tenant->provision( $dao->db, {
 my $tdao    = $dao->connect_schema($slug);
 my $db      = $tdao->db;
 my $account = "acct_cancelled_$$";
+
+# The schedules Stripe lists for a customer, answered here and never sent to
+# Stripe: the list shape, each schedule as Stripe reports it after the
+# subscription it managed was cancelled directly (released first, then cancelled).
+my %SCHEDULES;
+my @listed;
+no warnings 'redefine';
+local *Registry::Service::Stripe::list_subscription_schedules_async = sub ( $c, $params = {} ) {
+    push @listed, [ $c->stripe_account, $params ];
+    return Mojo::Promise->resolve( { object => 'list', has_more => \0, url => '/v1/subscription_schedules',
+        data => $SCHEDULES{ $params->{customer} } // [] } );
+};
+use warnings 'redefine';
 
 my $n = 0;
 
@@ -207,4 +221,30 @@ subtest 'a registry cancel is of one schedule: a later schedule Stripe cancels s
     } );
     deliver( schedule_canceled($again) );
     is scalar( @{ alerts() } ), $seen + 1, 'Stripe cancelling the new schedule alerts, the old one being the one Registry cancelled';
+};
+
+# The docs: a subscription a schedule manages is first released from the
+# schedule and then cancelled, so a studio cancelling it in its dashboard sends
+# customer.subscription.deleted with no schedule on it.
+subtest 'a subscription the studio cancelled directly is traced to its released schedule' => sub {
+    my $s = setup();
+    $SCHEDULES{"cus_direct_$s->{eid}"} = [
+        { id => 'sub_sched_other', object => 'subscription_schedule', status => 'active', released_subscription => undef, subscription => 'sub_other' },
+        { id => $s->{sched}, object => 'subscription_schedule', status => 'released', released_subscription => $s->{sub}, subscription => undef },
+    ];
+    my $seen = @{ alerts() };
+    @listed = ();
+
+    deliver( subscription_deleted( $s, schedule => undef, customer => "cus_direct_$s->{eid}" ) );
+
+    is scalar( @{ alerts() } ), $seen + 1, 'the admins are told';
+    is_deeply \@listed, [ [ $account, { customer => "cus_direct_$s->{eid}", limit => 100 } ] ],
+        "after listing the customer's schedules on the studio's account";
+
+    deliver( subscription_deleted( $s, schedule => undef, customer => "cus_direct_$s->{eid}" ) );
+    is scalar( @{ alerts() } ), $seen + 1, 'once';
+
+    my $stranger = setup();
+    deliver( subscription_deleted( $stranger, schedule => undef, customer => 'cus_nobody' ) );
+    is scalar( @{ alerts() } ), $seen + 1, 'a subscription no schedule of ours released alerts nothing';
 };
