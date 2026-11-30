@@ -247,6 +247,11 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             sub ($error) {
                 $failed_on->record_refund_failure( $db, $error ) if $failed_on;
                 my $message = "$error" =~ s/\s+\z//r;
+                # Some refunds are made already, and asking again will not repeat them.
+                return { stay => 1, errors => [ sprintf '%.2f of %.2f was refunded (%d of %d payments) and the rest was not: %s. '
+                    . 'It is safe to ask again; refunds already made are not repeated.',
+                    sum0( map { $_->{amount_cents} } @sent ) / 100, sum0( map { $_->{amount_cents} } @$requests ) / 100,
+                    scalar @sent, scalar @$requests, $message =~ s{\.+\z}{}r ] } if @sent;
                 my $sent    = Registry::DAO::Payment->classify_refund_failure($error) eq 'not_sent'
                     ? 'Nothing was sent to Stripe' : 'Stripe may or may not have it; asking again is safe';
                 return { stay => 1, errors => ["Refund not requested ($sent): $message"] };

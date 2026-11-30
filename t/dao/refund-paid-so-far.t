@@ -329,4 +329,23 @@ subtest 'a failed lookup at Stripe sends nothing for that payment' => sub {
     is scalar @{ $calls{refunds} // [] }, 0, 'and nothing was';
 };
 
+subtest 'a failure part way says what was sent and that the rest is safe to retry' => sub {
+    my ( $e, $cart, @rows ) = paid_in_instalments();
+    my %calls;
+    no warnings 'redefine';
+    my %swap = stripe( \%calls );
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = $swap{retrieve_payment_intent_async};
+    local *Registry::Service::Stripe::create_refund_async = sub ( $self, $params ) {
+        return Mojo::Promise->reject('Stripe says no') if @{ $calls{refunds} // [] } == 1;
+        return $swap{create_refund_async}->( $self, $params );
+    };
+
+    my $result = drop($e);
+    my $said = join ' ', @{ $result->{errors} // [] };
+    unlike $said, qr/Nothing was sent to Stripe/, 'it does not say nothing was sent';
+    like $said, qr/90.00 of 270.00 was refunded/, 'it says how much was refunded';
+    like $said, qr/safe to ask again/i, 'and that asking again is safe';
+    like $said, qr/Stripe says no/, 'with the reason';
+};
+
 done_testing;
