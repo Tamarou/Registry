@@ -228,7 +228,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             $chain = $chain->then( sub {
                 $failed_on = $request->{payment};
                 return __PACKAGE__->send_request( $db, $entitlement, $request );
-            } )->then( sub ($sent) { push @sent, $sent if $sent } );
+            } )->then( sub ($sent = undef) { push @sent, $sent if $sent } );
         }
         return $chain->then(
             sub {
