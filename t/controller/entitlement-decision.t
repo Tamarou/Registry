@@ -167,8 +167,7 @@ subtest 'a decline is told with its note and refunds nothing' => sub {
     my ( $e, $paid, $run, $request, $holder ) = parked();
     my $t = decision_page( $admin, $request );
     $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'decline', note => '' } )
-        ->status_is( 302, 'a decline without a note is sent back' );
-    $t->get_ok( $t->tx->res->headers->location )->content_like( qr/Say why you decline/, 'to say why' );
+        ->status_is( 200, 'a decline without a note stays on the page' )->content_like( qr/Say why you decline/, 'and asks why' );
     is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'pending', 'it stays pending';
     $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'decline', note => 'Class is full' } )
         ->status_is(302);
@@ -176,6 +175,46 @@ subtest 'a decline is told with its note and refunds nothing' => sub {
     driven();
     ok Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->completed($db), 'the parked run still goes to done';
     is refund_requested( $paid, $e ), undef, 'with nothing refunded';
+};
+
+subtest 'a link cannot decide a request' => sub {
+    my ( $e, $paid, $run, $request, $holder ) = parked();
+    my $before = queued_drives();
+    # A parent can send an admin a link; opening it must only show the request.
+    my $t = client($admin);
+    $t->get_ok( '/entitlement-decision?request_id=' . $request->id . '&decision=approve&note=ok' )->status_is(200);
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'pending', 'a GET with decision=approve decides nothing';
+    is queued_drives(), $before, 'queues nothing';
+    is notices_to( $holder, 'Your request for %' ), 0, 'and tells nobody';
+    ok form_of($t), 'it shows the request and its form';
+};
+
+subtest 'one run opened on two requests never swaps them' => sub {
+    my ( $e1, $p1, $r1, $a ) = parked();
+    my ( $e2, $p2, $r2, $b ) = parked();
+    my $t = client($admin);
+    $t->get_ok( '/entitlement-decision?request_id=' . $a->id );
+    $t->get_ok( '/entitlement-decision?request_id=' . $b->id );
+    is form_of($t)->at('input[name=request_id]')->attr('value'), $b->id, 'the form is for the request shown last';
+    $t->post_ok( form_of($t)->attr('action') => form => { request_id => $b->id, decision => 'decline', note => '' } )
+        ->status_is(200)->content_like( qr/Say why you decline/ );
+    is form_of($t)->at('input[name=request_id]')->attr('value'), $b->id, 'a refused post shows the same request again, not the other';
+    $t->get_ok('/entitlement-decision');
+    ok !form_of($t), 'a plain visit afterwards shows the queue, not a request left over from the run';
+    $t->content_like( qr/Requests waiting for you/ );
+    is Registry::DAO::EntitlementRequest->find( $db, { id => $a->id } )->state, 'pending', 'the other request is untouched';
+};
+
+subtest 'an admin told it was decided can go back to the queue' => sub {
+    my ( $e, $paid, $run, $request ) = parked();
+    my $second = member( 'admin', 'Cy Admin' );
+    my $t = decision_page( $second, $request );
+    my $action = form_of($t)->attr('action');
+    $request->decide( $db, 'approved', $admin->id, undef );    # Ada decides while Cy's page is open
+    $t->post_ok( $action => form => { request_id => $request->id, decision => 'approve', note => '' } )
+        ->status_is(200)->content_like( qr/already decided by Ada Admin/ );
+    $t->get_ok('/entitlement-decision')->content_like( qr/Requests waiting for you/, 'the queue is still there to go back to' );
+    ok !form_of($t), 'and shows no request';
 };
 
 subtest 'staff get 403 from entitlement-decision' => sub {

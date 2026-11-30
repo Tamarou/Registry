@@ -7,6 +7,9 @@ slug: entitlement-decision
 roles: [admin]
 
 steps:
+  - slug: open
+    description: Open the queue or one request; this reads nothing, so a link decides nothing
+    class: Registry::DAO::WorkflowSteps::SelectRequest
   - slug: decide
     description: Read the request and approve or decline it
     class: Registry::DAO::WorkflowSteps::DecideRequest

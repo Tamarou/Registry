@@ -38,50 +38,58 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         return undef;
     }
 
-    # The request named by the link (or the run's own, once chosen), with what an admin reads
-    # to decide it; with none named, the queue of pending requests.
-    method prepare_template_data ( $db, $run, $params = {} ) {
-        $db = $db->db if $db isa Registry::DAO;
-        my $request = _request( $db, $params->{request_id} // $run->data->{decision_request_id} )
-            or return { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db) };
+    # What the page shows for $request: the request, why it cannot be decided (if it cannot), and
+    # the policy words. Handed back through the step's result, so no state of the run decides it.
+    method _page ( $db, $request, @more ) {
         my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $request->{entitlement_id} } );
         my $version = $entitlement && $entitlement->offer_version($db);
         return {
             request => $request,
             refusal => $self->refusal( $db, $request ),
             policy  => $version ? ( $version->policies->{ $request->{kind} } // {} ) : {},
+            @more,
         };
     }
 
+    # The request named by the link, with what an admin reads to decide it; with none named, the
+    # queue of pending requests. Only the URL names it: nothing the run remembers does.
+    method prepare_template_data ( $db, $run, $params = {} ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $request = _request( $db, $params->{request_id} )
+            or return { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db) };
+        return $self->_page( $db, $request );
+    }
+
+    # Only a posted form gets here: opening the page (open) reads nothing from the request.
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $request = _request( $db, $form_data->{request_id} // $run->data->{decision_request_id} );
-        my $decision = $form_data->{decision};
-        return { stay => 1 } unless $request || defined $decision;
-        return { stay => 1, errors => ['Choose a request to decide'] } unless $request;
-        # Kept so the page after a refusal still shows this request.
-        my %stay = ( stay => 1, decision_request_id => $request->{id} );
-        return \%stay unless defined $decision;
+        my $request = _request( $db, $form_data->{request_id} );
+        # Handed back on the page, never flashed to a redirect: the redirect would lose which request this was.
+        my sub again ( @errors ) {
+            my $now = $request && _request( $db, $request->{id} );    # as it stands now, not as it was read
+            return { stay => 1, template_data => $now
+                ? $self->_page( $db, $now, errors => \@errors )
+                : { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db), errors => \@errors } };
+        }
+        return again('Choose a request to decide') unless $request;
 
-        return { stay => 1, errors => ['Choose approve or decline'] }
-            unless !ref $decision && $decision =~ /\A(?:approve|decline)\z/;
+        my $decision = $form_data->{decision};
+        return again('Choose approve or decline') unless defined $decision && !ref $decision && $decision =~ /\A(?:approve|decline)\z/;
         my $note = $form_data->{note};
         $note = defined $note && !ref $note ? $note =~ s/\A\s+|\s+\z//gr : '';
-        return { stay => 1, errors => ['Say why you decline, so the family can be told'] }
-            if $decision eq 'decline' && !length $note;
-        my $admin = ( $run->data->{user} // {} )->{id}
-            or return { stay => 1, errors => ['Sign in to decide a request'] };
+        return again('Say why you decline, so the family can be told') if $decision eq 'decline' && !length $note;
+        my $admin = ( $run->data->{user} // {} )->{id} or return again('Sign in to decide a request');
 
         # Checked before the decision, so a request nothing can resume is left as it was.
-        return \%stay if $self->refusal( $db, $request );
+        return again() if $self->refusal( $db, $request );
 
         my $to = $decision eq 'approve' ? 'approved' : 'declined';
         my $taken = Registry::DAO::EntitlementRequest->find( $db, { id => $request->{id} } )
             ->decide( $db, $to, $admin, length $note ? $note : undef );
-        return \%stay unless $taken;
+        return again() unless $taken;
 
         $self->_notify( $db, $request, $to, $note, $admin );
-        return { decision_request_id => $request->{id}, decision_state => $to, decision_run_id => $request->{workflow_run_id} };
+        return { decision_state => $to, decision_run_id => $request->{workflow_run_id} };
     }
 
     # The run to continue now the request is decided; the controller queues it once the step has settled.

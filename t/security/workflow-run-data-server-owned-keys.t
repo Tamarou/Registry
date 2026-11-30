@@ -290,9 +290,9 @@ subtest 'a refund approval cannot be planted by a client' => sub {
 };
 
 subtest 'a decision cannot be planted by a client' => sub {
-    # decision_run_id names the run an admin's decision queues to continue, and
-    # decision_request_id the request the decision page shows; only DecideRequest writes them.
-    for my $key (qw( decision_request_id decision_state decision_run_id )) {
+    # decision_run_id names the run an admin's decision queues to continue;
+    # only DecideRequest writes it and the decision it recorded.
+    for my $key (qw( decision_state decision_run_id )) {
         for my $form ( { $key => '00000000-0000-0000-0000-000000000099' }, { "${key}[x]" => '1' } ) {
             my $run = run_on_second_step();
             $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
