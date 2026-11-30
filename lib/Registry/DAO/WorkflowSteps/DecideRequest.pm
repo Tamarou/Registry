@@ -22,15 +22,16 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         return Registry::DAO::EntitlementRequest->described( $db, $id );
     }
 
-    # Why $request cannot be decided now, or nothing: decided already (and by whom),
-    # its booking ended, or the run it would resume is not waiting any more.
+    # Why $request cannot be decided now, or nothing: decided already (and by whom), its booking
+    # ended, or the run it would resume is not waiting any more.
     sub refusal ( $class, $db, $request ) {
-        if ( $request->{state} ne 'pending' ) {
+        if ( $request->{state} =~ /\A(?:approved|declined)\z/ ) {
             my $by = $request->{decided_by} && Registry::DAO::User->find( $db, { id => $request->{decided_by} } );
             return 'This request was already decided by ' . ( $by ? $by->name || $by->username : 'another admin' );
         }
         my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $request->{entitlement_id} } );
         return 'This booking has ended; nothing to decide' unless $entitlement && $entitlement->state eq 'active';
+        return 'This request is no longer waiting on anything; nothing to decide' if $request->{state} eq 'moot';
         my $parked = Registry::DAO::WorkflowRun->find( $db, { id => $request->{workflow_run_id} } );
         my $key    = $BOOKING_KEY{ $request->{kind} } // '';
         return 'The run waiting on this request has finished; nothing to decide'
@@ -56,7 +57,11 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     method prepare_template_data ( $db, $run, $params = {} ) {
         $db = $db->db if $db isa Registry::DAO;
         my $request = _request( $db, $params->{request_id} )
-            or return { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db) };
+            or return do {
+                # Requests whose booking has ended have nothing to decide: they leave the queue.
+                Registry::DAO::EntitlementRequest->moot_ended($db);
+                { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db) };
+            };
         return $self->_page( $db, $request );
     }
 
@@ -81,7 +86,15 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $admin = ( $run->data->{user} // {} )->{id} or return again('Sign in to decide a request');
 
         # Checked before the decision, so a request nothing can resume is left as it was.
-        return again() if $self->refusal( $db, $request );
+        if ( my $refusal = $self->refusal( $db, $request ) ) {
+            # Nothing can decide a pending request that is refused, so it stops holding the booking's slot;
+            # a run still waiting on it is queued to find that out.
+            my $pending = Registry::DAO::EntitlementRequest->find( $db, { id => $request->{id} } );
+            my $moot    = $request->{state} eq 'pending' && $pending->moot($db);
+            my $waiting = $moot && $refusal =~ /booking has ended/;
+            return { stay => 1, template_data => $self->_page( $db, _request( $db, $request->{id} ),
+                ( $waiting ? ( resume_run_id => $request->{workflow_run_id} ) : () ) ) };
+        }
 
         my $to = $decision eq 'approve' ? 'approved' : 'declined';
         my $taken = Registry::DAO::EntitlementRequest->find( $db, { id => $request->{id} } )
@@ -93,7 +106,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     }
 
     # The run to continue now the request is decided; the controller queues it once the step has settled.
-    method parked_run ($result) { $result->{decision_run_id} }
+    method parked_run ($result) { $result->{decision_run_id} // ( $result->{template_data} // {} )->{resume_run_id} }
 
     # The payer and the admins hear the outcome, once: only the decision that was taken gets here.
     method _notify ( $db, $request, $to, $note, $admin ) {

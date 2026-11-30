@@ -22,6 +22,7 @@ use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Resource;
+use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
 use Mojo::Promise;
@@ -92,7 +93,7 @@ sub parked () {
     my ($run_id) = $t->tx->res->headers->location =~ m{/entitlement-refund/([0-9a-f-]{36})/};
     my $run = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } );
     my $request = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
-    return ( $e, $paid, $run, $request, $holder );
+    return ( $e, $paid, $run, $request, $holder, $t );
 }
 
 # Opens the decision page for $request as $admin; returns the client.
@@ -233,9 +234,43 @@ subtest 'a request whose booking ended has nothing to decide' => sub {
         ->element_exists_not( '#workflow-content form', 'and offers no decision' );
     $open->post_ok( form_of($open)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )
         ->status_is(200)->content_like( qr/This booking has ended; nothing to decide/, 'posting stays with the sentence' );
-    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'pending', 'the request is not decided';
-    is queued_drives(), $before, 'no run is queued';
-    is notices_to( $holder, 'Your request for %' ), 0, 'and nobody is told';
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'moot', 'the request is moot, not decided';
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->decided_by, undef, 'by nobody';
+    is queued_drives(), $before + 1, 'the run waiting on it is queued to find out';
+    is notices_to( $holder, 'Your request for %' ), 0, 'and nobody is told it was approved';
+    driven();
+    my $done = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
+    ok $done->completed($db), 'the run goes to its end';
+    like $done->data->{refund_refused}, qr/ended before the studio decided/, 'refused, in words';
+    is refund_requested( $paid, $e ), undef, 'with nothing refunded';
+};
+
+subtest 'a booking that ends while its request waits leaves the queue, and the family finds out' => sub {
+    my ( $e, $paid, $run, $request, $holder ) = parked();
+    $e->end( $db, 'refunded', 're_ed_ended2' );
+    my $t = client($admin);
+    $t->get_ok('/entitlement-decision')->status_is(200);
+    ok !$t->tx->res->dom->at( 'a[href*="request_id=' . $request->id . '"]' ), 'it is not in the queue';
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'moot', 'it is moot';
+
+    my $family = client($holder);
+    $family->get_ok( '/entitlement-refund/' . $run->id . '/await-approval' )->status_is(200);
+    $family->post_ok( form_of($family)->attr('action') => form => {} )->status_is(302);
+    $family->get_ok( $family->tx->res->headers->location )->content_like( qr/ended before the studio decided/, 'checking again tells them' );
+    is refund_requested( $paid, $e ), undef, 'and nothing is refunded';
+};
+
+subtest 'a request whose run has finished is moot and frees the booking' => sub {
+    my ( $e, $paid, $run, $request ) = parked();
+    my $t = decision_page( $admin, $request );    # the form was on screen when the run finished
+    $db->query( q{UPDATE workflow_runs SET data = data - 'refund_entitlement_id' WHERE id = ?}, $run->id );
+    $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )
+        ->status_is(200)->content_like( qr/no longer waiting on anything; nothing to decide/ );
+    is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'moot', 'the request is moot';
+    my $again = Registry::DAO::Workflow->find( $db, { slug => 'entitlement-refund' } )->new_run($db);
+    ok eval { Registry::DAO::EntitlementRequest->open( $db, { entitlement_id => $e->id, kind => 'refund',
+            workflow_run_id => $again->id, outcome => {}, requested_by => $admin->id } ); 1 },
+        'the booking can have a new request' or diag $@;
 };
 
 subtest 'the queue lists pending requests, escaped, and decided ones drop off' => sub {

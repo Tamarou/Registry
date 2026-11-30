@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::AwaitApproval :isa(Registry::DAO::WorkflowStep) {
+    use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
 
     # Asked (and the page shown) only while a request is pending.
@@ -31,7 +32,14 @@ class Registry::DAO::WorkflowSteps::AwaitApproval :isa(Registry::DAO::WorkflowSt
         return { stay => 1, errors => ["This request is not for this run's booking"] }
             unless $request->kind eq 'refund' && ( $data->{refund_entitlement_id} // '' ) eq $request->entitlement_id;
 
+        if ( $request->state eq 'pending' ) {
+            # A booking that ended while the request waited has nothing left to decide.
+            my $booking = Registry::DAO::Entitlement->find( $db, { id => $request->entitlement_id } );
+            $request->moot($db) if $booking && $booking->state ne 'active';
+        }
         return { stay => 1 } if $request->state eq 'pending';
+        return { refund_refused => 'This booking ended before the studio decided, so nothing was refunded.' }
+            if $request->state eq 'moot';
         return { refund_declined => $request->note // '' } if $request->state eq 'declined';
         return { refund_approved => 1 };
     }
