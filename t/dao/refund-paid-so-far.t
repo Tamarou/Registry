@@ -348,4 +348,15 @@ subtest 'a failure part way says what was sent and that the rest is safe to retr
     like $said, qr/Stripe says no/, 'with the reason';
 };
 
+subtest 'a refund from the dashboard that ends an instalment entitlement cancels its schedule' => sub {
+    my ( $e, $cart, @rows ) = paid_in_instalments();
+    my $queued = sub { $minion->jobs( { tasks => ['cancel_instalment_schedule'], notes => [ $e->id ] } )->total };
+    reported( $_->[0], $_->[1], 9000 ) for [ $cart, 're_dash_1' ], [ $rows[0], 're_dash_2' ];
+    is $queued->(), 0, 'while it is still active nothing is cancelled';
+    reported( $rows[1], 're_dash_3', 9000 );
+    is reread($e)->state, 'refunded', 'the last refund ends it';
+    is $queued->(), 1, 'and its schedule cancel is queued';
+    ok Registry::DAO::Payment->schedule_cancelled( $db, $cart->id, $e->id ), 'and recorded as cancelled';
+};
+
 done_testing;

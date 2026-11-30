@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     use Registry::DAO::Entitlement;
     use Registry::DAO::Notification;
     use Registry::DAO::Payment;
+    use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 
     # The refunds stored Connect event $event reports, each naming its
     # payment_intent: a refund.* event carries one; charge.refunded lists the
@@ -110,7 +111,10 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
             my $e = $entitlements[$i];
             $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id}, payment_id => $payment->{id} } );
             my $head = $self->_current( $db, $e );
-            $head->end( $db, 'refunded', $refund->{id} ) if $head->state eq 'active' && $head->paid_cents($db) <= 0;
+            next unless $head->state eq 'active' && $head->paid_cents($db) <= 0;
+            $head->end( $db, 'refunded', $refund->{id} );
+            # Refunded however it came about, its schedule must not keep billing.
+            Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $head );
         }
     }
 
