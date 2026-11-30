@@ -154,14 +154,17 @@ subtest 'an approval continues the parked run to done' => sub {
 
 subtest 'the payer is notified once' => sub {
     my ( $e, $paid, $run, $request, $holder ) = parked();
-    my $t = decision_page( $admin, $request );
-    my $action = form_of($t)->attr('action');
-    $t->post_ok( $action => form => { request_id => $request->id, decision => 'approve', note => '' } );
+    my $other = member( 'admin', 'Dee Admin' );
+    my $t      = decision_page( $admin, $request );
+    my $second = decision_page( $other, $request );    # a second admin's own run, page open before the first decides
+    $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )
+        ->status_is( 302, 'the first decision is taken' );
     is notices_to( $holder, 'Your request for % was approved' ), 1, 'the payer is told it was approved';
-    $t->post_ok( $action => form => { request_id => $request->id, decision => 'approve', note => '' } );
-    is notices_to( $holder, 'Your request for %' ), 1, 'a second post tells nobody again';
-    ok $db->query( q{SELECT count(*) FROM notifications WHERE user_id = ? AND subject LIKE ?}, $admin->id, '%approved%' )->array->[0],
-        'the admins are told too';
+    $second->post_ok( form_of($second)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )
+        ->status_is( 200, 'the second is answered, not an error' )->content_like( qr/already decided by Ada Admin/ );
+    is notices_to( $holder, 'Your request for %' ), 1, 'and tells nobody again';
+    is $db->query( q{SELECT count(*) FROM notifications WHERE user_id = ? AND metadata->>'entitlement_request_id' = ?},
+        $admin->id, $request->id )->array->[0], 1, 'the admins are told once too';
 };
 
 subtest 'a decline is told with its note and refunds nothing' => sub {
