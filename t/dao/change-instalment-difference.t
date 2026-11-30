@@ -604,6 +604,26 @@ subtest 'a booking whose instalments are not set up yet cannot be changed, and i
     ok !chosen($c)->{errors}, 'and once the schedule is made it is not';
 };
 
+subtest 'a part due today and not yet invoiced is not stranded when the rest is zeroed' => sub {
+    @cancels = @updates = ();
+    # Parts of $90 at 3 x: part two is due today (Stripe's schedule, which starts at noon UTC, may not have begun) and part three later.
+    my $c = booking( 27000, 18000 );
+    $studio->query( q{UPDATE payments SET due_date = (now() AT TIME ZONE 'UTC')::date WHERE stripe_schedule_id = ? AND instalment_seq = 2}, $c->{schedule} );
+    is $SCHEDULE{ $c->{schedule} }{status}, 'not_started', 'the schedule has not begun';
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    my $done = through($run);
+    ok !$done->{errors} && !$done->{retry}, 'the change completes' or diag explain $done;
+    is_deeply \@cancels, [], 'the schedule is not cancelled: a part is still to bill';
+    is_deeply $studio->query( q{SELECT amount_cents, status FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq}, $c->{schedule} )->arrays->to_array,
+        [ [ 9000, 'pending' ], [ 0, 'cancelled' ] ], 'part two is still owed at its price, and part three is nothing';
+    my ($u) = @updates or return fail 'Stripe was not told';
+    is $u->{'phases[0][end_date]'}, Registry::DAO::Payment::_epoch_for_date( $studio->query( q{SELECT due_date::text FROM payments WHERE stripe_schedule_id = ? AND instalment_seq = 3}, $c->{schedule} )->array->[0] ),
+        'the update keeps the first phase and ends it where part three would have begun';
+    ok !exists $u->{'phases[1][start_date]'}, 'with no phase after it';
+    take_warnings();
+};
+
 is_deeply [ take_warnings() ], [], 'nothing else was warned';
 
 done_testing;

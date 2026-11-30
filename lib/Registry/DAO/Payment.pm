@@ -948,8 +948,11 @@ field $_stripe_client = undef;
             my $pointed = ( $at->{metadata}{entitlement_id} // '' ) eq $eid;
             return { kind => $changed ? 'ended' : 'none', status => $status } if $status =~ /\A(?:completed|canceled|released)\z/;
             return { kind => 'none' } if $pointed && !$changed;
-            if ( $changed && !$live && $status eq 'not_started' ) {
-                # Nothing is left to bill and nothing has: the schedule is cancelled, as Registry's own.
+            # Nothing is left to bill and nothing has been: the schedule is cancelled, as Registry's own -- but
+            # only when no part the rows do not cover (one due today, which Stripe may be about to invoice) is
+            # still owed, or it would never be billed. Otherwise the update ends the schedule before the zeroes.
+            my ($unbilled) = $class->unbilled_instalments( $db, $schedule );
+            if ( $changed && !$live && $status eq 'not_started' && $unbilled == @rows ) {
                 my $owner = $class->schedule_owner( $db, $entitlement );
                 $class->mark_schedule_cancel_requested( $db, $owner->payment_id, $schedule );
                 return { kind => 'cancel', params => instalment_cancel_params( $owner->id, $schedule ) };
