@@ -152,7 +152,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|decision_request_id|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -626,6 +626,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # A step that could not finish its Stripe work (a refund that failed)
         # asks to be retried; nobody may come back, so the run's driver does.
         $self->_drive_later($run) if $result->{retry};
+
+        # A step that settled what another run was waiting on (an admin's decision)
+        # names it; its driver queues now that the step has committed.
+        if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
+            my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
+            $self->_drive_later($waiting) if $waiting;
+        }
 
         # Check for validation errors from workflow steps.
         # Steps may use either '_validation_errors' or 'errors' key.
