@@ -1000,9 +1000,12 @@ field $_stripe_client = undef;
             $tx->commit if $tx;
             return $result;
         }, sub ($error) {
-            # A refused update is tried again, until the day its first part falls due: a request that
-            # starts a phase in the past is refused for ever, and the rows are as Stripe holds them.
-            die $error unless $sent && $sent->{due_epoch} && $sent->{due_epoch} <= time;
+            # A refused update is tried again until the day its first part falls due: a request that starts
+            # a phase in the past is refused for ever, and the rows are as Stripe holds them. Only Stripe's
+            # refusal says so; anything else (a timeout) may have reached Stripe, whose answer the same key
+            # gets back, so it is retried.
+            die $error unless $sent && $sent->{due_epoch} && $sent->{due_epoch} <= time
+                && "$error" =~ /\AStripe invalid_request_error:/;
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
             ( my $why = "$error" ) =~ s/\s+\z//;
             $tell->( 'A change could not re-price instalments',

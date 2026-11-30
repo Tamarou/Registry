@@ -670,8 +670,19 @@ subtest 'an update whose first part has fallen due is not retried for ever' => s
         # The day the first re-priced part falls due.
         $studio->query( q{UPDATE workflow_runs SET data = jsonb_set(data, '{change_resettle,plan,due_epoch}', '1') WHERE id = ?}, $run->id );
         my $before = told($subject)->@*;
+        # Anything but Stripe's refusal may have reached Stripe, whose answer the same key gets back: it is retried.
+        {
+            no warnings 'redefine';
+            local *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+                $sent++;
+                return Mojo::Promise->reject("Can't connect: timed out\n");
+            };
+            $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        }
+        ok $done->{retry}, 'a transport error after the date is retried';
+        is scalar told($subject)->@*, $before, 'and tells no one';
         $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
-        ok !$done->{retry}, 'once it has passed it is not';
+        ok !$done->{retry}, 'a refusal by Stripe after it is not';
         my @told = told($subject)->@*;
         is scalar @told - $before, 1, 'and the admins are told';
         like $told[-1], qr/refused.*has passed|has passed.*refused/s, 'why';
