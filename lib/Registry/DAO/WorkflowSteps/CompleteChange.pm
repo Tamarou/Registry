@@ -118,8 +118,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $moved->id ) if ref $payment;
         my $refund = $self->_refund_owed( $db, $run, $moved, $owes );
         # The schedule that bills the rest is the new entitlement's now: Stripe is told after the commit.
-        my $resettle = $change->{transfer} && Registry::DAO::Payment->instalment_schedule_of( $db, $moved->id )
-            ? { entitlement_id => $moved->id, delta_cents => $delta } : undef;
+        # Settled here, under the lock, and kept: a retry sends exactly this, never a settlement made again.
+        my $settled  = $change->{transfer} && Registry::DAO::Payment->instalment_schedule_of( $db, $moved->id )
+            ? Registry::DAO::Payment->instalment_settlement( $db, $moved->id, $delta ) : undef;
+        my $resettle = $settled ? { entitlement_id => $moved->id, delta_cents => $delta, rows => $settled->{rows},
+            excess_cents => $settled->{excess_cents},
+            refund_cents => List::Util::sum0( map { $_->{amount_cents} } @{ $refund ? $refund->{refunds} : [] } ) } : undef;
         $run->update_data( $db, { change_resettle => $resettle } ) if $resettle;
         $tx->commit if $tx;
         return $self->_after_move( $db, $run, { change_refund => $refund, change_resettle => $resettle } );
@@ -145,6 +149,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $resettle->{entitlement_id} } );
         return Registry::DAO::Payment->resettle_instalments( $db, $entitlement, $resettle->{delta_cents},
             key    => 'resettle:' . $run->id,
+            rows   => $resettle->{rows}, excess_cents => $resettle->{excess_cents}, refund_cents => $resettle->{refund_cents},
+            plan   => $resettle->{plan},
+            freeze => sub ($plan) { $run->update_data( $db, { change_resettle => { %$resettle, plan => $plan } } ) },
             record => sub ($tx_db) { $run->update_data( $tx_db, { change_resettle => { %$resettle, done => 1 } } ) },
         )->then(
             sub ($) { {} },

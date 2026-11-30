@@ -61,6 +61,10 @@ my ( %SCHEDULE, @updates, @refunds, @cancels );
         push @cancels, { id => $id, %$p };
         return $SCHEDULE{$id} = { %{ $SCHEDULE{$id} }, status => 'canceled' };
     };
+    *Registry::Service::Stripe::cancel_subscription_schedule_async = sub ( $s, $id, $p = {} ) {
+        push @cancels, { id => $id, %$p };
+        Mojo::Promise->resolve( $SCHEDULE{$id} = { %{ $SCHEDULE{$id} }, status => 'canceled' } );
+    };
     *Registry::Service::Stripe::retrieve_subscription_schedule_async = sub ( $s, $id, $p = {} ) {
         Mojo::Promise->resolve( $SCHEDULE{$id} );
     };
@@ -197,6 +201,7 @@ subtest 'schedule params carry proration_behavior none' => sub {
 };
 
 subtest 'a delta beyond the pending total refunds the excess' => sub {
+    @cancels = ();
     my $c = booking( 27000, 7000 );
     my ( $run, $decision ) = decided($c);
     ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
@@ -207,6 +212,10 @@ subtest 'a delta beyond the pending total refunds the excess' => sub {
     my $done = through($run);
     ok !$done->{errors}, 'the change completes' or diag explain $done;
     is_deeply owed($c), [ 0, 0 ], 'the pending rows are zero';
+    is_deeply [ map { $_->{id} } @cancels ], [ $c->{schedule} ], 'and, with nothing left to bill, the schedule is cancelled' or diag explain \@cancels;
+    ok Registry::DAO::Payment->schedule_cancel_requested( $studio, moved_to($c)->id, $c->{schedule} ), 'as Registry\'s own cancel, which Stripe\'s report of it is not news';
+    is_deeply $studio->query( q{SELECT status FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq}, $c->{schedule} )->arrays->flatten->to_array,
+        [ 'cancelled', 'cancelled' ], 'and the parts that will never bill are owed by no one';
     is scalar @refunds, 1, 'one refund is asked of Stripe' or return;
     is $refunds[0]{amount}, 2000, 'of the excess';
     is $refunds[0]{payment_intent}, $c->{payment}->stripe_payment_intent_id, 'on the payment that took the first part';
@@ -450,6 +459,113 @@ subtest 'a fee paid for a change that then cannot be made goes to the admins, no
     ok !moved_to($c), 'the booking has not moved';
     ok $studio->select( 'notifications', 'count(*)', { subject => 'A paid change could not be made: it needs an admin' } )->array->[0],
         'and the admins are told';
+};
+
+sub told ($subject) { $studio->select( 'notifications', 'message', { subject => $subject }, { -asc => 'created_at' } )->arrays->flatten->to_array }
+
+subtest 'a retry sends the update the first attempt sent, not one settled again' => sub {
+    my $c = booking( 27000, 30000 );
+    my ($run) = decided($c);
+    $run->process( $studio, step('hold-target'), {} );
+    my @sent;
+    my $refuse = 1;
+    my $real   = \&Registry::Service::Stripe::update_subscription_schedule_async;
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+            push @sent, {%$p};
+            return Mojo::Promise->reject("Stripe api_error: try again\n") if $refuse--;
+            return $real->( $s, $id, $p );
+        };
+        my $first = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        ok $first->{retry}, 'the first attempt is refused';
+        # What a retry that settled again would count twice: a row already carrying the new price.
+        $studio->query( q{UPDATE payments SET amount_cents = 10500 WHERE stripe_schedule_id = ? AND status = 'pending'}, $c->{schedule} );
+        my $again = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        ok !$again->{retry}, 'the next one is accepted' or diag explain $again;
+    }
+    is scalar @sent, 2, 'Stripe was asked twice' or return;
+    is_deeply $sent[1], $sent[0], 'with the same request, key and all';
+    is $sent[1]{'phases[0][items][0][price_data][unit_amount]'}, 10500, 'at the price first settled';
+    is_deeply owed($c), [ 10500, 10500 ], 'and the rows hold it once';
+};
+
+subtest 'a schedule Stripe has ended is left alone and the admins are told, once' => sub {
+    my $c = booking( 27000, 30000 );
+    my ($run) = decided($c);
+    $run->process( $studio, step('hold-target'), {} );
+    $SCHEDULE{ $c->{schedule} }{status} = 'completed';
+    @updates = ();
+    my $before = told('A change could not re-price instalments')->@*;
+    my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    ok !$done->{retry} && !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply owed($c), [ 9000, 9000 ], 'the rows stay as Stripe holds them';
+    is_deeply \@updates, [], 'and Stripe is asked nothing';
+    my @told = told('A change could not re-price instalments')->@*;
+    is scalar @told - $before, 1, 'the admins are told';
+    like $told[-1], qr/completed/, 'what state Stripe\'s schedule is in';
+    settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    is scalar told('A change could not re-price instalments')->@*, scalar @told, 'and not again on a return';
+};
+
+subtest 'instalments that cannot be settled against are put to the admins, not dropped' => sub {
+    my $subject = 'A change left instalments unsettled';
+    my $c = booking( 27000, 18000 );
+    $studio->query( q{UPDATE payments SET due_date = (now() AT TIME ZONE 'UTC')::date WHERE stripe_schedule_id = ?}, $c->{schedule} );
+    my ( $run, $decision ) = decided($c);
+    is $run->data->{change_outcome}{refund_cents}, 9000, 'with nothing to come, the whole difference is refunded';
+    my $before = told($subject)->@*;
+    through($run);
+    my @told = told($subject)->@*;
+    is scalar @told - $before, 1, 'and the admins hear there was nothing to settle against';
+    like $told[-1], qr/no instalments left/, 'in those words';
+
+    my $d = booking( 27000, 18000 );
+    my ($run2) = decided($d);
+    $run2->process( $studio, step('hold-target'), {} );
+    $studio->query( q{UPDATE payments SET due_date = (now() AT TIME ZONE 'UTC')::date WHERE stripe_schedule_id = ?}, $d->{schedule} );
+    $before = told($subject)->@*;
+    settle( step('complete-change')->process( $studio, {}, reload($run2) ) );
+    @told = told($subject)->@*;
+    is scalar @told - $before, 2, 'a settlement that takes more off than the refund decided is told as well';
+    ok +( grep { /more off than the refund decided \(0 cents\)/ } @told ), 'saying so';
+};
+
+sub bigger ( $price, $target, %o ) { booking( $price, $target, count => 11, %o ) }
+
+subtest 'a cheaper move leaves no part between nothing and Stripe\'s minimum' => sub {
+    # Ten parts of $50 still to come.
+    @cancels = @updates = ();
+    my $c = bigger( 55000, 5005 );
+    is_deeply owed($c), [ (5000) x 10 ], 'ten parts to come';
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    is $run->data->{change_outcome}{schedule_delta_cents}, -49995, '$499.95 cheaper';
+    is $run->data->{change_outcome}{refund_cents}, 0, 'which the parts hold';
+    through($run);
+    is_deeply owed($c), [ (0) x 10 ], 'five cents is not a charge: every part is nothing';
+    is_deeply [ map { $_->{id} } @cancels ], [ $c->{schedule} ], 'and the schedule is cancelled, as Registry\'s own';
+    is_deeply \@updates, [], 'with no update';
+
+    # $4.00 left: eight parts of 50 cents, and the last two of nothing.
+    @cancels = @updates = ();
+    my $d = bigger( 55000, 5400 );
+    my ($run2) = decided($d);
+    through($run2);
+    is_deeply owed($d), [ (50) x 8, 0, 0 ], 'four dollars is eight parts of the minimum, and the rest nothing';
+    my ($u) = @updates or return fail 'Stripe was not told';
+    is $u->{'phases[0][iterations]'}, 8, 'the schedule is sent with eight parts';
+    is $u->{'phases[0][items][0][price_data][unit_amount]'}, 50, 'of 50 cents';
+    ok !exists $u->{'phases[1][iterations]'}, 'and ends there';
+    is_deeply $studio->query( q{SELECT status FROM payments WHERE stripe_schedule_id = ? AND instalment_seq >= 10 ORDER BY instalment_seq}, $d->{schedule} )->arrays->flatten->to_array,
+        [ 'cancelled', 'cancelled' ], 'the two parts after it are owed by no one';
+
+    # $20.00 left: ten parts of $2, no part to fix.
+    @cancels = @updates = ();
+    my $e = bigger( 55000, 7000 );
+    my ($run3) = decided($e);
+    through($run3);
+    is_deeply owed($e), [ (200) x 10 ], 'parts that reach the minimum are spread evenly as before';
 };
 
 done_testing;
