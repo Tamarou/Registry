@@ -624,6 +624,30 @@ subtest 'a part due today and not yet invoiced is not stranded when the rest is 
     take_warnings();
 };
 
+subtest 'a failure or an invoice Stripe reports waits for a change that holds the booking' => sub {
+    my $c = booking( 27000, 30000 );
+    my $eid = $c->{entitlement}->id;
+    my ($row) = $studio->query( q{SELECT id FROM payments WHERE stripe_schedule_id = ? AND instalment_seq = 2}, $c->{schedule} )->array->@*;
+    # Another connection, as the webhook has, that gives up rather than waits.
+    my $other = Registry::DAO->new( url => $test_db->uri )->connect_schema($SLUG)->db;
+    $other->query("SET lock_timeout = '300ms'");
+    my %reports = (
+        'a failed payment'    => sub { Registry::DAO::Payment->fail_instalment( $other, $row, 'declined', 'pi_race', 'in_race' ) },
+        'an invoice'          => sub { Registry::DAO::Payment->bind_instalment_invoice( $other, $row, 'in_race' ) },
+        'the set being locked' => sub { $other->begin; Registry::DAO::Payment->lock_instalment_set( $other, $c->{schedule} ) },
+    );
+    for my $what ( sort keys %reports ) {
+        my $tx = $studio->begin;    # what complete holds: the booking's row
+        $studio->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
+        ok !eval { $reports{$what}->(); 1 }, "$what is held up";
+        like $@, qr/lock timeout/, 'by the booking\'s lock';
+        undef $tx;
+    }
+    is $studio->select( 'payments', 'status', { id => $row } )->array->[0], 'pending', 'and nothing was written meanwhile';
+    ok eval { Registry::DAO::Payment->fail_instalment( $other, $row, 'declined', 'pi_race', 'in_race' ); 1 }, 'once the lock is let go it is written';
+    is $studio->select( 'payments', 'status', { id => $row } )->array->[0], 'failed', 'as a failure';
+};
+
 is_deeply [ take_warnings() ], [], 'nothing else was warned';
 
 done_testing;

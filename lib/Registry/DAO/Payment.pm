@@ -1119,6 +1119,13 @@ field $_stripe_client = undef;
     # The instalment set billed by $schedule, locked in seq order until the
     # caller's transaction ends: one invoice at a time per schedule.
     sub lock_instalment_set ( $class, $db, $schedule ) {
+        # The bookings first, as a change locks its booking before it moves a row, so a failure
+        # Stripe reports waits for the change and one that commits first is seen by it.
+        $db->query( q{
+            SELECT 1 FROM entitlements
+             WHERE id IN (SELECT entitlement_id FROM payments WHERE stripe_schedule_id = ?)
+             ORDER BY id FOR UPDATE
+        }, $schedule );
         $db->query( q{
             SELECT 1 FROM payments WHERE stripe_schedule_id = ?
              ORDER BY instalment_seq FOR UPDATE
@@ -1170,8 +1177,14 @@ field $_stripe_client = undef;
         }, $intent, $invoice_id, $id, $class->_legal_predecessors('completed') )->rows;
     }
 
+    # Locks the booking instalment $id is owed on, which a change holds while it checks that nothing is owed.
+    sub _lock_booking_of ( $class, $db, $id ) {
+        $db->query( q{SELECT 1 FROM entitlements WHERE id = (SELECT entitlement_id FROM payments WHERE id = ?) FOR UPDATE}, $id );
+    }
+
     # Binds instalment $id to invoice $invoice_id, its status untouched.
     sub bind_instalment_invoice ( $class, $db, $id, $invoice_id ) {
+        $class->_lock_booking_of( $db, $id );
         $db->query( q{
             UPDATE payments
                SET metadata = COALESCE(metadata, '{}')
@@ -1183,6 +1196,7 @@ field $_stripe_client = undef;
     # Instalment $id failed for $why on invoice $invoice_id, charged as
     # $intent when given, where that move is legal.
     sub fail_instalment ( $class, $db, $id, $why, $intent, $invoice_id ) {
+        $class->_lock_booking_of( $db, $id );
         $db->query( q{
             UPDATE payments
                SET status = 'failed', error_message = ?,
