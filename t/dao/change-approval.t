@@ -220,4 +220,71 @@ subtest 'an approved transfer with a charge stops at pay' => sub {
     ok !moved_to( $c->{entitlement} ), 'nothing moved before it is paid';
 };
 
+subtest 'a declined change ends at done' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'decline', 'Too close to the start' );
+    my $result = driven($run);
+    is $result->{state}, 'finished', 'the driver finishes' or diag explain $result;
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run reaches done';
+    is $after->data->{change_declined}, 'Too close to the start', 'with the admin\'s note';
+    ok !$after->data->{change_hold}, 'no seat was held';
+    ok !moved_to( $c->{entitlement} ), 'and the booking has not moved';
+    is $studio->query( q{SELECT count(*) FROM payments WHERE metadata->>'workflow_run_id' = ?}, $run->id )->array->[0], 0, 'nothing was charged';
+};
+
+subtest 'a destination filled while pending stays at hold-target' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    # Somebody else takes every seat left there while the request waited.
+    my $other = $change->new_run($studio);
+    Registry::PriceOps::Hold->place( $studio, { resource_id => $c->{target}->id, units => $c->{target}->free_units($studio),
+        workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } );
+    my $result = driven($run);
+    is $result->{result}{stopped_at}, 'hold-target', 'the driver stops at hold-target' or diag explain $result;
+    is waiting_at($run), 'hold-target', 'the run waits there';
+    my $again = reload($run)->process( $studio, reload($run)->next_step($studio), {} );
+    is_deeply $again->{errors}, ['That session has no room now; choose another'], 'with the reason';
+    ok !moved_to( $c->{entitlement} ), 'and the booking has not moved';
+};
+
+subtest 'a payment that falls outstanding while pending refuses the change' => sub {
+    my $c   = instalment_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    $c->{entitlement}->mark_past_due( $studio, 'in_past_due' );
+    driven($run);
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run ends';
+    like $after->data->{change_refused}, qr/payment outstanding/, 'refused for the payment';
+    ok !moved_to( $c->{entitlement} ), 'and the booking has not moved';
+};
+
+subtest 'a booking that ends while pending leaves the run refused' => sub {
+    my $c   = instalment_booking('required');
+    my $run = asked($c);
+    driven($run);
+    $c->{entitlement}->end( $studio, 'refunded', 'dropped' );
+    driven($run);
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run ends';
+    like $after->data->{change_refused}, qr/ended before the studio decided/, 'refused, with the reason';
+    is request_of($run)->state, 'moot', 'and its request is moot';
+};
+
+subtest 'a request for another booking does not resume the run' => sub {
+    my $run   = asked( instalment_booking('required') );
+    my $other = instalment_booking(undef);
+    $studio->update( 'entitlement_requests', { entitlement_id => $other->{entitlement}->id }, { id => request_of($run)->id } );
+    request_of($run)->decide( $studio, 'approved', $admin->id );
+    my $result = $change->get_step( $studio, { slug => 'await-approval' } )->process( $studio, {}, $run );
+    ok $result->{stay}, 'the step stays';
+    like $result->{errors}[0], qr/not for this run's booking/, 'saying the request is not about this run\'s booking';
+};
+
 done_testing;
