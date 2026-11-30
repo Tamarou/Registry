@@ -84,13 +84,18 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # Another offer: the hold becomes a new entitlement to the target under
     # the version and plan chosen, for the same holder and payer under the
     # terms they agreed to and with no payment of its own; the old ends
-    # transferred, and its pending instalment rows follow the new one.
+    # transferred first, and its pending instalment rows follow the new one.
     method _transfer ( $db, $hold, $old, $to ) {
         my $version  = Registry::DAO::OfferVersion->find( $db, { id => $to->{offer_version_id} } );
         my $resource = Registry::DAO::Resource->find( $db, { id => $hold->resource_id } );
         my ( undef, $ends ) = ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence'
             ? $resource->occurrence_window($db) : ();
+        # The old one ends first, naming the new id in advance, so a plan kind
+        # the database keeps to one in effect per holder and offer never sees both.
+        my ($new_id) = $db->query('SELECT gen_random_uuid()')->array->@*;
+        $old->end_transferred( $db, $new_id );
         my $new = $hold->convert( $db, {
+            id => $new_id,
             ( map { defined $old->$_ ? ( $_ => $old->$_ ) : () }
                 qw( holder_user_id holder_family_member_id holder_tenant_id payer_user_id terms_version ) ),
             offer_version_id                => $version->id,
@@ -99,7 +104,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             ends_at                         => $ends,
             transferred_from_entitlement_id => $old->id,
         } );
-        $old->transfer( $db, $new );
+        $old->move_pending_payments( $db, $new->id );
     }
 
     # Paid: 1 for a zero fee, or this run's own payment when it completed for

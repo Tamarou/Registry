@@ -801,14 +801,15 @@ their failures. It keeps its units and stays in effect while past due.
         return \@out;
     }
 
-    # Ends it as transferred to its successor $new (the reason is the new id),
-    # and gives $new the instalment payments still pending against it.
-    method transfer ( $db, $new ) {
+    # Ends it as transferred to its successor $new_id (the reason), before
+    # the successor is granted, so the two are never in effect together.
+    method end_transferred ( $db, $new_id ) { return $self->end( $db, 'transferred', $new_id ) }
+
+    # Gives its successor $new_id the instalment payments still pending against it.
+    method move_pending_payments ( $db, $new_id ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $ended = $self->end( $db, 'transferred', $new->id );
         $db->query( q{UPDATE payments SET entitlement_id = ? WHERE entitlement_id = ? AND status = 'pending'},
-            $new->id, $id );
-        return $ended;
+            $new_id, $id );
     }
 
     # The payment plan it was sold under: its stamped version's plan of its id.

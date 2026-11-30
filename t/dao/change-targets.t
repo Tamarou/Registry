@@ -193,6 +193,25 @@ subtest 'a cross-offer change transfers and moves pending rows' => sub {
     is $owner{$paid}, $e->id, 'and the paid one stays on the old';
 };
 
+subtest 'a transfer within one offer on a schedule-kind plan ends the old first' => sub {
+    # A plan the database keeps to one in effect per holder and offer would refuse a new entitlement granted beside the old.
+    my $share = [ { id => 'share', kind => 'percentage_of_sales', fraction => 0.01 } ];
+    my $s1 = make_session($studio);
+    my $s2 = make_session( $studio, days => ['2027-07-05'] );
+    my $offer = Registry::DAO::Offer->create( $studio, { name => 'One offer, two versions' } );
+    my $v1 = $offer->draft( $studio, offer_terms( $s1->id, payment_plans => $share, policies => {
+        refund => { kind => 'none' }, change => change( { offer_ids => [ $offer->id ] } ) } ) )->publish($studio);
+    $offer->draft( $studio, offer_terms( $s2->id, payment_plans => $share ) )->publish($studio);
+    my $e = booking( $v1, $s1, payment_plan_id => 'share' );
+
+    my $result = change_to( $e, $s2 );
+    ok !$result->{errors}, 'the change completes' or diag explain $result->{errors};
+    my $new = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    ok $new, 'a new entitlement follows' or return;
+    is Registry::DAO::Entitlement->find( $studio, { id => $e->id } )->state, 'transferred', 'the old one ended transferred';
+    is $new->offer_version_id, $offer->current_version($studio)->id, 'the new one is under the offer\'s current version';
+};
+
 subtest 'a same-offer move keeps the id' => sub {
     my $from  = make_session($studio);
     my $other = make_session( $studio, days => ['2027-07-05'] );
