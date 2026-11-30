@@ -23,6 +23,8 @@ use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+use Registry::Job::InstalmentSchedule;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -39,7 +41,7 @@ give_tenant_terms( $db, $SLUG, { rate => '0.025' } );
 my $studio = $dao->connect_schema($SLUG)->db;
 
 # Stripe's side of the schedule. Every call is recorded; each answers as Stripe's object does.
-my ( %SCHEDULE, @updates, @refunds );
+my ( %SCHEDULE, @updates, @refunds, @cancels );
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cid', payment_method => 'pm_cid' } };
@@ -52,6 +54,11 @@ my ( %SCHEDULE, @updates, @refunds );
             metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
             current_phase => undef, phases => phases_of($p) };
         return $SCHEDULE{$id};
+    };
+    *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { $SCHEDULE{$id} };
+    *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+        push @cancels, { id => $id, %$p };
+        return $SCHEDULE{$id} = { %{ $SCHEDULE{$id} }, status => 'canceled' };
     };
     *Registry::Service::Stripe::retrieve_subscription_schedule_async = sub ( $s, $id, $p = {} ) {
         Mojo::Promise->resolve( $SCHEDULE{$id} );
@@ -214,6 +221,89 @@ subtest 'under charge_only the excess is kept' => sub {
     ok !$done->{errors}, 'the change completes' or diag explain $done;
     is_deeply owed($c), [ 0, 0 ], 'the pending rows are still zero';
     is_deeply \@refunds, [], 'and Stripe is asked for no refund';
+};
+
+# $c's first owed row, paid by an invoice Stripe reports, before any change.
+sub paid_part ($c) {
+    my ($row) = $studio->query( q{SELECT id FROM payments WHERE stripe_schedule_id = ? AND status = 'pending' ORDER BY instalment_seq LIMIT 1},
+        $c->{schedule} )->array->@*;
+    Registry::DAO::Payment->complete_instalment( $studio, $row, "pi_part_$row", "in_part_$row" );
+    return $row;
+}
+
+subtest 'the schedule follows the transfer to the new entitlement' => sub {
+    my $c = booking( 27000, 27000 );
+    is $SCHEDULE{ $c->{schedule} }{metadata}{entitlement_id}, $c->{entitlement}->id, 'Stripe\'s schedule names the entitlement it was made for';
+    my ( $run, $decision ) = decided($c);
+    is $run->data->{change_outcome}{schedule_delta_cents}, 0, 'the same price owes nothing';
+    @updates = ();
+    through($run);
+    my $new = moved_to($c) or return fail 'no transfer';
+    is scalar @updates, 1, 'Stripe is told once' or return diag explain \@updates;
+    is_deeply [ sort grep { !/\A_/ } keys $updates[0]->%* ], [ qw( id metadata[entitlement_id] proration_behavior ) ],
+        'by a change of its metadata alone, with no proration';
+    is $SCHEDULE{ $c->{schedule} }{metadata}{entitlement_id}, $new->id, 'which now names the new entitlement';
+    is Registry::DAO::Payment->instalment_schedule_of( $studio, $new->id ), $c->{schedule}, 'the new entitlement finds its schedule';
+    is Registry::DAO::Payment->entitlement_for_schedule( $studio, $c->{schedule} ), $new->id, 'and the schedule finds the new entitlement';
+    my $again = settle( reload($run)->process( $studio, step('complete-change'), {} ) );
+    ok !$again->{errors}, 'completing again is not refused' or diag explain $again;
+    is scalar @updates, 1, 'and tells Stripe nothing more';
+};
+
+subtest 'a schedule with rows on both entitlements belongs to the head' => sub {
+    my $c = booking( 27000, 27000 );
+    my $row = paid_part($c);
+    my ($run) = decided($c);
+    through($run);
+    my $new = moved_to($c) or return fail 'no transfer';
+    is $studio->select( 'payments', 'entitlement_id', { id => $row } )->array->[0], $c->{entitlement}->id, 'the paid part stays on the old entitlement';
+    is Registry::DAO::Payment->entitlement_for_schedule( $studio, $c->{schedule} ), $new->id, 'but the schedule is the new one\'s';
+    is Registry::DAO::Payment->schedule_owner( $studio, $new )->id, $c->{entitlement}->id, 'and the checkout that made it is the old one\'s';
+};
+
+subtest 'an invoice Stripe raises after the transfer binds to the new entitlement' => sub {
+    my $c = booking( 27000, 27000 );
+    my ($run) = decided($c);
+    through($run);
+    my $new = moved_to($c) or return fail 'no transfer';
+    my $due = Registry::DAO::Payment->next_unbound_instalment( $studio, $c->{schedule} ) or return fail 'no row owed';
+    Registry::DAO::Payment->complete_instalment( $studio, $due->{id}, 'pi_after_transfer', 'in_after_transfer' );
+    is $studio->select( 'payments', 'entitlement_id', { id => $due->{id} } )->array->[0], $new->id, 'the row it paid is the new entitlement\'s';
+    is $new->paid_cents($studio), 18000, 'which has paid the part one and the part Stripe took';
+};
+
+subtest 'a drop after a transfer cancels the schedule and refunds what was paid across the chain' => sub {
+    my $c = booking( 27000, 27000 );
+    paid_part($c);
+    my ($run) = decided($c);
+    through($run);
+    my $new = moved_to($c) or return fail 'no transfer';
+    my $step = 'Registry::DAO::WorkflowSteps::ApplyRefundPolicy';
+    my $requests = $step->request( $studio, $new );
+    is_deeply [ sort map { $_->{amount_cents} } @$requests ], [ 9000, 9000 ], 'the part one and the part two are each refunded';
+
+    @cancels = ();
+    # The cancel job, as a missed payment or a drop queues it for the entitlement it knows.
+    Registry::Job::InstalmentSchedule->new->act_on( $studio, $new, 'cancel_instalment_schedule' );
+    is scalar @cancels, 1, 'Stripe is asked to cancel the schedule' or return;
+    is $cancels[0]{id}, $c->{schedule}, 'the child\'s own';
+    is $cancels[0]{_idempotency_key}, "cancel_schedule:@{[ $c->{entitlement}->id ]}:$c->{schedule}",
+        'under the key of the entitlement the checkout made';
+    is $studio->select( 'payments', 'status', { stripe_schedule_id => $c->{schedule}, instalment_seq => 3 } )->array->[0], 'cancelled',
+        'and the part still to come is owed by no one';
+    ok Registry::DAO::Payment->schedule_cancel_requested( $studio, $new->id, $c->{schedule} ), 'the cancel is recorded as Registry\'s own';
+};
+
+subtest 'a schedule Stripe cancels is told once, and not when Registry did' => sub {
+    my $c = booking( 27000, 27000 );
+    my ($run) = decided($c);
+    through($run);
+    ok Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $studio, $c->{schedule} ), 'a cancel Registry never asked for is news to the admins';
+    my $d = booking( 27000, 27000 );
+    my ($run2) = decided($d);
+    through($run2);
+    Registry::Job::InstalmentSchedule->new->act_on( $studio, moved_to($d), 'cancel_instalment_schedule' );
+    ok !Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $studio, $d->{schedule} ), 'one it asked for is not';
 };
 
 done_testing;
