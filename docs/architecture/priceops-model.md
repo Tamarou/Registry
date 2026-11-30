@@ -384,8 +384,9 @@ for its currency: what is left is spread over as many leading parts as reach it,
 and the trailing parts are nothing, cancelled, so the schedule ends earlier. Less
 than one minimum part left is forgiven, and the admins are told. When every part
 a change may re-price is nothing, the schedule is cancelled, as Registry's own
-cancel, but only if no unbilled part lies outside those rows (one due today);
-otherwise the update ends the schedule before the zeroes.
+cancel, but only if Stripe reports it not started and no unbilled part lies
+outside those rows (one due today); an active schedule, or one with such a part,
+is updated instead, ending before the zeroes.
 
 *What is told, not dropped.* A schedule Stripe has ended is left alone; no row
 to settle against, an excess beyond the refund decided, a forgiven remainder,

@@ -1145,6 +1145,9 @@ field $_stripe_client = undef;
     sub lock_instalment_set ( $class, $db, $schedule ) {
         # The bookings first, as a change locks its booking before it moves a row, so a failure
         # Stripe reports waits for the change and one that commits first is seen by it.
+        # shortcut: the bookings are those the rows name when the statement starts; a transfer that commits
+        # during the wait leaves its new booking unlocked, which at worst deadlocks and Stripe redelivers.
+        # Upgrade by reading them again after the locks are taken.
         $db->query( q{
             SELECT 1 FROM entitlements
              WHERE id IN (SELECT entitlement_id FROM payments WHERE stripe_schedule_id = ?)
