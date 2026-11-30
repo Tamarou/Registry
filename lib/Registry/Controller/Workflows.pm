@@ -282,6 +282,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # narrowed at all.
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
         $self->render(
@@ -493,6 +494,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
 
         # HTMX: render fragment (no layout) for partial page updates
         if ($self->is_htmx_request) {
@@ -598,6 +600,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         return $self->_render_step_result( $run, $step, $result );
+    }
+
+    # A page that found runs whose wait is over (a request moot because its booking ended) names them;
+    # each is queued to find that out.
+    method _drive_waiting ($template_data) {
+        for my $id ( @{ $template_data->{resume_run_ids} // [] } ) {
+            my ($waiting) = $self->dao->find( WorkflowRun => { id => $id } );
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+        }
     }
 
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with

@@ -57,10 +57,12 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     method prepare_template_data ( $db, $run, $params = {} ) {
         $db = $db->db if $db isa Registry::DAO;
         my $request = _request( $db, $params->{request_id} )
-            or return do {
-                # Requests whose booking has ended have nothing to decide: they leave the queue.
-                Registry::DAO::EntitlementRequest->moot_ended($db);
-                { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db) };
+            or return {
+                request => undef,
+                # Requests whose booking has ended have nothing to decide: they leave the queue, and
+                # the runs waiting on them are named for the controller to queue.
+                resume_run_ids => Registry::DAO::EntitlementRequest->moot_ended($db),
+                queue          => Registry::DAO::EntitlementRequest->pending($db),
             };
         return $self->_page( $db, $request );
     }

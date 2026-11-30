@@ -310,14 +310,21 @@ subtest 'a booking that ends while its request waits leaves the queue, and the f
     my ( $e, $paid, $run, $request, $holder ) = parked();
     $e->end( $db, 'refunded', 're_ed_ended2' );
     my $t = client($admin);
+    my $before = queued_drives();
     $t->get_ok('/entitlement-decision')->status_is(200);
     ok !$t->tx->res->dom->at( 'a[href*="request_id=' . $request->id . '"]' ), 'it is not in the queue';
     is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'moot', 'it is moot';
+    is queued_drives(), $before + 1, 'and the family\'s parked run is queued without anyone clicking Check again';
+    $t->get_ok('/entitlement-decision');
+    is queued_drives(), $before + 1, 'opening the queue again queues nothing more';
 
     my $family = client($holder);
     $family->get_ok( '/entitlement-refund/' . $run->id . '/await-approval' )->status_is(200);
     $family->post_ok( form_of($family)->attr('action') => form => {} )->status_is(302);
     $family->get_ok( $family->tx->res->headers->location )->content_like( qr/ended before the studio decided/, 'checking again tells them' );
+    driven();
+    like Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{refund_refused}, qr/ended before the studio decided/,
+        'and the queued job ends the run, refused';
     is refund_requested( $paid, $e ), undef, 'and nothing is refunded';
 };
 
