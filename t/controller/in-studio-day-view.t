@@ -12,6 +12,7 @@ use Mojo::File qw( path );
 use Mojo::URL;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Change qw( paid_for );
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::Offers qw( offer_terms );
@@ -68,6 +69,7 @@ sub booking ( $resource, $holder, $count = 1, $sold = $version ) {
     my ( undef, $ends ) = $resource->occurrence_window($db);
     return Registry::DAO::Entitlement->grant( $db, {
         holder_user_id   => $holder->id,
+        paid_for( $db, 'registry', $holder->id, $count * $sold->price_cents ),
         offer_version_id => $sold->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -391,6 +393,8 @@ subtest 'reschedule from the day view starts a change for exactly that booking' 
 
     my $form = $t->tx->res->dom->at('#workflow-content form');
     $t->post_ok( $form->attr('action') => form => { target_occurrence_id => $to->id } )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => {} )->status_is(302);    # decide
     $t->get_ok( $t->tx->res->headers->location )->status_is(200);
     $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => {} )->status_is(302);
     like my $next = $t->tx->res->headers->location, qr{/complete-change\z}, 'a $0 change needs no payment';
