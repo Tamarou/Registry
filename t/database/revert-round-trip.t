@@ -82,6 +82,7 @@ my @CHANGES = qw(
     entitlement-change-adds-decide
     entitlement-refund-adds-approval
     entitlement-requests-adds-moot
+    entitlement-change-adds-approval
 );
 
 my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;

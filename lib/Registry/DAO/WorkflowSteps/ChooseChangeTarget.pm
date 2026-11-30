@@ -66,6 +66,10 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return 'This change has a fee, so the booker must start it from their booking.';
     }
 
+    # A run an admin declined, or one that was refused while it waited, goes no further:
+    # the steps after the wait only pass it through to done.
+    sub called_off ( $class, $data ) { $data->{change_refused} || defined $data->{change_declined} }
+
     # Why $entitlement may not change while its payments are not set up or one is outstanding, or nothing. A change moves
     # the booking onto an entitlement that no missed-payment rule or grace sweep looks at, so a debt
     # (past due, a failed instalment, an invoice Stripe has raised and not had paid) is paid first.

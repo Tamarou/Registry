@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
 
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        return {} if Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
         # Before the checks below, so a return after the driver moved on is sent on.
         if ( my $moved = $self->moved_on( $db, $run ) ) { return $moved }
         my $change = $run->data->{change_hold};
@@ -42,6 +43,7 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
 
     # Nothing to ask on a zero charge, so the controller passes this step through.
     method nothing_to_ask ( $db, $run ) {
+        return 1 if Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
         my $change = $run->data->{change_hold};
         return ref $change eq 'HASH' && !$change->{charge_cents};
     }

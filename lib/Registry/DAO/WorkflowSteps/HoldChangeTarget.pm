@@ -7,6 +7,8 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::EntitlementRequest;
+    use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
     use Registry::DAO::WorkflowSteps::DecideChange;
     use Registry::PriceOps::Hold;
@@ -14,8 +16,12 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
     # Long enough to pay the fee; the step's metadata may say otherwise.
     my $HOLD_MINUTES = 15;
 
+    # Nothing to ask a run an admin declined or refused: it only passes through.
+    method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
+
     method process ( $db, $form_data, $run = undef ) {
         my $choose = 'Registry::DAO::WorkflowSteps::ChooseChangeTarget';
+        return {} if $choose->called_off( $run->data );
         my $tx     = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # One change hold per run: a second submit waits on the run's row,
         # then gives back the first one's hold before taking its own. Every
@@ -31,7 +37,10 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
         # The window may have closed while the page was open; the poster may not be the run's person.
         # Before any hold, so a change the booker must run takes no seats (see fee_refusal).
-        if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement )
+        # A change an admin approved is judged at the window when it was asked, not when they got to it.
+        my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        my $at    = $asked && $asked->state eq 'approved' ? $asked->created_at : undef;
+        if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement, $at )
             // $choose->fee_refusal( $entitlement, $data->{user},
                 $entitlement->offer_version($db)->policies->{change}{fee_cents} ) ) {
             return { stay => 1, errors => [$refusal] };
@@ -42,7 +51,14 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         # Chosen at choose-destination, and listed again now: it may have filled or closed since.
         my $target_id = $data->{change_destination_id};
         my ($listed) = grep { $_->{resource}->id eq ( $target_id // '' ) } $choose->targets( $db, $entitlement )->@*;
-        return { stay => 1, errors => ['Choose one of the listed occurrences'] } unless $listed;
+        unless ($listed) {
+            # Listed only with room: one that has filled since it was chosen (while an admin decided) is
+            # told so, not mistaken for a place the person never saw.
+            my $chosen = defined $target_id && Registry::DAO::Resource->find( $db, { id => $target_id } );
+            return { stay => 1, errors => ['That session has no room now; choose another'] }
+                if $chosen && $chosen->on_sale($db) && $chosen->free_units($db) < $choose->seats( $db, $entitlement );
+            return { stay => 1, errors => ['Choose one of the listed occurrences'] };
+        }
         my ( $target, $to ) = $listed->@{qw( resource version )};
 
         # What the change costs was decided at the step before; the place listed now
@@ -80,7 +96,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         };
         unless ($hold) {
             die $@ unless $@ =~ /units free/;
-            return { stay => 1, errors => ["That occurrence no longer has room for $seats"] };
+            return { stay => 1, errors => ['That session has no room now; choose another'] };
         }
         # Written with the hold, under the run's lock: written after commit, an
         # earlier submit's change_hold could land over a later one's. Not `change`:

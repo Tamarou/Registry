@@ -20,8 +20,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
     my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
 
+    method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
+
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        return {} if Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # The person's return and the driver may both arrive: the second waits
         # here and finds the hold already converted.

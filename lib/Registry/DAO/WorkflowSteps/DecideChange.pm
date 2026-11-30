@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowStep) {
     use List::Util ();
     use Registry::DAO::Entitlement;
+    use Registry::DAO::EntitlementRequest;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
     use Registry::PriceOps::Instalments ();
@@ -15,7 +16,29 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
 
     method process ( $db, $form_data, $run = undef ) {
         my $decided = __PACKAGE__->decide( $db, $run );
-        return $decided->{errors} ? { stay => 1, errors => $decided->{errors} } : $decided;
+        return { stay => 1, errors => $decided->{errors} } if $decided->{errors};
+
+        my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $run->data->{change_entitlement_id} } );
+        my $policy      = $entitlement->offer_version($db)->policies->{change} // {};
+        return { %$decided, change_approved => 1 } unless Registry::DAO::OfferVersion->approval_for($policy) eq 'required';
+
+        # Asked twice (a double submit), the run keeps the request it has; the place it asked about
+        # stays the place an admin approves.
+        if ( my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id ) ) {
+            return { stay => 1, errors => ['A request for another place is already with the studio'] }
+                if ( $asked->outcome->{target_occurrence_id} // '' ) ne $decided->{change_outcome}{target_occurrence_id};
+            return $decided;
+        }
+        try {
+            Registry::DAO::EntitlementRequest->open( $db, {
+                entitlement_id => $entitlement->id, kind => 'change', workflow_run_id => $run->id,
+                outcome => $decided->{change_outcome}, requested_by => $run->data->{user}{id} } );
+        }
+        catch ($e) {
+            die $e unless ref $e && $e isa Registry::DAO::Entitlement::Refused;
+            return { stay => 1, errors => [ $e->message =~ s/\s+\z//r ] };
+        }
+        return $decided;
     }
 
     # What the run's move owes or returns, { change_outcome => ... }, or { errors => [...] }:

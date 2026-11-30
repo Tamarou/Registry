@@ -1,0 +1,223 @@
+#!/usr/bin/env perl
+# ABOUTME: A change whose policy needs approval waits for an admin, then holds its seat and goes on by itself or stops at pay.
+# ABOUTME: Real entitlement-change runs, a real admin decision and the real continue_workflow_run job; Stripe's answers are swapped in place.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Mojo::Promise;
+use Test::Registry::DB;
+use Test::Registry::Change qw( paid_for );
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Mojo;
+use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::Offers qw( instalment_plan );
+use Test::Registry::StripeSchedule qw( phases_of );
+use Test::Registry::Async qw( settle );
+
+use Registry::DAO;
+use Registry::DAO::Entitlement;
+use Registry::DAO::EntitlementRequest;
+use Registry::DAO::Payment;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
+use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRun;
+use Registry::PriceOps::Hold;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+my $minion = Test::Registry::Mojo->new('Registry')->app->minion;
+
+my $SLUG    = "cap_$$";
+my $ACCOUNT = "acct_cap_$$";
+my $admin   = Registry::DAO::User->create( $db, {
+    username => "cap_admin_$$", email => "cap_admin_$$\@test.example", name => 'CAP Admin', user_type => 'admin' } );
+Registry::DAO::Tenant->provision( $db, {
+    name => "CAP $$", slug => $SLUG, users => [$admin],
+    stripe_connect_account_id => $ACCOUNT, stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
+give_tenant_terms( $db, $SLUG, { rate => '0.025' } );
+my $studio = $dao->connect_schema($SLUG)->db;
+
+# Stripe's side, answering in its object shapes: a schedule that can be updated, a charge that is whole.
+my ( %SCHEDULE, $INTENTS );
+{
+    no warnings 'redefine';
+    *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cap', payment_method => 'pm_cap' } };
+    *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [] } };
+    *Registry::Service::Stripe::create_product = sub ( $s, $p ) { { id => 'prod_cap' } };
+    *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+        my $id = 'sub_sched_cap_' . ( keys(%SCHEDULE) + 1 ) . "_$$";
+        $SCHEDULE{$id} = { id => $id, object => 'subscription_schedule', status => 'not_started',
+            metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
+            current_phase => undef, phases => phases_of($p) };
+        return $SCHEDULE{$id};
+    };
+    *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { $SCHEDULE{$id} };
+    *Registry::Service::Stripe::retrieve_subscription_schedule_async = sub ( $s, $id, $p = {} ) { Mojo::Promise->resolve( $SCHEDULE{$id} ) };
+    *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+        my $now = $SCHEDULE{$id};
+        $now->{metadata}{entitlement_id} = $p->{'metadata[entitlement_id]'} if $p->{'metadata[entitlement_id]'};
+        $now->{phases} = phases_of( { %$p, start_date => $p->{'phases[0][start_date]'} } ) if $p->{'phases[0][iterations]'};
+        Mojo::Promise->resolve($now);
+    };
+    *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
+        my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {
+            id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
+    };
+    *Registry::Service::Stripe::create_payment_intent_async = sub ( $s, $p ) {
+        Mojo::Promise->resolve( { id => 'pi_cap_' . ++$INTENTS, object => 'payment_intent',
+            client_secret => 'pi_cap_secret', status => 'requires_payment_method', amount => $p->{amount} } );
+    };
+}
+
+# The change workflow as entitlement-change.yml orders it, and the admin's decision workflow, in the studio.
+sub make_workflow ( $slug, @steps ) {
+    my $wf = Registry::DAO::Workflow->create( $studio, { slug => $slug, name => $slug, description => "$slug under test" } );
+    $wf->add_step( $studio, { slug => $_->[0], class => $_->[1] eq 'WorkflowStep' ? 'Registry::DAO::WorkflowStep' : "Registry::DAO::WorkflowSteps::$_->[1]" } ) for @steps;
+    return $wf;
+}
+my $change = make_workflow( 'entitlement-change',
+    [ 'choose-target' => 'ChooseChangeTarget' ], [ 'choose-destination' => 'ChooseChangeDestination' ],
+    [ 'decide' => 'DecideChange' ], [ 'await-approval' => 'AwaitApproval' ], [ 'hold-target' => 'HoldChangeTarget' ],
+    [ 'pay' => 'PayChangeDifference' ], [ 'complete-change' => 'CompleteChange' ], [ 'done' => 'WorkflowStep' ] );
+my $decision = make_workflow( 'entitlement-decision',
+    [ 'open' => 'SelectRequest' ], [ 'decide' => 'DecideRequest' ], [ 'done' => 'WorkflowStep' ] );
+
+sub reload ($run) { Registry::DAO::WorkflowRun->find( $studio, { id => $run->id } ) }
+sub waiting_at ($run) { my $next = reload($run)->next_step($studio); $next && $next->slug }
+sub moved_to ($e) { Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } ) }
+
+my $made = 0;
+sub person () { $studio->insert( 'users', { username => "cap-p-$$-" . ++$made }, { returning => 'id' } )->hash->{id} }
+
+# What the policy of a booking that may move to $to_version's offer says.
+sub policy ( $to, %o ) {
+    return { kind => 'window', window_hours => 48, fee_cents => $o{fee} // 0, targets => { offer_ids => [ $to->offer_id ] },
+        price_difference => 'charge_and_refund', ( $o{approval} ? ( approval => $o{approval} ) : () ) };
+}
+
+# A child paying a $price session in three monthly parts, with its schedule made, and a same-priced
+# session it may move to under approval $approval: an instalment transfer that owes nothing now.
+sub instalment_booking ( $approval ) {
+    my $session = make_session($studio);
+    my $to = session_offer( $studio, $session, price_cents => 30000, payment_plans => [ instalment_plan( count => 3 ) ],
+        policies => { refund => { kind => 'none' }, missed_payment => { kind => 'keep_and_owe' } } );
+    my $c = instalment_checkout( $studio, slug => $SLUG, price_cents => 27000, count => 3, change => policy( $to, approval => $approval ) );
+    $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} );
+    ( $c->{target} ) = $to->covered_resources($studio)->@*;
+    $c->{who} = $c->{parent};
+    return $c;
+}
+
+# A holder paying $price once for a session, who may move to a dearer one under a $fee fee: a change that charges.
+sub one_time_booking ( $approval, $fee = 1000 ) {
+    my $dearer = make_session($studio);
+    my $to = session_offer( $studio, $dearer, price_cents => 33000,
+        policies => { refund => { kind => 'none' }, missed_payment => { kind => 'end' } } );
+    my $session = make_session($studio);
+    my $from = session_offer( $studio, $session, price_cents => 30000, policies => {
+        refund => { kind => 'none' }, missed_payment => { kind => 'end' }, change => policy( $to, approval => $approval, fee => $fee ) } );
+    my $holder = person();
+    my $e = Registry::DAO::Entitlement->grant( $studio, {
+        holder_user_id => $holder, offer_version_id => $from->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $session->id, units => 1,
+        paid_for( $studio, $SLUG, $holder, 30000 ) } );
+    return { entitlement => $e, who => $holder, target => ( $to->covered_resources($studio)->@* )[0] };
+}
+
+# A run of $c's person, asked as the walk asks it through choose-target, choose-destination and decide.
+sub asked ($c) {
+    my $run = $change->new_run($studio);
+    $run->update_data( $studio, { user_id => $c->{who}, __tenant_slug => $SLUG, user => { id => $c->{who} } } );
+    for my $pair ( [ 'choose-target', { entitlement_id => $c->{entitlement}->id } ],
+        [ 'choose-destination', { target_occurrence_id => $c->{target}->id } ], [ 'decide', {} ] ) {
+        my $r = $run->process( $studio, $run->next_step($studio), $pair->[1] );
+        die "$pair->[0] refused: @{ $r->{errors} }" if $r->{errors};
+    }
+    return reload($run);
+}
+
+# The run's driver, as the queue runs it with nobody present; what the job answered.
+sub driven ($run) {
+    my $id = $minion->enqueue( continue_workflow_run => [ { tenant => $SLUG, run_id => $run->id } ], { attempts => 1 } );
+    $minion->perform_jobs;
+    return $minion->job($id)->info;
+}
+
+# An admin decides the request of $run through the entitlement-decision workflow; returns that step's answer.
+sub decided ( $run, $how, $note = undef ) {
+    my $request = Registry::DAO::EntitlementRequest->for_run( $studio, $run->id ) or die 'no request';
+    my $d = $decision->new_run($studio);
+    $d->update_data( $studio, { user => { id => $admin->id, role => 'admin' } } );
+    $d->process( $studio, $d->next_step($studio), {} );
+    return $d->process( $studio, $d->next_step($studio), { request_id => $request->id, decision => $how, note => $note } );
+}
+
+sub request_of ($run) { Registry::DAO::EntitlementRequest->for_run( $studio, $run->id ) }
+sub mail_to ($user_id) { $studio->select( 'notifications', 'message', { user_id => $user_id }, { -desc => 'created_at' } )->arrays->flatten->to_array->@* }
+
+subtest 'a change without approval behaves as today' => sub {
+    my $c   = instalment_booking(undef);
+    my $run = asked($c);
+    ok !request_of($run), 'no request is opened';
+    ok reload($run)->data->{change_approved}, 'the run is approved by its policy';
+    my $result = driven($run);
+    is $result->{state}, 'finished', 'the driver finishes' or diag explain $result;
+    ok reload($run)->completed($studio), 'the run reaches done without anyone deciding';
+    ok moved_to( $c->{entitlement} ), 'and the booking moved';
+};
+
+subtest 'approval required parks the change' => sub {
+    my $c   = instalment_booking('required');
+    my $run = asked($c);
+    my $request = request_of($run) or return fail 'no request opened';
+    is $request->state, 'pending', 'a request is pending';
+    is $request->kind, 'change', 'a change request';
+    is $request->entitlement_id, $c->{entitlement}->id, 'for this booking';
+    is $request->outcome->{target_occurrence_id}, $c->{target}->id, 'whose outcome names the place asked for';
+    my $result = driven($run);
+    is waiting_at($run), 'await-approval', 'the run waits at await-approval';
+    is $result->{result}{stopped_at}, 'await-approval', 'the driver stopped there for a person' or diag explain $result;
+    is $studio->select( 'holds', 'count(*)', { workflow_run_id => $run->id } )->array->[0], 0, 'no seat is held while it waits';
+    ok !moved_to( $c->{entitlement} ), 'and nothing moved';
+};
+
+subtest 'an approved zero-charge transfer completes on its own' => sub {
+    my $c   = instalment_booking('required');
+    my $run = asked($c);
+    driven($run);
+    my $answer = decided( $run, 'approve' );
+    is $answer->{decision_state}, 'approved', 'the admin approves';
+    is $answer->{decision_run_id}, $run->id, 'naming the run to continue';
+    my $result = driven($run);
+    is $result->{state}, 'finished', 'the driver finishes' or diag explain $result;
+    ok reload($run)->completed($studio), 'the run reaches done';
+    my $new = moved_to( $c->{entitlement} ) or return fail 'the booking did not move';
+    ok $new, 'it made a transfer';
+    like( ( mail_to( $c->{parent} ) )[0], qr/approved/, 'the payer is told' );
+};
+
+subtest 'an approved transfer with a charge stops at pay' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    is request_of($run)->outcome->{charge_cents}, 4000, 'the request carries the $40 charge: the $30 difference and the $10 fee';
+    driven($run);
+    decided( $run, 'approve' );
+    my $result = driven($run);
+    is $result->{result}{stopped_at}, 'pay', 'the driver stops at pay' or diag explain $result;
+    is $result->{result}{reason}, 'needs_person', 'for a person';
+    is waiting_at($run), 'pay', 'the run waits at pay';
+    is $studio->select( 'holds', 'count(*)', { workflow_run_id => $run->id } )->array->[0], 1, 'holding its seat';
+    my $link = '/entitlement-change/' . $run->id . '/pay';
+    like( ( mail_to( $c->{who} ) )[0], qr/\Q$link\E/, 'and the payer\'s email links the run at pay' );
+    ok !moved_to( $c->{entitlement} ), 'nothing moved before it is paid';
+};
+
+done_testing;

@@ -1,0 +1,16 @@
+%# ABOUTME: entitlement-change step: the change waits for an admin of the studio to approve or decline it.
+%# ABOUTME: Nothing is held, charged or moved until then; the person is emailed when it is decided.
+% extends 'layouts/workflow';
+% title 'Waiting for approval';
+%= include 'entitlement-change/_errors'
+
+<section class="card">
+  <h2>Waiting for the studio</h2>
+  <p>An admin of the studio will review your change. Your booking stays as it is, and nothing is charged, until they decide.</p>
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-secondary">Check again</button>
+  </div>
+</form>

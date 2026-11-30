@@ -114,6 +114,12 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     # The run to continue now the request is decided; the controller queues it once the step has settled.
     method parked_run ($result) { $result->{decision_run_id} // ( $result->{template_data} // {} )->{resume_run_id} }
 
+    # Where the payer finishes an approved change: the run's own pay step.
+    method _pay_link ( $db, $run_id ) {
+        my $run = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } ) or return undef;
+        return ( $ENV{BASE_URL} // '' ) . '/' . $run->workflow($db)->slug . "/$run_id/pay";
+    }
+
     # The payer and the admins hear the outcome, once: only the decision that was taken gets here.
     method _notify ( $db, $request, $to, $note, $admin ) {
         my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $request->{entitlement_id} } );
@@ -121,6 +127,9 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $what  = "a $request->{kind} for $child in $request->{offer_name}";
         my $by    = Registry::DAO::User->find( $db, { id => $admin } );
         my $says  = length $note ? ": $note" : '';
+        # An approved change that owes money waits for its payer at pay: the email links the run there.
+        my $pay = $to eq 'approved' && $request->{kind} eq 'change' && ( $request->{outcome}{charge_cents} // 0 ) > 0
+            ? $self->_pay_link( $db, $request->{workflow_run_id} ) : undef;
         my $meta  = { entitlement_request_id => $request->{id}, entitlement_id => $request->{entitlement_id} };
         # A subject is one line: a name's or the note's own line breaks would otherwise end it.
         my $line = sub ($text) { $text =~ s/\s+/ /gr };
@@ -131,6 +140,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
                 subject => $line->( "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ) ),
                 message => $to eq 'approved'
                     ? "The studio approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
+                        . ( $pay ? " Pay what it costs to finish the change: $pay" : '' )
                     : "The studio declined your request for $what$says",
                 metadata => $meta } );
         }
