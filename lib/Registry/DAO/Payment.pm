@@ -739,6 +739,16 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->array->[0];
     }
 
+    # Does $eid's chain have an instalment Stripe has failed or invoiced and not had paid? A debt
+    # that a change would leave on an entitlement that ended, where nothing chases it.
+    sub payment_outstanding ( $class, $db, $eid ) {
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM payments
+                            WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL
+                              AND (status = 'failed' OR (status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL)))
+        }, $class->entitlement_family( $db, $eid ) )->array->[0];
+    }
+
     # The rows of $eid's schedule a change may still re-price, earliest first: owed, not yet
     # invoiced by Stripe, and due after today (UTC), since Stripe raises a part's invoice on its
     # date and a row it may already have invoiced is left as Stripe holds it.

@@ -370,24 +370,86 @@ subtest 'an update Stripe refuses leaves the rows as Stripe has them, and is ask
 
 subtest 'a dearer price with no instalment left to settle against is refused' => sub {
     my $c = booking( 27000, 30000 );
-    # Both parts to come already invoiced by Stripe.
-    $studio->query( q{UPDATE payments SET metadata = metadata || '{"stripe_invoice_id":"in_billed"}' WHERE stripe_schedule_id = ?}, $c->{schedule} );
+    # Both parts to come are due today or before: Stripe may already have invoiced them.
+    $studio->query( q{UPDATE payments SET due_date = (now() AT TIME ZONE 'UTC')::date WHERE stripe_schedule_id = ?}, $c->{schedule} );
     my ( $run, $decision ) = decided($c);
     like $decision->{errors}[0], qr/no instalments left to settle/, 'decide says so';
     ok !$run->data->{change_outcome}, 'and decides nothing';
 };
 
-subtest 'instalments billed between decide and complete leave the booking where it was' => sub {
+subtest 'instalments that fall due between decide and complete leave the booking where it was' => sub {
     my $c = booking( 27000, 30000 );
     my ($run) = decided($c);
     my $held = $run->process( $studio, step('hold-target'), {} );
     ok !$held->{errors}, 'the place is held' or diag explain $held;
-    $studio->query( q{UPDATE payments SET metadata = metadata || '{"stripe_invoice_id":"in_late"}' WHERE stripe_schedule_id = ?}, $c->{schedule} );
+    $studio->query( q{UPDATE payments SET due_date = (now() AT TIME ZONE 'UTC')::date WHERE stripe_schedule_id = ?}, $c->{schedule} );
     @updates = ();
     my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
     like $done->{errors}[0], qr/billed/, 'the person is told why';
     ok !moved_to($c), 'the booking has not moved';
     is_deeply \@updates, [], 'and Stripe was told nothing';
+};
+
+# A payment outstanding: the debt would otherwise follow the family onto an entitlement that ended.
+my %OUTSTANDING = (
+    'it is past due'   => sub ($c) { $c->{entitlement}->mark_past_due( $studio, 'in_past_due' ) },
+    'a row has failed' => sub ($c) { $studio->query( q{UPDATE payments SET status = 'failed' WHERE stripe_schedule_id = ? AND instalment_seq = 2}, $c->{schedule} ) },
+    'an invoice is open' => sub ($c) { $studio->query( q{UPDATE payments SET metadata = metadata || '{"stripe_invoice_id":"in_open"}' WHERE stripe_schedule_id = ? AND instalment_seq = 2}, $c->{schedule} ) },
+);
+my $OUTSTANDING = qr/\AInstalment child \d+'s booking has a payment outstanding; pay it before changing\z/;
+
+sub chosen ($c) {
+    my $run = $workflow->new_run($studio);
+    $run->update_data( $studio, { user_id => $c->{parent}, __tenant_slug => $SLUG, user => { id => $c->{parent} } } );
+    return $run->process( $studio, step('choose-target'), { entitlement_id => $c->{entitlement}->id } );
+}
+
+for my $case ( sort keys %OUTSTANDING ) {
+    subtest "a booking cannot be changed while $case" => sub {
+        my $c = booking( 27000, 30000 );
+        $OUTSTANDING{$case}->($c);
+        my $r = chosen($c);
+        like $r->{errors}[0], $OUTSTANDING, 'choosing it is refused, naming the child';
+        ok !moved_to($c), 'and nothing moves';
+    };
+}
+
+subtest 'a payment that falls outstanding after decide stops the change at decide, hold and complete' => sub {
+    for my $case ( sort keys %OUTSTANDING ) {
+        my $c = booking( 27000, 30000 );
+        my ($run) = decided($c);
+        $OUTSTANDING{$case}->($c);
+        like $run->process( $studio, step('decide'), {} )->{errors}[0], $OUTSTANDING, "decide refuses it while $case";
+        like $run->process( $studio, step('hold-target'), {} )->{errors}[0], $OUTSTANDING, "and so does hold";
+    }
+    for my $case ( sort keys %OUTSTANDING ) {
+        my $c = booking( 27000, 30000 );
+        my ($run) = decided($c);
+        my $held = $run->process( $studio, step('hold-target'), {} );
+        ok !$held->{errors}, "$case: the place is held" or diag explain $held;
+        $OUTSTANDING{$case}->($c);
+        @updates = @refunds = ();
+        my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        like $done->{errors}[0], qr/payment outstanding; pay it before changing/, "$case: complete refuses it under the lock";
+        ok !moved_to($c), 'and the booking has not moved';
+        is_deeply [ \@updates, \@refunds ], [ [], [] ], 'with nothing asked of Stripe';
+    }
+};
+
+subtest 'a fee paid for a change that then cannot be made goes to the admins, not lost' => sub {
+    my $c = booking( 27000, 30000, fee => 1000 );
+    my ($run) = decided($c);
+    $run->process( $studio, step('hold-target'), {} );
+    $run = reload($run);
+    my $payment = step('pay')->owed_payment( $studio, $run )->{payment};
+    $payment->_record_intent( $studio, { id => 'pi_cid_' . $payment->id, client_secret => 'x_secret' } );
+    Registry::DAO::Payment->find( $studio, { id => $payment->id } )->mark_completed( $studio, 'pi_cid_' . $payment->id );
+    $OUTSTANDING{'a row has failed'}->($c);
+    my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    ok $done->{retry}, 'the driver is asked to try again later' or diag explain $done;
+    ok !moved_to($c), 'the booking has not moved';
+    ok $studio->select( 'notifications', 'count(*)', { subject => 'A paid change could not be made: it needs an admin' } )->array->[0],
+        'and the admins are told';
 };
 
 done_testing;

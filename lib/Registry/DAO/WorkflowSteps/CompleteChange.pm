@@ -63,6 +63,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             return $self->_stay('This booking has ended and cannot be changed');
         }
 
+        # Under the lock: a payment may have failed, or an invoice been raised, since the hold.
+        if ( my $owed = Registry::DAO::WorkflowSteps::ChooseChangeTarget->outstanding( $db, Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } ) ) ) {
+            return $self->_needs_admin( $db, $tx, $run, $data, $payment, 'a payment is outstanding' ) if ref $payment;
+            return $self->_stay($owed);
+        }
+
         my $live = Registry::PriceOps::Hold->live_sql('holds');
         unless ( $db->query( "SELECT $live FROM holds WHERE id = ?", $hold->id )->array->[0] ) {
             # Paid after the hold lapsed. Registry never refunds a change fee,

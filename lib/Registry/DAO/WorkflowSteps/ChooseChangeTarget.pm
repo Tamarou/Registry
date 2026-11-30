@@ -66,6 +66,17 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return 'This change has a fee, so the booker must start it from their booking.';
     }
 
+    # Why $entitlement may not change while a payment is outstanding, or nothing. A change moves
+    # the booking onto an entitlement that no missed-payment rule or grace sweep looks at, so a debt
+    # (past due, a failed instalment, an invoice Stripe has raised and not had paid) is paid first.
+    sub outstanding ( $class, $db, $entitlement ) {
+        require Registry::DAO::Payment;
+        return undef unless $entitlement->is_past_due || Registry::DAO::Payment->payment_outstanding( $db, $entitlement->id );
+        my $holder = $entitlement->holder_family_member_id;
+        my ($child) = $holder ? $db->select( 'family_members', 'child_name', { id => $holder } )->array->@* : ();
+        return ( $child ? "$child's booking" : 'This booking' ) . ' has a payment outstanding; pay it before changing';
+    }
+
     # Why $entitlement may not change at $at (default the clock) under the
     # change policy it was sold under (its stamped version, never the current
     # one), or nothing. The cutoff is its occurrence's local start less
@@ -76,6 +87,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         my $current = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return 'This booking has ended and cannot be changed'
             unless $db->query( "SELECT $current FROM entitlements e WHERE e.id = ?", $entitlement->id )->array->[0];
+        if ( my $owed = $class->outstanding( $db, $entitlement ) ) { return $owed }
         my $policy = $entitlement->offer_version($db)->policies->{change} // {};
         return "This booking's offer says it cannot be changed" unless ( $policy->{kind} // '' ) eq 'window';
         my ($resource_id) = $db->select( 'entitlement_units', 'resource_id',
