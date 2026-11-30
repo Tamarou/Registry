@@ -353,19 +353,48 @@ acceptances held, is not offered. Instalment entitlements pay the fee only until
 Task 29 settles their difference over the payments still to come.
 
 **A transfer on instalments settles the difference against the payments still
-to come.** The difference is the target's total on the plan, less what the chain
-has paid and still owes; only the change fee is charged. `DecideChange` writes it
-as `schedule_delta_cents`, and `CompleteChange` settles it after the move
-commits (`Payment->resettle_instalments`): it asks Stripe to update the child's
+to come.** The difference is the target's total on the plan (a surcharge is part
+of it), less what the chain has paid and still owes; only the change fee is
+charged. `DecideChange` writes it as `schedule_delta_cents`.
+
+*When it is refused.* A booking with a payment outstanding (past due, a failed
+instalment, or an invoice Stripe has raised and not had paid) cannot be changed:
+the change would leave the debt on an entitlement that ended, where no
+missed-payment rule or grace sweep sees it. It is refused at choose, decide and
+hold, and checked again at complete under the booking's lock; the webhook's
+writers (`fail_instalment`, `bind_instalment_invoice`, `lock_instalment_set`)
+take the same lock, booking first, so a failure cannot commit between the check
+and the move. A booking whose schedule the job has not yet made is refused with
+"try again shortly". A dearer price with no row to settle against is refused.
+
+*How it is settled.* The settlement is worked out under the lock when the move
+is made and kept in `change_resettle`, with the request first worked out; a
+retry sends exactly those, because Stripe refuses a key reused with other
+parameters and settling again would count a re-priced row twice. After the
+commit (`Payment->resettle_instalments`) Stripe is asked to update the child's
 schedule once, under `resettle:<run>`, with `proration_behavior none` and no
-backdating, naming the new entitlement in its metadata, then writes the rows
-from Stripe's answer, dates included. Only rows Stripe has not invoiced and that
-are due after today are re-priced; the remainder of an uneven spread is on the
-last. A cheaper price takes only what those rows hold off them; the excess
-beyond is refunded under `charge_and_refund` and kept under `charge_only`. With
-no such row left, a dearer price is refused. A schedule belongs to the head of
-its chain (`Payment->entitlement_for_schedule`), and a cancel from any member
-runs under the key of the entitlement the checkout made.
+backdating, keeping the running phase and naming the new entitlement in its
+metadata; the rows are then written from Stripe's answer, dates included. Only
+rows Stripe has not invoiced and that are due after today are re-priced. A
+cheaper price takes only what those rows hold off them; the excess beyond is
+refunded under `charge_and_refund` and kept under `charge_only`.
+
+*Stripe's minimum.* No part is left between nothing and Stripe's minimum charge
+for its currency: what is left is spread over as many leading parts as reach it,
+and the trailing parts are nothing, cancelled, so the schedule ends earlier. Less
+than one minimum part left is forgiven, and the admins are told. When every part
+a change may re-price is nothing, the schedule is cancelled, as Registry's own
+cancel, but only if no unbilled part lies outside those rows (one due today);
+otherwise the update ends the schedule before the zeroes.
+
+*What is told, not dropped.* A schedule Stripe has ended is left alone; no row
+to settle against, an excess beyond the refund decided, a forgiven remainder,
+and a refused update whose first part has fallen due (which is then not retried)
+each go to the admins, once.
+
+A schedule belongs to the head of its chain
+(`Payment->entitlement_for_schedule`), and a cancel from any member runs under
+the key of the entitlement the checkout made.
 
 **Steps no person is waiting on** run through the background driver: the
 second half of a change once Stripe reports the payment, and every
