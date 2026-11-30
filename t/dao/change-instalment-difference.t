@@ -554,8 +554,12 @@ subtest 'a cheaper move leaves no part between nothing and Stripe\'s minimum' =>
     ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
     is $run->data->{change_outcome}{schedule_delta_cents}, -49995, '$499.95 cheaper';
     is $run->data->{change_outcome}{refund_cents}, 0, 'which the parts hold';
+    my $forgiven = told('A change forgave a small remainder')->@*;
     through($run);
     is_deeply owed($c), [ (0) x 10 ], 'five cents is not a charge: every part is nothing';
+    my @forgiven = told('A change forgave a small remainder')->@*;
+    is scalar @forgiven - $forgiven, 1, 'and the admins are told it was forgiven';
+    like $forgiven[-1], qr/\A.*Instalment child \d+.* 5 cents/s, 'naming the child and the amount';
     is_deeply [ map { $_->{id} } @cancels ], [ $c->{schedule} ], 'and the schedule is cancelled, as Registry\'s own';
     is_deeply \@updates, [], 'with no update';
 

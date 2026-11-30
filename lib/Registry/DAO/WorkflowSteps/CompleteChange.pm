@@ -122,7 +122,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $settled  = $change->{transfer} && Registry::DAO::Payment->instalment_schedule_of( $db, $moved->id )
             ? Registry::DAO::Payment->instalment_settlement( $db, $moved->id, $delta ) : undef;
         my $resettle = $settled ? { entitlement_id => $moved->id, delta_cents => $delta, rows => $settled->{rows},
-            excess_cents => $settled->{excess_cents},
+            excess_cents => $settled->{excess_cents}, waived_cents => $settled->{waived_cents},
             refund_cents => List::Util::sum0( map { $_->{amount_cents} } @{ $refund ? $refund->{refunds} : [] } ) } : undef;
         $run->update_data( $db, { change_resettle => $resettle } ) if $resettle;
         $tx->commit if $tx;
@@ -149,7 +149,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $resettle->{entitlement_id} } );
         return Registry::DAO::Payment->resettle_instalments( $db, $entitlement, $resettle->{delta_cents},
             key    => 'resettle:' . $run->id,
-            rows   => $resettle->{rows}, excess_cents => $resettle->{excess_cents}, refund_cents => $resettle->{refund_cents},
+            rows   => $resettle->{rows}, excess_cents => $resettle->{excess_cents}, waived_cents => $resettle->{waived_cents}, refund_cents => $resettle->{refund_cents},
             plan   => $resettle->{plan},
             freeze => sub ($plan) { $run->update_data( $db, { change_resettle => { %$resettle, plan => $plan } } ) },
             record => sub ($tx_db) { $run->update_data( $tx_db, { change_resettle => { %$resettle, done => 1 } } ) },

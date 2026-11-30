@@ -816,6 +816,7 @@ field $_stripe_client = undef;
         my $total = 0;
         $total += $_->{amount_cents} for @rows;
         my @new = _spread( $delta, map { $_->{amount_cents} } @rows );
+        my $waived = 0;    # what is left under one minimum part, which is not billed
         if ( $delta < 0 && @rows ) {
             my $min = min_charge_cents( $rows[0]{currency} );
             my $gap = grep { $new[$_] == 0 && grep { $new[$_] > 0 } $_ .. $#new } 0 .. $#new;
@@ -825,6 +826,7 @@ field $_stripe_client = undef;
                 my $k = int( $left / $min );
                 $k = @new if $k > @new;
                 @new = (0) x @new;
+                $waived = $left unless $k;
                 if ($k) {
                     my $each = int( $left / $k );
                     @new[ 0 .. $k - 1 ] = ($each) x $k;
@@ -835,6 +837,7 @@ field $_stripe_client = undef;
         return {
             rows => [ map { { %{ $rows[$_] }, was => $rows[$_]{amount_cents}, amount_cents => $new[$_] } } 0 .. $#rows ],
             excess_cents => $delta < 0 && -$delta > $total ? -$delta - $total : 0,
+            waived_cents => $waived,
         };
     }
 
@@ -905,7 +908,7 @@ field $_stripe_client = undef;
         require Registry::DAO::Notification;
         my $eid      = $entitlement->id;
         my $schedule = $class->instalment_schedule_of( $db, $eid );
-        my $settle   = $opt{rows} ? { rows => $opt{rows}, excess_cents => $opt{excess_cents} // 0 }
+        my $settle   = $opt{rows} ? { rows => $opt{rows}, excess_cents => $opt{excess_cents} // 0, waived_cents => $opt{waived_cents} // 0 }
                                   : $class->instalment_settlement( $db, $eid, $difference );
         my $from     = $entitlement->transferred_from_entitlement_id;
         my $moved_from = $from && Registry::DAO::Entitlement->find( $db, { id => $from } );
@@ -922,6 +925,14 @@ field $_stripe_client = undef;
                 { entitlement_id => $eid } );
         };
         my $told = sub {
+            if ( $opt{waived_cents} ) {
+                my ($child) = $entitlement->holder_family_member_id
+                    ? $db->select( 'family_members', 'child_name', { id => $entitlement->holder_family_member_id } )->array->@* : ();
+                Registry::DAO::Notification->alert_admins( $db, 'A change forgave a small remainder',
+                    sprintf( 'A cheaper place for %s left %d cents of instalments to pay, less than the %d cents Stripe will charge, '
+                           . 'so they were forgiven. (Entitlement %s.)', $child // 'a child', $opt{waived_cents},
+                        min_charge_cents( $rows[0]{currency} ), $eid ), { entitlement_id => $eid } );
+            }
             $tell->( 'A change left instalments unsettled', 'there were no instalments left to settle against' ) if !@rows && $difference;
             $tell->( 'A change left instalments unsettled',
                 "it took $result->{excess_cents} cents more off than the refund decided ($opt{refund_cents} cents)" )
