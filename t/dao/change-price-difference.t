@@ -47,6 +47,7 @@ my $studio = $dao->connect_schema($SLUG)->db;
 
 # What Stripe is asked to refund: its real object shape comes back.
 my @refunds;
+my $REFUND_STATUS = 'succeeded';    # what Stripe answers a refund with
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
@@ -54,7 +55,7 @@ my @refunds;
         push @refunds, { %$p, _refund_id => $id };
         Mojo::Promise->resolve( {
             id => $id, object => 'refund', amount => $p->{amount}, currency => 'usd',
-            payment_intent => $p->{payment_intent}, reason => $p->{reason}, status => 'succeeded',
+            payment_intent => $p->{payment_intent}, reason => $p->{reason}, status => $REFUND_STATUS,
             metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $p->{$_} ) : () } keys %$p },
         } );
     };
@@ -389,12 +390,12 @@ my $apply_step = Registry::DAO::WorkflowStep->find( $studio, { workflow_id => $a
 my ($tenant_id) = $studio->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $SLUG )->array->@*;
 
 # Stripe reports the refund Registry asked for in $ask (one of @refunds), as its event carries it.
-sub reported ($ask) {
+sub reported ( $ask, $status = 'succeeded', $type = 'refund.created' ) {
     my $event = 'evt_cpd_' . ++$made;
     $studio->insert( 'registry.webhook_events', {
-        stripe_event_id => $event, event_type => 'refund.created', account => $ACCOUNT, tenant_id => $tenant_id,
-        payload => { -json => { type => 'refund.created', account => $ACCOUNT, data => { object => {
-            id => $ask->{_refund_id}, object => 'refund', amount => $ask->{amount}, status => 'succeeded',
+        stripe_event_id => $event, event_type => $type, account => $ACCOUNT, tenant_id => $tenant_id,
+        payload => { -json => { type => $type, account => $ACCOUNT, data => { object => {
+            id => $ask->{_refund_id}, object => 'refund', amount => $ask->{amount}, status => $status,
             payment_intent => $ask->{payment_intent},
             metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $ask->{$_} ) : () } keys %$ask } } } } },
     } );
@@ -639,6 +640,61 @@ subtest 'the place held must be the place that was priced' => sub {
     is_deeply $done->{errors}, ['The place held is not the one that was priced'], 'completing is refused';
     is reread($e)->state, 'active', 'and nothing moved';
     is_deeply \@refunds, [], 'nor was anything refunded';
+};
+
+# A chain of offers $300 to $270 to $240, each listing the next, all charge_and_refund; returns the first
+# offer's session and version and the two destinations' resources.
+sub descending () {
+    my ( undef, $t3 ) = offered(24000);
+    my ( undef, $t2 ) = offered( 27000, change( { offer_ids => [ $t3->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ( $s1, $t1 ) = offered( 30000, change( { offer_ids => [ $t2->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    return ( $s1, $t1, $t2->covered_resources($studio)->[0], $t3->covered_resources($studio)->[0] );
+}
+
+subtest 'a refund Stripe has not settled counts at once, so a quick second change does not refund it twice' => sub {
+    my ( $s1, $t1, $r2, $r3 ) = descending();
+    my $e = booking( $t1, $s1 );
+    $REFUND_STATUS = 'pending';
+    @refunds = ();
+    my ($run1) = decided( $e, $r2 );
+    ok !through($run1)->{errors}, 'the first change, to $270, completes with its refund pending';
+    my $second = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    is $second->paid_cents($studio), 27000, 'the pending $30 already counts as given back';
+    my ($run2) = decided( $second, $r3 );
+    ok !through($run2)->{errors}, 'the second change, to $240, completes before Stripe settles the first';
+    is_deeply [ map { $_->{amount} } @refunds ], [ 3000, 3000 ], 'and asks for the $30 more that is owed, not $60';
+    reported( $_, 'succeeded', 'refund.updated' ) for @refunds;
+    my $third = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $second->id } );
+    is $third->paid_cents($studio), 24000, 'Stripe settling them adds nothing twice';
+    $REFUND_STATUS = 'succeeded';
+};
+
+subtest 'a pending refund that fails is taken back off what was paid' => sub {
+    my ( $s1, $t1, $r2 ) = descending();
+    my $e = booking( $t1, $s1 );
+    $REFUND_STATUS = 'pending';
+    @refunds = ();
+    ok !through( ( decided( $e, $r2 ) )[0] )->{errors}, 'the change completes with its refund pending';
+    my $new = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    is $new->paid_cents($studio), 27000, 'the pending refund counts';
+    my $payment = $e->payment($studio);
+    my $failed  = { id => $refunds[0]{_refund_id}, status => 'failed', amount => 3000, failure_reason => 'declined' };
+    $payment = Registry::DAO::Payment->find( $studio, { id => $payment->id } );
+    is $payment->settle_pending_refund( $studio, $failed ), 'failed', 'Stripe says it failed';
+    is $new->paid_cents($studio), 30000, 'so it is not counted, and the $30 is owed again';
+    $REFUND_STATUS = 'succeeded';
+};
+
+subtest 'a refund recorded as succeeded that Stripe reports failed is taken back' => sub {
+    my ( $s1, $t1, $r2 ) = descending();
+    my $e = booking( $t1, $s1 );
+    @refunds = ();
+    ok !through( ( decided( $e, $r2 ) )[0] )->{errors}, 'the change completes';
+    my $new = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    is $new->paid_cents($studio), 27000, 'the refund counts';
+    reported( $refunds[0], 'failed', 'refund.failed' );
+    is $new->paid_cents($studio), 30000, 'refund.failed takes it back';
+    ok admin_alerts(qr/refund .*failed/i), 'and the admins are told';
 };
 
 done_testing;

@@ -2231,6 +2231,9 @@ SQL
             $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('failed_refunds',
                     COALESCE(metadata->'failed_refunds', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
                  WHERE id = ?}, $refund->{id}, $refund->{status} // 'unknown', $id );
+            # Whatever was recorded of it as given back is taken back: it was not.
+            require Registry::DAO::Entitlement;
+            Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
             $self->record_refund_failure( $db, "Stripe refund $refund->{id} on payment $id is "
                 . ( $refund->{status} // 'unknown' )
                 . ( defined $refund->{failure_reason} ? " ($refund->{failure_reason})" : '' ) );

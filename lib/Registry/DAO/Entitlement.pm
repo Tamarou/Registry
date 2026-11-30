@@ -783,6 +783,15 @@ their failures. It keeps its units and stays in effect while past due.
         return $self;
     }
 
+    # Takes back what was recorded of Stripe refund $stripe_refund_id, which
+    # failed or was canceled: the money did not go back. Returns the rows
+    # removed, each { entitlement_id, amount_cents }.
+    sub reverse_refund ( $class, $db, $stripe_refund_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{DELETE FROM entitlement_refunds WHERE stripe_refund_id = ? RETURNING entitlement_id, amount_cents},
+            $stripe_refund_id )->hashes->to_array;
+    }
+
     # Cents refunded against it so far by partial refunds.
     method refunded_cents ($db) {
         $db = $db->db if $db isa Registry::DAO;

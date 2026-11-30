@@ -62,6 +62,15 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     # What the entitlement's chain has paid so far reaching nothing ends the
     # chain's current entitlement as refunded.
     method _apply ( $db, $refund ) {
+        # One that failed or was canceled gave nothing back, whatever was recorded of it when it was asked for.
+        if ( ( $refund->{status} // '' ) =~ /\A(?:failed|canceled)\z/ ) {
+            my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            Registry::DAO::Notification->alert_admins( $db, 'A refund Registry counted as made has failed',
+                sprintf( 'Stripe says refund %s of %d cents is %s, so it is no longer counted as paid back to the %d booking(s) it was recorded against. '
+                    . 'Check the charge in the studio\'s Stripe dashboard.', $refund->{id}, $refund->{amount} // 0, $refund->{status}, scalar @$undone ),
+                { refund_id => $refund->{id} } ) if @$undone;
+            return;
+        }
         return unless ( $refund->{status} // '' ) eq 'succeeded';
         my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $refund->{amount} // '';
         return unless $amount;

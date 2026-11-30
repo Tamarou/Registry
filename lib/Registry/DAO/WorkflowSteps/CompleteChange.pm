@@ -199,10 +199,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                             idempotency_key => $ask->{idempotency_key},
                             metadata        => { entitlement_id => $ask->{entitlement_id}, payment_id => $current->id },
                         } )->then( sub ($refund) {
-                            # Stripe has confirmed it: recorded now, not when its webhook arrives, so a change
-                            # made before then counts what was paid so far net of it. The webhook adds nothing.
+                            # Recorded as Stripe answers, not when its webhook arrives, so a change made before
+                            # then counts what was paid so far net of it. One still pending counts too: if it
+                            # fails, Stripe's report of that takes the row back (Entitlement->reverse_refund).
                             $e->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund->{id},
-                                payment_id => $current->id } ) if ( $refund->{status} // '' ) eq 'succeeded';
+                                payment_id => $current->id } ) if ( $refund->{status} // '' ) =~ /\A(?:succeeded|pending|requires_action)\z/;
                             return $refund;
                         } );
                     } );
