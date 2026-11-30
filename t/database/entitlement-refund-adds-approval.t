@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: The entitlement-refund-adds-approval migration clears registry's stored refund workflow, its runs and their requests.
-# ABOUTME: A run with a request must not stop it (entitlement_requests.workflow_run_id has no cascade); a tenant's copy is left alone.
+# ABOUTME: A run with a request, hold or waitlist offer must not stop it (their workflow_run_id has no cascade); a tenant's copy is left alone.
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
@@ -29,6 +29,11 @@ sub stored_refund () {
     $db->query(q{SET LOCAL session_replication_role = replica});
     $db->query( q{INSERT INTO registry.entitlement_requests (entitlement_id, kind, workflow_run_id, outcome, requested_by)
         VALUES (gen_random_uuid(), 'refund', ?, '{}', gen_random_uuid())}, $run );
+    $db->query( q{INSERT INTO registry.waitlist_entries (resource_id, family_member_id, payer_user_id, workflow_run_id)
+        VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ?)}, $run );
+    my $res = $db->query( q{INSERT INTO registry.resources (name, kind, capacity) VALUES ('Seats', 'finite', 4) RETURNING id} )->hash->{id};
+    $db->query( q{INSERT INTO registry.holds (resource_id, units, workflow_run_id, expires_at)
+        VALUES (?, 1, ?, now() + interval '15 minutes')}, $res, $run );
     $tx->commit;
 }
 sub count ($sql) { $db->query($sql)->array->[0] }
@@ -41,6 +46,7 @@ $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', $change );
 is count(q{SELECT count(*) FROM registry.workflows WHERE slug = 'entitlement-refund'}), 0, 'registry\'s stored workflow is cleared';
 is count('SELECT count(*) FROM registry.workflow_runs'), 0, 'with its runs';
 is count('SELECT count(*) FROM registry.entitlement_requests'), 0, 'and their requests';
+is count('SELECT count(*) FROM registry.holds') + count('SELECT count(*) FROM registry.waitlist_entries'), 0, 'and any hold or waitlist offer naming them';
 is count(q{SELECT count(*) FROM oldcopy.workflows WHERE slug = 'entitlement-refund'}), 1, 'a tenant\'s copy is left as it was';
 
 stored_refund();
