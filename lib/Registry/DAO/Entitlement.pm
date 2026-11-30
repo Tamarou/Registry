@@ -646,25 +646,26 @@ their failures. It keeps its units and stays in effect while past due.
     # chain's (a change payment, then the checkout payments newest chain
     # member first) and the chain member it belongs to, limited to what that
     # member paid by it and has not had refunded, never past what its payment
-    # has left. Adds up to less than $cents when the chain has not paid so much.
-    # shortcut: refunds recorded against a member count against its checkout
-    # payment, since entitlement_refunds does not name the payment yet; once
-    # T24's payment_id column is there, use Payment->refunded_on_payment.
+    # has left, and money already owed back on it. Adds up to less than $cents when the chain has not paid so much.
     method refund_sources ( $db, $cents ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
         my @chain = reverse $self->chain($db)->@*;
-        my @from  = $db->query( q{
-            SELECT id AS payment_id, entitlement_id,
-                   amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) - coalesce(refunded_cents, 0) AS cents
+        my @from  = map { {
+            payment_id => $_->{payment_id}, entitlement_id => $_->{entitlement_id},
+            cents      => $_->{cents} - Registry::DAO::Payment->refunded_on_payment( $db, $_->{entitlement_id}, $_->{payment_id} ) - $_->{owed},
+        } } $db->query( q{
+            SELECT id AS payment_id, entitlement_id, refund_owed_cents AS owed,
+                   amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) AS cents
               FROM payments
              WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?) AND metadata->>'purpose' = 'change'
              ORDER BY coalesce(completed_at, created_at) DESC, id
         }, [ map { $_->id } @chain ], Registry::DAO::Payment->_settled_statuses )->hashes->each;
         for my $member ( grep { $_->payment_id } @chain ) {
-            my ($left) = $db->query( q{SELECT amount_cents - coalesce(refunded_cents, 0) FROM payments WHERE id = ?},
+            # What its payment has left to refund, with money already owed back on it not counted.
+            my ($left) = $db->query( q{SELECT amount_cents - coalesce(refunded_cents, 0) - coalesce(refund_owed_cents, 0) FROM payments WHERE id = ?},
                 $member->payment_id )->array->@*;
-            my $own = $member->payment_share_cents - $member->refunded_cents($db);
+            my $own = $member->payment_share_cents - Registry::DAO::Payment->refunded_on_payment( $db, $member->id, $member->payment_id );
             push @from, { payment_id => $member->payment_id, entitlement_id => $member->id,
                 cents => $own < $left ? $own : $left };
         }

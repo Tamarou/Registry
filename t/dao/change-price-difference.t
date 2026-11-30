@@ -24,6 +24,9 @@ use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowStep;
+use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+use Registry::DAO::WorkflowSteps::ApplyStripeRefund;
 use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 
 my $test_db = Test::Registry::DB->new;
@@ -52,6 +55,17 @@ my @refunds;
             payment_intent => $p->{payment_intent}, reason => $p->{reason}, status => 'succeeded',
             metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $p->{$_} ) : () } keys %$p },
         } );
+    };
+}
+
+# What Stripe says of a charge: its amount and what it has refunded. A test sets it per payment intent.
+my %STRIPE_REFUNDED;
+{
+    no warnings 'redefine';
+    *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
+        my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {
+            id => 'ch_' . $id, object => 'charge', amount => $amount, amount_refunded => $STRIPE_REFUNDED{$id} // 0 } } );
     };
 }
 
@@ -360,6 +374,119 @@ subtest 'a transfer keeps the seat count, so a target whose units differ is no t
     my ($fits_session) = $fits->covered_resources($studio)->@*;
     my $e3 = booking( $fits, $fits_session );
     is scalar $e3->change_targets($studio)->@*, 1, 'a target of the same units is offered';
+};
+
+# The step that applies stored Stripe events, in a workflow of its own.
+my $apply_flow = Registry::DAO::Workflow->create( $studio, {
+    name => 'Apply Stripe refund (change test)', slug => 'apply-refund-change-test',
+    description => 'drives ApplyStripeRefund', first_step => 'apply' } );
+Registry::DAO::WorkflowStep->create( $studio, {
+    workflow_id => $apply_flow->id, slug => 'apply', description => 'Apply a stored refund',
+    class => 'Registry::DAO::WorkflowSteps::ApplyStripeRefund' } );
+my $apply_step = Registry::DAO::WorkflowStep->find( $studio, { workflow_id => $apply_flow->id, slug => 'apply' } );
+my ($tenant_id) = $studio->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $SLUG )->array->@*;
+
+# Stripe reports the refund Registry asked for in $ask (one of @refunds), as its event carries it.
+sub reported ($ask) {
+    my $event = 'evt_cpd_' . ++$made;
+    $studio->insert( 'registry.webhook_events', {
+        stripe_event_id => $event, event_type => 'refund.created', account => $ACCOUNT, tenant_id => $tenant_id,
+        payload => { -json => { type => 'refund.created', account => $ACCOUNT, data => { object => {
+            id => "re_reported_$made", object => 'refund', amount => $ask->{amount}, status => 'succeeded',
+            payment_intent => $ask->{payment_intent},
+            metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $ask->{$_} ) : () } keys %$ask } } } } },
+    } );
+    my $run = $apply_flow->new_run($studio);
+    $run->update_data( $studio, { stripe_event_id => $event } );
+    settle( $run->process( $studio, $apply_step, {} ) );
+}
+
+sub refunded_on ( $e, $payment ) { Registry::DAO::Payment->refunded_on_payment( $studio, $e->id, $payment->id ) }
+
+# An entitlement paid 30000 at checkout, and an earlier change's payment of 4000 ($10 fee, $30 difference).
+sub with_earlier_change () {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my $later = Registry::DAO::Payment->create( $studio, { user_id => $e->holder_user_id, amount_cents => 4000,
+        status => 'completed', stripe_payment_intent_id => "pi_cpd_later_" . ++$made . "_$$",
+        metadata => { tenant_slug => $SLUG, purpose => 'change', change_fee_cents => 1000 } } );
+    Registry::DAO::Payment->attach_to_entitlement( $studio, $later->id, $e->id );
+    return ( $e, $target, $later );
+}
+
+subtest 'a refund of a change payment is recorded against the entitlement it paid for' => sub {
+    my ( $e, $target, $later ) = with_earlier_change();
+    my ($run) = decided( $e, $target );
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    my ($ask) = grep { $_->{payment_intent} eq $later->stripe_payment_intent_id } @refunds;
+    ok $ask, 'the later payment is asked for a refund' or return;
+    is $ask->{'metadata[payment_id]'}, $later->id, 'which names the payment, as a refund policy refund does';
+    my $new = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    is $new->paid_cents($studio), 33000, 'it has paid 33000 so far';
+    reported($_) for @refunds;
+    is refunded_on( $e, $later ), 3000, 'Stripe\'s report is recorded against the entitlement, on that payment';
+    is $new->paid_cents($studio), 27000, 'and what was refunded is counted once, so it has paid the new price';
+};
+
+subtest 'a refund of a shared cart payment lands on the child that changed' => sub {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my ( $mum, $a_kid, $b_kid ) = ( person(), person(), person() );
+    my $cart = Registry::DAO::Payment->create( $studio, { user_id => $mum, amount_cents => 60000, status => 'completed',
+        stripe_payment_intent_id => "pi_cpd_cart_$$", metadata => { tenant_slug => $SLUG } } );
+    my @kids = map { Registry::DAO::Entitlement->grant( $studio, { holder_user_id => $_, payer_user_id => $mum,
+        offer_version_id => $v->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z',
+        resource_id => $session->id, units => 1, payment_id => $cart->id, payment_share_cents => 30000 } ) } $a_kid, $b_kid;
+    my ($run) = decided( $kids[0], $target );
+    $run->update_data( $studio, { user => { id => $mum } } );
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is scalar @refunds, 1, 'one refund is asked of the cart payment' or return;
+    reported( $refunds[0] );
+    is refunded_on( $kids[0], $cart ), 3000, 'it is recorded against the child who changed';
+    is refunded_on( $kids[1], $cart ), 0, 'and not against the sibling';
+    is reread( $kids[1] )->paid_cents($studio), 30000, 'whose place is still paid in full';
+};
+
+subtest 'a drop refunds what was paid for the place, not the change fee' => sub {
+    my ( $e ) = with_earlier_change();
+    my $requests = Registry::DAO::WorkflowSteps::ApplyRefundPolicy->request( $studio, $e );
+    is_deeply [ map { $_->{amount_cents} } @$requests ], [ 30000, 3000 ],
+        'the checkout share and the change payment less its fee';
+};
+
+subtest 'a payment owing a capacity refund is not asked for more than it has left' => sub {
+    my ( $e, $target, $later ) = with_earlier_change();
+    $studio->query( 'UPDATE payments SET refund_owed_cents = 500 WHERE id = ?', $later->id );
+    is_deeply [ map { [ $_->{payment_id} eq $later->id ? 'later' : 'checkout', $_->{cents} ] } $e->refund_sources( $studio, 6000 )->@* ],
+        [ [ later => 2500 ], [ checkout => 3500 ] ], 'it gives 2500, what is not owed already, and the rest comes from the checkout';
+    my ($run) = decided( $e, $target );
+    @refunds = ();
+    my $done = through($run);
+    ok !$done->{errors}, 'the change still completes' or diag explain $done;
+};
+
+subtest 'a refund is cut to what Stripe still holds, and the admins are told' => sub {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my $checkout = $e->payment($studio);
+    $STRIPE_REFUNDED{ $checkout->stripe_payment_intent_id } = 29000;
+    my ($run) = decided( $e, $target );
+    @refunds = ();
+    my $done = through($run);
+    delete $STRIPE_REFUNDED{ $checkout->stripe_payment_intent_id };
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    is_deeply [ map { $_->{amount} } @refunds ], [1000], 'Stripe has 1000 of the charge left, so 1000 is asked';
+    ok scalar( grep { $_->{subject} // '' eq 'Stripe and Registry disagree on a refund' } $studio->select( 'notifications', '*' )->hashes->each ),
+        'and the admins are told the two differ';
 };
 
 done_testing;

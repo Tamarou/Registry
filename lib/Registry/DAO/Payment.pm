@@ -918,10 +918,12 @@ field $_stripe_client = undef;
 
     # The schedules whose instalment set still has a row owed.
     # The payments of entitlement $entitlement_id that took money besides the
-    # one that created it (instalment and change payments), oldest first.
+    # one that created it (instalment and change payments), oldest first. A
+    # change payment's amount is what it paid for the place: its fee (metadata
+    # change_fee_cents) is the studio's charge for changing and is never refunded.
     sub paid_rows ( $class, $db, $entitlement_id ) {
         return $db->query( q{
-            SELECT id, amount_cents FROM payments
+            SELECT id, amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) AS amount_cents FROM payments
              WHERE entitlement_id = ? AND status = ANY(?)
              ORDER BY coalesce(completed_at, created_at), instalment_seq NULLS LAST, id
         }, $entitlement_id, $class->_settled_statuses )->hashes->to_array;

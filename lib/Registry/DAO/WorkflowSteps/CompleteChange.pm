@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
     use Registry::DAO::Payment;
+    use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
     use Registry::PriceOps::Hold;
     use List::Util ();
@@ -158,22 +159,30 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $done = $refund->{made} ? {} : $self->_stay(
             sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
             $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100 );
-        my $current;
+        my ( $current, $failed_key );
         my $chain = Mojo::Promise->resolve;
         for my $ask ( $refund->{refunds}->@* ) {
             $chain = $chain->then( sub {
                 $current = Registry::DAO::Payment->find( $db, { id => $ask->{payment_id} } );
-                return $current->refund_async( $db, {
-                    amount_cents    => $ask->{amount_cents},
-                    idempotency_key => $ask->{idempotency_key},
-                    metadata        => { entitlement_id => $ask->{entitlement_id} },
-                } );
+                $failed_key = $ask->{idempotency_key};
+                my $e = Registry::DAO::Entitlement->find( $db, { id => $ask->{entitlement_id} } );
+                # Cut to what Stripe still holds of the charge, as a refund policy refund is.
+                return Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
+                    { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } )
+                    ->then( sub ($cents) {
+                        return unless $cents;
+                        return $current->refund_async( $db, {
+                            amount_cents    => $cents,
+                            idempotency_key => $ask->{idempotency_key},
+                            metadata        => { entitlement_id => $ask->{entitlement_id}, payment_id => $current->id },
+                        } );
+                    } );
             } );
         }
         return $chain->then(
             sub ($) { $done },
             sub ($error) {
-                $current->record_refund_failure( $db, $error, undef ) if $current;
+                $current->record_refund_failure( $db, $error, $failed_key ) if $current;
                 return { %$done, retry => sprintf( "change refund on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) };
             },
         );
