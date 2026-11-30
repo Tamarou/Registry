@@ -27,6 +27,11 @@ use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 use Registry::Job::InstalmentSchedule;
 
+# Every warning is kept, so the output stays clean: a test that expects one takes it.
+my @warned;
+$SIG{__WARN__} = sub { push @warned, @_ };
+sub take_warnings () { my @w = @warned; @warned = (); return @w }
+
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
@@ -335,6 +340,11 @@ subtest 'an active schedule keeps the phase running and re-prices what follows' 
     @updates = ();
     through($run);
     my ($u) = @updates or return fail 'Stripe was not told';
+    my @w = take_warnings();
+    like $w[0], qr/\AStripe will charge schedule \Q$c->{schedule}\E's instalments on /, 'the dates Stripe will charge differ from the ones stored, and that is said' or diag explain \@w;
+    my $charged = Registry::DAO::Payment::schedule_charge_dates( monthly => $SCHEDULE{ $c->{schedule} }, undef );
+    is_deeply $studio->query( q{SELECT due_date::text FROM payments WHERE stripe_schedule_id = ? AND instalment_seq > 2 ORDER BY instalment_seq}, $c->{schedule} )->arrays->flatten->to_array,
+        [ @$charged[ 1, 2 ] ], 'the rows still to come now carry Stripe\'s dates, not the ones they had';
     is_deeply { map { $_ => $u->{$_} } grep { /\Aphases\[0\]/ } keys %$u },
         { 'phases[0][start_date]' => $at[0]->epoch, 'phases[0][end_date]' => $at[1]->epoch,
           'phases[0][proration_behavior]' => 'none', 'phases[0][items][0][price]' => 'price_running' },
@@ -519,6 +529,7 @@ subtest 'instalments that cannot be settled against are put to the admins, not d
     my @told = told($subject)->@*;
     is scalar @told - $before, 1, 'and the admins hear there was nothing to settle against';
     like $told[-1], qr/no instalments left/, 'in those words';
+    like( ( take_warnings() )[0], qr/\AStripe will charge schedule /, 'the stale due dates it was given are replaced by Stripe\'s, and that is said' );
 
     my $d = booking( 27000, 18000 );
     my ($run2) = decided($d);
@@ -529,6 +540,7 @@ subtest 'instalments that cannot be settled against are put to the admins, not d
     @told = told($subject)->@*;
     is scalar @told - $before, 2, 'a settlement that takes more off than the refund decided is told as well';
     ok +( grep { /more off than the refund decided \(0 cents\)/ } @told ), 'saying so';
+    take_warnings();
 };
 
 sub bigger ( $price, $target, %o ) { booking( $price, $target, count => 11, %o ) }
@@ -567,5 +579,23 @@ subtest 'a cheaper move leaves no part between nothing and Stripe\'s minimum' =>
     through($run3);
     is_deeply owed($e), [ (200) x 10 ], 'parts that reach the minimum are spread evenly as before';
 };
+
+subtest 'dates are read from the phases Stripe returns, however many it leaves out' => sub {
+    my $c = booking( 24000, 30000, count => 4 );
+    my $row = sub ($seq) { $studio->query( q{SELECT id FROM payments WHERE stripe_schedule_id = ? AND instalment_seq = ?}, $c->{schedule}, $seq )->array->[0] };
+    my $dates = sub { [ map { $studio->query( q{SELECT due_date::text FROM payments WHERE id = ?}, $row->($_) )->array->[0] } 2 .. 4 ] };
+    $studio->query( 'UPDATE payments SET due_date = ? WHERE id = ?', "2027-0" . ( $_ + 0 ) . "-10", $row->($_) ) for 2 .. 4;
+    Registry::DAO::Payment->complete_instalment( $studio, $row->(2), 'pi_gone_by', 'in_gone_by' );
+    # Stripe's schedule no longer lists the phase that billed part two: it starts at part three, a day later than stored.
+    my $now = { id => $c->{schedule}, status => 'active', phases => [ {
+        start_date => Registry::DAO::Payment::_epoch_for_date('2027-03-11'), end_date => Registry::DAO::Payment::_epoch_for_date('2027-05-11'),
+        items => [ { price => 'price_x' } ] } ] };
+    Registry::DAO::Payment->_follow_stripe_dates( $studio, $c->{entitlement}, { cadence => 'monthly' }, $c->{schedule}, $now );
+    is scalar( take_warnings() ), 1, 'the change in dates is said';
+    is_deeply $dates->(), [ '2027-02-10', '2027-03-11', '2027-04-11' ],
+        'the part that was billed keeps its date and the parts to come follow the phases Stripe returned';
+};
+
+is_deeply [ take_warnings() ], [], 'nothing else was warned';
 
 done_testing;
