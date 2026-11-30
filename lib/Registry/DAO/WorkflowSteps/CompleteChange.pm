@@ -13,6 +13,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     use Registry::DAO::Payment;
     use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
+    use Registry::DAO::WorkflowSteps::DecideChange;
     use Registry::PriceOps::Hold;
     use List::Util ();
     use Mojo::Promise;
@@ -92,21 +93,40 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
         # Read again now it is locked, so convert sees its current state.
         $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
+        my $owes  = $self->_refund_decided( $db, $run, $data, $entitlement, $change );
         my $moved = $entitlement;
         if ( my $to = $change->{transfer} ) { $moved = $self->_transfer( $db, $hold, $entitlement, $to ) }
         else                                { $hold->convert( $db, $entitlement ) }
         Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $moved->id ) if ref $payment;
-        my $refund = $self->_refund_owed( $db, $run, $data, $moved );
+        my $refund = $self->_refund_owed( $db, $run, $moved, $owes );
         $tx->commit if $tx;
         return $refund ? $self->_refund( $db, $run, $refund ) : {};
+    }
+
+    # The refund the change owes, decided again now the entitlement is locked: what was paid so
+    # far may have changed since decide (another change's refund confirmed meanwhile), and the
+    # refund is never more than was decided. Nothing if the move no longer prices as decided.
+    method _refund_decided ( $db, $run, $data, $entitlement, $change ) {
+        my $stored = ref $data->{change_outcome} eq 'HASH' ? $data->{change_outcome}{refund_cents} // 0 : 0;
+        return 0 unless $stored;
+        my $to  = $change->{transfer}
+            ? Registry::DAO::OfferVersion->find( $db, { id => $change->{transfer}{offer_version_id} } )
+            : $entitlement->offer_version($db);
+        my $now = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to );
+        if ( $now->{errors} ) {
+            Registry::DAO::Notification->alert_admins( $db, 'A change no longer prices as it was decided',
+                sprintf( 'Booking %s changed on run %s, but now %s, so the %d cents it was owed back were not refunded.',
+                    $entitlement->id, $run->id, lcfirst( $now->{errors}[0] ), $stored ),
+                { workflow_run_id => $run->id } );
+            return 0;
+        }
+        return $now->{refund_cents} < $stored ? $now->{refund_cents} : $stored;
     }
 
     # What the decided refund_cents gives back, from the latest payments of what was paid for
     # $moved, each limited to its own share; recorded on the run in the move's own transaction.
     # Short of what was decided is told to the admins: Stripe holds what was paid.
-    method _refund_owed ( $db, $run, $data, $moved ) {
-        my $outcome = $data->{change_outcome};
-        my $owed    = ref $outcome eq 'HASH' ? $outcome->{refund_cents} // 0 : 0;
+    method _refund_owed ( $db, $run, $moved, $owed ) {
         return undef unless $owed;
         my $sources = $moved->refund_sources( $db, $owed );
         my $short   = $owed - List::Util::sum0( map { $_->{cents} } @$sources );
@@ -175,6 +195,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                             amount_cents    => $cents,
                             idempotency_key => $ask->{idempotency_key},
                             metadata        => { entitlement_id => $ask->{entitlement_id}, payment_id => $current->id },
+                        } )->then( sub ($refund) {
+                            # Stripe has confirmed it: recorded now, not when its webhook arrives, so a change
+                            # made before then counts what was paid so far net of it. The webhook adds nothing.
+                            $e->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund->{id},
+                                payment_id => $current->id } ) if ( $refund->{status} // '' ) eq 'succeeded';
+                            return $refund;
                         } );
                     } );
             } );

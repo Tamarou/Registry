@@ -49,9 +49,10 @@ my @refunds;
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
-        push @refunds, $p;
+        my $id = 're_cpd_' . ( @refunds + 1 ) . "_$$";
+        push @refunds, { %$p, _refund_id => $id };
         Mojo::Promise->resolve( {
-            id => 're_cpd_' . @refunds, object => 'refund', amount => $p->{amount}, currency => 'usd',
+            id => $id, object => 'refund', amount => $p->{amount}, currency => 'usd',
             payment_intent => $p->{payment_intent}, reason => $p->{reason}, status => 'succeeded',
             metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $p->{$_} ) : () } keys %$p },
         } );
@@ -392,7 +393,7 @@ sub reported ($ask) {
     $studio->insert( 'registry.webhook_events', {
         stripe_event_id => $event, event_type => 'refund.created', account => $ACCOUNT, tenant_id => $tenant_id,
         payload => { -json => { type => 'refund.created', account => $ACCOUNT, data => { object => {
-            id => "re_reported_$made", object => 'refund', amount => $ask->{amount}, status => 'succeeded',
+            id => $ask->{_refund_id}, object => 'refund', amount => $ask->{amount}, status => 'succeeded',
             payment_intent => $ask->{payment_intent},
             metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $ask->{$_} ) : () } keys %$ask } } } } },
     } );
@@ -426,10 +427,10 @@ subtest 'a refund of a change payment is recorded against the entitlement it pai
     ok $ask, 'the later payment is asked for a refund' or return;
     is $ask->{'metadata[payment_id]'}, $later->id, 'which names the payment, as a refund policy refund does';
     my $new = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
-    is $new->paid_cents($studio), 33000, 'it has paid 33000 so far';
+    is $new->paid_cents($studio), 27000, 'Stripe confirmed the refunds, so it has paid the new price already';
     reported($_) for @refunds;
     is refunded_on( $e, $later ), 3000, 'Stripe\'s report is recorded against the entitlement, on that payment';
-    is $new->paid_cents($studio), 27000, 'and what was refunded is counted once, so it has paid the new price';
+    is $new->paid_cents($studio), 27000, 'and Stripe\'s later report of them counts nothing twice';
 };
 
 subtest 'a refund of a shared cart payment lands on the child that changed' => sub {
@@ -487,6 +488,46 @@ subtest 'a refund is cut to what Stripe still holds, and the admins are told' =>
     is_deeply [ map { $_->{amount} } @refunds ], [1000], 'Stripe has 1000 of the charge left, so 1000 is asked';
     ok scalar( grep { $_->{subject} // '' eq 'Stripe and Registry disagree on a refund' } $studio->select( 'notifications', '*' )->hashes->each ),
         'and the admins are told the two differ';
+};
+
+subtest 'two quick changes refund what is owed once, before Stripe reports either' => sub {
+    my ( undef, $t3 ) = offered(24000);
+    my ( undef, $t2 ) = offered( 27000, change( { offer_ids => [ $t3->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ( $s1, $t1 ) = offered( 30000, change( { offer_ids => [ $t2->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($r2) = $t2->covered_resources($studio)->@*;
+    my ($r3) = $t3->covered_resources($studio)->@*;
+    my $e = booking( $t1, $s1 );
+
+    @refunds = ();
+    my ($run1) = decided( $e, $r2 );
+    ok !through($run1)->{errors}, 'the first change, to $270, completes';
+    is_deeply [ map { $_->{amount} } @refunds ], [3000], 'and refunds $30';
+    my $second = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $e->id } );
+    is $second->paid_cents($studio), 27000, 'Stripe has confirmed it, so what was paid is already $270';
+
+    my ($run2) = decided( $second, $r3 );
+    ok !through($run2)->{errors}, 'the second change, to $240, completes before any webhook';
+    is_deeply [ map { $_->{amount} } @refunds ], [ 3000, 3000 ], 'and refunds the $30 more that is owed, not $60';
+
+    reported($_) for @refunds;
+    my $third = Registry::DAO::Entitlement->find( $studio, { transferred_from_entitlement_id => $second->id } );
+    is $third->paid_cents($studio), 24000, 'the webhooks arriving later change nothing';
+    is $studio->query( q{SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds WHERE entitlement_id = ANY(?)},
+        [ map { $_->id } $e, $second, $third ] )->array->[0], 6000, 'each refund is recorded once';
+};
+
+subtest 'a refund that arrives between decide and complete lowers what the change refunds' => sub {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    is outcome($run)->{refund_cents}, 3000, 'decide owes $30 back';
+    $run = charged( held($run) );
+    $e->record_refund( $studio, { amount_cents => 2000, stripe_refund_id => "re_goodwill_$$", payment_id => $e->payment_id } );
+    @refunds = ();
+    ok !completed($run)->{errors}, 'the change completes';
+    is_deeply [ map { $_->{amount} } @refunds ], [1000], 'with $20 already given back, only the $10 still owed is refunded';
 };
 
 done_testing;
