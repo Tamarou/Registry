@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowStep) {
+    use List::Util ();
     use Registry::DAO::Entitlement;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
@@ -60,6 +61,9 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
         my $mode = Registry::DAO::OfferVersion->price_difference_for($policy);
         return { errors => ['This booking can move only to the same price'] } if $mode eq 'same_price_only' && $difference;
         my $refund = $mode eq 'charge_and_refund' && $difference < 0 ? -$difference : 0;
+        # Refused before any charge, not after the move: Stripe is asked only for what the card can give back.
+        return { errors => ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the studio.'] }
+            if $refund && List::Util::sum0( map { $_->{cents} } $entitlement->refund_sources( $db, $refund )->@* ) < $refund;
         return {
             difference_cents => $difference,
             fee_cents        => $fee,

@@ -39,6 +39,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             return $self->_refund( $db, $run, $data->{change_refund} );
         }
         return {} if $hold->state eq 'converted';
+        # What was priced is what is held: decide and hold agree on the place, and so must this.
+        return $self->_stay('The place held is not the one that was priced')
+            if ref $data->{change_outcome} eq 'HASH' && ( $data->{change_outcome}{target_occurrence_id} // '' ) ne $hold->resource_id;
 
         # Whoever completes it must be allowed to change this booking, as at
         # choose, hold and pay; the controller puts the requester on the run.

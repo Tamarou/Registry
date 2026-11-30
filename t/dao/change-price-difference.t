@@ -604,4 +604,41 @@ subtest 'a paid change that cannot be made refunds the difference and keeps only
     }
 };
 
+subtest 'a change whose refund cannot be covered is refused before anything is charged' => sub {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    $studio->query( 'UPDATE payments SET refund_owed_cents = 29000 WHERE id = ?', $e->payment_id );
+    my ( $run, $decision ) = decided( $e, $target );
+    is_deeply $decision->{errors}, ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the studio.'],
+        'decide refuses, in words';
+    ok !reload($run)->data->{change_outcome}, 'and records no outcome';
+    $run->update_data( $studio, { change_outcome => { target_occurrence_id => $target->id } } );
+    is_deeply $run->process( $studio, step('hold-target'), {} )->{errors}, $decision->{errors}, 'hold-target refuses as well, for the same reason';
+    is $studio->select( 'holds', 'count(*)', { workflow_run_id => $run->id } )->array->[0], 0, 'no seat is held';
+
+    my ( $s2, $v2 ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_only' ) );
+    my $e2 = booking( $v2, $s2 );
+    $studio->query( 'UPDATE payments SET refund_owed_cents = 29000 WHERE id = ?', $e2->payment_id );
+    my ( undef, $ok ) = decided( $e2, $target );
+    ok !$ok->{errors}, 'charge_only owes no refund, so it is not refused';
+};
+
+subtest 'the place held must be the place that was priced' => sub {
+    my ( undef, $to ) = offered(27000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    $run = charged( held($run) );
+    my $outcome = $run->data->{change_outcome};
+    $run->update_data( $studio, { change_outcome => { %$outcome, target_occurrence_id => $session->id } } );
+    @refunds = ();
+    my $done = completed($run);
+    is_deeply $done->{errors}, ['The place held is not the one that was priced'], 'completing is refused';
+    is reread($e)->state, 'active', 'and nothing moved';
+    is_deeply \@refunds, [], 'nor was anything refunded';
+};
+
 done_testing;
