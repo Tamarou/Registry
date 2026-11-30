@@ -8,7 +8,6 @@ use warnings;
 use lib qw(lib t/lib);
 use POSIX ();
 use Test::More;
-use Minion;
 use Mojo::IOLoop;
 use Mojo::JSON qw( encode_json decode_json );
 use Test::Registry::DB;
@@ -265,11 +264,14 @@ subtest 'the note reaches the family, in the email body and not across lines of 
 subtest 'a resume that cannot be queued is put before the admins, as a decision' => sub {
     my ( $e, $paid, $run, $request ) = parked();
     my $t = decision_page( $admin, $request );
-    {
-        no warnings 'redefine';
-        local *Minion::enqueue = sub { die "queue is down\n" };
-        $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )->status_is(302);
-    }
+    # A real failure: the database refuses the job row.
+    my ($queue_schema) = $db->query( q{SELECT schemaname FROM pg_tables WHERE tablename = 'minion_jobs'} )->array->[0];
+    $db->query( qq{CREATE FUNCTION $queue_schema.ed_queue_down() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'queue is down'; END \$\$} );
+    $db->query( qq{CREATE TRIGGER ed_queue_down BEFORE INSERT ON $queue_schema.minion_jobs FOR EACH ROW
+                   WHEN (NEW.task = 'continue_workflow_run') EXECUTE FUNCTION $queue_schema.ed_queue_down()} );
+    $t->post_ok( form_of($t)->attr('action') => form => { request_id => $request->id, decision => 'approve', note => '' } )->status_is(302);
+    $db->query("DROP TRIGGER ed_queue_down ON $queue_schema.minion_jobs");
+    $db->query("DROP FUNCTION $queue_schema.ed_queue_down()");
     is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'approved', 'the decision stands';
     my ($told) = $db->query( q{SELECT subject, message FROM notifications WHERE user_id = ? AND metadata->>'workflow_run_id' = ?},
         $admin->id, $run->id )->hashes->each;
