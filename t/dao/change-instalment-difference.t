@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Mojo::Promise;
+use DateTime;
 use Test::Registry::DB;
 use Test::Registry::Offers qw( instalment_plan );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
@@ -101,9 +102,9 @@ sub reload ($run) { Registry::DAO::WorkflowRun->find( $studio, { id => $run->id 
 sub booking ( $price, $target_price, %o ) {
     my $session = make_session($studio);
     my $to = session_offer( $studio, $session, price_cents => $target_price,
-        payment_plans => [ instalment_plan() ],
+        payment_plans => [ instalment_plan( count => $o{count} // 3 ) ],
         policies => { refund => { kind => 'none' }, missed_payment => { kind => 'keep_and_owe' } } );
-    my $c = instalment_checkout( $studio, slug => $SLUG, price_cents => $price, change => {
+    my $c = instalment_checkout( $studio, slug => $SLUG, price_cents => $price, count => $o{count} // 3, change => {
         kind => 'window', window_hours => 48, fee_cents => $o{fee} // 0,
         targets => { offer_ids => [ $to->offer_id ] }, price_difference => $o{mode} // 'charge_and_refund' } );
     $c->{schedule} = $c->{payment}->schedule_instalments_for( $studio, $c->{entitlement} );
@@ -304,6 +305,89 @@ subtest 'a schedule Stripe cancels is told once, and not when Registry did' => s
     through($run2);
     Registry::Job::InstalmentSchedule->new->act_on( $studio, moved_to($d), 'cancel_instalment_schedule' );
     ok !Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $studio, $d->{schedule} ), 'one it asked for is not';
+};
+
+subtest 'an active schedule keeps the phase running and re-prices what follows' => sub {
+    my $c = booking( 24000, 30000, count => 4 );
+    is_deeply owed($c), [ 6000, 6000, 6000 ], 'three parts after the first, of $60';
+    # Part two was charged ten days ago; part three is due in twenty and part four in fifty (Stripe's dates, as stored).
+    my $noon = sub ($days) { DateTime->today( time_zone => 'UTC' )->add( days => $days )->add( hours => 12 ) };
+    my @at = map { $noon->($_) } -10, 20, 50;
+    $studio->query( 'UPDATE payments SET due_date = ? WHERE stripe_schedule_id = ? AND instalment_seq = ?', $at[ $_ - 2 ]->ymd, $c->{schedule}, $_ ) for 2 .. 4;
+    paid_part($c);
+    # One phase of three months from part two: Stripe's schedule is active, part two billed.
+    $SCHEDULE{ $c->{schedule} } = { %{ $SCHEDULE{ $c->{schedule} } }, status => 'active',
+        current_phase => { start_date => $at[0]->epoch, end_date => $at[0]->clone->add( months => 3 )->epoch },
+        phases => [ { start_date => $at[0]->epoch, end_date => $at[0]->clone->add( months => 3 )->epoch,
+            items => [ { price => 'price_running', quantity => 1 } ] } ] };
+    my ( $run, $decision ) = decided($c);
+    ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
+    is $run->data->{change_outcome}{schedule_delta_cents}, 6000, 'a $240 booking moving to $300 is $60 dearer';
+    @updates = ();
+    through($run);
+    my ($u) = @updates or return fail 'Stripe was not told';
+    is_deeply { map { $_ => $u->{$_} } grep { /\Aphases\[0\]/ } keys %$u },
+        { 'phases[0][start_date]' => $at[0]->epoch, 'phases[0][end_date]' => $at[1]->epoch,
+          'phases[0][proration_behavior]' => 'none', 'phases[0][items][0][price]' => 'price_running' },
+        'the running phase is kept as it is and ends where part three begins';
+    is $u->{'phases[1][start_date]'}, $at[1]->epoch, 'the new phase starts there, not before';
+    is $u->{'phases[1][iterations]'}, 2, 'for the two parts that are left';
+    is $u->{'phases[1][items][0][price_data][unit_amount]'}, 9000, 'each $30 dearer';
+    is $u->{'phases[1][proration_behavior]'}, 'none', 'with no proration';
+    ok !exists $u->{'phases[2][start_date]'}, 'and no phase after it';
+    is_deeply owed($c), [ 6000, 9000, 9000 ], 'the part Stripe has billed keeps its price';
+};
+
+subtest 'an update Stripe refuses leaves the rows as Stripe has them, and is asked again' => sub {
+    my $c = booking( 27000, 30000 );
+    my ($run) = decided($c);
+    my $refuse = 1;
+    my $real   = \&Registry::Service::Stripe::update_subscription_schedule_async;
+    my $done;
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::update_subscription_schedule_async = sub ( $s, $id, $p ) {
+            return Mojo::Promise->reject("Stripe api_error: try again\n") if $refuse--;
+            return $real->( $s, $id, $p );
+        };
+        my $held = $run->process( $studio, step('hold-target'), {} );
+        die "hold refused: @{ $held->{errors} }" if $held->{errors};
+        # The step's own answer, which the driver reads: a run's process keeps only what is data.
+        $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    }
+    like $done->{retry}, qr/resettle on run \Q@{[ $run->id ]}\E failed/, 'the driver is asked to retry';
+    is_deeply owed($c), [ 9000, 9000 ], 'and the rows still hold what Stripe will charge';
+    is moved_to($c)->state, 'active', 'though the place has moved';
+    @updates = ();
+    my $again = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    ok !$again->{retry} && !$again->{errors}, 'the next return settles' or diag explain $again;
+    is_deeply owed($c), [ 10500, 10500 ], 'the rows follow once Stripe has the update';
+    is scalar @updates, 1, 'which is asked once';
+    my $final = settle( reload($run)->process( $studio, step('complete-change'), {} ) );
+    is_deeply owed($c), [ 10500, 10500 ], 'a further return settles nothing twice';
+    is scalar @updates, 1, 'and asks nothing';
+};
+
+subtest 'a dearer price with no instalment left to settle against is refused' => sub {
+    my $c = booking( 27000, 30000 );
+    # Both parts to come already invoiced by Stripe.
+    $studio->query( q{UPDATE payments SET metadata = metadata || '{"stripe_invoice_id":"in_billed"}' WHERE stripe_schedule_id = ?}, $c->{schedule} );
+    my ( $run, $decision ) = decided($c);
+    like $decision->{errors}[0], qr/no instalments left to settle/, 'decide says so';
+    ok !$run->data->{change_outcome}, 'and decides nothing';
+};
+
+subtest 'instalments billed between decide and complete leave the booking where it was' => sub {
+    my $c = booking( 27000, 30000 );
+    my ($run) = decided($c);
+    my $held = $run->process( $studio, step('hold-target'), {} );
+    ok !$held->{errors}, 'the place is held' or diag explain $held;
+    $studio->query( q{UPDATE payments SET metadata = metadata || '{"stripe_invoice_id":"in_late"}' WHERE stripe_schedule_id = ?}, $c->{schedule} );
+    @updates = ();
+    my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    like $done->{errors}[0], qr/billed/, 'the person is told why';
+    ok !moved_to($c), 'the booking has not moved';
+    is_deeply \@updates, [], 'and Stripe was told nothing';
 };
 
 done_testing;
