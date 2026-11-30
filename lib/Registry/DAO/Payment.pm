@@ -471,13 +471,7 @@ field $_stripe_client = undef;
         my $schedule = __PACKAGE__->instalment_schedule_of( $raw, $eid );
         # The schedule itself too, so a cancel Stripe reports is known as ours
         # by its id: a later schedule for the entitlement is not covered.
-        $raw->query( q{
-            UPDATE payments
-               SET metadata = jsonb_set( COALESCE(metadata, '{}'), '{cancelled_schedule_ids}',
-                       COALESCE(metadata->'cancelled_schedule_ids', '[]') || to_jsonb(?::text) )
-             WHERE id = ?
-               AND NOT COALESCE(metadata->'cancelled_schedule_ids', '[]') @> jsonb_build_array(?::text)
-        }, $schedule, $id, $schedule ) if $schedule;
+        __PACKAGE__->mark_schedule_cancel_requested( $raw, $id, $schedule ) if $schedule;
         $txn->commit;
 
         # None recorded: an attempt may still have made one at Stripe before
@@ -749,15 +743,12 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->array->[0];
     }
 
-    # Is $eid an instalments entitlement whose checkout is paid and whose schedule has not been made,
-    # so that it has no instalment rows yet? Changing it now would leave the schedule job to run
-    # for an entitlement that ended.
+    # Is $eid awaiting its schedule (instalment_awaiting_schedule) with no instalment rows at all, in
+    # its chain? Changing it now would leave the schedule job to run for an entitlement that ended.
     sub schedule_not_made ( $class, $db, $eid ) {
-        return $db->query( q{
-            SELECT EXISTS (SELECT 1 FROM entitlements e JOIN payments p ON p.id = e.payment_id
-                            WHERE e.id = ? AND e.plan_kind = 'instalments' AND p.status = 'completed')
-               AND NOT EXISTS (SELECT 1 FROM payments WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL)
-        }, $eid, $class->entitlement_family( $db, $eid ) )->array->[0];
+        return $class->instalment_awaiting_schedule( $db, $eid ) && !$db->query( q{
+            SELECT 1 FROM payments WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL
+        }, $class->entitlement_family( $db, $eid ) )->rows ? 1 : 0;
     }
 
     # The rows of $eid's schedule a change may still re-price, earliest first: owed, not yet
