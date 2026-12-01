@@ -54,7 +54,8 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         unless ($listed) {
             # Listed only with room: one that has filled since it was chosen (while an admin decided) is
             # told so, not mistaken for a place the person never saw.
-            my $chosen = defined $target_id && Registry::DAO::Resource->find( $db, { id => $target_id } );
+            my $chosen = defined $target_id && !ref $target_id && $target_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
+                && Registry::DAO::Resource->find( $db, { id => $target_id } );
             return { stay => 1, errors => ['That session has no room now; choose another'] }
                 if $chosen && $chosen->on_sale($db) && $chosen->free_units($db) < $choose->seats( $db, $entitlement );
             return { stay => 1, errors => ['Choose one of the listed occurrences'] };
