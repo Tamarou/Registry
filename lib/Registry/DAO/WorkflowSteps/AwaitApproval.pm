@@ -51,6 +51,7 @@ class Registry::DAO::WorkflowSteps::AwaitApproval :isa(Registry::DAO::WorkflowSt
         return { "${kind}_declined" => $request->note // '' } if $request->state eq 'declined';
         # A payment that fell behind while it waited is refused as it would have been at the start; the
         # window is judged when it was asked, not when an admin got to it.
+        return { change_refused => 'This booking has ended and cannot be changed' } if $kind eq 'change' && !$booking;
         if ( $kind eq 'change' && ( my $refusal = Registry::DAO::WorkflowSteps::ChooseChangeTarget->refusal( $db, $booking, $request->created_at ) ) ) {
             return { change_refused => $refusal };
         }

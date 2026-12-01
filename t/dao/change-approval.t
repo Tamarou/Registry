@@ -336,6 +336,18 @@ subtest 'a booking that ends while pending leaves the run refused' => sub {
     is request_of($run)->state, 'moot', 'and its request is moot';
 };
 
+subtest 'a booking that ended after approval leaves the run refused' => sub {
+    my $c   = instalment_booking('required');
+    my $run = asked($c);
+    driven($run);
+    request_of($run)->decide( $studio, 'approved', $admin->id );
+    $c->{entitlement}->end( $studio, 'refunded', 'dropped' );
+    driven($run);
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run ends';
+    like $after->data->{change_refused}, qr/has ended/, 'refused, with the reason';
+};
+
 subtest 'a request for another booking does not resume the run' => sub {
     my $run   = asked( instalment_booking('required') );
     my $other = instalment_booking(undef);
