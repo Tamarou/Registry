@@ -339,6 +339,41 @@ sub shown_then_filled ($c) {
 }
 sub owed_of ($run) { Registry::DAO::Payment->find( $studio, { id => reload($run)->data->{owed_payment_id} } ) }
 
+subtest 'a change refused at pay cancels the charge it had open' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    my $payment = owed_of($run);
+    @CANCELS = ();
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    is $r->{change_refused}, 'That session has no room now; choose another', 'refused';
+    is_deeply \@CANCELS, [ $payment->stripe_payment_intent_id ], 'its intent was cancelled at Stripe first, so the old form cannot charge';
+};
+
+subtest 'a charge that already succeeded is settled, not refused over' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    my $payment = owed_of($run);
+    $CANCEL_REFUSED = 1;
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    $CANCEL_REFUSED = 0;
+    ok !$r->{change_refused}, 'the run is not refused';
+    is owed_of($run)->status, 'completed', 'the payment is settled';
+    driven($run);
+    ok !moved_to( $c->{entitlement} ), 'the booking could not move, the place being full';
+    ok reload($run)->data->{change_needs_admin}, 'the paid change goes before the admins';
+};
+
+subtest 'a payment still processing at a re-post is not refused' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    $studio->query( q{UPDATE payments SET status = 'processing' WHERE id = ?}, owed_of($run)->id );
+    @CANCELS = ();
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    ok !$r->{change_refused}, 'the run is not refused';
+    is_deeply \@CANCELS, [], 'and nothing was cancelled';
+    is waiting_at($run), 'pay', 'it stays at pay for the payment to settle';
+};
+
 subtest 'an approved run whose person is no longer allowed ends refused, not stuck' => sub {
     my $c   = one_time_booking('required');
     my $run = asked($c);

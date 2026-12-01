@@ -35,6 +35,7 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
         # driver placed ran out: a fresh one is taken, checked as hold-target checks it, at the price quoted.
         if ( !defined $form_data->{payment_intent_id} && $self->_hold_lapsed( $db, $run ) ) {
             my $hold = $self->workflow($db)->get_step( $db, { slug => 'hold-target' } )->rehold( $db, $run );
+            return $self->_refuse_after_retiring( $db, $run, $hold ) if $hold->{change_refused};
             return $hold if %$hold;
         }
         # Whoever pays is the one paying now: the booker (see fee_refusal).
@@ -42,11 +43,28 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
         return $self->SUPER::process( $db, $form_data, $run );
     }
 
+    # The run is to end refused, but its charge may be open at Stripe, where the old card form could still
+    # pay it (nobody would then move the booking or be told). Its intent is cancelled first; one that
+    # succeeded meanwhile is settled and the run goes on through complete-change's late-payment path,
+    # and one still settling is waited for.
+    method _refuse_after_retiring ( $db, $run, $refusal ) {
+        my $payment = $self->_run_payment( $db, $run );
+        return $refusal unless $payment && defined $payment->stripe_payment_intent_id
+            && ( $payment->status eq 'pending' || $payment->status eq 'processing' );
+        return $self->_retire_intent( $db, $run, $payment )->then(
+            sub ($paid) { $paid ? {} : $refusal },
+            sub ($why)  { $self->_stay( errors => [ "$why" =~ s/\s+\z//r ] ) },
+        );
+    }
+
     # An approved change run whose payment is not made and whose hold is no longer live.
     method _hold_lapsed ( $db, $run ) {
         my $owed = $run->data->{owed_payment};
         my $id   = ref $owed eq 'HASH' ? $owed->{hold_id} : undef;
         return 0 unless defined $id && !ref $id && !$self->_paid( $db, $run );
+        # A payment still settling is waited for, never refused over: it may yet be paid.
+        my $open = $self->_run_payment( $db, $run );
+        return 0 if $open && $open->status eq 'processing';
         my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
         return 0 unless $asked && $asked->state eq 'approved';
         my $live = Registry::PriceOps::Hold->live_sql('holds');
