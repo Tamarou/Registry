@@ -117,7 +117,7 @@ sub instalment_booking ( $approval ) {
 }
 
 # A holder paying $price once for a session, who may move to a dearer one under a $fee fee: a change that charges.
-sub one_time_booking ( $approval, $fee = 1000 ) {
+sub one_time_booking ( $approval, $fee = 1000, %o ) {
     my $dearer = make_session($studio);
     my $to = session_offer( $studio, $dearer, price_cents => 33000,
         policies => { refund => { kind => 'none' }, missed_payment => { kind => 'end' } } );
@@ -125,11 +125,13 @@ sub one_time_booking ( $approval, $fee = 1000 ) {
     my $from = session_offer( $studio, $session, price_cents => 30000, policies => {
         refund => { kind => 'none' }, missed_payment => { kind => 'end' }, change => policy( $to, approval => $approval, fee => $fee ) } );
     my $holder = person();
+    my $payer = $o{payer} ? person() : undef;
     my $e = Registry::DAO::Entitlement->grant( $studio, {
         holder_user_id => $holder, offer_version_id => $from->id, payment_plan_id => 'pay',
         starts_at => '2020-01-01T00:00:00Z', resource_id => $session->id, units => 1,
+        ( $payer ? ( payer_user_id => $payer ) : () ),
         paid_for( $studio, $SLUG, $holder, 30000 ) } );
-    return { entitlement => $e, who => $holder, target => ( $to->covered_resources($studio)->@* )[0] };
+    return { entitlement => $e, who => $holder, payer => $payer, target => ( $to->covered_resources($studio)->@* )[0] };
 }
 
 # A run of $c's person, asked as the walk asks it through choose-target, choose-destination and decide.
@@ -245,11 +247,58 @@ subtest 'a destination filled while pending stays at hold-target' => sub {
     Registry::PriceOps::Hold->place( $studio, { resource_id => $c->{target}->id, units => $c->{target}->free_units($studio),
         workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } );
     my $result = driven($run);
-    is $result->{result}{stopped_at}, 'hold-target', 'the driver stops at hold-target' or diag explain $result;
-    is waiting_at($run), 'hold-target', 'the run waits there';
-    my $again = reload($run)->process( $studio, reload($run)->next_step($studio), {} );
-    is_deeply $again->{errors}, ['That session has no room now; choose another'], 'with the reason';
+    is $result->{state}, 'finished', 'the driver finishes: there is no step left to choose again at';
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run ends at done';
+    is $after->data->{change_refused}, 'That session has no room now; choose another', 'refused, with the reason';
+    ok !$after->data->{change_hold}, 'no seat is held';
     ok !moved_to( $c->{entitlement} ), 'and the booking has not moved';
+};
+
+# The approval email is read later than the driver's hold lasts.
+sub lapsed ($run) {
+    $studio->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 minute' WHERE workflow_run_id = ?}, $run->id );
+}
+sub live_holds ($run) {
+    my $live = Registry::PriceOps::Hold->live_sql('holds');
+    $studio->query( "SELECT count(*) FROM holds WHERE workflow_run_id = ? AND $live", $run->id )->array->[0];
+}
+
+subtest 'pay takes a fresh hold for an approved change whose hold lapsed' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    is driven($run)->{result}{stopped_at}, 'pay', 'the driver stops at pay';
+    lapsed($run);
+    is live_holds($run), 0, 'the hold has run out';
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    ok !$r->{errors}, 'posting pay is not refused' or diag explain $r;
+    is live_holds($run), 1, 'a fresh hold is taken, under the lock';
+    is reload($run)->data->{owed_payment}{hold_id}, reload($run)->data->{change_hold}{hold_id}, 'the charge names it';
+    my $payment = $c->{entitlement} && $studio->query( q{SELECT id FROM payments WHERE metadata->>'workflow_run_id' = ?}, $run->id )->hash;
+    ok $payment, 'and the charge is started';
+    is $studio->query( q{SELECT amount_cents FROM payments WHERE metadata->>'workflow_run_id' = ?}, $run->id )->array->[0], 4000,
+        'for the amount quoted';
+};
+
+subtest 'pay with the target full finds no room and charges nothing' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    driven($run);
+    lapsed($run);
+    my $other = $change->new_run($studio);
+    Registry::PriceOps::Hold->place( $studio, { resource_id => $c->{target}->id, units => $c->{target}->free_units($studio),
+        workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } );
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    is $r->{change_refused}, 'That session has no room now; choose another', 'the change is refused with the no-room message';
+    is live_holds($run), 0, 'no seat is held';
+    ok !moved_to( $c->{entitlement} ), 'and nothing moved';
+    is $studio->query( q{SELECT count(*) FROM payments WHERE metadata->>'workflow_run_id' = ? AND status = 'completed'}, $run->id )->array->[0], 0, 'nothing was charged';
+    driven($run);
+    ok reload($run)->completed($studio), 'and the run ends at done';
 };
 
 subtest 'a payment that falls outstanding while pending refuses the change' => sub {

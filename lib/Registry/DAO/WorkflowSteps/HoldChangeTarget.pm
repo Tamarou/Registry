@@ -19,7 +19,13 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
     # Nothing to ask a run an admin declined or refused: it only passes through.
     method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
 
-    method process ( $db, $form_data, $run = undef ) {
+    method process ( $db, $form_data, $run = undef ) { $self->_hold( $db, $run, 0 ) }
+
+    # A fresh hold for a run whose own has lapsed before its payer came to pay (an approved change's
+    # email is read at leisure): everything hold-target asks again, the charge not yet taken.
+    method rehold ( $db, $run ) { $self->_hold( $db, $run, 1 ) }
+
+    method _hold ( $db, $run, $rehold ) {
         my $choose = 'Registry::DAO::WorkflowSteps::ChooseChangeTarget';
         return {} if $choose->called_off( $run->data );
         my $tx     = $db->dbh->{AutoCommit} ? $db->begin : undef;
@@ -31,15 +37,19 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         # Once a fee charge started against the hold, whatever became of it,
         # the hold stays: a charge never ends up pointing at a released one.
         return { stay => 1, errors => ['The change fee is already being paid for this occurrence'] }
-            if defined $data->{owed_payment_id};
+            if defined $data->{owed_payment_id} && !$rehold;
         my $entitlement_id = $data->{change_entitlement_id};
         my $entitlement    = $entitlement_id && Registry::DAO::Entitlement->find( $db, { id => $entitlement_id } );
         return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
         # The window may have closed while the page was open; the poster may not be the run's person.
         # Before any hold, so a change the booker must run takes no seats (see fee_refusal).
         # A change an admin approved is judged at the window when it was asked, not when they got to it.
-        my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
-        my $at    = $asked && $asked->state eq 'approved' ? $asked->created_at : undef;
+        my $asked    = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        my $approved = $asked && $asked->state eq 'approved';
+        my $at       = $approved ? $asked->created_at : undef;
+        # What can no longer be had, told to an approved change's person by ending the run: it has no
+        # step left where they could choose again, and its done page offers a new change.
+        my sub gone ($why) { return $approved ? { change_refused => $why } : { stay => 1, errors => [$why] } }
         if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement, $at )
             // $choose->fee_refusal( $entitlement, $data->{user},
                 $entitlement->offer_version($db)->policies->{change}{fee_cents} ) ) {
@@ -56,9 +66,9 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
             # told so, not mistaken for a place the person never saw.
             my $chosen = defined $target_id && !ref $target_id && $target_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
                 && Registry::DAO::Resource->find( $db, { id => $target_id } );
-            return { stay => 1, errors => ['That session has no room now; choose another'] }
+            return gone('That session has no room now; choose another')
                 if $chosen && $chosen->on_sale($db) && $chosen->free_units($db) < $choose->seats( $db, $entitlement );
-            return { stay => 1, errors => ['Choose one of the listed occurrences'] };
+            return gone('Choose one of the listed occurrences');
         }
         my ( $target, $to ) = $listed->@{qw( resource version )};
 
@@ -68,7 +78,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         return { stay => 1, errors => ['Choose where to move this booking'] } unless ref $decided eq 'HASH';
         my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to, $target->id );
         return { stay => 1, errors => $outcome->{errors} } if $outcome->{errors};
-        return { stay => 1, errors => ['The price of that place has changed: choose where to move this booking again'] }
+        return gone('The price of that place has changed: choose where to move this booking again')
             if ( $decided->{target_occurrence_id} // '' ) ne $target_id
             || grep { ( $decided->{$_} // '' ) ne $outcome->{$_} } keys %$outcome;
         if ( my $refusal = $choose->fee_refusal( $entitlement, $data->{user}, $outcome->{charge_cents} ) ) {
@@ -97,7 +107,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         };
         unless ($hold) {
             die $@ unless $@ =~ /units free/;
-            return { stay => 1, errors => ['That session has no room now; choose another'] };
+            return gone('That session has no room now; choose another');
         }
         # Written with the hold, under the run's lock: written after commit, an
         # earlier submit's change_hold could land over a later one's. Not `change`:

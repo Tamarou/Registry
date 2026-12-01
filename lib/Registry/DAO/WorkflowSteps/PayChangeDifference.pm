@@ -7,6 +7,8 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::WorkflowSteps::OneTimePayment) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::EntitlementRequest;
+    use Registry::PriceOps::Hold;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 
     method process ( $db, $form_data, $run = undef ) {
@@ -29,9 +31,26 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
                 $entitlement, $user, $change->{charge_cents} ) ) {
             return { stay => 1, errors => [$refusal] };
         }
+        # An approved change's payer comes when the email is read, which may be after the hold the
+        # driver placed ran out: a fresh one is taken, checked as hold-target checks it, at the price quoted.
+        if ( !defined $form_data->{payment_intent_id} && $self->_hold_lapsed( $db, $run ) ) {
+            my $hold = $self->workflow($db)->get_step( $db, { slug => 'hold-target' } )->rehold( $db, $run );
+            return $hold if %$hold;
+        }
         # Whoever pays is the one paying now: the booker (see fee_refusal).
         $run->update_data( $db, { user_id => $user->{id} } );
         return $self->SUPER::process( $db, $form_data, $run );
+    }
+
+    # An approved change run whose payment is not made and whose hold is no longer live.
+    method _hold_lapsed ( $db, $run ) {
+        my $owed = $run->data->{owed_payment};
+        my $id   = ref $owed eq 'HASH' ? $owed->{hold_id} : undef;
+        return 0 unless defined $id && !ref $id && !$self->_paid( $db, $run );
+        my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        return 0 unless $asked && $asked->state eq 'approved';
+        my $live = Registry::PriceOps::Hold->live_sql('holds');
+        return !$db->query( "SELECT $live FROM holds WHERE id = ? AND workflow_run_id = ?", $id, $run->id )->array->[0];
     }
 
     # The payment names how much of it is the change fee, which is not part of
