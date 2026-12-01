@@ -132,6 +132,35 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $self->_after_move( $db, $run, { change_refund => $refund, change_resettle => $resettle } );
     }
 
+    # A change that was refused or declined takes no payment; if one completes for it anyway (an old card form
+    # confirmed after the run ended, or a charge that was already settling), it is refunded in full and the
+    # admins told, once. Asked again on every drive until Stripe has the refund, under the same key.
+    method settle_late_payment ( $db, $run ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $data = $run->data;
+        return Mojo::Promise->resolve( {} )
+            unless Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off($data);
+        my $id = $data->{owed_payment_id};
+        my $payment = defined $id && !ref $id && $id =~ $UUID && Registry::DAO::Payment->find( $db, { id => $id } );
+        return Mojo::Promise->resolve( {} )
+            unless $payment && $payment->status eq 'completed' && ( $payment->metadata->{workflow_run_id} // '' ) eq $run->id;
+        my $refund = $data->{change_refund};
+        unless ( ref $refund eq 'HASH' ) {
+            $refund = { made => 0, why => 'the change was not made', refunds => [ {
+                payment_id      => $payment->id,
+                entitlement_id  => $data->{change_entitlement_id},
+                amount_cents    => $payment->amount_cents,
+                idempotency_key => 'refund:change:' . $run->id . ':' . $payment->id,
+            } ] };
+            $run->update_data( $db, { change_refund => $refund } );
+            Registry::DAO::Notification->alert_admins( $db, 'A payment was taken for a change that was not made',
+                sprintf( 'Payment %s was completed for a change that was refused or declined, so the booking was not moved. '
+                    . 'Registry is refunding it in full; the platform fee is kept.', $payment->id ),
+                { workflow_run_id => $run->id, payment_id => $payment->id } );
+        }
+        return $self->_refund( $db, $run, $refund );
+    }
+
     # What is asked of Stripe once the move is committed, under keys so each return asks it once: the
     # schedule that bills the rest of a transfer's instalments is re-pointed and re-priced, then
     # what the change refunds is refunded. A failure is handed to the driver to retry.

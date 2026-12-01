@@ -374,6 +374,23 @@ subtest 'a payment still processing at a re-post is not refused' => sub {
     is waiting_at($run), 'pay', 'it stays at pay for the payment to settle';
 };
 
+subtest 'a payment completed on a refused run is refunded and the admins told, once' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    ok reload($run)->data->{change_refused}, 'the run was refused';
+    my $payment = owed_of($run);
+    # The old tab's confirmation lands anyway (a webhook for the intent).
+    $payment->mark_completed( $studio, $payment->stripe_payment_intent_id );
+    driven($run) for 1 .. 2;    # the job forks, so what Stripe was asked is read from what the payment recorded
+    my $recorded = Registry::DAO::Payment->find( $studio, { id => $payment->id } )->metadata;
+    is scalar( keys %{ $recorded->{recorded_refunds} } ), 1, 'one refund was asked of Stripe and recorded';
+    is $recorded->{refund_amount_cents}, 4000, 'of the whole charge';
+    my $alerts = $studio->query( q{SELECT count(*) FROM notifications WHERE metadata->>'payment_id' = ?}, $payment->id )->array->[0];
+    is $alerts, 1, 'and the admins are told once, however often it is driven';
+    ok !moved_to( $c->{entitlement} ), 'the booking did not move';
+};
+
 subtest 'an approved run whose person is no longer allowed ends refused, not stuck' => sub {
     my $c   = one_time_booking('required');
     my $run = asked($c);
