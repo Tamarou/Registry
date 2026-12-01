@@ -134,7 +134,11 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         # A subject is one line: a name's or the note's own line breaks would otherwise end it.
         my $line = sub ($text) { $text =~ s/\s+/ /gr };
 
-        if ( my $payer = $entitlement->payer_user_id // $entitlement->holder_user_id ) {
+        # A change belongs to whoever asked for it (the run's person, who can open its pay link); a refund is told
+        # to the booking's payer.
+        my $payer = $request->{kind} eq 'change' ? $request->{requested_by}
+            : $entitlement->payer_user_id // $entitlement->holder_user_id;
+        if ($payer) {
             Registry::DAO::Notification->create( $db, {
                 user_id => $payer, type => 'general', channel => 'email',
                 subject => $line->( "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ) ),

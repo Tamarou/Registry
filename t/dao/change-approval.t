@@ -301,6 +301,16 @@ subtest 'pay with the target full finds no room and charges nothing' => sub {
     ok reload($run)->completed($studio), 'and the run ends at done';
 };
 
+subtest 'the decision is emailed to whoever asked, not the payer' => sub {
+    my $c   = one_time_booking( 'required', 1000, payer => 1 );
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    my $link = '/entitlement-change/' . $run->id . '/pay';
+    like( ( mail_to( $c->{who} ) )[0], qr/\Q$link\E/, 'the one who asked, whose run it is, gets the link' );
+    is scalar( mail_to( $c->{payer} ) ), 0, 'and the payer, who has no way into that run, gets nothing';
+};
+
 subtest 'a payment that falls outstanding while pending refuses the change' => sub {
     my $c   = instalment_booking('required');
     my $run = asked($c);
