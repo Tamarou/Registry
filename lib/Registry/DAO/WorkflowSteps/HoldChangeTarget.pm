@@ -53,7 +53,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement, $at )
             // $choose->fee_refusal( $entitlement, $data->{user},
                 $entitlement->offer_version($db)->policies->{change}{fee_cents} ) ) {
-            return { stay => 1, errors => [$refusal] };
+            return gone($refusal);
         }
         my $live = Registry::PriceOps::Hold->live_sql('holds');
         $db->query( "UPDATE holds SET state = 'released' WHERE workflow_run_id = ? AND $live", $run->id );
@@ -77,12 +77,12 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         my $decided = $data->{change_outcome};
         return { stay => 1, errors => ['Choose where to move this booking'] } unless ref $decided eq 'HASH';
         my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $entitlement, $to, $target->id );
-        return { stay => 1, errors => $outcome->{errors} } if $outcome->{errors};
+        return gone( $outcome->{errors}[0] ) if $outcome->{errors};
         return gone('The price of that place has changed: choose where to move this booking again')
             if ( $decided->{target_occurrence_id} // '' ) ne $target_id
             || grep { ( $decided->{$_} // '' ) ne $outcome->{$_} } keys %$outcome;
         if ( my $refusal = $choose->fee_refusal( $entitlement, $data->{user}, $outcome->{charge_cents} ) ) {
-            return { stay => 1, errors => [$refusal] };
+            return gone($refusal);
         }
 
         my $version = $entitlement->offer_version($db);

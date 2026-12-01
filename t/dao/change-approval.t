@@ -45,7 +45,7 @@ give_tenant_terms( $db, $SLUG, { rate => '0.025' } );
 my $studio = $dao->connect_schema($SLUG)->db;
 
 # Stripe's side, answering in its object shapes: a schedule that can be updated, a charge that is whole.
-my ( %SCHEDULE, $INTENTS );
+my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED );
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cap', payment_method => 'pm_cap' } };
@@ -68,8 +68,20 @@ my ( %SCHEDULE, $INTENTS );
     };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
-        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', ( $CANCEL_REFUSED ? ( status => 'succeeded', amount => $amount ) : () ), latest_charge => {
             id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
+    };
+    # What is asked of Stripe about a charge that was not paid: its cancels (which can be refused as Stripe
+    # refuses one that succeeded), and its refunds.
+    *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $s, $id, $p = {} ) {
+        push @CANCELS, $id;
+        return $CANCEL_REFUSED ? Mojo::Promise->reject('This PaymentIntent could not be canceled because it has a status of succeeded.')
+            : Mojo::Promise->resolve( { id => $id, object => 'payment_intent', status => 'canceled' } );
+    };
+    *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
+        push @REFUNDS, {%$p};
+        Mojo::Promise->resolve( { id => 're_cap_' . @REFUNDS, object => 'refund', amount => $p->{amount}, currency => 'usd',
+            payment_intent => $p->{payment_intent}, status => 'succeeded' } );
     };
     *Registry::Service::Stripe::create_payment_intent_async = sub ( $s, $p ) {
         Mojo::Promise->resolve( { id => 'pi_cap_' . ++$INTENTS, object => 'payment_intent',
@@ -309,6 +321,34 @@ subtest 'the decision is emailed to whoever asked, not the payer' => sub {
     my $link = '/entitlement-change/' . $run->id . '/pay';
     like( ( mail_to( $c->{who} ) )[0], qr/\Q$link\E/, 'the one who asked, whose run it is, gets the link' );
     is scalar( mail_to( $c->{payer} ) ), 0, 'and the payer, who has no way into that run, gets nothing';
+};
+
+# An approved change whose payer was shown the card form, whose hold then lapsed and whose place then filled.
+sub shown_then_filled ($c) {
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    driven($run);
+    my $shown = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    ok $shown->{template_data}{step_data}{client_secret}, 'the payer is shown the card form' or diag explain $shown;
+    lapsed($run);
+    my $other = $change->new_run($studio);
+    Registry::PriceOps::Hold->place( $studio, { resource_id => $c->{target}->id, units => $c->{target}->free_units($studio),
+        workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } );
+    return $run;
+}
+sub owed_of ($run) { Registry::DAO::Payment->find( $studio, { id => reload($run)->data->{owed_payment_id} } ) }
+
+subtest 'an approved run whose person is no longer allowed ends refused, not stuck' => sub {
+    my $c   = one_time_booking('required');
+    my $run = asked($c);
+    driven($run);
+    decided( $run, 'approve' );
+    $run->update_data( $studio, { user => { id => person() } } );
+    driven($run);
+    my $after = reload($run);
+    ok $after->completed($studio), 'the run ends';
+    like $after->data->{change_refused}, qr/not yours/, 'refused, with the reason';
 };
 
 subtest 'a payment that falls outstanding while pending refuses the change' => sub {
