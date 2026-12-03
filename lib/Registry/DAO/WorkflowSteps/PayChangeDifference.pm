@@ -51,7 +51,7 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
         my $payment = $self->_run_payment( $db, $run );
         return $refusal unless $payment && defined $payment->stripe_payment_intent_id
             && ( $payment->status eq 'pending' || $payment->status eq 'processing' );
-        return $self->_retire_intent( $db, $run, $payment )->then(
+        return $self->_retire_intent( $db, $run, $payment, 1 )->then(
             sub ($paid) { $paid ? {} : $refusal },
             sub ($why)  { $self->_stay( errors => [ "$why" =~ s/\s+\z//r ] ) },
         );

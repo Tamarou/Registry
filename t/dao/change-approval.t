@@ -427,6 +427,17 @@ subtest 'a late refund that keeps failing reaches the admins on the last attempt
         1, 'a stopped-task alert names the run';
 };
 
+subtest 'a cancel that fails for another reason does not refuse the run with its charge open' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    $CANCEL_REFUSED = 'network';
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    $CANCEL_REFUSED = 0;
+    ok !$r->{change_refused}, 'the run is not refused';
+    ok $r->{errors}, 'the person is told to try again';
+    is waiting_at($run), 'pay', 'and it stays at pay';
+};
+
 subtest 'a refund owed and the alert for it are written together' => sub {
     my ( $run, $payment ) = refused_and_paid( one_time_booking('required') );
     $payment->mark_completed( $studio, $payment->stripe_payment_intent_id );

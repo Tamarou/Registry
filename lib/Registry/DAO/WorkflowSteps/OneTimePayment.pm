@@ -60,7 +60,7 @@ method process ( $db, $form_data, $run = undef ) {
 # its status decides: a succeeded intent settles $payment (paid, so nothing
 # new is charged), a processing or authorised one is waited on, and any
 # other (already cancelled) is replaced.
-method _retire_intent ( $db, $run, $payment ) {
+method _retire_intent ( $db, $run, $payment, $strict = 0 ) {
     my $client    = $payment->stripe_client;
     my $intent_id = $payment->stripe_payment_intent_id;
     return $client->cancel_payment_intent_async( $intent_id, { _idempotency_key => "pi-cancel:$intent_id" } )->then(
@@ -72,6 +72,8 @@ method _retire_intent ( $db, $run, $payment ) {
                     $self->_paid( $db, $run ) ? 1 : die "the earlier payment $intent_id succeeded but does not match this cart\n";
                 } ) if $status eq 'succeeded';
                 die "$STILL_PROCESSING\n" if $status eq 'processing' || $status eq 'requires_capture';
+                # Strict: the charge is only given up once Stripe says it is cancelled, never on a failed call.
+                die "Your earlier payment could not be stopped just now; try again shortly.\n" if $strict && $status ne 'canceled';
                 return 0;
             } );
         },
