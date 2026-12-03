@@ -197,6 +197,8 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         my ($version) = $cart->choosable( $db, $resource_id, $entry->family_member_id, [], $cart->now_instant )->@*;
         my ($plan)    = $version ? grep { $_->{fits} } $cart->plans( $db, $version, $resource_id )->@* : ();
         return undef unless $plan;
+        my $line = { family_member_id => $entry->family_member_id, resource_id => $resource_id,
+                     offer_version_id => $version->id, payment_plan_id => $plan->{id} };
 
         require Registry::DAO::Workflow;
         require Registry::PriceOps::Hold;
@@ -217,10 +219,10 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             user_id            => $entry->payer_user_id,
             __tenant_slug      => $db->query('SELECT current_schema()')->array->[0],
             selected_child_ids => [ $entry->family_member_id ],
-            cart_lines         => [ { family_member_id => $entry->family_member_id, resource_id => $resource_id,
-                                      offer_version_id => $version->id, payment_plan_id => $plan->{id} } ],
+            cart_lines         => [$line],
             cart_holds         => { $key => $hold->id },
             waitlist_entry_id  => $entry->id,
+            offered_line       => $line,
         } );
         my $offered = $entry->offer( $db, $hold->id, $run->id );
         $offered->tell_offered( $db );

@@ -334,7 +334,7 @@ subtest 'a session cart and its owed charge cannot be planted by a client' => su
     # or refunded; waitlist_entry_id names the offered entry whose run may take
     # the queue's seat. Planted, any is a child, a price, an amount, a hold or a
     # booking of the client's choosing.
-    for my $key (qw( cart_lines owed_payment cart_holds checkout_outcome waitlist_entry_id )) {
+    for my $key (qw( cart_lines owed_payment cart_holds checkout_outcome waitlist_entry_id offered_line )) {
         for my $form ( { $key => 'planted' }, { "${key}[amount_cents]" => 1 }, { "${key}[0][offer_version_id]" => 'planted' } ) {
             my $run = run_on_second_step();
             $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);

@@ -104,6 +104,17 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             ? $session->free_units($db) : $session->free_for_public($db);
     }
 
+    # Whether $line is, field for field, the line the offer made for run
+    # $run_id (offered_line, server-owned) and its entry is still offered to
+    # this resource, child and run. No other line gets the exemption.
+    sub is_offered_line ( $class, $db, $data, $run_id, $line ) {
+        my ( $offered, $entry ) = ( $data->{offered_line}, $data->{waitlist_entry_id} );
+        return 0 unless defined $run_id && ref $offered eq 'HASH' && defined $entry && !ref $entry && $entry =~ $UUID;
+        return 0 if grep { !defined $offered->{$_} || !defined $line->{$_} || $offered->{$_} ne $line->{$_} } @FIELDS;
+        return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $line->{resource_id},
+            family_member_id => $line->{family_member_id}, workflow_run_id => $run_id, state => 'offered' }, 'id' ) ? 1 : 0;
+    }
+
     # Session $id when a line may take a seat in it now: a session, on sale.
     sub session_on_sale ( $class, $db, $id ) {
         return undef unless defined $id && !ref $id && $id =~ $UUID;
@@ -159,8 +170,11 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
                 if $class->has_place( $db, $child, $resource_id );
             return sprintf '%s is full: it no longer has room for %s', $session->name, $mine{$child}
                 if ++$taking{$resource_id} > $class->room( $db, $session, $data, $run_id ) + ( $own{$resource_id} // 0 );
-            my ($version) = grep { $_->id eq $version_id }
-                $class->choosable( $db, $resource_id, $child, \@earlier, $at )->@*
+            # The line a waitlist offer made for this run is paid at the version
+            # then in effect, though a newer one has been published since.
+            my ($version) = $class->is_offered_line( $db, $data, $run_id, $line )
+                ? Registry::DAO::OfferVersion->find( $db, { id => $version_id } )
+                : grep { $_->id eq $version_id } $class->choosable( $db, $resource_id, $child, \@earlier, $at )->@*
                 or return $UNLISTED;
             my ($plan) = grep { $_->{id} eq $plan_id } $class->plans( $db, $version, $resource_id )->@*
                 or return 'Choose one of the listed payment plans';

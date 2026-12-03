@@ -24,6 +24,7 @@ use Registry::DAO::FamilyMember;
 use Registry::DAO::Notification;
 use Registry::DAO::Offer;
 use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowSteps::SessionCart;
 use Registry::DAO::WorkflowRun;
 use Registry::Terms;
 
@@ -51,6 +52,7 @@ my $minion = $t->app->minion;
 
 my $QUEUE = { kind => 'queue', offer_hold_hours => 48 };
 my $WAIT  = 'Registry::DAO::WaitlistEntry';
+my $CART  = 'Registry::DAO::WorkflowSteps::SessionCart';
 
 my $ann    = Test::Registry::Fixtures::create_user( $db, { username => 'wo_ann', name => 'Ann Payer', email => 'wo_ann@test.example' } );
 my $bo     = Test::Registry::Fixtures::create_user( $db, { username => 'wo_bo', name => 'Bo Payer', email => 'wo_bo@test.example' } );
@@ -313,6 +315,23 @@ subtest 'the offer uses the version current at offer time' => sub {
     is_deeply [ map { $_->{offer_version_id} } $run->data->{cart_lines}->@* ], [ $new->id ],
         'a version published after the offer does not change the offered line';
     is $step->('cart')->prepare_template_data( $db, $run )->{lines}[0]{price}, '250.00', 'nor its price';
+
+    # And it is paid for as offered, though a newer version is now the one on sale.
+    my $now = $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
+    my ($current) = $CART->choosable( $db, $s->id, $bo_kid->id, [], $now )->@*;
+    isnt $current->id, $new->id, 'a public cart for the session now lists a newer version only';
+    is scalar $CART->choosable( $db, $s->id, $bo_kid->id, [], $now )->@*, 1, 'and just the one';
+    my $out = $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1,
+        terms_version_shown => Registry::Terms::VERSION } );
+    ok !$out->{errors}, 'the offered line checks out' or diag explain $out;
+    $out = $run->process( $db, $step->('hold'), {} );
+    ok !$out->{errors}, 'and is held' or diag explain $out;
+    is $run->data->{owed_payment}{amount_cents}, 25000, 'charged exactly the offered price';
+    is $run->data->{owed_payment}{lines}[0]{offer_version_id}, $new->id, 'for the offered version';
+    is hold_of($entry)->{id}, $run->data->{owed_payment}{lines}[0]{hold_id}, 'on the offer\'s own hold';
+
+    my $other = { %{ $run->data->{cart_lines}[0] }, offer_version_id => $old->id };
+    is $CART->refusal( $db, $run->data, [$other], $run->id ), $CART->unlisted, 'a different line in the same run keeps the rule';
 };
 
 subtest 'a waiting child who already has a place is not offered the seat' => sub {
