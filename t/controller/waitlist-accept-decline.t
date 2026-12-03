@@ -1,368 +1,145 @@
 #!/usr/bin/env perl
-# ABOUTME: Controller tests for waitlist accept, decline, and expired offer flows.
-# ABOUTME: Tests HTTP routes for /waitlist/:id/accept, /waitlist/:id/decline with auth.
-
+# ABOUTME: Families accept, decline and follow waitlist offers on the queue: only the payer sees an entry, POST with CSRF only.
+# ABOUTME: Real Postgres and Minion; declining hands the seat to the next child at once, and never while the offer is being paid for.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
-use utf8;
-
 use lib qw(lib t/lib);
 use Test::More;
-use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
-
-use Registry::DAO;
-use Registry::DAO::User;
-use Registry::DAO::Family;
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows days_from_now );
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::SessionCheckout qw( started_charge );
+use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Waitlist;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowRun;
+use Registry::Terms;
+
+local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_waitlist_accept_decline';
+local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_waitlist_accept_decline';
+local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_waitlist_accept_decline_connect';
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
 
-# --- Test Data Setup ---
+my $seller = Test::Registry::Fixtures::platform_seller($db);
+$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE
+               WHERE slug = ?}, $seller );
+state_platform_terms( $db, $seller, { rate => '0.025' } );
 
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
-    name         => 'Waitlist Studio',
-    address_info => { street => '100 Main', city => 'Orlando', state => 'FL' },
-    metadata     => {},
-});
+my $QUEUE = { kind => 'queue', offer_hold_hours => 48 };
+my $WAIT  = 'Registry::DAO::WaitlistEntry';
 
-my $teacher = $dao->create(User => { username => 'wl_teacher', user_type => 'staff' });
+my $ann    = Test::Registry::Fixtures::create_user( $db, { username => 'ad_ann', name => 'Ann Payer', email => 'ad_ann@test.example' } );
+my $bo     = Test::Registry::Fixtures::create_user( $db, { username => 'ad_bo', name => 'Bo Payer', email => 'ad_bo@test.example' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'ad_filler' } );
+sub child ( $family, $name ) {
+    Registry::DAO::FamilyMember->create( $db, { family_id => $family->id, child_name => $name, birth_date => '2016-01-01' } );
+}
+my ( $ann_kid, $ann_kid2, $bo_kid ) = ( child( $ann, 'Annkid One' ), child( $ann, 'Annkid Two' ), child( $bo, 'Bokid One' ) );
 
-my $program = $dao->create(Project => { status => 'published',
-    name              => 'Waitlist Camp',
-    program_type_slug => 'summer-camp',
-    metadata          => {},
-});
-
-# Full session (capacity 2)
-my $session = $dao->create(Session => {
-    name       => 'Week 3 - Full',
-    start_date => '2026-06-15',
-    end_date   => '2026-06-19',
-    status     => 'published',
-    capacity   => 2,
-    metadata   => {},
-});
-
-my $event = $dao->create(Event => {
-    time        => '2026-06-15 09:00:00',
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 2,
-    metadata    => {},
-});
-$session->add_events($dao->db, $event->id);
-
-# Fill the session to capacity
-my $filler1 = $dao->create(User => {
-    username => 'wl_filler1', name => 'Filler 1', user_type => 'parent', email => 'wlf1@example.com',
-});
-my $filler_child1 = Registry::DAO::Family->add_child($dao->db, $filler1->id, {
-    child_name => 'Filler Kid 1', birth_date => '2017-01-01', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'P', phone => '555-0001' },
-});
-$dao->db->insert('enrollments', {
-    session_id => $session->id, student_id => $filler1->id,
-    family_member_id => $filler_child1->id, status => 'active',
-});
-
-my $filler2 = $dao->create(User => {
-    username => 'wl_filler2', name => 'Filler 2', user_type => 'parent', email => 'wlf2@example.com',
-});
-my $filler_child2 = Registry::DAO::Family->add_child($dao->db, $filler2->id, {
-    child_name => 'Filler Kid 2', birth_date => '2017-06-01', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'P', phone => '555-0002' },
-});
-$dao->db->insert('enrollments', {
-    session_id => $session->id, student_id => $filler2->id,
-    family_member_id => $filler_child2->id, status => 'active',
-});
-
-# Helper to create a Test::Mojo with auth for a specific user
-sub authed_mojo ($user) {
+# A one-seat queue session, its seat booked: ( $session, $booking ).
+sub full_session () {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1, waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    return ( $s, $booking );
+}
+sub line_up ( $s, @pairs ) {    # [ child, payer ] in turn
+    $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $_->[0]->id, payer_user_id => $_->[1]->id } ) for @pairs;
+}
+sub free_seat ($booking) { $booking->end( $db, 'refunded', 're_waitlist_accept_decline' ) }
+sub entry_of ( $s, $child ) { $WAIT->find( $db, { resource_id => $s->id, family_member_id => $child->id }, 'id' ) }
+sub fresh ($entry) { $WAIT->find( $db, { id => $entry->id }, 'id' ) }
+sub hold_of ($entry) { $db->select( 'holds', '*', { id => $entry->hold_id } )->hash }
+sub notes ( $user, $type, $s ) {
+    $db->query( q{SELECT * FROM notifications WHERE user_id = ? AND type = ? AND metadata->>'resource_id' = ?},
+        $user->id, $type, $s->id )->hashes->to_array;
+}
+sub as ($user) {
     my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->helper(dao => sub { $dao });
-    $t->app->hook(before_dispatch => sub ($c) {
-        $c->stash(current_user => {
-            id        => $user->id,
-            username  => $user->username,
-            name      => $user->name,
-            user_type => $user->user_type,
-        });
-    });
+    $t->app->log->level('fatal');
+    authenticate_as( $t, $user ) if $user;
     return $t;
 }
 
-# ============================================================
-# 3.1 Accept Path
-# ============================================================
-subtest 'accept waitlist offer' => sub {
-    # Parent A joins waitlist
-    my $parent_a = $dao->create(User => {
-        username => 'wl_parent_a', name => 'Parent A',
-        user_type => 'parent', email => 'wl_a@example.com',
-    });
-    my $child_a = Registry::DAO::Family->add_child($dao->db, $parent_a->id, {
-        child_name => 'Child A', birth_date => '2018-03-15', grade => '2',
-        medical_info => {}, emergency_contact => { name => 'Parent A', phone => '555-1111' },
-    });
+# Ann's child first in line, Bo's behind; the seat freed and offered to Ann's child.
+sub offered_to_ann () {
+    my ( $s, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    return ( $s, $WAIT->offer_next( $db, $s->id ) );
+}
 
-    my $entry_a = Registry::DAO::Waitlist->create($dao->db, {
-        session_id       => $session->id,
-        location_id      => $location->id,
-        student_id       => $child_a->id,
-        family_member_id => $child_a->id,
-        parent_id        => $parent_a->id,
-        status           => 'waiting',
-        position         => 1,
-    });
-    ok $entry_a, 'Waitlist entry created for Parent A';
-    is $entry_a->status, 'waiting', 'Status is waiting';
-    is $entry_a->position, 1, 'Position is 1';
+subtest 'decline frees the seat to the next child' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    is $entry->state, 'offered', 'the first child is offered the seat';
 
-    # Admin cancels one enrollment to open a spot
-    $dao->db->update('enrollments',
-        { status => 'cancelled' },
-        { session_id => $session->id, family_member_id => $filler_child1->id },
-    );
+    my $t = as($ann);
+    $t->get_ok( '/waitlist/' . $entry->id )->status_is(200)
+      ->content_like( qr/Annkid One/, 'the offer names the child' )
+      ->content_like( qr/\(America\/New_York\)/, 'and says when it ends in the location\'s zone' );
+    $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is(200);
 
-    # Process waitlist to offer spot to Parent A
-    my $offered = Registry::DAO::Waitlist->process_waitlist($dao->db, $session->id);
-    ok $offered, 'Waitlist processed, offer made';
+    is fresh($entry)->state, 'left', 'the declined entry is left';
+    is hold_of($entry)->{state}, 'released', 'its hold is released';
+    my $next = entry_of( $s, $bo_kid );
+    is $next->state, 'offered', 'the next child is offered the seat at once, not at the sweep';
+    is $s->free_units($db), 0, 'the seat is held again, for them';
+    is hold_of($next)->{workflow_run_id}, $next->workflow_run_id, 'their hold is for their own offer run';
+    is Registry::DAO::WorkflowRun->find( $db, { id => $next->workflow_run_id } )->data->{user_id}, $bo->id,
+        'owned by their payer';
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 1, 'their payer is told once';
 
-    # Reload entry to get updated status
-    ($entry_a) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_a->id });
-    is $entry_a->status, 'offered', 'Entry status changed to offered';
-    ok $entry_a->expires_at, 'Offer has expiration timestamp';
+    my $id = $t->app->minion->enqueue('waitlist_offers');
+    $t->app->minion->perform_jobs_in_foreground( { id => $id } );
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 1, 'a sweep after it makes no second offer';
+    is fresh($next)->hold_id, $next->hold_id, 'and keeps their hold';
 
-    # POST /waitlist/:id/accept via HTTP (JSON API)
-    my $t = authed_mojo($parent_a);
-    $t->post_ok("/waitlist/${\$entry_a->id}/accept")
-      ->status_is(200, 'Accept returns 200 (not 500)')
-      ->json_is('/success', 1, 'Response indicates success');
-
-    # Verify enrollment was created
-    my $enrollment = Registry::DAO::Enrollment->find($dao->db, {
-        family_member_id => $child_a->id,
-        session_id       => $session->id,
-    });
-    ok $enrollment, 'Enrollment created after accept';
-    is $enrollment->status, 'pending', 'Enrollment status is pending (from waitlist)';
-
-    # Verify waitlist entry status updated
-    ($entry_a) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_a->id });
-    is $entry_a->status, 'accepted', 'Waitlist entry marked as accepted';
+    $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 409, 'declining again is refused' );
+    is entry_of( $s, $bo_kid )->state, 'offered', 'and changes nothing';
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 1, 'nor tells anyone again';
 };
 
-# ============================================================
-# 3.2 Decline Path
-# ============================================================
-subtest 'decline offer passes to next in line' => sub {
-    # Cancel filler2's enrollment to open a spot for the decline test
-    $dao->db->update('enrollments',
-        { status => 'cancelled' },
-        { session_id => $session->id, family_member_id => $filler_child2->id },
-    );
+subtest 'status lists the payer positions' => sub {
+    my ( $s1, $b1 ) = full_session();
+    line_up( $s1, [ $bo_kid, $bo ], [ $ann_kid, $ann ] );
+    my ( $s2, $b2 ) = full_session();
+    line_up( $s2, [ $ann_kid2, $ann ] );
+    free_seat($b2);
+    my $offered = $WAIT->offer_next( $db, $s2->id );
 
-    # Parent B and Parent C join waitlist
-    my $parent_b = $dao->create(User => {
-        username => 'wl_parent_b', name => 'Parent B',
-        user_type => 'parent', email => 'wl_b@example.com',
-    });
-    my $child_b = Registry::DAO::Family->add_child($dao->db, $parent_b->id, {
-        child_name => 'Child B', birth_date => '2018-05-01', grade => '2',
-        medical_info => {}, emergency_contact => { name => 'Parent B', phone => '555-2222' },
-    });
+    my $t = as($ann);
+    $t->get_ok('/waitlist/status')->status_is(200);
+    my $text = $t->tx->res->dom->all_text;
+    like $text, qr/\Q@{[ $s1->name ]}\E.*?Annkid One.*?number 2\b/s, 'a waiting child shows its place in line';
+    like $text, qr/\Q@{[ $s2->name ]}\E.*?Annkid Two.*?until \Q@{[ $offered->facts($db)->{deadline} ]}\E/s,
+        'an offered child shows when the offer ends, in the tenant\'s zone';
+    unlike $text, qr/Bokid One/, 'another family\'s child is not listed';
+    $t->element_exists( 'a[href="/waitlist/' . $offered->id . '"]', 'the offer links to its page' );
 
-    my $parent_c = $dao->create(User => {
-        username => 'wl_parent_c', name => 'Parent C',
-        user_type => 'parent', email => 'wl_c@example.com',
-    });
-    my $child_c = Registry::DAO::Family->add_child($dao->db, $parent_c->id, {
-        child_name => 'Child C', birth_date => '2018-08-01', grade => '2',
-        medical_info => {}, emergency_contact => { name => 'Parent C', phone => '555-3333' },
-    });
-
-    my $entry_b = Registry::DAO::Waitlist->create($dao->db, {
-        session_id       => $session->id,
-        location_id      => $location->id,
-        student_id       => $child_b->id,
-        family_member_id => $child_b->id,
-        parent_id        => $parent_b->id,
-        status           => 'waiting',
-        position         => 1,
-    });
-    my $entry_c = Registry::DAO::Waitlist->create($dao->db, {
-        session_id       => $session->id,
-        location_id      => $location->id,
-        student_id       => $child_c->id,
-        family_member_id => $child_c->id,
-        parent_id        => $parent_c->id,
-        status           => 'waiting',
-        position         => 2,
-    });
-
-    ok $entry_b, 'Parent B on waitlist';
-    ok $entry_c, 'Parent C on waitlist';
-
-    # Process waitlist - Parent B gets offer (first in line)
-    Registry::DAO::Waitlist->process_waitlist($dao->db, $session->id);
-    ($entry_b) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_b->id });
-    is $entry_b->status, 'offered', 'Parent B has offer';
-
-    # Parent B declines via HTTP (JSON API)
-    my $t = authed_mojo($parent_b);
-    $t->post_ok("/waitlist/${\$entry_b->id}/decline")
-      ->status_is(200, 'Decline returns 200 (not 500)')
-      ->json_is('/success', 1, 'Response indicates success');
-
-    # Verify Parent B's entry is declined
-    ($entry_b) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_b->id });
-    is $entry_b->status, 'declined', 'Parent B status is declined';
-
-    # Verify Parent C now has the offer (decline_offer processes next automatically)
-    ($entry_c) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_c->id });
-    is $entry_c->status, 'offered', 'Parent C now has offer after B declined';
-
-    # No enrollment created for Parent B
-    my $enrollment_b = $dao->db->select('enrollments', '*', {
-        family_member_id => $child_b->id,
-        session_id       => $session->id,
-    })->hash;
-    ok !$enrollment_b, 'No enrollment created for Parent B';
-
-    # Parent C can accept
-    my $t_c = authed_mojo($parent_c);
-    $t_c->post_ok("/waitlist/${\$entry_c->id}/accept")
-       ->status_is(200, 'Parent C accept succeeds');
-
-    my $enrollment_c = Registry::DAO::Enrollment->find($dao->db, {
-        family_member_id => $child_c->id,
-        session_id       => $session->id,
-    });
-    ok $enrollment_c, 'Enrollment created for Parent C';
+    my $bos = as($bo);
+    $bos->get_ok('/waitlist/status')->status_is(200)->content_like( qr/Bokid One.*?number 1\b/s, 'each payer sees their own' )
+        ->content_unlike( qr/Annkid/, 'and none of the other family\'s' );
 };
 
-# ============================================================
-# 3.3 Expired Offer
-# ============================================================
-subtest 'expired offer rejected gracefully' => sub {
-    # Create a new parent on the waitlist
-    my $parent_d = $dao->create(User => {
-        username => 'wl_parent_d', name => 'Parent D',
-        user_type => 'parent', email => 'wl_d@example.com',
-    });
-    my $child_d = Registry::DAO::Family->add_child($dao->db, $parent_d->id, {
-        child_name => 'Child D', birth_date => '2018-10-01', grade => '2',
-        medical_info => {}, emergency_contact => { name => 'Parent D', phone => '555-4444' },
-    });
-
-    my $entry_d = Registry::DAO::Waitlist->create($dao->db, {
-        session_id       => $session->id,
-        location_id      => $location->id,
-        student_id       => $child_d->id,
-        family_member_id => $child_d->id,
-        parent_id        => $parent_d->id,
-        status           => 'waiting',
-        position         => 1,
-    });
-
-    # Manually set status to 'offered' and set an already-expired timestamp
-    $dao->db->query(
-        "UPDATE waitlist SET status = 'offered', offered_at = NOW() - INTERVAL '72 hours', expires_at = NOW() - INTERVAL '24 hours' WHERE id = ?",
-        $entry_d->id,
-    );
-
-    ($entry_d) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_d->id });
-    is $entry_d->status, 'offered', 'Entry status is offered (but expired)';
-
-    # POST /waitlist/:id/accept should fail gracefully
-    my $t = authed_mojo($parent_d);
-    $t->post_ok("/waitlist/${\$entry_d->id}/accept");
-
-    # Should NOT be a 500. Should be 400 (JSON error) since no Accept header
-    $t->status_is(400, 'Expired offer accept returns 400 (not 500)');
-
-    # No enrollment created
-    my $enrollment_d = $dao->db->select('enrollments', '*', {
-        family_member_id => $child_d->id,
-        session_id       => $session->id,
-    })->hash;
-    ok !$enrollment_d, 'No enrollment created for expired offer';
-};
-
-# ============================================================
-# 3.4 A priced seat is sold, not given (#447)
-# ============================================================
-subtest 'accepting a priced offer goes to checkout, not straight to a seat' => sub {
-    # The subtests above all use a session with no pricing plan, so they exercise
-    # the free path and say nothing about what happens when the seat costs money
-    # -- which is every real session.
-    require Registry::DAO::PricingPlan;
-    require Registry::DAO::Workflow;
-    require Mojo::Home;
-    require YAML::XS;
-
-    for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
-        next if YAML::XS::Load( $file->slurp )->{draft};
-        Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
-    }
-
-    my $priced = $dao->create(Session => {
-        name => 'Week 9 - Priced', start_date => '2026-06-15',
-        end_date => '2026-06-19', status => 'published', capacity => 2,
-        metadata => {},
-    });
-    my $priced_event = $dao->create(Event => {
-        time => '2026-06-16 09:00:00', duration => 420,
-        location_id => $location->id, project_id => $program->id,
-        teacher_id => $teacher->id, capacity => 2, metadata => {},
-    });
-    $priced->add_events($dao->db, $priced_event->id);
-    Registry::DAO::PricingPlan->create($dao->db, {
-        session_id => $priced->id, plan_name => 'Standard',
-        amount_cents => 7500, currency => 'USD',
-    });
-
-    my $parent_p = $dao->create(User => {
-        username => 'wl_parent_p', name => 'Parent P',
-        user_type => 'parent', email => 'wl_p@example.com',
-    });
-    my $child_p = Registry::DAO::Family->add_child($dao->db, $parent_p->id, {
-        child_name => 'Child P', birth_date => '2016-05-05', grade => '4',
-        medical_info => {}, emergency_contact => { name => 'EC', phone => '555' },
-    });
-
-    my $entry_p = Registry::DAO::Waitlist->join_waitlist(
-        $dao->db, $priced->id, $location->id, $child_p->id, $parent_p->id );
-    $dao->db->query(
-        q{UPDATE waitlist SET status = 'offered', offered_at = NOW(),
-                 expires_at = NOW() + INTERVAL '48 hours' WHERE id = ?},
-        $entry_p->id );
-
-    my $t = authed_mojo($parent_p);
-    $t->post_ok("/waitlist/${\$entry_p->id}/accept")->status_is(302,
-        'Accept redirects rather than enrolling on the spot');
-
-    like $t->tx->res->headers->location,
-        qr{/summer-camp-registration/[0-9a-f-]+/payment},
-        'to the registration payment step for this seat';
-
-    # Nothing given away: no seat, and the offer still holds the one it promised.
-    my $enrollment = $dao->db->select('enrollments', ['id'], {
-        family_member_id => $child_p->id, session_id => $priced->id })->hash;
-    ok !$enrollment, 'no enrolment before anybody has paid';
-
-    ($entry_p) = Registry::DAO::Waitlist->find($dao->db, { id => $entry_p->id });
-    is $entry_p->status, 'offered', 'and the offer is still open, holding the seat';
+subtest 'accept goes to the offer run cart' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    my $t = as($ann);
+    $t->post_ok( '/waitlist/' . $entry->id . '/accept' )->status_is(302)
+      ->header_like( Location => qr{/session-checkout/\Q@{[ $entry->workflow_run_id ]}\E/cart\z}, 'to the offer\'s cart' );
+    is fresh($entry)->state, 'offered', 'accepting books nothing: the family still pays at checkout';
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/In your cart/, 'the cart opens with its line' );
 };
 
 done_testing;

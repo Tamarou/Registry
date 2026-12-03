@@ -361,6 +361,57 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
                                 OR ( p.status = 'pending' AND p.updated_at > now() - interval '$PAYMENT_WINDOW_MINUTES minutes' ) ) )};
     }
 
+    # The entry $id if $user_id is its payer; undef for anyone else's, or an id that is no entry's.
+    sub find_for_payer ( $class, $db, $id, $user_id ) {
+        return undef unless defined $id && defined $user_id
+            && $id =~ /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i;
+        return $class->find( $db, { id => $id, payer_user_id => $user_id }, 'id' );
+    }
+
+    # What a family sees of its entry: the facts the emails give, its place in
+    # line while it waits, and whether its offer's payment is in flight.
+    method summary ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return { %{ $self->facts($db) // {} }, id => $id, state => $state, position => __PACKAGE__->position( $db, $id ),
+                 paying => $self->paying($db) };
+    }
+
+    # The summaries of the entries $user_id pays for that are waiting or offered, oldest first.
+    sub summaries_for_payer ( $class, $db, $user_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return [ map { $_->summary($db) } map { $class->new(%$_) } $db->query( q{
+            SELECT * FROM waitlist_entries WHERE payer_user_id = ? AND state IN ('waiting', 'offered')
+             ORDER BY joined_at, id }, $user_id )->hashes->each ];
+    }
+
+    # True when this entry's offer is being paid for (see paying_sql).
+    method paying ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return !!$db->query( q{SELECT 1 FROM waitlist_entries w WHERE w.id = ? AND } . __PACKAGE__->paying_sql('w'), $id )->array;
+    }
+
+    # The family gives the offered seat up: the entry leaves the line, its hold
+    # is released and the next child is offered the seat, all at once. Returns
+    # that next entry, or undef. Refused unless the entry is offered, and while
+    # its payment is in flight (a family declining mid-payment would free a seat
+    # it may yet be charged for). The session's lock comes first, as in
+    # offer_next and lapse_expired, and the entry is judged again under it, so
+    # a sweep at the same moment either lapses it first (this is then refused)
+    # or finds it left; the seat is offered once either way.
+    method decline ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        Registry::DAO::Resource->locked( $db, $resource_id );
+        my $row = $db->query( q{SELECT * FROM waitlist_entries WHERE id = ? FOR UPDATE}, $id )->hash;
+        my $now = blessed($self)->new(%$row);
+        refuse('There is no open offer for this child.') unless $now->state eq 'offered';
+        refuse('The payment for this offer is being processed, so it cannot be declined now.') if $now->paying($db);
+        $now->leave($db);
+        my $next = blessed($self)->offer_next( $db, $resource_id );
+        $tx->commit if $tx;
+        return $next;
+    }
+
     # What the offer and lapse emails say: session, location, child, and the
     # hold's expiry in the location's zone.
     method facts ($db) {
@@ -369,8 +420,8 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
                    to_char(h.expires_at AT TIME ZONE l.time_zone, 'FMDay, FMMonth FMDD "at" FMHH12:MI AM')
                        || ' (' || l.time_zone || ')' AS deadline
               FROM resources r
-              CROSS JOIN LATERAL (SELECT lo.name, lo.time_zone FROM events e JOIN locations lo ON lo.id = e.location_id
-                                   WHERE e.session_resource_id = r.id ORDER BY e.time LIMIT 1) l
+              LEFT JOIN LATERAL (SELECT lo.name, lo.time_zone FROM events e JOIN locations lo ON lo.id = e.location_id
+                                   WHERE e.session_resource_id = r.id ORDER BY e.time LIMIT 1) l ON true
               JOIN family_members fm ON fm.id = ?
               LEFT JOIN holds h ON h.id = ?
              WHERE r.id = ?
