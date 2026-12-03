@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
     use Registry::DAO::FamilyMember;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SessionCart;
     use Registry::PriceOps::Hold;
     use Registry::PriceOps::Instalments qw( parts );
@@ -29,10 +30,18 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         return { stay => 1, errors => ['This cart is already being paid for'] }
             if defined $data->{owed_payment_id};
 
+        # The seat a waitlist offer holds for this run is the family's until the
+        # offer lapses: a refused cart, or one without that line, does not give it
+        # back, and its line reuses it rather than holding a second seat.
+        my $offered   = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
+        my $offer_key = $offered && join ':', $offered->family_member_id, $offered->resource_id;
+        my $offer_id  = $offered && $offered->hold_id;
+
         # Gives back whatever the run held, so a refused cart holds nothing.
         my sub refuse ($why) {
-            $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ? AND state = 'held'}, $run->id );
-            $run->update_data( $db, { cart_holds => undef, owed_payment => undef } );
+            $db->query( q{UPDATE holds SET state = 'released'
+                           WHERE workflow_run_id = ? AND state = 'held' AND id IS DISTINCT FROM ?::uuid}, $run->id, $offer_id );
+            $run->update_data( $db, { cart_holds => $offered ? { $offer_key => $offer_id } : undef, owed_payment => undef } );
             $tx->commit if $tx;
             return { stay => 1, errors => [$why] };
         }
@@ -64,7 +73,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         }
         $db->query( q{UPDATE holds SET state = 'released'
                        WHERE workflow_run_id = ? AND state = 'held' AND NOT (id = ANY(?::uuid[]))},
-            $run->id, [ grep {defined} values %holds ] );
+            $run->id, [ grep {defined} values %holds, $offer_id ] );
 
         # All or nothing, each under its session's lock, taken in id order so
         # two carts never deadlock; the cart read the room unlocked.
@@ -128,7 +137,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         # Written with the holds, under the run's lock. owed_payment is what the
         # payment step charges; cart_holds is what completing the checkout converts.
         $run->update_data( $db, {
-            cart_holds   => \%holds,
+            cart_holds   => { %holds, $offered ? ( $offer_key => $offer_id ) : () },
             owed_payment => { purpose => 'session_checkout', amount_cents => $total, lines => \@owed },
         } );
         $tx->commit if $tx;

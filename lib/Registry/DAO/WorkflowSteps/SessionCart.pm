@@ -243,6 +243,8 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             map { $_->covered_resources($db)->@* }
             Registry::DAO::WorkflowSteps::ChooseOccurrence->current_versions($db)->@*;
         my $at = __PACKAGE__->now_instant;
+        # Seats this run holds are its own to take, as refusal counts them.
+        my %own = __PACKAGE__->own_holds( $db, $data, $run->id );
         my sub offer_name ($version) { Registry::DAO::Offer->find( $db, { id => $version->offer_id } )->name }
 
         my @shown = map {
@@ -250,7 +252,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             { id => $child->id, name => $child->child_name, sessions => [ map {
                 my $session = $_->[0];
                 my $taken   = grep { $_->{resource_id} eq $session->id } @$lines;
-                my $room    = __PACKAGE__->room( $db, $session, $data, $run->id );
+                my $room    = __PACKAGE__->room( $db, $session, $data, $run->id ) + ( $own{ $session->id } // 0 );
                 my @prices  = $room > $taken ? map {
                     my $version = $_;
                     { id => $version->id, name => offer_name($version), price => dollars( $version->price_cents ),
@@ -269,9 +271,12 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             } @sessions ] }
         } @children;
 
+        # A run made for a waitlist offer says how long its place is held.
+        my $offered = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
         return {
             children => \@shown,
             lines    => __PACKAGE__->summary( $db, $lines, \%name ),
+            offer    => $offered && $offered->facts($db),
         };
     }
 }

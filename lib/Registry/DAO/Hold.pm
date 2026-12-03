@@ -27,9 +27,11 @@ class Registry::DAO::Hold :isa(Registry::DAO::Object) {
         return $db->query( 'SELECT ?::timestamptz > clock_timestamp()', $expires_at )->array->[0];
     }
 
-    # Records the lifetime it was placed with, which bounds any extension (OneTimePayment).
-    method record_lifetime ($db) {
-        $db->query( 'UPDATE holds SET lifetime = expires_at - placed_at WHERE id = ?', $id );
+    # Records the lifetime it was placed with, which bounds any extension (OneTimePayment):
+    # its whole length, or $minutes when a long hold is to be extended by none.
+    method record_lifetime ( $db, $minutes = undef ) {
+        $db->query( 'UPDATE holds SET lifetime = coalesce(make_interval(mins => ?), expires_at - placed_at) WHERE id = ?',
+            $minutes, $id );
     }
 
     # Marks it converted if it is live; the number of rows changed, 0 or 1.

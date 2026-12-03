@@ -1,11 +1,19 @@
 %# ABOUTME: session-checkout step: the cart's lines, and for each chosen child every session on sale with the prices it qualifies for.
-%# ABOUTME: The cheapest price's first fitting plan is preselected; a full session offers the waitlist; checkout agrees to /terms.
+%# ABOUTME: The cheapest price's first fitting plan is preselected; a full session offers the waitlist; a waitlist offer shows its held place; checkout agrees to /terms.
 % extends 'layouts/workflow';
 % title 'Your cart';
 % stash description => 'Choose a session, a price and a payment plan for each child.';
 % my $children = stash('children') // [];
 % my $lines = stash('lines') // [];
+% my $offer = stash('offer');
 %= include 'in-studio-booking/_errors'
+
+% if ($offer) {
+<section class="card">
+  <h2>A place is held for you</h2>
+  <p><%= $offer->{child} %> has a place held in <%= $offer->{session} %> until <%= $offer->{deadline} %>. Choose a price and a payment plan below, then continue to payment.</p>
+</section>
+% }
 
 % if (@$lines) {
 <section class="card">

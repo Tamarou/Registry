@@ -30,6 +30,7 @@ my %INTERVAL = (
     missed_payment_grace => 3600,
     waitlist_expiration  => 300,
     process_waitlist     => 600,
+    waitlist_offers      => 300,
 );
 
 sub jobs_of ( $task, @states ) {

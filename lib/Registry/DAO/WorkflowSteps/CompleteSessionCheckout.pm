@@ -13,6 +13,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SessionCart;
     use Registry::Job::InstalmentSchedule;
     use Registry::PriceOps::Hold;
@@ -145,6 +146,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             $booked{$key} = $entitlement->id;
         }
         $self->_store_parts( $db, $payment, { map { $_ => $parts{$_} } grep { $booked{$_} } keys %parts } );
+        # A waitlist offer's seat, booked: the entry is accepted (its session is locked above).
+        my $offer = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
+        $offer->accept($db) if $offer && $booked{ join ':', $offer->family_member_id, $offer->resource_id };
 
         my $outcome = { booked => \%booked, refunds => \@refunds };
         $run->update_data( $db, { checkout_outcome => $outcome } );

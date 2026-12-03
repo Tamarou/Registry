@@ -19,6 +19,8 @@ package Registry::Job::Recurring {
         missed_payment_grace => { delay => 3600, priority => 5 },
         waitlist_expiration  => { delay => 300,  priority => 6 },
         process_waitlist     => { delay => 600,  priority => 6 },
+        # Lapses offers whose held seat has gone and offers freed seats to the next child in line.
+        waitlist_offers      => { delay => 300,  priority => 6 },
     );
 
     sub tasks ($class) { sort keys %SWEEP }

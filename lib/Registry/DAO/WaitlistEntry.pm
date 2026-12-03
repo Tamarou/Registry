@@ -8,6 +8,11 @@ use Object::Pad;
 class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Registry::DAO::Resource;
+    use Carp qw( croak );
+
+    # A payment's own length of hold: the payment step extends a hold to twice
+    # this at most, so an offer's long window is neither shortened nor stretched.
+    my $LIFETIME_MINUTES = 15;
 
     field $id :param :reader;
     field $resource_id :param :reader;
@@ -130,8 +135,153 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     }
 
     method accept ($db) { $self->move( $db, 'accepted', ['offered'] ) }
-    method lapse ($db)  { $self->move( $db, 'lapsed',   ['offered'] ) }
-    method leave ($db)  { $self->move( $db, 'left',     [ 'waiting', 'offered' ] ) }
+
+    # A lapsed or declined offer gives its held seat back with the move, so the
+    # next child can have it at once.
+    method lapse ($db) { $self->_move_and_release( $db, 'lapsed', ['offered'] ) }
+    method leave ($db) { $self->_move_and_release( $db, 'left',   [ 'waiting', 'offered' ] ) }
+
+    method _move_and_release ( $db, $to, $from ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx  = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $row = $self->move( $db, $to, $from );
+        $db->update( 'holds', { state => 'released' }, { id => $hold_id, state => 'held' } ) if defined $hold_id;
+        $tx->commit if $tx;
+        return $row;
+    }
+
+    # The entry offered to checkout run $run_id, if it is still offered.
+    sub offered_to_run ( $class, $db, $run_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $class->find( $db, { workflow_run_id => $run_id, state => 'offered' }, { -asc => 'id' } );
+    }
+
+    # The resources with a child waiting in line.
+    sub resources_waiting ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{SELECT DISTINCT resource_id FROM waitlist_entries WHERE state = 'waiting' ORDER BY resource_id} )
+            ->arrays->flatten->to_array->@*;
+    }
+
+    # Offers the next waiting child the seat a session has free, if it has one
+    # and a child waits: a session-checkout run made for the payer, at its
+    # cart, with the seat held for it. The seat is held for the offer window
+    # (offer_hold_hours) but recorded with a payment's own lifetime, so the
+    # payment step's extension adds nothing to it. Returns the entry, now
+    # offered, or undef.
+    #
+    # The session's lock comes first, as in every cart, and serializes
+    # offers: a second caller finds the seat already held. The run made here
+    # is new, so no cart holds it and nothing can wait on a run lock while
+    # this holds the session's: runs lock before sessions, never the reverse.
+    # The email is a notification row written with the offer, sent after commit.
+    sub offer_next ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx      = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $session = Registry::DAO::Resource->locked( $db, $resource_id );
+        return undef unless ( $session->waitlist // {} )->{kind} eq 'queue'
+            && $session->on_sale($db) && $session->free_units($db) > 0;
+        my $entry = $class->next_waiting( $db, $resource_id ) or return undef;
+
+        require Registry::DAO::Workflow;
+        require Registry::PriceOps::Hold;
+        my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'session-checkout' } )
+            or croak 'no session-checkout workflow to offer the seat through';
+        # At its cart: the account and children steps are done.
+        my $run = $workflow->new_run( $db, { latest_step_id => $workflow->get_step( $db, { slug => 'children' } )->id } );
+        my $key = CORE::join ':', $entry->family_member_id, $resource_id;
+        my $hold = Registry::PriceOps::Hold->place( $db, {
+            resource_id     => $resource_id,
+            units           => 1,
+            workflow_run_id => $run->id,
+            expires_at      => \[ 'clock_timestamp() + make_interval(hours => ?)', $session->waitlist->{offer_hold_hours} ],
+        } );
+        $hold->record_lifetime( $db, $LIFETIME_MINUTES );
+        # The cart's lines are chosen at the cart, at the versions then current;
+        # its held seat for the child is the offer's, so the hold step keeps it.
+        $run->update_data( $db, {
+            user_id            => $entry->payer_user_id,
+            __tenant_slug      => $db->query('SELECT current_schema()')->array->[0],
+            selected_child_ids => [ $entry->family_member_id ],
+            cart_lines         => [],
+            cart_holds         => { $key => $hold->id },
+            waitlist_entry_id  => $entry->id,
+        } );
+        my $offered = $entry->offer( $db, $hold->id, $run->id );
+        $offered->tell_offered( $db );
+        $tx->commit if $tx;
+        return $offered;
+    }
+
+    # The offered entries whose held seat has gone (lapsed or given back) and
+    # that no paid checkout turned into a booking, each lapsed with its payer
+    # told; their ids. Each is taken under its session's lock, the order
+    # offer_next takes, and judged again there.
+    sub lapse_expired ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::PriceOps::Hold;
+        my $live = Registry::PriceOps::Hold->live_sql('h');
+        my $gone = qq{w.state = 'offered' AND NOT $live AND h.state <> 'converted'};
+        my @lapsed;
+        for my $due ( $db->query( qq{SELECT w.id, w.resource_id FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+                                      WHERE $gone ORDER BY w.offered_at, w.id} )->hashes->each ) {
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            Registry::DAO::Resource->locked( $db, $due->{resource_id} );
+            my $row = $db->query( qq{SELECT w.* FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+                                      WHERE w.id = ? AND $gone FOR UPDATE OF w}, $due->{id} )->hash or next;
+            my $entry = $class->new(%$row);
+            $entry->lapse($db);
+            $entry->tell_lapsed($db);
+            $tx->commit if $tx;
+            push @lapsed, $entry->id;
+        }
+        return \@lapsed;
+    }
+
+    # What the offer and lapse emails say: session, location, child, and the
+    # hold's expiry in the location's zone.
+    method facts ($db) {
+        return $db->query( q{
+            SELECT r.name AS session, l.name AS location, fm.child_name AS child,
+                   to_char(h.expires_at AT TIME ZONE l.time_zone, 'FMDay, FMMonth FMDD "at" FMHH12:MI AM')
+                       || ' (' || l.time_zone || ')' AS deadline
+              FROM resources r
+              CROSS JOIN LATERAL (SELECT lo.name, lo.time_zone FROM events e JOIN locations lo ON lo.id = e.location_id
+                                   WHERE e.session_resource_id = r.id ORDER BY e.time LIMIT 1) l
+              JOIN family_members fm ON fm.id = ?
+              LEFT JOIN holds h ON h.id = ?
+             WHERE r.id = ?
+        }, $family_member_id, $hold_id, $resource_id )->hash;
+    }
+
+    # Queues the email giving the payer the offered seat's checkout link.
+    method tell_offered ($db) {
+        require Registry::DAO::Notification;
+        require Registry::Utility::BaseDomain;
+        my $facts = $self->facts($db);
+        my $slug  = $db->query('SELECT current_schema()')->array->[0];
+        Registry::DAO::Notification->create( $db, {
+            user_id => $payer_user_id, type => 'waitlist_offer', channel => 'email',
+            subject => "A place is open: $facts->{session}",
+            message => 'A place has opened up for you.',
+            metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},
+                event_name => $facts->{session}, location_name => $facts->{location}, deadline => $facts->{deadline},
+                url => Registry::Utility::BaseDomain::tenant_url( $slug, "/session-checkout/$workflow_run_id/cart" ) },
+        } );
+    }
+
+    # Queues the email telling the payer the offer has lapsed.
+    method tell_lapsed ($db) {
+        require Registry::DAO::Notification;
+        my $facts = $self->facts($db);
+        Registry::DAO::Notification->create( $db, {
+            user_id => $payer_user_id, type => 'waitlist_expiration', channel => 'email',
+            subject => "Your offer has lapsed: $facts->{session}",
+            message => 'The offered place has gone to the next child in line.',
+            metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},
+                event_name => $facts->{session}, location_name => $facts->{location} },
+        } );
+    }
 }
 
 1;

@@ -1,0 +1,321 @@
+#!/usr/bin/env perl
+# ABOUTME: A freed seat goes to the next child in line: a held seat and a checkout link for the payer, lapsing on to the next.
+# ABOUTME: Run by the waitlist_offers sweep on real Minion and Postgres; the offer run opens for its payer alone.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Email::Sender::Simple;
+use Test::Registry::DB;
+use Test::Registry::Mojo;
+use Test::Registry::Fixtures;
+use Test::Registry::Fork qw( forget_inherited_handles reap );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows days_from_now );
+use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::SessionCheckout qw( started_charge post_succeeded drive );
+use POSIX ();
+use Registry::DAO;
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Notification;
+use Registry::DAO::Offer;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowRun;
+use Registry::Terms;
+
+local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_waitlist_offers';
+local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_waitlist_offers';
+local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_waitlist_offers_connect';
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
+
+# registry sells its own sessions here, on a ready account under Solo's 2.5%.
+my $seller = Test::Registry::Fixtures::platform_seller($db);
+$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE
+               WHERE slug = ?}, $seller );
+state_platform_terms( $db, $seller, { rate => '0.025' } );
+my $account = 'acct_platform_test';
+
+my $t = Test::Registry::Mojo->new('Registry');
+$t->app->helper( dao => sub ( $c, $tenant = undef ) { $dao } );
+$t->app->log->level('fatal');
+my $minion = $t->app->minion;
+
+my $QUEUE = { kind => 'queue', offer_hold_hours => 48 };
+my $WAIT  = 'Registry::DAO::WaitlistEntry';
+
+my $ann    = Test::Registry::Fixtures::create_user( $db, { username => 'wo_ann', name => 'Ann Payer', email => 'wo_ann@test.example' } );
+my $bo     = Test::Registry::Fixtures::create_user( $db, { username => 'wo_bo', name => 'Bo Payer', email => 'wo_bo@test.example' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'wo_filler' } );
+sub child ( $family, $name ) {
+    Registry::DAO::FamilyMember->create( $db, { family_id => $family->id, child_name => $name, birth_date => '2016-01-01' } );
+}
+my ( $ann_kid, $bo_kid ) = ( child( $ann, 'Ann Kid' ), child( $bo, 'Bo Kid' ) );
+
+# A one-seat queue session, its seat booked: ( $session, $price, $booking ).
+sub full_session () {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1, waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    return ( $s, $price, $booking );
+}
+
+sub line_up ( $s, @pairs ) {    # [ child, payer ] in turn
+    $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $_->[0]->id, payer_user_id => $_->[1]->id } ) for @pairs;
+}
+sub free_seat ($booking) { $booking->end( $db, 'refunded', 're_waitlist_offers' ) }
+sub entry_of ( $s, $child ) {
+    $WAIT->find( $db, { resource_id => $s->id, family_member_id => $child->id }, 'id' );
+}
+sub hold_of ($entry) { $db->select( 'holds', '*', { id => $entry->hold_id } )->hash }
+sub run_of ($entry)  { Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } ) }
+sub notes ( $user, $type, $s ) {
+    $db->query( q{SELECT * FROM notifications WHERE user_id = ? AND type = ? AND metadata->>'resource_id' = ? ORDER BY created_at, id},
+        $user->id, $type, $s->id )->expand->hashes->to_array;
+}
+sub sweep () {
+    my $id = $minion->enqueue('waitlist_offers');
+    $minion->perform_jobs_in_foreground( { id => $id } );
+    return $minion->job($id)->info;
+}
+
+subtest 'a freed seat makes one held offer owned by the payer' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    is $WAIT->offer_next( $db, $s->id ), undef, 'a full session offers nothing';
+    free_seat($booking);
+    is $s->free_for_public($db), 0, 'the freed seat is closed to the public while children wait';
+
+    my $info = sweep();
+    is $info->{state}, 'finished', 'the sweep finished';
+    my $entry = entry_of( $s, $ann_kid );
+    is $entry->state, 'offered', 'the first in line is offered the seat';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the second still waits: one offer for one seat';
+    is $s->free_units($db), 0, 'the hold counts in free_units';
+
+    my $hold = hold_of($entry);
+    is $hold->{state}, 'held', 'the seat is held';
+    is $hold->{workflow_run_id}, $entry->workflow_run_id, 'for the offer run';
+    is $hold->{units}, 1, 'one seat';
+    ok $db->query( q{SELECT ?::timestamptz - ?::timestamptz BETWEEN interval '47 hours 59 minutes' AND interval '48 hours 1 minute'},
+        $hold->{expires_at}, $hold->{placed_at} )->array->[0], 'for the offer window of 48 hours';
+    ok $db->query( q{SELECT lifetime = interval '15 minutes' FROM holds WHERE id = ?}, $hold->{id} )->array->[0],
+        'recorded with a 15 minute lifetime, so the payment extension adds nothing';
+
+    my $run = run_of($entry);
+    my $data = $run->data;
+    is $data->{user_id}, $ann->id, 'the run is the payer\'s';
+    is $data->{waitlist_entry_id}, $entry->id, 'and names the entry it was made for';
+    is $data->{cart_holds}{ $ann_kid->id . ':' . $s->id }, $hold->{id}, 'its cart holds the offered seat for the child';
+    is $run->workflow($db)->slug, 'session-checkout', 'a session checkout';
+
+    my $offers = notes( $ann, 'waitlist_offer', $s );
+    is scalar @$offers, 1, 'the payer is told once' or return;
+    is $offers->[0]{channel}, 'email', 'by email';
+    like $offers->[0]{metadata}{url}, qr{/session-checkout/\Q@{[ $run->id ]}\E/cart\z}, 'with the checkout link';
+    like $offers->[0]{metadata}{deadline}, qr/ \(America\/New_York\)\z/, 'and the expiry in the location\'s zone';
+    ok !defined $offers->[0]{sent_at}, 'queued with the commit; the drainer sends it';
+    is scalar @{ notes( $bo, 'waitlist_offer', $s ) }, 0, 'nobody else is told';
+
+    is $WAIT->offer_next( $db, $s->id ), undef, 'asked again, the one seat is not offered twice';
+    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'and no second email';
+    is_deeply $info->{result}{offered}{registry}, [ $entry->id ], 'the sweep reports the offer';
+
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    Registry::DAO::Notification->find( $db, { id => $offers->[0]{id} } )->send($db);
+    my @sent = Email::Sender::Simple->default_transport->deliveries;
+    is_deeply $sent[0]{successes}, ['wo_ann@test.example'], 'the email goes to the payer only';
+    my $body = $sent[0]{email}->as_string;
+    like $body, qr{/session-checkout/\Q@{[ $run->id ]}\E/cart}, 'and carries the link';
+    like $body, qr/Ann Kid/, 'naming the child';
+};
+
+subtest 'two sweeps at once offer one seat once' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    my $uri = $test_db->uri;
+    pipe( my $parent_reads, my $child_writes ) or die "pipe: $!";
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    my $mine = $WAIT->offer_next( $adb, $s->id );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        close $parent_reads;
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        my $got = eval { $WAIT->offer_next( $bdb, $s->id ) };
+        print $child_writes ( $@ ? "died: $@" : $got ? 'offered' : 'nothing' );
+        close $child_writes;
+        POSIX::_exit(0);
+    }
+    close $child_writes;
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    ok $blocked, 'the second sweep waits on the session lock';
+    $tx->commit;
+    reap($pid);
+    is do { local $/; readline $parent_reads }, 'nothing', 'and finds the seat already held';
+    is $mine->state, 'offered', 'the first made the offer';
+    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'one email';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the next child is not offered the same seat';
+};
+
+subtest 'a lapsed offer goes to the next child' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    sweep();
+    my $first = entry_of( $s, $ann_kid );
+    is $first->state, 'offered', 'the first child is offered the seat';
+    is sweep()->{result}{lapsed}{registry}, undef, 'a live offer does not lapse';
+
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $first->hold_id );
+    my $info = sweep();
+    is entry_of( $s, $ann_kid )->state, 'lapsed', 'the offer lapses with its hold';
+    is hold_of($first)->{state}, 'released', 'its hold is released';
+    my $second = entry_of( $s, $bo_kid );
+    is $second->state, 'offered', 'the next child is offered the seat at once';
+    isnt $second->hold_id, $first->hold_id, 'under a hold of its own';
+    is $s->free_units($db), 0, 'the seat is held again';
+    is_deeply $info->{result}{lapsed}{registry}, [ $first->id ], 'the sweep reports the lapse';
+    is_deeply $info->{result}{offered}{registry}, [ $second->id ], 'and the new offer';
+
+    my $told = notes( $ann, 'waitlist_expiration', $s );
+    is scalar @$told, 1, 'the lapsed family is told, once' or return;
+    is $told->[0]{channel}, 'email', 'by email';
+    my $offer = notes( $bo, 'waitlist_offer', $s );
+    is scalar @$offer, 1, 'and the next family gets its offer';
+    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'the lapsed family had its own offer earlier';
+    is scalar @{ notes( $bo, 'waitlist_expiration', $s ) }, 0, 'and the next is not told of a lapse';
+    sweep();
+    is scalar @{ notes( $ann, 'waitlist_expiration', $s ) }, 1, 'sweeping again lapses nothing twice';
+
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    Registry::DAO::Notification->find( $db, { id => $told->[0]{id} } )->send($db);
+    my ($sent) = Email::Sender::Simple->default_transport->deliveries;
+    is_deeply $sent->{successes}, ['wo_ann@test.example'], 'the lapse email goes to the payer';
+    like $sent->{email}->as_string, qr/Ann Kid/, 'naming the child';
+};
+
+subtest 'declining an offer gives the seat back at once' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    $offered->leave($db);
+    is hold_of($offered)->{state}, 'released', 'the declined offer\'s hold is released';
+    is $s->free_units($db), 1, 'so the seat is free';
+    is $WAIT->offer_next( $db, $s->id )->family_member_id, $bo_kid->id, 'and goes to the next child';
+};
+
+# Ann's offer for the seat, its cart chosen and held and paid for.
+sub cart_of ($entry) {
+    my $run    = run_of($entry);
+    my $wf     = $run->workflow($db);
+    my $step   = sub ($slug) { $wf->get_step( $db, { slug => $slug } ) };
+    return ( $run, $step );
+}
+
+subtest 'checkout holds the offered seat once and leaves its window alone' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    my $before = hold_of($entry)->{expires_at};
+
+    my $shown = $step->('cart')->prepare_template_data( $db, $run )->{children}[0]{sessions};
+    my ($line) = grep { $_->{id} eq $s->id } @$shown;
+    ok !$line->{full}, 'the offered session is not full for its own family' or diag explain $line;
+    is_deeply [ map { $_->{id} } $line->{prices}->@* ], [ $price->id ], 'and lists its price';
+
+    my $added = $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
+        resource_id => $s->id, choice => $price->id . '/pay' } );
+    ok !$added->{errors}, 'the line is added' or diag explain $added;
+    my $out = $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1,
+        terms_version_shown => Registry::Terms::VERSION } );
+    ok !$out->{errors}, 'checked out' or diag explain $out;
+    $out = $run->process( $db, $step->('hold'), {} );
+    ok !$out->{errors}, 'held' or diag explain $out;
+
+    is $db->query( q{SELECT count(*) FROM holds WHERE workflow_run_id = ?}, $run->id )->array->[0], 1,
+        'no second hold was placed';
+    is $run->data->{owed_payment}{lines}[0]{hold_id}, $entry->hold_id, 'the line is held by the offer\'s hold';
+
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    is hold_of($entry)->{expires_at}, $before, 'starting the charge neither shortens nor stretches the offer window';
+    is hold_of($entry)->{state}, 'held', 'the seat is still held';
+};
+
+subtest 'a refused cart keeps the offered seat' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    my $out = $run->process( $db, $step->('hold'), {} );
+    ok $out->{errors}, 'a cart that agreed to nothing is refused at the hold';
+    is hold_of($entry)->{state}, 'held', 'but the offered seat is still held for the family';
+    is $run->data->{cart_holds}{ $ann_kid->id . ':' . $s->id }, $entry->hold_id, 'and still its cart\'s';
+};
+
+subtest 'an accepted checkout marks the entry accepted' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    $run->update_data( $db, {} );
+    $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
+        resource_id => $s->id, choice => $price->id . '/pay' } );
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1,
+        terms_version_shown => Registry::Terms::VERSION } );
+    my $held = $run->process( $db, $step->('hold'), {} );
+    ok !$held->{errors}, 'held' or diag explain $held;
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    is $WAIT->find( $db, { id => $entry->id }, 'id' )->state, 'offered', 'offered until the payment lands';
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+
+    is $WAIT->find( $db, { id => $entry->id }, 'id' )->state, 'accepted', 'the entry is accepted once paid';
+    my ($e) = $db->select( 'entitlements', '*', { payment_id => $payment->id } )->hashes->each;
+    is $e->{holder_family_member_id}, $ann_kid->id, 'the child holds the seat';
+    is hold_of($entry)->{state}, 'converted', 'the offered hold became the entitlement';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the next child still waits';
+    is sweep()->{result}{lapsed}{registry}, undef, 'and an accepted entry never lapses';
+};
+
+subtest 'the offer uses the version current at offer time' => sub {
+    my ( $s, $old, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    # A new version of the same offer, published while the child waits.
+    my $new = Registry::DAO::Offer->find( $db, { id => $old->offer_id } )
+        ->draft( $db, offer_terms( $s->id, price_cents => 25000 ) )->publish($db);
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    my $shown = $step->('cart')->prepare_template_data( $db, $run )->{children}[0]{sessions};
+    my ($line) = grep { $_->{id} eq $s->id } @$shown;
+    is_deeply [ map { $_->{id} } $line->{prices}->@* ], [ $new->id ], 'the cart lists the new version, not the one on sale at joining';
+    is $line->{prices}[0]{price}, '250.00', 'at its price';
+    my $stale = $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
+        resource_id => $s->id, choice => $old->id . '/pay' } );
+    ok $stale->{errors}, 'and the superseded one is refused';
+};
+
+done_testing;

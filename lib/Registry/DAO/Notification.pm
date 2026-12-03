@@ -91,6 +91,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'passkey_removed'     if $type eq 'passkey_removed';
         return 'enrollment_confirmation' if $type eq 'enrollment_confirmation';
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
+        return 'waitlist_offer'          if $type eq 'waitlist_offer';
+        return 'waitlist_expiration'     if $type eq 'waitlist_expiration';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
         return '';  # unknown types use fallback
@@ -177,6 +179,22 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 # charged would be a lie in the one message they receive.
                 nothing_charged => $meta->{nothing_charged} ? 1 : 0,
                 position        => $meta->{position},
+            );
+        }
+        if ($type eq 'waitlist_offer') {
+            return (
+                name       => $name,
+                child_name => $meta->{child_name} // '',
+                event      => $meta->{event_name} // '',
+                deadline   => $meta->{deadline}   // '',
+                url        => $meta->{url}        // '',
+            );
+        }
+        if ($type eq 'waitlist_expiration') {
+            return (
+                name       => $name,
+                child_name => $meta->{child_name} // '',
+                event      => $meta->{event_name} // '',
             );
         }
         return (name => $name);

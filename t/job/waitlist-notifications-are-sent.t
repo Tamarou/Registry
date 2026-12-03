@@ -1,99 +1,86 @@
-# ABOUTME: A parent who asked to hear about waitlist offers and expiries is sent them.
-# ABOUTME: Both types were missing from notification_type, so creating either one died.
+#!/usr/bin/env perl
+# ABOUTME: A payer whose child is offered a seat, or whose offer lapses, is sent the email by the notification drainer.
+# ABOUTME: Both are queued with the move that made them, never sent inside it, and go to the payer alone.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use experimental 'signatures';
+use Email::Sender::Simple;
+use Mojo::Log;
 
 use Test::Registry::DB;
-use Registry::DAO;
-use Registry::DAO::Family;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Waitlist;
-use Registry::DAO::Notification;
-use Registry::DAO::UserPreference;
-use Registry::Job::ProcessWaitlist;
-use Registry::Job::WaitlistExpiration;
-use Mojo::Log;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
+use Registry::Job::SendNotifications;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+$dao->import_workflows( ['workflows/session-checkout.yml'] );
 
-my $parent = $dao->create( User => {
-    username => 'wn_parent', name => 'Nora Notified', user_type => 'parent',
-    email => 'wn_parent@test.local' } );
+my $WAIT   = 'Registry::DAO::WaitlistEntry';
+my $payer  = Test::Registry::Fixtures::create_user( $db, { username => 'wn_payer', name => 'Nora Notified', email => 'wn_payer@test.local' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'wn_filler', name => 'WN Filler', email => 'wn_filler@test.local' } );
+my $kid    = Registry::DAO::FamilyMember->create( $db, { family_id => $payer->id, child_name => 'WN Kid', birth_date => '2015-01-01' } );
+my $log    = Mojo::Log->new( level => 'fatal' );
 
-my $n = 0;
-sub a_child () {
-    $n++;
-    return Registry::DAO::Family->add_child( $db, $parent->id, {
-        child_name => "WN Kid $n", birth_date => '2015-01-01', grade => '4',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+# A one-seat queue session with $kid waiting, its seat then freed and offered.
+my $s     = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1,
+    waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+my $price = session_offer( $db, $s, price_cents => 5000 );
+my $booking = Registry::DAO::Entitlement->grant( $db, {
+    holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+    starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+$WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $payer->id } );
+$booking->end( $db, 'refunded', 're_wn' );
+
+sub queued ($type) {
+    $db->query( q{SELECT * FROM notifications WHERE user_id = ? AND type = ? AND metadata->>'resource_id' = ? ORDER BY created_at, id},
+        $payer->id, $type, $s->id )->hashes->to_array;
+}
+sub drain () {
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    my $counts = Registry::Job::SendNotifications->send_for_tenant( $dao, 'registry', $log );
+    return ( $counts, Email::Sender::Simple->default_transport->deliveries );
 }
 
-sub a_session () {
-    $n++;
-    my $loc = Registry::DAO::Location->create( $db, { time_zone => 'America/New_York',
-        name => "WN Hall $n$$", slug => "wn_loc_$n$$", address_info => {}, metadata => {} } );
-    my $proj = Registry::DAO::Project->create( $db, {
-        name => "WN Proj $n$$", status => 'published',
-        program_type_slug => 'summer-camp', metadata => {} } );
-    my $teacher = $dao->create( User => {
-        username => "wn_t_$n$$", name => 'WN T', user_type => 'staff',
-        email => "wn_t_$n$$\@test.local" } );
-    my $event = Registry::DAO::Event->create( $db, {
-        location_id => $loc->id, project_id => $proj->id, teacher_id => $teacher->id,
-        time => \'NOW()', duration => 60, capacity => 1, metadata => {} } );
-    my $s = Registry::DAO::Session->create( $db, {
-        name => "WN Session $n$$", status => 'published',
-        capacity => 1, waitlist_enabled => 1, metadata => {} } );
-    $s->add_events( $db, $event->id );
-    return $s;
-}
+subtest 'a payer whose child is offered a seat is sent the offer' => sub {
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my $queued = queued('waitlist_offer');
+    is scalar @$queued, 1, 'one offer is queued with the offer' or return;
+    ok !defined $queued->[0]{sent_at}, 'unsent: the move only wrote it';
 
+    my ( $counts, @sent ) = drain();
+    is scalar( grep { $_->{email}->get_header('Subject') =~ /A place is open/ } @sent ), 1, 'the drainer sends it';
+    my ($offer) = grep { $_->{email}->get_header('Subject') =~ /A place is open/ } @sent;
+    is_deeply $offer->{successes}, ['wn_payer@test.local'], 'to the payer';
+    like $offer->{email}->as_string, qr{/session-checkout/\Q@{[ $entry->workflow_run_id ]}\E/cart}, 'with the checkout link';
+    ok defined( queued('waitlist_offer')->[0]{sent_at} ), 'and marks it sent';
 
-my $log = Mojo::Log->new( level => 'fatal' );
-
-sub an_offer () {
-    my $session = a_session();
-    my $child   = a_child();
-    Registry::DAO::Waitlist->join_items( $db, $parent->id,
-        [ { session_id => $session->id, child_id => $child->id } ], nothing_charged => 1 );
-    $db->query( q{UPDATE waitlist SET status = 'offered', offered_at = now(),
-                  expires_at = now() + interval '48 hours' WHERE session_id = ?}, $session->id );
-    my ($entry) = Registry::DAO::Waitlist->find( $db, { session_id => $session->id } );
-    return ( $session, $entry );
-}
-
-sub sent_of ( $session, $type ) {
-    return $db->query(
-        q{SELECT channel FROM notifications WHERE user_id = ? AND type = ? AND metadata->>'session_id' = ?
-          ORDER BY channel}, $parent->id, $type, $session->id )->arrays->map( sub { $_->[0] } )->to_array;
-}
-
-for my $type (qw( waitlist_offer waitlist_expiration )) {
-    Registry::DAO::UserPreference->set_preference( $db, $parent->id, $type, $_, 1 ) for qw( email in_app );
-}
-
-subtest 'a parent who wants waitlist offers is sent one' => sub {
-    my ( $session, $entry ) = an_offer();
-    my $ok = eval { Registry::Job::ProcessWaitlist->send_waitlist_offer_notification( $dao, $entry, $log ); 1 };
-    is $@, '', 'sending the offer does not die';
-    is_deeply sent_of( $session, 'waitlist_offer' ), [qw( email in_app )], 'by email and in the app';
+    ( $counts, @sent ) = drain();
+    is scalar( grep { $_->{email}->get_header('Subject') =~ /A place is open/ } @sent ), 0, 'a second drain sends nothing again';
 };
 
-subtest 'a parent who wants waitlist expiries is sent one' => sub {
-    my ( $session, $entry ) = an_offer();
-    my $ok = eval { Registry::Job::WaitlistExpiration->send_expiration_notification( $dao, $entry, $log ); 1 };
-    is $@, '', 'sending the expiry does not die';
-    is_deeply sent_of( $session, 'waitlist_expiration' ), [qw( email in_app )], 'by email and in the app';
+subtest 'a payer whose offer lapsed is sent the expiry' => sub {
+    my $entry = $WAIT->find( $db, { resource_id => $s->id, family_member_id => $kid->id }, 'id' );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    is_deeply $WAIT->lapse_expired($db), [ $entry->id ], 'the offer lapses';
+    my $queued = queued('waitlist_expiration');
+    is scalar @$queued, 1, 'one expiry is queued with the lapse' or return;
+    ok !defined $queued->[0]{sent_at}, 'unsent: the move only wrote it';
+
+    my ( $counts, @sent ) = drain();
+    my ($lapse) = grep { $_->{email}->get_header('Subject') =~ /has lapsed/ } @sent;
+    ok $lapse, 'the drainer sends it' or return;
+    is_deeply $lapse->{successes}, ['wn_payer@test.local'], 'to the payer';
+    like $lapse->{email}->as_string, qr/WN Kid/, 'naming the child';
+    like $lapse->{email}->as_string, qr/Nothing has been charged/, 'and that nothing was charged';
 };
 
 done_testing;

@@ -195,31 +195,70 @@ END
 
     waitlist_offer => sub {
         my (%v) = @_;
-        my $name     = _escape_html($v{name}     // '');
-        my $event    = _escape_html($v{event}    // '');
-        my $deadline = _escape_html($v{deadline} // '');
+        my $name     = _escape_html($v{name}       // '');
+        my $event    = _escape_html($v{event}      // '');
+        my $deadline = _escape_html($v{deadline}   // '');
+        my $url      = _escape_html($v{url}        // '');
+        my $who      = _escape_html($v{child_name} // '') || 'your child';
 
         my $html = <<"END";
-<h2 style="color:#2c5f8a;margin-top:0;">Waitlist Offer</h2>
+<h2 style="color:#2c5f8a;margin-top:0;">A Place Is Open</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
-<p style="color:#333333;line-height:1.6;">A spot has opened up in <strong>$event</strong>. You have been offered a place from the waitlist.</p>
-<p style="color:#333333;line-height:1.6;">Please respond by <strong>$deadline</strong> to confirm your enrollment.</p>
-<p style="color:#333333;line-height:1.6;">If you do not respond by the deadline, your spot will be offered to the next person on the waitlist.</p>
+<p style="color:#333333;line-height:1.6;">A place has opened up for $who in <strong>$event</strong>, and we are holding it for you.</p>
+<p style="color:#333333;line-height:1.6;">Please check out by <strong>$deadline</strong> to confirm the booking. You choose a price and a payment plan at checkout.</p>
+<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Book the place</a></p>
+<p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$url</p>
+<p style="color:#333333;line-height:1.6;">If the place is not booked by the deadline, it will be offered to the next child on the waitlist.</p>
 END
 
-        my $raw_name     = $v{name}     // '';
-        my $raw_event    = $v{event}    // '';
-        my $raw_deadline = $v{deadline} // '';
+        my $raw_name     = $v{name}       // '';
+        my $raw_event    = $v{event}      // '';
+        my $raw_deadline = $v{deadline}   // '';
+        my $raw_url      = $v{url}        // '';
+        my $raw_who      = $v{child_name} || 'your child';
         my $text = <<"END";
-Waitlist Offer
+A Place Is Open
 
 Hello $raw_name,
 
-A spot has opened up in $raw_event. You have been offered a place from the waitlist.
+A place has opened up for $raw_who in $raw_event, and we are holding it for you.
 
-Please respond by $raw_deadline to confirm your enrollment.
+Please check out by $raw_deadline to confirm the booking. You choose a price
+and a payment plan at checkout:
 
-If you do not respond by the deadline, your spot will be offered to the next person on the waitlist.
+$raw_url
+
+If the place is not booked by the deadline, it will be offered to the next
+child on the waitlist.
+END
+        return ($html, $text);
+    },
+
+    waitlist_expiration => sub {
+        my (%v) = @_;
+        my $name  = _escape_html($v{name}       // '');
+        my $event = _escape_html($v{event}      // '');
+        my $who   = _escape_html($v{child_name} // '') || 'your child';
+
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">Your Offer Has Lapsed</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">The place held for $who in <strong>$event</strong> was not booked in time, so it has gone to the next child in line. Nothing has been charged.</p>
+<p style="color:#333333;line-height:1.6;">You can join the waitlist again if the session is still full.</p>
+END
+
+        my $raw_name  = $v{name}       // '';
+        my $raw_event = $v{event}      // '';
+        my $raw_who   = $v{child_name} || 'your child';
+        my $text = <<"END";
+Your Offer Has Lapsed
+
+Hello $raw_name,
+
+The place held for $raw_who in $raw_event was not booked in time, so it has
+gone to the next child in line. Nothing has been charged.
+
+You can join the waitlist again if the session is still full.
 END
         return ($html, $text);
     },
