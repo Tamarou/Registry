@@ -3,7 +3,7 @@
 BEGIN;
 SET search_path TO registry, public;
 
-SELECT 1/(COUNT(*) - 1)
+SELECT 1/(COUNT(*) = 2)::int
 FROM pg_enum e
 JOIN pg_type t ON t.oid = e.enumtypid
 WHERE t.typname = 'notification_type'
