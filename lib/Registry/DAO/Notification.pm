@@ -176,6 +176,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 # charged and is being refunded -- telling them nothing had been
                 # charged would be a lie in the one message they receive.
                 nothing_charged => $meta->{nothing_charged} ? 1 : 0,
+                position        => $meta->{position},
             );
         }
         return (name => $name);

@@ -146,11 +146,27 @@ subtest 'child two sees the sibling price after child one line' => sub {
 };
 
 subtest 'a full session shows join the waitlist' => sub {
-    my $p = priced_session( capacity => 0 );
+    my $p = priced_session( capacity => 0, waitlist => { kind => 'queue', offer_hold_hours => 48 } );
     my ( $parent, $kid ) = family('Eve');
     my ( $t, $cart ) = at_cart( $parent, $kid );
     ok !line_form( $t, $kid, $p->{session} ), 'a full session takes no line';
     $t->content_like( qr/Join the waitlist/, 'it offers the waitlist instead' );
+
+    $t->post_ok( $cart => form => { action => 'join_waitlist', family_member_id => $kid->id, resource_id => $p->{session}->id } )
+        ->status_is(200);
+    $t->get_ok($cart)->status_is(200)->content_like( qr/Eve \d+ is number 1 in line/, 'joining shows the place' )
+        ->element_count_is( '#workflow-content form input[name="action"][value="join_waitlist"]', 0, 'and no second join' );
+    check_screen( $t, 'cart with a place in line' );
+};
+
+subtest 'a full session with no waitlist shows full and no join' => sub {
+    my $p = priced_session( capacity => 0 );
+    my ( $parent, $kid ) = family('Eli');
+    my ( $t, $cart ) = at_cart( $parent, $kid );
+    ok !line_form( $t, $kid, $p->{session} ), 'it takes no line';
+    $t->content_like( qr/<p>Full<\/p>/, 'it says Full' );
+    my $join = $t->tx->res->dom->find('#workflow-content form input[name="action"][value="join_waitlist"]')->map( sub { $_->parent->at('input[name="resource_id"]')->attr('value') } );
+    ok !( grep { $_ eq $p->{session}->id } @$join ), 'and offers no join for it';
 };
 
 # The refusal page a posted line or checkout was redirected to.

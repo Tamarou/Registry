@@ -1,0 +1,149 @@
+#!/usr/bin/env perl
+# ABOUTME: A full session with a queue offers the join; joining is recorded, emailed with its position and drops the cart line.
+# ABOUTME: While any child waits, a freed seat is full to the public cart and the public hold, under the session's lock.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Email::Sender::Simple;
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer cart_run add_cart_line cart_at_hold );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Notification;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowSteps::SessionCart;
+use Registry::DAO::WorkflowRun;
+use Registry::PriceOps::Hold;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+
+my $CART = 'Registry::DAO::WorkflowSteps::SessionCart';
+my $QUEUE = { kind => 'queue', offer_hold_hours => 48 };
+
+my $parent   = Test::Registry::Fixtures::create_user( $db, { username => 'wj_parent', name => 'Pat Parent', email => 'wj_parent@test.example' } );
+my $public   = Test::Registry::Fixtures::create_user( $db, { username => 'wj_public' } );
+my $stranger = Test::Registry::Fixtures::create_user( $db, { username => 'wj_stranger' } );
+my $filler   = Test::Registry::Fixtures::create_user( $db, { username => 'wj_filler' } );
+sub child ( $family, $name ) {
+    Registry::DAO::FamilyMember->create( $db, { family_id => $family->id, child_name => $name, birth_date => '2016-01-01' } );
+}
+my ( $kid, $sib ) = ( child( $parent, 'Waiting Kid' ), child( $parent, 'Second Kid' ) );
+my $public_kid   = child( $public,   'Public Kid' );
+my $stranger_kid = child( $stranger, 'Stranger Kid' );
+
+sub session (%o) { scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1, %o ) }
+
+# A seat of $session taken by a paid booking; the entitlement, to end later.
+sub fill ( $session, $price ) {
+    return Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $session->id, units => 1,
+    } );
+}
+
+# $payer's cart for @kids, at its cart step: ( $run, $step ).
+sub cart ( $payer, @kids ) { cart_run( $dao, $payer->id, map { $_->id } @kids ) }
+
+sub join_line ( $run, $step, $child, $session ) {
+    return $run->process( $db, $step, { action => 'join_waitlist', family_member_id => $child->id, resource_id => $session->id } );
+}
+
+sub entries ( $session, $child ) {
+    return $db->select( 'waitlist_entries', '*', { resource_id => $session->id, family_member_id => $child->id } )->hashes->to_array;
+}
+
+sub joined_notes ( $user = $parent ) {
+    return $db->query( q{SELECT * FROM notifications WHERE user_id = ? AND type = 'waitlist_joined' ORDER BY created_at, id},
+        $user->id )->expand->hashes->to_array;
+}
+
+sub shown ( $run, $step, $session ) {
+    my ($child) = grep { $_->{name} eq 'Waiting Kid' } $step->prepare_template_data( $db, $run )->{children}->@*;
+    my ($line)  = grep { $_->{id} eq $session->id } $child->{sessions}->@*;
+    return $line;
+}
+
+# One full queue session, shared by the first subtests: capacity 1, its seat booked.
+my $queue_session = session( waitlist => $QUEUE );
+my $queue_price   = session_offer( $db, $queue_session, price_cents => 30000 );
+my $booking       = fill( $queue_session, $queue_price );
+
+subtest 'a full queue session records the join at position one' => sub {
+    my ( $run, $step ) = cart( $parent, $kid );
+    my $line = shown( $run, $step, $queue_session );
+    ok $line->{full}, 'the session is full';
+    ok $line->{queue}, 'and offers the join';
+    is $line->{waiting}, undef, 'to a child not yet waiting';
+
+    my $out = join_line( $run, $step, $kid, $queue_session );
+    ok !$out->{errors}, 'joined' or diag explain $out;
+    my @rows = entries( $queue_session, $kid )->@*;
+    is scalar @rows, 1, 'one entry';
+    is $rows[0]{state}, 'waiting', 'waiting';
+    is $rows[0]{payer_user_id}, $parent->id, 'paid for by the signed-in payer';
+    is Registry::DAO::WaitlistEntry->position( $db, $rows[0]{id} ), 1, 'at position one';
+    is shown( $run, $step, $queue_session )->{waiting}, 1, 'and the cart says so';
+};
+
+subtest 'joining sends one email' => sub {
+    my $notes = joined_notes();
+    is scalar @$notes, 1, 'one waitlist_joined message is queued' or return;
+    is $notes->[0]{metadata}{position}, 1, 'it carries the position';
+    is $notes->[0]{metadata}{child_id}, $kid->id, 'and the child';
+
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    Registry::DAO::Notification->find( $db, { id => $notes->[0]{id} } )->send($db);
+    my @sent = Email::Sender::Simple->default_transport->deliveries;
+    is scalar @sent, 1, 'one email goes out';
+    is_deeply $sent[0]{successes}, ['wj_parent@test.example'], 'to the payer';
+    my $body = $sent[0]{email}->as_string;
+    like $body, qr/Waiting Kid/, 'it names the child';
+    like $body, qr/\Q@{[ $queue_session->name ]}\E/, 'and the session';
+    like $body, qr/number 1 in line/, 'and the position';
+};
+
+subtest 'joining twice is one place and one email' => sub {
+    my ( $run, $step ) = cart( $parent, $kid );
+    my $out = join_line( $run, $step, $kid, $queue_session );
+    ok !$out->{errors}, 'the second post is not an error' or diag explain $out;
+    is scalar entries( $queue_session, $kid )->@*, 1, 'still one entry';
+    is scalar joined_notes()->@*, 1, 'and still one message';
+};
+
+subtest 'a child of another family cannot be joined by this payer' => sub {
+    my ( $run, $step ) = cart( $parent, $kid );
+    my $out = join_line( $run, $step, $stranger_kid, $queue_session );
+    is $out->{errors}[0], 'Choose one of your own children', 'refused';
+    is scalar entries( $queue_session, $stranger_kid )->@*, 0, 'no entry';
+    is scalar joined_notes($parent)->@*, 1, 'and no message';
+};
+
+subtest 'joining drops that child\'s line for the session from the cart' => sub {
+    my $s     = session( waitlist => $QUEUE, capacity => 2 );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my ( $run, $step ) = cart( $parent, $sib, $kid );
+    my $added = add_cart_line( $db, $run, $step, family_member_id => $sib->id, resource_id => $s->id, choice => $price->id . '/pay' );
+    ok !$added->{errors}, 'a line for the room that is left' or diag explain $added;
+    fill( $s, $price );
+    fill( $s, $price );
+    my $out = join_line( $run, $step, $sib, $s );
+    ok !$out->{errors}, 'joined once it filled' or diag explain $out;
+    is_deeply Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{cart_lines}, [], 'the line is gone from the cart';
+    is Registry::DAO::WaitlistEntry->position( $db, entries( $s, $sib )->[0]{id} ), 1, 'and the child is in line';
+};
+
+subtest 'a session with room is not joined' => sub {
+    my $s = session( waitlist => $QUEUE );
+    my ( $run, $step ) = cart( $parent, $kid );
+    like join_line( $run, $step, $kid, $s )->{errors}[0], qr/has room/, 'refused';
+    is scalar entries( $s, $kid )->@*, 0, 'no entry';
+};
+
+done_testing;

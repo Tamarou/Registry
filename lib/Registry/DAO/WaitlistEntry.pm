@@ -39,6 +39,43 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         return $class->new(%$row);
     }
 
+    # join, for a family choosing to wait: in one transaction, the entry and the
+    # waitlist_joined email naming its position. A child already in line is
+    # not joined or told again: undef.
+    sub join_and_tell ( $class, $db, $data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $entry = eval { $class->join( $db, $data ) };
+        unless ($entry) {
+            my $err = $@;
+            die $err unless ref $err && $err->isa('Registry::DAO::Entitlement::Refused') && $err->message =~ /already in line/;
+            return undef;
+        }
+        $entry->tell_joined($db);
+        $tx->commit if $tx;
+        return $entry;
+    }
+
+    # Queues the email telling the payer where the child stands.
+    method tell_joined ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Notification;
+        my ($session) = $db->query( q{
+            SELECT r.name, (SELECT l.name FROM events e JOIN locations l ON l.id = e.location_id
+                             WHERE e.session_resource_id = r.id ORDER BY e.time LIMIT 1) AS location,
+                   (SELECT child_name FROM family_members WHERE id = ?) AS child
+              FROM resources r WHERE r.id = ?
+        }, $family_member_id, $resource_id )->hashes->@*;
+        Registry::DAO::Notification->create( $db, {
+            user_id => $payer_user_id, type => 'waitlist_joined', channel => 'email',
+            subject => "You are on the waitlist: $session->{name}",
+            message => 'We have added you to the waitlist.',
+            metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $session->{child},
+                event_name => $session->{name}, location_name => $session->{location},
+                position => __PACKAGE__->position( $db, $id ), nothing_charged => 1 },
+        } );
+    }
+
     # The first waiting entry in $resource_id's line, its row locked until the
     # caller's transaction ends; undef when nobody waits.
     sub next_waiting ( $class, $db, $resource_id ) {

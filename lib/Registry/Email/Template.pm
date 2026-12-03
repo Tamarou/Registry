@@ -143,8 +143,11 @@ END
         my $location = _escape_html($v{location}   // '');
         my $who      = $child || 'your child';
 
-        # No position. It moves as people ahead accept or decline, and a parent
-        # told "you are 4th" reads any later movement as a broken promise.
+        # A position only where the queue is a first-come line (the session
+        # waitlist); the old per-class waitlist gives none.
+        my $place_html = $v{position}
+            ? "<p style=\"color:#333333;line-height:1.6;\">$who is number " . _escape_html($v{position}) . ' in line.</p>'
+            : '';
         my $charge_html = $v{nothing_charged}
             ? '<p style="color:#333333;line-height:1.6;">Nothing has been charged. '
             . 'A place is only charged for once it is offered and accepted.</p>'
@@ -158,6 +161,7 @@ END
   <tr><td style="color:#666666;width:120px;">Program:</td><td style="color:#333333;font-weight:bold;">$event</td></tr>
   <tr><td style="color:#666666;">Location:</td><td style="color:#333333;">$location</td></tr>
 </table>
+$place_html
 $charge_html
 <p style="color:#333333;line-height:1.6;">We will email you if a place opens up.</p>
 END
@@ -171,6 +175,8 @@ END
             ? "\nNothing has been charged. A place is only charged for once it is\noffered and accepted.\n"
             : '';
 
+        my $place_text = $v{position} ? "\n$raw_who is number $v{position} in line.\n" : '';
+
         my $text = <<"END";
 On the Waitlist
 
@@ -180,7 +186,7 @@ $raw_who is on the waitlist for the following program:
 
   Program:  $raw_event
   Location: $raw_loc
-$charge_text
+$place_text$charge_text
 We will email you if a place opens up.
 END
 
