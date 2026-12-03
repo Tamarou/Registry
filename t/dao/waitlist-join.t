@@ -12,7 +12,12 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now );
 use Test::Registry::Sessions qw( make_session session_offer cart_run add_cart_line cart_at_hold );
+use Test::Registry::Fork qw( forget_inherited_handles reap );
+use POSIX ();
+use Mojo::JSON ();
+use Registry::DAO;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Resource;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Notification;
 use Registry::DAO::WaitlistEntry;
@@ -175,6 +180,45 @@ subtest 'a public hold is refused while children wait' => sub {
     like $out->{errors}[0], qr/no longer has room/, 'the hold is refused';
     is $s->free_units($db), 1, 'it took nothing';
     is $db->select( 'holds', 'count(*)', { workflow_run_id => $run->id, state => 'held' } )->array->[0], 0, 'and holds nothing';
+};
+
+# A cart passes the unlocked check, then waits on the session's lock while a
+# child joins the line and commits: the hold, re-asked under the lock, refuses.
+subtest 'a hold waiting on the session lock is refused by a child who joins meanwhile' => sub {
+    my $s     = session( waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my ( $run, $hold ) = cart_at_hold( $dao, $public->id, [ $public_kid->id, $s->id, $price->id, 'pay' ] );
+
+    my $uri = $test_db->uri;
+    pipe( my $parent_reads, my $child_writes ) or die "pipe: $!";
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    Registry::DAO::Resource->locked( $adb, $s->id );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid    = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        close $parent_reads;
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        my $out = eval { Mojo::JSON::to_json( $run->process( $bdb, $hold, {} ) ) } // Mojo::JSON::to_json( { died => "$@" } );
+        print $child_writes $out;
+        close $child_writes;
+        POSIX::_exit(0);
+    }
+    close $child_writes;
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    ok $blocked, 'the hold waits on the session lock';
+    Registry::DAO::WaitlistEntry->join( $adb,
+        { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+    $tx->commit;
+    reap($pid);
+    my $out = Mojo::JSON::from_json( do { local $/; readline $parent_reads } );
+    like $out->{errors}[0], qr/no longer has room/, 'refused once the lock is its own';
+    is $s->free_units($db), 1, 'and nothing is held';
 };
 
 subtest 'only the run offered the seat may use it before the public' => sub {
