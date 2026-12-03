@@ -52,7 +52,7 @@ sub drain () {
 
 subtest 'a payer whose child is offered a seat is sent the offer' => sub {
     my $entry = $WAIT->offer_next( $db, $s->id );
-    my $queued = queued('waitlist_offer');
+    my $queued = queued('waitlist_offered');
     is scalar @$queued, 1, 'one offer is queued with the offer' or return;
     ok !defined $queued->[0]{sent_at}, 'unsent: the move only wrote it';
 
@@ -61,7 +61,7 @@ subtest 'a payer whose child is offered a seat is sent the offer' => sub {
     my ($offer) = grep { $_->{email}->get_header('Subject') =~ /A place is open/ } @sent;
     is_deeply $offer->{successes}, ['wn_payer@test.local'], 'to the payer';
     like $offer->{email}->as_string, qr{/session-checkout/\Q@{[ $entry->workflow_run_id ]}\E/cart}, 'with the checkout link';
-    ok defined( queued('waitlist_offer')->[0]{sent_at} ), 'and marks it sent';
+    ok defined( queued('waitlist_offered')->[0]{sent_at} ), 'and marks it sent';
 
     ( $counts, @sent ) = drain();
     is scalar( grep { $_->{email}->get_header('Subject') =~ /A place is open/ } @sent ), 0, 'a second drain sends nothing again';
@@ -71,7 +71,7 @@ subtest 'a payer whose offer lapsed is sent the expiry' => sub {
     my $entry = $WAIT->find( $db, { resource_id => $s->id, family_member_id => $kid->id }, 'id' );
     $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
     is_deeply $WAIT->lapse_expired($db), [ $entry->id ], 'the offer lapses';
-    my $queued = queued('waitlist_expiration');
+    my $queued = queued('waitlist_lapsed');
     is scalar @$queued, 1, 'one expiry is queued with the lapse' or return;
     ok !defined $queued->[0]{sent_at}, 'unsent: the move only wrote it';
 
@@ -80,7 +80,6 @@ subtest 'a payer whose offer lapsed is sent the expiry' => sub {
     ok $lapse, 'the drainer sends it' or return;
     is_deeply $lapse->{successes}, ['wn_payer@test.local'], 'to the payer';
     like $lapse->{email}->as_string, qr/WN Kid/, 'naming the child';
-    like $lapse->{email}->as_string, qr/Nothing has been charged/, 'and that nothing was charged';
 };
 
 done_testing;

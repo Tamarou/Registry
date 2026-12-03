@@ -95,6 +95,30 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         return $row ? $class->new(%$row) : undef;
     }
 
+    # Every waiting entry in $resource_id's line, in order, their rows locked
+    # until the caller's transaction ends.
+    sub waiting_entries ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return map { $class->new(%$_) } $db->query( q{
+            SELECT * FROM waitlist_entries WHERE resource_id = ? AND state = 'waiting'
+             ORDER BY joined_at, id FOR UPDATE
+        }, $resource_id )->hashes->each;
+    }
+
+    # Tells the tenant's admins, once per resource, that $session has a free
+    # seat no waiting child can buy.
+    sub tell_stuck ( $class, $db, $session ) {
+        require Registry::DAO::Notification;
+        my $told = $db->query( q{SELECT 1 FROM notifications WHERE metadata->>'stuck_resource_id' = ? LIMIT 1},
+            $session->id )->array;
+        return if $told;
+        Registry::DAO::Notification->alert_admins( $db,
+            'A free seat has no one to take it: ' . $session->name,
+            'A seat in ' . $session->name . ' is free, but no child waiting for it can buy any of its prices, '
+              . 'so it has not been offered. Check the session\'s prices and conditions.',
+            { stuck_resource_id => $session->id } );
+    }
+
     # Entry $entry_id's place in its line, from 1; undef unless it is waiting.
     sub position ( $class, $db, $entry_id ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -134,7 +158,8 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
                                 AND h.resource_id = waitlist_entries.resource_id)}, $hold, $run ] } );
     }
 
-    method accept ($db) { $self->move( $db, 'accepted', ['offered'] ) }
+    # From lapsed too: a family that paid after its offer lapsed, and was booked, took the offer up.
+    method accept ($db) { $self->move( $db, 'accepted', [ 'offered', 'lapsed' ] ) }
 
     # A lapsed or declined offer gives its held seat back with the move, so the
     # next child can have it at once.
@@ -154,6 +179,12 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     sub offered_to_run ( $class, $db, $run_id ) {
         $db = $db->db if $db isa Registry::DAO;
         return $class->find( $db, { workflow_run_id => $run_id, state => 'offered' }, { -asc => 'id' } );
+    }
+
+    # The entry made for checkout run $run_id, offered or lapsed.
+    sub offered_or_lapsed_for_run ( $class, $db, $run_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $class->find( $db, { workflow_run_id => $run_id, state => { -in => [ 'offered', 'lapsed' ] } }, 'id' );
     }
 
     # The resources with a child waiting in line.
@@ -179,26 +210,35 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx      = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $session = Registry::DAO::Resource->locked( $db, $resource_id );
-        return undef unless ( $session->waitlist // {} )->{kind} eq 'queue'
+        return undef unless ( ( $session->waitlist // {} )->{kind} // '' ) eq 'queue'
             && $session->on_sale($db) && $session->free_units($db) > 0;
+
         require Registry::DAO::WorkflowSteps::SessionCart;
         my $cart = 'Registry::DAO::WorkflowSteps::SessionCart';
-        # A child who already has a place in the session is not offered a second:
-        # it leaves the line and the window goes to the next child.
-        my $entry;
-        while ( $entry = $class->next_waiting( $db, $resource_id ) ) {
-            last unless $cart->has_place( $db, $entry->family_member_id, $resource_id );
-            $entry->leave($db);
+        # The first child in line who can be offered the seat. One who already has
+        # a place leaves the line; one who can buy no price stays where they are and
+        # is passed over, so the child behind is not kept from a seat that sits free.
+        my ( $entry, $line, $version, $plan, $waiting );
+        for my $candidate ( $class->waiting_entries( $db, $resource_id ) ) {
+            $waiting++;
+            if ( $cart->has_place( $db, $candidate->family_member_id, $resource_id ) ) {
+                $candidate->leave($db);
+                $waiting--;
+                next;
+            }
+            ( $version, $plan ) = $cart->offerable_line( $db, $resource_id, $candidate->family_member_id ) or next;
+            $entry = $candidate;
+            last;
         }
-        return undef unless $entry;
-        # The line the family pays: the cheapest price the child may choose now,
-        # by its first plan that fits, as the cart preselects it. The version in
-        # effect at the offer is the one offered; later versions leave it be.
-        my ($version) = $cart->choosable( $db, $resource_id, $entry->family_member_id, [], $cart->now_instant )->@*;
-        my ($plan)    = $version ? grep { $_->{fits} } $cart->plans( $db, $version, $resource_id )->@* : ();
-        return undef unless $plan;
-        my $line = { family_member_id => $entry->family_member_id, resource_id => $resource_id,
-                     offer_version_id => $version->id, payment_plan_id => $plan->{id} };
+        unless ($entry) {
+            $class->tell_stuck( $db, $session ) if $waiting;
+            $tx->commit if $tx;
+            return undef;
+        }
+        # The line the family pays: the version in effect at the offer, by the
+        # plan the cart would preselect; later versions leave it be.
+        $line = { family_member_id => $entry->family_member_id, resource_id => $resource_id,
+                  offer_version_id => $version->id, payment_plan_id => $plan->{id} };
 
         require Registry::DAO::Workflow;
         require Registry::PriceOps::Hold;
@@ -238,7 +278,10 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::PriceOps::Hold;
         my $live = Registry::PriceOps::Hold->live_sql('h');
-        my $gone = qq{w.state = 'offered' AND NOT $live AND h.state <> 'converted'};
+        # Not while the run's charge is pending or processing: its payer is paying.
+        my $gone = qq{w.state = 'offered' AND NOT $live AND h.state <> 'converted'
+            AND NOT EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id::text = r.data->>'owed_payment_id'
+                             WHERE r.id = w.workflow_run_id AND p.status IN ('pending', 'processing'))};
         my @lapsed;
         for my $due ( $db->query( qq{SELECT w.id, w.resource_id FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
                                       WHERE $gone ORDER BY w.offered_at, w.id} )->hashes->each ) {
@@ -278,7 +321,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         my $facts = $self->facts($db);
         my $slug  = $db->query('SELECT current_schema()')->array->[0];
         Registry::DAO::Notification->create( $db, {
-            user_id => $payer_user_id, type => 'waitlist_offer', channel => 'email',
+            user_id => $payer_user_id, type => 'waitlist_offered', channel => 'email',
             subject => "A place is open: $facts->{session}",
             message => 'A place has opened up for you.',
             metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},
@@ -292,7 +335,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         require Registry::DAO::Notification;
         my $facts = $self->facts($db);
         Registry::DAO::Notification->create( $db, {
-            user_id => $payer_user_id, type => 'waitlist_expiration', channel => 'email',
+            user_id => $payer_user_id, type => 'waitlist_lapsed', channel => 'email',
             subject => "Your offer has lapsed: $facts->{session}",
             message => 'The offered place has gone to the next child in line.',
             metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},

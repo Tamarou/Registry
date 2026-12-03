@@ -147,7 +147,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         }
         $self->_store_parts( $db, $payment, { map { $_ => $parts{$_} } grep { $booked{$_} } keys %parts } );
         # A waitlist offer's seat, booked: the entry is accepted (its session is locked above).
-        my $offer = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
+        my $offer = Registry::DAO::WaitlistEntry->offered_or_lapsed_for_run( $db, $run->id );
         $offer->accept($db) if $offer && $booked{ join ':', $offer->family_member_id, $offer->resource_id };
 
         my $outcome = { booked => \%booked, refunds => \@refunds };

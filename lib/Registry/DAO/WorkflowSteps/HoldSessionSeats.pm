@@ -137,7 +137,8 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         # Written with the holds, under the run's lock. owed_payment is what the
         # payment step charges; cart_holds is what completing the checkout converts.
         $run->update_data( $db, {
-            cart_holds   => { %holds, $offered ? ( $offer_key => $offer_id ) : () },
+            # A fresh hold for the offered line wins over the offer's own, which may have lapsed.
+            cart_holds   => { ( $offered ? ( $offer_key => $offer_id ) : () ), %holds },
             owed_payment => { purpose => 'session_checkout', amount_cents => $total, lines => \@owed },
         } );
         $tx->commit if $tx;

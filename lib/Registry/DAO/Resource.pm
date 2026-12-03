@@ -194,7 +194,8 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     method free_for_public ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::WaitlistEntry;
-        return Registry::DAO::WaitlistEntry->waiting_count( $db, $id ) ? 0 : $self->free_units($db);
+        return ( ( $waitlist // {} )->{kind} // '' ) eq 'queue' && Registry::DAO::WaitlistEntry->waiting_count( $db, $id )
+            ? 0 : $self->free_units($db);
     }
 }
 

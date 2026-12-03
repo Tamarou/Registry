@@ -13,7 +13,7 @@ use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows days_from_now );
-use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::Offers qw( offer_terms instalment_plan );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SessionCheckout qw( started_charge post_succeeded drive );
@@ -23,6 +23,7 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Notification;
 use Registry::DAO::Offer;
+use Registry::DAO::Resource;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowSteps::SessionCart;
 use Registry::DAO::WorkflowRun;
@@ -121,16 +122,16 @@ subtest 'a freed seat makes one held offer owned by the payer' => sub {
     is $data->{cart_holds}{ $ann_kid->id . ':' . $s->id }, $hold->{id}, 'its cart holds the offered seat for the child';
     is $run->workflow($db)->slug, 'session-checkout', 'a session checkout';
 
-    my $offers = notes( $ann, 'waitlist_offer', $s );
+    my $offers = notes( $ann, 'waitlist_offered', $s );
     is scalar @$offers, 1, 'the payer is told once' or return;
     is $offers->[0]{channel}, 'email', 'by email';
     like $offers->[0]{metadata}{url}, qr{/session-checkout/\Q@{[ $run->id ]}\E/cart\z}, 'with the checkout link';
     like $offers->[0]{metadata}{deadline}, qr/ \(America\/New_York\)\z/, 'and the expiry in the location\'s zone';
     ok !defined $offers->[0]{sent_at}, 'queued with the commit; the drainer sends it';
-    is scalar @{ notes( $bo, 'waitlist_offer', $s ) }, 0, 'nobody else is told';
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 0, 'nobody else is told';
 
     is $WAIT->offer_next( $db, $s->id ), undef, 'asked again, the one seat is not offered twice';
-    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'and no second email';
+    is scalar @{ notes( $ann, 'waitlist_offered', $s ) }, 1, 'and no second email';
     is_deeply $info->{result}{offered}{registry}, [ $entry->id ], 'the sweep reports the offer';
 
     Email::Sender::Simple->default_transport->clear_deliveries;
@@ -173,7 +174,7 @@ subtest 'two sweeps at once offer one seat once' => sub {
     reap($pid);
     is do { local $/; readline $parent_reads }, 'nothing', 'and finds the seat already held';
     is $mine->state, 'offered', 'the first made the offer';
-    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'one email';
+    is scalar @{ notes( $ann, 'waitlist_offered', $s ) }, 1, 'one email';
     is entry_of( $s, $bo_kid )->state, 'waiting', 'the next child is not offered the same seat';
 };
 
@@ -197,15 +198,15 @@ subtest 'a lapsed offer goes to the next child' => sub {
     is_deeply $info->{result}{lapsed}{registry}, [ $first->id ], 'the sweep reports the lapse';
     is_deeply $info->{result}{offered}{registry}, [ $second->id ], 'and the new offer';
 
-    my $told = notes( $ann, 'waitlist_expiration', $s );
+    my $told = notes( $ann, 'waitlist_lapsed', $s );
     is scalar @$told, 1, 'the lapsed family is told, once' or return;
     is $told->[0]{channel}, 'email', 'by email';
-    my $offer = notes( $bo, 'waitlist_offer', $s );
+    my $offer = notes( $bo, 'waitlist_offered', $s );
     is scalar @$offer, 1, 'and the next family gets its offer';
-    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 1, 'the lapsed family had its own offer earlier';
-    is scalar @{ notes( $bo, 'waitlist_expiration', $s ) }, 0, 'and the next is not told of a lapse';
+    is scalar @{ notes( $ann, 'waitlist_offered', $s ) }, 1, 'the lapsed family had its own offer earlier';
+    is scalar @{ notes( $bo, 'waitlist_lapsed', $s ) }, 0, 'and the next is not told of a lapse';
     sweep();
-    is scalar @{ notes( $ann, 'waitlist_expiration', $s ) }, 1, 'sweeping again lapses nothing twice';
+    is scalar @{ notes( $ann, 'waitlist_lapsed', $s ) }, 1, 'sweeping again lapses nothing twice';
 
     Email::Sender::Simple->default_transport->clear_deliveries;
     Registry::DAO::Notification->find( $db, { id => $told->[0]{id} } )->send($db);
@@ -350,8 +351,168 @@ subtest 'a waiting child who already has a place is not offered the seat' => sub
     my $offered = $WAIT->offer_next( $db, $s->id );
     is $offered->family_member_id, $bo_kid->id, 'the next child is offered the seat';
     is entry_of( $s, $ann_kid )->state, 'left', 'the child who has a place is taken off the queue';
-    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 0, 'and is sent no offer';
-    is scalar @{ notes( $bo, 'waitlist_offer', $s ) }, 1, 'the next family is';
+    is scalar @{ notes( $ann, 'waitlist_offered', $s ) }, 0, 'and is sent no offer';
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 1, 'the next family is';
+};
+
+# A session whose only price is for families already holding a place somewhere
+# (so $bo_kid cannot buy it and $ann_kid, whose family holds one, can), its seat booked.
+sub picky_session () {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1, waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 27000, conditions => [ { kind => 'family_holds_entitlement' } ] );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    return ( $s, $price, $booking );
+}
+my $ann_sib;
+sub ann_holds_a_place () {
+    return if $ann_sib;
+    $ann_sib = child( $ann, 'Ann Sib' );
+    my $other = scalar make_session( $db, days => [ map { days_from_now($_) } 40 .. 41 ], capacity => 5 );
+    my $op    = session_offer( $db, $other, price_cents => 1000 );
+    Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => $ann_sib->id, payer_user_id => $ann->id,
+        offer_version_id => $op->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z',
+        resource_id => $other->id, units => 1 } );
+}
+
+subtest 'a child who cannot buy any price does not stick the seat from the child behind' => sub {
+    ann_holds_a_place();
+    my ( $s, $price, $booking ) = picky_session();
+    ok !@{ $CART->choosable( $db, $s->id, $bo_kid->id, [], $CART->now_instant ) }, 'Bo Kid may not buy the seat';
+    line_up( $s, [ $bo_kid, $bo ], [ $ann_kid, $ann ] );
+    free_seat($booking);
+    sweep();
+    is entry_of( $s, $ann_kid )->state, 'offered', 'the child behind who can buy it is offered the seat';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the child ahead who cannot is left waiting, unchanged';
+    is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 0, 'and is sent no offer';
+};
+
+subtest 'a seat no waiting child can buy tells the admins once and makes no offer' => sub {
+    my ( $s, $price, $booking ) = picky_session();
+    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'wo_admin_' . $s->id, name => 'WO Admin',
+        email => 'wo_admin@test.example', user_type => 'admin' } );
+    line_up( $s, [ $bo_kid, $bo ] );
+    free_seat($booking);
+    my $info = sweep();
+    is $info->{state}, 'finished', 'the sweep finished';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'nobody is offered the seat';
+    my $alerts = sub { $db->query( q{SELECT count(*) FROM notifications WHERE user_id = ? AND metadata->>'stuck_resource_id' = ?},
+        $admin->id, $s->id )->array->[0] };
+    is $alerts->(), 1, 'the admins are told the seat is free and no child in line can buy it';
+    sweep();
+    is $alerts->(), 1, 'and only once for the resource';
+};
+
+subtest 'a session that no longer keeps a queue is open to the public and does not stop the sweep' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    my ( $t2, undef, $booking2 ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    line_up( $t2, [ $bo_kid, $bo ] );
+    free_seat($booking);
+    $booking2->end( $db, 'refunded', 're_waitlist_offers_2' );
+    $db->query( q{UPDATE resources SET waitlist = '{"kind":"none"}' WHERE id = ?}, $s->id );
+    is Registry::DAO::Resource->find( $db, { id => $s->id } )->free_for_public($db), 1,
+        'its waiting entries no longer close the freed seat to the public';
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    my $info = sweep();
+    is entry_of( $s, $ann_kid )->state, 'waiting', 'nothing is offered for it';
+    is entry_of( $t2, $bo_kid )->state, 'offered', 'but the next session in the sweep is still offered its seat';
+    is_deeply \@warned, [], 'with no warnings';
+};
+
+subtest 'joining is refused for a child who could buy no price' => sub {
+    my ( $s, $price, $booking ) = picky_session();
+    my $why = $CART->join_waitlist( $db, { user_id => $bo->id }, $bo_kid->id, $s->id );
+    like $why, qr/cannot buy any price/, 'the cart says why';
+    is scalar $db->select( 'waitlist_entries', '*', { resource_id => $s->id, family_member_id => $bo_kid->id } )->hashes->each, 0, 'and nothing is joined';
+};
+
+subtest 'an offer is not lapsed while its payment is in flight' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    is_deeply $WAIT->lapse_expired($db), [], 'a lapsed hold with a charge pending does not lapse the offer';
+    is entry_of( $s, $ann_kid )->state, 'offered', 'it stays offered';
+};
+
+subtest 'a checkout that completes after the offer lapsed books the child and accepts the entry' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    # Not yet swept: the hold step places a fresh hold and the cart points at it, not at the dead one.
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    my $held = $run->process( $db, $step->('hold'), {} );
+    ok !$held->{errors}, 'held again' or diag explain $held;
+    my $fresh = $run->data->{owed_payment}{lines}[0]{hold_id};
+    isnt $fresh, $entry->hold_id, 'under a new hold';
+    is $run->data->{cart_holds}{ $ann_kid->id . ':' . $s->id }, $fresh, 'which is the one the cart points at';
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    # The sweep must not lapse it from under the payer; with the payment done, it may be late.
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+    is entry_of( $s, $ann_kid )->state, 'accepted', 'the entry is accepted';
+
+    my ( $s2, undef, $booking2 ) = full_session();
+    line_up( $s2, [ $ann_kid, $ann ] );
+    free_seat($booking2);
+    my $late = $WAIT->offer_next( $db, $s2->id );
+    my ( $run2, $step2 ) = cart_of($late);
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $late->hold_id );
+    is_deeply $WAIT->lapse_expired($db), [ $late->id ], 'an offer lapsed before the payer paid';
+    $run2->process( $db, $step2->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    my $h2 = $run2->process( $db, $step2->('hold'), {} );
+    ok !$h2->{errors}, 'the payer, with nobody else waiting, takes the seat again' or diag explain $h2;
+    my $pay2 = started_charge( $db, $run2, $step2->('payment') );
+    post_succeeded( $t, $pay2, $account )->status_is(200);
+    drive($minion);
+    is entry_of( $s2, $ann_kid )->state, 'accepted', 'and the lapsed entry is marked accepted once booked';
+};
+
+subtest 'the offered version may be paid by any of its plans that fit' => sub {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1, waitlist => $QUEUE );
+    my %terms = ( policies => { refund => { kind => 'none' }, missed_payment => { kind => 'end' } },
+        payment_plans => [ { id => 'pay', kind => 'one_time' }, instalment_plan( id => 'parts', count => 3, cadence => 'weekly' ) ] );
+    my $v1 = session_offer( $db, $s, price_cents => 30000, %terms );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $v1->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    # A newer version is published after the offer.
+    my $v2 = Registry::DAO::Offer->find( $db, { id => $v1->offer_id } )
+        ->draft( $db, offer_terms( $s->id, price_cents => 20000, %terms ) )->publish($db);
+    my $v3 = Registry::DAO::Offer->find( $db, { id => $v1->offer_id } )
+        ->draft( $db, offer_terms( $s->id, price_cents => 15000, %terms ) )->publish($db);
+    my %line = $run->data->{cart_lines}[0]->%*;
+    my $other_plan = $line{payment_plan_id} eq 'pay' ? 'parts' : 'pay';
+    is $CART->refusal( $db, $run->data, [ { %line, payment_plan_id => $other_plan } ], $run->id ), undef,
+        'the family may pay the offered version by its other plan';
+    is $CART->refusal( $db, $run->data, [ { %line, offer_version_id => $v2->id, payment_plan_id => 'pay' } ], $run->id ),
+        $CART->unlisted, 'but not by a superseded version other than the one offered';
+};
+
+subtest 'an old-model waitlist offer email still renders as it did' => sub {
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    my $note = Registry::DAO::Notification->create( $db, { user_id => $ann->id, type => 'waitlist_offer', channel => 'email',
+        subject => 'Spot Available', message => 'old', metadata => { session_id => 'x', waitlist_id => 'y' } } );
+    $note->send($db);
+    my ($sent) = Email::Sender::Simple->default_transport->deliveries;
+    my $body = $sent->{email}->as_string;
+    unlike $body, qr/href=""/, 'no empty link';
+    unlike $body, qr/A place has opened up/, 'and none of the new model\'s words';
 };
 
 subtest 'another user opening the offer run gets 404' => sub {

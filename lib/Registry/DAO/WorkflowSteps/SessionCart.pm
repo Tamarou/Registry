@@ -88,9 +88,19 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         return sprintf '%s already has a place in %s', $mine{$child}, $session->name if $class->has_place( $db, $child, $session_id );
         return sprintf '%s keeps no waitlist', $session->name unless ( $session->waitlist // {} )->{kind} eq 'queue';
         return sprintf '%s has room: add it to your cart instead', $session->name if $session->free_for_public($db) > 0;
+        return sprintf '%s cannot buy any price for %s, so a place could not be offered', $mine{$child}, $session->name
+            unless $class->offerable_line( $db, $session_id, $child );
         Registry::DAO::WaitlistEntry->join_and_tell( $db,
             { resource_id => $session_id, family_member_id => $child, payer_user_id => $payer } );
         return;
+    }
+
+    # The version and plan a child would be offered in session $resource_id now:
+    # the cheapest price it may choose, by its first plan that fits. Empty if none.
+    sub offerable_line ( $class, $db, $resource_id, $child ) {
+        my ($version) = $class->choosable( $db, $resource_id, $child, [], $class->now_instant )->@* or return;
+        my ($plan) = grep { $_->{fits} } $class->plans( $db, $version, $resource_id )->@* or return;
+        return ( $version, $plan );
     }
 
     # How many seats of $session a cart may take now: what the public may
@@ -110,7 +120,9 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
     sub is_offered_line ( $class, $db, $data, $run_id, $line ) {
         my ( $offered, $entry ) = ( $data->{offered_line}, $data->{waitlist_entry_id} );
         return 0 unless defined $run_id && ref $offered eq 'HASH' && defined $entry && !ref $entry && $entry =~ $UUID;
-        return 0 if grep { !defined $offered->{$_} || !defined $line->{$_} || $offered->{$_} ne $line->{$_} } @FIELDS;
+        # The version offered, not its plan: the family may pay by any plan of it that fits.
+        return 0 if grep { !defined $offered->{$_} || !defined $line->{$_} || $offered->{$_} ne $line->{$_} }
+            qw( family_member_id resource_id offer_version_id );
         return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $line->{resource_id},
             family_member_id => $line->{family_member_id}, workflow_run_id => $run_id, state => 'offered' }, 'id' ) ? 1 : 0;
     }

@@ -58,7 +58,7 @@ subtest 'offer page shows the computed response window, not a hard-coded 48 hour
     $t->content_like( qr/\(America\/New_York\)/, 'naming the zone' );
     $t->content_unlike( qr/(?<!\d)48 hours/, 'and does not show a hard-coded 48 hours' );
 
-    my $offer = $db->query( q{SELECT metadata->>'deadline' FROM notifications WHERE type = 'waitlist_offer' AND metadata->>'resource_id' = ?},
+    my $offer = $db->query( q{SELECT metadata->>'deadline' FROM notifications WHERE type = 'waitlist_offered' AND metadata->>'resource_id' = ?},
         $s->id )->array->[0];
     is $offer, $until, 'the email gives the same expiry';
 };
