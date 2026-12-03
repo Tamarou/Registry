@@ -67,7 +67,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
             my $chosen = defined $target_id && !ref $target_id && $target_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
                 && Registry::DAO::Resource->find( $db, { id => $target_id } );
             return gone('That session has no room now; choose another')
-                if $chosen && $chosen->on_sale($db) && $chosen->free_units($db) < $choose->seats( $db, $entitlement );
+                if $chosen && $chosen->on_sale($db) && $chosen->free_for_public($db) < $choose->seats( $db, $entitlement );
             return gone('Choose one of the listed occurrences');
         }
         my ( $target, $to ) = $listed->@{qw( resource version )};
@@ -97,16 +97,22 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         my $seats   = $choose->seats( $db, $entitlement );
         # The listing read the target's room unlocked; place re-checks it under
         # the target's lock, and another hold may have taken it meanwhile.
-        my $hold = eval {
-            Registry::PriceOps::Hold->place( $db, {
-                resource_id     => $target->id,
-                units           => $seats,
-                workflow_run_id => $run->id,
-                expires_at      => \[ "clock_timestamp() + make_interval(mins => ?)", $minutes ],
-            } );
-        };
+        # Under the target's lock: a child may have joined its line since it was listed.
+        Registry::DAO::Resource->locked( $db, $target->id );
+        my ( $hold, $err );
+        if ( $target->free_for_public($db) >= $seats ) {
+            $hold = eval {
+                Registry::PriceOps::Hold->place( $db, {
+                    resource_id     => $target->id,
+                    units           => $seats,
+                    workflow_run_id => $run->id,
+                    expires_at      => \[ "clock_timestamp() + make_interval(mins => ?)", $minutes ],
+                } );
+            };
+            $err = $@;
+        }
         unless ($hold) {
-            die $@ unless $@ =~ /units free/;
+            die $err if $err && $err !~ /units free/;
             return gone('That session has no room now; choose another');
         }
         # Written with the hold, under the run's lock: written after commit, an

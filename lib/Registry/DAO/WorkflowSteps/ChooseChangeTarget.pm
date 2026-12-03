@@ -118,7 +118,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     # booking asks) and have room for every seat it holds.
     sub targets ( $class, $db, $entitlement ) {
         my $seats = $class->seats( $db, $entitlement );
-        return [ grep { $_->{resource}->on_sale($db) && $_->{resource}->free_units($db) >= $seats }
+        return [ grep { $_->{resource}->on_sale($db) && $_->{resource}->free_for_public($db) >= $seats }
                 $entitlement->change_targets($db)->@* ];
     }
 
