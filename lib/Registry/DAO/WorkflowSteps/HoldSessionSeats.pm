@@ -75,7 +75,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
             next if $holds{$key};
             # Under the session's lock, so a second tab waits for the first's
             # holds and cart_holds, written together, before it looks.
-            Registry::DAO::Resource->locked( $db, $line->{resource_id} );
+            my $locked = Registry::DAO::Resource->locked( $db, $line->{resource_id} );
             return refuse( sprintf '%s is already being booked into %s in another checkout',
                 Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name,
                 Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name )
@@ -84,7 +84,9 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
                                     WHERE h.resource_id = ? AND h.workflow_run_id <> ? AND $live_h
                                       AND r.data->'cart_holds'->>? = h.id::text)
                 }, $line->{resource_id}, $run->id, $key )->array->[0];
-            my $hold = eval {
+            # The cart read this unlocked: a child may have joined the line since.
+            # Held under the lock, the public cannot take a seat the queue is owed.
+            my $hold = $CART->room( $db, $locked, $data, $run->id ) < 1 ? undef : eval {
                 Registry::PriceOps::Hold->place( $db, {
                     resource_id     => $line->{resource_id},
                     units           => 1,
@@ -93,7 +95,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
                 } );
             };
             unless ($hold) {
-                die $@ unless $@ =~ /units free/;
+                die $@ if $@ && $@ !~ /units free/;
                 return refuse( sprintf '%s no longer has room for %s',
                     Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name,
                     Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name );

@@ -70,10 +70,21 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         my $session = $class->session_on_sale( $db, $session_id ) or return 'Choose one of the listed sessions';
         return sprintf '%s already has a place in %s', $mine{$child}, $session->name if $class->has_place( $db, $child, $session_id );
         return sprintf '%s keeps no waitlist', $session->name unless ( $session->waitlist // {} )->{kind} eq 'queue';
-        return sprintf '%s has room: add it to your cart instead', $session->name if $session->free_units($db) > 0;
+        return sprintf '%s has room: add it to your cart instead', $session->name if $session->free_for_public($db) > 0;
         Registry::DAO::WaitlistEntry->join_and_tell( $db,
             { resource_id => $session_id, family_member_id => $child, payer_user_id => $payer } );
         return;
+    }
+
+    # How many seats of $session a cart may take now: what the public may
+    # take, or every free seat for the run that was offered this session's
+    # held seat (its waitlist_entry_id names an offered entry of its own).
+    sub room ( $class, $db, $session, $data, $run_id ) {
+        my $entry = $data->{waitlist_entry_id};
+        return $session->free_for_public($db) unless defined $run_id && defined $entry && !ref $entry && $entry =~ $UUID;
+        return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $session->id,
+            workflow_run_id => $run_id, state => 'offered' }, { -asc => 'id' } )
+            ? $session->free_units($db) : $session->free_for_public($db);
     }
 
     # Session $id when a line may take a seat in it now: a session, on sale.
@@ -130,7 +141,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             return sprintf '%s already has a place in %s', $mine{$child}, $session->name
                 if $class->has_place( $db, $child, $resource_id );
             return sprintf '%s is full: it no longer has room for %s', $session->name, $mine{$child}
-                if ++$taking{$resource_id} > $session->free_units($db) + ( $own{$resource_id} // 0 );
+                if ++$taking{$resource_id} > $class->room( $db, $session, $data, $run_id ) + ( $own{$resource_id} // 0 );
             my ($version) = grep { $_->id eq $version_id }
                 $class->choosable( $db, $resource_id, $child, \@earlier, $at )->@*
                 or return $UNLISTED;
@@ -222,7 +233,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             { id => $child->id, name => $child->child_name, sessions => [ map {
                 my $session = $_->[0];
                 my $taken   = grep { $_->{resource_id} eq $session->id } @$lines;
-                my $room    = $session->free_units($db);
+                my $room    = __PACKAGE__->room( $db, $session, $data, $run->id );
                 my @prices  = $room > $taken ? map {
                     my $version = $_;
                     { id => $version->id, name => offer_name($version), price => dollars( $version->price_cents ),

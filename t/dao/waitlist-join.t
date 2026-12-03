@@ -146,4 +146,67 @@ subtest 'a session with room is not joined' => sub {
     is scalar entries( $s, $kid )->@*, 0, 'no entry';
 };
 
+subtest 'a freed seat stays full to the public while children wait' => sub {
+    $booking->end( $db, 'refunded', 'dropped' );
+    is $queue_session->free_units($db), 1, 'the seat is free';
+    is $queue_session->free_for_public($db), 0, 'but not to the public';
+
+    my ( $run, $step ) = cart( $public, $public_kid );
+    ok( ( grep { $_->{id} eq $queue_session->id && $_->{full} } $step->prepare_template_data( $db, $run )->{children}[0]{sessions}->@* ),
+        'the public cart shows it full' );
+    my $price = session_offer( $db, $queue_session, price_cents => 30000 );
+    like add_cart_line( $db, $run, $step, family_member_id => $public_kid->id, resource_id => $queue_session->id,
+        choice => $price->id . '/pay' )->{errors}[0], qr/is full/, 'and takes no line for it';
+
+    Registry::DAO::WaitlistEntry->find( $db, { resource_id => $queue_session->id, state => 'waiting' }, { -asc => 'id' } )->leave($db);
+    is $queue_session->free_for_public($db), 1, 'once nobody waits the seat is the public\'s again';
+};
+
+subtest 'a public hold is refused while children wait' => sub {
+    my $s     = session( waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    # The public cart is built while the seat is free and nobody waits...
+    my ( $run, $hold ) = cart_at_hold( $dao, $public->id, [ $public_kid->id, $s->id, $price->id, 'pay' ] );
+    # ... then a child joins the line before the cart reaches its hold.
+    Registry::DAO::WaitlistEntry->join( $db,
+        { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+
+    my $out = $run->process( $db, $hold, {} );
+    like $out->{errors}[0], qr/no longer has room/, 'the hold is refused';
+    is $s->free_units($db), 1, 'it took nothing';
+    is $db->select( 'holds', 'count(*)', { workflow_run_id => $run->id, state => 'held' } )->array->[0], 0, 'and holds nothing';
+};
+
+subtest 'only the run offered the seat may use it before the public' => sub {
+    my $s     = session( waitlist => $QUEUE, capacity => 3 );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    fill( $s, $price );
+    my @entries = map { Registry::DAO::WaitlistEntry->join( $db,
+        { resource_id => $s->id, family_member_id => $_->id, payer_user_id => $parent->id } ) } $kid, $sib;
+    my ( $run, $step ) = cart( $parent, $kid );
+    my $hold = Registry::PriceOps::Hold->place( $db, { resource_id => $s->id, units => 1,
+        workflow_run_id => $run->id, expires_at => \"clock_timestamp() + interval '48 hours'" } );
+    $entries[0]->offer( $db, $hold->id, $run->id );
+    is $s->free_units($db), 1, 'a seat is free beyond the offer';
+    is $s->free_for_public($db), 0, 'and not the public\'s';
+    my $offered = { user_id => $parent->id, waitlist_entry_id => $entries[0]->id };
+    is $CART->room( $db, $s, $offered, $run->id ), 1, 'the offered run may take it';
+    my ($other) = cart( $public, $public_kid );
+    is $CART->room( $db, $s, $offered, $other->id ), 0, 'another run naming the entry may not';
+    is $CART->room( $db, $s, { %$offered, waitlist_entry_id => $entries[1]->id }, $run->id ), 0,
+        'nor may the run name an entry that is only waiting';
+};
+
+subtest 'a session without a queue shows no join' => sub {
+    my $s     = session();
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    fill( $s, $price );
+    my ( $run, $step ) = cart( $parent, $kid );
+    my $line = shown( $run, $step, $s );
+    ok $line->{full}, 'it is full';
+    ok !$line->{queue}, 'with no join to offer';
+    like join_line( $run, $step, $kid, $s )->{errors}[0], qr/keeps no waitlist/, 'and a posted join is refused';
+    is scalar entries( $s, $kid )->@*, 0, 'no entry';
+};
+
 done_testing;

@@ -188,6 +188,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         }, $id )->array->[0];
         return $capacity - $self->held_units($db)->@* - $on_hold;
     }
+
+    # What a public visitor may take: the free units, or none while any child
+    # waits in its line, so a freed seat goes to the queue's offer first.
+    method free_for_public ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::WaitlistEntry;
+        return Registry::DAO::WaitlistEntry->waiting_count( $db, $id ) ? 0 : $self->free_units($db);
+    }
 }
 
 1;
