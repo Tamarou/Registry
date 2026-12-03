@@ -242,11 +242,9 @@ subtest 'checkout holds the offered seat once and leaves its window alone' => su
     my $shown = $step->('cart')->prepare_template_data( $db, $run )->{children}[0]{sessions};
     my ($line) = grep { $_->{id} eq $s->id } @$shown;
     ok !$line->{full}, 'the offered session is not full for its own family' or diag explain $line;
-    is_deeply [ map { $_->{id} } $line->{prices}->@* ], [ $price->id ], 'and lists its price';
-
-    my $added = $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
-        resource_id => $s->id, choice => $price->id . '/pay' } );
-    ok !$added->{errors}, 'the line is added' or diag explain $added;
+    ok $line->{in_cart}, 'its line is already in the cart';
+    is_deeply $run->data->{cart_lines}, [ { family_member_id => $ann_kid->id, resource_id => $s->id,
+        offer_version_id => $price->id, payment_plan_id => 'pay' } ], 'the cart opens with the offered line ready';
     my $out = $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1,
         terms_version_shown => Registry::Terms::VERSION } );
     ok !$out->{errors}, 'checked out' or diag explain $out;
@@ -280,9 +278,6 @@ subtest 'an accepted checkout marks the entry accepted' => sub {
     free_seat($booking);
     my $entry = $WAIT->offer_next( $db, $s->id );
     my ( $run, $step ) = cart_of($entry);
-    $run->update_data( $db, {} );
-    $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
-        resource_id => $s->id, choice => $price->id . '/pay' } );
     $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1,
         terms_version_shown => Registry::Terms::VERSION } );
     my $held = $run->process( $db, $step->('hold'), {} );
@@ -304,18 +299,40 @@ subtest 'the offer uses the version current at offer time' => sub {
     my ( $s, $old, $booking ) = full_session();
     line_up( $s, [ $ann_kid, $ann ] );
     # A new version of the same offer, published while the child waits.
-    my $new = Registry::DAO::Offer->find( $db, { id => $old->offer_id } )
-        ->draft( $db, offer_terms( $s->id, price_cents => 25000 ) )->publish($db);
+    my $offer = Registry::DAO::Offer->find( $db, { id => $old->offer_id } );
+    my $new   = $offer->draft( $db, offer_terms( $s->id, price_cents => 25000 ) )->publish($db);
     free_seat($booking);
     my $entry = $WAIT->offer_next( $db, $s->id );
     my ( $run, $step ) = cart_of($entry);
-    my $shown = $step->('cart')->prepare_template_data( $db, $run )->{children}[0]{sessions};
-    my ($line) = grep { $_->{id} eq $s->id } @$shown;
-    is_deeply [ map { $_->{id} } $line->{prices}->@* ], [ $new->id ], 'the cart lists the new version, not the one on sale at joining';
-    is $line->{prices}[0]{price}, '250.00', 'at its price';
-    my $stale = $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $ann_kid->id,
-        resource_id => $s->id, choice => $old->id . '/pay' } );
-    ok $stale->{errors}, 'and the superseded one is refused';
+    is $run->data->{cart_lines}[0]{offer_version_id}, $new->id, 'the offered line is the version current at the offer, not at joining';
+    my $shown = $step->('cart')->prepare_template_data( $db, $run );
+    is $shown->{lines}[0]{price}, '250.00', 'the cart lists it at its price';
+
+    # Published after the offer: the family still holds the line it was offered.
+    $offer->draft( $db, offer_terms( $s->id, price_cents => 20000 ) )->publish($db);
+    is_deeply [ map { $_->{offer_version_id} } $run->data->{cart_lines}->@* ], [ $new->id ],
+        'a version published after the offer does not change the offered line';
+    is $step->('cart')->prepare_template_data( $db, $run )->{lines}[0]{price}, '250.00', 'nor its price';
+};
+
+subtest 'a waiting child who already has a place is not offered the seat' => sub {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 2, waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my @fill = map { Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } ) } 1 .. 2;
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($_) for @fill;
+    # Ann's child bought a place meanwhile, by another road.
+    Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $ann_kid->id, payer_user_id => $ann->id, offer_version_id => $price->id,
+        payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    is $offered->family_member_id, $bo_kid->id, 'the next child is offered the seat';
+    is entry_of( $s, $ann_kid )->state, 'left', 'the child who has a place is taken off the queue';
+    is scalar @{ notes( $ann, 'waitlist_offer', $s ) }, 0, 'and is sent no offer';
+    is scalar @{ notes( $bo, 'waitlist_offer', $s ) }, 1, 'the next family is';
 };
 
 subtest 'another user opening the offer run gets 404' => sub {

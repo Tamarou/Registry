@@ -264,7 +264,9 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
                 my ($first) = map { my $v = $_; map { "$v->{id}/$_->{id}" } grep { $_->{fits} } $v->{plans}->@* } @prices;
                 my $entry = Registry::DAO::WaitlistEntry->find( $db,
                     { resource_id => $session->id, family_member_id => $child->id, state => 'waiting' }, { -asc => 'id' } );
-                { id => $session->id, name => $session->name, full => !@prices && $room <= $taken,
+                my $in_cart = $taken && grep { $_->{family_member_id} eq $child->id && $_->{resource_id} eq $session->id } @$lines;
+                { id => $session->id, name => $session->name, in_cart => $in_cart ? 1 : 0,
+                  full => !$in_cart && !@prices && $room <= $taken,
                   queue => ( $session->waitlist // {} )->{kind} eq 'queue',
                   waiting => $entry && Registry::DAO::WaitlistEntry->position( $db, $entry->id ),
                   prices => \@prices, preselected => $first // '' }

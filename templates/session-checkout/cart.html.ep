@@ -44,7 +44,9 @@
   <h2><%= $child->{name} %></h2>
   % for my $session (@{ $child->{sessions} }) {
   <h3><%= $session->{name} %></h3>
-  % if ($session->{full}) {
+  % if ($session->{in_cart}) {
+  <p>In your cart.</p>
+  % } elsif ($session->{full}) {
   % if ($session->{waiting}) {
   <p>Full. <%= $child->{name} %> is number <%= $session->{waiting} %> in line for this session.</p>
   % } elsif ($session->{queue}) {

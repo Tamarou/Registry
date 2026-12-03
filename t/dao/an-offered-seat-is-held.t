@@ -15,6 +15,7 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowRun;
+use Registry::Terms;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -103,8 +104,8 @@ subtest "a family's own offer does not block their own seat" => sub {
     my $offered = $WAIT->offer_next( $db, $s->id );
     my ( $run, $step ) = ( Registry::DAO::WorkflowRun->find( $db, { id => $offered->workflow_run_id } ), undef );
     $step = $run->workflow($db)->get_step( $db, { slug => 'cart' } );
-    my $added = add_cart_line( $db, $run, $step, family_member_id => $mine->id, resource_id => $s->id, choice => $price->id . '/pay' );
-    ok !$added->{errors}, 'the cart that holds the offer can take the seat' or diag explain $added;
+    my $out = $run->process( $db, $step, { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    ok !$out->{errors}, 'the cart that holds the offer can take the seat' or diag explain $out;
 };
 
 subtest 'a family that let its offer lapse cannot take the seat the next child was offered' => sub {

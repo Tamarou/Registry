@@ -181,7 +181,22 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         my $session = Registry::DAO::Resource->locked( $db, $resource_id );
         return undef unless ( $session->waitlist // {} )->{kind} eq 'queue'
             && $session->on_sale($db) && $session->free_units($db) > 0;
-        my $entry = $class->next_waiting( $db, $resource_id ) or return undef;
+        require Registry::DAO::WorkflowSteps::SessionCart;
+        my $cart = 'Registry::DAO::WorkflowSteps::SessionCart';
+        # A child who already has a place in the session is not offered a second:
+        # it leaves the line and the window goes to the next child.
+        my $entry;
+        while ( $entry = $class->next_waiting( $db, $resource_id ) ) {
+            last unless $cart->has_place( $db, $entry->family_member_id, $resource_id );
+            $entry->leave($db);
+        }
+        return undef unless $entry;
+        # The line the family pays: the cheapest price the child may choose now,
+        # by its first plan that fits, as the cart preselects it. The version in
+        # effect at the offer is the one offered; later versions leave it be.
+        my ($version) = $cart->choosable( $db, $resource_id, $entry->family_member_id, [], $cart->now_instant )->@*;
+        my ($plan)    = $version ? grep { $_->{fits} } $cart->plans( $db, $version, $resource_id )->@* : ();
+        return undef unless $plan;
 
         require Registry::DAO::Workflow;
         require Registry::PriceOps::Hold;
@@ -197,13 +212,13 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             expires_at      => \[ 'clock_timestamp() + make_interval(hours => ?)', $session->waitlist->{offer_hold_hours} ],
         } );
         $hold->record_lifetime( $db, $LIFETIME_MINUTES );
-        # The cart's lines are chosen at the cart, at the versions then current;
-        # its held seat for the child is the offer's, so the hold step keeps it.
+        # Its held seat for the child is the offer's, so the hold step keeps it.
         $run->update_data( $db, {
             user_id            => $entry->payer_user_id,
             __tenant_slug      => $db->query('SELECT current_schema()')->array->[0],
             selected_child_ids => [ $entry->family_member_id ],
-            cart_lines         => [],
+            cart_lines         => [ { family_member_id => $entry->family_member_id, resource_id => $resource_id,
+                                      offer_version_id => $version->id, payment_plan_id => $plan->{id} } ],
             cart_holds         => { $key => $hold->id },
             waitlist_entry_id  => $entry->id,
         } );

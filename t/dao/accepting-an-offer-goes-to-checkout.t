@@ -64,8 +64,6 @@ sub bookings_of_child ($s) {
 sub held ( $s, $price, $entry ) {
     my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } );
     my $step = sub ($slug) { $run->workflow($db)->get_step( $db, { slug => $slug } ) };
-    $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $child->id, resource_id => $s->id,
-        choice => $price->id . '/pay' } );
     $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
     $run->process( $db, $step->('hold'), {} );
     return ( $run, $step );

@@ -25,7 +25,7 @@ async function loginWithToken(page, token) {
 }
 
 test.describe('Open a waitlist offer', () => {
-  test('the payer sees the held place and the prices at the cart', async ({ registryPage, testDB }) => {
+  test('the payer sees the held place and the offered line in the cart', async ({ registryPage, testDB }) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.payer_token);
 
@@ -37,9 +37,11 @@ test.describe('Open a waitlist offer', () => {
     await expect(registryPage.locator('body')).toContainText(data.child_name);
     // The held place and when it ends, in the location's zone.
     await expect(registryPage.locator('body')).toContainText(/has a place held in .* until .*\(America\/New_York\)/);
-    // The seat is not shown as full to the family it is held for.
+    // The offered line is already in the cart at the price on offer, ready to check out.
+    await expect(registryPage.locator('body')).toContainText('In your cart');
     await expect(registryPage.locator('body')).toContainText('$300.00');
-    await expect(registryPage.locator('button:has-text("Add to cart")')).toBeVisible();
+    await expect(registryPage.locator('body')).not.toContainText('Full');
+    await expect(registryPage.locator('button:has-text("Continue")')).toBeVisible();
   });
 });
 
