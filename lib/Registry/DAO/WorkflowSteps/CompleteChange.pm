@@ -24,7 +24,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
-        return {} if Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
+        # A change that did not happen takes no payment; one that completed anyway is refunded (and the run
+        # stays here, to be driven again, until Stripe has the refund).
+        if ( Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) ) {
+            return $self->settle_late_payment( $db, $run )->then( sub ($result) { $result->{retry} ? $result : {} } );
+        }
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # The person's return and the driver may both arrive: the second waits
         # here and finds the hold already converted.
@@ -137,9 +141,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # admins told, once. Asked again on every drive until Stripe has the refund, under the same key.
     method settle_late_payment ( $db, $run ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $data = $run->data;
         return Mojo::Promise->resolve( {} )
-            unless Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off($data);
+            unless Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
+        # Under the run's lock, the refund owed and its alert are written together or not at all, so
+        # nothing is left recorded without the admins having been told.
+        my $tx   = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $data = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
         my $id = $data->{owed_payment_id};
         my $payment = defined $id && !ref $id && $id =~ $UUID && Registry::DAO::Payment->find( $db, { id => $id } );
         return Mojo::Promise->resolve( {} )
@@ -158,6 +165,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                     . 'Registry is refunding it in full; the platform fee is kept.', $payment->id ),
                 { workflow_run_id => $run->id, payment_id => $payment->id } );
         }
+        $tx->commit if $tx;
         return $self->_refund( $db, $run, $refund );
     }
 

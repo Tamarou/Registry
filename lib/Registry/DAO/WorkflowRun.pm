@@ -96,6 +96,12 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         my $from = $db->query( 'SELECT latest_step_id FROM workflow_runs WHERE id = ?', $id )->array;
         $from = $from ? $from->[0] : undef;
 
+        # A finished run stays at its last step: a step processed on it (a card form's return to pay
+        # after the run ended) may merge its data but never moves the pointer back from the end.
+        my $last = $self->workflow($db)->last_step($db);
+        $from = '00000000-0000-0000-0000-000000000000'
+            if defined $from && $last && $from eq $last->id && $step->id ne $from;
+
         my $step_result = $step->process( $db, $new_data, $self );
 
         # A step that performs network I/O (the payment step talking to Stripe)

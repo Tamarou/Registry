@@ -45,7 +45,7 @@ give_tenant_terms( $db, $SLUG, { rate => '0.025' } );
 my $studio = $dao->connect_schema($SLUG)->db;
 
 # Stripe's side, answering in its object shapes: a schedule that can be updated, a charge that is whole.
-my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED );
+my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED, $REFUND_FAILS );
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cap', payment_method => 'pm_cap' } };
@@ -68,18 +68,20 @@ my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED );
     };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
-        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', ( $CANCEL_REFUSED ? ( status => 'succeeded', amount => $amount ) : () ), latest_charge => {
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', ( ( $CANCEL_REFUSED // '' ) eq '1' ? ( status => 'succeeded', amount => $amount ) : () ), latest_charge => {
             id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
     };
     # What is asked of Stripe about a charge that was not paid: its cancels (which can be refused as Stripe
     # refuses one that succeeded), and its refunds.
     *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $s, $id, $p = {} ) {
         push @CANCELS, $id;
-        return $CANCEL_REFUSED ? Mojo::Promise->reject('This PaymentIntent could not be canceled because it has a status of succeeded.')
+        return ( $CANCEL_REFUSED // '' ) eq 'network' ? Mojo::Promise->reject('Could not connect to Stripe')
+            : $CANCEL_REFUSED ? Mojo::Promise->reject('This PaymentIntent could not be canceled because it has a status of succeeded.')
             : Mojo::Promise->resolve( { id => $id, object => 'payment_intent', status => 'canceled' } );
     };
     *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
         push @REFUNDS, {%$p};
+        return Mojo::Promise->reject('Stripe is down') if $REFUND_FAILS;
         Mojo::Promise->resolve( { id => 're_cap_' . @REFUNDS, object => 'refund', amount => $p->{amount}, currency => 'usd',
             payment_intent => $p->{payment_intent}, status => 'succeeded' } );
     };
@@ -389,6 +391,58 @@ subtest 'a payment completed on a refused run is refunded and the admins told, o
     my $alerts = $studio->query( q{SELECT count(*) FROM notifications WHERE metadata->>'payment_id' = ?}, $payment->id )->array->[0];
     is $alerts, 1, 'and the admins are told once, however often it is driven';
     ok !moved_to( $c->{entitlement} ), 'the booking did not move';
+};
+
+# A refused run whose old card form was confirmed: the payment completes, as Stripe's webhook completes it.
+sub refused_and_paid ($c) {
+    my $run = shown_then_filled($c);
+    settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    driven($run);
+    ok reload($run)->completed($studio), 'the run is refused and finished';
+    return ( $run, owed_of($run) );
+}
+sub alerts_for ($payment) { $studio->query( q{SELECT count(*) FROM notifications WHERE metadata->>'payment_id' = ?}, $payment->id )->array->[0] }
+sub refunds_of ($payment) { scalar keys %{ Registry::DAO::Payment->find( $studio, { id => $payment->id } )->metadata->{recorded_refunds} // {} } }
+
+subtest 'a return from Stripe to a refused run does not rewind it, and the late payment is refunded once' => sub {
+    my ( $run, $payment ) = refused_and_paid( one_time_booking('required') );
+    my $pi = $payment->stripe_payment_intent_id;
+    # Stripe's return GET names the pay step and the intent; the person is usually back before the webhook.
+    settle( reload($run)->process( $studio, $change->get_step( $studio, { slug => 'pay' } ), { payment_intent_id => $pi } ) );
+    ok reload($run)->completed($studio), 'the run is still finished after the return' or diag 'rewound to ' . waiting_at($run);
+    $payment->mark_completed( $studio, $pi );
+    driven($run);
+    is refunds_of($payment), 1, 'the late payment is refunded';
+    is alerts_for($payment), 1, 'and the admins are told once';
+    ok reload($run)->completed($studio), 'and the run is still finished';
+};
+
+subtest 'a late refund that keeps failing reaches the admins on the last attempt' => sub {
+    my ( $run, $payment ) = refused_and_paid( one_time_booking('required') );
+    $payment->mark_completed( $studio, $payment->stripe_payment_intent_id );
+    $REFUND_FAILS = 1;
+    driven($run);
+    $REFUND_FAILS = 0;
+    is $studio->query( q{SELECT count(*) FROM notifications WHERE subject LIKE 'A background task stopped%' AND metadata->>'workflow_run_id' = ?}, $run->id )->array->[0],
+        1, 'a stopped-task alert names the run';
+};
+
+subtest 'a refund owed and the alert for it are written together' => sub {
+    my ( $run, $payment ) = refused_and_paid( one_time_booking('required') );
+    $payment->mark_completed( $studio, $payment->stripe_payment_intent_id );
+    # The alert cannot be written: nothing of the refund may be left recorded, or the admins would never be told.
+    $studio->query( q{CREATE FUNCTION cap_no_alert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no alert'; END $$} );
+    $studio->query( q{CREATE TRIGGER cap_no_alert BEFORE INSERT ON notifications FOR EACH ROW
+        WHEN (NEW.subject LIKE 'A payment was taken for a change%') EXECUTE FUNCTION cap_no_alert()} );
+    my $step = $change->get_step( $studio, { slug => 'complete-change' } );
+    eval { settle( $step->settle_late_payment( $studio, reload($run) ) ) };
+    ok $@, 'the attempt fails';
+    ok !reload($run)->data->{change_refund}, 'and records no refund';
+    $studio->query('DROP TRIGGER cap_no_alert ON notifications');
+    $studio->query('DROP FUNCTION cap_no_alert()');
+    settle( $step->settle_late_payment( $studio, reload($run) ) );
+    is alerts_for($payment), 1, 'the next attempt tells the admins';
+    is refunds_of($payment), 1, 'and refunds it';
 };
 
 subtest 'an approved run whose person is no longer allowed ends refused, not stuck' => sub {
