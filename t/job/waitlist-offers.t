@@ -544,6 +544,49 @@ subtest 'an abandoned payment that succeeded at cancel time books the child inst
     is entry_of( $s, $bo_kid )->state, 'waiting', 'the child behind keeps waiting';
 };
 
+subtest 'a sibling\'s fresh hold does not hide the offered child\'s seat while the payer pays' => sub {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 2, waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my @b = map { Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } ) } 1, 2;
+    my $sib = child( $ann, 'Ann Sib' );
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat( $b[0] );
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    free_seat( $b[1] );
+    my ( $run, $step ) = cart_of($entry);
+    my $r = $run->process( $db, $step->('cart'), { action => 'add_line', family_member_id => $sib->id, resource_id => $s->id,
+        choice => $price->id . '/pay' } );
+    ok !$r->{errors}, 'a sibling is added' or diag explain $r;
+    $run = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    ok !$run->process( $db, $step->('hold'), {} )->{errors}, 'both held';
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    is $s->free_units($db), 0, 'the offered child\'s seat is still counted while paid for';
+    line_up( $s, [ $bo_kid, $bo ] );
+    sweep();
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'it is not offered on';
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+    is $db->query( q{SELECT count(*) FROM entitlements WHERE payment_id = ?}, $payment->id )->array->[0], 2, 'both children are booked';
+};
+
+subtest 'a paid run whose checkout never ran is driven again, not lapsed' => sub {
+    my ( $s, $entry, $payment ) = abandoned_offer( [ $bo_kid, $bo ] );
+    post_succeeded( $t, $payment, $account )->status_is(200);    # paid; its continue job is not run
+    age_payment($payment);
+    my $queued = sub { scalar @{ $minion->backend->list_jobs( 0, 100, { tasks => ['continue_workflow_run'], states => ['inactive'] } )->{jobs} } };
+    my $before = $queued->();
+    sweep();
+    is entry_of( $s, $ann_kid )->state, 'offered', 'the offer is not lapsed';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the seat is not offered on';
+    is $queued->(), $before + 1, 'its checkout is queued again';
+    drive($minion);
+    is entry_of( $s, $ann_kid )->state, 'accepted', 'and books her';
+};
+
 subtest 'a checkout that completes after the offer lapsed books the child and accepts the entry' => sub {
     my ( $s, $price, $booking ) = full_session();
     line_up( $s, [ $ann_kid, $ann ] );

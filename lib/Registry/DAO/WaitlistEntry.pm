@@ -15,7 +15,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # A payment's own length of hold: the payment step extends a hold to twice
     # this at most, so an offer's long window is neither shortened nor stretched.
     my $LIFETIME_MINUTES = 15;
-my $PAYMENT_WINDOW_MINUTES = 30;    # the payment step's own window for a pay page left open
+    my $PAYMENT_WINDOW_MINUTES = 30;    # the payment step's own window for a pay page left open
 
     field $id :param :reader;
     field $resource_id :param :reader;
@@ -313,6 +313,14 @@ my $PAYMENT_WINDOW_MINUTES = 30;    # the payment step's own window for a pay pa
             $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id );
         }
 
+        # Paid, but its checkout never ran (the continue job failed): driven again, never lapsed.
+        if ($on_paid) {
+            $on_paid->( $_->{workflow_run_id} ) for $db->query( qq{SELECT w.workflow_run_id
+                FROM waitlist_entries w JOIN workflow_runs r ON r.id = w.workflow_run_id JOIN payments p ON p.id = $owed
+               WHERE w.state = 'offered' AND p.status = 'completed' AND r.data->'checkout_outcome' IS NULL
+                 AND p.updated_at <= now() - make_interval(mins => ?)}, $PAYMENT_WINDOW_MINUTES )->hashes->each;
+        }
+
         my @lapsed;
         for my $due ( $db->query( qq{SELECT w.id, w.resource_id FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
                                       WHERE $gone ORDER BY w.offered_at, w.id} )->hashes->each ) {
@@ -337,16 +345,15 @@ my $PAYMENT_WINDOW_MINUTES = 30;    # the payment step's own window for a pay pa
     }
 
     # SQL true when entry $w's payer is paying now: the run's payment is
-    # processing, or is pending or paid and not yet through checkout, and was
-    # touched within the window. Past the window an unfinished pay page is
-    # abandoned. One rule for the lapse, the seat count and the next offer.
+    # processing, or paid and not yet through checkout, or pending and touched
+    # within the window. Past the window an unfinished pay page is abandoned. One rule for the lapse, the seat count and the next offer.
     sub paying_sql ( $class, $w = 'w' ) {
         my $owed = $class->owed_payment_sql('r');
         return qq{EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id = $owed
                            WHERE r.id = $w.workflow_run_id
                              AND ( p.status = 'processing'
-                                OR ( p.status IN ('pending', 'completed') AND r.data->'checkout_outcome' IS NULL
-                                     AND p.updated_at > now() - interval '$PAYMENT_WINDOW_MINUTES minutes' ) ) )};
+                                OR ( p.status = 'completed' AND r.data->'checkout_outcome' IS NULL )
+                                OR ( p.status = 'pending' AND p.updated_at > now() - interval '$PAYMENT_WINDOW_MINUTES minutes' ) ) )};
     }
 
     # What the offer and lapse emails say: session, location, child, and the

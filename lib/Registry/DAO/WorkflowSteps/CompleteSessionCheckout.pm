@@ -76,7 +76,13 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
                 };
                 $err = $@;
             }
-            if ($again) { $hold{$key} = $again->id; next }
+            if ($again) {
+                # The cart points at the hold that counts the seat, so the seat count sees it as the child's own.
+                my $held_by = ref $run->data->{cart_holds} eq 'HASH' ? $run->data->{cart_holds} : {};
+                $run->update_data( $db, { cart_holds => { %$held_by, $key => $again->id } } );
+                $hold{$key} = $again->id;
+                next;
+            }
             die $err if $err && $err !~ /units free/;
             $lost{$key} = 'full';
         }

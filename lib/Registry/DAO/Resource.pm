@@ -191,12 +191,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         }, $id )->array->[0];
         my $dead   = Registry::PriceOps::Hold->live_sql('h');
         require Registry::DAO::WaitlistEntry;
-        my $mine   = Registry::PriceOps::Hold->live_sql('l');    # a hold of its own already counts its seat
+        my $mine   = Registry::PriceOps::Hold->live_sql('l');    # the offered child's own line already counts its seat
         my $paid   = Registry::DAO::WaitlistEntry->paying_sql('w');
         my $paying = $db->query( qq{
             SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
              WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND h.state <> 'converted' AND w.workflow_run_id IS DISTINCT FROM ?::uuid
-               AND NOT EXISTS (SELECT 1 FROM holds l WHERE l.workflow_run_id = w.workflow_run_id AND l.resource_id = w.resource_id AND ($mine OR l.state = 'converted'))
+               AND NOT EXISTS (SELECT 1 FROM workflow_runs rr JOIN holds l
+                                 ON l.id::text = rr.data->'cart_holds'->>(w.family_member_id::text || ':' || w.resource_id::text)
+                                WHERE rr.id = w.workflow_run_id AND ($mine OR l.state = 'converted'))
                AND $paid
         }, $id, $own_run )->array->[0];
         return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
