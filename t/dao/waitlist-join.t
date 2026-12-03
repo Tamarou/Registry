@@ -60,6 +60,10 @@ sub join_line ( $run, $step, $child, $session ) {
     return $run->process( $db, $step, { action => 'join_waitlist', family_member_id => $child->id, resource_id => $session->id } );
 }
 
+sub join_line_on ( $handle, $run, $step, $child, $session ) {
+    return $run->process( $handle, $step, { action => 'join_waitlist', family_member_id => $child->id, resource_id => $session->id } );
+}
+
 sub entries ( $session, $child ) {
     return $db->select( 'waitlist_entries', '*', { resource_id => $session->id, family_member_id => $child->id } )->hashes->to_array;
 }
@@ -274,6 +278,46 @@ subtest 'joining releases that child\'s cart hold on the session' => sub {
     is $s->free_units($db), 1, 'its hold is given back at once';
     my $data = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data;
     ok !exists( ( $data->{cart_holds} // {} )->{ join ':', $kid->id, $s->id } ), 'and the run no longer names it';
+};
+
+# Another tab holds the run (as HoldSessionSeats does, run first) and changes
+# its cart while a join waits: the join works from the cart as it is then, so
+# the other tab's line survives.
+subtest 'a join waits for the run and keeps what another tab wrote' => sub {
+    my $s     = session( waitlist => $QUEUE, capacity => 2 );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my ( $run, $step ) = cart( $parent, $kid, $sib );
+    my $added = add_cart_line( $db, $run, $step, family_member_id => $kid->id, resource_id => $s->id, choice => $price->id . '/pay' );
+    ok !$added->{errors}, 'a line for the room that is left' or diag explain $added;
+    fill( $s, $price );
+    fill( $s, $price );
+    my $other_line = { family_member_id => $sib->id, resource_id => $s->id, offer_version_id => $price->id, payment_plan_id => 'pay' };
+
+    my $uri = $test_db->uri;
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    $adb->query( 'SELECT 1 FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid    = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        eval { join_line_on( $bdb, $run, $step, $kid, $s ) };
+        POSIX::_exit( $@ ? 1 : 0 );
+    }
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    ok $blocked, 'the join waits for the run';
+    $adb->query( q{UPDATE workflow_runs SET data = data || jsonb_build_object('cart_lines',
+        (data->'cart_lines') || ?::jsonb) WHERE id = ?}, Mojo::JSON::to_json( [$other_line] ), $run->id );
+    $tx->commit;
+    reap($pid);
+    my $lines = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{cart_lines};
+    is_deeply [ map { $_->{family_member_id} } @$lines ], [ $sib->id ], 'the other tab\'s line is kept; the joined child\'s is gone';
+    is scalar entries( $s, $kid )->@*, 1, 'and the child is in line';
 };
 
 subtest 'only the run offered the seat may use it before the public' => sub {

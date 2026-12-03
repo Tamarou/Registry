@@ -43,16 +43,27 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         if ( $action eq 'join_waitlist' ) {
             my $child = $form_data->{family_member_id};
             my $in    = $form_data->{resource_id};
-            my $why   = __PACKAGE__->join_waitlist( $db, $data, $child, $in );
+            # One transaction: the join, the held seat given back and the cart's
+            # new state stand or fall together. The run is locked first, then the
+            # session (join_and_tell), the order HoldSessionSeats takes them in.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            my $now = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
+            my $why = __PACKAGE__->join_waitlist( $db, $now, $child, $in );
             return { stay => 1, errors => [$why] } if $why;
             # The child waits instead of buying: its line for that session goes,
-            # and its held seat with it, so the queue's offer can have it at once.
-            my %held = ref $data->{cart_holds} eq 'HASH' ? $data->{cart_holds}->%* : ();
+            # and its held seat with it, so the seat stays closed to the public
+            # while anyone waits (it is not left held for a cart that no longer wants it).
+            my $kept = ref $now->{cart_lines} eq 'ARRAY' ? $now->{cart_lines} : [];
+            my %held = ref $now->{cart_holds} eq 'HASH' ? $now->{cart_holds}->%* : ();
             my $hold = delete $held{"$child:$in"};
             $db->query( q{UPDATE holds SET state = 'released' WHERE id::text = ? AND workflow_run_id = ? AND state = 'held'},
                 $hold, $run->id ) if defined $hold;
-            return { stay => 1, cart_lines => [ grep { !( $_->{family_member_id} eq $child && $_->{resource_id} eq $in ) } @$lines ],
-                defined $hold ? ( cart_holds => \%held, owed_payment => undef ) : () };
+            $run->update_data( $db, {
+                cart_lines => [ grep { !( $_->{family_member_id} eq $child && $_->{resource_id} eq $in ) } @$kept ],
+                defined $hold ? ( cart_holds => \%held, owed_payment => undef ) : (),
+            } );
+            $tx->commit if $tx;
+            return { stay => 1 };
         }
         return { stay => 1 } unless $action eq 'checkout';
         return { stay => 1, errors => ['Choose a session for at least one child'] } unless @$lines;
