@@ -8,11 +8,14 @@ use Object::Pad;
 class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Registry::DAO::Resource;
+    use Registry::DAO::Payment;
+    use Registry::DAO::WorkflowRun;
     use Carp qw( croak );
 
     # A payment's own length of hold: the payment step extends a hold to twice
     # this at most, so an offer's long window is neither shortened nor stretched.
     my $LIFETIME_MINUTES = 15;
+my $PAYMENT_WINDOW_MINUTES = 30;    # the payment step's own window for a pay page left open
 
     field $id :param :reader;
     field $resource_id :param :reader;
@@ -274,17 +277,46 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # that no paid checkout turned into a booking, each lapsed with its payer
     # told; their ids. Each is taken under its session's lock, the order
     # offer_next takes, and judged again there.
-    sub lapse_expired ( $class, $db ) {
+    sub lapse_expired ( $class, $db, $on_paid = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::PriceOps::Hold;
         my $live = Registry::PriceOps::Hold->live_sql('h');
-        # Not while the run's charge is pending or processing: its payer is paying.
-        my $gone = qq{w.state = 'offered' AND NOT $live AND h.state <> 'converted'
-            AND NOT EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id::text = r.data->>'owed_payment_id'
-                             WHERE r.id = w.workflow_run_id AND p.status IN ('pending', 'processing'))};
+        my $base = qq{w.state = 'offered' AND NOT $live AND h.state <> 'converted'};
+        my $gone = "$base AND NOT " . $class->paying_sql('w');
+
+        # A pay page opened and left leaves a pending payment and an open intent
+        # at Stripe. Past the window, the intent is cancelled first, as the change
+        # pay step does: one that succeeded meanwhile is settled and its run goes
+        # on to book (never lapsed, nor its seat offered on), one still settling
+        # is waited for, and only a cancelled one lets the offer lapse.
+        my $owed  = $class->owed_payment_sql('r');
+        my %kept;
+        for my $stale ( $db->query( qq{SELECT w.id, w.workflow_run_id, p.id AS payment_id
+                                         FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+                                         JOIN workflow_runs r ON r.id = w.workflow_run_id
+                                         JOIN payments p ON p.id = $owed
+                                        WHERE $base AND p.status = 'pending' AND r.data->'checkout_outcome' IS NULL
+                                          AND p.updated_at <= now() - make_interval(mins => ?)
+                                        ORDER BY w.offered_at, w.id}, $PAYMENT_WINDOW_MINUTES )->hashes->each ) {
+            my $payment = Registry::DAO::Payment->find( $db, { id => $stale->{payment_id} } ) or next;
+            if ( defined $payment->stripe_payment_intent_id ) {
+                my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $stale->{workflow_run_id} } );
+                my $step = $run->workflow($db)->get_step( $db, { slug => 'payment' } );
+                my ( $paid, $why );
+                $step->_retire_intent( $db, $run, $payment, 1 )->then( sub ($p) { $paid = $p }, sub ($e) { $why = $e } )->wait;
+                if ( $why || $paid ) {
+                    $kept{ $stale->{id} } = 1;
+                    $on_paid->( $run->id ) if $paid && $on_paid;
+                    next;
+                }
+            }
+            $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id );
+        }
+
         my @lapsed;
         for my $due ( $db->query( qq{SELECT w.id, w.resource_id FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
                                       WHERE $gone ORDER BY w.offered_at, w.id} )->hashes->each ) {
+            next if $kept{ $due->{id} };
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
             Registry::DAO::Resource->locked( $db, $due->{resource_id} );
             my $row = $db->query( qq{SELECT w.* FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
@@ -296,6 +328,25 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             push @lapsed, $entry->id;
         }
         return \@lapsed;
+    }
+
+    # The payment a run's owed_payment_id names, as a uuid; null for anything else.
+    sub owed_payment_sql ( $class, $run = 'r' ) {
+        return qq{(CASE WHEN $run.data->>'owed_payment_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\$'
+                        THEN ($run.data->>'owed_payment_id')::uuid END)};
+    }
+
+    # SQL true when entry $w's payer is paying now: the run's payment is
+    # processing, or is pending or paid and not yet through checkout, and was
+    # touched within the window. Past the window an unfinished pay page is
+    # abandoned. One rule for the lapse, the seat count and the next offer.
+    sub paying_sql ( $class, $w = 'w' ) {
+        my $owed = $class->owed_payment_sql('r');
+        return qq{EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id = $owed
+                           WHERE r.id = $w.workflow_run_id
+                             AND ( p.status = 'processing'
+                                OR ( p.status IN ('pending', 'completed') AND r.data->'checkout_outcome' IS NULL
+                                     AND p.updated_at > now() - interval '$PAYMENT_WINDOW_MINUTES minutes' ) ) )};
     }
 
     # What the offer and lapse emails say: session, location, child, and the

@@ -22,7 +22,10 @@ class Registry::Job::WaitlistOffers {
         for my $slug (@$tenants) {
             try {
                 my $db    = $app->dao($slug)->db;
-                my $ids   = Registry::DAO::WaitlistEntry->lapse_expired($db);
+                my $ids   = Registry::DAO::WaitlistEntry->lapse_expired( $db, sub ($run_id) {
+                    # A payment found settled here is not left for a webhook that already came: its run goes on to book.
+                    $app->minion->enqueue( continue_workflow_run => [ { tenant => $slug, run_id => $run_id } ], { attempts => 3 } );
+                } );
                 my @offers;
                 for my $resource ( Registry::DAO::WaitlistEntry->resources_waiting($db) ) {
                     # One offer per free seat: each call holds a seat, so the loop ends when none is free.

@@ -23,6 +23,8 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Notification;
 use Registry::DAO::Offer;
+use Registry::DAO::Payment;
+use Mojo::Promise;
 use Registry::DAO::Resource;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowSteps::SessionCart;
@@ -476,6 +478,70 @@ subtest 'a seat whose payer is paying is not offered on' => sub {
     sweep();
     is entry_of( $s2, $ann_kid )->state, 'lapsed', 'a payment that failed lets the offer lapse';
     is entry_of( $s2, $bo_kid )->state, 'offered', 'and the seat goes on to the next child';
+};
+
+# An abandoned pay page leaves a pending payment; this puts it past the window, as the clock would.
+sub age_payment ( $payment, $minutes = 31 ) {
+    $db->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
+    $db->query( q{UPDATE payments SET updated_at = now() - make_interval(mins => ?) WHERE id = ?}, $minutes, $payment->id );
+    $db->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
+}
+
+# An offered child with the pay page opened, the card never entered, the hold long gone.
+sub abandoned_offer ( @behind ) {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], @behind );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '30 days' WHERE id = ?}, $entry->hold_id );
+    return ( $s, $entry, $payment, $run );
+}
+
+subtest 'an abandoned pay page lapses the offer after the window and cancels its intent' => sub {
+    my ( $s, $entry, $payment ) = abandoned_offer( [ $bo_kid, $bo ] );
+    my @cancelled;
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $self, $id, $p = {} ) {
+        push @cancelled, $id;
+        Mojo::Promise->resolve( { id => $id, status => 'canceled' } );
+    };
+    age_payment( $payment, 10 );
+    sweep();
+    is entry_of( $s, $ann_kid )->state, 'offered', 'a pending payment inside the window keeps the seat';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'and the child behind waits';
+    is_deeply \@cancelled, [], 'with nothing cancelled';
+    age_payment($payment);
+    sweep();
+    sweep();
+    is_deeply \@cancelled, [ $payment->stripe_payment_intent_id ], 'past it, the intent is cancelled once';
+    is entry_of( $s, $ann_kid )->state, 'lapsed', 'the offer lapses';
+    is scalar @{ notes( $ann, 'waitlist_lapsed', $s ) }, 1, 'with one lapse email';
+    is entry_of( $s, $bo_kid )->state, 'offered', 'and the seat goes on to the next child';
+    is Registry::DAO::Payment->find( $db, { id => $payment->id } )->status, 'cancelled', 'the abandoned payment is cancelled';
+};
+
+subtest 'an abandoned payment that succeeded at cancel time books the child instead of lapsing' => sub {
+    my ( $s, $entry, $payment, $run ) = abandoned_offer( [ $bo_kid, $bo ] );
+    age_payment($payment);
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $self, $id, $p = {} ) {
+        Mojo::Promise->reject('Stripe invalid_request_error: You cannot cancel this PaymentIntent because it has a status of succeeded.');
+    };
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $self, $id ) {
+        Mojo::Promise->resolve( { id => $id, status => 'succeeded', amount => $payment->amount_cents,
+            payment_method => 'pm_card', metadata => { payment_id => $payment->id, tenant_slug => $payment->metadata->{tenant_slug} } } );
+    };
+    sweep();
+    is entry_of( $s, $ann_kid )->state, 'offered', 'not lapsed';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'and the seat is not offered on';
+    is Registry::DAO::Payment->find( $db, { id => $payment->id } )->status, 'completed', 'the payment is settled';
+    drive($minion);
+    is entry_of( $s, $ann_kid )->state, 'accepted', 'the checkout books her and accepts the entry';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the child behind keeps waiting';
 };
 
 subtest 'a checkout that completes after the offer lapsed books the child and accepts the entry' => sub {

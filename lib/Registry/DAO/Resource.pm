@@ -154,11 +154,11 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
 
     # Refuses $wanted units unless it is a whole number of at least one and
     # that many are free. Call it holding locked()'s lock.
-    method claim ( $db, $wanted ) {
+    method claim ( $db, $wanted, $own_run = undef ) {
         croak "$name ($id) is unbounded: it has no units to hold" unless $kind eq 'finite';
         croak "a claim on $name ($id) holds at least one unit"
             unless defined $wanted && $wanted =~ /\A[1-9][0-9]*\z/;
-        my $free = $self->free_units($db);
+        my $free = $self->free_units( $db, $own_run );
         croak sprintf '%s (%s) has %d of %d units free: %d asked for',
             $name, $id, $free, $capacity, $wanted
             if $wanted > $free;
@@ -190,11 +190,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
             SELECT coalesce(sum(units), 0) FROM holds WHERE resource_id = ? AND $live
         }, $id )->array->[0];
         my $dead   = Registry::PriceOps::Hold->live_sql('h');
+        require Registry::DAO::WaitlistEntry;
+        my $mine   = Registry::PriceOps::Hold->live_sql('l');    # a hold of its own already counts its seat
+        my $paid   = Registry::DAO::WaitlistEntry->paying_sql('w');
         my $paying = $db->query( qq{
             SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
-             WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND w.workflow_run_id IS DISTINCT FROM ?::uuid
-               AND EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id::text = r.data->>'owed_payment_id'
-                            WHERE r.id = w.workflow_run_id AND p.status IN ('pending', 'processing'))
+             WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND h.state <> 'converted' AND w.workflow_run_id IS DISTINCT FROM ?::uuid
+               AND NOT EXISTS (SELECT 1 FROM holds l WHERE l.workflow_run_id = w.workflow_run_id AND l.resource_id = w.resource_id AND ($mine OR l.state = 'converted'))
+               AND $paid
         }, $id, $own_run )->array->[0];
         return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
     }
