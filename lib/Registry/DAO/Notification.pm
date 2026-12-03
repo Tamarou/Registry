@@ -28,7 +28,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -91,8 +91,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'passkey_removed'     if $type eq 'passkey_removed';
         return 'enrollment_confirmation' if $type eq 'enrollment_confirmation';
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
-        return 'waitlist_offer'          if $type eq 'waitlist_offer';
-        return 'waitlist_expiration'     if $type eq 'waitlist_expiration';
+        return 'waitlist_offered'        if $type eq 'waitlist_offered';
+        return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
         return '';  # unknown types use fallback
@@ -181,7 +181,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 position        => $meta->{position},
             );
         }
-        if ($type eq 'waitlist_offer') {
+        if ($type eq 'waitlist_offered') {
             return (
                 name       => $name,
                 child_name => $meta->{child_name} // '',
@@ -190,7 +190,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 url        => $meta->{url}        // '',
             );
         }
-        if ($type eq 'waitlist_expiration') {
+        if ($type eq 'waitlist_lapsed') {
             return (
                 name       => $name,
                 child_name => $meta->{child_name} // '',

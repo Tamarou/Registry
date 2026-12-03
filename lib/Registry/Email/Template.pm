@@ -195,6 +195,37 @@ END
 
     waitlist_offer => sub {
         my (%v) = @_;
+        my $name     = _escape_html($v{name}     // '');
+        my $event    = _escape_html($v{event}    // '');
+        my $deadline = _escape_html($v{deadline} // '');
+
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">Waitlist Offer</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">A spot has opened up in <strong>$event</strong>. You have been offered a place from the waitlist.</p>
+<p style="color:#333333;line-height:1.6;">Please respond by <strong>$deadline</strong> to confirm your enrollment.</p>
+<p style="color:#333333;line-height:1.6;">If you do not respond by the deadline, your spot will be offered to the next person on the waitlist.</p>
+END
+
+        my $raw_name     = $v{name}     // '';
+        my $raw_event    = $v{event}    // '';
+        my $raw_deadline = $v{deadline} // '';
+        my $text = <<"END";
+Waitlist Offer
+
+Hello $raw_name,
+
+A spot has opened up in $raw_event. You have been offered a place from the waitlist.
+
+Please respond by $raw_deadline to confirm your enrollment.
+
+If you do not respond by the deadline, your spot will be offered to the next person on the waitlist.
+END
+        return ($html, $text);
+    },
+
+    waitlist_offered => sub {
+        my (%v) = @_;
         my $name     = _escape_html($v{name}       // '');
         my $event    = _escape_html($v{event}      // '');
         my $deadline = _escape_html($v{deadline}   // '');
@@ -234,7 +265,7 @@ END
         return ($html, $text);
     },
 
-    waitlist_expiration => sub {
+    waitlist_lapsed => sub {
         my (%v) = @_;
         my $name  = _escape_html($v{name}       // '');
         my $event = _escape_html($v{event}      // '');
@@ -243,7 +274,7 @@ END
         my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">Your Offer Has Lapsed</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
-<p style="color:#333333;line-height:1.6;">The place held for $who in <strong>$event</strong> was not booked in time, so it has gone to the next child in line. Nothing has been charged.</p>
+<p style="color:#333333;line-height:1.6;">The place held for $who in <strong>$event</strong> was not booked in time, so it has gone to the next child in line.</p>
 <p style="color:#333333;line-height:1.6;">You can join the waitlist again if the session is still full.</p>
 END
 
@@ -256,7 +287,7 @@ Your Offer Has Lapsed
 Hello $raw_name,
 
 The place held for $raw_who in $raw_event was not booked in time, so it has
-gone to the next child in line. Nothing has been charged.
+gone to the next child in line.
 
 You can join the waitlist again if the session is still full.
 END
