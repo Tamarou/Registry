@@ -318,4 +318,25 @@ subtest 'the offer uses the version current at offer time' => sub {
     ok $stale->{errors}, 'and the superseded one is refused';
 };
 
+subtest 'another user opening the offer run gets 404' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my $url   = '/session-checkout/' . $entry->workflow_run_id . '/cart';
+
+    my $mine = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $mine, $ann );
+    $mine->get_ok($url)->status_is( 200, 'the payer opens the offer' );
+
+    my $other = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $other, $bo );
+    $other->get_ok($url)->status_is( 404, 'another signed-in user gets 404' );
+    $other->post_ok( $url => form => { action => 'checkout' } )->status_is( 404, 'and cannot post to it' );
+
+    my $anon = Test::Registry::Mojo->new('Registry');
+    $anon->get_ok($url)->status_is( 404, 'nor can a visitor who has not signed in' );
+    is run_of($entry)->data->{user_id}, $ann->id, 'the run is unchanged';
+};
+
 done_testing;
