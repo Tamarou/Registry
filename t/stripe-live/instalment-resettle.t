@@ -145,7 +145,11 @@ subtest 'stripe accepts a re-priced schedule that is running, from two phases, a
         'Stripe billed the part already due at its old price and the rest at the new, on their stored dates, unprorated';
     is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $stripe->retrieve_subscription_schedule( $made->{id} ), 4 ),
         [ map { $_->[0] } @$charged ], 'and the dates Registry stores from the schedule are the invoices\' dates';
-    is $stripe->retrieve_subscription_schedule( $made->{id} )->{status}, 'completed', 'the schedule ended after its last part';
+    # A schedule ends with its last phase, one period after the last part is billed (seen in CI, PR #518).
+    my $last_end = ( sort { $b <=> $a } map { $_->{end_date} } @{ $stripe->retrieve_subscription_schedule( $made->{id} )->{phases} } )[0];
+    advance( $clock, $last_end + 2 * 3600 );
+    is $stripe->retrieve_subscription_schedule( $made->{id} )->{status}, 'completed', 'the schedule ended when its last phase did';
+    is scalar @{ invoiced( $made->{id} ) }, scalar @$charged, 'and billed nothing more';
 };
 
 subtest 'stripe accepts a schedule re-pointed with no change of price' => sub {
