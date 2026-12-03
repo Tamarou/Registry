@@ -132,9 +132,11 @@ subtest 'accept is refused unless the entry is offered' => sub {
     my $entry   = join_queue( $session, child() );
     throws_ok { $entry->accept($db) } $REFUSED, 'a waiting entry cannot accept';
     like $@, qr/is not offered/, 'because it is not offered';
+    my $left = join_queue( $session, child() )->leave($db);
+    throws_ok { $left->accept($db) } $REFUSED, 'nor can one that left';
+    is Registry::DAO::WaitlistEntry->find( $db, { id => $left->id }, 'id' )->state, 'left', 'it stays left';
     my $lapsed = $entry->offer( $db, held_seat($session) )->lapse($db);
-    throws_ok { $lapsed->accept($db) } $REFUSED, 'nor can a lapsed one';
-    is Registry::DAO::WaitlistEntry->find( $db, { id => $entry->id }, 'id' )->state, 'lapsed', 'it stays lapsed';
+    is $lapsed->accept($db)->state, 'accepted', 'a lapsed one can, when its checkout completes late';
 };
 
 subtest 'an entry that is not waiting has no position' => sub {
