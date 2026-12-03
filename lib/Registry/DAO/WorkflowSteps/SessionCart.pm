@@ -86,7 +86,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         return 'Choose one of your own children' if !defined $child || ref $child || !exists $mine{$child};
         my $session = $class->session_on_sale( $db, $session_id ) or return 'Choose one of the listed sessions';
         return sprintf '%s already has a place in %s', $mine{$child}, $session->name if $class->has_place( $db, $child, $session_id );
-        return sprintf '%s keeps no waitlist', $session->name unless ( $session->waitlist // {} )->{kind} eq 'queue';
+        return sprintf '%s keeps no waitlist', $session->name unless ( ( $session->waitlist // {} )->{kind} // '' ) eq 'queue';
         return sprintf '%s has room: add it to your cart instead', $session->name if $session->free_for_public($db) > 0;
         return sprintf '%s cannot buy any price for %s, so a place could not be offered', $mine{$child}, $session->name
             unless $class->offerable_line( $db, $session_id, $child );
@@ -111,7 +111,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         return $session->free_for_public($db) unless defined $run_id && defined $entry && !ref $entry && $entry =~ $UUID;
         return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $session->id,
             workflow_run_id => $run_id, state => 'offered' }, { -asc => 'id' } )
-            ? $session->free_units($db) : $session->free_for_public($db);
+            ? $session->free_units( $db, $run_id ) : $session->free_for_public($db);
     }
 
     # Whether $line is, field for field, the line the offer made for run

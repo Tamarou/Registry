@@ -178,15 +178,25 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     }
 
     # How many units are free right now: capacity less units held by
-    # entitlements and by live holds (held and not yet lapsed).
-    method free_units ($db) {
+    # entitlements and by live holds (held and not yet lapsed), and by the
+    # seat of an offered child whose hold ran out while their payment is still
+    # pending or processing (their checkout may yet book it). $own_run, a run
+    # id, leaves out that run's own seat, for the payer asking about it.
+    method free_units ( $db, $own_run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::PriceOps::Hold;
         my $live    = Registry::PriceOps::Hold->live_sql('holds');
         my $on_hold = $db->query( qq{
             SELECT coalesce(sum(units), 0) FROM holds WHERE resource_id = ? AND $live
         }, $id )->array->[0];
-        return $capacity - $self->held_units($db)->@* - $on_hold;
+        my $dead   = Registry::PriceOps::Hold->live_sql('h');
+        my $paying = $db->query( qq{
+            SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+             WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND w.workflow_run_id IS DISTINCT FROM ?::uuid
+               AND EXISTS (SELECT 1 FROM workflow_runs r JOIN payments p ON p.id::text = r.data->>'owed_payment_id'
+                            WHERE r.id = w.workflow_run_id AND p.status IN ('pending', 'processing'))
+        }, $id, $own_run )->array->[0];
+        return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
     }
 
     # What a public visitor may take: the free units, or none while any child

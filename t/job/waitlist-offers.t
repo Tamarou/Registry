@@ -443,6 +443,41 @@ subtest 'an offer is not lapsed while its payment is in flight' => sub {
     is entry_of( $s, $ann_kid )->state, 'offered', 'it stays offered';
 };
 
+subtest 'a seat whose payer is paying is not offered on' => sub {
+    my ( $s, $price, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking);
+    my $entry = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = cart_of($entry);
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    sweep();
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the child behind is not offered the seat being paid for';
+    is $s->free_units($db), 0, 'it counts as taken';
+    is Registry::DAO::Resource->find( $db, { id => $s->id }, 'id' )->free_for_public($db), 0, 'and is not open to the public';
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+    is entry_of( $s, $ann_kid )->state, 'accepted', 'the payer is booked and the entry accepted';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the child behind keeps waiting';
+
+    my ( $s2, undef, $booking2 ) = full_session();
+    line_up( $s2, [ $ann_kid, $ann ], [ $bo_kid, $bo ] );
+    free_seat($booking2);
+    my $e2 = $WAIT->offer_next( $db, $s2->id );
+    my ( $run2, $step2 ) = cart_of($e2);
+    $run2->process( $db, $step2->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run2->process( $db, $step2->('hold'), {} );
+    my $pay2 = started_charge( $db, $run2, $step2->('payment') );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $e2->hold_id );
+    sweep();
+    $db->query( q{UPDATE payments SET status = 'failed' WHERE id = ?}, $pay2->id );
+    sweep();
+    is entry_of( $s2, $ann_kid )->state, 'lapsed', 'a payment that failed lets the offer lapse';
+    is entry_of( $s2, $bo_kid )->state, 'offered', 'and the seat goes on to the next child';
+};
+
 subtest 'a checkout that completes after the offer lapsed books the child and accepts the entry' => sub {
     my ( $s, $price, $booking ) = full_session();
     line_up( $s, [ $ann_kid, $ann ] );
