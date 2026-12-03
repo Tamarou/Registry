@@ -19,6 +19,8 @@ use Registry::DAO::FamilyMember;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowRun;
 use Registry::Terms;
+use Registry::DAO::Payment;
+use Mojo::Promise;
 
 local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_waitlist_accept_decline';
 local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_waitlist_accept_decline';
@@ -238,6 +240,70 @@ subtest 'decline is refused while the offer is being paid for' => sub {
     $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 200, 'a failed payment no longer blocks it' );
     is fresh($entry)->state, 'left', 'the entry is left';
     is entry_of( $s, $bo_kid )->state, 'offered', 'and the next child has the seat';
+};
+
+# An offered child with the pay page opened and left, the card never entered.
+sub abandoned_offer () {
+    my ( $s, $entry ) = offered_to_ann();
+    my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } );
+    my $wf   = $run->workflow($db);
+    my $step = sub ($slug) { $wf->get_step( $db, { slug => $slug } ) };
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    $db->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
+    $db->query( q{UPDATE payments SET updated_at = now() - interval '31 minutes' WHERE id = ?}, $payment->id );
+    $db->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
+    return ( $s, $entry, $payment );
+}
+
+subtest 'decline retires a stale pay page\'s intent first' => sub {
+    my ( $s, $entry, $payment ) = abandoned_offer();
+    my @cancelled;
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $self, $id, $p = {} ) {
+        push @cancelled, $id;
+        Mojo::Promise->resolve( { id => $id, status => 'canceled' } );
+    };
+    as($ann)->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is(200);
+    is_deeply \@cancelled, [ $payment->stripe_payment_intent_id ], 'the open intent is cancelled at Stripe';
+    is Registry::DAO::Payment->find( $db, { id => $payment->id } )->status, 'cancelled', 'and the payment is cancelled';
+    is fresh($entry)->state, 'left', 'the entry is left';
+    is entry_of( $s, $bo_kid )->state, 'offered', 'and the next child has the seat';
+};
+
+subtest 'decline is refused when the stale intent had already succeeded' => sub {
+    my ( $s, $entry, $payment ) = abandoned_offer();
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $self, $id, $p = {} ) {
+        Mojo::Promise->reject('Stripe invalid_request_error: You cannot cancel this PaymentIntent because it has a status of succeeded.');
+    };
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $self, $id ) {
+        Mojo::Promise->resolve( { id => $id, status => 'succeeded', amount => $payment->amount_cents,
+            payment_method => 'pm_card', metadata => { payment_id => $payment->id, tenant_slug => $payment->metadata->{tenant_slug} } } );
+    };
+    as($ann)->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 409, 'refused' )
+      ->content_like( qr/payment for this offer is being processed/i, 'with the in-flight message' );
+    is fresh($entry)->state, 'offered', 'the entry is still offered';
+    is hold_of($entry)->{state}, 'held', 'its seat is still held';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'the next child is not offered it';
+};
+
+subtest 'an offer whose hold has ended is shown as ended' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    my $t = as($ann);
+    $t->get_ok( '/waitlist/' . $entry->id )->status_is(200)->content_like( qr/offer has ended/i, 'the page says so' )
+      ->element_exists_not( 'form', 'with nothing to accept or decline' );
+    $t->get_ok('/waitlist/status')->status_is(200)->content_like( qr/offer has ended/i, 'and so does the status page' )
+      ->element_exists_not( 'a[href="/waitlist/' . $entry->id . '"]', 'with no link to accept' );
+};
+
+subtest 'status never prints an offer end it does not have' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    $db->query( q{DELETE FROM events WHERE session_resource_id = ?}, $s->id );
+    my $t = as($ann);
+    $t->get_ok('/waitlist/status')->status_is(200)->content_unlike( qr/until \./, 'no dangling "until ."' );
 };
 
 done_testing;

@@ -41,13 +41,14 @@ class Registry::Controller::Waitlist :isa(Registry::Controller) {
     # Declining gives the seat back and offers it to the next child at once.
     method decline () {
         my $entry = $self->_entry or return $self->_not_found;
-        my $declined = eval { $entry->decline( $self->dao->db ); 1 };
-        unless ($declined) {
-            my $err = $@;
-            die $err unless ref $err && $err->isa('Registry::DAO::Entitlement::Refused');
-            return $self->_notice( 409, $err->message =~ s/\s+\z//r );
-        }
-        $self->_notice( 200, 'You have declined the offer. The place has gone to the next child in line.' );
+        $self->render_later;
+        $entry->decline_p( $self->dao->db )->then(
+            sub (@) { $self->_notice( 200, 'You have declined the offer. The place has gone to the next child in line.' ) },
+            sub ($err) {
+                return $self->reply->exception($err) unless ref $err && $err->isa('Registry::DAO::Entitlement::Refused');
+                $self->_notice( 409, $err->message =~ s/\s+\z//r );
+            },
+        );
     }
 
     # The signed-in family's own entries, with their place in line or their offer's end.

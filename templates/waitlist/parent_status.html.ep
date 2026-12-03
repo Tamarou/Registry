@@ -9,8 +9,12 @@
   <h2><%= $e->{session} %></h2>
   <p><%= $e->{child} %><%= $e->{location} ? ", $e->{location}" : '' %></p>
   % if ($e->{state} eq 'offered') {
-  <p>A place is held for you until <%= $e->{deadline} %>.</p>
+  % if ($e->{live} || $e->{paying}) {
+  <p>A place is held for you<%= $e->{deadline} ? " until $e->{deadline}" : '' %>.</p>
   <p><a class="btn btn-primary" href="/waitlist/<%= $e->{id} %>">View offer</a></p>
+  % } else {
+  <p>This offer has ended<%= $e->{deadline} ? " (it was held until $e->{deadline})" : '' %>. The place is going to the next child in line.</p>
+  % }
   % } else {
   <p>Waiting: number <%= $e->{position} %> in line.</p>
   % }

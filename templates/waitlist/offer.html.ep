@@ -5,19 +5,24 @@
 <section class="card">
   <h1>A place is open for <%= $entry->{child} %></h1>
   <p><%= $entry->{session} %><%= $entry->{location} ? " at $entry->{location}" : '' %></p>
-  % if ($entry->{deadline}) {
+  % my $open = $entry->{live} || $entry->{paying};
+  % if ($entry->{deadline} && $entry->{live}) {
   <p>The place is held for you until <strong><%= $entry->{deadline} %></strong>. After that it goes to the next child in line.</p>
+  % } elsif (!$open) {
+  <p>This offer has ended<%= $entry->{deadline} ? " (it was held until $entry->{deadline})" : '' %>. The place is going to the next child in line.</p>
   % }
   % if ($entry->{paying}) {
   <p>Your payment for this place is being processed. You cannot decline it now; accept to see it through.</p>
-  % } else {
+  % } elsif ($open) {
   <p>If you decline, <%= $entry->{child} %> leaves the waitlist and the place goes to the next child at once.</p>
   % }
   <div class="form-actions">
+    % if ($open) {
     <form method="POST" action="/waitlist/<%= $entry->{id} %>/accept">
       <button type="submit" class="btn btn-primary">Accept and go to checkout</button>
     </form>
-    % unless ($entry->{paying}) {
+    % }
+    % if ($open && !$entry->{paying}) {
     <form method="POST" action="/waitlist/<%= $entry->{id} %>/decline">
       <button type="submit" class="btn btn-secondary">Decline</button>
     </form>

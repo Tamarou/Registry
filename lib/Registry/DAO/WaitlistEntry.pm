@@ -11,6 +11,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     use Registry::DAO::Payment;
     use Registry::DAO::WorkflowRun;
     use Carp qw( croak );
+    use Mojo::Promise;
 
     # A payment's own length of hold: the payment step extends a hold to twice
     # this at most, so an offer's long window is neither shortened nor stretched.
@@ -298,19 +299,14 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
                                         WHERE $base AND p.status = 'pending' AND r.data->'checkout_outcome' IS NULL
                                           AND p.updated_at <= now() - make_interval(mins => ?)
                                         ORDER BY w.offered_at, w.id}, $PAYMENT_WINDOW_MINUTES )->hashes->each ) {
-            my $payment = Registry::DAO::Payment->find( $db, { id => $stale->{payment_id} } ) or next;
-            if ( defined $payment->stripe_payment_intent_id ) {
-                my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $stale->{workflow_run_id} } );
-                my $step = $run->workflow($db)->get_step( $db, { slug => 'payment' } );
-                my ( $paid, $why );
-                $step->_retire_intent( $db, $run, $payment, 1 )->then( sub ($p) { $paid = $p }, sub ($e) { $why = $e } )->wait;
-                if ( $why || $paid ) {
-                    $kept{ $stale->{id} } = 1;
-                    $on_paid->( $run->id ) if $paid && $on_paid;
-                    next;
-                }
+            my @r;
+            $class->retire_stale_payment_p( $db, $stale->{workflow_run_id}, $stale->{payment_id} )->then( sub (@v) { @r = @v } )->wait;
+            my ( $kept, $paid, $run ) = @r;
+            next unless defined $kept;
+            if ($kept) {
+                $kept{ $stale->{id} } = 1;
+                $on_paid->( $run->id ) if $paid && $on_paid;
             }
-            $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id );
         }
 
         # Paid, but its checkout never ran (the continue job failed): driven again, once, never
@@ -343,6 +339,23 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         return \@lapsed;
     }
 
+    # A pay page left open past the window: cancels the payment's Stripe intent
+    # and marks the payment cancelled. A promise of (0) once cancelled, or of
+    # (1, $paid, $run) when the intent had already succeeded or could not be
+    # cancelled (still settling): the payment then stands and checkout must
+    # finish. Of nothing if the payment is gone.
+    sub retire_stale_payment_p ( $class, $db, $run_id, $payment_id ) {
+        my $payment = Registry::DAO::Payment->find( $db, { id => $payment_id } ) or return Mojo::Promise->resolve;
+        my $cancel = sub { $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id ); 0 };
+        return Mojo::Promise->resolve( $cancel->() ) unless defined $payment->stripe_payment_intent_id;
+        my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } );
+        my $step = $run->workflow($db)->get_step( $db, { slug => 'payment' } );
+        return $step->_retire_intent( $db, $run, $payment, 1 )->then(
+            sub ($paid) { $paid ? ( 1, $paid, $run ) : $cancel->() },
+            sub ($why)  { ( 1, 0, $run ) },
+        );
+    }
+
     # The payment a run's owed_payment_id names, as a uuid; null for anything else.
     sub owed_payment_sql ( $class, $run = 'r' ) {
         return qq{(CASE WHEN $run.data->>'owed_payment_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\$'
@@ -372,8 +385,11 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # line while it waits, and whether its offer's payment is in flight.
     method summary ($db) {
         $db = $db->db if $db isa Registry::DAO;
+        require Registry::PriceOps::Hold;
+        # live: the offered seat is still held; a held seat past its end awaits the sweep.
+        my $live = defined $hold_id && $db->query( q{SELECT } . Registry::PriceOps::Hold->live_sql('h') . q{ FROM holds h WHERE h.id = ?}, $hold_id )->array->[0];
         return { %{ $self->facts($db) // {} }, id => $id, state => $state, position => __PACKAGE__->position( $db, $id ),
-                 paying => $self->paying($db) };
+                 paying => $self->paying($db), live => !!$live };
     }
 
     # The summaries of the entries $user_id pays for that are waiting or offered, oldest first.
@@ -398,6 +414,25 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # offer_next and lapse_expired, and the entry is judged again under it, so
     # a sweep at the same moment either lapses it first (this is then refused)
     # or finds it left; the seat is offered once either way.
+    # decline, once a pay page left open past the window is retired: its Stripe
+    # intent is cancelled first, as the sweep does, or the old tab could pay for
+    # a seat this gives away. Paid or still settling, the payment stands and the
+    # decline is refused so checkout finishes. A promise of the next entry (or
+    # nothing), rejected with Refused when refused.
+    # shortcut: a payer can start paying between the retire and decline's lock (the hold_for_charge to _charge gap); accepted, not fixed.
+    method decline_p ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $stale = $state eq 'offered' && defined $workflow_run_id && $db->query( qq{
+            SELECT p.id FROM workflow_runs r JOIN payments p ON p.id = } . __PACKAGE__->owed_payment_sql('r') . qq{
+             WHERE r.id = ? AND p.status = 'pending' AND r.data->'checkout_outcome' IS NULL
+               AND p.updated_at <= now() - make_interval(mins => ?)}, $workflow_run_id, $PAYMENT_WINDOW_MINUTES )->array;
+        my $retired = $stale ? __PACKAGE__->retire_stale_payment_p( $db, $workflow_run_id, $stale->[0] ) : Mojo::Promise->resolve(0);
+        return $retired->then( sub ( $kept = 0, @ ) {
+            refuse('The payment for this offer is being processed, so it cannot be declined now.') if $kept;
+            return $self->decline($db);
+        } );
+    }
+
     method decline ($db) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
