@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Resource;
 
     field $id :param :reader;
     field $resource_id :param :reader;
@@ -45,6 +46,8 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     sub join_and_tell ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        # Joins on one session take turns, so each is told its own place.
+        Registry::DAO::Resource->locked( $db, $data->{resource_id} );
         my $entry = eval { $class->join( $db, $data ) };
         unless ($entry) {
             my $err = $@;

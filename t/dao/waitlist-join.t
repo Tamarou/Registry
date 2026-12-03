@@ -221,6 +221,61 @@ subtest 'a hold waiting on the session lock is refused by a child who joins mean
     is $s->free_units($db), 1, 'and nothing is held';
 };
 
+# Two requests join one queue at once, each in its own transaction: the second
+# waits for the first, so each family is told its own place.
+subtest 'two families joining at once are told different places' => sub {
+    my $s = session( waitlist => $QUEUE );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    fill( $s, $price );
+    my $uri = $test_db->uri;
+    pipe( my $parent_reads, my $child_writes ) or die "pipe: $!";
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    Registry::DAO::WaitlistEntry->join_and_tell( $adb,
+        { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid    = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        close $parent_reads;
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        eval { Registry::DAO::WaitlistEntry->join_and_tell( $bdb,
+            { resource_id => $s->id, family_member_id => $public_kid->id, payer_user_id => $public->id } ) };
+        print $child_writes ( $@ ? "died: $@" : 'ok' );
+        close $child_writes;
+        POSIX::_exit(0);
+    }
+    close $child_writes;
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    ok $blocked, 'the second join waits for the first';
+    $tx->commit;
+    reap($pid);
+    is scalar readline($parent_reads), 'ok', 'and then joins';
+    my %place = map { $_->{user_id} => $_->{metadata}{position} } $db->query(
+        q{SELECT user_id, metadata FROM notifications WHERE type = 'waitlist_joined' AND metadata->>'resource_id' = ?},
+        $s->id )->expand->hashes->each;
+    is_deeply \%place, { $parent->id => 1, $public->id => 2 }, 'one is told 1 and the other 2';
+};
+
+subtest 'joining releases that child\'s cart hold on the session' => sub {
+    my $s     = session( waitlist => $QUEUE, capacity => 2 );
+    my $price = session_offer( $db, $s, price_cents => 30000 );
+    my ( $run, $hold ) = cart_at_hold( $dao, $parent->id, [ $kid->id, $s->id, $price->id, 'pay' ] );
+    ok !$run->process( $db, $hold, {} )->{errors}, 'the cart holds its seat';
+    fill( $s, $price );
+    is $s->free_units($db), 0, 'the session is full';
+    my $step = $dao->find( Workflow => { slug => 'session-checkout' } )->get_step( $db, { slug => 'cart' } );
+    my $out  = join_line( $run, $step, $kid, $s );
+    ok !$out->{errors}, 'joined' or diag explain $out;
+    is $s->free_units($db), 1, 'its hold is given back at once';
+    my $data = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data;
+    ok !exists( ( $data->{cart_holds} // {} )->{ join ':', $kid->id, $s->id } ), 'and the run no longer names it';
+};
+
 subtest 'only the run offered the seat may use it before the public' => sub {
     my $s     = session( waitlist => $QUEUE, capacity => 3 );
     my $price = session_offer( $db, $s, price_cents => 30000 );
