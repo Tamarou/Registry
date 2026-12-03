@@ -1,5 +1,5 @@
 // ABOUTME: End-to-end browser tests for a waitlist offer: the freed seat is held, the payer opens its checkout, nobody else can.
-// ABOUTME: The offer is a session-checkout run made for the payer; accept and decline screens belong to the waitlist page task.
+// ABOUTME: The offer is a session-checkout run made for the payer; the waitlist page lets them accept it, decline it, or follow it.
 
 const { test, expect } = require('./fixtures/base');
 const { execFileSync } = require('child_process');
@@ -51,6 +51,50 @@ test.describe('Open someone else\'s waitlist offer', () => {
     await loginWithToken(registryPage, data.stranger_token);
 
     const response = await registryPage.goto(`/session-checkout/${data.run_id}/cart`);
+    expect(response.status()).toBe(404);
+    await expect(registryPage.locator('body')).not.toContainText(data.child_name);
+  });
+});
+
+test.describe('Accept or decline a waitlist offer', () => {
+  test('the offer page shows both choices, and accept goes to the offer cart', async ({ registryPage, testDB }) => {
+    const data = seedOffer(testDB);
+    await loginWithToken(registryPage, data.payer_token);
+    await registryPage.goto(`/waitlist/${data.waitlist_id}`);
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body')).toContainText(data.session_name);
+    await expect(registryPage.locator('body')).toContainText(data.child_name);
+    await expect(registryPage.locator('body')).toContainText(/\(America\/New_York\)/);
+    await expect(registryPage.locator('button:has-text("Decline")')).toBeVisible();
+
+    await registryPage.click('button:has-text("Accept")');
+    await registryPage.waitForLoadState('networkidle');
+    expect(registryPage.url()).toContain(`/session-checkout/${data.run_id}/cart`);
+    await expect(registryPage.locator('body')).toContainText('In your cart');
+  });
+
+  test('decline gives the place up and says so', async ({ registryPage, testDB }) => {
+    const data = seedOffer(testDB);
+    await loginWithToken(registryPage, data.payer_token);
+    await registryPage.goto(`/waitlist/${data.waitlist_id}`);
+    await registryPage.waitForLoadState('networkidle');
+
+    await registryPage.click('button:has-text("Decline")');
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body')).toContainText('You have declined the offer');
+    // The entry has left the queue: the status page no longer lists the child.
+    await registryPage.goto('/waitlist/status');
+    await expect(registryPage.locator('body')).not.toContainText(data.child_name);
+  });
+
+  test('another signed-in parent gets a 404 for the entry', async ({ registryPage, testDB }) => {
+    const data = seedOffer(testDB);
+    await loginWithToken(registryPage, data.stranger_token);
+    const response = await registryPage.goto(`/waitlist/${data.waitlist_id}`);
     expect(response.status()).toBe(404);
     await expect(registryPage.locator('body')).not.toContainText(data.child_name);
   });
