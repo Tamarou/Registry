@@ -142,4 +142,102 @@ subtest 'accept goes to the offer run cart' => sub {
     $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/In your cart/, 'the cart opens with its line' );
 };
 
+subtest 'only the payer sees the entry' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    my $path = '/waitlist/' . $entry->id;
+
+    for my $who ( [ 'another family' => as($bo) ], [ 'a signed-out visitor' => as(undef) ] ) {
+        my ( $label, $t ) = @$who;
+        $t->get_ok($path)->status_is( 404, "$label gets 404 for the entry" )
+          ->content_unlike( qr/Annkid|Ann Payer|\Q@{[ $s->name ]}\E/, 'and learns nothing of it' );
+        $t->post_ok("$path/accept")->status_is( 404, "$label cannot accept it" );
+        $t->post_ok("$path/decline")->status_is( 404, "$label cannot decline it" );
+    }
+    is fresh($entry)->state, 'offered', 'the entry is untouched';
+    is hold_of($entry)->{state}, 'held', 'and so is its hold';
+
+    my $t = as($bo);
+    $t->get_ok('/waitlist/00000000-0000-0000-0000-000000000000')->status_is( 404, 'an unknown entry is the same 404' );
+    $t->get_ok('/waitlist/not-an-id')->status_is( 404, 'and so is a malformed id' );
+};
+
+subtest 'accept and decline are POSTs with CSRF' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    my $t = as($ann);
+    $t->get_ok( '/waitlist/' . $entry->id )->status_is(200);
+    my $form = $t->tx->res->dom->find('form')->map( sub { $_->attr('action') } )->to_array;
+    is_deeply [ sort @$form ], [ map {"/waitlist/@{[ $entry->id ]}/$_"} qw( accept decline ) ], 'the page offers both as forms';
+    for my $verb (qw( accept decline )) {
+        $t->get_ok("/waitlist/@{[ $entry->id ]}/$verb")->status_is( 404, "GET $verb is no route" );
+        my $tx = $t->ua->post( "/waitlist/@{[ $entry->id ]}/$verb" => form => {} );
+        is $tx->res->code, 403, "POST $verb without the CSRF token is refused";
+        $tx = $t->ua->post( "/waitlist/@{[ $entry->id ]}/$verb" => form => { csrf_token => 'forged' } );
+        is $tx->res->code, 403, 'and with a wrong one';
+    }
+    is fresh($entry)->state, 'offered', 'nothing changed';
+};
+
+subtest 'accept and decline on an entry that is not offered do nothing' => sub {
+    my ( $s, $booking ) = full_session();
+    line_up( $s, [ $ann_kid, $ann ] );
+    my $waiting = entry_of( $s, $ann_kid );
+    my $t = as($ann);
+    for my $verb (qw( accept decline )) {
+        $t->post_ok("/waitlist/@{[ $waiting->id ]}/$verb")->status_is( 409, "$verb on a waiting entry" )
+          ->content_like( qr/no open offer/i, 'says there is no open offer' );
+    }
+    is fresh($waiting)->state, 'waiting', 'the waiting entry still waits';
+    $t->get_ok( '/waitlist/' . $waiting->id )->status_is(200)->content_like( qr/number 1\b/, 'its page says where it stands' )
+      ->element_exists_not( 'form', 'with nothing to accept or decline' );
+
+    free_seat($booking);
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    $offered->lapse($db);
+    for my $verb (qw( accept decline )) {
+        $t->post_ok("/waitlist/@{[ $offered->id ]}/$verb")->status_is( 409, "$verb on a lapsed entry" )
+          ->content_like( qr/no open offer/i, 'says so' );
+    }
+    is fresh($offered)->state, 'lapsed', 'the lapsed entry stays lapsed';
+
+    my ( $s2, $b2 ) = full_session();
+    line_up( $s2, [ $ann_kid, $ann ] );
+    free_seat($b2);
+    my $left = $WAIT->offer_next( $db, $s2->id );
+    $left->leave($db);
+    $t->post_ok("/waitlist/@{[ $left->id ]}/decline")->status_is(409);
+    $t->post_ok("/waitlist/@{[ $left->id ]}/accept")->status_is(409);
+    is fresh($left)->state, 'left', 'a left entry stays left';
+    is $s2->free_units($db), 1, 'and the seat is neither taken nor freed again';
+};
+
+subtest 'decline is refused while the offer is being paid for' => sub {
+    my ( $s, $entry ) = offered_to_ann();
+    my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } );
+    my $wf   = $run->workflow($db);
+    my $step = sub ($slug) { $wf->get_step( $db, { slug => $slug } ) };
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+
+    my $t = as($ann);
+    $t->get_ok( '/waitlist/' . $entry->id )->status_is(200)
+      ->element_exists_not( 'form[action$="/decline"]', 'the page offers no decline while the payment is pending' );
+    $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 409, 'a pending payment refuses decline' )
+      ->content_like( qr/payment for this offer is being processed/i, 'with a clear message' );
+    is fresh($entry)->state, 'offered', 'the entry is still offered';
+    is hold_of($entry)->{state}, 'held', 'the seat is still held';
+    is entry_of( $s, $bo_kid )->state, 'waiting', 'and the next child is not offered it';
+
+    $db->query( q{UPDATE payments SET status = 'processing' WHERE id = ?}, $payment->id );
+    $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 409, 'a processing payment refuses it too' );
+    is fresh($entry)->state, 'offered', 'still offered';
+
+    $t->post_ok( '/waitlist/' . $entry->id . '/accept' )->status_is( 302, 'accepting, to finish paying, is still allowed' );
+
+    $db->query( q{UPDATE payments SET status = 'failed' WHERE id = ?}, $payment->id );
+    $t->post_ok( '/waitlist/' . $entry->id . '/decline' )->status_is( 200, 'a failed payment no longer blocks it' );
+    is fresh($entry)->state, 'left', 'the entry is left';
+    is entry_of( $s, $bo_kid )->state, 'offered', 'and the next child has the seat';
+};
+
 done_testing;
