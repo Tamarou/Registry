@@ -20,6 +20,7 @@ use Mojo::Promise;
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Payment;
+use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowRun;
 use Registry::PriceOps::Instalments ();
 use Registry::Service::Stripe;
@@ -243,6 +244,24 @@ subtest 'a lapsed hold with room left is held again and booked' => sub {
         'both children are booked';
     is scalar @refunds, $asked, 'nothing is refunded';
     is $s->free_units($db), 1, 'two of three seats taken';
+};
+
+subtest 'a lapsed hold is not taken again while a child waits for the session' => sub {
+    my $s = session( capacity => 3, waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my ( $run, $pay ) = cart( [ $kid, $s, full_price($s), 'pay' ], [ $sib, $s, in_parts($s), 'parts' ] );
+    my $payment = started_charge( $db, $run, $pay );
+    lapse( $run, $sib, $s );
+    my $waiter = child( 'Waiter', Test::Registry::Fixtures::create_user( $db, { username => 'csc_waiter_' . $s->id } )->id );
+    Registry::DAO::WaitlistEntry->join( $db,
+        { resource_id => $s->id, family_member_id => $waiter->id, payer_user_id => $parent->id } );
+    my $asked = @refunds;
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+
+    is_deeply [ map { $_->holder_family_member_id } entitlements_of($payment)->@* ], [ $kid->id ],
+        'only the child whose hold held is booked';
+    is scalar @refunds, $asked + 1, 'the other line is refunded';
+    is $s->free_units($db), 2, 'and its seat stays free for the queue';
 };
 
 subtest "a sibling price whose sibling lost the seat refunds the whole cart" => sub {

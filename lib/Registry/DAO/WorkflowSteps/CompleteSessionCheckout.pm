@@ -62,16 +62,21 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
                 $line->{hold_id}, $run->id, $line->{resource_id} )->array;
             if ( $held && $held->[0] ) { $hold{$key} = $line->{hold_id}; next }
             $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
-            my $again = eval {
-                Registry::PriceOps::Hold->place( $db, {
-                    resource_id     => $line->{resource_id},
-                    units           => 1,
-                    workflow_run_id => $run->id,
-                    expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
-                } );
-            };
+            # Room as the cart reads it: the seat a queue is owed is not taken for a lapsed hold.
+            my ( $again, $err );
+            if ( Registry::DAO::WorkflowSteps::SessionCart->room( $db, $session, $run->data, $run->id ) >= 1 ) {
+                $again = eval {
+                    Registry::PriceOps::Hold->place( $db, {
+                        resource_id     => $line->{resource_id},
+                        units           => 1,
+                        workflow_run_id => $run->id,
+                        expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
+                    } );
+                };
+                $err = $@;
+            }
             if ($again) { $hold{$key} = $again->id; next }
-            die $@ unless $@ =~ /units free/;
+            die $err if $err && $err !~ /units free/;
             $lost{$key} = 'full';
         }
 
