@@ -99,7 +99,7 @@ my $step = Registry::DAO::WorkflowStep->find( $tdb, { workflow_id => $workflow->
 sub apply ($entitlement) {
     my $run = $workflow->new_run($tdb);
     # An admin of the tenant asks, as the workflow's chooser lets them.
-    $run->update_data( $tdb, { refund_entitlement_id => $entitlement->id, user => { id => $admin->id, role => 'admin' } } );
+    $run->update_data( $tdb, { refund_entitlement_id => $entitlement->id, refund_approved => 1, user => { id => $admin->id, role => 'admin' } } );
     return settle( $run->process( $tdb, $step, {} ) );
 }
 
@@ -120,7 +120,7 @@ subtest 'none policy refuses refund' => sub {
     is reread($e)->state, 'active', 'the entitlement is unchanged';
 };
 
-sub key_for ($e) { 'refund:entitlement:' . $e->id }
+sub key_for ( $e, $paid ) { 'refund:entitlement:' . $e->id . ':' . $paid->id }
 sub starts ($occurrence) { ( $occurrence->occurrence_window($tdb) )[0] }
 sub hours_before ( $occurrence, $hours ) {
     $tdb->query( 'SELECT ?::timestamptz - make_interval(hours => ?)', starts($occurrence), $hours )->array->[0];
@@ -139,7 +139,7 @@ subtest 'full until cutoff honoured only before cutoff' => sub {
 
     my $result = apply($e);
     ok !$result->{refund_refused}, 'asked now, 47 hours before the start, it is not refused';
-    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => key_for($e) },
+    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => key_for( $e, $paid ) },
         "a refund of this entitlement's 3000 cents of the 5000-cent payment is requested, keyed on the entitlement";
     is reread($e)->state, 'active', 'and the entitlement is still active';
 
@@ -182,7 +182,7 @@ subtest 'refund against offer-publishing version honoured' => sub {
     my $result = apply($e);
     ok !$result->{refund_refused}, 'asked before the cutoff, it is not refused as unrecognised or late'
         or diag $result->{refund_refused};
-    is_deeply request_on( $paid, $e ), { amount_cents => 2500, idempotency_key => key_for($e) },
+    is_deeply request_on( $paid, $e ), { amount_cents => 2500, idempotency_key => key_for( $e, $paid ) },
         'its refund is requested';
 };
 
@@ -205,12 +205,12 @@ subtest 'honoured request asks stripe for entitlement amount once' => sub {
     my ($sibling) = refundable( $paid, 2000 );
 
     apply($e);
-    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => key_for($e) },
+    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => key_for( $e, $paid ) },
         "the refund asked for is this entitlement's 3000 cents, not the cart's 5000";
     is request_on( $paid, $sibling ), undef, 'and nothing for the other entitlement on the payment';
 
     # Stripe answered the first request; the next one under the same key sends nothing.
-    stripe_answered( $paid, 're_once', 'succeeded', key_for($e), 3000 );
+    stripe_answered( $paid, 're_once', 'succeeded', key_for( $e, $paid ), 3000 );
     my $again = apply($e);
     ok !$again->{errors}, 'asked again, nothing is sent' or diag explain $again->{errors};
     is $again->{refund_requested}{refund_id}, 're_once', "the first refund is Stripe's answer";
@@ -219,7 +219,7 @@ subtest 'honoured request asks stripe for entitlement amount once' => sub {
 
 subtest 'step does not end entitlement' => sub {
     my ( $e, $paid, $occurrence ) = refundable();
-    stripe_answered( $paid, 're_done', 'succeeded', key_for($e), 3000 );
+    stripe_answered( $paid, 're_done', 'succeeded', key_for( $e, $paid ), 3000 );
 
     my $result = apply($e);
     is $result->{refund_requested}{status}, 'succeeded', 'the refund request succeeds';
@@ -303,7 +303,7 @@ subtest 'request at exactly the cutoff honoured' => sub {
 
 subtest 'pending refund blocks second request' => sub {
     my ( $e, $paid ) = refundable();
-    stripe_answered( $paid, 're_pending', 'pending', key_for($e), 3000 );
+    stripe_answered( $paid, 're_pending', 'pending', key_for( $e, $paid ), 3000 );
 
     # The payment names no seller account: anything sent would come back an error.
     my $result = apply($e);

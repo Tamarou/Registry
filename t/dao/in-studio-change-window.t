@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Fork qw( forget_inherited_handles reap );
@@ -66,6 +67,7 @@ sub booking ( $version, $resource, $units = 1, $holder = person() ) {
     my ( undef, $ends ) = $resource->occurrence_window($db);
     return Registry::DAO::Entitlement->grant( $db, {
         holder_user_id   => $holder,
+        paid_for( $db, 'registry', $holder, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -91,7 +93,7 @@ sub chosen ( $entitlement, $user_id = $entitlement->holder_user_id ) {
 }
 
 sub hold_target ( $run, $resource ) {
-    return $run->process( $db, step('hold-target'), { target_occurrence_id => $resource->id } );
+    return destined( $run, $db, $resource->id )->process( $db, step('hold-target'), {} );
 }
 
 sub live_holds ($run) {
@@ -229,8 +231,8 @@ subtest 'full target refused without fee' => sub {
     is_deeply live_holds($run), [], 'no hold is placed';
     my $data = reload($run)->data;
     ok !$data->{owed_payment} && !$data->{change_hold}, 'the run owes no fee';
-    like $run->process( $db, step('pay'), {} )->{redirect}, qr{/entitlement-change/[^/]+/hold-target\z},
-        'so the pay step charges nothing: it sends the person back to choose a target';
+    like $run->process( $db, step('pay'), {} )->{redirect}, qr{/entitlement-change/[^/]+/choose-destination\z},
+        'so the pay step charges nothing: it sends the person back to choose where to go';
     is_deeply payments_of($run), [], 'and no payment is started';
     is_deeply $e->units( $db, $held->id ), [1], 'the entitlement stays where it was';
 };
@@ -344,9 +346,10 @@ subtest 'concurrent changes into last seat one wins' => sub {
     my ($one) = chosen( booking( $version, $held ) );
     my ($two) = chosen( booking( $version, $held ) );
     my $hold = step('hold-target');
+    destined( $_, $db, $target->id ) for $one, $two;
     my ( $waited, $first, $second ) = race(
-        sub ($adb) { $one->process( $adb, $hold, { target_occurrence_id => $target->id } ) },
-        sub ($bdb) { $two->process( $bdb, $hold, { target_occurrence_id => $target->id } ) },
+        sub ($adb) { $one->process( $adb, $hold, {} ) },
+        sub ($bdb) { $two->process( $bdb, $hold, {} ) },
     );
     ok $waited, 'the second change waits on the first one\'s hold of the target';
     ok !$first->{errors}, 'the first change holds the last seat' or diag explain $first->{errors};
@@ -354,8 +357,8 @@ subtest 'concurrent changes into last seat one wins' => sub {
     is scalar live_holds($one)->@*, 1, 'one hold, the first change\'s';
     is_deeply live_holds($two), [], 'none for the second';
     ok !reload($two)->data->{owed_payment}, 'the second owes no fee';
-    like $two->process( $db, step('pay'), {} )->{redirect}, qr{/entitlement-change/[^/]+/hold-target\z},
-        'and its pay step charges nothing: it sends the person back to choose a target';
+    like $two->process( $db, step('pay'), {} )->{redirect}, qr{/entitlement-change/[^/]+/choose-destination\z},
+        'and its pay step charges nothing: it sends the person back to choose where to go';
     is_deeply payments_of($two), [], 'no payment is started for it';
     is $target->free_units($db), 0, 'the target is full';
 };

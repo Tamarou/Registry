@@ -1,0 +1,73 @@
+%# ABOUTME: entitlement-decision step: the queue of pending requests, or one request with the choice to approve or decline it.
+%# ABOUTME: The child, offer and note are other people's words and always escaped; a decided or ended request shows why, with no form.
+% extends 'layouts/workflow';
+% title 'Decide a request';
+% my $request = stash('request');
+% my $policy  = stash('policy') // {};
+% my $outcome = $request ? ( $request->{outcome} // {} ) : {};
+% my $dollars = sub { sprintf q{$%.2f}, ( $_[0] // 0 ) / 100 };
+%= include 'entitlement-decision/_errors'
+
+% if (!$request) {
+<section class="card">
+  <h2>Requests waiting for you</h2>
+  % if (my @queue = @{ stash('queue') // [] }) {
+  <ul>
+    % for my $waiting (@queue) {
+    <li>
+      <a href="<%= url_for('workflow_index', workflow => 'entitlement-decision')->query(request_id => $waiting->{id}) %>">
+        <%= ucfirst $waiting->{kind} %> for <%= $waiting->{child_name} // 'the child' %> in <%= $waiting->{offer_name} %>
+      </a>
+    </li>
+    % }
+  </ul>
+  % } else {
+  <p>Nothing is waiting for a decision.</p>
+  % }
+</section>
+% } else {
+<section class="card">
+  <h2><%= ucfirst $request->{kind} %> for <%= $request->{child_name} // 'the child' %></h2>
+  <p><%= $request->{offer_name} %></p>
+  % if (defined $outcome->{amount_cents}) {
+  <p>The policy would return <%= $dollars->($outcome->{amount_cents}) %>.</p>
+  % }
+  % for my $part ( [ fee_cents => 'Fee' ], [ charge_cents => 'Charge' ], [ refund_cents => 'Refund' ] ) {
+  %   next unless defined $outcome->{ $part->[0] };
+  <p><%= $part->[1] %>: <%= $dollars->($outcome->{ $part->[0] }) %></p>
+  % }
+  % if (my $words = $policy->{kind}) {
+  <p>
+    Policy:
+    % if ($words eq 'none') {
+    all sales are final.
+    % } elsif ($words eq 'full_until_cutoff' && defined $policy->{cutoff_hours}) {
+    a full refund until <%= $policy->{cutoff_hours} %> hours before the class starts.
+    % } elsif ($words eq 'full_until_cutoff') {
+    a full refund until <%= $policy->{cutoff_at} %>.
+    % } else {
+    <%= $words =~ s/_/ /gr %>.
+    % }
+  </p>
+  % }
+</section>
+
+% if (my $refusal = stash('refusal')) {
+<div class="alert" role="status"><%= $refusal %></div>
+% } else {
+<form method="POST" action="<%= $action %>">
+  <input type="hidden" name="request_id" value="<%= $request->{id} %>">
+  <div class="form-group">
+    <label class="form-label"><input type="radio" name="decision" value="approve" required> Approve</label>
+    <label class="form-label"><input type="radio" name="decision" value="decline"> Decline</label>
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="note">Note for the family (needed to decline)</label>
+    <textarea class="form-input" id="note" name="note" rows="3"></textarea>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Decide</button>
+  </div>
+</form>
+% }
+% }

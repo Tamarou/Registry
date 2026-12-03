@@ -91,6 +91,22 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         }, $project_id )->expand->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
+    # The resources whose occurrence or days belong to a project that
+    # $resource_id's occurrence or days belong to (itself included), by first
+    # day, then id: what a change's same_program covers.
+    sub in_program_of ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            WITH program AS (
+                SELECT DISTINCT e.project_id FROM events e JOIN resources r ON r.id = ?
+                 WHERE e.id = r.event_id OR e.session_resource_id = r.id
+            )
+            SELECT r.* FROM resources r JOIN events e ON e.id = r.event_id OR e.session_resource_id = r.id
+             WHERE e.project_id IN (SELECT project_id FROM program)
+             GROUP BY r.id ORDER BY min(e.time), r.id
+        }, $resource_id )->expand->hashes->map( sub { $class->new(%$_) } )->to_array;
+    }
+
     # Whether every one of @ids names a resource here with days: an
     # occurrence's event or a session's. None named is not.
     sub all_have_days ( $class, $db, @ids ) {

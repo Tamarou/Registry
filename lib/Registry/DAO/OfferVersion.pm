@@ -379,6 +379,15 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             { offer_version_id => $id }, { -asc => 'id' } )->hashes->to_array;
     }
 
+    # Its plan that pays as $plan does: the same kind, and for instalments the
+    # same count and cadence; undef when it has none.
+    method plan_like ( $db, $plan ) {
+        return ( grep {
+            $_->{kind} eq $plan->{kind}
+                && ( $_->{kind} ne 'instalments' || $_->{count} == $plan->{count} && $_->{cadence} eq $plan->{cadence} )
+        } $self->payment_plans($db)->@* )[0];
+    }
+
     # Publishes this draft and supersedes the offer's current version, in one
     # transaction: an offer with two current versions is refused by the
     # database, and one with none would sell nothing.

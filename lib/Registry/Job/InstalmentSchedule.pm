@@ -110,9 +110,12 @@ class Registry::Job::InstalmentSchedule {
     }
 
     method act_on ( $db, $entitlement, $act ) {
-        my $payment = $entitlement->payment($db)
+        # A place that changed offers has no payment of its own: its schedule is the checkout
+        # payment's, recorded against the entitlement that payment made.
+        my $owner   = Registry::DAO::Payment->schedule_owner( $db, $entitlement )
             or die 'entitlement ' . $entitlement->id . " was made by no payment\n";
-        my $schedule = $payment->$act( $db, $entitlement );
+        my $payment = $owner->payment($db);
+        my $schedule = $payment->$act( $db, $owner );
         # A place ended for a missed payment leaves its invoice payable: void it.
         $payment->void_missed_invoice( $db, $entitlement ) if $act eq 'cancel_instalment_schedule';
         return $schedule;

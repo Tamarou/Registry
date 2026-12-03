@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
+use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
 use Registry::DAO::Offer;
@@ -63,8 +64,10 @@ sub occurrences ( $change, @hours ) {
 
 # An entitlement under $version holding $units seats of $resource.
 sub booking ( $version, $resource, $units = 1, %more ) {
+    my $holder = person();
     return Registry::DAO::Entitlement->grant( $studio, {
-        holder_user_id   => person(),
+        holder_user_id   => $holder,
+        paid_for( $studio, $SLUG, $holder, $units * $version->price_cents ),
         offer_version_id => $version->id,
         payment_plan_id  => 'pay',
         starts_at        => '2020-01-01T00:00:00Z',
@@ -97,7 +100,7 @@ sub chosen ($entitlement) {
 }
 
 sub hold_target ( $run, $resource, %more ) {
-    return $run->process( $studio, $hold_step, { target_occurrence_id => $resource->id, %more } );
+    return destined( $run, $studio, $resource->id )->process( $studio, $hold_step, {%more} );
 }
 
 sub live_holds ($run) {
@@ -128,6 +131,7 @@ subtest 'change lists same offer and holds target' => sub {
         target_occurrence_id => $target->id,
         hold_id              => $holds->[0]{id},
         fee_cents            => 1000,
+        charge_cents         => 1000,
         offer_version_id     => $version->id,
     }, 'and the run carries the change with the stamped fee';
 };
@@ -265,7 +269,7 @@ subtest 'other offer target refused' => sub {
     my $e = booking( $version, $held );
     my ($run) = chosen($e);
     ok hold_target( $run, $elsewhere )->{errors}, "another offer's occurrence posted directly is refused";
-    ok $run->process( $studio, $hold_step, { target_occurrence_id => 'not-a-uuid' } )->{errors},
+    ok destined( $run, $studio, 'not-a-uuid' )->process( $studio, $hold_step, {} )->{errors},
         'and so is something that is no occurrence';
     is_deeply live_holds($run), [], 'no hold is placed';
     is $elsewhere->free_units($studio), 4, 'the other offer keeps every seat';
@@ -318,6 +322,7 @@ subtest 'client change data ignored' => sub {
         target_occurrence_id => $target->id,
         hold_id              => $holds->[0]{id},
         fee_cents            => 1000,
+        charge_cents         => 1000,
         offer_version_id     => $version->id,
     }, 'the change comes from the stamped policy and the placed hold only';
     is_deeply Registry::DAO::WorkflowRun->find( $studio, { id => $run->id } )->data->{change_hold}, $data->{change_hold},
@@ -341,9 +346,10 @@ subtest 'double hold submit leaves one hold' => sub {
     is $holds->[0]{resource_id}, $second->id, 'on the new target';
     is $first->free_units($studio), 4, 'the first target gets its seats back';
 
+    destined( $run, $studio, $first->id );
     my ( $waited, $result ) = race(
-        sub ($adb) { $run->process( $adb, $hold_step, { target_occurrence_id => $first->id } ) },
-        sub ($bdb) { $run->process( $bdb, $hold_step, { target_occurrence_id => $first->id } ) },
+        sub ($adb) { $run->process( $adb, $hold_step, {} ) },
+        sub ($bdb) { $run->process( $bdb, $hold_step, {} ) },
     );
     ok $waited, 'a concurrent submit for the same run waits for the first';
     ok !$result->{errors} && !$result->{died}, 'then goes through' or diag explain $result;
@@ -360,12 +366,13 @@ subtest 'last seat taken while holding refused' => sub {
     my $e = booking( $version, $held );
     my ($run) = chosen($e);
     my $other_run = $workflow->new_run($studio);
+    destined( $run, $studio, $target->id );
     my ( $waited, $result ) = race(
         sub ($adb) {
             Registry::PriceOps::Hold->place( $adb, { resource_id => $target->id, units => 1,
                 workflow_run_id => $other_run->id, expires_at => \"now() + interval '15 minutes'" } );
         },
-        sub ($bdb) { $run->process( $bdb, $hold_step, { target_occurrence_id => $target->id } ) },
+        sub ($bdb) { $run->process( $bdb, $hold_step, {} ) },
     );
     ok $waited, 'the hold step waits on the target another transaction is holding';
     like "@{ $result->{errors} // [] }", qr/room/, 'then refuses: the seat is gone'

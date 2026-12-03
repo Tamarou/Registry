@@ -570,7 +570,8 @@ their failures. It keeps its units and stays in effect while past due.
     # invoice to refund it or reinstate the place by hand. True when told.
     sub paid_unmatched ( $class, $db, $schedule, $invoice ) {
         $db = $db->db if $db isa Registry::DAO;
-        my ($eid) = @{ $db->select( 'payments', 'entitlement_id', { stripe_schedule_id => $schedule, entitlement_id => { '!=' => undef } }, { limit => 1 } )->array // [] };
+        require Registry::DAO::Payment;
+        my $eid  = Registry::DAO::Payment->entitlement_for_schedule( $db, $schedule );
         my $self = $eid && $class->find( $db, { id => $eid } ) or return 0;
         my ($what) = $self->_instalment_text( $db, { amount_due => $invoice->{amount_paid} // $invoice->{amount_due} } );
         $class->_tell_once( $db, $eid, $invoice->{id}, 'paid_unmatched', 'An instalment was paid that no row records',
@@ -594,7 +595,7 @@ their failures. It keeps its units and stays in effect while past due.
         $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $eid );
         my $self = $class->find( $db, { id => $eid } ) or return 0;
         return 0 unless $self->state eq 'active';
-        return 0 if $self->payment_id && Registry::DAO::Payment->schedule_cancel_requested( $db, $self->payment_id, $schedule );
+        return 0 if Registry::DAO::Payment->schedule_cancel_requested( $db, $eid, $schedule );
         my ( $count, $cents ) = Registry::DAO::Payment->unbilled_instalments( $db, $schedule );
         return 0 unless $count;
         my ( undef, $child, $place ) = $self->_instalment_text( $db, {} );
@@ -626,18 +627,57 @@ their failures. It keeps its units and stays in effect while past due.
     # What has been paid for it so far, over its chain: each entitlement's
     # share of the payment that created it and its instalment and change
     # payments that took money (refunded or not), less what was refunded
-    # against each.
+    # against each. A change payment's fee (metadata change_fee_cents) is the
+    # studio's charge for changing, not part of the place's price.
     method paid_cents ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
         my @ids = map { $_->id } $self->chain($db)->@*;
         return $db->query( q{
             SELECT (SELECT coalesce(sum(payment_share_cents), 0) FROM entitlements WHERE id = ANY(?::uuid[]))
-                 + (SELECT coalesce(sum(amount_cents), 0) FROM payments
+                 + (SELECT coalesce(sum(amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0)), 0) FROM payments
                      WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))
                  - (SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds
                      WHERE entitlement_id = ANY(?::uuid[]))
         }, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->array->[0];
+    }
+
+    # Where $cents of what it has paid is given back from, the latest payment
+    # first: each { payment_id, entitlement_id, cents } is a payment of the
+    # chain's (a change payment, then the checkout payments newest chain
+    # member first) and the chain member it belongs to, limited to what that
+    # member paid by it and has not had refunded, never past what its payment
+    # has left, and money already owed back on it. Adds up to less than $cents when the chain has not paid so much.
+    method refund_sources ( $db, $cents ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        my @chain = reverse $self->chain($db)->@*;
+        my @from  = map { {
+            payment_id => $_->{payment_id}, entitlement_id => $_->{entitlement_id},
+            cents      => $_->{cents} - Registry::DAO::Payment->refunded_on_payment( $db, $_->{entitlement_id}, $_->{payment_id} ) - $_->{owed},
+        } } $db->query( q{
+            SELECT id AS payment_id, entitlement_id, refund_owed_cents AS owed,
+                   amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) AS cents
+              FROM payments
+             WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?) AND metadata->>'purpose' = 'change'
+             ORDER BY coalesce(completed_at, created_at) DESC, id
+        }, [ map { $_->id } @chain ], Registry::DAO::Payment->_settled_statuses )->hashes->each;
+        for my $member ( grep { $_->payment_id } @chain ) {
+            # What its payment has left to refund, with money already owed back on it not counted.
+            my ($left) = $db->query( q{SELECT amount_cents - coalesce(refunded_cents, 0) - coalesce(refund_owed_cents, 0) FROM payments WHERE id = ?},
+                $member->payment_id )->array->@*;
+            my $own = $member->payment_share_cents - Registry::DAO::Payment->refunded_on_payment( $db, $member->id, $member->payment_id );
+            push @from, { payment_id => $member->payment_id, entitlement_id => $member->id,
+                cents => $own < $left ? $own : $left };
+        }
+        my @out;
+        for my $source ( grep { $_->{cents} > 0 } @from ) {
+            last unless $cents > 0;
+            my $take = $source->{cents} < $cents ? $source->{cents} : $cents;
+            push @out, { %$source, cents => $take };
+            $cents -= $take;
+        }
+        return \@out;
     }
 
     # Ends as `expired` each active entitlement whose stamped expiry policy is
@@ -744,6 +784,15 @@ their failures. It keeps its units and stays in effect while past due.
         return $self;
     }
 
+    # Takes back what was recorded of Stripe refund $stripe_refund_id, which
+    # failed or was canceled: the money did not go back. Returns the rows
+    # removed, each { entitlement_id, amount_cents }.
+    sub reverse_refund ( $class, $db, $stripe_refund_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{DELETE FROM entitlement_refunds WHERE stripe_refund_id = ? RETURNING entitlement_id, amount_cents},
+            $stripe_refund_id )->hashes->to_array;
+    }
+
     # Cents refunded against it so far by partial refunds.
     method refunded_cents ($db) {
         $db = $db->db if $db isa Registry::DAO;
@@ -756,13 +805,85 @@ their failures. It keeps its units and stays in effect while past due.
         return scalar Registry::DAO::OfferVersion->find( $db, { id => $offer_version_id } );
     }
 
-    # Where a change may move it: the occurrences its stamped version covers,
-    # less the one it holds. 01a20416-6e27 filters these by time and room.
+    # Where a change may move it, each { resource, version }, by the `targets`
+    # of the change policy it was sold under. same_offer: the occurrences its
+    # stamped version covers, which it keeps (today's rule; 01a20416-6e27
+    # filters these by time and room). A list of offers, or same_program: the
+    # on-sale resources those offers' current versions cover, or whose days or
+    # occurrence belong to the project it holds, each at the cheapest version
+    # its holder may choose now (choosable_for) that offers its payment plan;
+    # a resource no version qualifies is no target. Never one its holder
+    # already has a place in, which includes the one it holds.
     method change_targets ($db) {
         $db = $db->db if $db isa Registry::DAO;
-        my %own = map { $_ => 1 } $db->select( 'entitlement_units', 'resource_id',
-            { entitlement_id => $id } )->arrays->flatten->each;
-        return [ grep { !$own{ $_->id } } $self->offer_version($db)->covered_resources($db)->@* ];
+        require Registry::DAO::Offer;
+        my $own     = $self->offer_version($db);
+        my $targets = ( $own->policies->{change} // {} )->{targets} // 'same_offer';
+        my @held    = $self->unit_resource_ids($db);
+        my $free    = sub ($r) { !$self->holder_has_place_in( $db, $r->id ) };
+
+        return [ map { { resource => $_, version => $own } } grep { $free->($_) } $own->covered_resources($db)->@* ]
+            if $targets eq 'same_offer';
+
+        my %listed = ref $targets eq 'HASH' ? map { $_ => 1 } $targets->{offer_ids}->@* : ();
+        my @resources = ref $targets eq 'HASH'
+            ? map { $_->covered_resources($db)->@* } grep {defined}
+              map { my $o = Registry::DAO::Offer->find( $db, { id => $_ } ); $o && $o->current_version($db) } sort keys %listed
+            : map { Registry::DAO::Resource->in_program_of( $db, $_ )->@* } @held;
+        my $plan = $self->payment_plan($db);
+        my $ctx  = { holder_family_member_id => $holder_family_member_id, cart_lines => [],
+            at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
+        my ( %seen, @out );
+        for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
+            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
+                map { $_->{version} } grep { !$_->{unmet}->@* }
+                Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
+            push @out, { resource => $r, version => $pick } if $pick;
+        }
+        return \@out;
+    }
+
+    # Has its holder a place in effect in resource $resource_id, in this or any other entitlement?
+    method holder_has_place_in ( $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $holder = $holder_user_id // $holder_family_member_id // $holder_tenant_id or return 0;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
+                            WHERE u.resource_id = ? AND ? IN (e.holder_user_id, e.holder_family_member_id, e.holder_tenant_id)
+                              AND } . __PACKAGE__->in_effect_sql( 'e', 'tstzrange(now(), NULL)' ) . ')',
+            $resource_id, $holder )->array->[0];
+    }
+
+    # Its seats as acceptances of the version it holds.
+    method acceptances ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( 'entitlement_units', 'count(*)', { entitlement_id => $id } )->array->[0]
+            / $self->offer_version($db)->units_per_acceptance;
+    }
+
+    # A transfer carries the seats it holds, so a target version takes them
+    # only if it sells the same seats per acceptance and its per-booking cap
+    # allows that many acceptances; a move under its own version always does.
+    method seats_fit ( $db, $own, $target ) {
+        return 1 if $target->id eq $own->id;
+        return $target->units_per_acceptance == $own->units_per_acceptance
+            && $self->acceptances($db) <= $target->per_booking_cap;
+    }
+
+    # Ends it as transferred to its successor $new_id (the reason), before
+    # the successor is granted, so the two are never in effect together.
+    method end_transferred ( $db, $new_id ) { return $self->end( $db, 'transferred', $new_id ) }
+
+    # Gives its successor $new_id the instalment payments still pending against it.
+    method move_pending_payments ( $db, $new_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( q{UPDATE payments SET entitlement_id = ? WHERE entitlement_id = ? AND status = 'pending'},
+            $new_id, $id );
+    }
+
+    # The payment plan it was sold under: its stamped version's plan of its id.
+    method payment_plan ($db) {
+        return ( grep { $_->{id} eq $payment_plan_id } $self->offer_version($db)->payment_plans($db)->@* )[0];
     }
 
     # Entitlements in effect at $t, narrowed by $filter.
