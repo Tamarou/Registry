@@ -313,12 +313,17 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id );
         }
 
-        # Paid, but its checkout never ran (the continue job failed): driven again, never lapsed.
+        # Paid, but its checkout never ran (the continue job failed): driven again, once, never
+        # lapsed. A run whose job keeps failing is then left to that driver's own last-attempt alert.
         if ($on_paid) {
-            $on_paid->( $_->{workflow_run_id} ) for $db->query( qq{SELECT w.workflow_run_id
-                FROM waitlist_entries w JOIN workflow_runs r ON r.id = w.workflow_run_id JOIN payments p ON p.id = $owed
-               WHERE w.state = 'offered' AND p.status = 'completed' AND r.data->'checkout_outcome' IS NULL
-                 AND p.updated_at <= now() - make_interval(mins => ?)}, $PAYMENT_WINDOW_MINUTES )->hashes->each;
+            for my $run_id ( $db->query( qq{SELECT w.workflow_run_id
+                    FROM waitlist_entries w JOIN workflow_runs r ON r.id = w.workflow_run_id JOIN payments p ON p.id = $owed
+                   WHERE w.state = 'offered' AND p.status = 'completed' AND r.data->'checkout_outcome' IS NULL
+                     AND r.data->'checkout_requeued' IS NULL
+                     AND p.updated_at <= now() - make_interval(mins => ?)}, $PAYMENT_WINDOW_MINUTES )->arrays->flatten->each ) {
+                Registry::DAO::WorkflowRun->find( $db, { id => $run_id } )->update_data( $db, { checkout_requeued => 1 } );
+                $on_paid->($run_id);
+            }
         }
 
         my @lapsed;

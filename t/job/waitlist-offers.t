@@ -583,6 +583,8 @@ subtest 'a paid run whose checkout never ran is driven again, not lapsed' => sub
     is entry_of( $s, $ann_kid )->state, 'offered', 'the offer is not lapsed';
     is entry_of( $s, $bo_kid )->state, 'waiting', 'the seat is not offered on';
     is $queued->(), $before + 1, 'its checkout is queued again';
+    sweep();
+    is $queued->(), $before + 1, 'but once only, so the driver\'s own alert is not repeated';
     drive($minion);
     is entry_of( $s, $ann_kid )->state, 'accepted', 'and books her';
 };
