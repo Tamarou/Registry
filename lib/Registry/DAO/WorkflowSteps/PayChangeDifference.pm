@@ -78,6 +78,10 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
         return $self->SUPER::open_or_create_payment( $db, $run, $row );
     }
 
+    # A change that was refused or declined is finished at done; a card form's late return to pay must not
+    # take it back (see WorkflowRun::process).
+    method keeps_finished_run ($run) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
+
     # Nothing to ask on a zero charge, so the controller passes this step through.
     method nothing_to_ask ( $db, $run ) {
         return 1 if Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data );
