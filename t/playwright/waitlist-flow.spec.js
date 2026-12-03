@@ -40,7 +40,9 @@ test.describe('Open a waitlist offer', () => {
     // The offered line is already in the cart at the price on offer, ready to check out.
     await expect(registryPage.locator('body')).toContainText('In your cart');
     await expect(registryPage.locator('body')).toContainText('$300.00');
-    await expect(registryPage.locator('body')).not.toContainText('Full');
+    // The offered session itself reads as in the cart, not full (other seeded sessions in the shared database may be full).
+    const offered = registryPage.locator(`h3:text-is("${data.session_name}") + p`);
+    await expect(offered).toHaveText('In your cart.');
     await expect(registryPage.locator('button:has-text("Continue")')).toBeVisible();
   });
 });
