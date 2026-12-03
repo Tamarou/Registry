@@ -45,8 +45,14 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             my $in    = $form_data->{resource_id};
             my $why   = __PACKAGE__->join_waitlist( $db, $data, $child, $in );
             return { stay => 1, errors => [$why] } if $why;
-            # The child waits instead of buying: its line for that session goes.
-            return { stay => 1, cart_lines => [ grep { !( $_->{family_member_id} eq $child && $_->{resource_id} eq $in ) } @$lines ] };
+            # The child waits instead of buying: its line for that session goes,
+            # and its held seat with it, so the queue's offer can have it at once.
+            my %held = ref $data->{cart_holds} eq 'HASH' ? $data->{cart_holds}->%* : ();
+            my $hold = delete $held{"$child:$in"};
+            $db->query( q{UPDATE holds SET state = 'released' WHERE id::text = ? AND workflow_run_id = ? AND state = 'held'},
+                $hold, $run->id ) if defined $hold;
+            return { stay => 1, cart_lines => [ grep { !( $_->{family_member_id} eq $child && $_->{resource_id} eq $in ) } @$lines ],
+                defined $hold ? ( cart_holds => \%held, owed_payment => undef ) : () };
         }
         return { stay => 1 } unless $action eq 'checkout';
         return { stay => 1, errors => ['Choose a session for at least one child'] } unless @$lines;
