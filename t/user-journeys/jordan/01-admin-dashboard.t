@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Jordan (business owner) journey: admin dashboard overview and navigation.
-# ABOUTME: Tests that Jordan can see program stats, enrollment data, and navigate to admin tools.
+# ABOUTME: Tests that Jordan can see program stats, bookings and queued requests, and navigate to admin tools.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -17,8 +17,11 @@ use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Session;
+use Registry::DAO::Project;
+use Registry::DAO::Entitlement;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( paid_booking pending_request );
+use DateTime;
 
 my $test_db = Test::Registry::DB->new;
 my $dao = $test_db->db;
@@ -32,24 +35,10 @@ $t->app->helper(dao => sub { $dao });
 # --- Test Data Setup ---
 
 my $jordan = $dao->create(User => {
-    username  => 'jordan_owner',
+    username  => 'jordan_owner_' . $$,
     name      => 'Jordan Rivera',
-    email     => 'jordan@tinyartempire.com',
+    email     => "jordan_$$\@tinyartempire.com",
     user_type => 'admin',
-});
-
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
-    name         => 'Main Studio',
-    slug         => 'main-studio',
-    address_info => { street => '100 Art Lane', city => 'Orlando', state => 'FL' },
-    metadata     => {},
-});
-
-my $teacher = $dao->create(User => {
-    username  => 'amara_teacher',
-    name      => 'Amara Chen',
-    email     => 'amara@tinyartempire.com',
-    user_type => 'staff',
 });
 
 my $program = $dao->create(Project => { status => 'published',
@@ -58,27 +47,12 @@ my $program = $dao->create(Project => { status => 'published',
     metadata          => { description => 'Creative art exploration for kids' },
 });
 
-my $session = $dao->create(Session => {
-    name       => 'Week 1 - Painting',
-    start_date => days_from_now(-2),
-    end_date   => days_from_now(2),
-    status     => 'published',
-    capacity   => 16,
-    metadata   => {},
-});
+# A session running today at the studio, in the studio's own zone.
+my $today   = DateTime->now( time_zone => 'America/New_York' )->ymd;
+my $session = make_session( $dao->db, project_id => $program->id, name => 'Week 1 - Painting',
+    time_zone => 'America/New_York', days => [$today], capacity => 16 );
 
-my $event = $dao->create(Event => {
-    time        => days_from_now(0) . ' 09:00:00',
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-});
-$session->add_events($dao->db, $event->id);
-
-# Create a parent with enrolled child
+# A parent with a child who has paid for a place in it.
 my $parent = $dao->create(User => {
     username  => 'nancy_parent',
     name      => 'Nancy Martinez',
@@ -94,14 +68,8 @@ my $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
     emergency_contact => { name => 'Nancy', phone => '407-555-0123' },
 });
 
-$dao->db->insert('enrollments', {
-    session_id       => $session->id,
-    student_id       => $parent->id,
-    family_member_id => $child->id,
-    parent_id        => $parent->id,
-    status           => 'active',
-    metadata         => '{}',
-});
+my ($booking) = paid_booking( $dao->db, $session, session_offer( $dao->db, $session ), $parent, $child, 42000,
+    ends_at => '2099-01-01T00:00:00Z' );
 
 # Authenticate as Jordan
 join_tenant( $dao, $jordan );
@@ -134,55 +102,54 @@ subtest "today's events lists the session running today" => sub {
       ->content_like(qr/Week 1 - Painting/, 'the session running today is named');
 };
 
-subtest 'the dashboard reports the enrollment that exists' => sub {
+subtest 'the dashboard reports the booking that exists' => sub {
     $t->get_ok('/admin/dashboard/program_overview')
       ->status_is(200)
-      ->content_like(qr/Summer Art Camp/, 'the seeded program is listed');
+      ->content_like(qr/Summer Art Camp/, 'the seeded program is listed')
+      ->content_like(qr{1/16 held}, 'with the seat the child holds')
+      ->content_like(qr/USD 420\.00/, 'and what the family paid');
 };
 
-# The admin's queue. A drop request has to appear in it, and stop appearing
-# once it is resolved -- a list that never empties is as useless as one that
+# The admin's queue. A refund request has to appear in it, and stop appearing
+# once it is decided -- a list that never empties is as useless as one that
 # never fills.
-subtest 'a pending drop request appears in the queue and leaves it when resolved' => sub {
-    my $enrollment = Registry::DAO::Enrollment->find( $dao->db,
-        { session_id => $session->id, family_member_id => $child->id } );
+subtest 'a pending request appears in the queue and leaves it when decided' => sub {
+    my $request = pending_request( $dao->db, $booking, $parent, kind => 'refund' );
 
-    my $request = $enrollment->request_drop( $dao->db, $parent, 'Family moving', 0 );
-    ok $request, 'a parent raised a drop request';
-
-    $t->get_ok('/admin/dashboard/pending_drop_requests')
+    $t->get_ok('/admin/dashboard/pending_requests')
       ->status_is(200)
-      ->content_like(qr/Liam Martinez/, 'the child is named in the queue');
+      ->content_like(qr/Liam Martinez/, 'the child is named in the queue')
+      ->content_like(qr{/entitlement-decision\?request_id=\Q${\$request->id}\E}, 'with the link that opens it');
 
-    $request->approve( $dao->db, $jordan, 'Approved' );
+    $request->decide( $dao->db, 'approved', $jordan->id );
 
-    $t->get_ok('/admin/dashboard/pending_drop_requests')
+    $t->get_ok('/admin/dashboard/pending_requests')
       ->status_is(200)
-      ->content_unlike(qr/Liam Martinez/, 'and is gone once approved');
+      ->content_unlike(qr/Liam Martinez/, 'and is gone once decided');
 };
 
 # Publishing is the admin's core action, and the only one that changes what a
 # parent can see. Asserting the response alone would pass against a handler
 # that answered 200 and wrote nothing.
-subtest 'unpublishing a session changes the row, not just the response' => sub {
-    $t->post_ok( "/admin/sessions/${\$session->id}/status" => form => { status => 'draft' } )
+subtest 'unpublishing a program changes the row, not just the response' => sub {
+    $t->post_ok( "/admin/programs/${\$program->id}/status" => form => { status => 'draft' } )
       ->status_is(200);
 
-    is Registry::DAO::Session->find( $dao->db, { id => $session->id } )->status,
-        'draft', 'the session is now a draft';
+    is Registry::DAO::Project->find( $dao->db, { id => $program->id } )->status,
+        'draft', 'the program is now a draft';
 
-    $t->post_ok( "/admin/sessions/${\$session->id}/status" => form => { status => 'published' } )
+    $t->post_ok( "/admin/programs/${\$program->id}/status" => form => { status => 'published' } )
       ->status_is(200);
 
-    is Registry::DAO::Session->find( $dao->db, { id => $session->id } )->status,
+    is Registry::DAO::Project->find( $dao->db, { id => $program->id } )->status,
         'published', 'and published again';
 };
 
 subtest 'a status the handler does not recognise is refused' => sub {
-    $t->post_ok( "/admin/sessions/${\$session->id}/status" => form => { status => 'sideways' } )
+    $t->post_ok( "/admin/programs/${\$program->id}/status" => form => { status => 'sideways' } )
       ->status_is(400);
 
-    is Registry::DAO::Session->find( $dao->db, { id => $session->id } )->status,
+    is Registry::DAO::Project->find( $dao->db, { id => $program->id } )->status,
         'published', 'and the row is untouched';
 };
 

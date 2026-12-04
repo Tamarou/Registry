@@ -120,66 +120,29 @@ subtest "Export data types" => sub {
 };
 
 # Every subtest above runs on an empty database, so all of them pass on "No data
-# available for export". This one puts a row in each table and requires it to
+# available for export". This one puts a row in each export and requires it to
 # come out the other end -- the difference between an endpoint that answers and
 # an export that exports.
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking refund_of );
+use Registry::DAO::WaitlistEntry;
+
+my $db = $dao->db;
+# Days that have begun, so the day can be marked.
+my $session = make_session( $db, days => [qw( 2020-06-01 )], capacity => 1,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+my $version = session_offer( $db, $session, policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
+my ( $parent, $child ) = family_with_child( $db, child_name => 'Exportable Child' );
+my ( $booking, $payment ) = paid_booking( $db, $session, $version, $parent, $child, 30000, ends_at => '2099-01-01T00:00:00Z' );
+refund_of( $db, $booking, $payment, 5000 );
+my ($day) = map { $_->{id} } $session->session_days($db)->@*;
+$booking->mark_day( $db, $day, 'present', $admin->id );
+my ( $wparent, $wchild ) = family_with_child( $db, child_name => 'Exportable Child Two' );
+Registry::DAO::WaitlistEntry->join( $db, {
+    resource_id => $session->id, family_member_id => $wchild->id, payer_user_id => $wparent->id,
+} );
+
 subtest "an export carries the rows it is an export of" => sub {
-    my $db = $dao->db;
-
-    my $loc = $dao->create(Location => { time_zone => 'America/New_York',
-        name => 'Export Studio', slug => 'export-studio',
-        address_info => {}, metadata => {},
-    });
-    my $prog = $dao->create(Project => {
-        status => 'published', name => 'Export Program',
-        program_type_slug => 'summer-camp', metadata => {},
-    });
-    my $teacher = $dao->create(User => {
-        username => 'export_teacher', name => 'T',
-        user_type => 'staff', email => 'et@test.local',
-    });
-    my $sess = $dao->create(Session => {
-        name => 'Export Week', start_date => '2026-01-01', end_date => '2026-12-31',
-        status => 'published', capacity => 10, metadata => {},
-    });
-    my $event = $dao->create(Event => {
-        time => '2026-06-15 09:00:00', duration => 60, location_id => $loc->id,
-        project_id => $prog->id, teacher_id => $teacher->id, capacity => 10,
-        metadata => { title => 'Export Meeting' },
-    });
-    $sess->add_events($db, $event->id);
-
-    # Deliberately created with no name and no email, so it gets NO user_profiles
-    # row. An inner join to that table drops this family's rows from every export
-    # without saying so, which is what the queries used to do.
-    my $parent = $dao->create(User => {
-        username => 'export_parent_noprofile', user_type => 'parent',
-    });
-    require Registry::DAO::Family;
-    my $child = Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => 'Exportable Child', birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
-    });
-
-    $db->insert('enrollments', {
-        session_id => $sess->id, family_member_id => $child->id,
-        student_id => $child->id, parent_id => $parent->id,
-        status => 'active', metadata => '{}',
-    });
-    $db->insert('attendance_records', {
-        event_id => $event->id, student_id => $child->id,
-        status => 'present', marked_by => $teacher->id,
-    });
-    # A sibling for the waitlist: the same child cannot be both enrolled in this
-    # session and queued for it, which is join_waitlist's own rule.
-    my $sibling = Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => 'Exportable Child Two', birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
-    });
-    require Registry::DAO::Waitlist;
-    Registry::DAO::Waitlist->join_waitlist(
-        $db, $sess->id, $loc->id, $sibling->id, $parent->id );
-
     my %expect = (
         enrollments => 'Exportable Child',
         attendance  => 'Exportable Child',
@@ -194,13 +157,24 @@ subtest "an export carries the rows it is an export of" => sub {
               "and is not the empty-export placeholder");
     }
 
-    # The column that had never existed. Named in the CSV header, so a query that
-    # silently stopped selecting it would show up here rather than as a blank.
     $t->get_ok('/admin/dashboard/export?type=attendance&format=csv')
-      ->content_like(qr/event_time/, 'attendance names the meeting time column')
-      ->content_like(qr/Export Meeting/, 'and carries the meeting title');
+      ->content_like(qr/event_time/, 'attendance names the day time column')
+      ->content_like(qr/present/, 'and carries the mark');
 
     done_testing;
+};
+
+subtest "the export has the entitlement columns" => sub {
+    $t->get_ok('/admin/dashboard/export?type=enrollments&format=csv')->status_is(200);
+    my ( $header, @lines ) = split /\n/, $t->tx->res->text;
+    is $header, '"child","offer","paid_cents","session","state"', 'the columns are the booking\'s, not the old enrollment\'s';
+    my ($row) = grep { /Exportable Child"/ } @lines;
+    like $row, qr/,"25000",/, 'paid cents are what it paid less the refund';
+    like $row, qr/"active"/, 'with the state of the booking';
+    like $row, qr/\Q@{[ $session->name ]}\E/, 'and its session';
+
+    $t->get_ok('/admin/dashboard/export?type=enrollments&format=json')->status_is(200);
+    ok !exists $t->tx->res->json->[0]{enrollment_id}, 'no column is left from the retired enrollments table';
 };
 
 subtest "AdminDashboard controller methods exist" => sub {

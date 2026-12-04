@@ -2,14 +2,14 @@
 %# ABOUTME: A failed instalment does not cost a child their place, so it has to be visible here.
 % my @owed = @{ stash('instalments') || [] };
 % my $failed = stash('failed_count') || 0;
-% my $owed_cents = stash('owed_cents') || 0;
+% my @owed_by_currency = @{ stash('owed') || [] };
 
 <div class="dashboard-section">
     <div class="section-header">
         <h3>Payment plans</h3>
         % if (@owed) {
             <span class="text-secondary">
-                $<%= sprintf '%.2f', $owed_cents / 100 %> outstanding
+                <%= join ', ', map { sprintf '%s %.2f', $_->{currency}, $_->{cents} / 100 } @owed_by_currency %> outstanding
                 % if ($failed) {
                     &middot; <strong><%= $failed %> need attention</strong>
                 % }
@@ -22,7 +22,7 @@
     % } else {
         <table class="admin-table">
             <thead>
-                <tr><th>Family</th><th>Payment</th><th>Due</th><th>Amount</th><th>Status</th></tr>
+                <tr><th>Family</th><th>Child</th><th>Session</th><th>Payment</th><th>Due</th><th>Amount</th><th>Status</th></tr>
             </thead>
             <tbody>
                 % for my $row (@owed) {
@@ -33,9 +33,11 @@
                                 <div class="text-secondary text-sm"><%= $row->{payer_email} %></div>
                             % }
                         </td>
+                        <td><%= $row->{child_name} %></td>
+                        <td><%= $row->{session_name} %></td>
                         <td><%= $row->{instalment_seq} %> of <%= $row->{instalment_count} %></td>
-                        <td><%= $row->{due_date} %></td>
-                        <td>$<%= sprintf '%.2f', $row->{amount_cents} / 100 %></td>
+                        <td><%= $row->{due_date} %><%= $row->{past_due} ? ' (past due)' : '' %></td>
+                        <td><%= $row->{currency} %> <%= sprintf '%.2f', $row->{amount_cents} / 100 %></td>
                         <td>
                             % if ($row->{status} eq 'failed') {
                                 <span class="registration-status is-waiting">Payment failed</span>
@@ -46,6 +48,8 @@
                                 <div class="text-secondary text-sm">
                                     Still enrolled &mdash; <%= $row->{error_message} || 'the card was declined' %>
                                 </div>
+                            % } elsif ($row->{past_due}) {
+                                <span class="registration-status is-waiting">Past due</span>
                             % } else {
                                 <span class="registration-status is-enrolled">Scheduled</span>
                             % }

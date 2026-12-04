@@ -13,10 +13,7 @@
                         
                         <div class="flex items-center gap-4 mt-2 text-xs text-gray-500">
                             <span>
-                                <%= DateTime->from_epoch(epoch => $event->{start_time})->strftime('%I:%M %p') %>
-                                % if ($event->{end_time}) {
-                                    - <%= DateTime->from_epoch(epoch => $event->{end_time})->strftime('%I:%M %p') %>
-                                % }
+                                <%= $event->{local_start} %> - <%= $event->{local_end} %> (<%= $event->{time_zone} %>)
                             </span>
                             <span>
                                 <%= $event->{enrolled_count} %>/<%= $event->{capacity} %> enrolled
@@ -34,6 +31,10 @@
                                     <%= $event->{present_count} %> present, <%= $event->{absent_count} %> absent
                                 </div>
                             % }
+                        % } elsif ($event->{attendance_status} eq 'no_register') {
+                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                                No register
+                            </div>
                         % } elsif ($event->{attendance_status} eq 'missing') {
                             <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
                                 ⚠️ Missing

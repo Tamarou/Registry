@@ -15,8 +15,8 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         my $dao = $self->dao($self->stash('tenant'));
         my $time_range = $self->param('range') || 'current'; # current, upcoming, all
 
-        require Registry::DAO::Project;
-        my $programs = Registry::DAO::Project->get_program_overview($dao->db, $time_range);
+        require Registry::DAO::AdminDashboard;
+        my $programs = Registry::DAO::AdminDashboard->program_overview($dao->db, $time_range);
 
         $self->stash(programs => $programs, time_range => $time_range);
         $self->render(template => 'admin-dashboard/program_overview', layout => undef);
@@ -39,8 +39,8 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         my $dao = $self->dao($self->stash('tenant'));
         my $status_filter = $self->param('status') || 'all'; # all, waiting, offered, urgent
 
-        require Registry::DAO::Waitlist;
-        my $waitlist_data = Registry::DAO::Waitlist->get_waitlist_management_data($dao->db, $status_filter);
+        require Registry::DAO::AdminDashboard;
+        my $waitlist_data = Registry::DAO::AdminDashboard->waitlist($dao->db, $status_filter);
 
         $self->stash(waitlist_data => $waitlist_data, status_filter => $status_filter);
         $self->render(template => 'admin-dashboard/waitlist_management', layout => undef);
@@ -54,17 +54,18 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     method outstanding_instalments () {
         my $dao = $self->dao($self->stash('tenant'));
 
-        require Registry::DAO::Payment;
-        my $owed = Registry::DAO::Payment->outstanding_instalments( $dao->db );
+        require Registry::DAO::AdminDashboard;
+        my $owed = Registry::DAO::AdminDashboard->outstanding_instalments( $dao->db );
 
         my $failed = scalar grep { $_->{status} eq 'failed' } @$owed;
-        my $total  = 0;
-        $total += $_->{amount_cents} for @$owed;
+        # A total for each currency: cents of different currencies are never added.
+        my %total;
+        $total{ $_->{currency} } += $_->{amount_cents} for @$owed;
 
         $self->stash(
             instalments   => $owed,
             failed_count  => $failed,
-            owed_cents    => $total,
+            owed          => [ map { { currency => $_, cents => $total{$_} } } sort keys %total ],
         );
         $self->render( template => 'admin-dashboard/outstanding_instalments', layout => undef );
     }
@@ -150,28 +151,13 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         }
     }
 
-    # Drop request management (HTMX endpoint)
-    method pending_drop_requests () {
+    # The refund and change requests waiting for an admin (HTMX endpoint), each linking to its decision.
+    method pending_requests () {
         my $dao = $self->dao($self->stash('tenant'));
-        my $status_filter = $self->param('status') || 'pending'; # pending, approved, denied, all
 
-        require Registry::DAO::DropRequest;
-        my $drop_requests = Registry::DAO::DropRequest->get_detailed_requests($dao->db, $status_filter);
-
-        $self->stash(drop_requests => $drop_requests, status_filter => $status_filter);
-        $self->render(template => 'admin-dashboard/pending_drop_requests', layout => undef);
-    }
-
-    # Get pending transfer requests (HTMX endpoint)
-    method pending_transfer_requests () {
-        my $dao = $self->dao($self->stash('tenant'));
-        my $status_filter = $self->param('status') || 'pending';
-
-        require Registry::DAO::TransferRequest;
-        my $transfer_requests = Registry::DAO::TransferRequest->get_detailed_requests($dao->db, $status_filter);
-
-        $self->stash(transfer_requests => $transfer_requests, status_filter => $status_filter);
-        $self->render(template => 'admin-dashboard/pending_transfer_requests', layout => undef);
+        require Registry::DAO::AdminDashboard;
+        $self->stash(pending_requests => Registry::DAO::AdminDashboard->pending_requests($dao->db));
+        $self->render(template => 'admin-dashboard/pending_requests', layout => undef);
     }
 
     # Quick action: Send bulk message

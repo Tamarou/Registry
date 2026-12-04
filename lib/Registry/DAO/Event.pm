@@ -303,50 +303,47 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         return $db->query($sql, $parent_id, time(), $end_date)->hashes->to_array;
     }
 
-    # Get events for a specific date with attendance status (for admin dashboard)
+    # Events on local date $date (YYYY-MM-DD) at their own locations, for the admin dashboard: when each starts and
+    # ends in its location's zone, the children on its register (the roster's rule) and what has been marked.
+    # attendance_status is completed once any mark is recorded, missing when the day has begun with a register
+    # and no marks, no_register when nobody holds a place, and pending otherwise.
     sub get_events_for_date($class, $db, $date) {
-        my ($year, $month, $day) = split /-/, $date;
-        my $date_obj = DateTime->new(year => $year, month => $month, day => $day);
-        my $start_time = $date_obj->epoch;
-        my $end_time = $date_obj->add(days => 1)->epoch;
+        $db = $db->db if $db isa Registry::DAO;
+        die "not a date: $date\n" unless $date =~ /\A\d{4}-\d\d-\d\d\z/;
 
-        my $sql = q{
+        my $results = $db->query(qq{
             SELECT
-                ev.id as event_id,
-                EXTRACT(EPOCH FROM ev.time)::bigint as start_time,
-                (EXTRACT(EPOCH FROM ev.time) + ev.duration * 60)::bigint as end_time,
-                EXTRACT(EPOCH FROM ev.time)::bigint as start_epoch,
-                ev.capacity,
-                s.name as session_name,
-                p.name as program_name,
-                l.name as location_name,
-                COUNT(DISTINCT e.id) as enrolled_count,
-                COUNT(DISTINCT ar.id) as attendance_taken,
-                COUNT(DISTINCT CASE WHEN ar.status = 'present' THEN ar.id END) as present_count,
-                COUNT(DISTINCT CASE WHEN ar.status = 'absent' THEN ar.id END) as absent_count
-            FROM events ev
-            LEFT JOIN session_events se ON se.event_id = ev.id
-            LEFT JOIN sessions s ON se.session_id = s.id
-            JOIN projects p ON ev.project_id = p.id
-            LEFT JOIN locations l ON ev.location_id = l.id
-            LEFT JOIN enrollments e ON s.id = e.session_id AND e.status = 'active'
-            LEFT JOIN attendance_records ar ON ev.id = ar.event_id
-            WHERE ev.time >= to_timestamp(?) AND ev.time < to_timestamp(?)
-            GROUP BY ev.id, s.id, p.id, l.id
-            ORDER BY ev.time ASC
-        };
+                e.id AS event_id,
+                EXTRACT(EPOCH FROM e.time)::bigint AS start_time,
+                (EXTRACT(EPOCH FROM e.time) + e.duration * 60)::bigint AS end_time,
+                to_char(e.time AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS local_start,
+                to_char((e.time + e.duration * interval '1 minute') AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS local_end,
+                l.time_zone,
+                e.capacity,
+                e.metadata->>'title' AS event_name,
+                COALESCE(rs.name, ro.name) AS session_name,
+                p.name AS program_name,
+                l.name AS location_name,
+                $ENROLLED_COUNT AS enrolled_count,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id) AS attendance_taken,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'present') AS present_count,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'absent') AS absent_count,
+                $HAS_HOLDER AS has_register
+            FROM events e
+            JOIN locations l ON l.id = e.location_id
+            JOIN projects p ON p.id = e.project_id
+            LEFT JOIN resources rs ON rs.id = e.session_resource_id
+            LEFT JOIN resources ro ON ro.event_id = e.id
+            WHERE (e.time AT TIME ZONE l.time_zone)::date = ?::date
+            ORDER BY e.time ASC
+        }, $date)->hashes->to_array;
 
-        my $results = $db->query($sql, $start_time, $end_time)->hashes->to_array;
-
-        # Add attendance status
         for my $event (@$results) {
-            if ($event->{attendance_taken} > 0) {
-                $event->{attendance_status} = 'completed';
-            } elsif ($event->{start_epoch} < time()) {
-                $event->{attendance_status} = 'missing';
-            } else {
-                $event->{attendance_status} = 'pending';
-            }
+            $event->{attendance_status} =
+                  $event->{attendance_taken} > 0       ? 'completed'
+                : !$event->{has_register}              ? 'no_register'
+                : $event->{start_time} < time()        ? 'missing'
+                :                                        'pending';
         }
 
         return $results;

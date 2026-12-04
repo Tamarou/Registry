@@ -12,8 +12,7 @@ use Registry::DAO::Template;
 use Registry::DAO::Location;
 use Registry::DAO::User;
 use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
+use Test::Registry::Sessions qw( make_session );
 use Mojo::Home;
 use Mojo::File;
 use Mojo::JSON qw(encode_json);
@@ -68,32 +67,20 @@ $project //= $dao->create(Project => {
     metadata => { registration_workflow => 'tenant-signup' },
 });
 
-my $session = Registry::DAO::Session->find($dao->db, { slug => 'get-started-jordan' });
-$session //= $dao->create(Session => {
-    name       => 'Get Started',
-    slug       => 'get-started-jordan',
-    start_date => '2026-01-01',
-    end_date   => '2036-01-01',
-    status     => 'published',
-    capacity   => 999999,
-    metadata   => {},
-});
-
-# Only create an event if the session has none yet, to prevent accumulation
-# across repeated seed calls.
-my $existing_events = $dao->db->select('session_events', 'COUNT(*)', { session_id => $session->id })->array->[0];
-unless ($existing_events > 0) {
-    my $event = $dao->create(Event => {
-        time        => '2026-01-01 00:00:00',
-        duration    => 0,
-        location_id => $location->id,
-        project_id  => $project->id,
-        teacher_id  => $teacher->id,
+# One session of the platform program, made only when the program has none yet, to prevent
+# accumulation across repeated seed calls. A session is a resource whose days are events; its
+# name and resource are numbered from the process id by the helper, so a second browser's seed
+# never repeats one.
+my $has_session = $dao->db->select('events', 'COUNT(*)', { project_id => $project->id, session_resource_id => { '!=', undef } })->array->[0];
+unless ($has_session) {
+    make_session($dao->db,
+        name        => 'Get Started',
+        days        => ['2036-01-01'],
         capacity    => 999999,
-        metadata    => {},
-    });
-
-    $session->add_events($dao->db, $event->id);
+        project_id  => $project->id,
+        location_id => $location->id,
+        teacher_id  => $teacher->id,
+    );
 }
 
 print encode_json({ status => 'seeded', project_id => $project->id });
