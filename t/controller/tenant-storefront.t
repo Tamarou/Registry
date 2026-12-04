@@ -195,7 +195,8 @@ subtest 'a full session with no waitlist says full' => sub {
     $t->get_ok('/tenant-storefront')->status_is(200);
     my $card = entry('Week 5b - Closed Full');
     ok $card, 'the session is listed';
-    like $card->all_text, qr/\bFull\b/, 'and says it is full';
+    # The session's name says Full too, so read the availability line itself.
+    like $card->at('.landing-feature-availability')->all_text, qr/\A\s*Full\s*\z/, 'and says it is full';
     unlike $card->all_text, qr/waitlist|spots? left/, 'with no line to join';
     ok !$card->at('a.landing-cta-button'), 'and no way in';
 };
