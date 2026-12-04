@@ -7,6 +7,9 @@ use Object::Pad;
 use Mojo::Promise;
 
 class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
+    # Seconds the dashboard waits for Stripe's pay links before showing the page without them.
+    our $PAY_LINK_WAIT = 3;
+
 
     # Main parent dashboard. A past due booking's pay link is Stripe's, asked
     # for without blocking the event loop; with none past due nothing is asked.
@@ -76,12 +79,18 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
         my $tenant = Registry::DAO::Tenant->find($self->dao('registry')->db, { slug => $self->tenant });
         my $stripe = eval { Registry::Service::Stripe->from_env->for_account($tenant->stripe_connect_account_id) }
             or return Mojo::Promise->resolve({});
-        return Mojo::Promise->all(map {
+        # A slow Stripe must not hold the page: whatever has come back by the deadline is shown,
+        # and the rest read "use the pay link in the email".
+        my %links;
+        my @lookups = map {
             my $id = $_;
             $stripe->retrieve_invoice_async($id)->then(
-                sub ($invoice) { ($invoice->{status} // '') eq 'open' && $invoice->{hosted_invoice_url} ? [ $id => $invoice->{hosted_invoice_url} ] : () },
-                sub ($err) { $self->app->log->warn("parent dashboard: invoice $id not read: $err"); () } );
-        } @$invoice_ids)->then(sub (@found) { +{ map { @$_ } map { @$_ } @found } });
+                sub ($invoice) { $links{$id} = $invoice->{hosted_invoice_url}
+                    if ( $invoice->{status} // '' ) eq 'open' && $invoice->{hosted_invoice_url} },
+                sub ($err) { $self->app->log->warn("parent dashboard: invoice $id not read: $err") } );
+        } @$invoice_ids;
+        return Mojo::Promise->race( Mojo::Promise->all(@lookups), Mojo::Promise->timer($PAY_LINK_WAIT) )
+            ->then( sub { +{%links} } );
     }
 
     # Get all dashboard data

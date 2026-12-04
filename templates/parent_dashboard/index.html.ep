@@ -46,6 +46,9 @@
             % if ($b->{past_due}) {
             <div class="alert alert-error" role="alert">
                 <p>A payment has been missed since <%= $b->{past_due}{since} %>.</p>
+                % if ($b->{past_due}{ends_on}) {
+                <p>If it is not paid before <%= $b->{past_due}{ends_on} %>, this place ends.</p>
+                % }
                 % if ($b->{past_due}{invoice_url}) {
                 <p><a class="btn btn-danger" href="<%= $b->{past_due}{invoice_url} %>">Pay now</a></p>
                 % } else {

@@ -392,12 +392,35 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
                  paying => $self->paying($db), live => !!$live };
     }
 
-    # The summaries of the entries $user_id pays for that are waiting or offered, oldest first.
+    # The summaries of the entries $user_id pays for that are waiting or offered, oldest first,
+    # in one query: each is summary's, with family_member_id.
     sub summaries_for_payer ( $class, $db, $user_id ) {
         $db = $db->db if $db isa Registry::DAO;
-        return [ map { $_->summary($db) } map { $class->new(%$_) } $db->query( q{
-            SELECT * FROM waitlist_entries WHERE payer_user_id = ? AND state IN ('waiting', 'offered')
-             ORDER BY joined_at, id }, $user_id )->hashes->each ];
+        require Registry::PriceOps::Hold;
+        my $live   = Registry::PriceOps::Hold->live_sql('h');
+        my $paying = $class->paying_sql('w');
+        return $db->query( qq{
+            SELECT w.id, w.state, w.family_member_id, r.name AS session, l.name AS location, fm.child_name AS child,
+                   to_char(h.expires_at AT TIME ZONE l.time_zone, 'FMDay, FMMonth FMDD "at" FMHH12:MI AM')
+                       || ' (' || l.time_zone || ')' AS deadline,
+                   (SELECT count(*) FROM waitlist_entries o
+                     WHERE o.resource_id = w.resource_id AND o.state = 'waiting' AND w.state = 'waiting'
+                       AND (o.joined_at, o.id) <= (w.joined_at, w.id)) AS position,
+                   coalesce($paying, false) AS paying, coalesce($live, false) AS live
+              FROM waitlist_entries w
+              JOIN resources r ON r.id = w.resource_id
+              JOIN family_members fm ON fm.id = w.family_member_id
+              LEFT JOIN LATERAL (SELECT lo.name, lo.time_zone FROM events e JOIN locations lo ON lo.id = e.location_id
+                                  WHERE e.session_resource_id = r.id ORDER BY e.time LIMIT 1) l ON true
+              LEFT JOIN holds h ON h.id = w.hold_id
+             WHERE w.payer_user_id = ? AND w.state IN ('waiting', 'offered')
+             ORDER BY w.joined_at, w.id
+        }, $user_id )->hashes->map( sub {
+            $_->{position} ||= undef;    # in line only while waiting, as position gives
+            my $row = $_;
+            $row->{$_} = !!$row->{$_} for qw( paying live );
+            $row;
+        } )->to_array;
     }
 
     # True when this entry's offer is being paid for (see paying_sql).

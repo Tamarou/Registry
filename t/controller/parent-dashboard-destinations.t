@@ -15,6 +15,10 @@ use Test::Registry::Helpers qw(authenticate_as import_all_workflows join_tenant)
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Family;
+use Registry::Controller::ParentDashboard;
+use Registry::Service::Stripe;
+use Mojo::Promise;
+use Time::HiRes qw( time );
 use Mojolicious::Routes::Match;
 use Mojo::URL;
 
@@ -158,6 +162,28 @@ subtest 'a past due booking renders without a pay link when Stripe gives none' =
     $t->get_ok('/parent/dashboard')->status_is(200)
       ->content_like(qr/payment has been missed/, 'the missed payment is shown')
       ->content_like(qr/pay link in the email/, 'with no link, the parent is pointed at the email');
+};
+
+# The tenant has a Stripe account, so the dashboard asks Stripe for the pay link.
+$db->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_dashboard' WHERE slug = 'registry'} );
+
+subtest 'a past due booking shows the pay link Stripe gives' => sub {
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_invoice_async = sub ( $s, $id ) {
+        Mojo::Promise->resolve( { id => $id, status => 'open', hosted_invoice_url => 'https://invoice.stripe.com/i/dash' } ) };
+    $t->get_ok('/parent/dashboard')->status_is(200);
+    is $t->tx->res->dom->at('a[href="https://invoice.stripe.com/i/dash"]')->all_text, 'Pay now', 'the link is Pay now';
+};
+
+subtest 'a slow pay link lookup does not hold the dashboard' => sub {
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_invoice_async = sub ( $s, $id ) { Mojo::Promise->new };    # never answers
+    local $Registry::Controller::ParentDashboard::PAY_LINK_WAIT = 0.3;
+    my $start = time;
+    $t->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like(qr/pay link in the email/, 'the page falls back to the emailed link')
+      ->content_like(qr/Wheel Week 1/, 'and still shows the booking');
+    cmp_ok time - $start, '<', 2.5, 'without waiting for Stripe';
 };
 
 subtest 'the old drop, transfer and available-sessions routes are gone' => sub {

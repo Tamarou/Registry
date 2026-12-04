@@ -53,4 +53,9 @@ is $upcoming->[0]{days_away}, 2, 'two of the location\'s days away';
 is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 1 ) }, 0, 'a one day window holds none of them';
 is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 'x; DROP TABLE events' ) }, 6, 'a window that is not a number falls back to seven days';
 
+# A booking holding two seats of the session lists each day once for the child.
+$e->take_units( $db, $session->id, 2 );
+is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 7 ) }, 6,
+    'a booking of two seats lists each day once, not once per seat';
+
 done_testing;

@@ -12,6 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
+use DateTime;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Family;
 use Registry::DAO::FamilyMember;
@@ -120,6 +121,74 @@ subtest 'days are the location\'s, not UTC' => sub {
         kid( Registry::DAO::Family->dashboard( $db, $mum->id ), 'Cy Waiting' )->{bookings}->@*;
     is $booking->{first_day}, '2027-06-07', '09:00 in Auckland is the 6th in UTC; the parent sees the 7th';
     is $booking->{last_day},  '2027-06-08', 'last day';
+};
+
+subtest 'a past due booking shows when its place ends' => sub {
+    my $grace = instalment_checkout( $db, parent => $mum->id, missed_payment => { kind => 'grace', days => 5 } );
+    $grace->{entitlement}->mark_past_due( $db, 'in_grace_1' );
+    my $dash = Registry::DAO::Family->dashboard( $db, $mum->id );
+    my ($booking) = grep { $_->{entitlement_id} eq $grace->{entitlement}->id }
+        map { $_->{bookings}->@* } $dash->{children}->@*;
+    my $due  = DateTime->now( time_zone => 'America/New_York' )->add( days => 6 );
+    my $ends = join ' ', $due->month_name, $due->day . ',', $due->year;
+    is $booking->{past_due}{ends_on}, $ends, 'five days of grace, from today, in the location\'s zone';
+
+    my ($keeps) = kid( $dash, 'Ana Instalments' )->{bookings}->@*;
+    is $keeps->{past_due}{ends_on}, undef, 'a booking that is kept while owing has no end date';
+};
+
+subtest 'paid so far counts a transferred booking\'s whole chain, as paid_cents does' => sub {
+    my $kid     = child( $mum, 'Eve Moved' );
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $offer   = session_offer( $db, $session );
+    my $paid    = sub ($cents) { Registry::DAO::Payment->create( $db, {
+        user_id => $mum->id, amount_cents => $cents, status => 'completed', stripe_payment_intent_id => 'pi_dash_' . ++$made . "_$$" } ) };
+    my $first = $paid->(4000);
+    my $old   = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid->id, payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1], resource_id => $session->id, units => 1,
+        payment_id => $first->id, payment_share_cents => 4000 } );
+    my $second = $paid->(1500);
+    my $new    = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid->id, payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1], resource_id => $session->id, units => 1,
+        payment_id => $second->id, payment_share_cents => 1500, transferred_from_entitlement_id => $old->id } );
+    $old->end_transferred( $db, $new->id );
+
+    my ($booking) = kid( Registry::DAO::Family->dashboard( $db, $mum->id ), 'Eve Moved' )->{bookings}->@*;
+    is $booking->{entitlement_id}, $new->id, 'only the current booking is listed';
+    is $booking->{plan}{paid_cents}, 5500, 'it shows what the chain paid';
+    is $booking->{plan}{paid_cents}, $new->paid_cents($db), 'which is what paid_cents says';
+};
+
+# Counts the statements a block sends, by wrapping the one method every read goes through.
+sub queries_in ($code) {
+    my $n = 0;
+    no warnings 'redefine';
+    my $query = \&Mojo::Pg::Database::query;
+    local *Mojo::Pg::Database::query = sub { $n++; goto &$query };
+    $code->();
+    return $n;
+}
+
+subtest 'a family with many bookings issues a bounded number of queries' => sub {
+    my $family = sub ($children) {
+        my $p = parent('dash-many');
+        my $session = make_session( $db, teacher_id => $teacher->id, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+        my $offer   = session_offer( $db, $session );
+        for my $i ( 1 .. $children ) {
+            my $kid = child( $p, "Many $i" );
+            book_child( $db, $session, $offer, $p->id, $kid->id );
+            my $line = make_session( $db, teacher_id => $teacher->id, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+            Registry::DAO::WaitlistEntry->join( $db, { resource_id => $line->id, family_member_id => $kid->id, payer_user_id => $p->id } );
+        }
+        return $p;
+    };
+    my ( $few, $many ) = ( $family->(2), $family->(6) );
+    Registry::DAO::Family->dashboard( $db, $few->id );    # loads modules
+    my $two = queries_in( sub { Registry::DAO::Family->dashboard( $db, $few->id ) } );
+    my $six = queries_in( sub { Registry::DAO::Family->dashboard( $db, $many->id ) } );
+    is $six, $two, 'six bookings and six places in line cost what two do';
 };
 
 done_testing;

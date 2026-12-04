@@ -101,7 +101,21 @@ class Registry::DAO::Family {
         }, $payer_id, $payer_id )->hashes->to_array;
         my @ids = map { $_->{entitlement_id} } @$bookings;
 
-        my ( %owed, %invoices, %marks, %credits );
+        my ( %owed, %invoices, %marks, %credits, %paid );
+        # Paid so far, over each booking's transfer chain, as Entitlement->paid_cents counts it.
+        $paid{ $_->[0] } = $_->[1] for $db->query( q{
+            WITH RECURSIVE chain(root, id, prev) AS (
+                SELECT e.id, e.id, e.transferred_from_entitlement_id FROM entitlements e WHERE e.id = ANY(?::uuid[])
+                UNION ALL
+                SELECT c.root, p.id, p.transferred_from_entitlement_id FROM entitlements p JOIN chain c ON p.id = c.prev ),
+            shares AS (SELECT c.root, sum(e.payment_share_cents) AS cents FROM chain c JOIN entitlements e ON e.id = c.id GROUP BY c.root),
+            took   AS (SELECT c.root, sum(p.amount_cents - coalesce((p.metadata->>'change_fee_cents')::int, 0)) AS cents
+                         FROM chain c JOIN payments p ON p.entitlement_id = c.id AND p.status = ANY(?) GROUP BY c.root),
+            back   AS (SELECT c.root, sum(r.amount_cents) AS cents FROM chain c JOIN entitlement_refunds r ON r.entitlement_id = c.id GROUP BY c.root)
+            SELECT i.id, coalesce(shares.cents, 0) + coalesce(took.cents, 0) - coalesce(back.cents, 0)
+              FROM unnest(?::uuid[]) AS i(id)
+              LEFT JOIN shares ON shares.root = i.id LEFT JOIN took ON took.root = i.id LEFT JOIN back ON back.root = i.id
+        }, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->arrays->each;
         push $owed{ delete $_->{entitlement_id} }->@*, $_ for $db->query( q{
             SELECT entitlement_id, to_char(due_date, 'YYYY-MM-DD') AS due_date, amount_cents, status
               FROM payments
@@ -141,9 +155,13 @@ class Registry::DAO::Family {
                 first_day      => $b->{first_day},
                 last_day       => $b->{last_day},
                 state          => $b->{state},
-                past_due       => defined $b->{past_due_since} ? { since => $b->{past_due_since}, invoice_url => $url } : undef,
+                past_due       => defined $b->{past_due_since} ? {
+                    since => $b->{past_due_since}, invoice_url => $url,
+                    # a grace policy's last day, in the location's zone; none when the place is kept
+                    ends_on => scalar( ( Registry::DAO::Entitlement->find( $db, { id => $id } )->grace_deadline($db) )[1] ),
+                } : undef,
                 plan           => {
-                    paid_cents => Registry::DAO::Entitlement->find( $db, { id => $id } )->paid_cents($db),
+                    paid_cents => $paid{$id} // 0,
                     owed       => $owed{$id} // [],
                 },
                 marks           => $mark,
@@ -153,10 +171,8 @@ class Registry::DAO::Family {
         }
 
         my $waiting = 0;
-        for my $entry ( Registry::DAO::WaitlistEntry->find( $db,
-                { payer_user_id => $payer_id, state => [ 'waiting', 'offered' ] }, { -asc => [ 'joined_at', 'id' ] } ) ) {
-            my $kid = $child{ $entry->family_member_id } or next;
-            my $s   = $entry->summary($db);
+        for my $s ( Registry::DAO::WaitlistEntry->summaries_for_payer( $db, $payer_id )->@* ) {
+            my $kid = $child{ $s->{family_member_id} } or next;
             push $kid->{waitlist}->@*, {
                 id => $s->{id}, session => $s->{session}, position => $s->{position}, state => $s->{state},
                 offer_expires_at => $s->{state} eq 'offered' ? $s->{deadline} : undef,
