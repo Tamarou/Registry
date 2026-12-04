@@ -52,6 +52,8 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
             push @{ $by_resource{ $day->{resource_id} } }, $day;
         }
 
+        # shortcut: about seven queries per session on sale (version choice, free seats,
+        # waitlist, conditions), fine for a studio's dozens; batch them per page past a few hundred.
         my $at = DateTime->now->iso8601 . 'Z';
         my @sessions;
         for my $id (@order) {
@@ -115,6 +117,12 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         my %program_types;
         for my $slug ( grep { defined } map { $_->{project}->program_type_slug } @$on_sale ) {
             $program_types{$slug} ||= Registry::DAO::ProgramType->find_by_slug( $db, $slug );
+        }
+
+        # Only a plain date filters; anything else is ignored.
+        $params = { %$params };
+        for my $key (qw( date_from date_to )) {
+            delete $params->{$key} unless ( $params->{$key} // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a;
         }
 
         my @shown = grep {

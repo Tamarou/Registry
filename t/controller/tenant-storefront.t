@@ -110,6 +110,14 @@ Registry::DAO::WaitlistEntry->join($db, {
     payer_user_id    => $waiting_parent->id,
 });
 
+# Full, with no waitlist.
+my $closed_full = session_at( 57, name => 'Week 5b - Closed Full', capacity => 1 );
+take_seat($closed_full, session_offer($db, $closed_full, price_cents => 30000));
+
+# Only conditioned prices: no price anyone can get.
+my $cond_only = session_at( 58, name => 'Week 5c - Early Birds Only', capacity => 12 );
+session_offer($db, $cond_only, price_cents => 20000, conditions => [ { kind => 'before', at => '2099-01-01T00:00:00Z' } ]);
+
 # Never listed: no published version, already started, and a draft program's.
 session_at( 50, name => 'Week 4 - Unpriced', capacity => 12 );
 
@@ -173,6 +181,38 @@ subtest 'free seats are the session resource' => sub {
 subtest 'a full session with a waitlist queue offers the waitlist' => sub {
     $t->get_ok('/tenant-storefront')->status_is(200);
     like entry('Week 3 - Full')->all_text, qr/Join the waitlist/;
+};
+
+subtest 'a full session with a waitlist offers to join it' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $link = entry('Week 3 - Full')->at('a.landing-cta-button');
+    ok $link, 'a way in';
+    like $link->text, qr/Join the waitlist/, 'that says what it does';
+    is $link->attr('href'), '/session-checkout', 'into the checkout, as Register does';
+};
+
+subtest 'a full session with no waitlist says full' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $card = entry('Week 5b - Closed Full');
+    ok $card, 'the session is listed';
+    like $card->all_text, qr/\bFull\b/, 'and says it is full';
+    unlike $card->all_text, qr/waitlist|spots? left/, 'with no line to join';
+    ok !$card->at('a.landing-cta-button'), 'and no way in';
+};
+
+subtest 'a session with only conditioned prices says so' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $card = entry('Week 5c - Early Birds Only');
+    ok $card, 'the session is listed';
+    unlike $card->all_text, qr/From \$/, 'with no from price';
+    unlike $card->all_text, qr/\$200/, 'and no conditioned price advertised';
+    like $card->at('.landing-feature-price')->text, qr/Early-bird prices available/, 'the price line says why';
+    like $card->at('a.landing-cta-button')->text, qr/Register/, 'and Register stays';
+};
+
+subtest 'a malformed date filter is ignored' => sub {
+    $t->get_ok('/tenant-storefront?date_from=soon&date_to=%27%3B--')->status_is(200)
+      ->content_like(qr/Week 1 - Open/, 'the sessions are all listed');
 };
 
 subtest 'a session with no published version is not listed' => sub {
@@ -262,6 +302,9 @@ subtest 'no programs shows empty state message' => sub {
           'a filter that matches nothing says so')
       ->content_like(qr/view all programs/,
           'and offers the way back');
+
+    $t->get_ok('/tenant-storefront?date_from=2099-01-01')->status_is(200)
+      ->content_like(qr/No programs match your filters/, 'a date filter that matches nothing says so too');
 
     $db->query(q{UPDATE projects SET status = 'draft'});
 

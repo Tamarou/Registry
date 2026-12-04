@@ -88,12 +88,15 @@
                         <p class="landing-feature-meta">
                           % if (defined $session->{from_price}) {
                             <span class="landing-feature-price">From <%= $session->{from_price} %></span>
-                          % }
-                          % if ($session->{conditions_words}) {
-                            <span class="landing-feature-conditions"><%= $session->{conditions_words} %></span>
+                            % if ($session->{conditions_words}) {
+                              <span class="landing-feature-conditions"><%= $session->{conditions_words} %></span>
+                            % }
+                          % } elsif ($session->{conditions_words}) {
+                            %# Only conditioned prices: say so where the price would be.
+                            <span class="landing-feature-price"><%= $session->{conditions_words} %></span>
                           % }
                           % if ($session->{free} <= 0) {
-                            <span class="landing-feature-availability is-full"><%= $session->{waitlist} ? 'Join the waitlist' : 'Full' %></span>
+                            <span class="landing-feature-availability is-full"><%= $session->{waitlist} ? 'Full: a waitlist is open' : 'Full' %></span>
                           % } else {
                             %# One text node, not three: a number on its own line
                             %# reads the same to a person and differently to
@@ -102,9 +105,10 @@
                           % }
                         </p>
 
-                        % if ($session->{free} > 0) {
+                        %# A full session with a queue is joined from the same cart.
+                        % if ($session->{free} > 0 || $session->{waitlist}) {
                           <div class="landing-cta-container" style="margin-top: var(--space-4);">
-                            <a href="<%= $session->{checkout_url} %>" class="landing-cta-button">Register</a>
+                            <a href="<%= $session->{checkout_url} %>" class="landing-cta-button"><%= $session->{free} > 0 ? 'Register' : 'Join the waitlist' %></a>
                           </div>
                         % }
                       </li>
@@ -118,7 +122,7 @@
       % }
     % } else {
       <section class="landing-hero">
-        % if (param('location') || param('program_type')) {
+        % if (param('location') || param('program_type') || param('date_from') || param('date_to')) {
           <h1>No programs match your filters</h1>
           <p class="landing-hero-subtitle">Try adjusting your filters or <a href="/">view all programs</a>.</p>
         % } else {
