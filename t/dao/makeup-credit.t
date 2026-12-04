@@ -378,4 +378,63 @@ subtest 'a lost dispute ends unused make-up credits' => sub {
     is reload($credit)->state, 'active', 'unless the policy says keep';
 };
 
+# A booking of a past session paid for by a payment of $cents, its first day marked absent (so
+# one unused credit), expired by the end of its term: ( the booking, the day ids, its credit ).
+sub paid_expired_booking ( $name ) {
+    my $session = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );
+    my @days    = map { $_->{id} } $session->session_days($db)->@*;
+    my $parent  = person();
+    my $kid     = Registry::DAO::FamilyMember->create( $db, { family_id => $parent, child_name => $name, birth_date => '2018-05-01' } )->id;
+    my $version = Registry::DAO::Offer->create( $db, { name => "Paid term $name" } )->draft( $db, offer_terms( $session->id,
+        policies => { refund => { kind => 'none' }, use => makeup( makeup_offer() ), expiry => { kind => 'end_of_occurrence' } } ) )->publish($db);
+    my $pay = Registry::DAO::Payment->create( $db, { user_id => $parent, amount_cents => 30000, status => 'completed',
+        stripe_payment_intent_id => "pi_$name", metadata => { tenant_slug => Test::Registry::Fixtures::platform_seller($db) } } );
+    my $e = Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => $kid, payer_user_id => $parent,
+        offer_version_id => $version->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z',
+        resource_id => $session->id, units => 1, payment_id => $pay->id, payment_share_cents => 30000 } );
+    $e->mark_day( $db, $days[0], 'absent', $teacher );
+    Registry::DAO::Entitlement->expire_ended_occurrences($db);
+    is reload($e)->state, 'expired', 'setup: the term ended and the booking expired';
+    return ( $e, \@days, ( $e->makeup_credits($db)->@* )[0] );
+}
+
+# Runs stored Connect event $payload through the workflow step class $class.
+sub apply_stripe ( $class, $event_id, $type, $object ) {
+    my $account = 'acct_platform_test';
+    my $tenant  = $db->query(q{SELECT id FROM registry.tenants WHERE slug = 'registry'})->array->[0];
+    $db->insert( 'registry.webhook_events', { stripe_event_id => $event_id, event_type => $type, account => $account,
+        tenant_id => $tenant, payload => { -json => { type => $type, account => $account, data => { object => $object } } } } );
+    my $wf = Registry::DAO::Workflow->create( $db, { name => $event_id, slug => "w-$event_id", description => 'x', first_step => 'apply' } );
+    Registry::DAO::WorkflowStep->create( $db, { workflow_id => $wf->id, slug => 'apply', description => 'x', class => $class } );
+    my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $wf->id, slug => 'apply' } );
+    my $run = $wf->new_run($db);
+    $run->update_data( $db, { stripe_event_id => $event_id } );
+    settle( $run->process( $db, $step, {} ) );
+}
+
+# After the money went back the term's days keep their marks but are no longer markable, and the credits it earned end.
+sub money_went_back ( $name, $state, $class, $type, $object ) {
+    my ( $e, $days, $credit ) = paid_expired_booking($name);
+    my $period = $db->select( 'entitlements', [qw( ended_at in_effect )], { id => $e->id } )->hash;
+    apply_stripe( $class, "evt_$name", $type, $object );
+    my $after = reload($e);
+    is $after->state, $state, "the expired booking becomes $state";
+    is $after->ended_reason, $object->{id}, 'naming the Stripe record';
+    is_deeply $db->select( 'entitlements', [qw( ended_at in_effect )], { id => $e->id } )->hash, $period, 'its period is kept as it ended';
+    is reload($credit)->state, 'expired', 'the credit it earned has ended';
+    ok !eval { $after->mark_day( $db, $days->[2], 'absent', $teacher ); 1 } && $@ isa Registry::DAO::Entitlement::Refused,
+        'a late absence is refused';
+    is scalar $after->makeup_credits($db)->@*, 1, 'and no further credit is made';
+}
+
+subtest 'a refund after the term ends refuses a late absence and ends unused credits' => sub {
+    money_went_back( 'refunded', 'refunded', 'Registry::DAO::WorkflowSteps::ApplyStripeRefund', 'refund.created',
+        { id => 're_late', object => 'refund', amount => 30000, status => 'succeeded', payment_intent => 'pi_refunded' } );
+};
+
+subtest 'a lost dispute after the term ends ends unused credits' => sub {
+    money_went_back( 'disputed', 'dispute_lost', 'Registry::DAO::WorkflowSteps::ApplyStripeDispute', 'charge.dispute.closed',
+        { id => 'dp_late', object => 'dispute', amount => 30000, status => 'lost', payment_intent => 'pi_disputed' } );
+};
+
 done_testing;

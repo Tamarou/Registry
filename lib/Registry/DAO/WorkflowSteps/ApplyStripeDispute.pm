@@ -48,13 +48,13 @@ class Registry::DAO::WorkflowSteps::ApplyStripeDispute :isa(Registry::DAO::Workf
 
     # A lost dispute of a payment Registry made here, matched by the intent
     # stored on that payment, ends what each of its entitlements became: the
-    # booking it was transferred to, if it moved. One already ended (refunded,
-    # expired) keeps how it ended. Its schedule must not keep billing.
+    # booking it was transferred to, if it moved. One that expired by its term still moves; one
+    # ended otherwise (refunded, transferred) keeps how it ended. Its schedule must not keep billing.
     method _apply ( $db, $dispute ) {
         return unless ( $dispute->{status} // '' ) eq 'lost';
         my $payment = $db->query( 'SELECT id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
             $dispute->{payment_intent} )->hash or return;
-        for my $head ( grep { $_->state eq 'active' }
+        for my $head ( grep { $_->money_went_back }
                 map { $_->current($db) } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} ) ) {
             $head->end( $db, 'dispute_lost', $dispute->{id} );
             Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $head );

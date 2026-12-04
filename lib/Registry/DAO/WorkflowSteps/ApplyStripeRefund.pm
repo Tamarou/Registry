@@ -121,7 +121,7 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
             my $e = $entitlements[$i];
             $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id}, payment_id => $payment->{id} } );
             my $head = $e->current($db);
-            next unless $head->state eq 'active' && $head->paid_cents($db) <= 0;
+            next unless $head->money_went_back && $head->paid_cents($db) <= 0;
             $head->end( $db, 'refunded', $refund->{id} );
             # Refunded however it came about, its schedule must not keep billing.
             Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $head );
