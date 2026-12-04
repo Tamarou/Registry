@@ -1,6 +1,7 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds teacher attendance test data.
 # ABOUTME: Creates a teacher user with magic link and a session of today with three children holding places in it.
+# ABOUTME: With SCHEMA, TEACHER_ID, CHILD_ID, PAYER_ID set, plants one booking for that child in that tenant instead.
 
 use strict;
 use warnings;
@@ -21,10 +22,30 @@ use DateTime;
 my $db_url = $ENV{DB_URL}
     or die "DB_URL environment variable must be set\n";
 
-my $dao = Registry::DAO->new(url => $db_url);
+my $schema = $ENV{SCHEMA};
+my $dao = Registry::DAO->new( url => $db_url, ( $schema ? ( schema => $schema ) : () ) );
 my $db  = $dao->db;
 
 my $ts = time() . '_' . $$;
+
+# Tenant mode: the people already exist (the lifecycle journey made them), so
+# plant only the session day and the child's booking of it.
+if ($schema) {
+    my ( $teacher_id, $child_id, $payer_id ) = @ENV{qw( TEACHER_ID CHILD_ID PAYER_ID )};
+    my $sess = make_session( $db,
+        name       => "Lifecycle Painting Class $ts",
+        teacher_id => $teacher_id,
+        days       => [ DateTime->now->subtract( days => 1 )->ymd, DateTime->now->ymd ],
+    );
+    my $version = session_offer( $db, $sess, policies => { refund => { kind => 'none' }, use => makeup_use($db) } );
+    my $ent     = book_child( $db, $sess, $version, $payer_id, $child_id );
+    print encode_json({
+        event_id       => $sess->session_days($db)->[0]{id},
+        session_id     => $sess->id,
+        entitlement_id => $ent->id,
+    }), "\n";
+    exit 0;
+}
 
 # Teacher user
 my $teacher = Registry::DAO::User->create($db, {
