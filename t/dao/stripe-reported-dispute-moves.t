@@ -14,6 +14,8 @@ use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::StripeWebhook;
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::SoloVersion qw(accept_solo);
+use Test::Registry::Sessions qw( make_session );
+use Registry::DAO::FamilyMember;
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
@@ -247,6 +249,38 @@ subtest 'dispute after full refund keeps reason' => sub {
     is $after->ended_reason, "re_refd_$$",  'naming the refund';
     is $after->ended_at,     $ended_at,     'ended when the refund ended it';
     ok processed_at("evt_refd_$$"), 'and the dispute event is marked applied';
+};
+
+subtest 'a lost dispute on a transferred booking ends the booking it moved to' => sub {
+    my $class = $adb->insert( 'projects', { name => 'Mk ' . ++$made, slug => "sdm-mk-$made" }, { returning => 'id' } )->hash->{id};
+    my $mk    = Registry::DAO::Offer->create( $adb, { name => 'Make-up ' . $made } )
+        ->draft( $adb, offer_terms( undef, class_project_id => $class ) )->publish($adb);
+    my $session = make_session($adb);
+    my @days    = map { $_->{id} } $session->session_days($adb)->@*;
+    my $parent  = person();
+    my $kid     = Registry::DAO::FamilyMember->create( $adb,
+        { family_id => $parent, child_name => 'Kid', birth_date => '2018-05-01' } )->id;
+    my $version = Registry::DAO::Offer->create( $adb, { name => 'Term ' . ++$made } )->draft( $adb, offer_terms( $session->id,
+        policies => { refund => { kind => 'none' }, use => { kind => 'makeup', offer_id => $mk->offer_id, credit_days => 30 } } ) )
+        ->publish($adb);
+    my $paid = payment( 2000, "pi_xfer_$$" );
+    my %seat = ( holder_family_member_id => $kid, payer_user_id => $parent, offer_version_id => $version->id,
+        payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($adb) )[1],
+        resource_id => $session->id, units => 1 );
+    my $old = Registry::DAO::Entitlement->grant( $adb, { %seat, payment_id => $paid->id, payment_share_cents => 2000 } );
+    $old->mark_day( $adb, $days[0], 'absent', person() );
+    my ($credit) = $old->makeup_credits($adb)->@*;
+    ok $credit, 'setup: the earlier absence earned a credit';
+    $old->end( $adb, 'transferred', 'moved' );
+    my $new = Registry::DAO::Entitlement->grant( $adb, { %seat, transferred_from_entitlement_id => $old->id } );
+
+    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_xfer_$$", 'lost' ) );
+
+    is reread($old)->state, 'transferred', 'the transferred entitlement keeps how it ended';
+    my $after = reread($new);
+    is $after->state,        'dispute_lost',  'the booking it moved to ends as dispute_lost';
+    is $after->ended_reason, "dp_pi_xfer_$$", 'naming the Stripe dispute';
+    is reread($credit)->state, 'expired', 'and the credit its earlier absence earned ends';
 };
 
 subtest 'dispute ends only charged entitlements' => sub {
