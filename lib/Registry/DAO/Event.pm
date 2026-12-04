@@ -208,7 +208,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                $ENROLLED_COUNT AS enrolled_count
+                COUNT(en.id) as enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
@@ -251,7 +251,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                $ENROLLED_COUNT AS enrolled_count
+                COUNT(en.id) as enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
@@ -289,7 +289,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                $ENROLLED_COUNT AS enrolled_count
+                COUNT(en.id) as enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
