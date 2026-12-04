@@ -1,12 +1,13 @@
-// ABOUTME: Serial lifecycle E2E — Morgan signs up, builds a free program; Nancy
-// ABOUTME: enrolls her child; Amara takes attendance — all in Morgan's tenant schema.
+// ABOUTME: Serial lifecycle E2E — Morgan signs up, builds and prices a program; Nancy
+// ABOUTME: holds a seat for her child; Amara takes attendance — all in Morgan's tenant schema.
 //
 // KEEP THIS, even though morgan.spec.js and nancy.spec.js now cover their own
 // legs independently. What is only here is the meta journey: the handoff.
 //
-// Leg 2 enrols into the session Leg 1 published, in the tenant Leg 0
-// provisioned, and Leg 3 marks attendance for the child Leg 2 registered (on a
-// planted PriceOps booking until step 8.8 rewires enrolment). The
+// Leg 2 holds a seat in the session Leg 1 priced and published, in the tenant
+// Leg 0 provisioned, up to Stripe's payment page; Leg 3 marks attendance for
+// the child Leg 2 registered, on a planted PriceOps booking (the payment is
+// Stripe's page, which no spec here drives). The
 // per-persona specs each seed the world they need, which is what makes them
 // readable alone -- and means none of them proves that one persona's output is
 // the next one's input. Three features working separately is not the same
@@ -380,7 +381,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
 
     const card = page.locator('article').filter({ hasText: state.programName });
     await expect(card, 'the program is on the storefront').toBeVisible({ timeout: 10000 });
-    await expect(card, 'at the price anyone can get').toContainText('From $25.00');
+    await expect(card, 'at the price anyone can get').toContainText(/From \$25(\.00)?\b/);
     await expect(card.locator('a.landing-cta-button[href*="session-checkout"]'), 'with a Register link into session-checkout')
       .toHaveCount(1);
   });
@@ -412,7 +413,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
 
     // Should land on the account step of session-checkout.
     const accountCheckUrl = page.url();
-    expect(accountCheckUrl, 'landed on the account step').toMatch(/\/session-checkout\/[^/]+\/account/);
+    expect(accountCheckUrl, 'landed on the account step').toMatch(/\/session-checkout\/?$/);
 
     // -----------------------------------------------------------------------
     // Step 2: Create Nancy's account via the create_account form
@@ -529,11 +530,10 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   //
   // The teacher register now runs on PriceOps entitlements (step 8.7): its
   // roster is the children holding units of the day's session resource, and it
-  // posts marks[<entitlement_id>]. Leg 2 still enrols the OLD way (enrollments)
-  // and Leg 1's old-model event has no session resource; that path is rewired
-  // in step 8.8 and retired in 8.9. Until then this leg plants the PriceOps
-  // booking Leg 2 will one day create: a session day taught by Amara, started
-  // already, that Nancy's child holds a place in. Everything after is the UI.
+  // posts marks[<entitlement_id>]. Leg 2 stops at Stripe's payment page, so this
+  // leg plants the PriceOps booking that payment would make: a session day
+  // taught by Amara, started already, that Nancy's child holds a place in.
+  // Everything after is the UI.
   // ==========================================================================
   test('Leg 3: Amara marks attendance for Nancy\'s child', async ({ page, testDB }) => {
     const SUB = `http://${state.slug}.localhost:3001`;

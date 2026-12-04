@@ -2,8 +2,7 @@
 // ABOUTME: Self-sufficient -- starts from nothing and ends where a parent can find her work.
 const { test, expect } = require('./fixtures/base');
 const {
-  loginToken, queryJson, execSql, loginWithToken, daysFromNow,
-} = require('./journey_helpers');
+  loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession } = require('./journey_helpers');
 
 // Serial and ordered: Morgan cannot build a program before she has a tenant to
 // build it in. The relay is within one persona now, not across three.
@@ -409,12 +408,25 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     const programStatus = () => queryJson(
       testDB, state.slug, 'SELECT status FROM projects WHERE id = ?', state.programId
     )[0].status;
+    // A session's status is its days': one value while they agree.
     const sessionStatus = () => queryJson(
-      testDB, state.slug, 'SELECT status FROM sessions WHERE id = ?', state.sessionId
-    )[0].status;
+      testDB, state.slug, 'SELECT DISTINCT status FROM events WHERE session_resource_id = ?', state.sessionId
+    ).map(r => r.status).join(',');
 
     expect(programStatus(), 'the program starts unpublished').toBe('draft');
     expect(sessionStatus(), 'and so does its session').toBe('draft');
+
+    // Priced in session-setup: the $29.99 Morgan used to type here is now the
+    // offer version's price, in cents (2999 separates the dollars-to-cents
+    // conversion from every way of skipping it).
+    state.offerName = `Morgan Camp ${RUN}`;
+    await priceSession(page, { offerName: state.offerName, cents: 2999 });
+    const versionRows = queryJson(
+      testDB, state.slug,
+      `SELECT v.price_cents FROM offer_versions v JOIN offers o ON o.id = v.offer_id
+        WHERE o.name = ? AND v.published_at IS NOT NULL`, state.offerName
+    );
+    expect(versionRows.map(r => Number(r.price_cents)), 'the $29.99 price is a published offer version of 2999 cents').toEqual([2999]);
 
     // /admin/dashboard is the admin-dashboard WORKFLOW, whose overview
     // HTMX-loads admin-dashboard/program_overview into #program-overview-content.
@@ -434,17 +446,6 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await programCard.locator('form.publish-toggle')
       .getByRole('button', { name: /^publish$/i }).click();
     await expect.poll(programStatus, { timeout: 10000 }).toBe('published');
-
-    // Generation sets the session's own date range from the events it created
-    // (#400), and the storefront filters on it. Read it back rather than
-    // writing it: this spec used to UPDATE these dates in and then assert the
-    // storefront listed the session, which proved only that the patch worked.
-    const sessionDates = queryJson(
-      testDB, state.slug,
-      'SELECT start_date, end_date FROM sessions WHERE id = ?', state.sessionId
-    )[0];
-    expect(sessionDates.start_date, 'generation gave the session a start date').toBeTruthy();
-    expect(sessionDates.end_date, 'and an end date, which the storefront filters on').toBeTruthy();
 
     // Publish session (program must be published first -- the session button
     // 409s until the program above is live).
@@ -477,53 +478,20 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await sessionRow.getByRole('button', { name: /^publish$/i }).click();
     await expect.poll(sessionStatus, { timeout: 10000 }).toBe('published');
 
-    // end_date must be in the future for the storefront query
-    const sessStatusRows = queryJson(testDB, state.slug,
-      'SELECT end_date FROM sessions WHERE id = ?', state.sessionId);
-    expect(sessStatusRows[0]?.end_date, 'session end_date is set').toBeTruthy();
-
     // -----------------------------------------------------------------------
-    // Step 5: Storefront registerable check (unauthenticated)
+    // Step 5: Storefront lists the session at the price anyone can get
     // -----------------------------------------------------------------------
-
-    // Verify the storefront query would find results before visiting the page.
-    const storefrontQueryRows = queryJson(testDB, state.slug,
-      `SELECT s.id FROM sessions s
-       JOIN session_events se ON se.session_id = s.id
-       JOIN events e ON e.id = se.event_id
-       JOIN projects p ON p.id = e.project_id
-       JOIN locations l ON l.id = e.location_id
-       WHERE s.status = 'published' AND p.status = 'published'
-         AND s.end_date >= CURRENT_DATE`
-    );
-    expect(storefrontQueryRows.length, 'storefront query returns at least one row').toBeGreaterThan(0);
-
     await page.context().clearCookies();
     const storefrontRes = await page.goto(`${SUB}/`);
     expect(storefrontRes.status(), 'storefront renders').toBe(200);
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
 
-    // The tenant storefront uses a marketing page template that shows the
-    // program's session_id inside CTA registration forms (the template renders
-    // the form in both the hero section and the alignment section).
-    // Use .first() to avoid strict-mode failures when there are multiple forms.
-    const sessionInputLocator = page.locator(`form input[name="session_id"][value="${state.sessionId}"]`).first();
-    await expect(
-      sessionInputLocator,
-      'storefront form carries the session_id'
-    ).toBeAttached({ timeout: 10000 });
-
-    // Capture the registration workflow from the form action (callcc target)
-    const allForms = await page.locator(`form:has(input[name="session_id"][value="${state.sessionId}"])`).all();
-    expect(allForms.length, 'at least one CTA form with session_id on storefront').toBeGreaterThan(0);
-    const formAction = await allForms[0].getAttribute('action');
-    expect(formAction, 'form action is set').toBeTruthy();
-    // action is e.g. "/tenant-storefront/<run_id>/callcc/<workflow>"
-    const callccMatch = (formAction || '').match(/callcc\/([^/]+)$/);
-    expect(callccMatch, 'form action contains callcc target').toBeTruthy();
-    state.regWorkflow = callccMatch ? callccMatch[1] : null;
-    expect(state.regWorkflow, 'regWorkflow is summer-camp-registration').toBe('summer-camp-registration');
+    const card = page.locator('article').filter({ hasText: state.programName });
+    await expect(card, 'the program is on the storefront').toBeVisible({ timeout: 10000 });
+    await expect(card, 'at its $29.99 price').toContainText(/From \$29\.99/);
+    await expect(card.locator('a.landing-cta-button[href*="session-checkout"]'), 'with a Register link into session-checkout')
+      .toHaveCount(1);
   });
 
   // ==========================================================================
