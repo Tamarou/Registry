@@ -198,7 +198,11 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         use => {
             optional_attendance => [ {} ],
             none                => [ {} ],
-            makeup => [ { offer_id => $uuid, credit_days => $positive, max_per_term => $optional->($positive) } ],
+            makeup => [ {
+                offer_id => $uuid, credit_days => $positive, max_per_term => $optional->($positive),
+                # What a full refund of the booking does to its unused credits; absent means end.
+                on_refund => $optional->( $one_of->(qw( end keep )) ),
+            } ],
         },
         missed_payment => { keep_and_owe => [ {} ], end => [ {} ], grace => [ { days => $positive } ] },
         expiry         => { end_of_occurrence => [ {} ], never => [ {} ] },

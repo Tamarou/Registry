@@ -10,6 +10,7 @@ class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
     use Registry::DAO::Resource;
     use Registry::DAO::FamilyMember;
     use Carp qw( croak );
+    use List::Util qw( sum0 );
 
     field $id :param :reader;
     field $holder_user_id :param :reader = undef;             # a person
@@ -34,7 +35,8 @@ class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
 =head1 LIFECYCLE
 
 C<state> is C<active> until end() moves it, once, to one ended state:
-C<expired> (its occurrence ended), C<refunded> (a full refund reported by
+C<expired> (its occurrence ended; a full refund or lost dispute after that
+still moves it to C<refunded> or C<dispute_lost>, keeping its period), C<refunded> (a full refund reported by
 Stripe), C<dispute_lost> (a lost dispute), C<unpaid> (ended for a missed
 payment) or C<transferred> (moved to another offer, as a new entitlement
 naming it in C<transferred_from_entitlement_id>). Ending records C<ended_at>
@@ -252,6 +254,26 @@ their failures. It keeps its units and stays in effect while past due.
         return "($e.state = 'active' AND $e.in_effect && $when)";
     }
 
+    # The one rule for whose place a day is, as SQL over entitlement row $e
+    # and event row $ev: it was in effect when the event started, and is
+    # active or ended by natural expiry (not refunded, lost to a dispute,
+    # transferred or otherwise ended: that money went back). Roster, count
+    # and mark_day share it; mark_day also refuses an absence for a day that
+    # has not started, since only an absence earns a credit.
+    sub held_at_start_sql ( $class, $e, $ev ) {
+        return "($e.state IN ('active', 'expired') AND $e.in_effect @> $ev.time)";
+    }
+
+    # Entitlement $id, its row locked until the caller's transaction ends,
+    # whatever its state: marking an expired booking's last day takes this.
+    sub lock_row ( $class, $db, $id ) {
+        return $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $id )->rows;
+    }
+
+    # Whether a refund or lost dispute still has something to end here: it
+    # is active, or it expired naturally and nothing ended it since.
+    method money_went_back { return $state eq 'active' || $state eq 'expired' }
+
     # Is it in effect at $t (default now)?
     method is_in_effect ( $db, $t = undef ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -262,16 +284,48 @@ their failures. It keeps its units and stays in effect while past due.
 
     # The one lifecycle move: ends it as $to_state for $reason at $at (default
     # now), closing its period there in the same UPDATE. The database refuses
-    # any move out of an ended state.
+    # any move out of an ended state but one: an expired booking whose money
+    # then went back becomes refunded or dispute_lost, keeping the period it
+    # expired with (see money_went_back).
     method end ( $db, $to_state, $reason, $at = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         my $row = $db->query( q{
             UPDATE entitlements
-               SET state = ?, ended_reason = ?, ended_at = coalesce(?::timestamptz, now()),
-                   in_effect = in_effect * tstzrange(NULL, coalesce(?::timestamptz, now()))
+               SET state = ?, ended_reason = ?,
+                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE coalesce(?::timestamptz, now()) END,
+                   in_effect = CASE WHEN state = 'expired' THEN in_effect
+                                    ELSE in_effect * tstzrange(NULL, coalesce(?::timestamptz, now())) END
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
-        return __PACKAGE__->new(%$row);
+        my $ended = __PACKAGE__->new(%$row);
+        $ended->_end_unused_makeup_credits( $db, $to_state eq 'refunded' ? 'booking refunded' : 'dispute lost' )
+            if $to_state eq 'refunded' || $to_state eq 'dispute_lost';
+        return $ended;
+    }
+
+    # A booking whose money went back (refunded, or a lost dispute) ends the
+    # make-up credits that hold no units, over its whole chain: each earlier
+    # entitlement under its own stamped use policy, unless that says on_refund
+    # keep. The payer is told. Each credit is locked before its units are
+    # counted (the session entitlement, then the credit, as mark_day does); a
+    # booked credit is left alone.
+    method _end_unused_makeup_credits ( $db, $why ) {
+        # Only a transferred booking has a chain to walk.
+        for my $member ( defined $transferred_from_entitlement_id ? $self->chain($db)->@* : $self ) {
+            my $use = $member->offer_version($db)->policies->{use} // {};
+            next if ( $use->{kind} // '' ) ne 'makeup' || ( $use->{on_refund} // 'end' ) eq 'keep';
+            for my $credit ( $member->makeup_credits($db)->@* ) {
+                __PACKAGE__->lock_current( $db, $credit->id );
+                $credit = __PACKAGE__->find( $db, { id => $credit->id } );
+                next if $credit->state ne 'active' || $credit->unit_count($db);
+                $credit->end( $db, 'expired', $why );
+                $member->_tell_payer( $db, 'Your make-up class credit has ended',
+                    $why eq 'dispute lost'
+                        ? 'The payment was disputed and the dispute was lost, so its make-up class credit has ended.'
+                        : 'The booking was refunded, so its make-up class credit has ended.',
+                    $credit->id );
+            }
+        }
     }
 
     # [start, end] of each occurrence or session it holds units of, read
@@ -624,6 +678,17 @@ their failures. It keeps its units and stays in effect while past due.
         }, $id )->expand->hashes->map( sub { delete $_->{depth}; __PACKAGE__->new(%$_) } )->to_array;
     }
 
+    # The entitlement it was transferred to, and it in turn, until the one
+    # nothing took over from; itself when it was never transferred.
+    method current ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $e = $self;
+        while ( my $next = $db->query( 'SELECT id FROM entitlements WHERE transferred_from_entitlement_id = ?', $e->id )->array ) {
+            $e = __PACKAGE__->find( $db, { id => $next->[0] } );
+        }
+        return $e;
+    }
+
     # What has been paid for it so far, over its chain: each entitlement's
     # share of the payment that created it and its instalment and change
     # payments that took money (refunded or not), less what was refunded
@@ -713,21 +778,33 @@ their failures. It keeps its units and stays in effect while past due.
 
     # Marks day $event_id $mark (present or absent), by $recorded_by: a day is
     # its occurrence's event or one of its session's days. Marking changes no
-    # state, units, period or money; a second mark of the day replaces the
-    # first. Throws Registry::DAO::Entitlement::Refused, marking nothing,
-    # unless it is in effect now, its stamped use policy is optional
-    # attendance or makeup, and it holds units of that day's occurrence or
-    # session.
+    # state, units, period or money of this entitlement; a second mark of the
+    # day replaces the first. Throws Registry::DAO::Entitlement::Refused,
+    # marking nothing, unless it held a place when that day began (held_at_start_sql), an absence is for a day that has started, its stamped use policy is
+    # optional attendance or makeup, and it holds units of that day's
+    # occurrence or session. Under makeup an absence earns a make-up credit
+    # (_earn_makeup), and correcting it to present ends that credit, or is
+    # refused when the credit is booked. All of it under the entitlement's
+    # lock, so a refund cannot land between the check and the write, nor two
+    # absences race past max_per_term.
     method mark_day ( $db, $event_id, $mark, $recorded_by = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
         $refuse->('A day is marked present or absent.')
             unless defined $mark && !ref $mark && ( $mark eq 'present' || $mark eq 'absent' );
-        $refuse->('This booking is not in effect: it has ended or been refunded.')
-            unless $self->is_in_effect($db);
-        my $use = ( $self->offer_version($db)->policies->{use} // {} )->{kind} // '';
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        # Locked in any state, then judged by the one markable_sql rule under the lock, so a
+        # refund committing first still refuses the mark.
+        __PACKAGE__->lock_row( $db, $id );
+        $refuse->('This booking cannot be marked for that day: it was not in effect when the day began, or it was refunded or ended.')
+            unless $db->query( 'SELECT 1 FROM entitlements e JOIN events ev ON ev.id::text = ? WHERE e.id = ? AND '
+                . __PACKAGE__->held_at_start_sql( 'e', 'ev' ), $event_id // '', $id )->rows;
+        $refuse->('A day that has not started cannot be marked absent.')
+            if $mark eq 'absent' && !$db->query( 'SELECT 1 FROM events WHERE id::text = ? AND time <= now()', $event_id // '' )->rows;
+        my $use  = $self->offer_version($db)->policies->{use} // {};
+        my $kind = $use->{kind} // '';
         $refuse->("This booking's offer does not record attendance.")
-            unless $use eq 'optional_attendance' || $use eq 'makeup';
+            unless $kind eq 'optional_attendance' || $kind eq 'makeup';
         my $held = $db->query( q{
             SELECT u.resource_id FROM entitlement_units u
               JOIN resources r ON r.id = u.resource_id
@@ -735,13 +812,172 @@ their failures. It keeps its units and stays in effect while past due.
              WHERE u.entitlement_id = ? AND ev.id::text = ? LIMIT 1
         }, $id, $event_id // '' )->array;
         $refuse->('This booking holds no place in that occurrence or session.') unless $held;
+        my $credit_id = ( $db->select( 'entitlement_uses', 'credit_entitlement_id',
+            { entitlement_id => $id, event_id => $event_id } )->array // [] )->[0];
+        if ( $mark eq 'present' && $credit_id ) {
+            # Lock order is this entitlement, then the credit: Task 35's book_makeup must lock
+            # the resource, then the credit, and never this session entitlement.
+            __PACKAGE__->lock_current( $db, $credit_id );
+            my $credit = __PACKAGE__->find( $db, { id => $credit_id } );
+            $refuse->('This absence cannot be changed: its make-up credit is booked.') if $credit->unit_count($db);
+            if ( $credit->state eq 'active' ) {
+                $credit->end( $db, 'expired', 'absence corrected' );
+                $self->_tell_payer( $db, 'Your make-up class credit has ended',
+                    'The absence was corrected to present, so its make-up class credit has ended.', $credit_id );
+            }
+            $credit_id = undef;
+        }
+        elsif ( $mark eq 'absent' && !$credit_id && $kind eq 'makeup' ) {
+            $credit_id = $self->_earn_makeup( $db, $use );
+        }
         $db->query( q{
-            INSERT INTO entitlement_uses (entitlement_id, occurrence_id, event_id, mark, recorded_by)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO entitlement_uses (entitlement_id, occurrence_id, event_id, mark, recorded_by, credit_entitlement_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (entitlement_id, event_id) DO UPDATE
-               SET mark = EXCLUDED.mark, recorded_by = EXCLUDED.recorded_by, recorded_at = now()
-        }, $id, $held->[0], $event_id, $mark, $recorded_by );
+               SET mark = EXCLUDED.mark, recorded_by = EXCLUDED.recorded_by, recorded_at = now(),
+                   credit_entitlement_id = EXCLUDED.credit_entitlement_id
+        }, $id, $held->[0], $event_id, $mark, $recorded_by, $credit_id );
+        $tx->commit if $tx;
         return $self;
+    }
+
+    # Grants the make-up credit an absence earns under use policy $use: a $0
+    # entitlement to the current version of its offer, under that version's
+    # one-time plan, held and paid for as this one is, in effect from now for
+    # credit_days, with no payment and no units. Its id, or undef when
+    # max_per_term credits already exist, or the offer has no current version
+    # or one-time plan (the admins are told). Call under this entitlement's lock.
+    method _earn_makeup ( $db, $use ) {
+        my $count = $db->select( 'entitlement_uses', 'count(credit_entitlement_id)', { entitlement_id => $id } )->array->[0];
+        return undef if defined $use->{max_per_term} && $count >= $use->{max_per_term};
+
+        require Registry::DAO::Offer;
+        require Registry::DAO::Notification;
+        my $offer   = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
+        my $version = $offer && $offer->current_version($db);
+        my ($plan)  = $version ? grep { $_->{kind} eq 'one_time' } $version->payment_plans($db)->@* : ();
+        unless ($plan) {
+            __PACKAGE__->_tell_once( $db, $id, undef, 'makeup_unavailable', 'A make-up credit could not be made',
+                'An absence should have earned a make-up credit, but its offer has no current version with a one-time plan.' );
+            return undef;
+        }
+        my ( $starts, $ends ) = $db->query( 'SELECT now(), now() + make_interval(days => ?)', $use->{credit_days} )->array->@*;
+        my %held = (
+            holder_user_id => $holder_user_id, holder_family_member_id => $holder_family_member_id,
+            holder_tenant_id => $holder_tenant_id, payer_user_id => $payer_user_id,
+        );
+        my $credit = __PACKAGE__->create( $db, {
+            ( map { $_ => $held{$_} } grep { defined $held{$_} } keys %held ),
+            offer_version_id => $version->id, payment_plan_id => $plan->{id},
+            starts_at => $starts, ends_at => $ends,
+        } );
+        my $who = $holder_family_member_id
+            ? Registry::DAO::FamilyMember->find( $db, { id => $holder_family_member_id } )->child_name
+            : 'You';
+        $self->_tell_payer( $db, 'A make-up class credit',
+            sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the studio to book it.',
+                $who, $use->{credit_days} ), $credit->id );
+        return $credit->id;
+    }
+
+    # Emails whoever pays for it (or holds it) about make-up credit $credit_id; nobody to tell, no email.
+    method _tell_payer ( $db, $subject, $message, $credit_id, %more ) {
+        require Registry::DAO::Notification;
+        my $payer = $payer_user_id // $holder_user_id or return;
+        Registry::DAO::Notification->create( $db, {
+            user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
+            metadata => { entitlement_id => $id, credit_entitlement_id => $credit_id, %more },
+        } );
+    }
+
+    # The make-up credits in effect now that hold no units, each { id, child_name, offer, ends }, soonest
+    # to end first. %want may name `id` (just that credit) and `name` (a child's name, any part, any case).
+    sub open_makeup_credits ( $class, $db, %want ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = $class->in_effect_sql( 'c', 'tstzrange(now(), now(), \'[]\')' );
+        return $db->query( qq{
+            SELECT c.id, f.child_name, o.name AS offer, to_char(upper(c.in_effect), 'YYYY-MM-DD') AS ends
+              FROM entitlements c
+              JOIN family_members f ON f.id = c.holder_family_member_id
+              JOIN offers o ON o.id = c.offer_id
+             WHERE $in_effect
+               AND EXISTS (SELECT 1 FROM entitlement_uses u WHERE u.credit_entitlement_id = c.id)
+               AND NOT EXISTS (SELECT 1 FROM entitlement_units n WHERE n.entitlement_id = c.id)
+               AND (?::text IS NULL OR c.id::text = ?::text)
+               AND position(lower(?::text) in lower(f.child_name)) > 0
+             ORDER BY upper(c.in_effect), f.child_name, c.id LIMIT 50
+        }, ( $want{id} ) x 2, $want{name} // '' )->hashes->to_array;
+    }
+
+    # Why this make-up credit may not book occurrence $resource, or nothing: its stamped version must buy
+    # it, it must be on sale and start before the credit ends, the child must not already be in it, and it
+    # needs room for units_per_acceptance seats. Takes no lock: book_makeup asks it again under them.
+    method makeup_refusal ( $db, $resource ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $version = $self->offer_version($db);
+        return 'This make-up credit does not buy that class.'
+            unless $resource->event_id && $version->buys( $db, $resource->id );
+        return 'That class is not on sale: it has started or is not published.' unless $resource->on_sale($db);
+        my ($start) = $resource->occurrence_window($db);
+        return 'That class starts after this make-up credit ends.' unless $db->query(
+            q{SELECT ?::timestamptz < coalesce(upper(in_effect), 'infinity') FROM entitlements WHERE id = ?},
+            $start, $id )->array->[0];
+        return 'The child already has a place in that class.' if $self->holder_has_place_in( $db, $resource->id );
+        return 'That class has no room.' if $resource->free_for_public($db) < $version->units_per_acceptance;
+        return undef;
+    }
+
+    # The occurrences this credit could book now, soonest first.
+    method makeup_occurrences ($db) {
+        return [ grep { !$self->makeup_refusal( $db, $_ ) } $self->offer_version($db)->covered_resources($db)->@* ];
+    }
+
+    # Books this make-up credit into occurrence $occurrence_id for staff member $by: it takes the version's
+    # units_per_acceptance seats and, under end_of_occurrence, ends with the class. Throws
+    # Registry::DAO::Entitlement::Refused, taking nothing, unless the credit is in effect and holds no
+    # units and makeup_refusal finds nothing wrong. Lock order is the occurrence, then this credit, and never
+    # the session entitlement the credit came from (mark_day locks that one before the credit). Everything
+    # is read again under both locks, so two bookings of one credit cannot both succeed.
+    method book_makeup ( $db, $occurrence_id, $by = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $found = defined $occurrence_id && !ref $occurrence_id && $occurrence_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
+            && Registry::DAO::Resource->find( $db, { id => $occurrence_id } );
+        $refuse->('Choose one of the listed classes') unless $found;
+        my $occurrence = Registry::DAO::Resource->locked( $db, $occurrence_id );
+        $refuse->('This make-up credit is not in effect: it has ended or is not a credit.')
+            unless __PACKAGE__->lock_current( $db, $id ) && $self->is_in_effect($db)
+                && $db->select( 'entitlement_uses', 'count(*)', { credit_entitlement_id => $id } )->array->[0];
+        $refuse->('This make-up credit is booked already.') if $self->unit_count($db);
+        my $why = $self->makeup_refusal( $db, $occurrence );
+        $refuse->($why) if $why;
+
+        my $version = $self->offer_version($db);
+        my %held    = map { $_ => 1 } $occurrence->held_units($db)->@*;
+        $self->take_units( $db, $occurrence->id,
+            ( grep { !$held{$_} } 1 .. $occurrence->capacity )[ 0 .. $version->units_per_acceptance - 1 ] );
+        $self->end_period_at( $db, ( $occurrence->occurrence_window($db) )[1] )
+            if ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence';
+
+        require Registry::DAO::Event;
+        my $event = Registry::DAO::Event->find( $db, { id => $occurrence->event_id } );
+        my $local = $event->local_start($db);
+        $self->_tell_payer( $db, 'Your make-up class is booked',
+            sprintf( "Your child's make-up class is booked: %s on %s (%s).",
+                $db->select( 'projects', 'name', { id => $event->project_id } )->array->[0], $local->{start}, $local->{time_zone} ),
+            $id, booked_by => $by );
+        $tx->commit if $tx;
+        return $self;
+    }
+
+    # The make-up credits its absences earned and still name, oldest first.
+    method makeup_credits ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT c.* FROM entitlements c JOIN entitlement_uses u ON u.credit_entitlement_id = c.id
+             WHERE u.entitlement_id = ? ORDER BY c.created_at, c.id
+        }, $id )->expand->hashes->map( sub { __PACKAGE__->new(%$_) } )->to_array;
     }
 
     # Its marks so far, as { event_id => present or absent }.
@@ -782,6 +1018,91 @@ their failures. It keeps its units and stays in effect while past due.
         $db->insert( 'entitlement_refunds', { %$refund, entitlement_id => $id },
             { on_conflict => undef } );
         return $self;
+    }
+
+    # Takes back $what->{amount} cents of the payment bought through Stripe
+    # intent $what->{payment_intent} that Stripe reports gone, under Stripe id
+    # $what->{id}: a refund, or a lost dispute, which counts the same ($what->{noun}
+    # says which, ended_as the state a booking left with nothing paid ends in).
+    # A cart charge is shared among the entitlements it bought in proportion to what each has not yet had
+    # taken back of its share, rounding down, the leftover cents one each to the largest
+    # remainders (ties: the one created first); an instalment or change payment belongs
+    # to its one entitlement. Each part is recorded against its payment. A
+    # chain that has paid nothing so far ends its current entitlement, reason
+    # the Stripe id. Returns the entitlements it ended. The same id applies once.
+    sub take_back ( $class, $db, $what ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        require Registry::DAO::Notification;
+        my ( $amount, $sid ) = @$what{qw( amount id )};
+        my $payment = $db->query( q{SELECT id, entitlement_id, amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) AS amount_cents,
+                   coalesce((metadata->>'change_fee_cents')::int, 0) AS fee_cents FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE},
+            $what->{payment_intent} )->hash or return [];
+
+        my @entitlements = $payment->{entitlement_id}
+            ? ( scalar $class->find( $db, { id => $payment->{entitlement_id} } ) )
+            : sort { $a->created_at cmp $b->created_at || $a->id cmp $b->id }
+                grep { $_->payment_share_cents } $class->created_by_payment( $db, $payment->{id} );
+        @entitlements = grep { defined } @entitlements;
+        return [] unless @entitlements;
+        # A refund Registry asked for names its entitlement (on the refund, or by the
+        # key it was sent under): that entitlement's alone. Anything else, a
+        # dashboard refund or a dispute, is shared among the payment's entitlements.
+        my $key = Registry::DAO::Payment->refund_key_of( $db, $payment->{id}, $sid ) // '';
+        my ($asked) = $what->{asked} // $key =~ /\Arefund:entitlement:([0-9a-f-]{36}):/;
+        if ( defined $asked && !ref $asked and my ($own) = grep { $_->id eq $asked } @entitlements ) {
+            @entitlements = ($own);
+        }
+        # Another event reporting the same refund or dispute adds nothing.
+        return [] if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
+            $sid, [ map { $_->id } @entitlements ] )->rows;
+
+        my @left  = map {
+            my $l = ( $payment->{entitlement_id} ? $payment->{amount_cents} : $_->payment_share_cents )
+                - Registry::DAO::Payment->refunded_on_payment( $db, $_->id, $payment->{id} );
+            $l > 0 ? $l : 0
+        } @entitlements;
+        my $total = sum0(@left);
+        if ( $amount > $total ) {
+            # A change payment's fee is non-refundable and never part of the place: Stripe
+            # taking it back is recorded against nothing, and the admins are told once.
+            my ( $fee, $first ) = $payment->{entitlement_id}
+                ? Registry::DAO::Payment->absorb_change_fee( $db, $payment->{id}, $sid, $payment->{fee_cents}, $amount - $total )
+                : ( 0, 0 );
+            Registry::DAO::Notification->alert_admins( $db,
+                "A non-refundable change fee was " . ( $what->{noun} eq 'refund' ? 'refunded' : 'lost to a dispute' ),
+                "Stripe $what->{noun} $sid took back $fee cents of the change fee on payment $payment->{id}, which is non-refundable. "
+                . "The booking is unchanged. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                if $first;
+            if ( $amount - $total - $fee > 0 ) {
+                # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
+                my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+                   . "entitlements' remaining $total cents; $total applied";
+                warn "$message\n";
+                Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
+                    "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                    if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
+            }
+            $amount = $total;
+        }
+        return [] unless $total;
+        my @part = do { use integer; map { $amount * $_ / $total } @left };
+        my $rest = $amount - sum0(@part);
+        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
+            0 .. $#left )[ 0 .. $rest - 1 ];
+
+        my @ended;
+        for my $i ( 0 .. $#entitlements ) {
+            next unless $part[$i];
+            my $e = $entitlements[$i];
+            # A lost dispute has no Stripe refund; its row is keyed by the dispute id.
+            $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $sid, payment_id => $payment->{id} } );
+            my $head = $e->current($db);
+            next unless $head->money_went_back && $head->paid_cents($db) <= 0;
+            $head->end( $db, $what->{ended_as}, $sid );
+            push @ended, $head;
+        }
+        return \@ended;
     }
 
     # Takes back what was recorded of Stripe refund $stripe_refund_id, which

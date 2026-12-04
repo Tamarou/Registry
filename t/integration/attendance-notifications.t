@@ -10,15 +10,9 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Registry::DAO::User;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Attendance;
 use Registry::DAO::Notification;
 use Registry::DAO::UserPreference;
-use DateTime;
+use Test::Registry::AttendanceCheck qw( plant_day );
 
 my $db_helper = Test::Registry::DB->new;
 my $dao = $db_helper->setup_test_database;
@@ -45,7 +39,6 @@ sub run_attendance_check {
 subtest 'End-to-end attendance notification workflow' => sub {
     # Clean up any existing data
     $db->delete('notifications', {});
-    $db->delete('attendance_records', {});
     
     # Create test users
     my $teacher1 = Registry::DAO::User->create($db, {
@@ -70,16 +63,6 @@ subtest 'End-to-end attendance notification workflow' => sub {
         name => 'Mr. Johnson'
     });
 
-    my $student1 = Registry::DAO::User->create($db, {
-        username => 'student1',
-        passhash => 'fake_hash'
-    });
-
-    my $student2 = Registry::DAO::User->create($db, {
-        username => 'student2',
-        passhash => 'fake_hash'
-    });
-
     # Set up notification preferences
     # Teacher1: wants all notifications via email and in-app
     Registry::DAO::UserPreference->update_notification_preferences($db, $teacher1->id, {
@@ -93,108 +76,14 @@ subtest 'End-to-end attendance notification workflow' => sub {
         attendance_reminder => { email => 0, in_app => 1 }
     });
 
-    # Create locations and projects
-    my $location1 = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-        name => 'Main Classroom',
-        slug => 'main-classroom',
-        address_info => { building => 'A', room => '101' }
-    });
+    # Scenario 1: an event that started 10 minutes ago and ended, one holder unmarked
+    plant_day( $db, teacher_id => $teacher1->id, title => 'Math Tutoring - Morning Session' );
 
-    my $location2 = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-        name => 'Art Studio',
-        slug => 'art-studio',
-        address_info => { building => 'B', room => '202' }
-    });
+    # Scenario 2: an event starting in 3 minutes (should get reminder)
+    plant_day( $db, teacher_id => $teacher2->id, minutes_ago => -3, minutes => 60, title => 'Art Workshop - Afternoon Session' );
 
-    my $project1 = Registry::DAO::Project->create($db, {
-        name => 'Math Tutoring',
-        slug => 'math-tutoring'
-    });
-
-    my $project2 = Registry::DAO::Project->create($db, {
-        name => 'Art Workshop',
-        slug => 'art-workshop'
-    });
-
-    # Create sessions and enrollments
-    my $session1 = Registry::DAO::Session->create($db, {
-        name => 'Math Session A',
-        slug => 'math-session-a'
-    });
-
-    my $session2 = Registry::DAO::Session->create($db, {
-        name => 'Art Session B',
-        slug => 'art-session-b'
-    });
-
-    # Enroll students
-    my $enrollment1 = Registry::DAO::Enrollment->create($db, {
-        student_id => $student1->id,
-        session_id => $session1->id,
-        status => 'active'
-    });
-
-    my $enrollment2 = Registry::DAO::Enrollment->create($db, {
-        student_id => $student2->id,
-        session_id => $session2->id,
-        status => 'active'
-    });
-
-    # Scenario 1: Event that started 10 minutes ago, no attendance taken
-    my $past_time = DateTime->now->subtract(minutes => 10);
-    my $event_missing_attendance = Registry::DAO::Event->create($db, {
-        location_id => $location1->id,
-        project_id => $project1->id,
-        teacher_id => $teacher1->id,
-        start_time => $past_time,
-        end_time => DateTime->now->add(minutes => 50),
-        metadata => {
-            title => 'Math Tutoring - Morning Session'
-        }
-    });
-
-    # Link session to event
-    $db->insert('session_events', {
-        session_id => $session1->id,
-        event_id => $event_missing_attendance->id
-    });
-
-    # Scenario 2: Event starting in 3 minutes (should get reminder)
-    my $soon_time = DateTime->now->add(minutes => 3);
-    my $event_starting_soon = Registry::DAO::Event->create($db, {
-        location_id => $location2->id,
-        project_id => $project2->id,
-        teacher_id => $teacher2->id,
-        start_time => $soon_time,
-        end_time => DateTime->now->add(minutes => 63),
-        metadata => {
-            title => 'Art Workshop - Afternoon Session'
-        }
-    });
-
-    # Link session to event
-    $db->insert('session_events', {
-        session_id => $session2->id,
-        event_id => $event_starting_soon->id
-    });
-
-    # Scenario 3: Event that started 5 minutes ago but already has attendance
-    my $past_time_with_attendance = DateTime->now->subtract(minutes => 5);
-    my $event_with_attendance = Registry::DAO::Event->create($db, {
-        location_id => $location1->id,
-        project_id => $project1->id,
-        teacher_id => $teacher1->id,
-        start_time => $past_time_with_attendance,
-        end_time => DateTime->now->add(minutes => 55),
-        metadata => {
-            title => 'Math Tutoring - Completed Session'
-        }
-    });
-
-    # Add attendance for this event
-    Registry::DAO::Attendance->mark_attendance(
-        $db, $event_with_attendance->id, $student1->id, 'present', $teacher1->id
-    );
+    # Scenario 3: an event that started 5 minutes ago and every holder is marked
+    plant_day( $db, teacher_id => $teacher1->id, minutes_ago => 5, minutes => 2, marked => 1, title => 'Math Tutoring - Completed Session' );
 
     run_attendance_check();
 
@@ -281,51 +170,7 @@ subtest 'Notification preferences respected' => sub {
         attendance_reminder => { email => 0, in_app => 0 }
     });
 
-    # Create student and infrastructure
-    my $student = Registry::DAO::User->create($db, {
-        username => 'student_quiet',
-        passhash => 'fake_hash'
-    });
-
-    my $location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-        name => 'Quiet Classroom',
-        slug => 'quiet-classroom',
-        address_info => {}
-    });
-
-    my $project = Registry::DAO::Project->create($db, {
-        name => 'Silent Study',
-        slug => 'silent-study'
-    });
-
-    my $session = Registry::DAO::Session->create($db, {
-        name => 'Quiet Session',
-        slug => 'quiet-session'
-    });
-
-    my $enrollment = Registry::DAO::Enrollment->create($db, {
-        student_id => $student->id,
-        session_id => $session->id,
-        status => 'active'
-    });
-
-    # Create event missing attendance
-    my $past_time = DateTime->now->subtract(minutes => 10);
-    my $event = Registry::DAO::Event->create($db, {
-        location_id => $location->id,
-        project_id => $project->id,
-        teacher_id => $teacher_no_notif->id,
-        start_time => $past_time,
-        end_time => DateTime->now->add(minutes => 50),
-        metadata => {
-            title => 'Silent Study Session'
-        }
-    });
-
-    $db->insert('session_events', {
-        session_id => $session->id,
-        event_id => $event->id
-    });
+    plant_day( $db, teacher_id => $teacher_no_notif->id, title => 'Silent Study Session' );
 
     run_attendance_check();
 
@@ -355,50 +200,7 @@ subtest 'Duplicate prevention' => sub {
         name => 'Ms. DupTest'
     });
 
-    my $student = Registry::DAO::User->create($db, {
-        username => 'student_dup_test',
-        passhash => 'fake_hash'
-    });
-
-    my $location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-        name => 'Dup Test Classroom',
-        slug => 'dup-test-classroom',
-        address_info => {}
-    });
-
-    my $project = Registry::DAO::Project->create($db, {
-        name => 'Dup Test Project',
-        slug => 'dup-test-project'
-    });
-
-    my $session = Registry::DAO::Session->create($db, {
-        name => 'Dup Test Session',
-        slug => 'dup-test-session'
-    });
-
-    my $enrollment = Registry::DAO::Enrollment->create($db, {
-        student_id => $student->id,
-        session_id => $session->id,
-        status => 'active'
-    });
-
-    # Create event starting soon (for reminder test)
-    my $soon_time = DateTime->now->add(minutes => 3);
-    my $event = Registry::DAO::Event->create($db, {
-        location_id => $location->id,
-        project_id => $project->id,
-        teacher_id => $teacher->id,
-        start_time => $soon_time,
-        end_time => DateTime->now->add(minutes => 63),
-        metadata => {
-            title => 'Dup Test Event'
-        }
-    });
-
-    $db->insert('session_events', {
-        session_id => $session->id,
-        event_id => $event->id
-    });
+    my $event_id = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60, title => 'Dup Test Event' )->{event_id};
 
     # Manually create a reminder notification first
     Registry::DAO::Notification->create($db, {
@@ -407,7 +209,7 @@ subtest 'Duplicate prevention' => sub {
         channel => 'email',
         subject => 'Manual Reminder',
         message => 'Manually created reminder',
-        metadata => { event_id => $event->id }
+        metadata => { event_id => $event_id }
     });
 
     run_attendance_check();
@@ -415,7 +217,7 @@ subtest 'Duplicate prevention' => sub {
     # Should only have 1 reminder notification (no duplicates)
     my $reminder_count = $db->query(
         'SELECT count(*) FROM notifications WHERE user_id = ? AND type = ? AND metadata->>? = ?',
-        $teacher->id, 'attendance_reminder', 'event_id', $event->id
+        $teacher->id, 'attendance_reminder', 'event_id', $event_id
     )->array->[0];
 
     is($reminder_count, 1, 'Duplicate reminder notifications prevented');

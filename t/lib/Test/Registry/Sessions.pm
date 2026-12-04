@@ -6,15 +6,18 @@ use warnings;
 package Test::Registry::Sessions;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( make_session session_offer cart_run add_cart_line cart_at_hold held_cart );
+our @EXPORT_OK = qw( make_session session_offer cart_run add_cart_line cart_at_hold held_cart makeup_use makeup_occurrence book_child );
 
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
+use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
 use Registry::Terms;
 
-my $made = 0;
+# Numbered from the process id: browser setup scripts call these helpers in a new
+# process against one shared database, and unique names must not repeat across them.
+my $made = $$ * 1000;
 
 # make_session($db, %overrides): a session of three days from 2027-06-07,
 # 09:00 for 420 minutes, twelve seats, no waitlist. time_zone names the zone
@@ -44,6 +47,38 @@ sub session_offer ( $db, $session, %terms ) {
     my $n = ++$made;
     return Registry::DAO::Offer->create( $db, { name => "Session offer $n" } )
         ->draft( $db, offer_terms( $session->id, %terms ) )->publish($db);
+}
+
+# makeup_use($db, %o): a make-up use policy whose credits buy a new class offer.
+sub makeup_use ( $db, %o ) {
+    my $n     = ++$made;
+    my $class = Test::Registry::Fixtures::create_project( $db, { name => "Make-up class $n", slug => "makeup-class-$n" } );
+    my $offer = Registry::DAO::Offer->create( $db, { name => "Make-up offer $n" } )
+        ->draft( $db, offer_terms( undef, class_project_id => $class->id ) )->publish($db);
+    return { kind => 'makeup', offer_id => $offer->offer_id, credit_days => 30, %o };
+}
+
+# makeup_occurrence($db, $use, $teacher_id): the resource of a new occurrence,
+# tomorrow, of the class that make-up policy $use's credits buy.
+sub makeup_occurrence ( $db, $use, $teacher_id ) {
+    my $class = $db->select( 'offer_versions', 'class_project_id', { offer_id => $use->{offer_id} } )->hash->{class_project_id};
+    my $event = $db->insert( 'events', {
+        project_id => $class, teacher_id => $teacher_id, duration => 60, capacity => 4, status => 'published',
+        location_id => Test::Registry::Fixtures::create_location( $db, { name => 'Make-up room ' . ++$made, slug => 'makeup-room-' . $made } )->id,
+        time => \"now() + interval '1 day'",
+    }, { returning => 'id' } )->hash->{id};
+    return Registry::DAO::Resource->for_occurrence( $db, $event );
+}
+
+# book_child($db, $session, $version, $payer_id, $child_id): the entitlement
+# of one child's place in $session, bought under offer version $version.
+sub book_child ( $db, $session, $version, $payer_id, $child_id ) {
+    return Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $child_id, payer_user_id => $payer_id,
+        offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1,
+    } );
 }
 
 # cart_run($dao, $payer_id, @child_ids): a session-checkout run whose signed-in
