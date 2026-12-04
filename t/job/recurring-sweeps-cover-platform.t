@@ -10,6 +10,7 @@ use experimental qw(signatures);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
+use Test::Registry::AttendanceCheck qw( plant_day );
 use DateTime;
 use Email::Sender::Simple;
 use Registry::DAO;
@@ -105,22 +106,14 @@ sub plant_queued_email () {
     return ( $note->id, $parent->email );
 }
 
-# Each planted event starts at its own second: events are unique on (project, location, start).
+# A day that ended ten minutes ago with a holder who has no mark.
 sub plant_unmarked_event () {
     my $teacher = user('staff');
     $db->insert( 'user_profiles', { user_id => $teacher->id, email => $teacher->email, name => 'Sweep Teacher' },
         { on_conflict => undef } );
     Registry::DAO::UserPreference->update_notification_preferences( $db, $teacher->id, {
         attendance_missing => { email => 1, in_app => 0 } } );
-    my $session = session_with();
-    Registry::DAO::Enrollment->create( $db, {
-        session_id => $session->id, student_id => user('student')->id, status => 'active' } );
-    my $event = Registry::DAO::Event->create( $db, {
-        location_id => $location->id, project_id => $project->id, teacher_id => $teacher->id,
-        start_time => DateTime->now->subtract( minutes => 10, seconds => ++$n ), end_time => DateTime->now->add( minutes => 50 ),
-        metadata => { title => 'Sweep Event' } } );
-    $db->insert( 'session_events', { session_id => $session->id, event_id => $event->id } );
-    return $event->id;
+    return plant_day( $db, teacher_id => $teacher->id, title => 'Sweep Event' )->{event_id};
 }
 
 sub plant_overdue_domain () {

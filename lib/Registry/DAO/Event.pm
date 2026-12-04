@@ -151,6 +151,21 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
            AND } . Registry::DAO::Entitlement->held_at_start_sql( 'x', 'e' ) . q{
     )};
 
+    # Whether event e's register has a holder (the roster's rule), and the
+    # same with a holder who has no mark for the day: what the attendance
+    # check watches for.
+    my $HOLDERS = q{
+        FROM entitlement_units u
+          JOIN resources r ON r.id = u.resource_id AND (r.id = e.session_resource_id OR r.event_id = e.id)
+          JOIN entitlements x ON x.id = u.entitlement_id AND x.holder_family_member_id IS NOT NULL
+           AND } . Registry::DAO::Entitlement->held_at_start_sql( 'x', 'e' ) . q{
+          JOIN offer_versions ov ON ov.id = x.offer_version_id
+           AND ov.policies->'use'->>'kind' IN ('optional_attendance', 'makeup')
+    };
+    my $HAS_HOLDER   = qq{EXISTS (SELECT 1 $HOLDERS)};
+    my $HAS_UNMARKED = qq{EXISTS (SELECT 1 $HOLDERS
+        WHERE NOT EXISTS (SELECT 1 FROM entitlement_uses m WHERE m.entitlement_id = x.id AND m.event_id = e.id))};
+
     # Get events for a teacher on a specific date
     sub get_teacher_events_for_date($class, $db, $teacher_id, $date, %opts) {
         my $results = $db->query(qq{
@@ -200,9 +215,9 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     
     # Attendance monitoring methods for background jobs
     
-    # Find events that started in the last 15 minutes but don't have attendance records
+    # Find events that started in the last 15 minutes whose register has an unmarked holder
     sub find_events_missing_attendance($class, $db) {
-        my $sql = q{
+        my $sql = qq{
             SELECT 
                 e.id,
                 e.teacher_id,
@@ -211,32 +226,16 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                COUNT(en.id) as enrolled_count
+                $ENROLLED_COUNT AS enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
-            LEFT JOIN session_events se ON e.id = se.event_id
-            LEFT JOIN sessions s ON se.session_id = s.id
-            LEFT JOIN enrollments en ON en.session_id = s.id AND en.status = 'active'
             WHERE 
                 -- Event started in the last 15 minutes
                 e.time BETWEEN 
                     now() - interval '15 minutes' AND now()
-                -- And has no attendance records
-                AND NOT EXISTS (
-                    SELECT 1 FROM attendance_records ar 
-                    WHERE ar.event_id = e.id
-                )
-                -- And has enrolled students
-                AND EXISTS (
-                    SELECT 1 FROM enrollments en2 
-                    JOIN sessions s2 ON en2.session_id = s2.id 
-                    JOIN session_events se2 ON s2.id = se2.session_id
-                    JOIN events e2 ON se2.event_id = e2.id
-                    WHERE e2.project_id = e.project_id 
-                    AND en2.status = 'active'
-                )
-            GROUP BY e.id, e.teacher_id, e.metadata, l.name, p.name
+                -- And a holder on its register has no mark
+                AND $HAS_UNMARKED
             ORDER BY e.time DESC
         };
         
@@ -245,7 +244,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     
     # Find events starting in the next 5 minutes
     sub find_events_starting_soon($class, $db) {
-        my $sql = q{
+        my $sql = qq{
             SELECT 
                 e.id,
                 e.teacher_id,
@@ -254,36 +253,25 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                COUNT(en.id) as enrolled_count
+                $ENROLLED_COUNT AS enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
-            LEFT JOIN session_events se ON e.id = se.event_id
-            LEFT JOIN sessions s ON se.session_id = s.id
-            LEFT JOIN enrollments en ON en.session_id = s.id AND en.status = 'active'
             WHERE 
                 -- Event starts in the next 5 minutes
                 e.time BETWEEN 
                     now() AND now() + interval '5 minutes'
-                -- And has enrolled students
-                AND EXISTS (
-                    SELECT 1 FROM enrollments en2 
-                    JOIN sessions s2 ON en2.session_id = s2.id 
-                    JOIN session_events se2 ON s2.id = se2.session_id
-                    JOIN events e2 ON se2.event_id = e2.id
-                    WHERE e2.project_id = e.project_id 
-                    AND en2.status = 'active'
-                )
-            GROUP BY e.id, e.teacher_id, e.metadata, l.name, p.name
+                -- And has holders on its register
+                AND $HAS_HOLDER
             ORDER BY e.time ASC
         };
         
         return $db->query($sql)->hashes->to_array;
     }
     
-    # Find events that started more than 30 minutes ago with no attendance
+    # Find events that started more than 30 minutes ago whose register has an unmarked holder
     sub find_events_severely_overdue($class, $db) {
-        my $sql = q{
+        my $sql = qq{
             SELECT 
                 e.id,
                 e.teacher_id,
@@ -292,31 +280,15 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.time + (e.duration || ' minutes')::interval as end_time,
                 l.name as location_name,
                 p.name as program_name,
-                COUNT(en.id) as enrolled_count
+                $ENROLLED_COUNT AS enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
-            LEFT JOIN session_events se ON e.id = se.event_id
-            LEFT JOIN sessions s ON se.session_id = s.id
-            LEFT JOIN enrollments en ON en.session_id = s.id AND en.status = 'active'
             WHERE 
                 -- Event started more than 30 minutes ago
                 e.time < now() - interval '30 minutes'
-                -- And has no attendance records
-                AND NOT EXISTS (
-                    SELECT 1 FROM attendance_records ar 
-                    WHERE ar.event_id = e.id
-                )
-                -- And has enrolled students
-                AND EXISTS (
-                    SELECT 1 FROM enrollments en2 
-                    JOIN sessions s2 ON en2.session_id = s2.id 
-                    JOIN session_events se2 ON s2.id = se2.session_id
-                    JOIN events e2 ON se2.event_id = e2.id
-                    WHERE e2.project_id = e.project_id 
-                    AND en2.status = 'active'
-                )
-            GROUP BY e.id, e.teacher_id, e.metadata, l.name, p.name
+                -- And a holder on its register has no mark
+                AND $HAS_UNMARKED
             ORDER BY e.time ASC
         };
         
