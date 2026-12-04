@@ -1310,12 +1310,12 @@ field $_stripe_client = undef;
     }
 
     # Claims, once, that the admins have been told Stripe and Registry disagree
-    # on payment $payment_id. True for the first claim only.
-    sub claim_disagreement ( $class, $db, $payment_id ) {
+    # on payment $payment_id (or, with $flag, that told-flag of it). True for the first claim only.
+    sub claim_disagreement ( $class, $db, $payment_id, $flag = 'stripe_disagreement_told' ) {
         return $db->query( q{
-            UPDATE payments SET metadata = COALESCE(metadata, '{}') || '{"stripe_disagreement_told": true}'
-             WHERE id = ? AND metadata->>'stripe_disagreement_told' IS NULL
-        }, $payment_id )->rows;
+            UPDATE payments SET metadata = COALESCE(metadata, '{}') || jsonb_build_object(?::text, true)
+             WHERE id = ? AND metadata->>?::text IS NULL
+        }, $flag, $payment_id, $flag )->rows;
     }
 
     # The idempotency key refund $refund_id of payment $payment_id was sent under, or undef.
