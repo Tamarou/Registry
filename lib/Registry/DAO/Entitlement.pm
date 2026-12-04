@@ -271,7 +271,26 @@ their failures. It keeps its units and stays in effect while past due.
                    in_effect = in_effect * tstzrange(NULL, coalesce(?::timestamptz, now()))
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
-        return __PACKAGE__->new(%$row);
+        my $ended = __PACKAGE__->new(%$row);
+        $ended->_end_unused_makeup_credits($db) if $to_state eq 'refunded';
+        return $ended;
+    }
+
+    # Ends this refunded booking's make-up credits that hold no units, "booking
+    # refunded", and tells the payer, unless its use policy says on_refund keep.
+    # Each credit is locked before its units are counted (this entitlement, then
+    # the credit, as mark_day does); a booked credit is left alone.
+    method _end_unused_makeup_credits ($db) {
+        my $use = $self->offer_version($db)->policies->{use} // {};
+        return if ( $use->{kind} // '' ) ne 'makeup' || ( $use->{on_refund} // 'end' ) eq 'keep';
+        for my $credit ( $self->makeup_credits($db)->@* ) {
+            __PACKAGE__->lock_current( $db, $credit->id );
+            $credit = __PACKAGE__->find( $db, { id => $credit->id } );
+            next if $credit->state ne 'active' || $credit->unit_count($db);
+            $credit->end( $db, 'expired', 'booking refunded' );
+            $self->_tell_payer( $db, 'Your make-up class credit has ended',
+                'The booking was refunded, so its make-up class credit has ended.', $credit->id );
+        }
     }
 
     # [start, end] of each occurrence or session it holds units of, read

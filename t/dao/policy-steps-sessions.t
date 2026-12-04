@@ -136,6 +136,15 @@ subtest 'the use policy step saves a makeup offer' => sub {
         'use-policy' => { use => 'makeup', makeup_offer_id => $offer_id, credit_days => 14, max_per_term => '' } );
     is_deeply published($run) && published($run)->policies->{use},
         { kind => 'makeup', offer_id => $offer_id, credit_days => 14 }, 'max_per_term is optional';
+
+    ( $run, $result ) = walk( 'offer-publishing',
+        'use-policy' => { use => 'makeup', makeup_offer_id => $offer_id, credit_days => 14, on_refund => 'keep' } );
+    is_deeply published($run) && published($run)->policies->{use},
+        { kind => 'makeup', offer_id => $offer_id, credit_days => 14, on_refund => 'keep' }, 'on_refund keep is stamped';
+
+    ( $run, $result ) = walk( 'offer-publishing',
+        'use-policy' => { use => 'makeup', makeup_offer_id => $offer_id, credit_days => 14, on_refund => 'forfeit' } );
+    like errors_of( $result->{'use-policy'} ), qr/refund/i, 'another on_refund is refused';
 };
 
 subtest 'an in-studio publish still writes approval none' => sub {

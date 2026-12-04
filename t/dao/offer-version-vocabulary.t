@@ -66,6 +66,8 @@ subtest 'use accepts makeup with credit days and optional max per term' => sub {
     ok ok_policy( use => { kind => 'makeup', offer_id => $o2, credit_days => 30 } ), 'makeup without a cap';
     ok ok_policy( use => { kind => 'makeup', offer_id => $o2, credit_days => 30, max_per_term => 2 } ),
         'makeup with a cap per term';
+    ok ok_policy( use => { kind => 'makeup', offer_id => $o2, credit_days => 30, on_refund => $_ } ), "makeup on_refund $_"
+        for qw( end keep );
 };
 
 subtest 'missed_payment accepts keep_and_owe, end and grace' => sub {
@@ -115,6 +117,7 @@ subtest 'each policy refuses an unknown field, a wrong type and a missing requir
             [ { %$makeup, credit_days => 0 },      'zero credit days' ],
             [ { %$makeup, credit_days => 'a month' }, 'credit days that are not whole' ],
             [ { %$makeup, max_per_term => 0 },     'a zero cap per term' ],
+            [ { %$makeup, on_refund => 'forfeit' }, 'an unknown on_refund' ],
             [ { %$makeup, offer_id => 'pottery' }, 'a make-up offer that is not an id' ],
             [ { kind => 'makeup', credit_days => 30 }, 'a makeup naming no offer' ],
         ],

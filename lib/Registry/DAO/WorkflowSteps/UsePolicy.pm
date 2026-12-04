@@ -30,20 +30,23 @@ class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) 
         return 'Choose one of your current class offers for make-ups'
             unless defined $id && !ref $id && $id =~ $UUID && grep { $_->id eq $id } $class->class_offers($db)->@*;
         return 'A make-up credit lasts a whole number of days from 1 to 3650' unless $DAYS->( $policy->{credit_days} );
+        return 'Choose what a refund does to unused make-up credits: end them or keep them'
+            if exists $policy->{on_refund} && ( ref $policy->{on_refund} || ( $policy->{on_refund} // '' ) !~ /\A(?:end|keep)\z/ );
         return 'Make-ups per term are a whole number from 1 to 3650, or left blank'
             if exists $policy->{max_per_term} && !$DAYS->( $policy->{max_per_term} );
         return 'Choose a use policy: optional attendance, none, or make-ups'
-            if grep { !/\A(?:use|offer_id|credit_days|max_per_term)\z/ } keys %$policy;
+            if grep { !/\A(?:use|offer_id|credit_days|max_per_term|on_refund)\z/ } keys %$policy;
         return;
     }
 
     method process ( $db, $form_data, $run = undef ) {
         my %f = map { $_ => ( ref $form_data->{$_} ? '' : $form_data->{$_} // '' ) }
-            qw( use makeup_offer_id credit_days max_per_term );
+            qw( use makeup_offer_id credit_days max_per_term on_refund );
         my %policy = ( use => $f{use} );
         if ( $f{use} eq 'makeup' ) {
             @policy{qw( offer_id credit_days )} = @f{qw( makeup_offer_id credit_days )};
             $policy{max_per_term} = $f{max_per_term} if length $f{max_per_term};
+            $policy{on_refund}   = $f{on_refund}   if length $f{on_refund};
         }
         my $why = __PACKAGE__->refusal( $db, $run ? $run->data : {}, \%policy );
         return { stay => 1, errors => [$why] } if $why;

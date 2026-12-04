@@ -278,4 +278,40 @@ subtest 'correcting an absence tells the payer the credit ended' => sub {
     is $told->(), 1, 'told once the credit has ended';
 };
 
+# A booking under makeup policy $use with $n absent days, and its credits.
+sub absent_booking ( $n, %use ) {
+    my ( $e, $days, $parent ) = booking( makeup( makeup_offer(), %use ) );
+    $e->mark_day( $db, $days->[$_], 'absent', $teacher ) for 0 .. $n - 1;
+    return ( $e, $parent );
+}
+
+subtest 'a refund ends unused make-up credits' => sub {
+    my ( $e, $parent ) = absent_booking(2);
+    my @credits = $e->makeup_credits($db)->@*;
+    is scalar @credits, 2, 'setup: two credits';
+    $e->end( $db, 'refunded', 're_proof_1' );
+    for my $c (@credits) {
+        my $after = reload($c);
+        is $after->state,        'expired',          'a credit has ended';
+        is $after->ended_reason, 'booking refunded', 'saying why';
+    }
+    is $db->select( 'notifications', 'id', { user_id => $parent, subject => { -like => '%make-up%ended%' } } )->rows, 2,
+        'the payer is told of each';
+};
+
+subtest 'a refund keeps credits when the policy says keep' => sub {
+    my ($e) = absent_booking( 2, on_refund => 'keep' );
+    $e->end( $db, 'refunded', 're_proof_2' );
+    is_deeply [ map { reload($_)->state } $e->makeup_credits($db)->@* ], [qw( active active )], 'both credits stay';
+};
+
+subtest 'a refund leaves a booked credit alone' => sub {
+    my ($e) = absent_booking(2);
+    my ( $booked, $unused ) = $e->makeup_credits($db)->@*;
+    $booked->take_units( $db, make_session($db)->id, 1 );
+    $e->end( $db, 'refunded', 're_proof_3' );
+    is reload($booked)->state, 'active',  'the booked credit stays';
+    is reload($unused)->state, 'expired', 'the unused one ends';
+};
+
 done_testing;
