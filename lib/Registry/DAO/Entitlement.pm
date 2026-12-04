@@ -450,7 +450,7 @@ their failures. It keeps its units and stays in effect while past due.
             "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
             . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
         $self->_mail_payer( $db, $invoice_id, $what, 'Your instalment could not be collected',
-            "Your $what could not be collected. Pay it here: $url.$deadline" );
+            "Your $what could not be collected. Pay it here: $url.$deadline", $url );
         return $kind eq 'grace' ? 'grace' : 'kept';
     }
 
@@ -466,12 +466,12 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Emails whoever pays for it; with nobody to email, tells the admins so.
-    method _mail_payer ( $db, $invoice_id, $what, $subject, $message ) {
+    method _mail_payer ( $db, $invoice_id, $what, $subject, $message, $pay_link = undef ) {
         require Registry::DAO::Notification;
         my $payer = $payer_user_id // $holder_user_id;
         return Registry::DAO::Notification->create( $db, {
             user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
-            metadata => { entitlement_id => $id, invoice_id => $invoice_id },
+            metadata => { entitlement_id => $id, invoice_id => $invoice_id, pay_link => $pay_link // '' },
         } ) if $payer;
         __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'no_payer', 'A missed instalment could not be emailed',
             "Nobody holds or pays for this place, so the family was not told about the $what." );

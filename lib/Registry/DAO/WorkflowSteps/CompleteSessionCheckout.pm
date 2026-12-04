@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::WorkflowStep) {
+    use List::Util qw( sum0 );
     use Mojo::JSON qw( encode_json );
     use Mojo::Promise;
     use Registry::DAO::FamilyMember;
@@ -235,6 +236,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             : sprintf( '%s, paid in full.', dollars( $version->price_cents ) );
         return {
             child    => $child,
+            first_day => $days->{first_day},
+            last_day  => $days->{last_day},
+            price_cents => $version->price_cents,
             session  => $days->{name},
             location => $days->{location},
             dates    => "$days->{first_day} to $days->{last_day}, from $days->{start} ($days->{time_zone})",
@@ -256,7 +260,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             message  => join( "\n\n", @text ),
             metadata => {
                 workflow_run_id => $run->id, payment_id => $payment->id, lines => \@text,
-                event_name => $words[0]{session}, location_name => $words[0]{location}, start_date => $words[0]{dates},
+                child_name => join( ', ', map { $_->{child} } @words ), session_name => $words[0]{session},
+                location_name => $words[0]{location}, first_day => $words[0]{first_day}, last_day => $words[0]{last_day},
+                amount => dollars( sum0 map { $_->{price_cents} } @words ),
             },
         } );
     }

@@ -87,4 +87,13 @@ subtest "the confirmation gives each session's days in its location's zone, its 
     like $text, qr/Sales are final\./, 'with the policies sold under';
 };
 
+subtest 'the confirmation carries the entitlement variables, not enrollment keys' => sub {
+    my $meta = Registry::DAO::Notification->find( $db, { id => confirmations()->[0] } )->metadata;
+    is $meta->{child_name}, 'Kiddo, Sibling', 'the children';
+    is $meta->{first_day}, '2027-06-07', 'the first day in the location\'s zone';
+    is $meta->{last_day}, '2027-06-09', 'the last day';
+    is $meta->{amount}, '$570.00', 'the amount, summed over the cart';
+    ok !( grep {/enrol/i} keys %$meta ), 'and no key names an enrollment';
+};
+
 done_testing;
