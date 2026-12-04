@@ -850,13 +850,94 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Emails whoever pays for it (or holds it) about make-up credit $credit_id; nobody to tell, no email.
-    method _tell_payer ( $db, $subject, $message, $credit_id ) {
+    method _tell_payer ( $db, $subject, $message, $credit_id, %more ) {
         require Registry::DAO::Notification;
         my $payer = $payer_user_id // $holder_user_id or return;
         Registry::DAO::Notification->create( $db, {
             user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
-            metadata => { entitlement_id => $id, credit_entitlement_id => $credit_id },
+            metadata => { entitlement_id => $id, credit_entitlement_id => $credit_id, %more },
         } );
+    }
+
+    # The make-up credits in effect now that hold no units, each { id, child_name, offer, ends }, soonest
+    # to end first. %want may name `id` (just that credit) and `name` (a child's name, any part, any case).
+    sub open_makeup_credits ( $class, $db, %want ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = $class->in_effect_sql( 'c', 'tstzrange(now(), now(), \'[]\')' );
+        return $db->query( qq{
+            SELECT c.id, f.child_name, o.name AS offer, to_char(upper(c.in_effect), 'YYYY-MM-DD') AS ends
+              FROM entitlements c
+              JOIN family_members f ON f.id = c.holder_family_member_id
+              JOIN offers o ON o.id = c.offer_id
+             WHERE $in_effect
+               AND EXISTS (SELECT 1 FROM entitlement_uses u WHERE u.credit_entitlement_id = c.id)
+               AND NOT EXISTS (SELECT 1 FROM entitlement_units n WHERE n.entitlement_id = c.id)
+               AND (?::text IS NULL OR c.id::text = ?::text)
+               AND position(lower(?::text) in lower(f.child_name)) > 0
+             ORDER BY upper(c.in_effect), f.child_name, c.id LIMIT 50
+        }, ( $want{id} ) x 2, $want{name} // '' )->hashes->to_array;
+    }
+
+    # Why this make-up credit may not book occurrence $resource, or nothing: its stamped version must buy
+    # it, it must be on sale and start before the credit ends, the child must not already be in it, and it
+    # needs room for units_per_acceptance seats. Takes no lock: book_makeup asks it again under them.
+    method makeup_refusal ( $db, $resource ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $version = $self->offer_version($db);
+        return 'This make-up credit does not buy that class.'
+            unless $resource->event_id && $version->buys( $db, $resource->id );
+        return 'That class is not on sale: it has started or is not published.' unless $resource->on_sale($db);
+        my ($start) = $resource->occurrence_window($db);
+        return 'That class starts after this make-up credit ends.' unless $db->query(
+            q{SELECT ?::timestamptz < coalesce(upper(in_effect), 'infinity') FROM entitlements WHERE id = ?},
+            $start, $id )->array->[0];
+        return 'The child already has a place in that class.' if $self->holder_has_place_in( $db, $resource->id );
+        return 'That class has no room.' if $resource->free_for_public($db) < $version->units_per_acceptance;
+        return undef;
+    }
+
+    # The occurrences this credit could book now, soonest first.
+    method makeup_occurrences ($db) {
+        return [ grep { !$self->makeup_refusal( $db, $_ ) } $self->offer_version($db)->covered_resources($db)->@* ];
+    }
+
+    # Books this make-up credit into occurrence $occurrence_id for staff member $by: it takes the version's
+    # units_per_acceptance seats and, under end_of_occurrence, ends with the class. Throws
+    # Registry::DAO::Entitlement::Refused, taking nothing, unless the credit is in effect and holds no
+    # units and makeup_refusal finds nothing wrong. Lock order is the occurrence, then this credit, and never
+    # the session entitlement the credit came from (mark_day locks that one before the credit). Everything
+    # is read again under both locks, so two bookings of one credit cannot both succeed.
+    method book_makeup ( $db, $occurrence_id, $by = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $found = defined $occurrence_id && !ref $occurrence_id && $occurrence_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
+            && Registry::DAO::Resource->find( $db, { id => $occurrence_id } );
+        $refuse->('Choose one of the listed classes') unless $found;
+        my $occurrence = Registry::DAO::Resource->locked( $db, $occurrence_id );
+        $refuse->('This make-up credit is not in effect: it has ended or is not a credit.')
+            unless __PACKAGE__->lock_current( $db, $id ) && $self->is_in_effect($db)
+                && $db->select( 'entitlement_uses', 'count(*)', { credit_entitlement_id => $id } )->array->[0];
+        $refuse->('This make-up credit is booked already.') if $self->unit_count($db);
+        my $why = $self->makeup_refusal( $db, $occurrence );
+        $refuse->($why) if $why;
+
+        my $version = $self->offer_version($db);
+        my %held    = map { $_ => 1 } $occurrence->held_units($db)->@*;
+        $self->take_units( $db, $occurrence->id,
+            ( grep { !$held{$_} } 1 .. $occurrence->capacity )[ 0 .. $version->units_per_acceptance - 1 ] );
+        $self->end_period_at( $db, ( $occurrence->occurrence_window($db) )[1] )
+            if ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence';
+
+        require Registry::DAO::Event;
+        my $event = Registry::DAO::Event->find( $db, { id => $occurrence->event_id } );
+        my $local = $event->local_start($db);
+        $self->_tell_payer( $db, 'Your make-up class is booked',
+            sprintf( "Your child's make-up class is booked: %s on %s (%s).",
+                $db->select( 'projects', 'name', { id => $event->project_id } )->array->[0], $local->{start}, $local->{time_zone} ),
+            $id, booked_by => $by );
+        $tx->commit if $tx;
+        return $self;
     }
 
     # The make-up credits its absences earned and still name, oldest first.
