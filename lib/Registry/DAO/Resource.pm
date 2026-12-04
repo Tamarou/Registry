@@ -115,7 +115,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
             require Registry::DAO::WaitlistEntry;
             # Children in line would get no more offers, and the public could take the seat that is theirs.
             my $queued = Registry::DAO::WaitlistEntry->queued_count( $db, $id );
-            croak sprintf 'The waitlist cannot be turned off while %d %s waiting or have been offered a seat.',
+            croak sprintf 'The waitlist cannot be turned off while %d %s waiting or offered a seat.',
                 $queued, $queued == 1 ? 'child is' : 'children are' if $queued;
         }
         my $row = $db->update( 'resources', \%set, { id => $id }, { returning => '*' } )->expand->hash;

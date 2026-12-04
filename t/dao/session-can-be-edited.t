@@ -119,7 +119,7 @@ subtest 'the waitlist cannot be turned off while children are waiting' => sub {
     }
 
     my $err = do { local $@; eval { $session->update_session_settings( $db, { waitlist => { kind => 'none' } } ) }; $@ };
-    like $err, qr/The waitlist cannot be turned off while 2 children are waiting or have been offered a seat\./, 'refused with the count';
+    like $err, qr/The waitlist cannot be turned off while 2 children are waiting or offered a seat\./, 'refused with the count';
     is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'and it is still a queue';
 
     $session->update_session_settings( $db, { waitlist => { kind => 'queue', offer_hold_hours => 6 } } );
