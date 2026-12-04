@@ -10,6 +10,7 @@ class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
     use Registry::DAO::Resource;
     use Registry::DAO::FamilyMember;
     use Carp qw( croak );
+    use List::Util qw( sum0 );
 
     field $id :param :reader;
     field $holder_user_id :param :reader = undef;             # a person
@@ -1017,6 +1018,77 @@ their failures. It keeps its units and stays in effect while past due.
         $db->insert( 'entitlement_refunds', { %$refund, entitlement_id => $id },
             { on_conflict => undef } );
         return $self;
+    }
+
+    # Takes back $what->{amount} cents of the payment bought through Stripe
+    # intent $what->{payment_intent} that Stripe reports gone, under Stripe id
+    # $what->{id}: a refund, or a lost dispute, which counts the same ($what->{noun}
+    # says which, ended_as the state a booking left with nothing paid ends in).
+    # A cart charge is shared among the entitlements it bought in proportion to what each has not yet had
+    # taken back of its share, rounding down, the leftover cents one each to the largest
+    # remainders (ties: the one created first); an instalment or change payment belongs
+    # to its one entitlement. Each part is recorded against its payment. A
+    # chain that has paid nothing so far ends its current entitlement, reason
+    # the Stripe id. Returns the entitlements it ended. The same id applies once.
+    sub take_back ( $class, $db, $what ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Payment;
+        require Registry::DAO::Notification;
+        my ( $amount, $sid ) = @$what{qw( amount id )};
+        my $payment = $db->query( 'SELECT id, amount_cents, entitlement_id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
+            $what->{payment_intent} )->hash or return [];
+
+        my @entitlements = $payment->{entitlement_id}
+            ? ( scalar $class->find( $db, { id => $payment->{entitlement_id} } ) )
+            : sort { $a->created_at cmp $b->created_at || $a->id cmp $b->id }
+                grep { $_->payment_share_cents } $class->created_by_payment( $db, $payment->{id} );
+        @entitlements = grep { defined } @entitlements;
+        return [] unless @entitlements;
+        # A refund Registry asked for names its entitlement (on the refund, or by the
+        # key it was sent under): that entitlement's alone. Anything else, a
+        # dashboard refund or a dispute, is shared among the payment's entitlements.
+        my $key = Registry::DAO::Payment->refund_key_of( $db, $payment->{id}, $sid ) // '';
+        my ($asked) = $what->{asked} // $key =~ /\Arefund:entitlement:([0-9a-f-]{36}):/;
+        if ( defined $asked && !ref $asked and my ($own) = grep { $_->id eq $asked } @entitlements ) {
+            @entitlements = ($own);
+        }
+        # Another event reporting the same refund or dispute adds nothing.
+        return [] if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
+            $sid, [ map { $_->id } @entitlements ] )->rows;
+
+        my @left  = map {
+            my $l = ( $payment->{entitlement_id} ? $payment->{amount_cents} : $_->payment_share_cents )
+                - Registry::DAO::Payment->refunded_on_payment( $db, $_->id, $payment->{id} );
+            $l > 0 ? $l : 0
+        } @entitlements;
+        my $total = sum0(@left) or return [];
+        if ( $amount > $total ) {
+            # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
+            my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+               . "entitlements' remaining $total cents; $total applied";
+            warn "$message\n";
+            Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
+                "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
+            $amount = $total;
+        }
+        my @part = do { use integer; map { $amount * $_ / $total } @left };
+        my $rest = $amount - sum0(@part);
+        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
+            0 .. $#left )[ 0 .. $rest - 1 ];
+
+        my @ended;
+        for my $i ( 0 .. $#entitlements ) {
+            next unless $part[$i];
+            my $e = $entitlements[$i];
+            # A lost dispute has no Stripe refund; its row is keyed by the dispute id.
+            $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $sid, payment_id => $payment->{id} } );
+            my $head = $e->current($db);
+            next unless $head->money_went_back && $head->paid_cents($db) <= 0;
+            $head->end( $db, $what->{ended_as}, $sid );
+            push @ended, $head;
+        }
+        return \@ended;
     }
 
     # Takes back what was recorded of Stripe refund $stripe_refund_id, which

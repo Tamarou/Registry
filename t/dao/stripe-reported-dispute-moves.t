@@ -82,7 +82,7 @@ sub payment ( $cents, $intent, $tdb = $adb ) {
 
 # An entitlement $payment bought for its whole amount, holding $seats seats of
 # a new occurrence, held by $holder (a new person by default).
-sub booking ( $payment, $seats = 1, $holder = undef ) {
+sub booking ( $payment, $seats = 1, $holder = undef, $share = $payment->amount_cents ) {
     my $occurrence = occurrence();
     my $version = Registry::DAO::Offer->create( $adb, { name => 'Wheel ' . ++$made } )
         ->draft( $adb, offer_terms( $occurrence->id, units_per_acceptance => $seats, per_booking_cap => $seats ) )
@@ -97,7 +97,7 @@ sub booking ( $payment, $seats = 1, $holder = undef ) {
         resource_id         => $occurrence->id,
         units               => $seats,
         payment_id          => $payment->id,
-        payment_share_cents => $payment->amount_cents,
+        payment_share_cents => $share,
     } );
     return ( $e, $occurrence );
 }
@@ -286,27 +286,112 @@ subtest 'a lost dispute on a transferred booking ends the booking it moved to' =
 subtest 'dispute ends only charged entitlements' => sub {
     my $holder = person();
     my $cart   = payment( 4000, "pi_cart_$$" );
-    my ($one)  = booking( $cart, 1, $holder );
-    my ($two)  = booking( $cart, 1, $holder );
+    my ($one)  = booking( $cart, 1, $holder, 2000 );
+    my ($two)  = booking( $cart, 1, $holder, 2000 );
     my ( $other, $occurrence ) = booking( payment( 2000, "pi_other_$$" ), 1, $holder );
 
-    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_cart_$$", 'lost' ) );
+    my $lost = dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_cart_$$", 'lost' );
+    $lost->{data}{object}{amount} = 4000;
+    deliver($lost);
     is reread($one)->state, 'dispute_lost', 'every entitlement the disputed charge bought ends';
     is reread($two)->state, 'dispute_lost', 'both of them';
     is reread($other)->state, 'active', "the same customer's entitlement on another payment does not";
     is $occurrence->free_units($adb), 3, 'and keeps its seat';
 };
 
-subtest 'dispute creates no payment or refund' => sub {
+# A completed payment of $cents for entitlement $e, as an instalment or change payment is.
+sub extra_payment ( $e, $cents, $intent, %more ) {
+    return Registry::DAO::Payment->create( $adb, {
+        user_id => person(), amount_cents => $cents, status => 'completed', stripe_payment_intent_id => $intent,
+        entitlement_id => $e->id, %more,
+    } );
+}
+
+subtest 'a lost dispute on an instalment payment counts like a refund of it' => sub {
+    my ( $e, $occurrence ) = booking( payment( 2000, "pi_ia_$$" ) );
+    extra_payment( $e, 2000, "pi_ib_$$", instalment_seq => 2, instalment_count => 2 );
+    is $e->paid_cents($adb), 4000, 'setup: the checkout and the instalment paid 4000';
+
+    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_ib_$$", 'lost' ) );
+    is reread($e)->state, 'active', 'the instalment lost leaves the checkout payment paid, so the booking stays';
+    is $e->paid_cents($adb), 2000, 'paid so far drops by the instalment';
+
+    deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
+        id => "re_ia_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_ia_$$" } } } );
+    is reread($e)->state, 'refunded', 'refunding the checkout payment then takes paid to 0 and ends it';
+
+    my ($f) = booking( payment( 2000, "pi_ic_$$" ) );
+    extra_payment( $f, 2000, "pi_id_$$", instalment_seq => 2, instalment_count => 2 );
+    deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
+        id => "re_ic_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_ic_$$" } } } );
+    is reread($f)->state, 'active', 'setup: a refunded checkout payment alone leaves the instalment paid';
+    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_id_$$", 'lost' ) );
+    my $after = reread($f);
+    is $after->state,        'dispute_lost',  'the lost dispute of the last paid instalment ends it';
+    is $after->ended_reason, "dp_pi_id_$$",   'naming the dispute';
+    is $adb->query( 'SELECT count(*) FROM entitlement_refunds WHERE stripe_refund_id = ?', "dp_pi_id_$$" )->array->[0], 1,
+        'recorded once, under the dispute id';
+};
+
+subtest 'a lost dispute on a change payment counts like a refund of it' => sub {
+    my ( $old, $occurrence ) = booking( payment( 2000, "pi_ca_$$" ) );
+    $old->end( $adb, 'transferred', 'moved' );
+    my ( undef, $ends ) = $occurrence->occurrence_window($adb);
+    my $new = Registry::DAO::Entitlement->grant( $adb, {
+        holder_user_id => person(), offer_version_id => $old->offer_version_id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => $ends, resource_id => $occurrence->id, units => 1,
+        transferred_from_entitlement_id => $old->id } );
+    extra_payment( $new, 1000, "pi_cb_$$", metadata => { purpose => 'change' } );
+    is $new->paid_cents($adb), 3000, 'setup: the chain has paid 2000 and a 1000 difference';
+
+    my $event = dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_cb_$$", 'lost' );
+    $event->{data}{object}{amount} = 1000;
+    deliver($event);
+    is reread($new)->state, 'active', 'a lost change payment leaves the earlier payment paid, so the booking stays';
+    is $new->paid_cents($adb), 2000, 'paid so far drops by the difference';
+
+    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_ca_$$", 'lost' ) );
+    my $after = reread($new);
+    is $after->state,        'dispute_lost', 'the lost dispute of the original payment ends the booking it moved to';
+    is $after->ended_reason, "dp_pi_ca_$$",  'naming the dispute';
+    is reread($old)->state,  'transferred',  'the transferred entitlement keeps how it ended';
+};
+
+subtest 'a lost dispute that leaves money paid keeps the booking' => sub {
+    my ( $e, $occurrence ) = booking( payment( 2000, "pi_ka_$$" ) );
+    extra_payment( $e, 2000, "pi_kb_$$", instalment_seq => 2, instalment_count => 3 );
+    extra_payment( $e, 2000, "pi_kc_$$", instalment_seq => 3, instalment_count => 3 );
+
+    my $event = dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_kb_$$", 'lost' );
+    $event->{id} = "evt_kb_$$";
+    deliver($event);
+    is reread($e)->state, 'active', 'it stays in effect';
+    is $occurrence->free_units($adb), 3, 'holding its seat';
+    is $e->paid_cents($adb), 4000, 'paid so far dropped by the disputed 2000';
+
+    Test::Registry::StripeWebhook::post_connect( $t, {%$event} );
+    $minion->perform_jobs;
+    drive( move_run("evt_kb_$$") );
+    is $e->refunded_cents($adb), 2000, 'a replay of the event takes back nothing more';
+
+    deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
+        id => "re_kb_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_kb_$$" } } } );
+    is $e->refunded_cents($adb), 2000, 'a refund of the same payment after its dispute takes back no more than was paid';
+    is $e->paid_cents($adb), 4000, 'paid so far is unchanged';
+    is reread($e)->state, 'active', 'and the booking stays';
+};
+
+subtest 'dispute creates no payment or Stripe refund' => sub {
     my $paid = payment( 2000, "pi_nocharge_$$" );
     my ($e) = booking($paid);
     my $row = $adb->query( 'SELECT * FROM payments WHERE id = ?', $paid->id )->hash;
-    my ( $payments, $refunds ) = ( count('payments'), count('entitlement_refunds') );
+    my $payments = count('payments');
 
     deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_nocharge_$$", 'lost' ) );
     is reread($e)->state, 'dispute_lost', 'the lost dispute ends it';
     is count('payments'), $payments, 'no payment is created';
-    is count('entitlement_refunds'), $refunds, 'no refund is recorded';
+    is_deeply $adb->query( 'SELECT stripe_refund_id, amount_cents FROM entitlement_refunds WHERE entitlement_id = ?', $e->id )->arrays->to_array,
+        [ [ "dp_pi_nocharge_$$", 2000 ] ], 'only the lost dispute is recorded against it, under the dispute id, no Stripe refund';
     is_deeply $adb->query( 'SELECT * FROM payments WHERE id = ?', $paid->id )->hash, $row,
         'the disputed payment is unchanged';
     is stripe_jobs(), 0, 'and no PaymentIntent or refund is queued with Stripe';
