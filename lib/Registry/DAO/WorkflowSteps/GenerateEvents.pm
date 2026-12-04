@@ -114,14 +114,15 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         my $offset = $self->day_name_to_offset($_);
         defined $offset ? ( $offset + 1 => $schedule->{$_} ) : ()
     } keys %$schedule;
+    # A program type's standard times are { start, end } with no weekdays:
+    # such a schedule runs every day of the weeks.
+    %start_on = map { $_ => $schedule->{start} } 1 .. 7 if !%start_on && defined $schedule->{start};
     return { error => "$location->{name} has no weekly schedule to make its days from" } unless %start_on;
 
-    # Resource->create_session takes one start time for all of a session's days.
-    my ( $start, @other ) = sort { $a cmp $b } keys %{ { reverse %start_on } };
-    return { error => "$location->{name} starts at different times on different days; add it as separate sessions in session setup" }
-        if @other;
-    return { error => "$location->{name}'s start time is not a local time like 15:30" }
-        unless $start =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
+    for my $start ( values %start_on ) {
+        return { error => "$location->{name}'s start time is not a local time like 15:30" }
+            unless ( $start // '' ) =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
+    }
 
     my $first = $self->parse_start_date( $params->{start_date} );
     my @days  = grep { $start_on{ $_->day_of_week } }
@@ -137,7 +138,7 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         location_id => $location->{id},
         teacher_id  => $teacher_id,
         days        => [ map { $_->ymd } @days ],
-        start       => $start,
+        start       => \%start_on,
         # The old generator's length for every day.
         minutes     => 60,
     } ) };

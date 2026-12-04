@@ -130,26 +130,54 @@ subtest 'no sessions or pricing plans rows are written' => sub {
     is_deeply [ $count->() ], \@before, 'sessions, session_events and pricing_plans counts are unchanged';
 };
 
-# Resource->create_session gives every day of a session one start time.
-subtest 'a location whose days start at different times is refused, and nothing is made' => sub {
-    my $project = Registry::DAO::Project->create( $db, { name => 'Wheel Club', status => 'published', metadata => {} } );
-    my ( $fine, $mixed ) = ( location('The Shed'), location('The Yard') );
-    my $run = $workflow->new_run($db);
+subtest 'a location whose days start at different times gets each day its own time' => sub {
+    my $project  = Registry::DAO::Project->create( $db, { name => 'Wheel Club', status => 'published', metadata => {} } );
+    my $location = location('The Yard');
+    my $run      = $workflow->new_run($db);
     $run->update_data( $db, {
         project_id => $project->id, project_name => $project->name, user_id => $admin->id,
         configured_locations => [
-            { id => $fine->id,  name => $fine->name,  capacity => 5, schedule => { monday => '10:00' } },
-            { id => $mixed->id, name => $mixed->name, capacity => 5, schedule => { monday => '10:00', friday => '16:00' } },
+            { id => $location->id, name => $location->name, capacity => 5, schedule => { monday => '10:00', friday => '16:00' } },
         ],
     } );
     my $result = $step->process( $db, {
-        confirm_generation => 1, generation_params => { start_date => $monday->ymd, duration_weeks => 1 },
+        confirm_generation => 1, generation_params => { start_date => $monday->ymd, duration_weeks => 2 },
     }, $run );
-    is_deeply $result->{errors},
-        ['The Yard starts at different times on different days; add it as separate sessions in session setup'],
-        'the step stays and says why';
-    is scalar Registry::DAO::Resource->sessions_of( $db, $project->id )->@*, 0,
-        'and the location before it was not made either, so sending again cannot make it twice';
+    ok !$result->{errors}, 'generation succeeded' or diag 'errors: ' . join '; ', ( $result->{errors} // [] )->@*;
+
+    my ($session) = Registry::DAO::Resource->sessions_of( $db, $project->id )->@*;
+    my $days = $db->query( q{
+        SELECT to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD HH24:MI') AS local
+          FROM events e JOIN locations l ON l.id = e.location_id
+         WHERE e.session_resource_id = ? ORDER BY e.time
+    }, $session->id )->hashes->map( sub { $_->{local} } )->to_array;
+    is_deeply $days, [ map { $monday->clone->add( days => $_->[0] )->ymd . " $_->[1]" } [ 0, '10:00' ], [ 4, '16:00' ], [ 7, '10:00' ], [ 11, '16:00' ] ],
+        'Mondays at 10:00 and Fridays at 16:00, in one session';
+};
+
+# The seeded summer-camp type's standard times are { start, end }, no weekdays.
+subtest 'a schedule with times but no weekdays runs every day of the weeks' => sub {
+    my $project  = Registry::DAO::Project->create( $db, { name => 'Camp Clay', status => 'published', metadata => {} } );
+    my $location = location('The Field');
+    my $run      = $workflow->new_run($db);
+    $run->update_data( $db, {
+        project_id => $project->id, project_name => $project->name, user_id => $admin->id,
+        configured_locations => [
+            { id => $location->id, name => $location->name, capacity => 5, schedule => { start => '09:00', end => '16:00' } },
+        ],
+    } );
+    my $result = $step->process( $db, {
+        confirm_generation => 1, generation_params => { start_date => $monday->ymd, duration_weeks => 2 },
+    }, $run );
+    ok !$result->{errors}, 'generation succeeded' or diag 'errors: ' . join '; ', ( $result->{errors} // [] )->@*;
+
+    my ($session) = Registry::DAO::Resource->sessions_of( $db, $project->id )->@*;
+    my $days = $db->query( q{
+        SELECT to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD HH24:MI') AS local
+          FROM events e JOIN locations l ON l.id = e.location_id
+         WHERE e.session_resource_id = ? ORDER BY e.time
+    }, $session->id )->hashes->map( sub { $_->{local} } )->to_array;
+    is_deeply $days, [ map { $monday->clone->add( days => $_ )->ymd . ' 09:00' } 0 .. 13 ], 'fourteen days, each at 09:00';
 };
 
 subtest 'a teacher who is not a user here is refused with the form shown again' => sub {
