@@ -94,50 +94,45 @@ my %TEMPLATES = (
         if (@lines) {
             my $items = join '', map { '<li style="color:#333333;line-height:1.6;margin-bottom:8px;">'
                 . _escape_html($_) . '</li>' } @lines;
+            my $total_html = length $amount ? qq{<p style="color:#333333;line-height:1.6;"><strong>Total:</strong> $amount</p>} : '';
+            my $total_text = length $amount ? "Total: $v{amount}\n\n" : '';
             my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">Booking Confirmed</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
 <p style="color:#333333;line-height:1.6;">Your booking is confirmed:</p>
 <ul>$items</ul>
+$total_html
 <p style="color:#333333;line-height:1.6;">We look forward to seeing you!</p>
 END
             my $text = "Booking Confirmed\n\nHello " . ( $v{name} // '' ) . ",\n\nYour booking is confirmed:\n\n"
-                . join( '', map {"  - $_\n\n"} @lines ) . "We look forward to seeing you!\n";
+                . join( '', map {"  - $_\n\n"} @lines ) . $total_text . "We look forward to seeing you!\n";
             return ( $html, $text );
         }
+
+        # A row with no value is left out, not printed empty.
+        my @rows = grep { length( $_->[1] // '' ) } (
+            [ 'Child'     => $v{child_name}   ], [ 'Session'  => $v{session_name} ],
+            [ 'First day' => $v{first_day}    ], [ 'Last day' => $v{last_day}     ],
+            [ 'Location'  => $v{location}     ], [ 'Amount'   => $v{amount}       ],
+        );
+        my $rows_html = join '', map {
+            my $bold = $_->[0] eq 'Session' ? 'font-weight:bold;' : '';
+            '  <tr><td style="color:#666666;width:120px;">' . $_->[0] . ':</td><td style="color:#333333;' . $bold . '">'
+                . _escape_html( $_->[1] ) . "</td></tr>\n"
+        } @rows;
+        my $rows_text = join '', map { sprintf "  %-10s %s\n", "$_->[0]:", $_->[1] } @rows;
 
         my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">Booking Confirmed</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
 <p style="color:#333333;line-height:1.6;">Your booking is confirmed:</p>
 <table cellpadding="8" cellspacing="0" style="width:100%;background-color:#f8f9fa;border-radius:4px;margin:16px 0;">
-  <tr><td style="color:#666666;width:120px;">Child:</td><td style="color:#333333;">$child</td></tr>
-  <tr><td style="color:#666666;">Session:</td><td style="color:#333333;font-weight:bold;">$session</td></tr>
-  <tr><td style="color:#666666;">First day:</td><td style="color:#333333;">$first</td></tr>
-  <tr><td style="color:#666666;">Last day:</td><td style="color:#333333;">$last</td></tr>
-  <tr><td style="color:#666666;">Location:</td><td style="color:#333333;">$location</td></tr>
-  <tr><td style="color:#666666;">Amount:</td><td style="color:#333333;">$amount</td></tr>
-</table>
+$rows_html</table>
 <p style="color:#333333;line-height:1.6;">We look forward to seeing you!</p>
 END
 
-        my %raw = map { $_ => $v{$_} // '' } qw( name child_name session_name first_day last_day location amount );
-        my $text = <<"END";
-Booking Confirmed
-
-Hello $raw{name},
-
-Your booking is confirmed:
-
-  Child:     $raw{child_name}
-  Session:   $raw{session_name}
-  First day: $raw{first_day}
-  Last day:  $raw{last_day}
-  Location:  $raw{location}
-  Amount:    $raw{amount}
-
-We look forward to seeing you!
-END
+        my $text = "Booking Confirmed\n\nHello " . ( $v{name} // '' ) . ",\n\nYour booking is confirmed:\n\n"
+            . $rows_text . "\nWe look forward to seeing you!\n";
         return ($html, $text);
     },
 
@@ -346,7 +341,9 @@ END
         my $body    = _escape_html($v{body}    // '');
 
         # A message about a payment or a booking can carry the link to act on it.
-        my @links = grep { length $_->[1] } ( [ 'Pay here', $v{pay_link} // '' ], [ 'Open your booking', $v{run_url} // '' ] );
+        # Only an absolute http(s) URL becomes a link; anything else is dropped.
+        my @links = grep { ( $_->[1] // '' ) =~ m{\Ahttps?://[^\s]+\z}i }
+            ( [ 'Pay here', $v{pay_link} ], [ 'Open your booking', $v{run_url} ] );
         my $links_html = join '', map {
             my $url = _escape_html( $_->[1] );
             qq{<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">$_->[0]</a></p>\n}

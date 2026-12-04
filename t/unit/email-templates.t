@@ -179,3 +179,25 @@ subtest 'a template naming enrollment fails' => sub {
     eval { Registry::Email::Template->render( enrollment_confirmation => %V, enrollment_id => 'e1' ) };
     like $@, qr/enrollment/i, 'a variable keyed on an enrollment is refused';
 };
+
+subtest 'a confirmation leaves out rows it has no value for' => sub {
+    my $out = Registry::Email::Template->render( enrollment_confirmation =>
+        name => 'Pat', session_name => 'Robot Club', first_day => '2027-06-07' );
+    for my $label (qw( Child Amount Location )) {
+        unlike $out->{html}, qr/\Q$label:\E/, "html has no empty $label row";
+        unlike $out->{text}, qr/\Q$label:\E/, "text has no empty $label row";
+    }
+    like $out->{html}, qr/Robot Club/, 'but keeps the rows it has';
+    like $out->{text}, qr/First day: 2027-06-07/, 'in text too';
+    unlike $out->{text}, qr/Last day:/, 'and drops the missing last day';
+};
+
+subtest 'an empty or relative pay link shows no button' => sub {
+    for my $link ( '', '/session-checkout/r1/pay', 'javascript:alert(1)', 'ftp://x.test/pay' ) {
+        my $out = Registry::Email::Template->render( message_notification => name => 'Pat', subject => 'S', body => 'B', pay_link => $link );
+        unlike $out->{html}, qr/Pay here/, "no button for '$link'";
+        unlike $out->{text}, qr/Pay here/, "no text link for '$link'";
+    }
+    my $ok = Registry::Email::Template->render( message_notification => name => 'Pat', subject => 'S', body => 'B', pay_link => 'https://x.test/pay' );
+    like $ok->{html}, qr/Pay here/, 'an absolute https link gets the button';
+};

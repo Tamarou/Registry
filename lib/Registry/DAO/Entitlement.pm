@@ -450,7 +450,7 @@ their failures. It keeps its units and stays in effect while past due.
             "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
             . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
         $self->_mail_payer( $db, $invoice_id, $what, 'Your instalment could not be collected',
-            "Your $what could not be collected. Pay it here: $url.$deadline", $url );
+            "Your $what could not be collected." . ( length $url ? " Pay it here: $url." : '' ) . $deadline, $url );
         return $kind eq 'grace' ? 'grace' : 'kept';
     }
 
