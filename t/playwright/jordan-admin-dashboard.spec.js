@@ -146,6 +146,8 @@ test.describe('Jordan admin dashboard journey', () => {
     // A 200 of nothing is not an export. The header row names the columns, so
     // its absence means the endpoint answered without the data behind it.
     const csv = await response.text();
-    expect(csv.split('\n')[0], 'the CSV has a header row').toMatch(/,/);
+    expect(csv.split('\n')[0], 'the CSV has the entitlement columns').toMatch(/"child","offer","paid_cents","session","state"/);
+    expect(csv, 'and the seeded booking, paid in full').toContain(`${testData.child_name}`);
+    expect(csv).toContain('"30000"');
   });
 });

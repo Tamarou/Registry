@@ -10,10 +10,13 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::User;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking pending_request );
 use Mojo::Home;
 use YAML::XS qw(Load);
 
@@ -34,14 +37,24 @@ $t->app->helper(dao => sub { $dao });
 # Create admin user and fake auth for all requests
 my $admin = Registry::DAO::User->create($dao->db, {
     name      => 'Admin User',
-    username  => 'dashboard_admin',
-    email     => 'dashboard_admin@example.com',
+    username  => 'dashboard_workflow_admin_' . $$,
+    email     => "dashboard_workflow_admin_$$\@example.com",
     user_type => 'admin',
 });
+
+# Signed in as the admin: deciding a request is the admin's, so the queue offers its links to one.
+join_tenant( $dao, $admin );
+authenticate_as( $t, $admin );
 
 # Bypass auth by overriding require_auth and require_role helpers
 $t->app->helper(require_auth => sub { 1 });
 $t->app->helper(require_role => sub { 1 });
+
+# One pending refund request, so the approval queue has something to show.
+my $session = make_session( $dao->db );
+my ( $payer, $child ) = family_with_child( $dao->db, child_name => 'Queued Kid' );
+my ($booking) = paid_booking( $dao->db, $session, session_offer( $dao->db, $session ), $payer, $child, 9000 );
+my $request = pending_request( $dao->db, $booking, $payer );
 
 # ============================================================
 # Workflow structure
@@ -67,7 +80,9 @@ subtest 'GET /admin/dashboard renders full dashboard' => sub {
     $t->get_ok('/admin/dashboard')
       ->status_is(200)
       ->content_like(qr/<html/i, 'full page has layout')
-      ->content_like(qr/Admin Dashboard/i, 'has dashboard title');
+      ->content_like(qr/Admin Dashboard/i, 'has dashboard title')
+      ->content_like(qr{href="/entitlement-decision"}, 'links to the approval workflow')
+      ->content_like(qr/1 pending/i, 'with the count waiting');
 };
 
 # ============================================================
@@ -106,17 +121,21 @@ subtest 'non-HTMX GET with section returns section content' => sub {
 # HTMX GET for different sections
 # ============================================================
 
-subtest 'HTMX sections: todays_events, waitlist, notifications' => sub {
+subtest 'HTMX sections: todays_events, waitlist, notifications, pending requests' => sub {
     my ($workflow) = $dao->find(Workflow => { slug => 'admin-dashboard' });
     my $run = $workflow->latest_run($dao->db);
     my $step = $run->latest_step($dao->db) || $workflow->first_step($dao->db);
     my $base = "/admin-dashboard/${\$run->id}/${\$step->slug}";
 
-    for my $section (qw(todays_events waitlist_management recent_notifications)) {
+    for my $section (qw(todays_events waitlist_management recent_notifications pending_requests)) {
         $t->get_ok("$base?section=$section" => { 'HX-Request' => 'true' })
           ->status_is(200);
         $t->content_unlike(qr/<html/i, "$section returns fragment");
     }
+
+    $t->get_ok("$base?section=pending_requests" => { 'HX-Request' => 'true' })
+      ->content_like(qr/Queued Kid/, 'the queue names the child')
+      ->content_like(qr{/entitlement-decision\?request_id=\Q${\$request->id}\E}, 'and links to the decision');
 };
 
 done_testing;

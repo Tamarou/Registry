@@ -12,8 +12,7 @@ use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::Tenant;
-use Registry::DAO::Session;
-use Registry::DAO::PricingPlan;
+use Test::Registry::Sessions qw( make_session session_offer );
 use Registry::DAO::WorkflowSteps::Payment;
 
 my $test_db     = Test::Registry::DB->new;
@@ -55,17 +54,8 @@ subtest 'the checkout refusal does not offer a route that records nothing' => su
 # a tenant running free programmes legitimately has no Connect account, and the
 # publish gate lets them publish without one.
 sub a_priced_published_session () {
-    state $n = 0;
-    $n++;
-    my $session = Registry::DAO::Session->create( $db, {
-        name => "Unsellable Week $n", start_date => '2026-01-01',
-        end_date => '2026-12-31', status => 'published', capacity => 10,
-        metadata => {},
-    } );
-    Registry::DAO::PricingPlan->create( $db, {
-        session_id => $session->id, plan_name => "Plan $n",
-        amount_cents => 5000, currency => 'USD',
-    } );
+    my $session = make_session( $db );
+    session_offer( $db, $session, price_cents => 5000 );
     return $session;
 }
 

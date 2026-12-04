@@ -405,7 +405,9 @@ sub alerts_for ($payment) { $studio->query( q{SELECT count(*) FROM notifications
 sub refunds_of ($payment) { scalar keys %{ Registry::DAO::Payment->find( $studio, { id => $payment->id } )->metadata->{recorded_refunds} // {} } }
 
 subtest 'a return from Stripe to a refused run does not rewind it, and the late payment is refunded once' => sub {
-    my ( $run, $payment ) = refused_and_paid( one_time_booking('required') );
+    my $c = one_time_booking('required');
+    my $paid = $c->{entitlement}->paid_cents($studio);
+    my ( $run, $payment ) = refused_and_paid($c);
     my $pi = $payment->stripe_payment_intent_id;
     # Stripe's return GET names the pay step and the intent; the person is usually back before the webhook.
     settle( reload($run)->process( $studio, $change->get_step( $studio, { slug => 'pay' } ), { payment_intent_id => $pi } ) );
@@ -415,6 +417,9 @@ subtest 'a return from Stripe to a refused run does not rewind it, and the late 
     is refunds_of($payment), 1, 'the late payment is refunded';
     is alerts_for($payment), 1, 'and the admins are told once';
     ok reload($run)->completed($studio), 'and the run is still finished';
+    is Registry::DAO::Payment->find( $studio, { id => $payment->id } )->entitlement_id, $c->{entitlement}->id,
+        'the late payment is the booking\'s own, as the refund against it is';
+    is $c->{entitlement}->paid_cents($studio), $paid, 'so what the booking has paid is unchanged by a charge refunded in full';
 };
 
 subtest 'a late refund that keeps failing reaches the admins on the last attempt' => sub {

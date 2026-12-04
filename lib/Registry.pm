@@ -215,6 +215,11 @@ class Registry :isa(Mojolicious) {
                 return;
             }
 
+            # A cell a spreadsheet would read as a formula (a name someone typed as =HYPERLINK(...)) is prefixed with
+            # a quote, which the spreadsheet shows as text. shortcut: a negative number is quoted too; exports carry
+            # none today, and a typed column would be the place to tell the two apart.
+            my $cell = sub ($val) { !defined $val ? '' : $val =~ /\A[=+\-@\t\r]/ ? "'$val" : $val };
+
             # Create CSV object with proper configuration
             my $csv = Text::CSV_XS->new({
                 binary => 1,
@@ -243,10 +248,7 @@ class Registry :isa(Mojolicious) {
                         my $chunk_content = '';
                         for my $j ($i..$end) {
                             my $row = $data->[$j];
-                            my @values = map {
-                                my $val = $row->{$_};
-                                defined $val ? $val : '';
-                            } @headers;
+                            my @values = map { $cell->( $row->{$_} ) } @headers;
 
                             $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                             $chunk_content .= $csv->string . "\n";
@@ -268,10 +270,7 @@ class Registry :isa(Mojolicious) {
 
                     # Generate data rows
                     for my $row (@$data) {
-                        my @values = map {
-                            my $val = $row->{$_};
-                            defined $val ? $val : '';
-                        } @headers;
+                        my @values = map { $cell->( $row->{$_} ) } @headers;
 
                         $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                         $csv_content .= $csv->string . "\n";
@@ -1096,9 +1095,8 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/enrollment_trends')->to('admin_dashboard#enrollment_trends')->name('admin_dashboard_enrollment_trends');
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
-        $admin->get('/dashboard/pending_drop_requests')->to('admin_dashboard#pending_drop_requests')->name('admin_dashboard_pending_drop_requests');
+        $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
         $admin->post('/dashboard/process_drop_request')->to('workflows#start_workflow' => { workflow => 'admin-drop-approval' })->name('admin_dashboard_process_drop_request');
-        $admin->get('/dashboard/pending_transfer_requests')->to('admin_dashboard#pending_transfer_requests')->name('admin_dashboard_pending_transfer_requests');
         $admin->post('/dashboard/process_transfer_request')->to('workflows#start_workflow' => { workflow => 'admin-transfer-approval' })->name('admin_dashboard_process_transfer_request');
 
         # Offboarding. A departed staff member has to lose access without losing
