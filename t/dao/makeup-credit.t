@@ -193,4 +193,89 @@ subtest 'the database keeps a credit link on absences only' => sub {
     } qr/entitlement_uses_credit_only_absent/, 'a present mark cannot carry a credit';
 };
 
+subtest 'a correction racing a booking is refused or the booking fails' => sub {
+    my ( $e, $days, $parent ) = booking( makeup( makeup_offer() ) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    my ($credit) = $e->makeup_credits($db)->@*;
+    my $class = make_session($db);
+    my $uri   = $test_db->uri;
+    pipe( my $r, my $w ) or die "pipe: $!";
+    # The booker locks the credit as book_makeup must, and takes a seat, uncommitted.
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    Registry::DAO::Entitlement->lock_current( $adb, $credit->id );
+    $credit->take_units( $adb, $class->id, 1 );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid    = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        close $r;
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        my $out = eval { $e->mark_day( $bdb, $days->[0], 'present', $teacher ); 'corrected' } // "refused: $@";
+        print $w $out;
+        close $w;
+        POSIX::_exit(0);
+    }
+    close $w;
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    $tx->commit;
+    reap($pid);
+    my $said = do { local $/; readline $r };
+    ok $blocked, 'the correction waits for the booking of the credit';
+    like $said, qr/^refused: .*booked/, 'then is refused';
+    my $after = reload($credit);
+    is $after->state, 'active', 'the credit is not ended';
+    is $after->unit_count($db), 1, 'and keeps its seat';
+    is_deeply $e->day_marks($db), { $days->[0] => 'absent' }, 'and the day stays absent';
+};
+
+subtest 'a booking not yet in effect cannot be marked' => sub {
+    my $session = make_session($db);
+    my @days    = map { $_->{id} } $session->session_days($db)->@*;
+    my $parent  = person();
+    my $kid     = Registry::DAO::FamilyMember->create( $db,
+        { family_id => $parent, child_name => 'Kid ' . ++$made, birth_date => '2018-05-01' } )->id;
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Term ' . ++$made } )
+        ->draft( $db, offer_terms( $session->id, policies => { refund => { kind => 'none' }, use => makeup( makeup_offer() ) } ) )
+        ->publish($db);
+    my $e = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid, payer_user_id => $parent,
+        offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at   => $db->query(q{SELECT (now() + interval '7 days')::text})->array->[0],
+        ends_at     => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1,
+    } );
+    ok !$e->is_in_effect($db), 'it is not in effect now';
+    throws_ok { $e->mark_day( $db, $days[0], 'absent', $teacher ) } 'Registry::DAO::Entitlement::Refused',
+        'a mark is refused';
+    is scalar $e->makeup_credits($db)->@*, 0, 'and no credit is made';
+    is_deeply $e->day_marks($db), {}, 'and nothing is marked';
+};
+
+subtest 'the unavailable make-up alert is sent once per booking' => sub {
+    my $unpublished = Registry::DAO::Offer->create( $db, { name => 'Not yet ' . ++$made } );
+    my ( $e, $days ) = booking( { kind => 'makeup', offer_id => $unpublished->id, credit_days => 30 } );
+    my $alerts = sub ($x) {
+        $db->select( 'notifications', 'id', { user_id => $admin, message => { -like => '%' . $x->id . '%' } } )->rows;
+    };
+    $e->mark_day( $db, $_, 'absent', $teacher ) for @$days;
+    is $alerts->($e), 1, 'three absences alert the admins once';
+    my ( $e2, $days2 ) = booking( { kind => 'makeup', offer_id => $unpublished->id, credit_days => 30 } );
+    $e2->mark_day( $db, $days2->[0], 'absent', $teacher );
+    is $alerts->($e2), 1, 'another booking is alerted on its own';
+};
+
+subtest 'correcting an absence tells the payer the credit ended' => sub {
+    my ( $e, $days, $parent ) = booking( makeup( makeup_offer() ) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    my $told = sub { $db->select( 'notifications', 'id', { user_id => $parent, subject => { -like => '%make-up%ended%' } } )->rows };
+    is $told->(), 0, 'not told before the correction';
+    $e->mark_day( $db, $days->[0], 'present', $teacher );
+    is $told->(), 1, 'told once the credit has ended';
+};
+
 done_testing;

@@ -728,8 +728,9 @@ their failures. It keeps its units and stays in effect while past due.
         $refuse->('A day is marked present or absent.')
             unless defined $mark && !ref $mark && ( $mark eq 'present' || $mark eq 'absent' );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-        $refuse->('This booking is not in effect: it has ended or been refunded.')
-            unless __PACKAGE__->lock_current( $db, $id );
+        # lock_current also admits one that starts later; marking needs it in effect now.
+        $refuse->('This booking is not in effect: it has ended, been refunded or not started.')
+            unless __PACKAGE__->lock_current( $db, $id ) && $self->is_in_effect($db);
         my $use  = $self->offer_version($db)->policies->{use} // {};
         my $kind = $use->{kind} // '';
         $refuse->("This booking's offer does not record attendance.")
@@ -744,9 +745,16 @@ their failures. It keeps its units and stays in effect while past due.
         my $credit_id = ( $db->select( 'entitlement_uses', 'credit_entitlement_id',
             { entitlement_id => $id, event_id => $event_id } )->array // [] )->[0];
         if ( $mark eq 'present' && $credit_id ) {
+            # Lock order is this entitlement, then the credit: Task 35's book_makeup must lock
+            # the resource, then the credit, and never this session entitlement.
+            __PACKAGE__->lock_current( $db, $credit_id );
             my $credit = __PACKAGE__->find( $db, { id => $credit_id } );
             $refuse->('This absence cannot be changed: its make-up credit is booked.') if $credit->unit_count($db);
-            $credit->end( $db, 'expired', 'absence corrected' ) if $credit->state eq 'active';
+            if ( $credit->state eq 'active' ) {
+                $credit->end( $db, 'expired', 'absence corrected' );
+                $self->_tell_payer( $db, 'Your make-up class credit has ended',
+                    'The absence was corrected to present, so its make-up class credit has ended.', $credit_id );
+            }
             $credit_id = undef;
         }
         elsif ( $mark eq 'absent' && !$credit_id && $kind eq 'makeup' ) {
@@ -779,9 +787,8 @@ their failures. It keeps its units and stays in effect while past due.
         my $version = $offer && $offer->current_version($db);
         my ($plan)  = $version ? grep { $_->{kind} eq 'one_time' } $version->payment_plans($db)->@* : ();
         unless ($plan) {
-            Registry::DAO::Notification->alert_admins( $db, 'A make-up credit could not be made',
-                "An absence should have earned a make-up credit, but its offer has no current version with a one-time plan. (Entitlement $id.)",
-                { entitlement_id => $id, why => 'makeup_unavailable' } );
+            __PACKAGE__->_tell_once( $db, $id, undef, 'makeup_unavailable', 'A make-up credit could not be made',
+                'An absence should have earned a make-up credit, but its offer has no current version with a one-time plan.' );
             return undef;
         }
         my ( $starts, $ends ) = $db->query( 'SELECT now(), now() + make_interval(days => ?)', $use->{credit_days} )->array->@*;
@@ -794,19 +801,23 @@ their failures. It keeps its units and stays in effect while past due.
             offer_version_id => $version->id, payment_plan_id => $plan->{id},
             starts_at => $starts, ends_at => $ends,
         } );
-        if ( my $payer = $payer_user_id // $holder_user_id ) {
-            my $who = $holder_family_member_id
-                ? Registry::DAO::FamilyMember->find( $db, { id => $holder_family_member_id } )->child_name
-                : 'You';
-            Registry::DAO::Notification->create( $db, {
-                user_id => $payer, type => 'general', channel => 'email',
-                subject => 'A make-up class credit',
-                message => sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the studio to book it.',
-                    $who, $use->{credit_days} ),
-                metadata => { entitlement_id => $id, credit_entitlement_id => $credit->id },
-            } );
-        }
+        my $who = $holder_family_member_id
+            ? Registry::DAO::FamilyMember->find( $db, { id => $holder_family_member_id } )->child_name
+            : 'You';
+        $self->_tell_payer( $db, 'A make-up class credit',
+            sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the studio to book it.',
+                $who, $use->{credit_days} ), $credit->id );
         return $credit->id;
+    }
+
+    # Emails whoever pays for it (or holds it) about make-up credit $credit_id; nobody to tell, no email.
+    method _tell_payer ( $db, $subject, $message, $credit_id ) {
+        require Registry::DAO::Notification;
+        my $payer = $payer_user_id // $holder_user_id or return;
+        Registry::DAO::Notification->create( $db, {
+            user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
+            metadata => { entitlement_id => $id, credit_entitlement_id => $credit_id },
+        } );
     }
 
     # The make-up credits its absences earned and still name, oldest first.
