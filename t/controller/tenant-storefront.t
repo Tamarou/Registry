@@ -18,6 +18,8 @@ use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
 use Mojo::Home;
 use YAML::XS qw(Load);
 
@@ -96,6 +98,18 @@ my $full = session_at( 45, name => 'Week 3 - Full', capacity => 2,
     waitlist => { kind => 'queue', offer_hold_hours => 24 } );
 take_seat($full, session_offer($db, $full, price_cents => 30000)) for 1 .. 2;
 
+# A seat is free, but a child waits in line for it: it is owed to them, not the public.
+my $owed = session_at( 55, name => 'Week 5 - Owed', capacity => 2,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+session_offer($db, $owed, price_cents => 30000);
+my $waiting_parent = Test::Registry::Fixtures::create_user($db, { username => 'sf_waiting_parent' });
+Registry::DAO::WaitlistEntry->join($db, {
+    resource_id      => $owed->id,
+    family_member_id => Registry::DAO::FamilyMember->create($db, {
+        family_id => $waiting_parent->id, child_name => 'Waiting Kid', birth_date => '2016-01-01' })->id,
+    payer_user_id    => $waiting_parent->id,
+});
+
 # Never listed: no published version, already started, and a draft program's.
 session_at( 50, name => 'Week 4 - Unpriced', capacity => 12 );
 
@@ -169,6 +183,21 @@ subtest 'a session with no published version is not listed' => sub {
 subtest 'a started session is not listed' => sub {
     $t->get_ok('/tenant-storefront')->status_is(200)
       ->content_unlike(qr/Week 0 - Started/);
+};
+
+subtest 'a seat owed to a waiting child is not shown free' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $entry = entry('Week 5 - Owed')->all_text;
+    like $entry, qr/Join the waitlist/, 'the public is offered the line';
+    unlike $entry, qr/spots? left/, 'not a free seat';
+};
+
+subtest 'an unpublished session is not listed' => sub {
+    my $hidden = session_at( 70, name => 'Week 7 - Hidden', capacity => 12 );
+    session_offer($db, $hidden, price_cents => 30000);
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_like(qr/Week 7 - Hidden/);
+    $hidden->set_session_published($db, 0);
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_unlike(qr/Week 7 - Hidden/);
 };
 
 subtest 'a draft program is not listed' => sub {

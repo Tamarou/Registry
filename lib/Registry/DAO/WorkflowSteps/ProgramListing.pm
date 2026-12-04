@@ -91,7 +91,7 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
                 last_day         => $days[-1]{day},
                 weekdays         => [ grep { !$seen{$_}++ } map { $_->{weekday} } @days ],
                 start            => $row->{start},
-                free             => $resource->free_units($db),
+                free             => $resource->free_for_public($db),
                 waitlist         => ( $resource->waitlist->{kind} // '' ) eq 'queue' ? 1 : 0,
                 from_cents       => $from ? $from->price_cents : undef,
                 from_price       => $from ? format_price( $from->price_cents, $from->currency ) : undef,
