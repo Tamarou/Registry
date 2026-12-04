@@ -399,6 +399,33 @@ subtest 'a change refund still in flight is not counted as paid' => sub {
     is reread($e)->paid_cents($studio), $paid, 'and what the booking has paid is still unchanged: the fee is not part of the place';
 };
 
+subtest 'a change charge refunded outside Registry is not counted as paid' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    charged( held($run) );
+    $e->end( $studio, 'expired', 'ended before the change completed' );
+    my $paid = $e->paid_cents($studio);
+
+    $REFUND_DIES = 1;
+    completed($run);
+    $REFUND_DIES = 0;
+    my ($charge) = change_payments($run)->@*;
+    # An admin refunds the whole charge in Stripe's dashboard; Registry's retry finds nothing left to refund.
+    $STRIPE_REFUNDED{ $charge->{stripe_payment_intent_id} } = $charge->{amount_cents};
+    @refunds = ();
+    completed($run);
+    delete $STRIPE_REFUNDED{ $charge->{stripe_payment_intent_id} };
+    is scalar @refunds, 0, 'Registry asks Stripe for nothing more';
+    ($charge) = change_payments($run)->@*;
+    ok !$charge->{entitlement_id}, 'the charge is not the booking\'s own payment';
+    is reread($e)->paid_cents($studio), $paid, 'and is not counted as paid';
+    is scalar( grep { $_->{payment_id} eq $charge->{id} } $e->refund_sources( $studio, $paid + 4000 )->@* ), 0,
+        'nor offered as a source for another refund';
+};
+
 subtest 'a target the child already holds refunds the charge' => sub {
     my ( undef, $to ) = offered(33000);
     my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );

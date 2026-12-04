@@ -287,7 +287,8 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 return Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
                     { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } )
                     ->then( sub ($cents) {
-                        unless ($cents) { $self->_link( $db, $plan, $current, $ask ); return }
+                        # Nothing left at Stripe: it was refunded some other way, so the charge is left unlinked, not counted as paid.
+                        return undef unless $cents;
                         return $current->refund_async( $db, {
                             amount_cents    => $cents,
                             idempotency_key => $ask->{idempotency_key},
