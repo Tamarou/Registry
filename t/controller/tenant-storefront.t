@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Controller tests for the tenant-storefront workflow.
-# ABOUTME: Tests program listing, availability display, callcc registration, and tenant isolation.
+# ABOUTME: Controller tests for the tenant-storefront workflow, which lists session resources on sale.
+# ABOUTME: Tests the price anyone can get, announced conditional prices, free seats, links into session-checkout and the registry landing.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -14,12 +14,13 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers;
 use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO qw(Workflow);
-use Registry::DAO::User;
-use Registry::DAO::Enrollment;
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
 use Mojo::Home;
-use Mojo::JSON qw(encode_json);
 use YAML::XS qw(Load);
 
 # Ensure demo payment mode
@@ -27,15 +28,14 @@ delete $ENV{STRIPE_SECRET_KEY};
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
 # The seeded DB template for tenant-storefront/program-listing renders a
 # marketing landing page that doesn't list programs. This controller test
 # asserts on the default filesystem template's program listing view, so
 # drop the DB override here.
-$dao->db->query(
-    q{DELETE FROM templates WHERE name = 'tenant-storefront/program-listing'}
-);
+$db->query(q{DELETE FROM templates WHERE name = 'tenant-storefront/program-listing'});
 
 # Import all workflows from YAML
 my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each;
@@ -49,274 +49,253 @@ $t->app->helper(dao => sub { $dao });
 
 # --- Test Data Setup ---
 
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
+my $location = Test::Registry::Fixtures::create_location($db, {
     name         => 'Super Awesome Cool Pottery Studio',
     slug         => 'sacp-studio',
     address_info => { street => '930 Hoffner Ave', city => 'Orlando', state => 'FL' },
     metadata     => {},
 });
 
-my $program = $dao->create(Project => { status => 'published',
+my $program = Test::Registry::Fixtures::create_project($db, {
     name              => "Potter's Wheel Art Camp",
     notes             => 'FULL Day Camp | M-F | 9am-4pm | Grades K to 5',
     program_type_slug => 'summer-camp',
     metadata          => { age_range => { min => 5, max => 11 } },
 });
 
-my $teacher = $dao->create(User => { username => 'sf_teacher', user_type => 'staff' });
-
-# Compute future dates relative to today so this test remains valid over time
-my $future_start = days_from_now(30);
-my $future_end   = days_from_now(37);
-my $full_start   = days_from_now(45);
-my $full_end     = days_from_now(52);
-my $draft_start  = days_from_now(60);
-my $draft_end    = days_from_now(67);
-
-# Open session with capacity
-my $session1 = $dao->create(Session => {
-    name       => 'Week 1 - Open',
-    start_date => $future_start,
-    end_date   => $future_end,
-    status     => 'published',
-    capacity   => 16,
-    metadata   => {},
-});
-
-my $event1 = $dao->create(Event => {
-    time        => "$future_start 09:00:00",
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-});
-$session1->add_events($dao->db, $event1->id);
-
-$dao->create(PricingPlan => {
-    session_id => $session1->id,
-    plan_name  => 'Standard',
-    plan_type  => 'standard',
-    amount_cents => 30000,
-});
-
-# Full session (capacity 2, filled)
-my $session_full = $dao->create(Session => {
-    name       => 'Week 3 - Full',
-    start_date => $full_start,
-    end_date   => $full_end,
-    status     => 'published',
-    capacity   => 2,
-    metadata   => {},
-});
-
-my $event_full = $dao->create(Event => {
-    time        => "$full_start 09:00:00",
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 2,
-    metadata    => {},
-});
-$session_full->add_events($dao->db, $event_full->id);
-
-$dao->create(PricingPlan => {
-    session_id => $session_full->id,
-    plan_name  => 'Standard',
-    plan_type  => 'standard',
-    amount_cents => 30000,
-});
-
-# Fill the session
-for my $i (1..2) {
-    my $fp = $dao->create(User => {
-        username => "sf_filler_$i", name => "Filler $i",
-        user_type => 'parent', email => "sf_filler_$i\@example.com",
-    });
-    my $fc = Registry::DAO::Family->add_child($dao->db, $fp->id, {
-        child_name => "Filler Kid $i", birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
-    });
-    $dao->db->insert('enrollments', {
-        session_id => $session_full->id, student_id => $fp->id,
-        family_member_id => $fc->id, status => 'active',
-    });
+# A session of three consecutive days starting $n days from now.
+sub session_at ( $n, %o ) {
+    return make_session($db,
+        project_id  => $program->id,
+        location_id => $location->id,
+        days        => [ map { days_from_now( $n + $_ ) } 0 .. 2 ],
+        %o,
+    );
 }
 
-# Draft session (should NOT appear). Its window is in the future so that
-# status is the only thing keeping it out of the listing.
-my $session_draft = $dao->create(Session => {
-    name       => 'Draft Session',
-    start_date => $draft_start,
-    end_date   => $draft_end,
-    status     => 'draft',
-    capacity   => 16,
-    metadata   => {},
+# Open: three offers cover it. $300 is the price anyone can get; an early bird
+# at $250 and a sibling rate at $275 are cheaper but conditional.
+my $open     = session_at( 30, name => 'Week 1 - Open', capacity => 12 );
+my $standard = session_offer($db, $open, price_cents => 30000);
+session_offer($db, $open, price_cents => 25000, conditions => [ { kind => 'before', at => '2099-01-01T00:00:00Z' } ]);
+session_offer($db, $open, price_cents => 27500, conditions => [ { kind => 'family_holds_entitlement' } ]);
+
+sub take_seat ( $session, $version ) {
+    state $n = 0;
+    Registry::DAO::Entitlement->grant($db, {
+        holder_user_id   => Test::Registry::Fixtures::create_user($db, { username => 'sf_holder_' . ++$n })->id,
+        offer_version_id => $version->id,
+        payment_plan_id  => 'pay',
+        starts_at        => '2020-01-01T00:00:00Z',
+        resource_id      => $session->id,
+        units            => 1,
+    });
+}
+take_seat($open, $standard) for 1 .. 2;
+
+# Full, with a waitlist queue.
+my $full = session_at( 45, name => 'Week 3 - Full', capacity => 2,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+take_seat($full, session_offer($db, $full, price_cents => 30000)) for 1 .. 2;
+
+# A seat is free, but a child waits in line for it: it is owed to them, not the public.
+my $owed = session_at( 55, name => 'Week 5 - Owed', capacity => 2,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+session_offer($db, $owed, price_cents => 30000);
+my $waiting_parent = Test::Registry::Fixtures::create_user($db, { username => 'sf_waiting_parent' });
+Registry::DAO::WaitlistEntry->join($db, {
+    resource_id      => $owed->id,
+    family_member_id => Registry::DAO::FamilyMember->create($db, {
+        family_id => $waiting_parent->id, child_name => 'Waiting Kid', birth_date => '2016-01-01' })->id,
+    payer_user_id    => $waiting_parent->id,
 });
 
-use Registry::DAO::Family;
+# Full, with no waitlist.
+my $closed_full = session_at( 57, name => 'Week 5b - Closed Full', capacity => 1 );
+take_seat($closed_full, session_offer($db, $closed_full, price_cents => 30000));
 
-# ============================================================
-# Test 1: GET / returns 200 with program listing
-# ============================================================
+# Only conditioned prices: no price anyone can get.
+my $cond_only = session_at( 58, name => 'Week 5c - Early Birds Only', capacity => 12 );
+session_offer($db, $cond_only, price_cents => 20000, conditions => [ { kind => 'before', at => '2099-01-01T00:00:00Z' } ]);
+
+# Never listed: no published version, already started, and a draft program's.
+session_at( 50, name => 'Week 4 - Unpriced', capacity => 12 );
+
+my $started = session_at( -1, name => 'Week 0 - Started', capacity => 12 );
+session_offer($db, $started, price_cents => 30000);
+
+my $draft_program = Test::Registry::Fixtures::create_project($db, { name => 'Draft Pottery', status => 'draft' });
+my $draft = make_session($db, project_id => $draft_program->id, name => 'Draft Session',
+    days => [ days_from_now(60) ]);
+session_offer($db, $draft, price_cents => 30000);
+
+# The session's own entry on the page.
+sub entry ($name) { $t->tx->res->dom->find('li')->first( sub { $_->all_text =~ /\Q$name\E/ } ) }
+
 subtest 'GET / returns 200 with program listing' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
-    # Program name appears
     $t->content_like(qr/Potter.*Wheel Art Camp/i, 'Program name visible');
-
-    # Location name appears
     $t->content_like(qr/Super Awesome Cool Pottery Studio/, 'Location visible');
-
-    # Register button exists
-    $t->content_like(qr/Register|Enroll/i, 'Register/Enroll button visible');
-
-    # No errors
+    $t->content_like(qr/Week 1 - Open/, 'The session is named');
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
 };
 
-# ============================================================
-# Test 2: Only published sessions shown
-# ============================================================
-subtest 'only published sessions with future dates shown' => sub {
-    $t->get_ok('/tenant-storefront')
-      ->status_is(200);
-
-    # Published programs with sessions appear (dates visible)
-    $t->content_like(qr/\Q$future_start\E/, 'Published session dates visible');
-
-    # Draft session does NOT appear
-    $t->content_unlike(qr/Draft Session/, 'Draft session not visible');
+subtest 'the from price is the cheapest unconditioned version' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_like(qr/From \$300/, 'the price anyone can get, though a $250 early bird exists')
+      ->content_unlike(qr/\$250/, 'the early-bird price is not advertised')
+      ->content_unlike(qr/\$275/, 'nor the sibling price');
 };
 
-# ============================================================
-# Test 3: Full session shows waitlist option
-# ============================================================
-subtest 'program cards have callcc registration links' => sub {
-    $t->get_ok('/tenant-storefront')
-      ->status_is(200);
-
-    # Program card has a callcc form for registration
-    my $dom = $t->tx->res->dom;
-    my @forms = $dom->find('form[action*="callcc"]')->each;
-    ok @forms >= 1, 'At least one callcc registration form found';
+subtest 'conditioned prices are announced' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_like(qr/Sibling and early-bird prices available/);
 };
 
-# ============================================================
-# Test 4: callcc Register button works
-# ============================================================
-subtest 'callcc Register button creates continuation to registration' => sub {
-    # First GET to create a run
+subtest 'a closed early bird is not announced' => sub {
+    my $closed = session_at( 70, name => 'Week 6 - Closed Bird', capacity => 12 );
+    session_offer($db, $closed, price_cents => 30000);
+    session_offer($db, $closed, price_cents => 20000,
+        conditions => [ { kind => 'before', at => '2020-01-01T00:00:00Z' } ]);
+
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/\$200/, 'the closed early-bird price is not advertised');
+    my $card = entry('Week 6 - Closed Bird');
+    ok $card, 'the session is listed';
+    unlike $card->all_text, qr/prices available/, 'with nothing announced';
+    like $card->all_text, qr/From \$300/, 'at the price anyone can get';
+};
+
+subtest 'free seats are the session resource' => sub {
     $t->get_ok('/tenant-storefront')->status_is(200);
+    like entry('Week 1 - Open')->all_text, qr/10 spots left/, 'twelve seats, two taken';
 
-    # Find a callcc form that targets summer-camp-registration
-    # (the test program has no registration_workflow metadata, so it defaults)
-    my $dom = $t->tx->res->dom;
-    my $callcc_form = $dom->at('form[action*="callcc/summer-camp-registration"]');
-    ok $callcc_form, 'callcc form for summer-camp-registration found';
-
-    if ($callcc_form) {
-        my $action = $callcc_form->attr('action');
-
-        # POST to the callcc URL
-        $t->post_ok($action => form => {})->status_is(302);
-
-        my $redirect = $t->tx->res->headers->location;
-        like $redirect, qr/summer-camp-registration/,
-            'Redirected to registration workflow';
-    }
-};
-
-# ============================================================
-# Test 5: callcc target respects project metadata registration_workflow
-# ============================================================
-subtest 'callcc target uses registration_workflow from project metadata' => sub {
-    # Update the program metadata to specify a custom registration workflow
-    $dao->db->update('projects',
-        { metadata => encode_json({ age_range => { min => 5, max => 11 }, registration_workflow => 'tenant-signup' }) },
-        { id => $program->id },
-    );
-
+    # A day's own room limit does not bound the session.
+    $db->update('events', { capacity => 3 }, { session_resource_id => $open->id });
     $t->get_ok('/tenant-storefront')->status_is(200);
-
-    my $dom = $t->tx->res->dom;
-    my $callcc_form = $dom->at('form[action*="callcc"]');
-    ok $callcc_form, 'callcc form found in page';
-
-    if ($callcc_form) {
-        my $action = $callcc_form->attr('action');
-        like $action, qr{/tenant-storefront/.+/callcc/tenant-signup},
-            'callcc action targets tenant-signup from project metadata';
-    }
-
-    # Restore original metadata
-    $dao->db->update('projects',
-        { metadata => encode_json({ age_range => { min => 5, max => 11 } }) },
-        { id => $program->id },
-    );
+    like entry('Week 1 - Open')->all_text, qr/10 spots left/, 'a smaller room for a day does not change it';
 };
 
-# ============================================================
-# Test 6: Storefront uses design system classes not Tailwind
-# ============================================================
+subtest 'a full session with a waitlist queue offers the waitlist' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    like entry('Week 3 - Full')->all_text, qr/Join the waitlist/;
+};
+
+subtest 'a full session with a waitlist offers to join it' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $link = entry('Week 3 - Full')->at('a.landing-cta-button');
+    ok $link, 'a way in';
+    like $link->text, qr/Join the waitlist/, 'that says what it does';
+    is $link->attr('href'), '/session-checkout', 'into the checkout, as Register does';
+};
+
+subtest 'a full session with no waitlist says full' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $card = entry('Week 5b - Closed Full');
+    ok $card, 'the session is listed';
+    like $card->all_text, qr/\bFull\b/, 'and says it is full';
+    unlike $card->all_text, qr/waitlist|spots? left/, 'with no line to join';
+    ok !$card->at('a.landing-cta-button'), 'and no way in';
+};
+
+subtest 'a session with only conditioned prices says so' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $card = entry('Week 5c - Early Birds Only');
+    ok $card, 'the session is listed';
+    unlike $card->all_text, qr/From \$/, 'with no from price';
+    unlike $card->all_text, qr/\$200/, 'and no conditioned price advertised';
+    like $card->at('.landing-feature-price')->text, qr/Early-bird prices available/, 'the price line says why';
+    like $card->at('a.landing-cta-button')->text, qr/Register/, 'and Register stays';
+};
+
+subtest 'a malformed date filter is ignored' => sub {
+    $t->get_ok('/tenant-storefront?date_from=soon&date_to=%27%3B--')->status_is(200)
+      ->content_like(qr/Week 1 - Open/, 'the sessions are all listed');
+};
+
+subtest 'a session with no published version is not listed' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/Week 4 - Unpriced/);
+};
+
+subtest 'a started session is not listed' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/Week 0 - Started/);
+};
+
+subtest 'a seat owed to a waiting child is not shown free' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    my $entry = entry('Week 5 - Owed')->all_text;
+    like $entry, qr/Join the waitlist/, 'the public is offered the line';
+    unlike $entry, qr/spots? left/, 'not a free seat';
+};
+
+subtest 'an unpublished session is not listed' => sub {
+    my $hidden = session_at( 70, name => 'Week 7 - Hidden', capacity => 12 );
+    session_offer($db, $hidden, price_cents => 30000);
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_like(qr/Week 7 - Hidden/);
+    $hidden->set_session_published($db, 0);
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_unlike(qr/Week 7 - Hidden/);
+};
+
+subtest 'a draft program is not listed' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200)
+      ->content_unlike(qr/Draft Pottery|Draft Session/);
+};
+
+subtest 'sessions link into session-checkout' => sub {
+    $t->get_ok('/tenant-storefront')->status_is(200);
+    ok entry('Week 1 - Open')->at('a[href="/session-checkout"]'), 'a link to /session-checkout';
+    is $t->tx->res->dom->find('form[action*="callcc"]')->size, 0, 'and no callcc registration form';
+};
+
 subtest 'storefront uses design system classes not Tailwind' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
-    # Design system classes present
     $t->element_exists('.landing-page', 'Uses landing-page container')
       ->element_exists('.landing-features', 'Uses landing-features section')
       ->element_exists('.landing-cta-button', 'Uses landing-cta-button for CTA');
 
-    # Tailwind classes absent
     $t->content_unlike(qr/class="[^"]*bg-white/, 'No Tailwind bg-white class')
       ->content_unlike(qr/class="[^"]*text-gray/, 'No Tailwind text-gray class');
 };
 
-# ============================================================
-# Test 7: No programs shows empty state
-# ============================================================
-# This subtest was `ok 1, 'Storefront renders without crashing (programs exist)'`
-# under a comment conceding that the empty state was "tested implicitly by the
-# template rendering". It was not tested at all: the branch never ran, because
-# the fixture always has a published programme.
-#
-# The template has two empty states and they say different things -- a visitor
-# who filtered everything out needs a way back, a visitor arriving at a storefront
-# with nothing on it needs to know to return later. Both are asserted.
 # The filter bar submits GET to "/", and nothing ever pressed it: `index` did not
 # pass the request's params to the step, so ProgramListing never saw `location` or
 # `program_type`. The selects still marked the chosen option -- the template reads
 # param() directly -- so the screen showed a location selected above a list that
 # had not been narrowed at all.
 subtest 'the filter bar actually filters' => sub {
-    # The real location keeps the programme. Asserted first, because a filter that
-    # empties the page for every value is broken in the other direction.
     $t->get_ok('/tenant-storefront?location=' . $location->id)
       ->status_is(200)
       ->content_like(qr/Wheel Art Camp/,
           'filtering to the location the programme runs at keeps it');
 
-    # And the programme type it belongs to.
     $t->get_ok('/tenant-storefront?program_type=summer-camp')
       ->status_is(200)
       ->content_like(qr/Wheel Art Camp/,
           'filtering to its programme type keeps it');
 
-    # A type it does not belong to drops it.
     $t->get_ok('/tenant-storefront?program_type=after-school')
       ->status_is(200)
       ->content_unlike(qr/Wheel Art Camp/,
           'filtering to another programme type drops it');
+
+    my $from = days_from_now(40);
+    $t->get_ok("/tenant-storefront?date_from=$from")->status_is(200)
+      ->content_like(qr/Week 3 - Full/, 'a session that starts after date_from stays')
+      ->content_unlike(qr/Week 1 - Open/, 'one that starts before it goes');
+
+    my $to = days_from_now(35);
+    $t->get_ok("/tenant-storefront?date_to=$to")->status_is(200)
+      ->content_like(qr/Week 1 - Open/, 'a session that ends before date_to stays')
+      ->content_unlike(qr/Week 3 - Full/, 'one that ends after it goes');
 };
 
 subtest 'no programs shows empty state message' => sub {
-    # Filtered to a location that matches nothing. The programme still exists, so
-    # this is the "your filters are too narrow" state and it has to offer the way
-    # back rather than an empty page.
     $t->get_ok('/tenant-storefront?location=' . '0' x 8 . '-0000-0000-0000-' . '0' x 12)
       ->status_is(200)
       ->content_like(qr/No programs match your filters/,
@@ -324,10 +303,10 @@ subtest 'no programs shows empty state message' => sub {
       ->content_like(qr/view all programs/,
           'and offers the way back');
 
-    # Nothing published at all. Unpublishing rather than building a second tenant
-    # schema, because what the template branches on is the grouped-programs list
-    # being empty and that is the state under test.
-    $dao->db->query(q{UPDATE projects SET status = 'draft'});
+    $t->get_ok('/tenant-storefront?date_from=2099-01-01')->status_is(200)
+      ->content_like(qr/No programs match your filters/, 'a date filter that matches nothing says so too');
+
+    $db->query(q{UPDATE projects SET status = 'draft'});
 
     $t->get_ok('/tenant-storefront')
       ->status_is(200)
@@ -337,7 +316,16 @@ subtest 'no programs shows empty state message' => sub {
       ->content_unlike(qr/Wheel Art Camp/,
           'and does not list the unpublished programme');
 
-    $dao->db->query(q{UPDATE projects SET status = 'published'});
+    $db->query(q{UPDATE projects SET status = 'published' WHERE name <> 'Draft Pottery'});
+};
+
+subtest 'the registry landing links to tenant signup' => sub {
+    $t->get_ok('/registry-storefront')->status_is(200)
+      ->content_like(qr/Your art deserves a real business/);
+    my $dom = $t->tx->res->dom;
+    ok $dom->at('a[href="/tenant-signup"]'), 'a Get Started link to /tenant-signup';
+    is $dom->find('form[action*="callcc"]')->size, 0, 'and no callcc form';
+    $t->content_unlike(qr/Wheel Art Camp|Week 1 - Open/, 'no session is listed');
 };
 
 done_testing;

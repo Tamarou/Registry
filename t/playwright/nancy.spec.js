@@ -12,7 +12,7 @@ function seedWorld(testDB) {
   // to diagnose, which is the same complaint as #322 in a different place.
   let out;
   try {
-    out = execSync('carton exec perl t/playwright/setup_registration_test_data.pl', {
+    out = execSync('carton exec perl t/playwright/setup_nancy_storefront_data.pl', {
       cwd: process.cwd(),
       env: { ...process.env, DB_URL: testDB.dbUrl },
       encoding: 'utf8',
@@ -22,7 +22,7 @@ function seedWorld(testDB) {
   } catch (e) {
     throw new Error(`seed failed: ${e.stderr || e.stdout || e.message}`);
   }
-  if (!out) throw new Error('setup_registration_test_data.pl produced no output');
+  if (!out) throw new Error('setup_nancy_storefront_data.pl produced no output');
   return JSON.parse(out);
 }
 
@@ -34,225 +34,120 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   test.beforeAll(async ({ testDB }) => { data = seedWorld(testDB); });
 
   // Discovery. A program nobody can find is not for sale, so this asserts the
-  // screen renders what Nancy needs to decide -- the program, and a session
-  // with dates -- and then that it offers her a way in.
+  // screen renders what Nancy needs to decide -- the program, a session with
+  // dates and the price she can get -- and then that it offers her a way in.
   test('the storefront shows a program Nancy can register for', async ({ registryPage }) => {
-    // The default host. This seed creates a tenant row but no tenant schema --
-    // its data lives in registry, which is where every other spec built on it
-    // reaches the program too.
+    // The default host: the platform's own storefront.
     await registryPage.goto('/tenant-storefront');
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(data.program_name);
-
-    // The storefront presents a session by its dates, not its internal name,
-    // and the dates are what a parent decides on. Asserting the derived value
-    // also proves it reached the screen: pinned to June, as this seed was,
-    // end_date >= CURRENT_DATE empties the page entirely.
-    await expect(registryPage.locator('body')).toContainText(daysFromNow(14));
-
-    // The ability, not just the information -- and the control belonging to
-    // THIS program. A bare .first() matched whatever button the page happened
-    // to render first, which once other specs had seeded their own data was a
-    // different journey entirely.
-    // This run's program, not any program sharing the name. Several specs use
-    // this seed, so by the time Nancy runs there are several of them -- the
-    // name carries a timestamp precisely so they can be told apart.
+    // This run's program, not any program sharing the name: the name carries
+    // the process id so seeds from other specs can be told apart.
     const card = registryPage.locator('article').filter({ hasText: data.program_name });
     await expect(card, 'the program has a card of its own').toBeVisible({ timeout: 10000 });
-    await expect(card.getByRole('button', { name: /register/i })).toBeVisible();
 
-    // She is deciding here, so the card has to say what it costs and whether
-    // there is room. ProgramListing computed both and the template dropped
-    // them, so she chose on a name and a pair of dates alone.
-    // Week 1, the first session, is free in this seed (no Stripe keys in e2e).
-    await expect(card, 'the card says what it costs')
-      .toContainText('$0');
-    await expect(card, 'and whether there is still room')
-      .toContainText(/\b\d+ (?:spot|place)s? left\b/i);
+    const session = card.locator('li').filter({ hasText: data.open_session.name });
+    await expect(session, 'the session is dated').toContainText(daysFromNow(14));
+    await expect(session, 'the card says what it costs').toContainText(`From $${data.open_session.price}`);
+    await expect(session, 'and whether there is still room').toContainText(/\b\d+ spots? left\b/i);
+    await expect(session.locator('a.landing-cta-button'), 'and offers the way in into session-checkout')
+      .toHaveAttribute('href', '/session-checkout');
   });
 
-  // Every registration crosses the same screens before the session choice, and
-  // two journeys through them drift apart the moment one is edited. The
-  // assertions live here because they are true of both: entering from the
-  // storefront is what carries the program into the run, and her existing child
-  // has to be offered by name whatever she goes on to choose.
-  async function walkToSessionSelection(page) {
-    // Entered from the storefront, by pressing Register on the program --
-    // which is what carries the program into the run. Navigating straight to
-    // /summer-camp-registration reaches session-selection with no program_id,
-    // and that screen then offers nothing with its Continue button disabled.
+  // Every purchase crosses the same screens. Entering from the storefront,
+  // signed in, she is taken past the account step to choosing children, and her
+  // existing child has to be offered by name.
+  async function walkToCart(page) {
     await page.goto('/tenant-storefront');
     await page.waitForLoadState('networkidle');
     await page.locator('article')
       .filter({ hasText: data.program_name })
-      .getByRole('button', { name: /register/i })
+      .locator('li').filter({ hasText: data.open_session.name })
+      .locator('a.landing-cta-button')
       .click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
+    await expect(page).toHaveURL(/\/session-checkout\/?$/);
 
-    // Landing: the way in has to be a control she can press.
-    const begin = page.locator('form button[type="submit"], form input[type="submit"]').first();
-    if (await begin.count()) {
-      await begin.click();
-      await page.waitForLoadState('networkidle');
-    }
+    // Account step: signed in, she continues rather than making a second account.
+    const continueForm = page.locator('form:has(input[name="action"][value="continue_logged_in"])');
+    await expect(continueForm).toBeVisible({ timeout: 5000 });
+    await continueForm.locator('button[type="submit"]').click();
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('body')).not.toContainText('Internal Server Error');
 
-    // Account check, if the workflow stops here at all. Entering from the
-    // storefront while signed in, it does not -- she goes straight to choosing
-    // children, which is the right behaviour and the reason this is a
-    // condition rather than a requirement. When the screen does appear it must
-    // offer continuing rather than making her create a second account.
-    const continueForm = page.locator(
-      'form:has(input[name="action"][value="continue_logged_in"])'
-    );
-    if (await continueForm.count()) {
-      await continueForm.locator('button[type="submit"]').click();
-      await page.waitForLoadState('networkidle');
-    }
-
-    // Select children: her existing child must be offered by name.
+    // Children: her existing child is offered by name.
+    await expect(page).toHaveURL(/\/children/, { timeout: 10000 });
     await expect(page.locator('body')).toContainText(data.returning_parent.child_name);
-    const childControl = page.locator(`input[name^="child_"]`).first();
-    await expect(childControl).toBeVisible({ timeout: 10000 });
-    await childControl.check();
-
-    const nextFromChildren = page.locator('form button[type="submit"]').first();
-    await expect(nextFromChildren).toBeVisible();
-    await nextFromChildren.click();
+    const chooseForm = page.locator('form:has(input[name="action"][value="continue"])');
+    await chooseForm.locator('input[type="checkbox"]').first().check();
+    await chooseForm.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
-
-    // Camper info: whatever this screen asks for, it has to be fillable. Each
-    // field is optional in the sense that the screen decides which it shows;
-    // none of them may be missing when the screen does show it.
-    for (const [selector, value] of [
-      ['input[name="childName"]', data.returning_parent.child_name],
-      ['input[name="childAge"]', '8'],
-      ['input[name="parentName"]', 'Nancy Returning'],
-      ['input[name="parentEmail"]', data.returning_parent.email],
-      ['input[name="parentPhone"]', '555-0101'],
-      ['input[name="emergencyContact"]', 'Emergency Contact'],
-      ['input[name="emergencyPhone"]', '555-0100'],
-    ]) {
-      const field = page.locator(selector);
-      if (await field.count()) await field.first().fill(value);
-    }
-
-    // Grade is a select, and the screen requires one.
-    const grade = page.locator('select[name="gradeLevel"]');
-    if (await grade.count()) await grade.first().selectOption({ index: 1 });
-    await page.locator('button[type="submit"]').first().click();
-    await page.waitForLoadState('networkidle');
-
-    await expect(page).toHaveURL(/session-selection/, { timeout: 10000 });
+    await expect(page.locator('body')).not.toContainText('Internal Server Error');
+    await expect(page).toHaveURL(/\/cart/, { timeout: 10000 });
   }
 
-  // The registration screens themselves, as a signed-in returning parent --
-  // the shortest path that still crosses every screen that matters.
-  test('Nancy registers her child through the screens', async ({ registryPage }) => {
+  test('Nancy registers her child through session-checkout to payment', async ({ registryPage, testDB }) => {
     await loginWithToken(registryPage, data.returning_parent.token);
-    await walkToSessionSelection(registryPage);
+    await walkToCart(registryPage);
 
-    // Session selection: the session Nancy is buying has to be offered as a
-    // control naming it, not merely mentioned on the page.
-    const sessionControl = registryPage.locator(
-      `input[value="${data.sessions.week1.id}"]`
-    ).first();
-    await expect(sessionControl).toBeVisible({ timeout: 10000 });
-    await sessionControl.check();
+    // Cart: the session she chose, offered at its price; add it, agree, go on.
+    const line = registryPage.locator(
+      `form:has(input[name="action"][value="add_line"]):has(input[name="resource_id"][value="${data.open_session.id}"])`
+    );
+    await expect(line, 'the session is offered as a control').toBeVisible({ timeout: 10000 });
+    await expect(line).toContainText(`$${data.open_session.price}`);
+    await line.locator('button[type="submit"]').click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body')).toContainText('In your cart');
 
-    await registryPage.locator('button[type="submit"]').first().click();
+    await registryPage.check('input[name="agree_to_terms"]');
+    await registryPage.locator('form:has(input[name="action"][value="checkout"]) button[type="submit"]').click();
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-    // Payment: the total has to be on the screen before she agrees to it.
-    // Week 1 is free (the e2e run has no Stripe keys, and a priced cart is
-    // refused without them), so the total is $0.00 and nothing is charged.
-    await expect(registryPage.locator('body')).toContainText('$0.00');
-    await expect(registryPage.locator('body')).toContainText('No payment is needed');
-    const agree = registryPage.locator('input[name="agreeTerms"]');
-    await expect(agree).toBeVisible({ timeout: 10000 });
-    await agree.check();
-    await registryPage.locator('#agreement-submit, button[type="submit"]').first().click();
+    // Hold: a seat is held for her child while she pays.
+    await expect(registryPage).toHaveURL(/\/hold/, { timeout: 10000 });
+    await expect(registryPage.locator('body')).toContainText(data.returning_parent.child_name);
+    await registryPage.getByRole('button', { name: /Hold the seats/ }).click();
     await registryPage.waitForLoadState('networkidle');
-
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/Registration Complete/i, { timeout: 15000 });
+    await expect(registryPage).toHaveURL(/\/payment/, { timeout: 10000 });
 
-    // Completing is not the same as being told what you completed. This page
-    // used to read run-data keys no step writes, so it greeted every parent
-    // with "Camper: N/A" and an empty session list after they had paid.
-    const details = registryPage.locator('.registration-details');
-    await expect(details, 'the confirmation names the child she enrolled')
-      .toContainText(data.returning_parent.child_name);
-    await expect(details, 'and the session she bought')
-      .toContainText(data.sessions.week1.name);
-    await expect(details, 'with the dates she saw when she chose it')
-      .toContainText(data.sessions.week1.start);
-    await expect(details, 'and not a placeholder where the answer should be')
-      .not.toContainText('N/A');
+    // Asserted off the row: taking the card is Stripe's page, which this
+    // journey does not drive. A held seat is the session's, for her child.
+    const holds = queryJson(testDB, 'registry',
+      'SELECT id FROM holds WHERE resource_id = ?', data.open_session.id);
+    expect(holds.length, 'a seat of the session is held while Nancy pays').toBe(1);
   });
 
   // The week Nancy wanted is full. She should be able to wait for it rather
-  // than be told to pick a different one -- the storefront invites her to join
-  // the waitlist, and following that invitation has to lead somewhere. The seed
-  // fills Week 3 to its capacity of two, so this is the real screen.
+  // than be told to pick a different one.
   test('Nancy joins the waitlist for a session that is full', async ({ registryPage, testDB }) => {
     await loginWithToken(
       registryPage,
       loginToken(testDB, 'registry', data.returning_parent.user_id)
     );
-    await walkToSessionSelection(registryPage);
+    await walkToCart(registryPage);
 
-    // Offered, and honest about what choosing it means. A full session that is
-    // simply absent is the bug this journey exists for: the invitation led to a
-    // screen with nothing on it to choose.
-    const fullControl = registryPage.locator(
-      `input[value="${data.sessions.week3_full.id}"]`
-    ).first();
-    await expect(fullControl, 'the full session is still offered')
-      .toBeVisible({ timeout: 10000 });
-
-    const fullLabel = registryPage.locator('label').filter({ has: fullControl });
-    await expect(fullLabel, 'and says that choosing it joins the waitlist')
-      .toContainText(/waitlist/i);
-
-    await fullControl.check();
-    await registryPage.locator('button[type="submit"]').first().click();
+    // The full session is still shown, and honest about what it offers.
+    const full = registryPage.locator(
+      `form:has(input[name="action"][value="join_waitlist"]):has(input[name="resource_id"][value="${data.full_session.id}"])`
+    );
+    await expect(full, 'the full session offers the waitlist').toBeVisible({ timeout: 10000 });
+    await full.locator('button[type="submit"]').click();
     await registryPage.waitForLoadState('networkidle');
-
-    // Not refused. The old behaviour was an error telling her to choose a
-    // session with room, which is the one thing she had already decided against.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).not.toContainText(/Please select a different session/i);
+    await expect(registryPage.locator('body')).toContainText(/in line for this session/i);
 
-    // Nothing is owed for a place that does not exist yet.
-    await expect(registryPage.locator('body'), 'there is nothing to pay for a waitlist place')
-      .not.toContainText('$300');
-    const agree = registryPage.locator('input[name="agreeTerms"]');
-    await expect(agree).toBeVisible({ timeout: 10000 });
-    await agree.check();
-    await registryPage.locator('#agreement-submit, button[type="submit"]').first().click();
-    await registryPage.waitForLoadState('networkidle');
-
-    // The confirmation has to say which of the two things happened. Greeting a
-    // waiting child as enrolled claims a seat that is not there.
-    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/waitlist/i, { timeout: 15000 });
-
-    const details = registryPage.locator('.registration-details');
-    await expect(details, 'the child is named').toContainText(data.returning_parent.child_name);
-    await expect(details, 'and marked as waiting rather than enrolled')
-      .toContainText(/Waitlisted/i);
-
-    // Asserted off the row, not the page: a confirmation that says "waitlist"
-    // while writing nothing is exactly the failure this is for.
+    // Asserted off the row, not the page.
     const rows = queryJson(testDB, 'registry',
-      'SELECT status FROM waitlist WHERE session_id = ? AND student_id = ?',
-      data.sessions.week3_full.id, data.returning_parent.child_id);
+      'SELECT state FROM waitlist_entries WHERE resource_id = ? AND family_member_id = ?',
+      data.full_session.id, data.returning_parent.child_id);
     expect(rows.length, 'a waitlist entry exists for her child').toBe(1);
-    expect(rows[0].status).toBe('waiting');
+    expect(rows[0].state).toBe('waiting');
   });
 
   // The job is not done when the form is submitted. It is done when Nancy can
