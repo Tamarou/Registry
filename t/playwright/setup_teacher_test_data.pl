@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds teacher attendance test data.
-# ABOUTME: Creates teacher user with magic link, location, program, session, enrolled students.
+# ABOUTME: Creates a teacher user with magic link and a session of today with three children holding places in it.
 
 use strict;
 use warnings;
@@ -13,11 +13,8 @@ use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
 use Registry::DAO::Tenant;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
 use Registry::DAO::Family;
+use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
 use JSON::PP qw(encode_json);
 use DateTime;
 
@@ -47,43 +44,16 @@ my (undef, $teacher_token) = Registry::DAO::MagicLinkToken->generate($db, {
     expires_in => 24,
 });
 
-# Location, program, session with today's event
-my $loc = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-    name         => "Art Studio $ts",
-    slug         => "art-studio-$ts",
-    address_info => { street => '200 Creative Way', city => 'Orlando', state => 'FL' },
-    metadata     => {},
-});
-
-my $prog = Registry::DAO::Project->create($db, {
-    name              => "Painting Basics $ts",
-    program_type_slug => 'afterschool',
-    metadata          => {},
-});
-
+# A session whose first day is today and the children who hold a place in it.
 my $today = DateTime->now->ymd;
-my $sess = Registry::DAO::Session->create($db, {
+my $sess  = make_session( $db,
     name       => "Today's Painting Class $ts",
-    start_date => $today,
-    end_date   => $today,
-    status     => 'published',
-    capacity   => 12,
-    metadata   => {},
-});
+    teacher_id => $teacher->id,
+    days       => [ $today, DateTime->now->add( days => 1 )->ymd ],
+);
+my $evt     = $sess->session_days($db)->[0];
+my $version = session_offer( $db, $sess, policies => { refund => { kind => 'none' }, use => makeup_use($db) } );
 
-my $now_time = DateTime->now->strftime('%Y-%m-%d %H:%M:%S');
-my $evt = Registry::DAO::Event->create($db, {
-    time        => $now_time,
-    duration    => 120,
-    location_id => $loc->id,
-    project_id  => $prog->id,
-    teacher_id  => $teacher->id,
-    capacity    => 12,
-    metadata    => {},
-});
-$sess->add_events($db, $evt->id);
-
-# Enroll students
 my $parent = Registry::DAO::User->create($db, {
     username  => "att_parent_$ts",
     name      => 'Test Parent',
@@ -92,7 +62,7 @@ my $parent = Registry::DAO::User->create($db, {
 });
 
 my @student_names = ('Student Alpha', 'Student Beta', 'Student Gamma');
-my @student_ids;
+my @entitlement_ids;
 for my $name (@student_names) {
     my $child = Registry::DAO::Family->add_child($db, $parent->id, {
         child_name        => $name,
@@ -101,23 +71,14 @@ for my $name (@student_names) {
         medical_info      => {},
         emergency_contact => { name => 'Test Parent', phone => '555-0000' },
     });
-    push @student_ids, $child->id;
-
-    $db->insert('enrollments', {
-        session_id       => $sess->id,
-        student_id       => $child->id,
-        family_member_id => $child->id,
-        parent_id        => $parent->id,
-        status           => 'active',
-        metadata         => '{}',
-    });
+    push @entitlement_ids, book_child( $db, $sess, $version, $parent->id, $child->id )->id;
 }
 
 print encode_json({
     teacher_token    => $teacher_token,
     teacher_id       => $teacher->id,
-    event_id         => $evt->id,
+    event_id         => $evt->{id},
     session_id       => $sess->id,
-    student_ids      => \@student_ids,
+    entitlement_ids  => \@entitlement_ids,
 });
 print "\n";

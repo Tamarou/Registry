@@ -1,112 +1,152 @@
+#!/usr/bin/env perl
+# ABOUTME: Controller tests for the teacher attendance view: the roster is a session's holders, marks go through mark_day.
+# ABOUTME: Covers make-up credits earned by an absence, refusals shown to the teacher, and who may mark.
+
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
 use 5.42.0;
+use warnings;
+use utf8;
+
 use lib qw(lib t/lib);
-use experimental qw(defer);
-use Test::More import => [qw( done_testing is ok subtest like diag )];
-defer { done_testing };
-
-use Test::Mojo;
-use Registry;
-use Registry::DAO qw(Workflow);
+use Test::More;
+use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( join_tenant days_from_now );
+use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
 
-# Set up test database and workflows
-my $test_db = Test::Registry::DB->new();
-my $dao = $test_db->db;
+use Registry::DAO::Entitlement;
+use Registry::DAO::Family;
+use Registry::DAO::MagicLinkToken;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
-# Load user-creation workflow that the controller redirects to
-use Mojo::Home;
-my $yaml = Mojo::Home->new->child( 'workflows', 'user-creation.yml' )->slurp;
-Workflow->from_yaml( $dao, $yaml );
+my $made = 0;
+sub person (%o) { Test::Registry::Fixtures::create_user( $db, { username => 'ta-' . ++$made, email => "ta$made\@test.com", name => "Person $made", %o } ) }
 
-my $t = Test::Mojo->new('Registry');
+my $teacher = person( user_type => 'staff', name => 'Ms Okoye' );
+my $other   = person( user_type => 'staff', name => 'Mr Elsewhere' );
+my $admin   = person( user_type => 'admin', name => 'Admin' );
+my $parent  = person( user_type => 'parent' );
+join_tenant( $dao, $_ ) for $teacher, $other, $admin;
 
-subtest "Teacher Dashboard Controller Exists" => sub {
-    ok(Registry::Controller::TeacherDashboard->can('attendance'), 'TeacherDashboard has attendance method');
-    ok(Registry::Controller::TeacherDashboard->can('dashboard'), 'TeacherDashboard has dashboard method');
-    ok(Registry::Controller::TeacherDashboard->can('mark_attendance'), 'TeacherDashboard has mark_attendance method');
-    # auth_check was removed - authentication is handled by centralized under() guards in Registry.pm
-    ok(!Registry::Controller::TeacherDashboard->can('auth_check'), 'TeacherDashboard no longer has auth_check (centralized auth in Registry.pm)');
+sub child ($name) {
+    return Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => $name, birth_date => '2018-01-01', grade => '3',
+        medical_info => {}, emergency_contact => { name => 'Parent', phone => '555' },
+    } );
+}
+
+# A session taught by $teacher that makes up absences, and the day the register is for.
+my $session = make_session( $db, teacher_id => $teacher->id, days => [ map { days_from_now($_) } 1 .. 3 ] );
+my ($day)   = map { $_->{id} } $session->session_days($db)->@*;
+my $use     = makeup_use($db);
+my $version = session_offer( $db, $session, policies => { refund => { kind => 'none' }, use => $use } );
+
+my %kid     = map { $_ => child($_) } qw( Ada Bo Cy );
+my %booking = map { $_ => book_child( $db, $session, $version, $parent->id, $kid{$_}->id ) } qw( Ada Bo );
+
+# Cy holds a place in a different session, so is not on this register.
+my $elsewhere = make_session( $db, teacher_id => $other->id, days => [ map { days_from_now($_) } 1 .. 3 ] );
+my $elsewhere_version = session_offer( $db, $elsewhere, policies => { refund => { kind => 'none' }, use => $use } );
+book_child( $db, $elsewhere, $elsewhere_version, $parent->id, $kid{Cy}->id );
+
+sub login ($user) {
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    my ( undef, $token ) = Registry::DAO::MagicLinkToken->generate( $db, { user_id => $user->id, purpose => 'login', expires_in => 24 } );
+    $t->get_ok("/auth/magic/$token")->status_is(200);
+    $t->post_ok("/auth/magic/$token/complete")->status_is(302);
+    return $t;
+}
+
+sub mark_of ( $name, $event_id = $day ) {
+    return $db->select( 'entitlement_uses', 'mark', { entitlement_id => $booking{$name}->id, event_id => $event_id } )->hash->{mark};
+}
+
+my $t = login($teacher);
+
+subtest 'unauthenticated requests are redirected to login' => sub {
+    my $anon = Test::Registry::Mojo->new('Registry');
+    $anon->app->helper( dao => sub { $dao } );
+    $anon->get_ok('/teacher/')->status_is(302);
+    $anon->get_ok("/teacher/attendance/$day")->status_is(302);
 };
 
-subtest "Teacher Routes Configuration" => sub {
-    # Unauthenticated requests are redirected to login by the centralized under() guard
-    $t->get_ok('/teacher/')
-      ->status_is(302); # Redirect to login for unauthenticated request
+subtest 'the roster is the session holders' => sub {
+    $t->get_ok("/teacher/attendance/$day")->status_is(200);
+    my $dom = $t->tx->res->dom;
+    is_deeply [ sort map { $_->attr('data-entitlement-id') } $dom->find('[data-entitlement-id]')->each ],
+        [ sort map { $_->id } @booking{qw( Ada Bo )} ], 'one row for each child holding a place in the session';
+    $t->content_like(qr/Ada/)->content_like(qr/Bo/)->content_unlike(qr/\bCy\b/);
+    ok !$dom->at('[data-entitlement-id] input:checked'), 'and nobody is marked yet';
 
-    $t->get_ok('/teacher/attendance/test-event-123')
-      ->status_is(302); # Redirect to login for unauthenticated request
+    $t->get_ok('/teacher/attendance/00000000-0000-0000-0000-000000000000')->status_is(404);
 };
 
-subtest "Event DAO Methods" => sub {
-    # Test that the new DAO methods exist
-    ok(Registry::DAO::Event->can('get_teacher_events_for_date'), 'Event DAO has get_teacher_events_for_date method');
-    ok(Registry::DAO::Event->can('get_teacher_upcoming_events'), 'Event DAO has get_teacher_upcoming_events method');
+subtest 'marking absent creates a make-up credit' => sub {
+    $t->get_ok("/teacher/attendance/$day");
+    $t->post_ok( "/teacher/attendance/$day", form => {
+        'marks[' . $booking{Ada}->id . ']' => 'absent',
+        'marks[' . $booking{Bo}->id . ']'  => 'present',
+    } )->status_is(200);
+
+    is mark_of('Ada'), 'absent',  'Ada is recorded absent';
+    is mark_of('Bo'),  'present', 'Bo is recorded present';
+    is $db->select( 'entitlement_uses', 'recorded_by', { entitlement_id => $booking{Ada}->id } )->hash->{recorded_by},
+        $teacher->id, 'by the teacher';
+    my @credits = $booking{Ada}->makeup_credits($db)->@*;
+    is scalar @credits, 1, 'the absence earned Ada one make-up credit';
+    is $credits[0]->holder_family_member_id, $kid{Ada}->id, 'held by Ada';
+    is_deeply $booking{Bo}->makeup_credits($db), [], 'and Bo, who was present, earned none';
+    $t->content_like(qr/Ada.*absent/s, 'the page says what was marked');
 };
 
-subtest "Enrollment DAO Methods" => sub {
-    # Test that the new DAO methods exist
-    ok(Registry::DAO::Enrollment->can('get_students_for_event'), 'Enrollment DAO has get_students_for_event method');
+subtest 'a refused mark is shown to the teacher' => sub {
+    # Ada's credit is booked: give it a place elsewhere, so correcting her absence is refused.
+    my ($credit) = $booking{Ada}->makeup_credits($db)->@*;
+    $db->insert( 'entitlement_units', { entitlement_id => $credit->id, resource_id => $elsewhere->id, unit => 12 } );
+
+    $t->get_ok("/teacher/attendance/$day");
+    $t->post_ok( "/teacher/attendance/$day", form => {
+        'marks[' . $booking{Ada}->id . ']' => 'present',    # refused
+        'marks[' . $booking{Bo}->id . ']'  => 'absent',     # its own transaction: still saved
+    } )->status_is(200);
+
+    $t->content_like(qr/Ada/)->content_like(qr/make-up credit is booked/);
+    $t->element_exists('.alert-error', 'shown as an error');
+    is mark_of('Ada'), 'absent', 'Ada stays absent';
+    is mark_of('Bo'),  'absent', "and the refusal did not lose Bo's mark";
+    my $row = $t->tx->res->dom->at( '[data-entitlement-id="' . $booking{Ada}->id . '"]' );
+    ok $row && $row->at('input[value="absent"][checked]'), 'the register shows what is recorded for Ada';
 };
 
-subtest "Template Files Exist" => sub {
-    ok(-f 'templates/layouts/teacher.html.ep', 'Teacher layout template exists');
-    ok(-f 'templates/teacher/attendance.html.ep', 'Teacher attendance template exists');
-    ok(-f 'templates/teacher/dashboard.html.ep', 'Teacher dashboard template exists');
+subtest 'a mark for a child not on the register is refused, not applied' => sub {
+    my $dee = book_child( $db, $elsewhere, $elsewhere_version, $parent->id, child('Dee')->id );
+    $t->get_ok("/teacher/attendance/$day");
+    $t->post_ok( "/teacher/attendance/$day", form => { 'marks[' . $dee->id . ']' => 'present', 'marks[not-an-id]' => 'present' } )
+        ->status_is(200)->element_exists('.alert-error');
+    is $db->select( 'entitlement_uses', 'count(*)', { entitlement_id => $dee->id } )->array->[0], 0, 'nothing was recorded for them';
 };
 
-subtest "Mobile Responsive Templates" => sub {
-    # Check that templates contain mobile-responsive meta tags and CSS
-    my $layout_content = do {
-        local $/;
-        open my $fh, '<', 'templates/layouts/teacher.html.ep' or die $!;
-        <$fh>;
-    };
-    
-    like($layout_content, qr/viewport.*width=device-width/, 'Teacher layout has mobile viewport meta tag');
-    # Check that CSS file contains touch-friendly button styles
-    my $css_content = do {
-        local $/;
-        open my $fh, '<', 'public/css/app.css' or die "Cannot read app.css: $!";
-        <$fh>;
-    };
-    like($css_content, qr/font-size:\s*16px/, 'Teacher layout has touch-friendly button sizes');
-    
-    # Check that Web Components have mobile-responsive styles
-    my $js_content = do {
-        local $/;
-        open my $fh, '<', 'public/js/attendance-components.js' or die $!;
-        <$fh>;
-    };
-    
-    like($js_content, qr/attendance-btn/, 'Web components contain attendance button styles');
-    like($js_content, qr/min-width:\s*80px/, 'Web components have minimum touch target size');
+subtest 'another teacher gets 403' => sub {
+    my $o = login($other);
+    $o->get_ok("/teacher/attendance/$day")->status_is(403);
+    $o->post_ok( "/teacher/attendance/$day", form => { 'marks[' . $booking{Bo}->id . ']' => 'present' } )->status_is(403);
+    is mark_of('Bo'), 'absent', 'and the mark is unchanged';
 };
 
-subtest "Web Components Functionality" => sub {
-    my $attendance_content = do {
-        local $/;
-        open my $fh, '<', 'templates/teacher/attendance.html.ep' or die $!;
-        <$fh>;
-    };
-    
-    like($attendance_content, qr/student-attendance-row/, 'Template uses student-attendance-row component');
-    like($attendance_content, qr/attendance-form/, 'Template uses attendance-form component'); 
-    like($attendance_content, qr/attendance-components\.js/, 'Template loads web components script');
-    like($attendance_content, qr/customElements\.whenDefined/, 'Template waits for components to be defined');
-    
-    # Check that the JavaScript file exists
-    ok(-f 'public/js/attendance-components.js', 'Web components JavaScript file exists');
-    
-    # Check components content
-    my $js_content = do {
-        local $/;
-        open my $fh, '<', 'public/js/attendance-components.js' or die $!;
-        <$fh>;
-    };
-    
-    like($js_content, qr/customElements\.define/, 'JavaScript defines custom elements');
-    like($js_content, qr/StudentAttendanceRow/, 'JavaScript contains StudentAttendanceRow class');
-    like($js_content, qr/AttendanceForm/, 'JavaScript contains AttendanceForm class');
-    like($js_content, qr/shadowRoot/, 'Components use Shadow DOM');
+subtest 'an admin may mark' => sub {
+    my $a = login($admin);
+    $a->get_ok("/teacher/attendance/$day")->status_is(200);
+    $a->post_ok( "/teacher/attendance/$day", form => { 'marks[' . $booking{Bo}->id . ']' => 'present' } )->status_is(200);
+    is mark_of('Bo'), 'present', 'the correction is recorded';
+    is $db->select( 'entitlement_uses', 'recorded_by', { entitlement_id => $booking{Bo}->id } )->hash->{recorded_by},
+        $admin->id, 'by the admin';
 };
+
+done_testing;

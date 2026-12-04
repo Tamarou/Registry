@@ -1108,7 +1108,7 @@ class Registry :isa(Mojolicious) {
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
-        # attendance_records.marked_by are NOT NULL references to their row.
+        # entitlement_uses.recorded_by are references to their row.
         $admin->get('/people')->to('people#index')->name('admin_people');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');
         $admin->post('/people/:id/reactivate')->to('people#reactivate')->name('admin_people_reactivate');
