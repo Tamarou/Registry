@@ -106,4 +106,9 @@ subtest 'pending_requests queues the request with its approve link' => sub {
       ->content_like(qr{/entitlement-decision\?request_id=\Q@{[ $request->id ]}\E}, 'linking to the decision workflow');
 };
 
+subtest 'the old drop and transfer request routes are not found' => sub {
+    $t->get_ok('/admin/dashboard/pending_drop_requests')->status_is(404);
+    $t->get_ok('/admin/dashboard/pending_transfer_requests')->status_is(404);
+};
+
 done_testing();
