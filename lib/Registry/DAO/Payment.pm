@@ -1318,6 +1318,24 @@ field $_stripe_client = undef;
         }, $flag, $payment_id, $flag )->rows;
     }
 
+    # Absorbs up to $excess cents of Stripe take-back $stripe_id into payment
+    # $payment_id's non-refundable change fee (of $fee cents), counting each
+    # Stripe id once, so a re-reported event adds nothing. The payment row must be
+    # locked. Returns ( cents absorbed, whether this is the first fee taken back ).
+    sub absorb_change_fee ( $class, $db, $payment_id, $stripe_id, $fee, $excess ) {
+        my $taken = $db->query( q{SELECT coalesce(metadata->'change_fee_taken', '{}') FROM payments WHERE id = ?},
+            $payment_id )->expand->array->[0];
+        my $others = 0;
+        $others += $taken->{$_} for grep { $_ ne $stripe_id } keys %$taken;
+        my $room = $fee - $others;
+        my $part = $excess < $room ? $excess : $room;
+        return ( 0, 0 ) if $part <= 0;
+        $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}')
+                          || jsonb_build_object('change_fee_taken', coalesce(metadata->'change_fee_taken', '{}') || jsonb_build_object(?::text, ?::int))
+                       WHERE id = ?}, $stripe_id, $part, $payment_id );
+        return ( $part, !%$taken ? 1 : 0 );
+    }
+
     # The idempotency key refund $refund_id of payment $payment_id was sent under, or undef.
     sub refund_key_of ( $class, $db, $payment_id, $refund_id ) {
         return $db->query( q{SELECT metadata->'recorded_refunds'->>?::text FROM payments WHERE id = ?},

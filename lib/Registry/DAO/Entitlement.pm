@@ -1066,15 +1066,14 @@ their failures. It keeps its units and stays in effect while past due.
         if ( $amount > $total ) {
             # A change payment's fee is non-refundable and never part of the place: Stripe
             # taking it back is recorded against nothing, and the admins are told once.
-            my $fee = $payment->{entitlement_id} ? $payment->{fee_cents} : 0;
-            $fee = $amount - $total if $fee > $amount - $total;
-            if ( $fee > 0 && Registry::DAO::Payment->claim_disagreement( $db, $payment->{id}, 'change_fee_told' ) ) {
-                Registry::DAO::Notification->alert_admins( $db,
-                    "A non-refundable change fee was " . ( $what->{noun} eq 'refund' ? 'refunded' : 'lost to a dispute' ),
-                    "Stripe $what->{noun} $sid took back $fee cents of the change fee on payment $payment->{id}, which is non-refundable. "
-                    . "The booking is unchanged. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } );
-            }
-            else { $fee = 0 }
+            my ( $fee, $first ) = $payment->{entitlement_id}
+                ? Registry::DAO::Payment->absorb_change_fee( $db, $payment->{id}, $sid, $payment->{fee_cents}, $amount - $total )
+                : ( 0, 0 );
+            Registry::DAO::Notification->alert_admins( $db,
+                "A non-refundable change fee was " . ( $what->{noun} eq 'refund' ? 'refunded' : 'lost to a dispute' ),
+                "Stripe $what->{noun} $sid took back $fee cents of the change fee on payment $payment->{id}, which is non-refundable. "
+                . "The booking is unchanged. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                if $first;
             if ( $amount - $total - $fee > 0 ) {
                 # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
                 my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "

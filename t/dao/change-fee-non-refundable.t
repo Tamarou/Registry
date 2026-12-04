@@ -110,6 +110,33 @@ subtest 'admins are told when a change fee goes back' => sub {
     is $g->paid_cents($db), 2000, 'and the place loses only the 1000';
 };
 
+
+subtest 'a fee refund reported by several events alerts once and never disagrees' => sub {
+    my $e = changed(7);
+    my ( $fee, $differ ) = ( told('%non-refundable change fee%'), told('Stripe and Registry disagree%') );
+    # A refund of the fee alone: the place has already lost its 1000, so this takes back 500 of the 500 fee.
+    refunded( 'pi_cfnr_b7', 're_cfnr_7a', 1000 );
+    my $o = { id => 're_cfnr_7b', object => 'refund', amount => 500, status => 'succeeded', payment_intent => 'pi_cfnr_b7' };
+    event( 'ApplyStripeRefund', 'refund.created', $o );
+    event( 'ApplyStripeRefund', 'refund.updated', $o );
+    event( 'ApplyStripeRefund', 'refund.updated', $o );
+    is told('%non-refundable change fee%'), $fee + 1, 'the admins are told once';
+    is told('Stripe and Registry disagree%'), $differ, 'and never that the two disagree';
+    is $e->paid_cents($db), 2000, 'the place is untouched';
+};
+
+subtest 'a fee taken back over two refunds never disagrees' => sub {
+    my $e = changed(8);
+    my ( $fee, $differ ) = ( told('%non-refundable change fee%'), told('Stripe and Registry disagree%') );
+    refunded( 'pi_cfnr_b8', 're_cfnr_8a', 1200 );
+    refunded( 'pi_cfnr_b8', 're_cfnr_8b', 300 );
+    is told('%non-refundable change fee%'), $fee + 1, 'the admins are told once, for the first fee taken';
+    is told('Stripe and Registry disagree%'), $differ, 'the totals match Stripe, so no disagreement';
+    is $e->paid_cents($db), 2000, 'the place lost only the 1000';
+    refunded( 'pi_cfnr_b8', 're_cfnr_8c', 100 );
+    is told('Stripe and Registry disagree%'), $differ + 1, 'a take-back beyond the whole fee still disagrees';
+};
+
 subtest 'Registry never asks to refund a change fee' => sub {
     my $e = changed(6);
     my %got = map { $_->{payment_id} => $_->{unrefunded_cents} } Registry::DAO::WorkflowSteps::ApplyRefundPolicy->parts( $db, $e )->@*;
