@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Helpers;
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::ProgramType;
@@ -57,10 +58,14 @@ my $loc_sunset = $dao->create(Location => { time_zone => 'America/New_York',
 
 my $teacher = $dao->create(User => { username => 'filter-teacher', user_type => 'staff' });
 
-# ProgramListing offers a session only while end_date >= CURRENT_DATE, so an
-# after-school term under way today has to be derived rather than written down.
-my $term_start = days_from_now(-14);
-my $term_end   = days_from_now(90);
+# A priced session of three days from $n days away, in $location, for $program.
+sub on_sale ( $program, $location, $name, $n, $capacity ) {
+    my $session = make_session( $dao->db, name => $name, project_id => $program->id,
+        location_id => $location->id, teacher_id => $teacher->id, capacity => $capacity,
+        days => [ map { days_from_now( $n + $_ ) } 0 .. 2 ] );
+    session_offer( $dao->db, $session, price_cents => 10000 );
+    return $session;
+}
 
 # After-school program at Lincoln
 my $prog_lincoln = $dao->create(Project => { status => 'published',
@@ -70,27 +75,7 @@ my $prog_lincoln = $dao->create(Project => { status => 'published',
     program_type_slug => 'after-school',
     metadata          => {},
 });
-
-my $sess_lincoln = $dao->create(Session => {
-    name       => 'Fall 2026',
-    slug       => 'fall-2026-lincoln-filter',
-    start_date => $term_start,
-    end_date   => $term_end,
-    status     => 'published',
-    capacity   => 20,
-    metadata   => {},
-});
-
-my $evt_lincoln = $dao->create(Event => {
-    time        => "$term_start 15:00:00",
-    duration    => 120,
-    location_id => $loc_lincoln->id,
-    project_id  => $prog_lincoln->id,
-    teacher_id  => $teacher->id,
-    capacity    => 20,
-    metadata    => {},
-});
-$sess_lincoln->add_events($dao->db, $evt_lincoln->id);
+on_sale( $prog_lincoln, $loc_lincoln, 'Fall 2026', 14, 20 );
 
 # After-school program at Sunset
 my $prog_sunset = $dao->create(Project => { status => 'published',
@@ -100,31 +85,7 @@ my $prog_sunset = $dao->create(Project => { status => 'published',
     program_type_slug => 'after-school',
     metadata          => {},
 });
-
-my $sess_sunset = $dao->create(Session => {
-    name       => 'Fall 2026 Sunset',
-    slug       => 'fall-2026-sunset-filter',
-    start_date => $term_start,
-    end_date   => $term_end,
-    status     => 'published',
-    capacity   => 15,
-    metadata   => {},
-});
-
-my $evt_sunset = $dao->create(Event => {
-    time        => "$term_start 15:00:00",
-    duration    => 120,
-    location_id => $loc_sunset->id,
-    project_id  => $prog_sunset->id,
-    teacher_id  => $teacher->id,
-    capacity    => 15,
-    metadata    => {},
-});
-$sess_sunset->add_events($dao->db, $evt_sunset->id);
-
-# Compute future dates relative to today so this test remains valid over time
-my $camp_start = days_from_now(30);
-my $camp_end   = days_from_now(37);
+on_sale( $prog_sunset, $loc_sunset, 'Fall 2026 Sunset', 14, 15 );
 
 # Summer camp (different program type, at Lincoln)
 my $prog_camp = $dao->create(Project => { status => 'published',
@@ -134,27 +95,7 @@ my $prog_camp = $dao->create(Project => { status => 'published',
     program_type_slug => 'summer-camp',
     metadata          => {},
 });
-
-my $sess_camp = $dao->create(Session => {
-    name       => 'Week 1 - June',
-    slug       => 'week1-june-filter',
-    start_date => $camp_start,
-    end_date   => $camp_end,
-    status     => 'published',
-    capacity   => 16,
-    metadata   => {},
-});
-
-my $evt_camp = $dao->create(Event => {
-    time        => "$camp_start 09:00:00",
-    duration    => 420,
-    location_id => $loc_lincoln->id,
-    project_id  => $prog_camp->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-});
-$sess_camp->add_events($dao->db, $evt_camp->id);
+on_sale( $prog_camp, $loc_lincoln, 'Week 1 - June', 30, 16 );
 
 # Create a workflow run for the step
 my $wf = $dao->find(Workflow => { slug => 'tenant-storefront' });
@@ -183,7 +124,7 @@ subtest 'unfiltered results include all programs' => sub {
 # ============================================================
 # Test 2: Location data included in results
 # ============================================================
-subtest 'location name and slug included in session data' => sub {
+subtest 'location name and id included in session data' => sub {
     my $data = $step->prepare_template_data($dao->db, $run, {});
     my @programs = @{$data->{programs}};
 
@@ -191,9 +132,8 @@ subtest 'location name and slug included in session data' => sub {
     ok $lincoln_prog, 'Found Lincoln program';
 
     my $session = $lincoln_prog->{sessions}[0];
-    ok $session->{location_name}, 'location_name present in session data';
-    is $session->{location_name}, 'Lincoln Elementary', 'Correct location name';
-    ok $session->{location_slug}, 'location_slug present in session data';
+    is $session->{location}, 'Lincoln Elementary', 'the location is named in the session data';
+    is $session->{location_id}, $loc_lincoln->id, 'and identified';
 };
 
 # ============================================================

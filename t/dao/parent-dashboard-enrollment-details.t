@@ -1,87 +1,61 @@
 #!/usr/bin/env perl
-# ABOUTME: Proves get_active_for_parent returns the program and location names the
-# ABOUTME: parent dashboard renders, without inflating the per-session event counts.
+# ABOUTME: Proves the parent dashboard names each booking's offer, session and location days, one row per booking.
+# ABOUTME: A session of several days, held by several children, must not multiply rows, and upcoming days carry the location's name and zone.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 
 use Registry::DAO::Attendance;
-use Registry::DAO::Enrollment;
+use Registry::DAO::Event;
 use Registry::DAO::Family;
-use Registry::DAO::FamilyMember;
 
-my $t  = Test::Registry::DB->new;
-my $db = $t->db;
+my $test_db = Test::Registry::DB->new;
+my $db      = $test_db->db->db;
 
-my $tenant = Test::Registry::Fixtures::create_tenant($db, {
-    name => 'Dashboard Details Org', slug => 'dash_details',
-});
-$db->db->query('SELECT clone_schema(dest_schema => ?)', $tenant->slug);
+my $teacher = Test::Registry::Fixtures::create_user( $db, { username => 'dash_teacher' } );
+my $parent  = Test::Registry::Fixtures::create_user( $db, { username => 'dash_parent' } );
+my $liam    = Registry::DAO::Family->add_child( $db, $parent->id, { child_name => 'Liam Parent', birth_date => '2016-04-10', grade => '3' } );
+my $noor    = Registry::DAO::Family->add_child( $db, $parent->id, { child_name => 'Noor Parent', birth_date => '2017-04-10', grade => '2' } );
 
-my $teacher = Test::Registry::Fixtures::create_user($db, {
-    username => 'dash_teacher', password => 'pw', user_type => 'staff',
-});
-my $parent = Test::Registry::Fixtures::create_user($db, {
-    username => 'dash_parent', password => 'pw', user_type => 'parent',
-});
-$db->db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $teacher->id);
-$db->db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $parent->id);
+# Three days, a few days from now, so they are upcoming; the location is in Chicago.
+my $location = Test::Registry::Fixtures::create_location( $db,
+    { name => 'Maple Street School', slug => 'maple-street', time_zone => 'America/Chicago' } );
+my $session = make_session( $db, name => 'Summer Coding', location_id => $location->id, teacher_id => $teacher->id,
+    days => [ map { DateTime->now( time_zone => 'America/Chicago' )->add( days => $_ )->ymd } 2 .. 4 ] );
+my $version = session_offer( $db, $session );
+my $e       = book_child( $db, $session, $version, $parent->id, $liam->id );
+book_child( $db, $session, $version, $parent->id, $noor->id );
 
-$db = $db->schema($tenant->slug);
+my $dash = Registry::DAO::Family->dashboard( $db, $parent->id );
+my ($liam_row) = grep { $_->{name} eq 'Liam Parent' } $dash->{children}->@*;
 
-my $location = Test::Registry::Fixtures::create_location($db, { name => 'Maple Street School' });
-my $project  = Test::Registry::Fixtures::create_project($db,  { name => 'Creative Coding' });
+is scalar $liam_row->{bookings}->@*, 1, 'one booking for the child, not one per day of the session';
+my ($b) = $liam_row->{bookings}->@*;
+is $b->{session}, 'Summer Coding', 'the session is named';
+ok length $b->{offer}, 'the offer is named';
+is $b->{first_day}, DateTime->now( time_zone => 'America/Chicago' )->add( days => 2 )->ymd, 'first day, in the location\'s zone';
+is $b->{last_day},  DateTime->now( time_zone => 'America/Chicago' )->add( days => 4 )->ymd, 'last day';
+is $dash->{stats}{bookings}, 2, 'two children, two bookings counted';
 
-# The session carries no project_id/location_id metadata, so the program and
-# location have to be resolved through its events -- the shape the dashboard hits.
-my $session = Test::Registry::Fixtures::create_session($db, {
-    name       => 'Summer 2025 Coding',
-    start_date => '2025-06-01',
-    end_date   => '2025-08-15',
-    status     => 'published',
-});
+my $upcoming = Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 7 );
+is scalar @$upcoming, 6, 'three days for each of the two children, not multiplied by the join';
+is $upcoming->[0]{location_name}, 'Maple Street School', 'the location is named';
+is $upcoming->[0]{session_name},  'Summer Coding',       'the session is named';
+like $upcoming->[0]{start}, qr/\A09:00 AM\z/, 'the start is 09:00 in Chicago, not in UTC';
+is $upcoming->[0]{days_away}, 2, 'two of the location\'s days away';
 
-# Three events, so a join that multiplies rows would show total_events > 3.
-my @events = map {
-    Test::Registry::Fixtures::create_event($db, {
-        location_id => $location->id,
-        project_id  => $project->id,
-        teacher_id  => $teacher->id,
-        time        => "2025-06-0$_ 14:00:00",
-        duration    => 60,
-    })
-} 1 .. 3;
-$session->add_events($db, map { $_->id } @events);
+is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 1 ) }, 0, 'a one day window holds none of them';
+is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 'x; DROP TABLE events' ) }, 6, 'a window that is not a number falls back to seven days';
 
-Registry::DAO::Family->add_child($db, $parent->id, {
-    child_name => 'Liam Parent', birth_date => '2016-04-10', grade => '3',
-});
-my $child = Registry::DAO::FamilyMember->find($db, { child_name => 'Liam Parent' });
-ok $child, 'child created for the parent';
-
-Registry::DAO::Enrollment->create($db->db, {
-    session_id       => $session->id,
-    family_member_id => $child->id,
-    student_type     => 'family_member',
-    parent_id        => $parent->id,
-    status           => 'active',
-});
-
-# Present at exactly one of the three events.
-Registry::DAO::Attendance->mark_attendance(
-    $db, $events[0]->id, $child->id, 'present', $teacher->id, undef, $child->id
-);
-
-my $rows = Registry::DAO::Enrollment->get_active_for_parent($db, $parent->id);
-is scalar @$rows, 1, 'one active enrollment for the parent';
-
-my $row = $rows->[0];
-is $row->{program_name},    'Creative Coding',     'program_name comes back from the query';
-is $row->{location_name},   'Maple Street School', 'location_name comes back from the query';
-is $row->{total_events},    3, 'total_events not inflated by the program/location joins';
-is $row->{attended_events}, 1, 'attended_events not inflated either';
+# A booking holding two seats of the session lists each day once for the child.
+$e->take_units( $db, $session->id, 2 );
+is scalar @{ Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 7 ) }, 6,
+    'a booking of two seats lists each day once, not once per seat';
 
 done_testing;

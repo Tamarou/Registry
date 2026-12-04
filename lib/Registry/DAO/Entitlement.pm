@@ -450,7 +450,7 @@ their failures. It keeps its units and stays in effect while past due.
             "Stripe could not collect the $what after its last retry. The family has been sent the pay link; "
             . ( $kind eq 'grace' ? 'the place ends if it is not paid in time.' : 'the place is kept.' ) );
         $self->_mail_payer( $db, $invoice_id, $what, 'Your instalment could not be collected',
-            "Your $what could not be collected. Pay it here: $url.$deadline" );
+            "Your $what could not be collected." . ( length $url ? " Pay it here: $url." : '' ) . $deadline, $url );
         return $kind eq 'grace' ? 'grace' : 'kept';
     }
 
@@ -466,12 +466,12 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Emails whoever pays for it; with nobody to email, tells the admins so.
-    method _mail_payer ( $db, $invoice_id, $what, $subject, $message ) {
+    method _mail_payer ( $db, $invoice_id, $what, $subject, $message, $pay_link = undef ) {
         require Registry::DAO::Notification;
         my $payer = $payer_user_id // $holder_user_id;
         return Registry::DAO::Notification->create( $db, {
             user_id => $payer, type => 'general', channel => 'email', subject => $subject, message => $message,
-            metadata => { entitlement_id => $id, invoice_id => $invoice_id },
+            metadata => { entitlement_id => $id, invoice_id => $invoice_id, pay_link => $pay_link // '' },
         } ) if $payer;
         __PACKAGE__->_tell_once( $db, $id, $invoice_id, 'no_payer', 'A missed instalment could not be emailed',
             "Nobody holds or pays for this place, so the family was not told about the $what." );
@@ -694,17 +694,36 @@ their failures. It keeps its units and stays in effect while past due.
     # payments that took money (refunded or not), less what was refunded
     # against each. A change payment's fee (metadata change_fee_cents) is the
     # studio's charge for changing, not part of the place's price.
-    method paid_cents ($db) {
+    method paid_cents ($db) { __PACKAGE__->paid_cents_for( $db, [ $self->id ] )->{ $self->id } }
+
+    # paid_cents for many entitlements at once: { id => cents }, one query.
+    sub paid_cents_for ( $class, $db, $ids ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
-        my @ids = map { $_->id } $self->chain($db)->@*;
-        return $db->query( q{
-            SELECT (SELECT coalesce(sum(payment_share_cents), 0) FROM entitlements WHERE id = ANY(?::uuid[]))
-                 + (SELECT coalesce(sum(amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0)), 0) FROM payments
-                     WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))
-                 - (SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds
-                     WHERE entitlement_id = ANY(?::uuid[]))
-        }, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->array->[0];
+        # A payment's part is floored at nothing: a change charge refused in full is refunded with its fee, which was
+        # never part of the place, and must not take the fee from what the booking paid for it. Refunds that name no
+        # settled payment of the chain (a share of the checkout charge) come off the total.
+        return { map { $_->[0] => $_->[1] } $db->query( q{
+            WITH RECURSIVE chain(root, id, prev) AS (
+                SELECT e.id, e.id, e.transferred_from_entitlement_id FROM entitlements e WHERE e.id = ANY(?::uuid[])
+                UNION ALL
+                SELECT c.root, p.id, p.transferred_from_entitlement_id FROM entitlements p JOIN chain c ON p.id = c.prev ),
+            shares AS (SELECT c.root, sum(e.payment_share_cents) AS cents FROM chain c JOIN entitlements e ON e.id = c.id GROUP BY c.root),
+            took   AS (SELECT c.root, sum(greatest(p.amount_cents - coalesce((p.metadata->>'change_fee_cents')::int, 0)
+                                                   - coalesce((SELECT sum(r.amount_cents) FROM entitlement_refunds r
+                                                                WHERE r.payment_id = p.id
+                                                                  AND r.entitlement_id IN (SELECT c2.id FROM chain c2 WHERE c2.root = c.root)), 0), 0)) AS cents
+                         FROM chain c JOIN payments p ON p.entitlement_id = c.id AND p.status = ANY(?) GROUP BY c.root),
+            back   AS (SELECT c.root, sum(r.amount_cents) AS cents
+                         FROM chain c JOIN entitlement_refunds r ON r.entitlement_id = c.id
+                        WHERE r.payment_id IS NULL
+                           OR NOT EXISTS (SELECT 1 FROM chain c2 JOIN payments p ON p.entitlement_id = c2.id AND p.status = ANY(?)
+                                           WHERE c2.root = c.root AND p.id = r.payment_id)
+                        GROUP BY c.root)
+            SELECT i.id, coalesce(shares.cents, 0) + coalesce(took.cents, 0) - coalesce(back.cents, 0)
+              FROM unnest(?::uuid[]) AS i(id)
+              LEFT JOIN shares ON shares.root = i.id LEFT JOIN took ON took.root = i.id LEFT JOIN back ON back.root = i.id
+        }, $ids, Registry::DAO::Payment->_settled_statuses, Registry::DAO::Payment->_settled_statuses, $ids )->arrays->each };
     }
 
     # Where $cents of what it has paid is given back from, the latest payment

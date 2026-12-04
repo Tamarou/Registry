@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: A payer may only enrol children of their own family.
-# ABOUTME: The select-children checkboxes were taken at face value, with no ownership check.
+# ABOUTME: A parent's dashboard shows only that parent's children and the bookings that parent pays for.
+# ABOUTME: Another family's children, bookings, marks, waitlist places and invoices never appear, and their ids start nothing.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -10,89 +10,106 @@ use utf8;
 
 use lib qw(lib t/lib);
 use Test::More;
+use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
+use Test::Registry::Sessions qw( make_session session_offer book_child makeup_use );
 
-use Registry::DAO qw(Workflow);
-use Registry::DAO::User;
 use Registry::DAO::Family;
-use Registry::DAO::WorkflowStep;
-use Mojo::Home;
-use YAML::XS qw(Load);
+use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
 
-Workflow->from_yaml( $dao,
-    Mojo::Home->new->child('workflows/summer-camp-registration.yaml')->slurp );
+my $t = Test::Registry::Mojo->new('Registry');
+$t->app->helper( dao => sub { $dao } );
 
-my $workflow = $dao->find( Workflow => { slug => 'summer-camp-registration' } );
-my $step = Registry::DAO::WorkflowStep->find( $db,
-    { workflow_id => $workflow->id, slug => 'select-children' } );
-ok $step, 'the select-children step exists' or BAIL_OUT 'no step';
-
+my $made = 0;
 sub family_with_child ($tag) {
-    my $user = Registry::DAO::User->create( $db, {
-        name => "Parent $tag", username => "parent_$tag",
-        email => "parent_$tag\@example.com", user_type => 'parent',
+    my $user = $dao->create( User => {
+        name => "Parent $tag", username => "parent_$tag", email => "parent_$tag\@example.com", user_type => 'parent',
     } );
     my $child = Registry::DAO::Family->add_child( $db, $user->id, {
-        child_name => "Child $tag",
-        birth_date => '2016-05-05',
-        grade      => '3',
+        child_name => "Child $tag", birth_date => '2016-05-05', grade => '3',
         emergency_contact => { name => "EC $tag", phone => '555-0100' },
     } );
     return ( $user, $child );
 }
 
-my ( $payer,     $own_child )   = family_with_child('payer');
-my ( $stranger,  $their_child ) = family_with_child('stranger');
-
+my $teacher = Test::Registry::Fixtures::create_user( $db, { username => 'own-teacher' } );
+my ( $payer,    $own_child )   = family_with_child('payer');
+my ( $stranger, $their_child ) = family_with_child('stranger');
 isnt $own_child->id, $their_child->id, 'two distinct children exist';
 
-sub run_for ($user) {
-    my $run = $workflow->new_run($db);
-    $run->update_data( $db, { user_id => $user->id } );
-    return $run;
-}
+# The payer's own booking.
+my $own_session = make_session( $db, name => 'Own Pottery', days => ['2027-06-07'], teacher_id => $teacher->id );
+my $own_e = book_child( $db, $own_session, session_offer( $db, $own_session ), $payer->id, $own_child->id );
 
-subtest 'a parent may select their own child' => sub {
-    my $run = run_for($payer);
-    my $result = $step->process( $db,
-        { action => 'continue', 'child_' . $own_child->id => 1 }, $run );
+# The stranger's: a booking with an absence, a place in line, and a past due instalment.
+my $their_session = make_session( $db, name => 'Their Secret Chess', days => ['2020-06-01'], teacher_id => $teacher->id,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+my $their_e = book_child( $db, $their_session,
+    session_offer( $db, $their_session, policies => { refund => { kind => 'none' }, use => makeup_use($db) } ),
+    $stranger->id, $their_child->id );
+$their_e->mark_day( $db, $their_session->session_days($db)->[0]{id}, 'absent', $teacher->id );
+my $queue = make_session( $db, name => 'Their Waiting Art', waitlist => { kind => 'queue', offer_hold_hours => 24 }, teacher_id => $teacher->id );
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $their_child->id, payer_user_id => $stranger->id } );
+my $ic = instalment_checkout( $db, parent => $stranger->id );
+$ic->{entitlement}->mark_past_due( $db, 'in_stranger_1' );
 
-    is $result->{next_step}, 'session-selection', 'the cart proceeds';
-    is_deeply $run->data->{selected_child_ids}, [ $own_child->id ],
-        'and carries exactly that child';
+# Cross wiring that should never exist, and must show nothing if it does: the payer pays
+# for the stranger's child, and the stranger pays for the payer's child.
+my $cross_session = make_session( $db, name => 'Crossed Wires', days => ['2027-06-07'], teacher_id => $teacher->id );
+my $cross_offer   = session_offer( $db, $cross_session );
+book_child( $db, $cross_session, $cross_offer, $payer->id, $their_child->id );
+my $cross_session2 = make_session( $db, name => 'Crossed Wires Two', days => ['2027-06-07'], teacher_id => $teacher->id );
+book_child( $db, $cross_session2, session_offer( $db, $cross_session2 ), $stranger->id, $own_child->id );
+
+join_tenant( $dao, $payer );
+authenticate_as( $t, $payer );
+
+subtest 'another parent child never appears' => sub {
+    my $dash = Registry::DAO::Family->dashboard( $db, $payer->id );
+    is_deeply [ map { $_->{name} } $dash->{children}->@* ], ['Child payer'], 'only the payer\'s own child';
+    is_deeply [ map { $_->{session} } $dash->{children}[0]{bookings}->@* ], ['Own Pottery'],
+        'only the booking the payer pays for, for their own child';
+    is $dash->{stats}{bookings}, 1, 'and only that booking is counted';
+    is_deeply $dash->{children}[0]{waitlist}, [], 'no place in line of the stranger\'s';
+    is $dash->{stats}{waitlist}, 0, 'and none counted';
+    is_deeply Registry::DAO::Family->past_due_invoice_ids( $db, $payer->id ), [],
+        'the stranger\'s past due invoice is not one to ask Stripe about for the payer';
+
+    my $theirs = Registry::DAO::Family->dashboard( $db, $stranger->id );
+    is_deeply [ map { $_->{session} } $theirs->{children}[0]{bookings}->@* ], [ 'Their Secret Chess' ],
+        'the stranger sees their own booking, not the payer\'s, nor the crossed ones';
+
+    $t->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like( qr/Own Pottery/, 'the payer sees their own booking' )
+      ->content_unlike( qr/Child stranger|Their Secret Chess|Their Waiting Art|Crossed Wires|in_stranger_1|Instalment child/,
+        'nothing of the stranger\'s is on the page' );
+    $t->get_ok('/parent/dashboard/upcoming_events?days=999')->status_is(200)
+      ->content_unlike( qr/Child stranger|Crossed Wires/, 'nor in the upcoming events' );
+    $t->get_ok('/parent/dashboard/recent_attendance?limit=100')->status_is(200)
+      ->content_unlike( qr/Child stranger|Their Secret Chess/, 'nor in the recent attendance' );
 };
 
-# Reproduced end to end in #337: a cart naming another family's child enrolled
-# that child under the attacker's parent_id. Child ids are UUIDs, so this needs
-# an id leak to target -- an authorization gap rather than an enumeration one.
-subtest "a parent may not select another family's child" => sub {
-    my $run = run_for($payer);
-    my $result = $step->process( $db,
-        { action => 'continue', 'child_' . $their_child->id => 1 }, $run );
+subtest "another parent's booking id starts nothing" => sub {
+    for my $slug ( 'entitlement-refund', 'entitlement-change' ) {
+        $t->reset_session;
+        authenticate_as( $t, $payer );
+        my $url = Mojo::URL->new("/$slug")->query( entitlement_id => $their_e->id, user_id => $stranger->id, 'user[id]' => $stranger->id );
+        $t->get_ok($url)->status_is(200)->content_unlike( qr/Their Secret Chess/, "$slug shows nothing of another parent's booking" );
 
-    isnt $result->{next_step}, 'session-selection', 'the cart does not proceed';
-    ok $result->{errors} && @{ $result->{errors} }, 'an error is returned';
-    ok !$run->data->{selected_child_ids},
-        "and the stranger's child never reaches run data";
-};
-
-# The mixed cart matters on its own: taking the valid half and silently dropping
-# the rest would still consume a seat under a name the payer does not own if the
-# order were reversed, and would hide the attempt.
-subtest 'a cart mixing own and foreign children is refused entire' => sub {
-    my $run = run_for($payer);
-    my $result = $step->process( $db, {
-        action => 'continue',
-        'child_' . $own_child->id   => 1,
-        'child_' . $their_child->id => 1,
-    }, $run );
-
-    isnt $result->{next_step}, 'session-selection', 'the whole cart is refused';
-    ok !$run->data->{selected_child_ids}, 'nothing is stored';
+        my ($workflow) = $dao->find( Workflow => { slug => $slug } );
+        my $run = $workflow->latest_run($db);
+        is $run->data->{user}{id}, $payer->id, 'the run acts as the signed-in parent, not the owner the request named';
+        ok !( $run->data->{refund_entitlement_id} || $run->data->{change_entitlement_id} ), 'and holds no booking';
+    }
 };
 
 done_testing;

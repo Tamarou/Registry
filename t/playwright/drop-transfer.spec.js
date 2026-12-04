@@ -41,7 +41,7 @@ async function loginWithToken(page, token) {
 // Parent dashboard has drop/transfer actions
 // ===========================================================================
 test.describe('Drop and transfer from parent dashboard', () => {
-  test('parent dashboard shows enrolled child with action options', async ({ registryPage, testDB }) => {
+  test('parent dashboard shows the booked child with action options', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -49,17 +49,15 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-
-    // Should show the enrolled child
-    await expect(registryPage.locator('body')).toContainText('Drop Test Kid');
+    await expect(registryPage.locator('body')).toContainText(data.child_name);
+    await expect(registryPage.locator('body')).toContainText(data.session_name);
   });
 
   // Pressed from the dashboard, which is the only way in that exists: the Drop
-  // link carries the enrollment_id, and the step skips its selection screen when
-  // it has one. The test this replaces navigated to /parent-drop-request bare and
-  // then asserted `bodyText.length > 100` -- through a JavaScript label, so not
-  // even that was checked. The 500 page is longer than 100 characters.
-  test('parent presses Drop and reaches the reason screen', async ({ registryPage, testDB }) => {
+  // link carries the booking's entitlement_id, and the choosing step completes
+  // on arrival, leaving the parent at the refund terms. The offer's policy is
+  // "no refunds", so asking ends at the done page saying so.
+  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -67,29 +65,45 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     const drop = registryPage.locator(
-      `a[href="/parent-drop-request?enrollment_id=${data.enrollment_id}"]`
+      `a[href="/entitlement-refund?entitlement_id=${data.entitlement_id}"]`
     );
-    await expect(drop, 'the dashboard offers Drop for the enrolment').toBeVisible({ timeout: 10000 });
+    await expect(drop, 'the dashboard offers Drop for the booking').toBeVisible({ timeout: 10000 });
     await drop.click();
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body'), "the offer's refund terms are shown")
+      .toContainText(/all sales are final/i);
 
-    // The link carries the enrolment, so the selection step completes on arrival
-    // and the parent lands on the reason screen. The control has to be there --
-    // a screen of prose with nothing to fill in is the dead end worth catching.
-    const reason = registryPage.locator('textarea[name="reason"]');
-    await expect(reason, 'the reason control is on the screen').toBeVisible({ timeout: 10000 });
-
-    await reason.fill('Moving out of the area');
-    await registryPage.locator('form button[type="submit"]').first().click();
+    const ask = registryPage.locator('#workflow-content form button[type="submit"]').first();
+    await expect(ask, 'the terms offer a way to ask').toBeVisible({ timeout: 10000 });
+    await ask.click();
     await registryPage.waitForLoadState('networkidle');
 
-    // And the reason has to reach the next screen. A review step that shows none
-    // of what was just typed is not a review.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body'), 'the review screen carries the reason back')
-      .toContainText('Moving out of the area');
+    await expect(registryPage.locator('body'), 'and the answer is the policy\'s')
+      .toContainText(/all sales are final: it gives no refunds/i);
+  });
+
+  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }) => {
+    const data = seedDropData(testDB);
+    await loginWithToken(registryPage, data.parent_token);
+
+    await registryPage.goto('/parent/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+
+    const transfer = registryPage.locator(
+      `a[href="/entitlement-change?entitlement_id=${data.entitlement_id}"]`
+    );
+    await expect(transfer, 'the dashboard offers Transfer for the booking').toBeVisible({ timeout: 10000 });
+    await transfer.click();
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage, 'the change workflow was started for that booking')
+      .toHaveURL(new RegExp(`/entitlement-change\\?entitlement_id=${data.entitlement_id}`));
+    await expect(registryPage.locator('#workflow-content'), 'and it is at the choose-a-place step')
+      .toContainText(/Move to|There is no other place with room for this booking/);
   });
 });
 
@@ -127,17 +141,16 @@ test.describe('Admin drop approval', () => {
 // Transfer workflow pages
 // ===========================================================================
 test.describe('Transfer request', () => {
-  test('transfer request workflow page renders', async ({ registryPage, testDB }) => {
+  test('change workflow page lists the parent\'s booking', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
-    await registryPage.goto('/parent-transfer-request');
+    await registryPage.goto('/entitlement-change');
     await registryPage.waitForLoadState('networkidle');
 
-    // Page should render (may error on first step due to missing user in run)
-    // but should not be a browser crash
-    const bodyText = await registryPage.locator('body').textContent();
-    expect(bodyText.length).toBeGreaterThan(50);
+    // The chooser lists the parent's own bookings.
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body')).toContainText(data.session_name);
   });
 
   test('pending transfer requests endpoint responds', async ({ registryPage, testDB }) => {

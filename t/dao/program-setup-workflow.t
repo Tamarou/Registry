@@ -50,14 +50,14 @@ subtest 'overview reports empty state when nothing is set up' => sub {
 
     my $data = $step->prepare_template_data($db, $run);
     ok(defined $data->{checklist}, 'checklist returned');
-    is(scalar @{$data->{checklist}}, 6, 'six checklist items');
+    is(scalar @{$data->{checklist}}, 5, 'five checklist items');
 
     my %by_key = map { $_->{key} => $_ } @{$data->{checklist}};
 
     # 'payments' is Stripe Connect onboarding. Without it ready_to_publish lied:
     # it reported ready while set_session_status refused every priced session,
     # and the tenant had no way to see why.
-    for my $key (qw(program_types locations programs sessions pricing payments)) {
+    for my $key (qw(program_types locations programs sessions payments)) {
         ok($by_key{$key}, "has $key item");
         is($by_key{$key}{status}, 'todo', "$key starts todo");
     }
@@ -96,7 +96,7 @@ subtest 'overview reports done when pieces exist' => sub {
     is($by_key{locations}{status},     'done', 'locations marked done');
     is($by_key{programs}{status},      'done', 'programs marked done');
     is($by_key{sessions}{status},      'todo', 'sessions still todo');
-    is($by_key{pricing}{status},       'todo', 'pricing still todo');
+    ok(!$by_key{pricing}, 'a price is an offer, so there is no pricing-plan item');
 };
 
 subtest 'overview process stays on page' => sub {

@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Nancy user journey: program discovery -- browse programs and sessions on the storefront
+# ABOUTME: Nancy user journey: program discovery -- browse programs and the sessions on sale on the storefront
 # ABOUTME: Tests the public tenant storefront workflow and session availability without authentication
 
 use 5.42.0;
@@ -12,13 +12,12 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers;
+use Test::Registry::Sessions qw(make_session session_offer);
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::User;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
 use Mojo::Home;
 use YAML::XS qw(Load);
 
@@ -70,50 +69,20 @@ my $teacher = Test::Registry::Fixtures::create_user( $db, {
     user_type => 'staff',
 } );
 
-# The storefront lists a session only while end_date >= CURRENT_DATE, so the
-# term has to be derived from the run date rather than written down.
-my $term_start = days_from_now(-14);
-my $term_end   = days_from_now(90);
+# The storefront lists a session only while it is still to start, so its days
+# have to be derived from the run date rather than written down.
+my @term = map { days_from_now($_) } 14, 15, 16;
 
-# Create sessions for both programs (still running, so the storefront lists them)
-my $art_session = Test::Registry::Fixtures::create_session( $db, {
-    name       => 'Fall 2026 Arts',
-    start_date => $term_start,
-    end_date   => $term_end,
-    status     => 'published',
-    capacity   => 20,
-} );
-
-my $stem_session = Test::Registry::Fixtures::create_session( $db, {
-    name       => 'Fall 2026 STEM',
-    start_date => $term_start,
-    end_date   => $term_end,
-    status     => 'published',
-    capacity   => 15,
-} );
-
-# Create events that link sessions to programs and the location
-my $art_event = Test::Registry::Fixtures::create_event( $db, {
-    location_id => $school->id,
-    project_id  => $art_program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 20,
-    time        => "$term_start 15:00:00",
-    duration    => 90,
-} );
-
-my $stem_event = Test::Registry::Fixtures::create_event( $db, {
-    location_id => $school->id,
-    project_id  => $stem_program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 15,
-    time        => "$term_start 16:00:00",
-    duration    => 90,
-} );
-
-# Associate events with sessions
-$art_session->add_events( $db, $art_event->id );
-$stem_session->add_events( $db, $stem_event->id );
+my $art_session = make_session( $db,
+    name => 'Fall 2026 Arts', project_id => $art_program->id, location_id => $school->id,
+    teacher_id => $teacher->id, capacity => 20, days => [@term], start => '15:00', minutes => 90,
+);
+my $stem_session = make_session( $db,
+    name => 'Fall 2026 STEM', project_id => $stem_program->id, location_id => $school->id,
+    teacher_id => $teacher->id, capacity => 15, days => [@term], start => '16:00', minutes => 90,
+);
+session_offer( $db, $art_session,  price_cents => 12000 );
+session_offer( $db, $stem_session, price_cents => 15000 );
 
 subtest 'Storefront is accessible without authentication' => sub {
     $t->get_ok('/')
@@ -127,25 +96,24 @@ subtest 'Storefront shows available programs' => sub {
       ->content_like( qr/STEM Explorers/i,    'STEM program listed' );
 };
 
-subtest 'Session data is present in the database' => sub {
-    my $found_art = Registry::DAO::Session->find( $db, { name => 'Fall 2026 Arts' } );
-    ok( $found_art,                     'Art session found in DB' );
-    is( $found_art->status, 'published', 'Art session is published' );
-
-    my $found_stem = Registry::DAO::Session->find( $db, { name => 'Fall 2026 STEM' } );
-    ok( $found_stem,                      'STEM session found in DB' );
-    is( $found_stem->status, 'published', 'STEM session is published' );
+subtest 'Storefront shows each session with its price and free seats' => sub {
+    $t->get_ok('/tenant-storefront')
+      ->status_is(200)
+      ->content_like( qr/Fall 2026 Arts/,  'Art session listed' )
+      ->content_like( qr/From \$120/,       'at the price anyone can get' )
+      ->content_like( qr/20 spots left/,   'with its free seats' )
+      ->content_like( qr/Fall 2026 STEM/,  'STEM session listed' )
+      ->content_like( qr/From \$150/,       'at its price' );
+    ok $t->tx->res->dom->at('a[href="/session-checkout"]'), 'and a way into checkout';
 };
 
-subtest 'Programs have events linked to school location' => sub {
-    my $art_events  = $art_session->events($db);
-    my $stem_events = $stem_session->events($db);
-
-    ok( scalar(@$art_events)  > 0, 'Art session has events' );
-    ok( scalar(@$stem_events) > 0, 'STEM session has events' );
-
-    is( $art_events->[0]->location_id,  $school->id, 'Art event at correct location' );
-    is( $stem_events->[0]->location_id, $school->id, 'STEM event at correct location' );
+subtest 'Sessions have days at the school location' => sub {
+    for my $session ( $art_session, $stem_session ) {
+        my $days = $session->session_days($db);
+        is( scalar(@$days), 3, 'the session has its three days' );
+    }
+    is( $db->select( 'events', 'count(*)', { session_resource_id => $art_session->id, location_id => $school->id } )->array->[0],
+        3, 'all at the school' );
 };
 
 done_testing;

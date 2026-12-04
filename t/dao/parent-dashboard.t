@@ -1,206 +1,230 @@
 #!/usr/bin/env perl
-
-# Email::Sender defaults to a real SMTP transport. Nothing here delivered mail
-# before message notifications were given a default of ON, so this file quietly
-# had no need of the guard; now it does, and a test suite must never attempt to
-# send actual email.
+# ABOUTME: Family->dashboard: each child's bookings, payments owed, past due pay link, day marks, make-up credits and waitlist places.
+# ABOUTME: Covers only entitlements the parent pays for and children of the parent's family; times are the location's.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
 use 5.42.0;
 use warnings;
 use utf8;
-
-use Test::More;
-use Test::Exception;
-use Test::Deep;
-
 use lib qw(lib t/lib);
+use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Helpers;
 use Test::Registry::Fixtures;
-
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
+use DateTime;
+use DBI::Profile;
+use Registry::DAO::Entitlement;
 use Registry::DAO::Family;
-use Registry::DAO::Attendance;
-use Registry::DAO::Waitlist;
-use Registry::DAO::Message;
-use Registry::DAO::Enrollment;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Payment;
+use Registry::DAO::WaitlistEntry;
 
-# Setup test database
-my $t  = Test::Registry::DB->new;
-my $db = $t->db;
+my $test_db = Test::Registry::DB->new;
+my $db      = $test_db->db->db;
+my $made = 0;
 
-# Create a test tenant (in registry schema)
-my $tenant = Test::Registry::Fixtures::create_tenant($db, {
-    name => 'Test Organization',
-    slug => 'test_org',
-});
+sub parent ( $name = 'dash-parent' ) {
+    return Test::Registry::Fixtures::create_user( $db, { username => $name . '-' . ++$made . "-$$" } );
+}
 
-# Create the tenant schema with all required tables
-$db->db->query('SELECT clone_schema(dest_schema => ?)', $tenant->slug);
+sub child ( $parent, $name ) {
+    return Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => $name, birth_date => '2018-01-01', grade => '3',
+        medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
+    } );
+}
 
-# Create test data (in registry schema)
-my $parent = Test::Registry::Fixtures::create_user($db, {
-    username => 'parent',
-    password => 'password123',
-    user_type => 'parent',
-});
+sub kid ( $dash, $name ) { ( grep { $_->{name} eq $name } $dash->{children}->@* )[0] }
 
-my $staff = Test::Registry::Fixtures::create_user($db, {
-    username => 'staff',
-    password => 'password123', 
-    user_type => 'staff',
-});
+my $teacher = parent('dash-teacher');
+my $mum     = parent();
+my $ben     = child( $mum, 'Ben Absent' );
+my $cy      = child( $mum, 'Cy Waiting' );
+child( $mum, 'Di Nothing' );
 
-my $student = Test::Registry::Fixtures::create_user($db, {
-    username => 'student',
-    password => 'password123',
-    user_type => 'student',
-});
+# Ana pays in three instalments, two of them still to come; the first failed.
+my $ic = instalment_checkout( $db, parent => $mum->id );
+$db->update( 'family_members', { child_name => 'Ana Instalments' }, { id => $ic->{entitlement}->holder_family_member_id } );
+for my $seq ( 2, 3 ) {
+    Registry::DAO::Payment->create( $db, {
+        user_id => $mum->id, amount_cents => 3333, status => $seq == 2 ? 'failed' : 'pending',
+        entitlement_id => $ic->{entitlement}->id, instalment_seq => $seq, instalment_count => 3,
+        due_date => $seq == 2 ? '2029-05-01' : '2029-06-01',
+    } );
+}
+$ic->{entitlement}->mark_past_due( $db, 'in_ana_2' );
 
-# Copy users to tenant schema
-$db->db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $parent->id);
-$db->db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $staff->id);
-$db->db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $student->id);
+# Ben's three days are over; he was absent on the first, present on the second, unmarked on the third.
+my $past    = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )], teacher_id => $teacher->id );
+my $version = session_offer( $db, $past, policies => { refund => { kind => 'none' }, use => makeup_use($db) } );
+my $ben_e   = book_child( $db, $past, $version, $mum->id, $ben->id );
+my ( $d1, $d2 ) = $past->session_days($db)->@*;
+$ben_e->mark_day( $db, $d1->{id}, 'absent',  $teacher->id );
+$ben_e->mark_day( $db, $d2->{id}, 'present', $teacher->id );
 
-# Switch to tenant schema for operations
-$db = $db->schema($tenant->slug);
+# Cy waits for a session in Auckland, second in line behind another family's child.
+my $queue = make_session( $db, time_zone => 'Pacific/Auckland', waitlist => { kind => 'queue', offer_hold_hours => 24 },
+    teacher_id => $teacher->id );
+my $other  = parent('dash-other');
+my $theirs = child( $other, 'Other Kid' );
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $theirs->id, payer_user_id => $other->id } );
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $cy->id, payer_user_id => $mum->id } );
 
-# Create child using Family DAO
-my $child = Registry::DAO::Family->add_child($db, $parent->id, {
-    child_name => 'Test Child',
-    birth_date => '2015-06-15',
-    grade => '3rd'
-});
+my $dash = Registry::DAO::Family->dashboard( $db, $mum->id );
 
-my $location = Test::Registry::Fixtures::create_location($db, {
-    name => 'Test Location',
-    slug => 'test-location'
-});
+subtest 'a past due instalment booking shows its pay link' => sub {
+    is_deeply [ map { $_->{name} } $dash->{children}->@* ],
+        [ 'Ana Instalments', 'Ben Absent', 'Cy Waiting', 'Di Nothing' ], 'every child of the family, by name';
+    is_deeply Registry::DAO::Family->past_due_invoice_ids( $db, $mum->id ), ['in_ana_2'], 'the invoices to ask Stripe about';
 
-my $project = Test::Registry::Fixtures::create_project($db, {
-    name => 'Test Program',
-    slug => 'test-program'
-});
+    my $with = Registry::DAO::Family->dashboard( $db, $mum->id, { in_ana_2 => 'https://invoice.stripe.com/i/ana' } );
+    my ($booking) = kid( $with, 'Ana Instalments' )->{bookings}->@*;
+    is $booking->{entitlement_id}, $ic->{entitlement}->id, 'the booking';
+    is $booking->{state}, 'active', 'still active';
+    is $booking->{past_due}{invoice_url}, 'https://invoice.stripe.com/i/ana', 'the pay link Stripe gave';
+    ok $booking->{past_due}{since}, 'past due since a date';
 
-# A term that has finished, with its event inside it and attendance taken;
-# the waitlist session below is one a parent could still be waiting for.
-my $term_start = days_from_now(-30);
-my $term_end   = days_from_now(-23);
+    my ($without) = kid( $dash, 'Ana Instalments' )->{bookings}->@*;
+    ok $without->{past_due}, 'past due without a link';
+    is $without->{past_due}{invoice_url}, undef, 'and no link when Stripe was not asked';
 
-my $session = Test::Registry::Fixtures::create_session($db, {
-    name => 'Test Session',
-    start_date => $term_start,
-    end_date => $term_end,
-    capacity => 10
-});
-
-subtest 'Test dashboard data aggregation' => sub {
-    # Create enrollment
-    my $enrollment = Registry::DAO::Enrollment->create($db, {
-        session_id => $session->id,
-        student_id => $parent->id,
-        family_member_id => $child->id,
-        status => 'active'
-    });
-    
-    ok $enrollment, 'Enrollment created successfully';
-    
-    # Create test event
-    my $event = Test::Registry::Fixtures::create_event($db, {
-        location_id => $location->id,
-        project_id => $project->id,
-        teacher_id => $staff->id,
-        time => days_from_now(-25) . ' 14:00:00',
-        duration => 60
-    });
-    
-    ok $event, 'Event created successfully';
-    
-    # Create attendance record
-    Registry::DAO::Attendance->mark_attendance(
-        $db, $event->id, $student->id, 'present', $staff->id
-    );
-    
-    # Test parent dashboard controller methods would go here
-    # For now, just verify basic data exists
-    
-    my $enrollments = $db->db->select('enrollments', '*', {
-        family_member_id => $child->id,
-        status => 'active'
-    })->hashes->to_array;
-    
-    ok @$enrollments >= 1, 'Found active enrollments for dashboard';
+    is $booking->{plan}{paid_cents}, $ic->{line}{share_cents}, 'paid so far is the first share';
+    is_deeply [ map { @$_{qw( due_date amount_cents status )} } $booking->{plan}{owed}->@* ],
+        [ '2029-05-01', 3333, 'failed', '2029-06-01', 3333, 'pending' ], 'the payments still owed, earliest first';
+    is $booking->{session}, $ic->{session}->name, 'the session named';
+    ok length $booking->{offer}, 'the offer named';
+    is $booking->{first_day}, '2029-06-04', 'first day';
+    is $booking->{last_day},  '2029-06-05', 'last day';
 };
 
-subtest 'Test waitlist integration' => sub {
-    # Create another session for waitlist testing
-    my $session2 = Test::Registry::Fixtures::create_session($db, {
-        name => 'Waitlist Test Session',
-        start_date => days_from_now(14),
-        end_date => days_from_now(21),
-        capacity => 2
-    });
-    
-    # Add child to waitlist
-    my $waitlist_entry = Registry::DAO::Waitlist->join_waitlist(
-        $db, $session2->id, $location->id, $student->id, $parent->id
-    );
-    
-    ok $waitlist_entry, 'Child added to waitlist for dashboard display';
-    is $waitlist_entry->position, 1, 'Child in position 1 on waitlist';
+subtest 'an absence shows in the marks' => sub {
+    my ($booking) = kid( $dash, 'Ben Absent' )->{bookings}->@*;
+    is_deeply $booking->{marks}, { '2020-06-01' => 'absent', '2020-06-02' => 'present' }, 'a mark for each marked day, by date';
+    is $booking->{makeup_credits}, 1, 'the absence earned a make-up credit';
+    is $booking->{past_due}, undef, 'not past due';
+    is_deeply $booking->{plan}{owed}, [], 'nothing owed';
 };
 
-subtest 'Test message integration for dashboard' => sub {
-    # The parent fixture has no email, so the email notification fails and is
-    # logged rather than aborting the send.
-    my @warnings;
-    my $message = do {
-        local $SIG{__WARN__} = sub { push @warnings, @_ };
-        Registry::DAO::Message->send_message($db, {
-            sender_id => $staff->id, # Using staff as sender
-            subject => 'Dashboard Test Message',
-            body => 'This is a test message for dashboard display',
-            message_type => 'announcement',
-            scope => 'tenant-wide'
-        }, [$parent->id], send_now => 1);
+subtest 'the waitlist position is shown' => sub {
+    my $waiting = kid( $dash, 'Cy Waiting' )->{waitlist};
+    is scalar @$waiting, 1, 'one place in line';
+    is $waiting->[0]{session}, $queue->name, 'for the session';
+    is $waiting->[0]{position}, 2, 'second, behind the other family';
+    is_deeply kid( $dash, 'Cy Waiting' )->{bookings}, [], 'no booking yet';
+    is_deeply kid( $dash, 'Di Nothing' )->{waitlist}, [], 'a child in no line has none';
+};
+
+subtest 'days are the location\'s, not UTC' => sub {
+    my $nz = make_session( $db, time_zone => 'Pacific/Auckland', days => [qw( 2027-06-07 2027-06-08 )], teacher_id => $teacher->id );
+    my $e  = book_child( $db, $nz, session_offer( $db, $nz ), $mum->id, $cy->id );
+    my ($booking) = grep { $_->{entitlement_id} eq $e->id }
+        kid( Registry::DAO::Family->dashboard( $db, $mum->id ), 'Cy Waiting' )->{bookings}->@*;
+    is $booking->{first_day}, '2027-06-07', '09:00 in Auckland is the 6th in UTC; the parent sees the 7th';
+    is $booking->{last_day},  '2027-06-08', 'last day';
+};
+
+subtest 'a past due booking shows when its place ends' => sub {
+    my $grace = instalment_checkout( $db, parent => $mum->id, missed_payment => { kind => 'grace', days => 5 } );
+    $grace->{entitlement}->mark_past_due( $db, 'in_grace_1' );
+    my $dash = Registry::DAO::Family->dashboard( $db, $mum->id );
+    my ($booking) = grep { $_->{entitlement_id} eq $grace->{entitlement}->id }
+        map { $_->{bookings}->@* } $dash->{children}->@*;
+    my $due  = DateTime->now( time_zone => 'America/New_York' )->add( days => 6 );
+    my $ends = join ' ', $due->month_name, $due->day . ',', $due->year;
+    is $booking->{past_due}{ends_on}, $ends, 'five days of grace, from today, in the location\'s zone';
+
+    my ($keeps) = kid( $dash, 'Ana Instalments' )->{bookings}->@*;
+    is $keeps->{past_due}{ends_on}, undef, 'a booking that is kept while owing has no end date';
+};
+
+subtest 'paid so far counts a transferred booking\'s whole chain, as paid_cents does' => sub {
+    my $kid     = child( $mum, 'Eve Moved' );
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $offer   = session_offer( $db, $session );
+    my $paid    = sub ($cents) { Registry::DAO::Payment->create( $db, {
+        user_id => $mum->id, amount_cents => $cents, status => 'completed', stripe_payment_intent_id => 'pi_dash_' . ++$made . "_$$" } ) };
+    my $first = $paid->(4000);
+    my $old   = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid->id, payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1], resource_id => $session->id, units => 1,
+        payment_id => $first->id, payment_share_cents => 4000 } );
+    my $second = $paid->(1500);
+    my $new    = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid->id, payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1], resource_id => $session->id, units => 1,
+        payment_id => $second->id, payment_share_cents => 1500, transferred_from_entitlement_id => $old->id } );
+    $old->end_transferred( $db, $new->id );
+
+    my ($booking) = kid( Registry::DAO::Family->dashboard( $db, $mum->id ), 'Eve Moved' )->{bookings}->@*;
+    is $booking->{entitlement_id}, $new->id, 'only the current booking is listed';
+    is $booking->{plan}{paid_cents}, 5500, 'it shows what the chain paid';
+    is $booking->{plan}{paid_cents}, $new->paid_cents($db), 'which is what paid_cents says';
+};
+
+subtest 'paid so far over a change with a fee, an instalment, a refund and a failed payment' => sub {
+    my $mum = parent();
+    my $eve = child( $mum, 'Eve' );
+    my $fay = child( $mum, 'Fay' );
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $offer   = session_offer( $db, $session );
+    my $paid = sub ( $cents, %more ) {
+        Registry::DAO::Payment->create( $db, { user_id => $mum->id, amount_cents => $cents, status => 'completed',
+            stripe_payment_intent_id => 'pi_paid_' . ++$made . "_$$", %more } );
     };
-    like "@warnings", qr/Failed to send email notification .*No email found for user/,
-        'Missing parent email is logged, not fatal';
+    my %grant = ( payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1 );
+    my $old = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $eve->id,
+        payment_id => $paid->(4000)->id, payment_share_cents => 4000 } );
+    my $new = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $eve->id,
+        payment_id => $paid->(1500)->id, payment_share_cents => 1500, transferred_from_entitlement_id => $old->id } );
+    $old->end_transferred( $db, $new->id );
+    $paid->( 2500, entitlement_id => $new->id, metadata => { change_fee_cents => 500 } );
+    $paid->( 1000, entitlement_id => $old->id );
+    Registry::DAO::Payment->create( $db, { user_id => $mum->id, amount_cents => 999, status => 'failed', entitlement_id => $new->id } );
+    $db->insert( 'entitlement_refunds', { entitlement_id => $old->id, amount_cents => 700, stripe_refund_id => "re_paid_$$" } );
+    my $other = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $fay->id,
+        payment_id => $paid->(800)->id, payment_share_cents => 800 } );
 
-    ok $message, 'Message created for dashboard display';
-    
-    # Get messages for parent
-    my $parent_messages = Registry::DAO::Message->get_messages_for_parent(
-        $db, $parent->id, limit => 5
-    );
-    
-    ok @$parent_messages >= 1, 'Found messages for dashboard display';
+    my %shown = map { $_->{entitlement_id} => $_->{plan}{paid_cents} }
+        map { $_->{bookings}->@* } Registry::DAO::Family->dashboard( $db, $mum->id )->{children}->@*;
+    is $shown{ $new->id }, 7800, '4000 + 1500 + (2500 - 500 fee) + 1000 - 700';
+    is $shown{ $new->id }, $new->paid_cents($db), 'which is what paid_cents says';
+    is $shown{ $other->id }, 800, 'an unrelated booking counts only its own';
+    is_deeply Registry::DAO::Entitlement->paid_cents_for( $db, [ $new->id, $other->id ] ),
+        { $new->id => 7800, $other->id => 800 }, 'paid_cents_for answers many at once';
 };
 
-subtest 'Test dashboard stats calculation' => sub {
-    # Get enrollment count via family member ID
-    my $enrollment_count = $db->db->select('enrollments', 'COUNT(*)', {
-        family_member_id => $child->id,
-        status => ['active', 'pending']
-    })->array->[0] || 0;
-    
-    ok $enrollment_count >= 1, 'Dashboard shows correct enrollment count';
-    
-    # Get waitlist count
-    my $waitlist_count = $db->db->select('waitlist', 'COUNT(*)', {
-        parent_id => $parent->id,
-        status => ['waiting', 'offered']
-    })->array->[0] || 0;
-    
-    ok $waitlist_count >= 1, 'Dashboard shows correct waitlist count';
-};
+# Counts the database calls a block makes, with DBI's own profiler.
+sub queries_in ($code) {
+    my $profile = DBI::Profile->new( Path => [] );
+    $db->dbh->{Profile} = $profile;
+    $code->();
+    $db->dbh->{Profile} = undef;
+    my $count = $profile->{Data}[0];
+    $profile->{Data} = undef;    # an unread profile prints a report when it is destroyed
+    return $count;
+}
 
-subtest 'Test upcoming events query' => sub {
-    # Simple test to verify events exist for dashboard display
-    my $events = $db->db->select('events', 'COUNT(*)', {
-        'time' => {'>=' => $term_start}
-    })->array->[0] || 0;
-    
-    ok $events >= 1, 'Dashboard shows upcoming events';
+subtest 'a family with many bookings issues a bounded number of queries' => sub {
+    my $family = sub ($children) {
+        my $p = parent('dash-many');
+        my $session = make_session( $db, teacher_id => $teacher->id, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+        my $offer   = session_offer( $db, $session );
+        for my $i ( 1 .. $children ) {
+            my $kid = child( $p, "Many $i" );
+            book_child( $db, $session, $offer, $p->id, $kid->id );
+            my $line = make_session( $db, teacher_id => $teacher->id, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+            Registry::DAO::WaitlistEntry->join( $db, { resource_id => $line->id, family_member_id => $kid->id, payer_user_id => $p->id } );
+        }
+        return $p;
+    };
+    my ( $few, $many ) = ( $family->(2), $family->(6) );
+    Registry::DAO::Family->dashboard( $db, $few->id );    # loads modules
+    my $two = queries_in( sub { Registry::DAO::Family->dashboard( $db, $few->id ) } );
+    my $six = queries_in( sub { Registry::DAO::Family->dashboard( $db, $many->id ) } );
+    is $six, $two, 'six bookings and six places in line cost what two do';
 };
 
 done_testing;

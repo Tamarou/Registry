@@ -1,5 +1,5 @@
 # ABOUTME: Unit tests for Registry::Email::Template
-# ABOUTME: Tests rendering, HTML escaping, and graceful handling of missing variables
+# ABOUTME: Booking emails render from entitlement variables (child, session, days, amount) and never name enrollments
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer);
@@ -14,10 +14,10 @@ subtest 'render method exists' => sub {
 
 subtest 'render returns html and text keys' => sub {
     my $result = Registry::Email::Template->render('enrollment_confirmation',
-        name       => 'Jane Doe',
-        event      => 'Summer Camp',
-        start_date => '2026-06-01',
-        location   => 'City Park',
+        name         => 'Jane Doe',
+        session_name => 'Summer Camp',
+        first_day    => '2026-06-01',
+        location     => 'City Park',
     );
     ok($result, 'render returns a value');
     ok(ref($result) eq 'HASH', 'render returns a hashref');
@@ -27,10 +27,10 @@ subtest 'render returns html and text keys' => sub {
 
 subtest 'HTML output contains expected sections' => sub {
     my $result = Registry::Email::Template->render('enrollment_confirmation',
-        name       => 'Jane Doe',
-        event      => 'Summer Camp',
-        start_date => '2026-06-01',
-        location   => 'City Park',
+        name         => 'Jane Doe',
+        session_name => 'Summer Camp',
+        first_day    => '2026-06-01',
+        location     => 'City Park',
     );
     my $html = $result->{html};
     like($html, qr/<html/i,     'HTML contains html tag');
@@ -42,10 +42,10 @@ subtest 'HTML output contains expected sections' => sub {
 
 subtest 'text output is plain text without HTML tags' => sub {
     my $result = Registry::Email::Template->render('enrollment_confirmation',
-        name       => 'Jane Doe',
-        event      => 'Summer Camp',
-        start_date => '2026-06-01',
-        location   => 'City Park',
+        name         => 'Jane Doe',
+        session_name => 'Summer Camp',
+        first_day    => '2026-06-01',
+        location     => 'City Park',
     );
     my $text = $result->{text};
     unlike($text, qr/<html/i, 'Text does not contain html tags');
@@ -55,9 +55,9 @@ subtest 'text output is plain text without HTML tags' => sub {
 
 subtest 'waitlist_offer template renders' => sub {
     my $result = Registry::Email::Template->render('waitlist_offer',
-        name       => 'Bob Smith',
-        event      => 'Fall Program',
-        deadline   => '2026-09-01',
+        name         => 'Bob Smith',
+        session_name => 'Fall Program',
+        deadline     => '2026-09-01',
     );
     ok($result, 'waitlist_offer renders');
     like($result->{html}, qr/Bob Smith/, 'contains name');
@@ -91,10 +91,10 @@ subtest 'message_notification template renders' => sub {
 subtest 'user content is HTML-escaped' => sub {
     my $xss_payload = '<script>alert("xss")</script>';
     my $result = Registry::Email::Template->render('enrollment_confirmation',
-        name       => $xss_payload,
-        event      => 'Test Event',
-        start_date => '2026-06-01',
-        location   => 'Test Location',
+        name         => $xss_payload,
+        session_name => 'Test Event',
+        first_day    => '2026-06-01',
+        location     => 'Test Location',
     );
     my $html = $result->{html};
     unlike($html, qr/<script>/,         'script tag is escaped in HTML');
@@ -129,12 +129,75 @@ subtest 'missing template produces graceful fallback (no crash)' => sub {
 
 subtest 'HTML has inline CSS styles (no external stylesheets)' => sub {
     my $result = Registry::Email::Template->render('enrollment_confirmation',
-        name       => 'Test User',
-        event      => 'Test Event',
-        start_date => '2026-06-01',
-        location   => 'Test Location',
+        name         => 'Test User',
+        session_name => 'Test Event',
+        first_day    => '2026-06-01',
+        location     => 'Test Location',
     );
     my $html = $result->{html};
     unlike($html, qr/<link[^>]*rel=["']stylesheet["']/i, 'no external stylesheet links');
     like($html, qr/style=["']/i, 'uses inline CSS styles');
+};
+
+# What every booking email is given: the child, the session, its days in the
+# location's zone, the price and the two links.
+my %V = (
+    name => 'Pat Parent', child_name => 'Ada Kid', session_name => 'Robot Club',
+    first_day => '2027-06-07', last_day => '2027-06-25', amount => '$300.00',
+    pay_link => 'https://studio.example.test/session-checkout/pay-1/pay',
+    run_url  => 'https://studio.example.test/session-checkout/run-1/cart',
+    location => 'Main Hall', deadline => 'Friday, June 4 at 5:00 PM (America/New_York)',
+);
+
+subtest 'each template renders from the entitlement variables' => sub {
+    my %expect = (
+        enrollment_confirmation => [qw( child_name session_name first_day last_day amount )],
+        waitlist_joined         => [qw( child_name session_name )],
+        waitlist_offered        => [qw( child_name session_name deadline run_url )],
+        waitlist_lapsed         => [qw( child_name session_name )],
+        waitlist_offer          => [qw( session_name deadline )],
+    );
+    for my $template ( sort keys %expect ) {
+        my $out = Registry::Email::Template->render( $template, %V );
+        for my $var ( $expect{$template}->@* ) {
+            like $out->{html}, qr/\Q$V{$var}\E/, "$template html shows $var";
+            like $out->{text}, qr/\Q$V{$var}\E/, "$template text shows $var";
+        }
+    }
+    my $note = Registry::Email::Template->render( message_notification => %V, subject => 'Pay up', body => 'An instalment failed.' );
+    like $note->{html}, qr/\Q$V{pay_link}\E/, 'a message carries its pay link';
+    like $note->{text}, qr/\Q$V{pay_link}\E/, 'in text too';
+    like $note->{html}, qr/\Q$V{run_url}\E/, 'and its run link';
+};
+
+subtest 'a template naming enrollment fails' => sub {
+    for my $template (qw( enrollment_confirmation waitlist_joined waitlist_offered waitlist_lapsed waitlist_offer message_notification )) {
+        my $out = Registry::Email::Template->render( $template, %V, subject => 'Hi', body => 'Hello' );
+        unlike $out->{html}, qr/enrol/i, "$template html never says enrollment";
+        unlike $out->{text}, qr/enrol/i, "$template text never says enrollment";
+    }
+    eval { Registry::Email::Template->render( enrollment_confirmation => %V, enrollment_id => 'e1' ) };
+    like $@, qr/enrollment/i, 'a variable keyed on an enrollment is refused';
+};
+
+subtest 'a confirmation leaves out rows it has no value for' => sub {
+    my $out = Registry::Email::Template->render( enrollment_confirmation =>
+        name => 'Pat', session_name => 'Robot Club', first_day => '2027-06-07' );
+    for my $label (qw( Child Amount Location )) {
+        unlike $out->{html}, qr/\Q$label:\E/, "html has no empty $label row";
+        unlike $out->{text}, qr/\Q$label:\E/, "text has no empty $label row";
+    }
+    like $out->{html}, qr/Robot Club/, 'but keeps the rows it has';
+    like $out->{text}, qr/First day: 2027-06-07/, 'in text too';
+    unlike $out->{text}, qr/Last day:/, 'and drops the missing last day';
+};
+
+subtest 'an empty or relative pay link shows no button' => sub {
+    for my $link ( '', '/session-checkout/r1/pay', 'javascript:alert(1)', 'ftp://x.test/pay' ) {
+        my $out = Registry::Email::Template->render( message_notification => name => 'Pat', subject => 'S', body => 'B', pay_link => $link );
+        unlike $out->{html}, qr/Pay here/, "no button for '$link'";
+        unlike $out->{text}, qr/Pay here/, "no text link for '$link'";
+    }
+    my $ok = Registry::Email::Template->render( message_notification => name => 'Pat', subject => 'S', body => 'B', pay_link => 'https://x.test/pay' );
+    like $ok->{html}, qr/Pay here/, 'an absolute https link gets the button';
 };

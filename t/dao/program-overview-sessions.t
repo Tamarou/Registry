@@ -1,97 +1,87 @@
 #!/usr/bin/env perl
-# ABOUTME: Program overview should return per-program session lists
-# ABOUTME: so the admin dashboard can render session-level publish toggles.
+# ABOUTME: The program overview lists each program's sessions with status, days, seats held, children waiting and revenue per currency.
+# ABOUTME: Days are dates in each session's own zone, so the current and upcoming ranges depend on where a session is.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
+use DateTime;
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
-use Registry::DAO::Location;
-use Registry::DAO::User;
-use DateTime;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking );
+use Registry::DAO::AdminDashboard;
+use Registry::DAO::WaitlistEntry;
 
 my $tdb = Test::Registry::DB->new;
-my $dao = $tdb->db;
+my $db  = $tdb->db->db;
+my $FAR = '2099-01-01T00:00:00Z';
 
-my $tenant = Test::Registry::Fixtures::create_tenant($dao->db, {
-    name => 'Session Overview Tenant',
-    slug => 'session_overview',
-});
-$dao->db->query('SELECT clone_schema(?)', 'session_overview');
-$dao = Registry::DAO->new(url => $tdb->uri, schema => 'session_overview');
-my $db = $dao->db;
+my $program = Test::Registry::Fixtures::create_project( $db, { name => 'Multi-Session Program', slug => 'multi-session-program', status => 'published' } );
+my $ny_today = DateTime->now( time_zone => 'America/New_York' )->ymd;
+my $nz_today = DateTime->now( time_zone => 'Pacific/Auckland' )->ymd;
 
-my $today     = DateTime->now;
-my $tomorrow  = $today->clone->add(days => 1);
-my $next_year = $today->clone->add(years => 1);
+my $current  = make_session( $db, project_id => $program->id, name => 'Published Session', days => [$ny_today], capacity => 20,
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+my $draft    = make_session( $db, project_id => $program->id, name => 'Draft Session', days => ['2098-06-01'], capacity => 15 );
+my $auckland = make_session( $db, project_id => $program->id, name => 'Auckland Session', days => [$nz_today], capacity => 5,
+    time_zone => 'Pacific/Auckland', waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+$db->update( 'events', { status => 'draft' }, { session_resource_id => $draft->id } );
 
-my $location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-    name => 'Session Test Location', address_info => {},
-});
-my $teacher = Registry::DAO::User->create($db, {
-    name => 'T Teacher', username => 'sovt', email => 't@t.com',
-    user_type => 'staff', password => 'x',
-});
+my $version = session_offer( $db, $current );
+my $euro    = session_offer( $db, $auckland );
+my ( $p1, $c1 ) = family_with_child($db);
+my ( $p2, $c2 ) = family_with_child($db);
+my ( $p3, $c3 ) = family_with_child($db);
+paid_booking( $db, $current, $version, $p1, $c1, 10000, ends_at => $FAR );
+paid_booking( $db, $current, $version, $p2, $c2, 4000,  ends_at => $FAR );
+paid_booking( $db, $auckland, $euro, $p3, $c3, 7000, ends_at => $FAR, currency => 'EUR' );
+my ( $wp, $wc ) = family_with_child($db);
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $auckland->id, family_member_id => $wc->id, payer_user_id => $wp->id } );
 
-my $program = Registry::DAO::Project->create($db, {
-    name   => 'Multi-Session Program',
-    status => 'published',
-});
-
-# Two sessions that span CURRENT_DATE (so 'current' range includes them).
-my $published_session = Registry::DAO::Session->create($db, {
-    name       => 'Published Session',
-    start_date => $today->ymd,
-    end_date   => $next_year->ymd,
-    status     => 'published',
-    capacity   => 20,
-});
-my $draft_session = Registry::DAO::Session->create($db, {
-    name       => 'Draft Session',
-    start_date => $today->ymd,
-    end_date   => $next_year->ymd,
-    status     => 'draft',
-    capacity   => 15,
-});
-
-# Events link sessions to programs. Time must be unique per
-# (project_id, location_id, time).
-my $event_time = $tomorrow->clone;
-for my $session ($published_session, $draft_session) {
-    my $event = Registry::DAO::Event->create($db, {
-        session_id  => $session->id,
-        time        => $event_time->iso8601,
-        duration    => 60,
-        location_id => $location->id,
-        project_id  => $program->id,
-        teacher_id  => $teacher->id,
-    });
-    $event_time->add(hours => 1);
+sub program_in ($range) {
+    my ($mp) = grep { $_->{program_name} eq 'Multi-Session Program' } Registry::DAO::AdminDashboard->program_overview( $db, $range )->@*;
+    return $mp;
 }
+sub named ( $program, $name ) { ( grep { $_->{name} eq $name } $program->{sessions}->@* )[0] }
 
 subtest 'program overview returns sessions per program' => sub {
-    my $overview = Registry::DAO::Project->get_program_overview($db, 'current');
-    my ($mp) = grep { $_->{program_name} eq 'Multi-Session Program' } @$overview;
-    ok($mp, 'program found in overview');
+    my $mp = program_in('all');
+    ok $mp, 'program found in overview';
+    is scalar @{ $mp->{sessions} }, 3, 'every session listed';
 
-    ok($mp->{sessions}, 'sessions key exists');
-    is(ref $mp->{sessions}, 'ARRAY', 'sessions is an arrayref');
-    is(scalar @{$mp->{sessions}}, 2, 'both sessions listed');
+    is named( $mp, 'Published Session' )->{status}, 'published', 'a published session says so';
+    is named( $mp, 'Draft Session' )->{status},     'draft',     'a session with a draft day is a draft';
+    ok named( $mp, 'Published Session' )->{id}, 'a session has its id for the publish form';
+};
 
-    my ($pub) = grep { $_->{name} eq 'Published Session' } @{$mp->{sessions}};
-    my ($drf) = grep { $_->{name} eq 'Draft Session' } @{$mp->{sessions}};
+subtest 'each session has its days as dates in its own zone' => sub {
+    my $mp = program_in('all');
+    is named( $mp, 'Published Session' )->{first_day}, $ny_today, 'New York: today in New York';
+    is named( $mp, 'Auckland Session' )->{first_day},  $nz_today, 'Auckland: today in Auckland';
+    is named( $mp, 'Auckland Session' )->{time_zone}, 'Pacific/Auckland', 'and says which zone';
+};
 
-    ok($pub, 'published session present');
-    is($pub->{status}, 'published', 'published session has correct status');
+subtest 'ranges are judged where each session is' => sub {
+    my $current_names = [ sort map { $_->{name} } program_in('current')->{sessions}->@* ];
+    is_deeply $current_names, [ 'Auckland Session', 'Published Session' ], 'a day that is today where it is makes a session current';
+    is_deeply [ map { $_->{name} } program_in('upcoming')->{sessions}->@* ], ['Draft Session'], 'a session not begun is upcoming';
+};
 
-    ok($drf, 'draft session present');
-    is($drf->{status}, 'draft', 'draft session has correct status');
+subtest 'seats, waiting children and revenue per currency' => sub {
+    my $mp = program_in('all');
+    my $pub = named( $mp, 'Published Session' );
+    is $pub->{held},    2, 'two seats held';
+    is $pub->{waiting}, 0, 'no one waiting';
+    is_deeply [ map { "$_->{currency} $_->{cents}" } $pub->{revenue}->@* ], ['USD 14000'], 'paid cents in its currency';
 
-    ok($pub->{id}, 'session has id for publish form submission');
+    my $auck = named( $mp, 'Auckland Session' );
+    is $auck->{held}, 1, 'one seat held in Auckland';
+    is $auck->{waiting}, 1, 'one child waiting';
+    is_deeply [ map { "$_->{currency} $_->{cents}" } $auck->{revenue}->@* ], ['EUR 7000'], 'in euros';
+
+    is_deeply [ map { "$_->{currency} $_->{cents}" } $mp->{revenue}->@* ], [ 'EUR 7000', 'USD 14000' ], 'the program keeps each currency apart';
+    is $mp->{active_enrollments}, 3, 'and counts three seats held';
 };
 
 done_testing();

@@ -1,73 +1,63 @@
 #!/usr/bin/env perl
-# ABOUTME: Monthly Revenue reports what the tenant kept, net of refunds owed and sent.
-# ABOUTME: A partial refund must reduce the tile by its own share, not remove the cart.
+# ABOUTME: Monthly Revenue reports what the tenant kept: the settled payments of bookings, net of refunds and lost disputes.
+# ABOUTME: A partial refund must reduce the tile by what went back, not remove the booking; money never captured is not revenue.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking refund_of );
 use Registry::DAO::AdminDashboard;
-use Registry::DAO::User;
+use Registry::DAO::Payment;
 
 my $test_db = Test::Registry::DB->new;
-my $dao     = $test_db->db;
+my $db      = $test_db->db->db;
+my $session = make_session( $db, capacity => 20 );
+my $version = session_offer( $db, $session );
 
-Test::Registry::Fixtures::create_tenant( $dao->db, {
-    name => 'Revenue Tenant', slug => 'test_revenue',
-} );
-$dao->db->query( 'SELECT clone_schema(?)', 'test_revenue' );
-$dao = Registry::DAO->new( url => $test_db->uri, schema => 'test_revenue' );
-my $db = $dao->db;
-
-my $parent = Registry::DAO::User->create( $db, {
-    email => 'p@revenue.test', username => 'p_revenue',
-    password => 'password123', name => 'Parent', user_type => 'parent',
-} );
-
-# Written directly: the point is what the tile makes of a row in each state,
-# not how the row got there.
-sub a_payment ( $status, $amount_cents, %rest ) {
-    $db->insert( 'payments', {
-        user_id           => $parent->id,
-        amount_cents      => $amount_cents,
-        status            => $status,
-        refund_owed_cents => $rest{owed}     // 0,
-        refunded_cents    => $rest{refunded} // 0,
-        metadata          => { -json => {} },
-    } );
+sub booking ($cents) {
+    my ( $p, $c ) = family_with_child($db);
+    return paid_booking( $db, $session, $version, $p, $c, $cents, ends_at => '2099-01-01T00:00:00Z' );
 }
 
-sub tile { Registry::DAO::AdminDashboard->get_overview_stats($db)->{monthly_revenue} }
+sub tile () {
+    my ($usd) = grep { $_->{currency} eq 'USD' } Registry::DAO::AdminDashboard->get_overview_stats($db)->{monthly_revenue}->@*;
+    return $usd ? $usd->{cents} : 0;
+}
 
-subtest 'a completed cart counts in full' => sub {
-    a_payment( 'completed', 5000 );
-    is tile(), '50.00', 'the whole charge';
+subtest 'a settled booking counts in full' => sub {
+    booking(5000);
+    is tile(), 5000, 'the whole charge';
 };
 
-# A capacity demotion or a duplicate seat sets the cart to refund_pending for a
-# PARTIAL debt. Filtering the tile to status = 'completed' dropped the entire
-# cart, so a $100 debt against a $300 cart cost the tile $300.
-subtest 'a partial debt costs the tile the debt, not the cart' => sub {
-    a_payment( 'refund_pending', 30000, owed => 10000 );
-    is tile(), '250.00', '$50 + ($300 - $100 owed)';
-};
-
-# Settled partial refunds were excluded the same way.
+# Settled partial refunds are recorded against the booking; the booking still stands.
 subtest 'a settled partial refund costs the tile what went back' => sub {
-    a_payment( 'partially_refunded', 20000, refunded => 5000 );
-    is tile(), '400.00', 'plus ($200 - $50 refunded)';
+    my ( $e, $payment ) = booking(20000);
+    refund_of( $db, $e, $payment, 5000 );
+    is tile(), 5000 + 15000, '$50 + ($200 - $50 refunded)';
 };
 
-subtest 'a fully refunded cart contributes nothing, and does not go negative' => sub {
-    a_payment( 'refunded', 10000, refunded => 10000 );
-    is tile(), '400.00', 'unchanged';
+subtest 'a fully refunded booking contributes nothing, and does not go negative' => sub {
+    my ( $e, $payment ) = booking(10000);
+    refund_of( $db, $e, $payment, 10000 );
+    is tile(), 20000, 'unchanged';
 };
 
 # Money that was never captured is not revenue.
 subtest 'uncaptured payments are not counted' => sub {
-    a_payment( $_, 99999 ) for qw( pending processing failed );
-    is tile(), '400.00', 'pending, processing and failed are all excluded';
+    for my $status (qw( pending processing failed )) {
+        my ( $e, $payment ) = booking(99999);
+        $db->update( 'payments', { status => $status }, { id => $payment->id } );
+    }
+    is tile(), 20000, 'pending, processing and failed are all excluded';
+};
+
+# A payment with no booking behind it has no place or zone to count in.
+subtest 'a payment with no booking is not counted' => sub {
+    my ( $p ) = family_with_child($db);
+    Registry::DAO::Payment->create( $db, { user_id => $p->id, amount_cents => 77777, status => 'completed', metadata => {} } );
+    is tile(), 20000, 'unchanged';
 };
 
 done_testing;
