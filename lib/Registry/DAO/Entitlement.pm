@@ -1035,7 +1035,8 @@ their failures. It keeps its units and stays in effect while past due.
         require Registry::DAO::Payment;
         require Registry::DAO::Notification;
         my ( $amount, $sid ) = @$what{qw( amount id )};
-        my $payment = $db->query( 'SELECT id, amount_cents, entitlement_id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
+        my $payment = $db->query( q{SELECT id, entitlement_id, amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0) AS amount_cents,
+                   coalesce((metadata->>'change_fee_cents')::int, 0) AS fee_cents FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE},
             $what->{payment_intent} )->hash or return [];
 
         my @entitlements = $payment->{entitlement_id}
@@ -1061,17 +1062,30 @@ their failures. It keeps its units and stays in effect while past due.
                 - Registry::DAO::Payment->refunded_on_payment( $db, $_->id, $payment->{id} );
             $l > 0 ? $l : 0
         } @entitlements;
-        my $total = sum0(@left) or return [];
+        my $total = sum0(@left);
         if ( $amount > $total ) {
-            # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
-            my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
-               . "entitlements' remaining $total cents; $total applied";
-            warn "$message\n";
-            Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
-                "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
-                if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
+            # A change payment's fee is non-refundable and never part of the place: Stripe
+            # taking it back is recorded against nothing, and the admins are told once.
+            my ( $fee, $first ) = $payment->{entitlement_id}
+                ? Registry::DAO::Payment->absorb_change_fee( $db, $payment->{id}, $sid, $payment->{fee_cents}, $amount - $total )
+                : ( 0, 0 );
+            Registry::DAO::Notification->alert_admins( $db,
+                "A non-refundable change fee was " . ( $what->{noun} eq 'refund' ? 'refunded' : 'lost to a dispute' ),
+                "Stripe $what->{noun} $sid took back $fee cents of the change fee on payment $payment->{id}, which is non-refundable. "
+                . "The booking is unchanged. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                if $first;
+            if ( $amount - $total - $fee > 0 ) {
+                # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
+                my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+                   . "entitlements' remaining $total cents; $total applied";
+                warn "$message\n";
+                Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
+                    "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                    if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
+            }
             $amount = $total;
         }
+        return [] unless $total;
         my @part = do { use integer; map { $amount * $_ / $total } @left };
         my $rest = $amount - sum0(@part);
         $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
