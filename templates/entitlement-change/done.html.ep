@@ -1,9 +1,22 @@
-%# ABOUTME: entitlement-change's last screen: the booking has moved to the occurrence the person chose.
-%# ABOUTME: Shown after CompleteChange converts the hold; nothing more to do.
+%# ABOUTME: entitlement-change's last screen: the booking has moved, or an admin declined or the change was refused.
+%# ABOUTME: A change that did not happen offers to start a new one for the same booking; the reasons are escaped.
 % extends 'layouts/workflow';
-% title 'Booking changed';
+% my $data = $run ? $run->data : {};
+% my $stopped = $data->{change_refused} || defined $data->{change_declined};
+% title $stopped ? 'Booking not changed' : 'Booking changed';
 
 <section class="card">
+  % if (my $refused = $data->{change_refused}) {
+  <h2>Your booking has not moved</h2>
+  <p><%= $refused %></p>
+  % } elsif (defined $data->{change_declined}) {
+  <h2>Your booking has not moved</h2>
+  <p>The studio declined this change<%= length $data->{change_declined} ? ': ' . $data->{change_declined} : '.' %></p>
+  % } else {
   <h2>Your booking has moved</h2>
   <p>You are booked into the new time you chose.</p>
+  % }
+  % if ($stopped && defined $data->{change_entitlement_id} && !ref $data->{change_entitlement_id}) {
+  <p><a class="btn btn-secondary" href="/entitlement-change?entitlement_id=<%= $data->{change_entitlement_id} %>">Start a new change</a></p>
+  % }
 </section>

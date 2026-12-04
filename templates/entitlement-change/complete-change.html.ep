@@ -6,10 +6,13 @@
 %= include 'entitlement-change/_errors'
 
 <section class="card">
-  % if ($change->{fee_cents}) {
-  <p>Your change fee of $<%= sprintf '%.2f', $change->{fee_cents} / 100 %> is paid.</p>
+  % if ($change->{charge_cents}) {
+  <p>You have paid $<%= sprintf '%.2f', $change->{charge_cents} / 100 %> for this change.</p>
   % } else {
-  <p>There is no fee for this change.</p>
+  <p>There is nothing to pay for this change.</p>
+  % }
+  % if (my $back = (stash('change_outcome') // {})->{refund_cents}) {
+  <p>$<%= sprintf '%.2f', $back / 100 %> comes back to you once the move is made.</p>
   % }
 </section>
 

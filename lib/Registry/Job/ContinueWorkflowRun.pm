@@ -52,6 +52,15 @@ class Registry::Job::ContinueWorkflowRun {
 
         my $step;
         try {
+            # A change that ended refused or declined may still be paid by a card form left open: the
+            # payment's webhook queues this drive, and the late payment is refunded (CompleteChange).
+            # Whether or not it is finished: the person's return may have come first. $step is set so that a
+            # refund that keeps failing is put before the admins on the last attempt.
+            if ( $run->data->{change_refused} || defined $run->data->{change_declined} ) {
+                $step = $run->workflow($db)->get_step( $db, { slug => 'complete-change' } );
+                my $late = _settled( $step->settle_late_payment( $db, $run ) );
+                die $late->{retry} if $late->{retry};
+            }
             while ( !$run->completed($db) ) {
                 $step = $run->next_step($db) or last;
                 my $result = _settled( $run->process( $db, $step, $run->data ) );

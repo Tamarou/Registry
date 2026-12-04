@@ -1,0 +1,36 @@
+%# ABOUTME: entitlement-change step: shows what moving to the chosen place costs or gives back, by the booking's change policy.
+%# ABOUTME: Shows what DecideChange works out for the place chosen; a refused price shows its reason and a way back, not a form.
+% extends 'layouts/workflow';
+% title 'What this change costs';
+% stash description => 'The change fee and any difference in price.';
+% my $outcome = stash('change_outcome');
+% my $money = sub { sprintf '$%.2f', abs($_[0]) / 100 };
+%= include 'entitlement-change/_errors'
+
+% if (ref $outcome eq 'HASH') {
+<section class="card">
+  % if ($outcome->{fee_cents}) {
+  <p>Change fee: <%= $money->($outcome->{fee_cents}) %></p>
+  % }
+  % if ($outcome->{difference_cents} > 0) {
+  <p>The new place costs <%= $money->($outcome->{difference_cents}) %> more than you have paid.</p>
+  % } elsif ($outcome->{difference_cents} < 0 && $outcome->{refund_cents}) {
+  <p>The new place costs <%= $money->($outcome->{difference_cents}) %> less than you have paid; that comes back to you.</p>
+  % } elsif ($outcome->{difference_cents} < 0) {
+  <p>The new place costs less than you have paid; the difference is not refunded.</p>
+  % }
+  % if ($outcome->{charge_cents}) {
+  <p>You pay <%= $money->($outcome->{charge_cents}) %> now.</p>
+  % } else {
+  <p>There is nothing to pay for this change.</p>
+  % }
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+</form>
+% } else {
+<p><a href="/entitlement-change">Choose another place</a></p>
+% }

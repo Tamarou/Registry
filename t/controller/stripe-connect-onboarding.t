@@ -18,6 +18,7 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw(authenticate_as);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::PricingPlan;
+use Test::Registry::Sessions;
 use Registry::Service::Stripe;
 use Test::Registry::StripeWebhook;
 use Mojo::JSON;
@@ -188,28 +189,9 @@ subtest 'the publish refusal names the screen that fixes it' => sub {
         status => 'published', name => 'Connect Door Camp',
         program_type_slug => 'summer-camp', metadata => {},
     } );
-    my $location = $dao->create( Location => { time_zone => 'America/New_York',
-        name => 'Connect Door Studio', slug => 'connect-door-studio',
-        address_info => { street => '1 Main', city => 'Orlando', state => 'FL' },
-        metadata => {},
-    } );
-    my $teacher = $dao->create( User => { username => 'door_teacher', user_type => 'staff' } );
-
-    my $session = $dao->create( Session => {
-        name => 'Priced, no Connect', start_date => '2026-01-01',
-        end_date => '2026-12-31', status => 'draft', capacity => 10, metadata => {},
-    } );
-    my $event = $dao->create( Event => {
-        time => '2026-06-15 09:00:00', duration => 60,
-        location_id => $location->id, project_id => $program->id,
-        teacher_id => $teacher->id, capacity => 10, metadata => {},
-    } );
-    $session->add_events( $dao->db, $event->id );
-
-    Registry::DAO::PricingPlan->create( $dao->db, {
-        session_id => $session->id, plan_name => 'Door Plan',
-        amount_cents => 5000, currency => 'USD',
-    } );
+    my $session = Test::Registry::Sessions::make_session( $dao->db, project_id => $program->id );
+    $session->set_session_published( $dao->db, 0 );
+    Test::Registry::Sessions::session_offer( $dao->db, $session, price_cents => 5000 );
 
     $t->post_ok( '/admin/sessions/' . $session->id . '/status' => form => { status => 'published' } )
       ->status_is(409)

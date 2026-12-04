@@ -317,7 +317,7 @@ Stripe report. No step carries its own refund, change or expiry rule.
 | Accept and pay (a tenant) | `tenant-signup` | `TenantPayment`, `RegisterTenant` | Signup is the platform's accept-and-pay. It lists `platform_offers_to_tenants`, with Solo preselected, and `Tenant->provision` accepts the chosen version for the new tenant in `registry`. No card is taken. |
 | Pay a one-time amount | composed into a workflow | `OneTimePayment` | Charges what a prior step owes under a stamped version. When a hold is owed for, it charges only while that hold is live. |
 | Use | none yet | `RecordEntitlementUse` | Records one use per entitlement and occurrence, when the use policy is `optional_attendance`. Changes no state, units or money. |
-| Change | `entitlement-change` | `ChooseChangeTarget`, `HoldChangeTarget`, `PayChangeFee`, `CompleteChange` | Checks the stamped change policy, holds the target seats first, then charges the fee. Once paid, it moves the same entitlement onto the held units. |
+| Change | `entitlement-change` | `ChooseChangeTarget`, `ChooseChangeDestination`, `DecideChange`, `HoldChangeTarget`, `PayChangeDifference`, `CompleteChange` | Checks the stamped change policy, decides what the move costs or returns by its `price_difference`, holds the target seats first, then charges the fee and any dearer price's difference. Once paid, it moves the entitlement onto the held units, and refunds a cheaper price's difference under `charge_and_refund`. |
 | Refund request | `entitlement-refund` | `SelectEntitlementForRefund`, `ApplyRefundPolicy` | Decides by the stamped refund policy and asks Stripe for the refund. It never ends the entitlement itself. |
 | Stripe-reported move | `entitlement-stripe-move` | `ApplyStripeRefund`, `ApplyStripeDispute` | Applies a stored refund or dispute event, as above. |
 | Platform fee exception | `platform-fee-refund-exception` | `FindTenantPayment`, `RecordFeeRefundException`, `ApplyFeeRefundException` | An admin of the tenant holding the operator right returns the platform fee on a payment whose stamped platform refund policy is `keep_fee_with_admin_exception`. |
@@ -334,8 +334,68 @@ The workflows are in `workflows/tenant-signup.yml`,
 hold on the target's seats before any charge. If the charge fails, the hold
 lapses and stops counting. If the fee is paid after the hold lapsed,
 `CompleteChange` takes the seats again if they are free, and otherwise flags
-the run for an admin. Registry never refunds a change fee. A fee of 0 owes
-nothing and is passed through.
+the run for an admin. A charge of 0 owes nothing and is passed through.
+
+**A change settles the price difference against what was paid so far.**
+`DecideChange` writes `change_outcome`: the target's price for the acceptances
+held, less `Entitlement->paid_cents`, is the difference. `same_price_only` (the
+default) refuses a difference; `charge_only` charges a dearer target's difference
+and refunds nothing for a cheaper one; `charge_and_refund` also refunds a
+cheaper one. The fee is not part of the price: a change payment names it in
+`change_fee_cents`, and `paid_cents` leaves it out. `CompleteChange` asks Stripe
+for the refund from the chain's latest payments first, each limited to what this
+entitlement paid by it, naming the entitlement in the refund's metadata. The
+platform's fee is kept, as on every refund. If the target went off sale, or the
+child took a place there another way, while the person paid, nothing moves and
+the whole charge is refunded. A transfer carries the seats held, so a target
+whose seats per acceptance differ, or whose per-booking cap is below the
+acceptances held, is not offered. Instalment entitlements pay the fee only until
+Task 29 settles their difference over the payments still to come.
+
+**A transfer on instalments settles the difference against the payments still
+to come.** The difference is the target's total on the plan (a surcharge is part
+of it), less what the chain has paid and still owes; only the change fee is
+charged. `DecideChange` writes it as `schedule_delta_cents`.
+
+*When it is refused.* A booking with a payment outstanding (past due, a failed
+instalment, or an invoice Stripe has raised and not had paid) cannot be changed:
+the change would leave the debt on an entitlement that ended, where no
+missed-payment rule or grace sweep sees it. It is refused at choose, decide and
+hold, and checked again at complete under the booking's lock; the webhook's
+writers (`fail_instalment`, `bind_instalment_invoice`, `lock_instalment_set`)
+take the same lock, booking first, so a failure cannot commit between the check
+and the move. A booking whose schedule the job has not yet made is refused with
+"try again shortly". A dearer price with no row to settle against is refused.
+
+*How it is settled.* The settlement is worked out under the lock when the move
+is made and kept in `change_resettle`, with the request first worked out; a
+retry sends exactly those, because Stripe refuses a key reused with other
+parameters and settling again would count a re-priced row twice. After the
+commit (`Payment->resettle_instalments`) Stripe is asked to update the child's
+schedule once, under `resettle:<run>`, with `proration_behavior none` and no
+backdating, keeping the running phase and naming the new entitlement in its
+metadata; the rows are then written from Stripe's answer, dates included. Only
+rows Stripe has not invoiced and that are due after today are re-priced. A
+cheaper price takes only what those rows hold off them; the excess beyond is
+refunded under `charge_and_refund` and kept under `charge_only`.
+
+*Stripe's minimum.* No part is left between nothing and Stripe's minimum charge
+for its currency: what is left is spread over as many leading parts as reach it,
+and the trailing parts are nothing, cancelled, so the schedule ends earlier. Less
+than one minimum part left is forgiven, and the admins are told. When every part
+a change may re-price is nothing, the schedule is cancelled, as Registry's own
+cancel, but only if Stripe reports it not started and no unbilled part lies
+outside those rows (one due today); an active schedule, or one with such a part,
+is updated instead, ending before the zeroes.
+
+*What is told, not dropped.* A schedule Stripe has ended is left alone; no row
+to settle against, an excess beyond the refund decided, a forgiven remainder,
+and a refused update whose first part has fallen due (which is then not retried)
+each go to the admins, once.
+
+A schedule belongs to the head of its chain
+(`Payment->entitlement_for_schedule`), and a cancel from any member runs under
+the key of the entitlement the checkout made.
 
 **Steps no person is waiting on** run through the background driver: the
 second half of a change once Stripe reports the payment, and every

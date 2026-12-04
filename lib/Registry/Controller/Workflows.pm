@@ -128,11 +128,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # payment snapshots; only the server resolves it, from the seller row.
         # tenant is the id signup provisioning writes; a posted one would read
         # as already provisioned and hand the run someone else's tenant.
-        # change_hold, change_entitlement_id and change_targets are what the
-        # change steps decide; the fee charge reads change_hold.fee_cents as the amount owed.
+        # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
+        # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
+        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
         # change_needs_admin marks a paid change an admin must settle.
         # refund_entitlement_id is the booking a refund is asked of; only the
-        # refund chooser writes it, once the booking is the asker's.
+        # refund chooser writes it, once the booking is the asker's. The refund's
+        # outcome, approval, decline and refusal are the refund steps' to write.
         # owed_payment is what OneTimePayment charges -- amount, offer version
         # and plan, written by the step before it -- and owed_payment_id the
         # payment it started; a posted one is a price of the client's choosing.
@@ -147,10 +149,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # cart_lines is a session cart's children, sessions, prices and plans;
         # only SessionCart writes it, once every line is one it would offer.
         # cart_holds names the hold each cart line converts; only HoldSessionSeats writes it.
+        # waitlist_entry_id names the offered entry whose run may take the queue's seat; only the offer sets it.
         # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_entitlement_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -280,6 +283,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # narrowed at all.
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
         $self->render(
@@ -491,6 +495,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
 
         # HTMX: render fragment (no layout) for partial page updates
         if ($self->is_htmx_request) {
@@ -598,11 +603,21 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->_render_step_result( $run, $step, $result );
     }
 
+    # A page that found runs whose wait is over (a request moot because its booking ended) names them;
+    # each is queued to find that out.
+    method _drive_waiting ($template_data) {
+        for my $id ( @{ $template_data->{resume_run_ids} // [] } ) {
+            my ($waiting) = $self->dao->find( WorkflowRun => { id => $id } );
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+        }
+    }
+
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
     # nobody present, with the attempts the Connect webhook gives it. A queue
     # that refuses is logged and put before the tenant's admins.
-    method _drive_later ($run) {
-        my $slug = $run->data->{__tenant_slug} // 'registry';
+    method _drive_later ( $run, $what = 'checkout' ) {
+        # The tenant being served: the run is one of its own, whatever its data says.
+        my $slug = $self->tenant // 'registry';
         try {
             $self->app->minion->enqueue( continue_workflow_run =>
                 [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
@@ -611,10 +626,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             $self->app->log->error( 'Workflow: could not queue continue_workflow_run for run '
                   . $run->id . ': ' . ( $e =~ s/\s+\z//r ) );
             require Registry::DAO::Notification;
+            my $detail = $what eq 'decision'
+                ? 'was waiting on an admin\'s decision, which is made'
+                : 'has Stripe work to finish (such as a refund)';
             Registry::DAO::Notification->alert_admins( $self->dao->db,
-                'A checkout was not carried on: finish it by hand',
-                sprintf( 'Workflow run %s has Stripe work to finish (such as a refund) but its driver could not '
-                    . 'be queued. Continue it by hand.', $run->id ), { workflow_run_id => $run->id } );
+                "A $what was not carried on: finish it by hand",
+                sprintf( 'Workflow run %s %s but its driver could not be queued. Continue it by hand.', $run->id, $detail ),
+                { workflow_run_id => $run->id } );
         }
     }
 
@@ -624,6 +642,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # A step that could not finish its Stripe work (a refund that failed)
         # asks to be retried; nobody may come back, so the run's driver does.
         $self->_drive_later($run) if $result->{retry};
+
+        # A step that settled what another run was waiting on (an admin's decision)
+        # names it; its driver queues now that the step has committed.
+        if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
+            my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+        }
 
         # Check for validation errors from workflow steps.
         # Steps may use either '_validation_errors' or 'errors' key.

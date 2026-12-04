@@ -10,6 +10,7 @@ use experimental qw(signatures);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
+use Test::Registry::AttendanceCheck qw( plant_day );
 use DateTime;
 use Email::Sender::Simple;
 use Registry::DAO;
@@ -34,8 +35,8 @@ $app->log->level('fatal');
 $app->import_workflows;    # attendance_check runs the attendance-check workflow
 
 # The sweeps that walk the tenant list and report what they covered.
-my @PER_TENANT = qw( attendance_check expire_entitlements instalment_reconcile process_waitlist
-                     send_notifications waitlist_expiration );
+my @PER_TENANT = qw( attendance_check expire_entitlements instalment_reconcile missed_payment_grace process_waitlist
+                     send_notifications waitlist_expiration waitlist_offers );
 
 # The platform's row names its own Stripe account, as every tenant's does.
 $db->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_platform_sweeps'
@@ -105,22 +106,14 @@ sub plant_queued_email () {
     return ( $note->id, $parent->email );
 }
 
-# Each planted event starts at its own second: events are unique on (project, location, start).
+# A day that ended ten minutes ago with a holder who has no mark.
 sub plant_unmarked_event () {
     my $teacher = user('staff');
     $db->insert( 'user_profiles', { user_id => $teacher->id, email => $teacher->email, name => 'Sweep Teacher' },
         { on_conflict => undef } );
     Registry::DAO::UserPreference->update_notification_preferences( $db, $teacher->id, {
         attendance_missing => { email => 1, in_app => 0 } } );
-    my $session = session_with();
-    Registry::DAO::Enrollment->create( $db, {
-        session_id => $session->id, student_id => user('student')->id, status => 'active' } );
-    my $event = Registry::DAO::Event->create( $db, {
-        location_id => $location->id, project_id => $project->id, teacher_id => $teacher->id,
-        start_time => DateTime->now->subtract( minutes => 10, seconds => ++$n ), end_time => DateTime->now->add( minutes => 50 ),
-        metadata => { title => 'Sweep Event' } } );
-    $db->insert( 'session_events', { session_id => $session->id, event_id => $event->id } );
-    return $event->id;
+    return plant_day( $db, teacher_id => $teacher->id, title => 'Sweep Event' )->{event_id};
 }
 
 sub plant_overdue_domain () {
@@ -175,7 +168,7 @@ Registry::DAO::Tenant->provision( $db, { name => "Sweep Broken $$", slug => $bro
 
 # A real failure in one tenant's schema: every table a sweep reads is renamed away.
 $db->query(qq{ALTER TABLE "$broken_slug".$_ RENAME TO ${_}_gone})
-    for qw( waitlist enrollments notifications events payments entitlements );
+    for qw( waitlist waitlist_entries enrollments notifications events payments entitlements );
 
 # A tenant row whose schema was never made.
 $db->insert( 'registry.tenants', { name => "Sweep Ghost $$", slug => $ghost_slug,

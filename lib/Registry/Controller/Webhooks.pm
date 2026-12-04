@@ -169,6 +169,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     use constant INSTALMENT_INVOICE =>
         qr/\Ainvoice\.(?:paid|payment_failed|voided|marked_uncollectible)\z/;
 
+    # Stripe cancelling a schedule, or the subscription the schedule managed.
+    use constant SCHEDULE_CANCELLED =>
+        qr/\A(?:subscription_schedule\.canceled|customer\.subscription\.deleted)\z/;
+
     # Claim a Stripe move and store it with its account, tenant and payload,
     # left unprocessed. Nothing it names is changed here. A failure to store
     # rolls the claim back and answers 500, so Stripe's redelivery is not
@@ -258,6 +262,11 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             if ( $event->{type} // '' ) eq 'refund.updated'
                 && $self->_holds_pending_refund( $db, $slug, $event->{data}{object}{id} );
 
+        # Settled here, not stored: customer.subscription.deleted is a customer
+        # event, but nothing would apply it.
+        return $self->_schedule_cancelled( $db, $event, $slug, $account )
+            if ( $event->{type} // '' ) =~ SCHEDULE_CANCELLED;
+
         return $self->_store_stripe_move( $db, $event, $tenant )
             if ( $event->{type} // '' ) =~ STRIPE_MOVES;
 
@@ -317,6 +326,34 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         return $self->_settle_connect_event( $db, $event, $slug, undef );
     }
 
+    # The schedule a cancel names: a schedule's own id, or the schedule a deleted
+    # subscription still names (Stripe still names it when a studio cancels the
+    # subscription directly, seen live). Should a deleted subscription name none,
+    # the customer's schedules on this account are asked for the one it belonged to.
+    # shortcut: reads the customer's first 100 schedules, as _cancel_unrecorded.
+    method _schedule_cancelled ($db, $event, $slug, $account) {
+        my $object = $event->{data}{object} // {};
+        my $named  = $event->{type} =~ /\Asubscription_schedule/ ? $object->{id} : $object->{schedule};
+        $named = $named->{id} if ref $named eq 'HASH';
+        return $self->_settle_connect_event( $db, $event, $slug, defined $named && !ref $named ? { id => $named } : undef )
+            if defined $named || $event->{type} =~ /\Asubscription_schedule/;
+
+        my ( $sub, $customer ) = @$object{qw( id customer )};
+        return $self->_settle_connect_event( $db, $event, $slug, undef )
+            unless defined $sub && !ref $sub && defined $customer && !ref $customer;
+        $self->render_later;
+        return Registry::Service::Stripe->from_env->for_account($account)
+            ->list_subscription_schedules_async( { customer => $customer, limit => 100 } )
+            ->then( sub ($list) {
+                my ($found) = grep { ( $_->{released_subscription} // '' ) eq $sub || ( $_->{subscription} // '' ) eq $sub }
+                    @{ $list->{data} // [] };
+                $self->_settle_connect_event( $db, $event, $slug, $found ? { id => $found->{id} } : undef );
+            } )->catch( sub ($err) {
+                $self->app->log->error( "Connect webhook event $event->{id}: schedules of $customer lookup failed: $err" );
+                $self->render( status => 500, text => 'Webhook processing failed' );
+            } );
+    }
+
     # Claim, work, commit for a Connect event in the tenant's schema. $sched
     # is the schedule object Stripe says an invoice's subscription belongs to,
     # if any; its id is Stripe's, its metadata the seller's.
@@ -332,6 +369,14 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         # also a Stripe move, applied to entitlements after the COMMIT.
         my $move;
 
+        # Set when an instalment's missed_payment policy ended its entitlement:
+        # its Stripe schedule is cancelled after the COMMIT.
+        my $cancel;
+
+        # Set when an instalment was paid after its entitlement's drop asked for
+        # a refund: a retried job refunds it, queued in this transaction.
+        my $refund_row;
+
         try {
             # Transaction-local, as in _settle_event.
             Registry::DAO::Tenant->use_schema_for_transaction( $db, $slug );
@@ -341,7 +386,11 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # tenant billing: that is the platform's own subscriptions.
             if ( $event->{type} =~ INSTALMENT_INVOICE
                     && $self->_invoice_is_instalment($db, $schedule) ) {
-                $self->_process_instalment_invoice($db, $event, $schedule);
+                ( $cancel, $refund_row ) = $self->_process_instalment_invoice($db, $event, $schedule);
+                if ($refund_row) {
+                    require Registry::Job::RefundPaidInstalment;
+                    Registry::Job::RefundPaidInstalment->enqueue( Registry::Job::RefundPaidInstalment->minion, $refund_row, $slug );
+                }
             }
             # Ours, but billed before schedule_instalments_for committed its
             # rows: unclaimed, so Stripe retries once they are there. Only
@@ -365,6 +414,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
                     && ( $event->{data}{object}{id} // '' ) eq $account ) {
                 $self->_process_account_updated($db, $event);
             }
+            elsif ( $event->{type} =~ SCHEDULE_CANCELLED ) {
+                require Registry::DAO::Entitlement;
+                Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $db, $schedule ) if defined $schedule;
+            }
             elsif ( $event->{type} eq 'refund.updated' ) {
                 $move = ( $self->_process_refund_updated($db, $event) // '' ) eq 'succeeded';
             }
@@ -387,7 +440,29 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         }
 
         $self->_start_stripe_move( $slug, $event ) if $move;
+        $self->_queue_schedule_cancel( $cancel, $slug ) if $cancel;
         $self->render( status => 200, text => 'OK' );
+    }
+
+    # Queues the cancel of entitlement $eid's instalment schedule. The entitlement
+    # is already ended and committed, so a failure to queue cannot undo it: the
+    # tenant's admins are told, since the schedule would keep billing.
+    method _queue_schedule_cancel ($eid, $slug) {
+        require Registry::Job::InstalmentSchedule;
+        try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
+                cancel_instalment_schedule => $eid, $slug ) }
+        catch ($e) {
+            $self->app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e");
+            try {
+                require Registry::DAO::Notification;
+                Registry::DAO::Notification->alert_admins( $self->app->dao('registry')->connect_schema($slug)->db,
+                    'Instalments were not cancelled',
+                    "Registry ended entitlement $eid for a missed payment but could not queue the cancel of its "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "dashboard, or ask Registry support. ($e)", { entitlement_id => $eid } );
+            }
+            catch ($e2) { $self->app->log->error("could not alert the admins of tenant $slug about entitlement $eid: $e2") }
+        }
     }
 
     # The settlement itself: claim, work, commit. Nothing here reaches the
@@ -566,7 +641,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         Registry::DAO::Notification->alert_platform( $db,
             'A payment for the wrong amount was refused and is being refunded', $why, $meta );
         # Told by what the payment was for: a change fee buys a reschedule, not a booking.
-        my $fee = ( $payment->metadata->{purpose} // '' ) eq 'change_fee';
+        my $fee = ( $payment->metadata->{purpose} // '' ) =~ /\Achange(?:_fee)?\z/;
         Registry::DAO::Notification->create( $db, {
             user_id  => $payment->user_id, type => 'general', channel => 'email',
             subject  => 'Your payment could not be accepted and is being refunded',
@@ -628,14 +703,6 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return;
         }
 
-        # The $0 opening period a schedule bills for the part paid at checkout
-        # (Payment::instalment_schedule_params) is no instalment.
-        require Registry::DAO::Payment;
-        if ( Registry::DAO::Payment::is_opening_invoice($invoice) ) {
-            $self->app->log->info("instalment invoice for schedule $schedule is the \$0 opening period");
-            return;
-        }
-
         # One invoice at a time per schedule. Two deliveries of one invoice
         # (failed and paid) would otherwise both miss its tag and both take the
         # earliest owed row; waiting here, the second sees the first's tag.
@@ -665,6 +732,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         $row //= Registry::DAO::Payment->next_unbound_instalment( $db, $schedule ) or do {
             $self->app->log->info(
                 "instalment invoice for schedule $schedule matched no owed row");
+            # Stripe took the money: a row nothing can record it on is news.
+            if ($paid) { require Registry::DAO::Entitlement; Registry::DAO::Entitlement->paid_unmatched( $db, $schedule, $invoice ) }
             return;
         };
 
@@ -676,6 +745,21 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # as an intent does; recorded once, by the delivery that completed it.
             Registry::DAO::Payment->find( $db, { id => $row->{id} } )
                 ->record_platform_fee( $db, $invoice );
+
+            # No longer owed; or paid for a place that ended meanwhile, which the admins are told of.
+            require Registry::DAO::Entitlement;
+            Registry::DAO::Entitlement->paid_owed( $db, $row->{id}, $invoice );
+
+            # The family dropped and is being refunded, but Stripe charged this
+            # before the schedule was cancelled: it is refunded too, and the admins told.
+            require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+            require Registry::DAO::Notification;
+            if ( Registry::DAO::WorkflowSteps::ApplyRefundPolicy->paid_after_drop( $db, $row->{id} ) ) {
+                Registry::DAO::Notification->alert_admins( $db, 'An instalment was paid after a drop',
+                    "Stripe collected invoice $invoice_id after the booking was dropped and its refund requested. "
+                    . 'Registry is refunding it too.', { payment_id => $row->{id} } );
+                return ( undef, $row->{id} );
+            }
             return;
         }
 
@@ -698,6 +782,12 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         my $why = $invoice->{last_finalization_error}{message}
             // 'The card was declined.';
         Registry::DAO::Payment->fail_instalment( $db, $row->{id}, $why, $intent, $invoice_id );
+
+        # Stripe's last retry (no next attempt): the version's missed_payment
+        # policy applies. The entitlement of an ended one, for its cancel job.
+        require Registry::DAO::Entitlement;
+        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice, $event->{created} ) // '';
+        return $applied eq 'ended' ? Registry::DAO::Payment->find( $db, { id => $row->{id} } )->entitlement_id : undef;
     }
 
     # Refund what the capacity gate demoted, after its transaction committed.

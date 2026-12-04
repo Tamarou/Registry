@@ -1,272 +1,146 @@
+%# ABOUTME: The parent dashboard: each child's bookings, payments owed, past due pay link, day marks, make-up credits and waitlist places.
+%# ABOUTME: Drop and Transfer start the entitlement-refund and entitlement-change workflows on the booking they sit beside.
 % layout 'dashboard';
 % title 'Parent Dashboard';
 % stash active_nav => 'parent';
+% my $money = sub { sprintf '$%.2f', $_[0] / 100 };
 
-<div class="min-h-screen bg-gray-50">
-    <!-- Header -->
-    <div class="bg-white border-b border-gray-200">
-        <div class="container mx-auto px-4 py-6">
-            <div class="flex items-center justify-between">
-                <div>
-                    <h1 class="text-3xl font-bold text-gray-900">Dashboard</h1>
-                    <p class="text-gray-600 mt-1">Welcome back! Here's what's happening with your children's programs.</p>
-                </div>
+<div class="container">
+    <header class="mb-6">
+        <h1>Dashboard</h1>
+        <p class="text-muted">Welcome back! Here's what's happening with your children's programs.</p>
+        <p>
+            <a class="btn btn-primary" href="/messages">
+                Messages<%= $unread_message_count > 0 ? " ($unread_message_count unread)" : '' %>
+            </a>
+            <a class="btn btn-secondary" href="/waitlist/status">Waitlist</a>
+        </p>
+    </header>
 
-                <!-- Quick Actions -->
-                <div class="flex gap-3">
-                    <a href="/messages"
-                       class="relative bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors">
-                        📧 Messages
-                        % if ($unread_message_count > 0) {
-                            <span class="absolute -top-2 -right-2 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
-                                <%= $unread_message_count %>
-                            </span>
-                        % }
-                    </a>
-
-                    <a href="/waitlist/status"
-                       class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors">
-                        📋 Waitlist
-                    </a>
-                </div>
-            </div>
+    <section class="mb-6" aria-label="Summary">
+        <div class="row">
+            <div class="card p-4"><p class="text-sm text-muted">Active Bookings</p><p class="text-2xl"><%= $stats->{bookings} %></p></div>
+            <div class="card p-4"><p class="text-sm text-muted">Waitlist Entries</p><p class="text-2xl"><%= $stats->{waitlist} %></p></div>
+            <div class="card p-4"><p class="text-sm text-muted">Attendance Rate</p><p class="text-2xl"><%= $stats->{attendance_rate} %>%</p></div>
         </div>
-    </div>
+    </section>
 
-    <div class="container mx-auto px-4 py-8">
-        <!-- Stats Overview -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-            <div class="bg-white rounded-lg border border-gray-200 p-6">
-                <div class="flex items-center">
-                    <div class="bg-blue-100 rounded-lg p-3">
-                        <svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
-                        </svg>
-                    </div>
-                    <div class="ml-4">
-                        <p class="text-sm font-medium text-gray-600">Active Enrollments</p>
-                        <p class="text-2xl font-semibold text-gray-900"><%= $dashboard_stats->{active_enrollments} %></p>
-                    </div>
-                </div>
-            </div>
+    % if (!grep { @{ $_->{bookings} } || @{ $_->{waitlist} } } @$children) {
+    <section class="card p-6 mb-6">
+        <h2>No Active Bookings</h2>
+        <p class="text-muted">Your children aren't booked into any programs yet.</p>
+        <p><a class="btn btn-primary" href="/">Browse Programs</a></p>
+    </section>
+    % }
 
-            <div class="bg-white rounded-lg border border-gray-200 p-6">
-                <div class="flex items-center">
-                    <div class="bg-yellow-100 rounded-lg p-3">
-                        <svg class="w-6 h-6 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                    </div>
-                    <div class="ml-4">
-                        <p class="text-sm font-medium text-gray-600">Waitlist Entries</p>
-                        <p class="text-2xl font-semibold text-gray-900"><%= $dashboard_stats->{waitlist_count} %></p>
-                    </div>
-                </div>
-            </div>
+    % for my $child (@$children) {
+    % next unless @{ $child->{bookings} } || @{ $child->{waitlist} };
+    <section class="mb-6" data-child="<%= $child->{id} %>">
+        <h2><%= $child->{name} %></h2>
 
-            <div class="bg-white rounded-lg border border-gray-200 p-6">
-                <div class="flex items-center">
-                    <div class="bg-green-100 rounded-lg p-3">
-                        <svg class="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                    </div>
-                    <div class="ml-4">
-                        <p class="text-sm font-medium text-gray-600">Attendance Rate</p>
-                        <p class="text-2xl font-semibold text-gray-900"><%= $dashboard_stats->{attendance_rate} %>%</p>
-                    </div>
-                </div>
-            </div>
-        </div>
+        % for my $b (@{ $child->{bookings} }) {
+        <article class="card p-4 mb-4" data-booking="<%= $b->{entitlement_id} %>">
+            <h3><%= $b->{session} %></h3>
+            <p class="text-sm text-muted"><%= $b->{offer} %> &middot; <%= $b->{first_day} %> to <%= $b->{last_day} %> &middot; <%= $b->{state} %></p>
 
-        <!-- Main Content Grid -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <!-- Active Enrollments -->
-            <div class="bg-white rounded-lg border border-gray-200">
-                <div class="border-b border-gray-200 px-6 py-4">
-                    <h2 class="text-lg font-semibold text-gray-900">Active Enrollments</h2>
-                </div>
-                <div class="p-6">
-                    % if (@$enrollments) {
-                        <div class="space-y-4">
-                            % for my $enrollment (@$enrollments) {
-                                <div class="border border-gray-200 rounded-lg p-4 hover:border-gray-300 transition-colors">
-                                    <div class="flex items-start justify-between">
-                                        <div class="flex-1">
-                                            <h3 class="font-medium text-gray-900"><%= $enrollment->{program_name} %></h3>
-                                            <p class="text-sm text-gray-600 mt-1"><%= $enrollment->{session_name} %></p>
-
-                                            <div class="flex items-center text-sm text-gray-500 mt-2">
-                                                <span class="font-medium"><%= $enrollment->{child_name} %></span>
-                                                <span class="mx-2">•</span>
-                                                <span><%= $enrollment->{location_name} || 'Location TBD' %></span>
-                                            </div>
-
-                                            % if ($enrollment->{total_events} > 0) {
-                                                <div class="mt-2 flex items-center text-sm">
-                                                    <div class="bg-gray-200 rounded-full h-2 w-20 mr-2">
-                                                        <div class="bg-green-500 h-2 rounded-full"
-                                                             style="width: <%= ($enrollment->{attended_events} / $enrollment->{total_events}) * 100 %>%"></div>
-                                                    </div>
-                                                    <span class="text-gray-600">
-                                                        <%= $enrollment->{attended_events} %>/<%= $enrollment->{total_events} %> attended
-                                                    </span>
-                                                </div>
-                                            % }
-                                        </div>
-
-                                        <div class="ml-4 flex flex-col gap-2">
-                                            <a href="/parent-transfer-request?enrollment_id=<%= $enrollment->{enrollment_id} %>"
-                                               class="text-blue-600 hover:text-blue-800 text-sm font-medium">
-                                                Transfer
-                                            </a>
-                                            <a href="/parent-drop-request?enrollment_id=<%= $enrollment->{enrollment_id} %>"
-                                               class="text-red-600 hover:text-red-800 text-sm font-medium">
-                                                Drop
-                                            </a>
-                                        </div>
-                                    </div>
-                                </div>
-                            % }
-                        </div>
-                    % } else {
-                        <div class="text-center py-8">
-                            <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
-                            </svg>
-                            <h3 class="mt-2 text-sm font-medium text-gray-900">No Active Enrollments</h3>
-                            <p class="mt-1 text-sm text-gray-500">Your children aren't enrolled in any programs yet.</p>
-                            <a href="/" class="mt-3 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700">
-                                Browse Programs
-                            </a>
-                        </div>
-                    % }
-                </div>
-            </div>
-
-            <!-- Upcoming Events Calendar -->
-            <div class="bg-white rounded-lg border border-gray-200">
-                <div class="border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-                    <h2 class="text-lg font-semibold text-gray-900">Upcoming Events</h2>
-                    <div class="flex gap-2">
-                        <button hx-get="/parent/dashboard/upcoming_events?days=7"
-                                hx-target="#upcoming-events-content"
-                                class="text-sm text-blue-600 hover:text-blue-800 font-medium">
-                            7 days
-                        </button>
-                        <button hx-get="/parent/dashboard/upcoming_events?days=14"
-                                hx-target="#upcoming-events-content"
-                                class="text-sm text-blue-600 hover:text-blue-800 font-medium">
-                            14 days
-                        </button>
-                    </div>
-                </div>
-                <div id="upcoming-events-content" class="p-6">
-                    %= include 'parent_dashboard/upcoming_events'
-                </div>
-            </div>
-
-            <!-- Recent Messages -->
-            <div class="bg-white rounded-lg border border-gray-200">
-                <div class="border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-                    <h2 class="text-lg font-semibold text-gray-900">Recent Messages</h2>
-                    <a href="/messages" class="text-sm text-blue-600 hover:text-blue-800 font-medium">View All</a>
-                </div>
-                <div class="p-6">
-                    % if (@$recent_messages) {
-                        <div class="space-y-3">
-                            % for my $message (@$recent_messages) {
-                                <div class="flex items-start space-x-3">
-                                    <div class="flex-shrink-0">
-                                        % if ($message->{message_type} eq 'emergency') {
-                                            <div class="w-2 h-2 bg-red-500 rounded-full mt-2"></div>
-                                        % } elsif ($message->{message_type} eq 'announcement') {
-                                            <div class="w-2 h-2 bg-blue-500 rounded-full mt-2"></div>
-                                        % } else {
-                                            <div class="w-2 h-2 bg-green-500 rounded-full mt-2"></div>
-                                        % }
-                                    </div>
-                                    <div class="flex-1 min-w-0">
-                                        <a href="/messages/<%= $message->{id} %>" class="block hover:bg-gray-50 -m-2 p-2 rounded">
-                                            <p class="text-sm font-medium text-gray-900 truncate">
-                                                <%= $message->{subject} %>
-                                            </p>
-                                            <p class="text-sm text-gray-600 truncate">
-                                                <%= substr($message->{body}, 0, 60) %><%= length($message->{body}) > 60 ? '...' : '' %>
-                                            </p>
-                                            <p class="text-xs text-gray-500 mt-1">
-                                                <%= DateTime->from_epoch(epoch => $message->{sent_at})->strftime('%b %d, %I:%M %p') if $message->{sent_at} %>
-                                            </p>
-                                        </a>
-                                    </div>
-                                    % if (!$message->{read_at}) {
-                                        <div class="flex-shrink-0">
-                                            <div class="w-2 h-2 bg-blue-500 rounded-full"></div>
-                                        </div>
-                                    % }
-                                </div>
-                            % }
-                        </div>
-                    % } else {
-                        <div class="text-center py-6">
-                            <svg class="mx-auto h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2 2v-5m16 0h-5.5l-3.5 3.5L7 16H4"></path>
-                            </svg>
-                            <p class="mt-2 text-sm text-gray-500">No recent messages</p>
-                        </div>
-                    % }
-                </div>
-            </div>
-
-            <!-- Recent Attendance & Waitlist -->
-            <div class="space-y-6">
-                <!-- Recent Attendance -->
-                <div class="bg-white rounded-lg border border-gray-200">
-                    <div class="border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-                        <h2 class="text-lg font-semibold text-gray-900">Recent Attendance</h2>
-                        <button hx-get="/parent/dashboard/recent_attendance?limit=10"
-                                hx-target="#recent-attendance-content"
-                                class="text-sm text-blue-600 hover:text-blue-800 font-medium">
-                            View More
-                        </button>
-                    </div>
-                    <div id="recent-attendance-content" class="p-6">
-                        %= include 'parent_dashboard/recent_attendance'
-                    </div>
-                </div>
-
-                <!-- Waitlist Status -->
-                % if (@$waitlist_entries) {
-                    <div class="bg-white rounded-lg border border-gray-200">
-                        <div class="border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-                            <h2 class="text-lg font-semibold text-gray-900">Waitlist Status</h2>
-                            <a href="/waitlist/status" class="text-sm text-blue-600 hover:text-blue-800 font-medium">View All</a>
-                        </div>
-                        <div class="p-6">
-                            <div class="space-y-3">
-                                % for my $entry (@$waitlist_entries) {
-                                    <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                                        <div>
-                                            <p class="text-sm font-medium text-gray-900"><%= $entry->{session_name} %></p>
-                                            <p class="text-xs text-gray-600"><%= $entry->{child_name} %></p>
-                                        </div>
-                                        <div class="text-right">
-                                            % if ($entry->{status} eq 'offered') {
-                                                <a href="/waitlist/<%= $entry->{id} %>"
-                                                   class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                                                    🎉 Offer Available
-                                                </a>
-                                            % } else {
-                                                <span class="text-xs text-gray-500">Position #<%= $entry->{position} %></span>
-                                            % }
-                                        </div>
-                                    </div>
-                                % }
-                            </div>
-                        </div>
-                    </div>
+            % if ($b->{past_due}) {
+            <div class="alert alert-error" role="alert">
+                <p>A payment has been missed since <%= $b->{past_due}{since} %>.</p>
+                % if ($b->{past_due}{ends_on}) {
+                <p>If it is not paid before <%= $b->{past_due}{ends_on} %>, this place ends.</p>
+                % }
+                % if ($b->{past_due}{invoice_url}) {
+                <p><a class="btn btn-danger" href="<%= $b->{past_due}{invoice_url} %>">Pay now</a></p>
+                % } else {
+                <p>Use the pay link in the email we sent you.</p>
                 % }
             </div>
+            % }
+
+            <p class="text-sm">Paid so far: <%= $money->($b->{plan}{paid_cents}) %></p>
+            % if (@{ $b->{plan}{owed} }) {
+            <ul>
+                % for my $row (@{ $b->{plan}{owed} }) {
+                <li class="text-sm"><%= $row->{due_date} %>: <%= $money->($row->{amount_cents}) %> (<%= $row->{status} %>)</li>
+                % }
+            </ul>
+            % }
+
+            % if (keys %{ $b->{marks} }) {
+            <p class="text-sm">Attendance:
+                % for my $date (sort keys %{ $b->{marks} }) {
+                <span class="mark mark-<%= $b->{marks}{$date} %>"><%= $date %> <%= $b->{marks}{$date} eq 'present' ? 'present' : 'absent' %></span>
+                % }
+            </p>
+            % }
+            % if ($b->{makeup_credits}) {
+            <p class="text-sm"><%= $b->{makeup_credits} %> make-up class credit<%= $b->{makeup_credits} == 1 ? '' : 's' %> to use. Ask the studio to book one.</p>
+            % }
+
+            % if ($b->{pending_request}) {
+            <p class="text-sm">Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the studio's decision.</p>
+            % } elsif ($b->{state} eq 'active') {
+            <p>
+                <a class="btn btn-outline btn-sm" href="/entitlement-change?entitlement_id=<%= $b->{entitlement_id} %>">Transfer</a>
+                <a class="btn btn-danger btn-sm" href="/entitlement-refund?entitlement_id=<%= $b->{entitlement_id} %>">Drop</a>
+            </p>
+            % }
+        </article>
+        % }
+
+        % for my $w (@{ $child->{waitlist} }) {
+        <article class="card p-4 mb-4" data-waitlist="<%= $w->{id} %>">
+            <h3><%= $w->{session} %></h3>
+            % if ($w->{state} eq 'offered') {
+            <p>A place is being held for <%= $child->{name} %><%= $w->{offer_expires_at} ? " until $w->{offer_expires_at}" : '' %>.</p>
+            <p><a class="btn btn-primary btn-sm" href="/waitlist/<%= $w->{id} %>">View offer</a></p>
+            % } else {
+            <p>Waiting: number <%= $w->{position} %> in line.</p>
+            % }
+        </article>
+        % }
+    </section>
+    % }
+
+    <section class="card p-4 mb-6">
+        <h2>Upcoming Events</h2>
+        <p>
+            <button class="btn btn-ghost btn-sm" hx-get="/parent/dashboard/upcoming_events?days=7" hx-target="#upcoming-events-content">7 days</button>
+            <button class="btn btn-ghost btn-sm" hx-get="/parent/dashboard/upcoming_events?days=14" hx-target="#upcoming-events-content">14 days</button>
+        </p>
+        <div id="upcoming-events-content">
+            %= include 'parent_dashboard/upcoming_events'
         </div>
-    </div>
+    </section>
+
+    <section class="card p-4 mb-6">
+        <h2>Recent Attendance</h2>
+        <p><button class="btn btn-ghost btn-sm" hx-get="/parent/dashboard/recent_attendance?limit=10" hx-target="#recent-attendance-content">View More</button></p>
+        <div id="recent-attendance-content">
+            %= include 'parent_dashboard/recent_attendance'
+        </div>
+    </section>
+
+    <section class="card p-4 mb-6">
+        <h2>Recent Messages</h2>
+        % if (@$recent_messages) {
+        <ul>
+            % for my $message (@$recent_messages) {
+            <li>
+                <a href="/messages/<%= $message->{id} %>"><%= $message->{subject} %></a>
+                % if (!$message->{read_at}) {
+                <strong>(new)</strong>
+                % }
+                <br><span class="text-sm text-muted"><%= substr($message->{body}, 0, 60) %><%= length($message->{body}) > 60 ? '...' : '' %></span>
+                % if ($message->{sent_at}) {
+                <span class="text-xs text-muted"><%= DateTime->from_epoch(epoch => $message->{sent_at})->strftime('%b %d, %I:%M %p') %> UTC</span>
+                % }
+            </li>
+            % }
+        </ul>
+        <p><a href="/messages">View All</a></p>
+        % } else {
+        <p class="text-muted">No recent messages</p>
+        % }
+    </section>
 </div>

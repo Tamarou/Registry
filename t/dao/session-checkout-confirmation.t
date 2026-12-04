@@ -87,4 +87,33 @@ subtest "the confirmation gives each session's days in its location's zone, its 
     like $text, qr/Sales are final\./, 'with the policies sold under';
 };
 
+subtest 'the cart confirmation shows each child, session, days and the total' => sub {
+    $db->update( 'notifications', { sent_at => undef }, { id => confirmations()->[0] } );
+    my ($sent) = do {
+        Email::Sender::Simple->default_transport->clear_deliveries;
+        Registry::DAO::Notification->find( $db, { id => confirmations()->[0] } )->send($db);
+        Email::Sender::Simple->default_transport->deliveries;
+    };
+    my $mime = $sent->{email}->as_string;
+    require MIME::QuotedPrint;
+    my ( $text, $html ) = map { MIME::QuotedPrint::decode_qp($_) } $mime =~ m{text/plain.*?\r?\n\r?\n(.*?)\r?\n--registry}s, $mime =~ m{text/html.*?\r?\n\r?\n(.*?)\r?\n--registry}s;
+    for my $part ( [ text => $text ], [ html => $html ] ) {
+        my ( $kind, $body ) = @$part;
+        like $body, qr/Kiddo/, "$kind: the first child";
+        like $body, qr/Sibling/, "$kind: the second child";
+        like $body, qr/Session \d+/, "$kind: the session";
+        like $body, qr/2027-06-07 to 2027-06-09, from 09:00 \(America\/Los_Angeles\)/, "$kind: the days in the location's zone";
+        like $body, qr/Total:\s*(?:<[^>]*>\s*)*\$570\.00/, "$kind: the summed total";
+    }
+};
+
+subtest 'the confirmation carries the entitlement variables, not enrollment keys' => sub {
+    my $meta = Registry::DAO::Notification->find( $db, { id => confirmations()->[0] } )->metadata;
+    is $meta->{child_name}, 'Kiddo, Sibling', 'the children';
+    is $meta->{first_day}, '2027-06-07', 'the first day in the location\'s zone';
+    is $meta->{last_day}, '2027-06-09', 'the last day';
+    is $meta->{amount}, '$570.00', 'the amount, summed over the cart';
+    ok !( grep {/enrol/i} keys %$meta ), 'and no key names an enrollment';
+};
+
 done_testing;

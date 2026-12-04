@@ -1,5 +1,5 @@
 # ABOUTME: entitlement-change step: checks a change against the entitlement's stamped policy and lists its targets.
-# ABOUTME: Targets are the other occurrences its sold-under offer version covers that are on sale and have room.
+# ABOUTME: Targets are what its change policy lists (its own offer's places, listed offers, or its program) that are on sale and have room.
 use 5.42.0;
 use utf8;
 
@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Offer;
     use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 
@@ -20,8 +21,10 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         }
         return {
             change_entitlement_id => $entitlement->id,
-            change_targets        => [ map { { id => $_->id, name => $_->name } }
-                __PACKAGE__->targets( $db, $entitlement )->@* ],
+            change_targets        => [ map { {
+                id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
+                offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
+            } } __PACKAGE__->targets( $db, $entitlement )->@* ],
         };
     }
 
@@ -63,6 +66,23 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return 'This change has a fee, so the booker must start it from their booking.';
     }
 
+    # A run an admin declined, or one that was refused while it waited, goes no further:
+    # the steps after the wait only pass it through to done.
+    sub called_off ( $class, $data ) { $data->{change_refused} || defined $data->{change_declined} }
+
+    # Why $entitlement may not change while its payments are not set up or one is outstanding, or nothing. A change moves
+    # the booking onto an entitlement that no missed-payment rule or grace sweep looks at, so a debt
+    # (past due, a failed instalment, an invoice Stripe has raised and not had paid) is paid first.
+    sub outstanding ( $class, $db, $entitlement ) {
+        require Registry::DAO::Payment;
+        my $holder = $entitlement->holder_family_member_id;
+        my ($child) = $holder ? $db->select( 'family_members', 'child_name', { id => $holder } )->array->@* : ();
+        return ( $child ? "$child's payments are" : 'The payments for this booking are' ) . ' not set up yet; try again shortly'
+            if Registry::DAO::Payment->schedule_not_made( $db, $entitlement->id );
+        return undef unless $entitlement->is_past_due || Registry::DAO::Payment->payment_outstanding( $db, $entitlement->id );
+        return ( $child ? "$child's booking" : 'This booking' ) . ' has a payment outstanding; pay it before changing';
+    }
+
     # Why $entitlement may not change at $at (default the clock) under the
     # change policy it was sold under (its stamped version, never the current
     # one), or nothing. The cutoff is its occurrence's local start less
@@ -73,14 +93,19 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         my $current = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return 'This booking has ended and cannot be changed'
             unless $db->query( "SELECT $current FROM entitlements e WHERE e.id = ?", $entitlement->id )->array->[0];
+        # A make-up credit holds no place until it is booked: there is nothing to move.
+        return 'This booking holds no place, so it cannot be changed' unless $entitlement->unit_count($db);
+        if ( my $owed = $class->outstanding( $db, $entitlement ) ) { return $owed }
         my $policy = $entitlement->offer_version($db)->policies->{change} // {};
         return "This booking's offer says it cannot be changed" unless ( $policy->{kind} // '' ) eq 'window';
         my ($resource_id) = $db->select( 'entitlement_units', 'resource_id',
             { entitlement_id => $entitlement->id } )->arrays->flatten->each;
+        # An occurrence's one day, or a session's first day, in its location's zone.
         my $local = $db->query( q{
             SELECT (e.time AT TIME ZONE l.time_zone) - make_interval(hours => ?) AS wall, l.time_zone
-              FROM resources r JOIN events e ON e.id = r.event_id JOIN locations l ON l.id = e.location_id
-             WHERE r.id = ?
+              FROM resources r JOIN events e ON e.id = r.event_id OR e.session_resource_id = r.id
+              JOIN locations l ON l.id = e.location_id
+             WHERE r.id = ? ORDER BY e.time LIMIT 1
         }, $policy->{window_hours}, $resource_id )->hash;
         my $cutoff = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local->@{qw( wall time_zone )} )
             ->{instant};
@@ -90,12 +115,12 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return;
     }
 
-    # The occurrences $entitlement may move to now: its change targets that
-    # are on sale (published and still to start, as a booking asks) and have
-    # room for every seat it holds.
+    # Where $entitlement may move to now, each { resource, version }: its
+    # change targets that are on sale (published and still to start, as a
+    # booking asks) and have room for every seat it holds.
     sub targets ( $class, $db, $entitlement ) {
         my $seats = $class->seats( $db, $entitlement );
-        return [ grep { $_->on_sale($db) && $_->free_units($db) >= $seats }
+        return [ grep { $_->{resource}->on_sale($db) && $_->{resource}->free_for_public($db) >= $seats }
                 $entitlement->change_targets($db)->@* ];
     }
 

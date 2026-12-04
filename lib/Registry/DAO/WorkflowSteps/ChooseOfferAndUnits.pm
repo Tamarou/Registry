@@ -81,7 +81,10 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
         );
         my %use    = (
             optional_attendance => sub { 'Attendance is recorded but not required.' },
-            makeup              => sub ($u) { sprintf 'A missed day earns a make-up class within %d days.', $u->{credit_days} },
+            makeup              => sub ($u) {
+                sprintf 'A missed day earns a make-up class within %d days.%s', $u->{credit_days},
+                    ( $u->{on_refund} // 'end' ) eq 'end' ? ' Unused make-up credits end if the booking is refunded.' : '';
+            },
         );
         my %expiry = ( end_of_occurrence   => sub { 'The booking ends when the class does.' } );
         my @words;

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Controller test for reopening the attendance register after marks exist.
-# ABOUTME: Asserts the page renders and carries each child's previously-marked status.
+# ABOUTME: Asserts the page renders and carries each child's previously-marked day, and only that day's.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -12,105 +12,66 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers;
-use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Helpers qw( join_tenant days_from_now );
+use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 
-use Registry::DAO;
-use Registry::DAO::Attendance;
-use Registry::DAO::Enrollment;
 use Registry::DAO::Family;
 use Registry::DAO::MagicLinkToken;
-use DateTime;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper( dao => sub { $dao } );
 
-# --- Test data: a teacher, an event, and two enrolled children ---
-
-my $location = $dao->create( Location => { time_zone => 'America/New_York',
-    name => 'Register Studio', slug => 'register-studio',
-    address_info => { street => '1 Main', city => 'Orlando', state => 'FL' },
-    metadata => {},
-} );
-
-my $program = $dao->create( Project => {
-    status => 'published', name => 'Register Camp',
-    program_type_slug => 'summer-camp', metadata => {},
-} );
-
-my $teacher = $dao->create( User => {
-    username => 'ms_okoye', name => 'Ms Okoye',
-    user_type => 'staff', email => 'okoye@test.com',
-} );
+my $teacher = Test::Registry::Fixtures::create_user( $db, {
+    username => 'ms_okoye', name => 'Ms Okoye', user_type => 'staff', email => 'okoye@test.com' } );
+my $parent = Test::Registry::Fixtures::create_user( $db, {
+    username => 'reg_parent', name => 'Reg Parent', user_type => 'parent', email => 'reg_parent@test.com' } );
 join_tenant( $dao, $teacher );
 
-my $parent = $dao->create( User => {
-    username => 'reg_parent', name => 'Reg Parent',
-    user_type => 'parent', email => 'reg_parent@test.com',
-} );
+my $session = make_session( $db, teacher_id => $teacher->id, days => [ map { days_from_now($_) } -2 .. -1 ] );
+my ( $monday, $tuesday ) = map { $_->{id} } $session->session_days($db)->@*;
+my $version = session_offer( $db, $session, policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
 
-my $session = $dao->create( Session => {
-    name => 'Register Week 1',
-    start_date => days_from_now(-2), end_date => days_from_now(2),
-    status => 'published', capacity => 16, metadata => {},
-} );
-
-my $event = $dao->create( Event => {
-    time        => DateTime->today->ymd . ' 09:00:00',
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-} );
-$session->add_events( $dao->db, $event->id );
-
-my %child;
+my %booking;
 for my $name (qw( Ada Bo )) {
-    $child{$name} = Registry::DAO::Family->add_child( $dao->db, $parent->id, {
+    my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
         child_name => $name, birth_date => '2018-01-01', grade => '3',
         medical_info => {}, emergency_contact => { name => 'Reg Parent', phone => '555' },
     } );
-    Registry::DAO::Enrollment->create( $dao->db, {
-        session_id       => $session->id,
-        family_member_id => $child{$name}->id,
-        parent_id        => $parent->id,
-        status           => 'active',
-    } );
+    $booking{$name} = book_child( $db, $session, $version, $parent->id, $child->id );
 }
 
-# Authenticate as the teacher via magic link
-my ( undef, $teacher_token ) = Registry::DAO::MagicLinkToken->generate( $dao->db, {
-    user_id => $teacher->id, purpose => 'login', expires_in => 24,
-} );
-$t->get_ok("/auth/magic/$teacher_token")->status_is(200);
-$t->post_ok("/auth/magic/$teacher_token/complete")->status_is(302);
+my ( undef, $token ) = Registry::DAO::MagicLinkToken->generate( $db, { user_id => $teacher->id, purpose => 'login', expires_in => 24 } );
+$t->get_ok("/auth/magic/$token")->status_is(200);
+$t->post_ok("/auth/magic/$token/complete")->status_is(302);
 
-# The register Amara already took: mixed statuses, so a page that renders one
-# blanket status for everyone fails here too.
+# The register Amara already took: mixed marks, so a page that renders one
+# blanket mark for everyone fails here too. Tuesday's mark must not show on Monday's.
 my %marked = ( Ada => 'present', Bo => 'absent' );
-for my $name ( sort keys %marked ) {
-    Registry::DAO::Attendance->mark_attendance(
-        $dao->db, $event->id, $child{$name}->id, $marked{$name}, $teacher->id,
-    );
-}
+$booking{$_}->mark_day( $db, $monday, $marked{$_}, $teacher->id ) for sort keys %marked;
+$booking{Ada}->mark_day( $db, $tuesday, 'absent', $teacher->id );
 
-subtest 'register reopens with the marks already on it' => sub {
-    $t->get_ok( '/teacher/attendance/' . $event->id )->status_is(200);
+subtest 'a reload shows the marks' => sub {
+    $t->get_ok("/teacher/attendance/$monday")->status_is(200);
 
     my $dom = $t->tx->res->dom;
     for my $name ( sort keys %marked ) {
-        my $row = $dom->at( 'student-attendance-row[student-id="' . $child{$name}->id . '"]' );
+        my $row = $dom->at( '[data-entitlement-id="' . $booking{$name}->id . '"]' );
         ok $row, "$name has a row on the reopened register"
             or next;
-        is $row->attr('status'), $marked{$name},
-            "$name still shows as $marked{$name}";
+        my $checked = $row->find('input[checked]');
+        is $checked->size, 1, "$name has one mark showing";
+        is $checked->first->attr('value'), $marked{$name}, "$name still shows as $marked{$name}";
     }
+
+    $t->get_ok("/teacher/attendance/$tuesday")->status_is(200);
+    my $row = $t->tx->res->dom->at( '[data-entitlement-id="' . $booking{Bo}->id . '"]' );
+    is $row->find('input[checked]')->size, 0, "Bo has no mark on a day he was not marked";
 };
 
 done_testing;

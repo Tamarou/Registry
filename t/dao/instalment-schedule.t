@@ -11,6 +11,7 @@ use Test::More import => [qw( done_testing is ok is_deeply like subtest )];
 defer { done_testing };
 
 use Test::Registry::DB;
+use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
@@ -48,7 +49,7 @@ sub with_stripe ( $code, $seen = sub { undef }, %on ) {
         my $id = 'sub_sched_rows_' . scalar @calls;
         $status{$id} = 'not_started';
         if ( my $hook = delete $on{schedule_made} ) { $hook->() }
-        return { id => $id };
+        return { id => $id, phases => $on{phases} // phases_of($p) };
     };
     local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
         push @calls, [ retrieve_subscription_schedule => $seen->(), $id ];
@@ -234,7 +235,7 @@ subtest 'a released schedule has its subscription cancelled and admins told' => 
     is $told, 1, 'and the admins are told once';
 };
 
-# Started on the checkout date, a schedule made on or after part two's due
+# Started on part two's due date, a schedule made on or after part two's due
 # date could bill a missed period at once: nothing is made, and the studio
 # arranges the rest by hand.
 subtest 'a job run after due date two creates no schedule and alerts admins' => sub {
@@ -256,20 +257,79 @@ subtest 'a job run after due date two creates no schedule and alerts admins' => 
     like $told->[0]{message}, qr/\Q$child\E.*\Q$session\E.*by hand/s, 'to arrange the child\'s instalments by hand';
 };
 
-# Stripe can only charge Feb 28 then Mar 31 from an anchor on the 31st, set
-# by starting on the checkout date itself. Run any later, the dates Stripe
-# would charge are not the ones the family was shown.
-subtest 'a month-end plan not scheduled on its checkout date is arranged by hand' => sub {
-    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'month-end-admin', user_type => 'admin' } );
-    my $c = instalment_checkout( $db, slug => $seller, cadence => 'monthly', first_date => '2027-01-31' );
-    my $scheduled;
-    my $calls = with_stripe( sub { $scheduled = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) } );
-    is $scheduled, undef, 'nothing is scheduled';
-    is_deeply [ grep { $_->[0] =~ /\Acreate_/ } @$calls ], [], 'nothing is made at Stripe';
-    is_deeply rows($c), [], 'or recorded';
+# Stripe is the source of truth for what a family is charged and when: the
+# dates it reports for the schedule's phases are stored, ours being only the
+# estimate the family was shown.
+sub phase_at ( $start, $end ) {
+    return { start_date => Registry::DAO::Payment::_epoch_for_date($start),
+             end_date   => Registry::DAO::Payment::_epoch_for_date($end), items => [] };
+}
+sub line_dates ($c) {
+    my $m = Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )->metadata;
+    return [ map { $_->{due_date} } $m->{lines}[0]{parts}->@* ];
+}
+
+subtest 'dates Stripe reports for the schedule are stored, and the admins told when they differ' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'dates-admin', user_type => 'admin' } );
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-01-31' );
+    is_deeply line_dates($c), [qw( 2027-01-31 2027-02-28 2027-03-28 )], 'the family was shown our estimate';
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    with_stripe( sub { $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) }, sub { undef },
+        phases => [ phase_at( '2027-03-01', '2027-04-01' ), phase_at( '2027-04-01', '2027-05-01' ) ] );
+
+    is_deeply [ map { $_->{due_date} } rows($c)->@* ], [qw( 2027-03-01 2027-04-01 )], 'the rows hold the dates Stripe will charge';
+    is_deeply line_dates($c), [qw( 2027-01-31 2027-03-01 2027-04-01 )], 'and so do the checkout charge\'s lines';
+    like "@warned", qr/2027-04-01.*not.*2027-03-28/s, 'the difference is logged';
     my $told = $db->select( 'notifications', ['message'], { user_id => $admin->id } )->hashes;
-    is $told->size, 1, 'the admins are told';
-    like $told->[0]{message}, qr/by hand/, 'to arrange them by hand';
+    is $told->size, 1, 'the admins are told once';
+    like $told->[0]{message}, qr/on 2027-03-01, 2027-04-01.*\(2027-02-28, 2027-03-28\)/s, 'with both the estimate and what Stripe charges';
+};
+
+subtest 'dates Stripe reports across a phase of several iterations are stored, and agreeing is quiet' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'agree-admin', user_type => 'admin' } );
+    my $c = instalment_checkout( $db, slug => $seller, count => 4, cadence => 'monthly', first_date => '2027-01-15' );
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    with_stripe( sub { $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) }, sub { undef },
+        phases => [ phase_at( '2027-02-15', '2027-05-15' ) ] );
+    is_deeply [ map { $_->{due_date} } rows($c)->@* ], [qw( 2027-02-15 2027-03-15 2027-04-15 )], 'one phase, three iterations';
+    is_deeply \@warned, [], 'nothing logged';
+    is $db->select( 'notifications', ['id'], { user_id => $admin->id } )->rows, 0, 'and no one told';
+};
+
+# The rows and the alert commit together: a failure telling the admins leaves
+# nothing recorded, so the retry records the rows and tells them, once.
+subtest 'a failed alert leaves no rows, and the retry records them and alerts once' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $db, { username => 'atomic-admin', user_type => 'admin' } );
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-01-31' );
+    my @phases = ( phase_at( '2027-03-01', '2027-04-01' ), phase_at( '2027-04-01', '2027-05-01' ) );
+    $db->query( q{CREATE FUNCTION refuse_dates_alert() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'notifications are down'; END $$} );
+    $db->query( q{CREATE TRIGGER refuse_dates_alert BEFORE INSERT ON notifications
+        FOR EACH ROW WHEN (NEW.subject = 'Instalment dates changed') EXECUTE FUNCTION refuse_dates_alert()} );
+    local $SIG{__WARN__} = sub { };
+    my $died = !eval { with_stripe( sub { $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) },
+        sub { undef }, phases => \@phases ); 1 };
+    ok $died, 'the run fails';
+    is_deeply rows($c), [], 'and records no instalment';
+    $db->query('DROP TRIGGER refuse_dates_alert ON notifications');
+
+    with_stripe( sub { Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )
+            ->schedule_instalments_for( $db, $c->{entitlement} ) }, sub { undef }, phases => \@phases );
+    is_deeply [ map { $_->{due_date} } rows($c)->@* ], [qw( 2027-03-01 2027-04-01 )], 'the retry records Stripe\'s dates';
+    is $db->select( 'notifications', ['id'], { user_id => $admin->id, subject => 'Instalment dates changed' } )->rows, 1,
+        'and the admins are told once';
+};
+
+subtest 'a schedule with no dates Registry can read keeps the estimate, and says so' => sub {
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-01-31' );
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    with_stripe( sub { $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} ) }, sub { undef },
+        phases => [ { items => [] } ] );
+    is_deeply [ map { $_->{due_date} } rows($c)->@* ], [qw( 2027-02-28 2027-03-28 )], 'the estimate stands';
+    like "@warned", qr/no dates Registry can read/, 'and the fallback is logged';
 };
 
 # Told before Stripe is asked, and recorded, so neither a failed cancel nor

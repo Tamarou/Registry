@@ -142,45 +142,16 @@ subtest 'schedule params carry the entitlement id' => sub {
 
 # Stripe bills on its billing cycle anchor's day, clamped to shorter months
 # ("a billing cycle anchor date of January 31 bills ... February 28 ..., then
-# March 31, April 30"), and a schedule's anchor is when it starts. Started on
-# part two's due date the anchor is that day: exact when counting on from it
-# gives the stored dates (weekly, or a day of the month up to the 28th).
-# Otherwise only a start on the checkout date itself, with a $0 period for
-# the part paid then, anchors on the right day. Never backdated.
-use Registry::PriceOps::Instalments ();
-sub start_for ( $cadence, $first, $today, $count = 4 ) {
-    my $parts = Registry::PriceOps::Instalments::parts( 10000, { count => $count, cadence => $cadence }, $first );
-    return Registry::DAO::Payment::instalment_schedule_start( $cadence, $parts, $today );
-}
-
-subtest 'a schedule starts on part two when its dates count on from there' => sub {
-    is start_for( weekly    => '2027-01-31', '2027-01-31' ), 'second_due', 'weekly';
-    is start_for( monthly   => '2027-01-15', '2027-01-20' ), 'second_due', 'a monthly plan on the 15th';
-    is start_for( quarterly => '2027-01-28', '2027-02-01' ), 'second_due', 'a quarterly plan on the 28th';
-    is start_for( monthly   => '2027-03-30', '2027-03-30', 2 ), 'second_due',
-        'and a month-end plan whose dates never pass a shorter month';
-};
-
-subtest 'a month-end schedule starts now, on its checkout date, or not at all' => sub {
-    is start_for( monthly   => '2027-01-31', '2027-01-31' ), 'now', 'scheduled on the checkout date: now';
-    is start_for( quarterly => '2027-11-30', '2027-11-30' ), 'now', 'quarterly too';
-    is start_for( monthly   => '2027-01-31', '2027-02-01' ), undef,
-        'a day later, no start makes Stripe charge Feb 28 then Mar 31';
-};
-
-subtest 'nothing starts on or after part two is due' => sub {
-    is start_for( weekly  => '2027-01-31', '2027-02-07' ), undef, 'on the day';
-    is start_for( monthly => '2027-01-15', '2027-03-01' ), undef, 'or later';
-};
-
-sub params_starting ( $start ) {
+# March 31, April 30"), and a schedule's anchor is when it starts. Every
+# schedule starts on part two's due date, so that is the anchor and
+# Instalments::due_dates counts on from it: no $0 opening phase, no start now.
+sub params_for_schedule {
     return Registry::DAO::Payment::instalment_schedule_params( {
         customer => 'cus_probe', payment_method => 'pm_probe', revenue_share_pct => 2.5,
         currency => 'usd', product => 'prod_probe', cadence => 'monthly', entitlement_id => 'ent_probe',
-        start    => $start,
         instalments => [
             { amount_cents => 3333, due_date => '2027-02-28' },
-            { amount_cents => 3334, due_date => '2027-03-31' },
+            { amount_cents => 3334, due_date => '2027-03-28' },
         ],
     } );
 }
@@ -192,18 +163,10 @@ sub shape ( $params ) {
                      $params->{"phases[$_][proration_behavior]"} ] } @phases ];
 }
 
-subtest 'started on part two, the schedule bills parts two to n from then' => sub {
-    my $params = params_starting('second_due');
+subtest 'the schedule starts on part two and bills parts two to n from then' => sub {
+    my $params = params_for_schedule();
     is $params->{start_date}, Registry::DAO::Payment::_epoch_for_date('2027-02-28'), "on part two's due date";
-    is_deeply shape($params), [ [ 3333, 1, 'none' ], [ 3334, 1, 'none' ] ], 'with no proration at any phase';
-    ok !( grep { /billing_cycle_anchor|backdate/ } keys %$params ), 'and nothing moves the anchor';
-};
-
-subtest 'started now, a $0 period for the part paid at checkout keeps the anchor' => sub {
-    my $params = params_starting('now');
-    is $params->{start_date}, 'now', 'now, not a past date';
-    is_deeply shape($params), [ [ 0, 1, 'none' ], [ 3333, 1, 'none' ], [ 3334, 1, 'none' ] ],
-        'one $0 period, then parts two and three, never prorated';
+    is_deeply shape($params), [ [ 3333, 1, 'none' ], [ 3334, 1, 'none' ] ], 'with no $0 phase and no proration at any phase';
     ok !( grep { /billing_cycle_anchor|backdate/ } keys %$params ), 'and nothing moves the anchor';
 };
 
@@ -231,6 +194,7 @@ subtest 'a tenant with no revenue share still gets its money' => sub {
 # recorded with the account the client was bound to, which is the subject.
 
 use Test::Registry::DB;
+use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
@@ -270,7 +234,7 @@ sub with_stripe_calls ( $code, $listed = [] ) {
     };
     local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
         push @calls, [ create_subscription_schedule => $s->stripe_account, $p ];
-        return { id => 'sub_sched_' . scalar @calls };
+        return { id => 'sub_sched_' . scalar @calls, phases => phases_of($p) };
     };
     $code->();
     return \@calls;
@@ -322,6 +286,38 @@ subtest 'a quarterly plan is scheduled every three months' => sub {
         'phases[0][items][0][price_data][recurring][interval]',
         'phases[0][items][0][price_data][recurring][interval_count]' } ],
         [ month => 3 ], 'the plan stamped on the entitlement sets the cadence';
+};
+
+subtest 'a month-end plan is scheduled from part two, whatever day the job runs' => sub {
+    my $c = checkout( cadence => 'monthly', first_date => '2027-01-31' );
+    my $calls = with_stripe_calls( sub { ok schedule($c), 'a schedule is made' } );
+    my $params = $calls->[-1][2];
+    is $params->{start_date}, Registry::DAO::Payment::_epoch_for_date('2027-02-28'), 'starting on Feb 28, the anchor';
+    is_deeply [ map { $params->{"phases[$_][items][0][price_data][unit_amount]"} } 0 .. 3 ],
+        [ 3333, 3334, undef, undef ], 'parts two and three only';
+};
+
+# Stripe's phase object has start_date and end_date, never iterations: the
+# dates it charges are each interval from the first phase's start to the last end.
+use Test::Registry::StripeSchedule qw( phases_of );
+subtest 'the dates Stripe charges are read from its phases as it returns them' => sub {
+    my $params = Registry::DAO::Payment::instalment_schedule_params( {
+        customer => 'c', payment_method => 'p', revenue_share_pct => 0, currency => 'usd', product => 'prod',
+        cadence => 'monthly', entitlement_id => 'e',
+        instalments => [ map { { amount_cents => $_->[0], due_date => $_->[1] } }
+            [ 3333, '2027-02-28' ], [ 3333, '2027-03-28' ], [ 3334, '2027-04-28' ] ],
+    } );
+    my $made = { phases => phases_of($params) };
+    ok !( grep { exists $_->{iterations} } @{ $made->{phases} } ), 'the swap returns no iterations, as Stripe does';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $made, 3 ),
+        [qw( 2027-02-28 2027-03-28 2027-04-28 )], 'two phases, three charges';
+
+    my $month_end = phases_of( { %$params, start_date => Registry::DAO::Payment::_epoch_for_date('2027-01-31') } );
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => { phases => $month_end }, 3 ),
+        [qw( 2027-01-31 2027-02-28 2027-03-31 )], 'a month-end anchor clamps and returns to its day, as Stripe bills it';
+    is Registry::DAO::Payment::schedule_charge_dates( monthly => $made, 2 ), undef, 'a count that is not the schedule\'s is no reading';
+    is Registry::DAO::Payment::schedule_charge_dates( monthly => { phases => [ { items => [] } ] }, 1 ), undef,
+        'phases without dates are no reading';
 };
 
 sub params_with_pct ( $pct ) {
@@ -442,14 +438,14 @@ sub with_keyed_stripe ( $code, %on ) {
     };
     local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
         my $schedule = $make->( sub_sched => $p );
+        $schedule->{phases} //= phases_of($p);
         # Listed as Stripe lists it: the fee under default_settings, one
         # entry per phase (its price an id, so no amount to read).
         push @stripe_schedules, { %$schedule, customer => $p->{customer},
             status => 'not_started', metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
             default_settings => {
                 application_fee_percent => $p->{'default_settings[application_fee_percent]'} },
-            phases => [ map { { items => [ { price => 'price_x', quantity => 1 } ] } }
-                grep { /\Aphases\[\d+\]\[iterations\]\z/ } keys %$p ] }
+            phases => phases_of($p) }
             unless grep { $_->{id} eq $schedule->{id} } @stripe_schedules;
         # Once: the hook may itself schedule, and must not fire inside itself.
         if ( my $hook = delete $on{schedule_made} ) { $hook->() }

@@ -1,86 +1,49 @@
+%# ABOUTME: The waitlist register: each child waiting or offered a seat, in line order, with who to contact.
+%# ABOUTME: Offer times are in the session's own location zone; spots are offered by scheduled jobs, not from this screen.
 %# This queue moves by itself: a scheduled job offers the next waiting family
 %# when a seat frees, and another expires offers nobody answered. Saying so
 %# matters -- a screen that lists people and offers no way to act on them
 %# reads as broken, which is how it came to have an "Offer Spot" button
 %# posting to a route that was never written (#407).
 % if (@$waitlist_data) {
-    <p class="text-xs text-gray-500 mb-2">
+    <p class="text-secondary text-sm">
         Spots are offered automatically as they free up, in queue order.
         Offers that go unanswered expire and pass to the next family.
     </p>
-    <div class="space-y-3">
+    <ul class="waitlist-entries">
         % for my $entry (@$waitlist_data) {
-            <div class="border border-gray-200 rounded-lg p-3">
-                <div class="flex items-start justify-between">
-                    <div class="flex-1">
-                        <h4 class="text-sm font-medium text-gray-900">
-                            <%= $entry->{session_name} %>
-                        </h4>
-                        <p class="text-xs text-gray-600 mt-1">
-                            <%= $entry->{program_name} %> • <%= $entry->{location_name} || 'Location TBD' %>
-                        </p>
-                        
-                        <div class="flex items-center gap-2 mt-2">
-                            <span class="text-xs text-gray-500">
-                                <strong><%= $entry->{child_name} %></strong> (Position #<%= $entry->{position} %>)
-                            </span>
-                        </div>
-                        
-                        <div class="text-xs text-gray-500 mt-1">
-                            Parent: <%= $entry->{parent_name} %> (<%= $entry->{parent_email} %>)
-                        </div>
-                    </div>
-                    
-                    <div class="ml-4 text-right">
-                        % if ($entry->{status} eq 'offered') {
-                            % if ($entry->{expires_at} && $entry->{expires_at} < time() + 86400) {
-                                <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                                    ⏰ Urgent
-                                </div>
-                                <div class="text-xs text-red-600 mt-1">
-                                    Expires <%= DateTime->from_epoch(epoch => $entry->{expires_at})->strftime('%m/%d %I:%M %p') %>
-                                </div>
-                            % } else {
-                                <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                                    🎉 Offered
-                                </div>
-                                % if ($entry->{offered_at}) {
-                                    <div class="text-xs text-gray-500 mt-1">
-                                        Offered <%= DateTime->from_epoch(epoch => $entry->{offered_at})->strftime('%m/%d %I:%M %p') %>
-                                    </div>
-                                % }
-                                % if ($entry->{expires_at}) {
-                                    <div class="text-xs text-gray-500 mt-1">
-                                        Expires <%= DateTime->from_epoch(epoch => $entry->{expires_at})->strftime('%m/%d %I:%M %p') %>
-                                    </div>
-                                % }
-                            % }
-                        % } else {
-                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                                📋 Waiting
-                            </div>
-                            <div class="text-xs text-gray-500 mt-1">
-                                Since <%= DateTime->from_epoch(epoch => $entry->{created_at})->strftime('%m/%d/%y') %>
-                            </div>
-                        % }
-                        
-                        <!-- Quick actions -->
-                        <div class="mt-2 space-y-1">
-                            <a href="mailto:<%= $entry->{parent_email} %>" 
-                               class="text-xs text-gray-600 hover:text-gray-800 block">
-                                Contact Parent
-                            </a>
-                        </div>
-                    </div>
+            <li data-waitlist-entry-id="<%= $entry->{id} %>">
+                <strong><%= $entry->{session_name} %></strong>
+                <div class="text-secondary text-sm">
+                    <%= $entry->{program_name} %> &bull; <%= $entry->{location_name} || 'Location TBD' %>
                 </div>
-            </div>
+                <div class="text-sm">
+                    <strong><%= $entry->{child_name} %></strong>
+                    % if ($entry->{position}) {
+                        (place <%= $entry->{position} %> in line)
+                    % }
+                </div>
+                <div class="text-secondary text-sm">
+                    Parent: <%= $entry->{parent_name} %> (<%= $entry->{parent_email} %>)
+                </div>
+                % if ($entry->{state} eq 'offered') {
+                    <span class="badge <%= $entry->{urgent} ? 'badge-red' : 'badge-green' %>">
+                        <%= $entry->{urgent} ? 'Urgent' : 'Offered' %>
+                    </span>
+                    % if ($entry->{offered_at_local}) {
+                        <div class="text-secondary text-sm">Offered <%= $entry->{offered_at_local} %> (<%= $entry->{time_zone} %>)</div>
+                    % }
+                    % if ($entry->{expires_at_local}) {
+                        <div class="text-secondary text-sm">Expires <%= $entry->{expires_at_local} %> (<%= $entry->{time_zone} %>)</div>
+                    % }
+                % } else {
+                    <span class="badge badge-blue">Waiting</span>
+                    <div class="text-secondary text-sm">Since <%= $entry->{joined_on} %></div>
+                % }
+                <a class="text-sm" href="mailto:<%= $entry->{parent_email} %>">Contact Parent</a>
+            </li>
         % }
-    </div>
+    </ul>
 % } else {
-    <div class="text-center py-6">
-        <svg class="mx-auto h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
-        </svg>
-        <p class="mt-2 text-sm text-gray-500">No waitlist entries</p>
-    </div>
+    <p class="text-secondary text-center">No waitlist entries</p>
 % }

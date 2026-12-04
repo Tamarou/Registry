@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ApplyStripeDispute :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::Entitlement;
+    use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 
     # The dispute stored Connect event $event reports, naming its
     # payment_intent; none when it is not a charge.dispute.* event.
@@ -46,14 +47,20 @@ class Registry::DAO::WorkflowSteps::ApplyStripeDispute :isa(Registry::DAO::Workf
     }
 
     # A lost dispute of a payment Registry made here, matched by the intent
-    # stored on that payment, ends each of its entitlements still active. One
-    # already ended (refunded, expired) keeps how it ended.
+    # stored on that payment, counts like a refund of the disputed amount of it:
+    # recorded against the entitlements it paid for (Entitlement->take_back, as
+    # a refund is), ending as dispute_lost a booking left with nothing paid so
+    # far, the booking it was transferred to if it moved. One that expired by
+    # its term still moves; one ended otherwise keeps how it ended. Its
+    # schedule must not keep billing. The dispute id is recorded where a refund id would be.
     method _apply ( $db, $dispute ) {
         return unless ( $dispute->{status} // '' ) eq 'lost';
-        my $payment = $db->query( 'SELECT id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
-            $dispute->{payment_intent} )->hash or return;
-        $_->end( $db, 'dispute_lost', $dispute->{id} )
-            for grep { $_->state eq 'active' } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} );
+        my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $dispute->{amount} // '';
+        return unless $amount;
+        my $ended = Registry::DAO::Entitlement->take_back( $db, {
+            id => $dispute->{id}, amount => $amount, payment_intent => $dispute->{payment_intent},
+            ended_as => 'dispute_lost', noun => 'dispute' } );
+        Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $_ ) for @$ended;
     }
 }
 

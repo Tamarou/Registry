@@ -10,15 +10,12 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Registry::DAO::User;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
 use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
+use DateTime;
+use Test::Registry::AttendanceCheck qw( plant_day );
 use Registry::DAO::Notification;
 use Registry::DAO::UserPreference;
 use Registry::DAO::Workflow;
-use DateTime;
 
 my $db_helper = Test::Registry::DB->new;
 my $dao = $db_helper->setup_test_database;
@@ -38,224 +35,117 @@ sub run_attendance_check {
     is $minion->job($id)->info->{state}, 'finished', 'the attendance check ran';
 }
 
-# Create test data
-sub setup_test_data {
-    # Create a teacher with unique username (using more unique identifier)
+# A teacher with a profile, so notifications have an address.
+sub make_teacher {
     my $unique_id = time() . '_' . $$ . '_' . int(rand(999999));
     my $teacher = Registry::DAO::User->create($db, {
         username => 'teacher1_' . $unique_id,
         passhash => 'fake_hash'
     });
-    
     $db->insert('user_profiles', {
         user_id => $teacher->id,
         email => 'teacher1_' . $unique_id . '@example.com',
         name => 'Test Teacher'
     });
-
-    # Create a student
-    my $student = Registry::DAO::User->create($db, {
-        username => 'student1_' . $unique_id,
-        passhash => 'fake_hash'
-    });
-
-    # Create a location
-    my $location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
-        name => 'Test Location ' . $unique_id,
-        slug => 'test-location-' . $unique_id,
-        address_info => { street => '123 Test St' }
-    });
-
-    # Create a project
-    my $project = Registry::DAO::Project->create($db, {
-        name => 'Test Project ' . $unique_id,
-        slug => 'test-project-' . $unique_id
-    });
-
-    # Create a session
-    my $session = Registry::DAO::Session->create($db, {
-        name => 'Test Session ' . $unique_id,
-        slug => 'test-session-' . $unique_id
-    });
-
-    # Create enrollment
-    my $enrollment = Registry::DAO::Enrollment->create($db, {
-        student_id => $student->id,
-        session_id => $session->id,
-        status => 'active'
-    });
-
-    return {
-        teacher => $teacher,
-        student => $student,
-        location => $location,
-        project => $project,
-        session => $session,
-        enrollment => $enrollment
-    };
+    return $teacher;
 }
 
-subtest 'Find events missing attendance' => sub {
-    my $data = setup_test_data();
-    
-    # Create an event that started 10 minutes ago (should trigger notification)
-    my $past_time = DateTime->now->subtract(minutes => 10);
-    my $event_missing = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $past_time,
-        end_time => DateTime->now->add(minutes => 50),
-        metadata => {
-            title => 'Event Missing Attendance'
-        }
-    });
+# Ids of the events a finder returned.
+sub ids ($events) { [ sort map { $_->{id} } @$events ] }
 
-    # Link session to project for enrollment tracking
-    $db->insert('session_events', {
-        session_id => $data->{session}->id,
-        event_id => $event_missing->id
-    });
+subtest 'an ended event with an unmarked holder is missing attendance' => sub {
+    my $teacher = make_teacher();
+    # Started ten minutes ago, ran five: it has ended.
+    my $unmarked = plant_day( $db, teacher_id => $teacher->id, holders => 2 );
+    $unmarked->{bookings}[0]->mark_day( $db, $unmarked->{event_id}, 'present', $teacher->id );
 
-    # Create another event that started 20 minutes ago but has attendance
-    my $past_time_2 = DateTime->now->subtract(minutes => 20);
-    my $event_with_attendance = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $past_time_2,
-        end_time => DateTime->now->add(minutes => 40),
-        metadata => {
-            title => 'Event With Attendance'
-        }
-    });
-
-    # Add attendance record for this event
-    $db->insert('attendance_records', {
-        event_id => $event_with_attendance->id,
-        student_id => $data->{student}->id,
-        status => 'present',
-        marked_by => $data->{teacher}->id
-    });
-
-    # Test the DAO method that the job uses
-    my $missing_events = Registry::DAO::Event->find_events_missing_attendance($db);
-
-    is(scalar @$missing_events, 1, 'Found one event missing attendance');
-    is($missing_events->[0]{id}, $event_missing->id, 'Correct event identified as missing attendance');
-    is($missing_events->[0]{title}, 'Event Missing Attendance', 'Event title retrieved correctly');
+    my $missing = Registry::DAO::Event->find_events_missing_attendance($db);
+    ok( ( grep { $_->{id} eq $unmarked->{event_id} } @$missing ), 'reported although one holder is marked' );
+    my ($row) = grep { $_->{id} eq $unmarked->{event_id} } @$missing;
+    is $row->{teacher_id}, $teacher->id, 'for its teacher';
+    is $row->{enrolled_count}, 2, 'with the holders counted from the register';
 };
 
-subtest 'Find events starting soon' => sub {
-    my $data = setup_test_data();
-    
-    # Create an event starting in 3 minutes (should trigger reminder)
-    my $soon_time = DateTime->now->add(minutes => 3);
-    my $event_starting_soon = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $soon_time,
-        end_time => DateTime->now->add(minutes => 63),
-        metadata => {
-            title => 'Event Starting Soon'
-        }
-    });
+subtest 'a fully marked event is not reported missing' => sub {
+    my $teacher = make_teacher();
+    my $marked  = plant_day( $db, teacher_id => $teacher->id, holders => 2, marked => 1 );
+    my $empty   = plant_day( $db, teacher_id => $teacher->id, holders => 0 );
 
-    # Link session to project for enrollment tracking
-    $db->insert('session_events', {
-        session_id => $data->{session}->id,
-        event_id => $event_starting_soon->id
-    });
+    my $missing = Registry::DAO::Event->find_events_missing_attendance($db);
+    ok !( grep { $_->{id} eq $marked->{event_id} } @$missing ), 'every holder marked';
+    ok !( grep { $_->{id} eq $empty->{event_id} } @$missing ), 'and an event with no holders has nothing to mark';
+};
 
-    # Create an event starting in 10 minutes (should not trigger)
-    my $later_time = DateTime->now->add(minutes => 10);
-    my $event_starting_later = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $later_time,
-        end_time => DateTime->now->add(minutes => 70),
-        metadata => {
-            title => 'Event Starting Later'
-        }
-    });
+# Whether the missing-attendance finder reports the planted day.
+sub reported ($day) { scalar grep { $_->{id} eq $day->{event_id} } Registry::DAO::Event->find_events_missing_attendance($db)->@* }
 
-    # Test the job's query method
-    my $soon_events = Registry::DAO::Event->find_events_starting_soon($db);
+subtest 'a refunded or transferred booking is not reported unmarked' => sub {
+    my $teacher = make_teacher();
+    ok reported( plant_day( $db, teacher_id => $teacher->id ) ), 'a live unmarked booking is reported';
+    for my $state (qw( refunded transferred )) {
+        my $day = plant_day( $db, teacher_id => $teacher->id );
+        $day->{bookings}[0]->end( $db, $state, 'test' );
+        ok !reported($day), "a booking $state after the day began is not on the register";
+    }
+};
 
-    is(scalar @$soon_events, 1, 'Found one event starting soon');
-    is($soon_events->[0]{id}, $event_starting_soon->id, 'Correct event identified as starting soon');
-    is($soon_events->[0]{title}, 'Event Starting Soon', 'Event title retrieved correctly');
+subtest "an expired booking's last day still counts" => sub {
+    my $day = plant_day( $db, teacher_id => make_teacher()->id );
+    $day->{bookings}[0]->end( $db, 'expired', 'ran out', DateTime->now->subtract( minutes => 5 )->iso8601 . 'Z' );
+    ok reported($day), 'it held the place when the day began';
+};
+
+subtest 'a booking that records no attendance is not reported' => sub {
+    my $day = plant_day( $db, teacher_id => make_teacher()->id, use => { kind => 'none' } );
+    ok !reported($day), 'its use policy takes no attendance';
+};
+
+subtest "the unmarked holders are the register's unmarked rows" => sub {
+    my $teacher = make_teacher();
+    my $day     = plant_day( $db, teacher_id => $teacher->id, holders => 3 );
+    $day->{bookings}[0]->mark_day( $db, $day->{event_id}, 'present', $teacher->id );
+    my $event    = Registry::DAO::Event->find( $db, { id => $day->{event_id} } );
+    my @unmarked = grep { !defined $_->{mark} } $event->roster($db)->@*;
+    is scalar @unmarked, 2, 'two of the three holders have no mark';
+    ok reported($day), 'so the event is reported';
+    my @marked = map { $_->id } $day->{bookings}[1], $day->{bookings}[2];
+    $_->mark_day( $db, $day->{event_id}, 'absent', $teacher->id ) for $day->{bookings}->@[1, 2];
+    is scalar( grep { !defined $_->{mark} } $event->roster($db)->@* ), 0, 'marking the rest empties the unmarked rows';
+    ok !reported($day), 'and the event is no longer reported';
+};
+
+subtest 'upcoming reminders go to the event teacher' => sub {
+    my $teacher = make_teacher();
+    my $soon    = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60 );
+    my $later   = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -10, minutes => 60 );
+
+    my $upcoming = Registry::DAO::Event->find_events_starting_soon($db);
+    my ($row)    = grep { $_->{id} eq $soon->{event_id} } @$upcoming;
+    ok $row, 'an event starting in three minutes is found';
+    is $row->{teacher_id}, $teacher->id, 'and carries its teacher, who is the one reminded';
+    ok !( grep { $_->{id} eq $later->{event_id} } @$upcoming ), 'one starting in ten is not';
 };
 
 subtest 'Job execution with notifications' => sub {
     # Clean up any existing notifications
     $db->delete('notifications', {});
-    
-    my $data = setup_test_data();
-    
-    # Set up user preferences (defaults should allow notifications)
-    eval {
-        Registry::DAO::UserPreference->get_or_create($db, $data->{teacher}->id, 'notifications', {
-            attendance_missing => { email => 1, in_app => 1 },
-            attendance_reminder => { email => 1, in_app => 1 }
-        });
-    };
-    if ($@) {
-        diag("Error creating user preferences: $@");
-        return;
-    }
 
-    # Create an event missing attendance
-    my $past_time = DateTime->now->subtract(minutes => 10);
-    my $event_missing = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $past_time,
-        end_time => DateTime->now->add(minutes => 50),
-        metadata => {
-            title => 'Event Missing Attendance'
-        }
-    });
-
-    # Link session to project for enrollment tracking
-    $db->insert('session_events', {
-        session_id => $data->{session}->id,
-        event_id => $event_missing->id
-    });
-
-    # Create an event starting soon
-    my $soon_time = DateTime->now->add(minutes => 3);
-    my $event_starting_soon = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $soon_time,
-        end_time => DateTime->now->add(minutes => 63),
-        metadata => {
-            title => 'Event Starting Soon'
-        }
-    });
-
-    # Link session to project for enrollment tracking
-    $db->insert('session_events', {
-        session_id => $data->{session}->id,
-        event_id => $event_starting_soon->id
-    });
+    my $teacher = make_teacher();
 
     # Set up user preferences to allow notifications
-    Registry::DAO::UserPreference->update_notification_preferences($db, $data->{teacher}->id, {
+    Registry::DAO::UserPreference->update_notification_preferences($db, $teacher->id, {
         attendance_missing => { email => 1, in_app => 1 },
         attendance_reminder => { email => 1, in_app => 1 }
     });
+
+    plant_day( $db, teacher_id => $teacher->id );                                          # missing attendance
+    plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60 );        # starting soon
 
     run_attendance_check();
 
     # Check that notifications were created
     my $notifications = $db->select('notifications', '*', {
-        user_id => $data->{teacher}->id
+        user_id => $teacher->id
     })->hashes->to_array;
 
     # Should have 4 notifications: 2 for missing attendance (email + in_app) + 2 for reminder (email + in_app)
@@ -284,36 +174,18 @@ subtest 'Job execution with notifications' => sub {
 subtest 'Prevent duplicate reminder notifications' => sub {
     # Clean up any existing notifications
     $db->delete('notifications', {});
-    
-    my $data = setup_test_data();
-    
-    # Create an event starting soon
-    my $soon_time = DateTime->now->add(minutes => 3);
-    my $event_starting_soon = Registry::DAO::Event->create($db, {
-        location_id => $data->{location}->id,
-        project_id => $data->{project}->id,
-        teacher_id => $data->{teacher}->id,
-        start_time => $soon_time,
-        end_time => DateTime->now->add(minutes => 63),
-        metadata => {
-            title => 'Event Starting Soon'
-        }
-    });
 
-    # Link session to project
-    $db->insert('session_events', {
-        session_id => $data->{session}->id,
-        event_id => $event_starting_soon->id
-    });
+    my $teacher = make_teacher();
+    my $event_id = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60 )->{event_id};
 
     # Manually create a reminder notification
     Registry::DAO::Notification->create($db, {
-        user_id => $data->{teacher}->id,
+        user_id => $teacher->id,
         type => 'attendance_reminder',
         channel => 'email',
         subject => 'Existing Reminder',
         message => 'Existing reminder message',
-        metadata => { event_id => $event_starting_soon->id }
+        metadata => { event_id => $event_id }
     });
 
     run_attendance_check();
@@ -321,7 +193,7 @@ subtest 'Prevent duplicate reminder notifications' => sub {
     # Should still only have 1 reminder notification (no duplicates)
     my $reminder_count = $db->query(
         'SELECT count(*) FROM notifications WHERE user_id = ? AND type = ? AND metadata->>? = ?',
-        $data->{teacher}->id, 'attendance_reminder', 'event_id', $event_starting_soon->id
+        $teacher->id, 'attendance_reminder', 'event_id', $event_id
     )->array->[0];
 
     is($reminder_count, 1, 'No duplicate reminder notifications created');

@@ -28,7 +28,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -80,6 +80,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     method _template_name_for_type {
         return 'attendance_alert'     if $type eq 'attendance_missing';
         return 'attendance_alert'     if $type eq 'attendance_reminder';
+        return 'message_notification' if $type eq 'general';
         return 'message_notification' if $type eq 'message_announcement';
         return 'message_notification' if $type eq 'message_update';
         return 'message_notification' if $type eq 'message_emergency';
@@ -90,9 +91,11 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'passkey_removed'     if $type eq 'passkey_removed';
         return 'enrollment_confirmation' if $type eq 'enrollment_confirmation';
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
+        return 'waitlist_offered'        if $type eq 'waitlist_offered';
+        return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
-        return '';  # general and unknown types use fallback
+        return '';  # unknown types use fallback
     }
 
     # Build template variables from notification data and user profile
@@ -108,11 +111,15 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 location   => $meta->{location_name}  || $meta->{location} || '',
             );
         }
-        if ($type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
+        # general: a subject and a message, which used to render as "No content available."
+        if ($type eq 'general' || $type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
             return (
                 name    => $name,
                 subject => $subject,
                 body    => $message,
+                # A payment or booking message can carry the link to act on it.
+                pay_link => $meta->{pay_link} // '',
+                run_url  => $meta->{run_url}  // '',
             );
         }
         if ($type eq 'magic_link_login' || $type eq 'magic_link_invite') {
@@ -143,10 +150,13 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'enrollment_confirmation') {
             return (
-                name       => $name,
-                event      => $meta->{event_name}    // '',
-                start_date => $meta->{start_date}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                first_day    => $meta->{first_day}     // '',
+                last_day     => $meta->{last_day}      // '',
+                amount       => $meta->{amount}        // '',
+                location     => $meta->{location_name} // '',
                 # A session cart's: each child's booking, in words.
                 lines      => ref $meta->{lines} eq 'ARRAY' ? $meta->{lines} : [],
             );
@@ -165,15 +175,32 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'waitlist_joined') {
             return (
-                name       => $name,
-                child_name => $meta->{child_name}    // '',
-                event      => $meta->{event_name}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                location     => $meta->{location_name} // '',
                 # Only asserted where it is true. The same queueing point also
                 # serves a child demoted from a paid seat, whose parent WAS
                 # charged and is being refunded -- telling them nothing had been
                 # charged would be a lie in the one message they receive.
                 nothing_charged => $meta->{nothing_charged} ? 1 : 0,
+                position        => $meta->{position},
+            );
+        }
+        if ($type eq 'waitlist_offered') {
+            return (
+                name       => $name,
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
+                deadline     => $meta->{deadline}     // '',
+                run_url      => $meta->{run_url}      // '',
+            );
+        }
+        if ($type eq 'waitlist_lapsed') {
+            return (
+                name       => $name,
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
             );
         }
         return (name => $name);
@@ -686,7 +713,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             message  => 'We have added you to the waitlist.',
             metadata => {
                 session_id      => $session_id,
-                event_name      => $session->name,
+                session_name    => $session->name,
                 location_name   => $location_name,
                 child_id        => $child_id,
                 child_name      => $child_name,
@@ -734,8 +761,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             message  => 'Your enrollment has been confirmed.',
             metadata => {
                 session_id    => $session_id,
-                event_name    => $session->name,
-                start_date    => $session->start_date,
+                session_name  => $session->name,
+                first_day     => $session->start_date,
+                last_day      => $session->end_date,
                 location_name => $location_name,
                 child_id      => $child_id,
                 enrollment_id => $enrollment_id,

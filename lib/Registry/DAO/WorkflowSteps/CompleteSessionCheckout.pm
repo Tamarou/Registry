@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::WorkflowStep) {
+    use List::Util qw( sum0 );
     use Mojo::JSON qw( encode_json );
     use Mojo::Promise;
     use Registry::DAO::FamilyMember;
@@ -13,6 +14,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SessionCart;
     use Registry::Job::InstalmentSchedule;
     use Registry::PriceOps::Hold;
@@ -62,21 +64,32 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
                 $line->{hold_id}, $run->id, $line->{resource_id} )->array;
             if ( $held && $held->[0] ) { $hold{$key} = $line->{hold_id}; next }
             $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
-            my $again = eval {
-                Registry::PriceOps::Hold->place( $db, {
-                    resource_id     => $line->{resource_id},
-                    units           => 1,
-                    workflow_run_id => $run->id,
-                    expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
-                } );
-            };
-            if ($again) { $hold{$key} = $again->id; next }
-            die $@ unless $@ =~ /units free/;
+            # Room as the cart reads it: the seat a queue is owed is not taken for a lapsed hold.
+            my ( $again, $err );
+            if ( Registry::DAO::WorkflowSteps::SessionCart->room( $db, $session, $run->data, $run->id ) >= 1 ) {
+                $again = eval {
+                    Registry::PriceOps::Hold->place( $db, {
+                        resource_id     => $line->{resource_id},
+                        units           => 1,
+                        workflow_run_id => $run->id,
+                        expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
+                    } );
+                };
+                $err = $@;
+            }
+            if ($again) {
+                # The cart points at the hold that counts the seat, so the seat count sees it as the child's own.
+                my $held_by = ref $run->data->{cart_holds} eq 'HASH' ? $run->data->{cart_holds} : {};
+                $run->update_data( $db, { cart_holds => { %$held_by, $key => $again->id } } );
+                $hold{$key} = $again->id;
+                next;
+            }
+            die $err if $err && $err !~ /units free/;
             $lost{$key} = 'full';
         }
 
         # An instalment line's parts are dated from the charge's UTC date, as
-        # the schedule's start compares them (Payment::instalment_schedule_start);
+        # the schedule is dated from them (Instalments::due_dates);
         # the hold dated them before the charge. A plan that, so dated, would
         # end after its session's last day no longer fits: refused, never clamped.
         my %parts;
@@ -140,6 +153,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             $booked{$key} = $entitlement->id;
         }
         $self->_store_parts( $db, $payment, { map { $_ => $parts{$_} } grep { $booked{$_} } keys %parts } );
+        # A waitlist offer's seat, booked: the entry is accepted (its session is locked above).
+        my $offer = Registry::DAO::WaitlistEntry->offered_or_lapsed_for_run( $db, $run->id );
+        $offer->accept($db) if $offer && $booked{ join ':', $offer->family_member_id, $offer->resource_id };
 
         my $outcome = { booked => \%booked, refunds => \@refunds };
         $run->update_data( $db, { checkout_outcome => $outcome } );
@@ -220,6 +236,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             : sprintf( '%s, paid in full.', dollars( $version->price_cents ) );
         return {
             child    => $child,
+            first_day => $days->{first_day},
+            last_day  => $days->{last_day},
+            price_cents => $version->price_cents,
             session  => $days->{name},
             location => $days->{location},
             dates    => "$days->{first_day} to $days->{last_day}, from $days->{start} ($days->{time_zone})",
@@ -241,7 +260,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             message  => join( "\n\n", @text ),
             metadata => {
                 workflow_run_id => $run->id, payment_id => $payment->id, lines => \@text,
-                event_name => $words[0]{session}, location_name => $words[0]{location}, start_date => $words[0]{dates},
+                child_name => join( ', ', map { $_->{child} } @words ), session_name => $words[0]{session},
+                location_name => $words[0]{location}, first_day => $words[0]{first_day}, last_day => $words[0]{last_day},
+                amount => dollars( sum0 map { $_->{price_cents} } @words ),
             },
         } );
     }

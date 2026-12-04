@@ -1,5 +1,5 @@
 # ABOUTME: A customer, or an admin or staff member for them, asks for a refund of an entitlement.
-# ABOUTME: Choose the booking, read its stamped refund terms and ask; the outcome is the policy's. Stripe's report ends it.
+# ABOUTME: Choose the booking, read its stamped refund terms and ask; the outcome is the policy's, an admin's approval if it needs one. Stripe's report ends it.
 
 name: Entitlement Refund
 description: Ask for a refund of a booking, under the refund policy it was sold with
@@ -10,9 +10,15 @@ steps:
   - slug: choose
     description: Choose the booking to refund
     class: Registry::DAO::WorkflowSteps::SelectEntitlementForRefund
+  - slug: decide
+    description: Read the booking's refund terms and ask; the policy computes the outcome
+    class: Registry::DAO::WorkflowSteps::DecideRefund
+  - slug: await-approval
+    description: Wait for an admin when the policy needs approval
+    class: Registry::DAO::WorkflowSteps::AwaitApproval
   - slug: apply
-    description: Read the booking's refund terms and ask for the refund
+    description: Ask for the approved refund, after stopping the instalments
     class: Registry::DAO::WorkflowSteps::ApplyRefundPolicy
   - slug: done
-    description: The refund has been requested, or the offer's refusal
+    description: The refund has been requested, or the offer's refusal, or the admin's decline
     class: Registry::DAO::WorkflowStep

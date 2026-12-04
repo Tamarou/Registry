@@ -267,6 +267,13 @@ class Registry::Service::Stripe {
     method retrieve_invoice_async($invoice_id) {
         return $self->_request_async('GET', "invoices/$invoice_id");
     }
+
+    # An open invoice becomes void: it can no longer be paid.
+    method void_invoice_async($invoice_id, $params = {}) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', "invoices/$invoice_id/void", \%p, $ik);
+    }
     
     # Refunds API
     method create_refund_async($params) {
@@ -453,6 +460,14 @@ class Registry::Service::Stripe {
 
     method cancel_subscription($subscription_id, $params = {}) {
         return $self->_await($self->cancel_subscription_async($subscription_id, $params));
+    }
+
+    method retrieve_invoice($invoice_id) {
+        return $self->_await($self->retrieve_invoice_async($invoice_id));
+    }
+
+    method void_invoice($invoice_id, $params = {}) {
+        return $self->_await($self->void_invoice_async($invoice_id, $params));
     }
 
     method list_invoices($params = {}) {

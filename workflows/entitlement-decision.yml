@@ -1,0 +1,18 @@
+# ABOUTME: An admin decides a pending refund or change request; the parked run it belongs to then goes on by itself.
+# ABOUTME: Started with ?request_id= (or with none, to see the queue). Admin only; one decision per request, however many admins try.
+
+name: Entitlement Decision
+description: Approve or decline a refund or change request an offer's policy sent to an admin
+slug: entitlement-decision
+roles: [admin]
+
+steps:
+  - slug: open
+    description: Open the queue or one request; this reads nothing, so a link decides nothing
+    class: Registry::DAO::WorkflowSteps::SelectRequest
+  - slug: decide
+    description: Read the request and approve or decline it
+    class: Registry::DAO::WorkflowSteps::DecideRequest
+  - slug: done
+    description: The request is decided, the family and the admins are told, and the parked run goes on
+    class: Registry::DAO::WorkflowStep

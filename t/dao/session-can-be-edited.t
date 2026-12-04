@@ -1,11 +1,5 @@
-# ABOUTME: A session's capacity, waitlist and price can be changed after it is generated.
-# ABOUTME: All three were fixed at generation, and the only session route was the publish toggle.
-#
-# #419. Morgan sets capacity, pricing and the waitlist toggle on
-# program-location-assignment, GenerateEvents writes them onto the session it
-# creates, and after that nothing could change any of them -- the room changed,
-# demand was misjudged, the override was wrong, and the answer was "ask someone
-# with database access".
+# ABOUTME: A session resource's capacity and waitlist can be changed after it is made, and its days published or hidden.
+# ABOUTME: Capacity never goes below the seats already held; unpublishing takes the session off sale.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -15,174 +9,133 @@ use Test::More;
 use experimental 'signatures';
 
 use Test::Registry::DB;
-use Registry::DAO;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
-use Registry::DAO::PricingPlan;
+use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child cart_at_hold );
 use Registry::DAO::Family;
+use Registry::DAO::Resource;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowSteps::SessionCart;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 
-my $parent = $dao->create( User => {
-    username => 'se_parent', name => 'SE Parent', user_type => 'parent',
-    email => 'se@test.local' } );
+my $n      = 0;
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => "se-parent-$$" } );
 
-my $n = 0;
-sub a_session ( $capacity = 10 ) {
-    $n++;
-    my $loc = Registry::DAO::Location->create( $db, { time_zone => 'America/New_York',
-        name => "SE Loc $n$$", slug => "se_loc_$n$$", address_info => {}, metadata => {} } );
-    my $proj = Registry::DAO::Project->create( $db, {
-        name => "SE Proj $n$$", status => 'published',
-        program_type_slug => 'summer-camp', metadata => {} } );
-    my $teacher = $dao->create( User => {
-        username => "se_t_$n$$", name => 'SE T', user_type => 'staff',
-        email => "se_t_$n$$\@test.local" } );
-    my $event = Registry::DAO::Event->create( $db, {
-        location_id => $loc->id, project_id => $proj->id, teacher_id => $teacher->id,
-        time => \'NOW()', duration => 60, capacity => $capacity, metadata => {} } );
-    my $s = Registry::DAO::Session->create( $db, {
-        name => "SE Session $n$$", status => 'published',
-        capacity => $capacity, waitlist_enabled => 1, metadata => {} } );
-    $s->add_events( $db, $event->id );
-    return $s;
-}
-
-sub a_child () {
-    $n++;
-    return Registry::DAO::Family->add_child( $db, $parent->id, {
-        child_name => "SE Kid $n", birth_date => '2015-01-01', grade => '4',
+sub held_child ( $session, $version ) {
+    my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => 'SE Kid ' . ++$n, birth_date => '2015-01-01', grade => '4',
         medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+    return book_child( $db, $session, $version, $parent->id, $child->id );
 }
 
-sub enrol ( $session, $child ) {
-    return Registry::DAO::Enrollment->create( $db, {
-        session_id => $session->id, student_id => $child->id,
-        parent_id => $parent->id, status => 'active' } );
-}
+sub reload ($session) { Registry::DAO::Resource->find( $db, { id => $session->id } ) }
 
-sub reload ($session) {
-    return Registry::DAO::Session->find( $db, { id => $session->id } );
-}
-
-subtest 'capacity and the waitlist toggle can both be changed' => sub {
-    my $session = a_session(10);
-
-    my $updated = $session->apply_settings( $db,
-        { capacity => 20, waitlist_enabled => 0 } );
-
-    is $updated->capacity, 20, 'the returned object carries the new capacity';
-    is $updated->waitlist_enabled, 0, 'and the new waitlist setting';
-
+subtest 'the waitlist can be edited' => sub {
+    my $session = make_session($db);
+    $session->update_session_settings( $db, { capacity => 20, waitlist => { kind => 'queue', offer_hold_hours => 12 } } );
     my $fresh = reload($session);
-    is $fresh->capacity, 20, 'the row was written';
-    is $fresh->waitlist_enabled, 0, 'both fields';
+    is $fresh->capacity, 20, 'capacity written';
+    is_deeply $fresh->waitlist, { kind => 'queue', offer_hold_hours => 12 }, 'the queue and its hold hours written';
+
+    $fresh->update_session_settings( $db, { waitlist => { kind => 'none' } } );
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'and turned off again';
+    is reload($session)->capacity, 20, 'a setting not given is left alone';
 };
 
-subtest 'capacity cannot be cut below the children already enrolled' => sub {
-    # The edit the issue singles out as different in kind: turning a waitlist off
-    # affects nobody who already has a seat, but cutting capacity under the
-    # enrolled count would make the session over-subscribed by arithmetic, and
-    # every seat check reads capacity.
-    my $session = a_session(10);
-    enrol( $session, a_child() ) for 1 .. 3;
+subtest 'capacity can be cut as far as the seats held, but not past them' => sub {
+    my $session = make_session($db);
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version ) for 1 .. 3;
 
-    my $err = do { local $@;
-        eval { $session->apply_settings( $db, { capacity => 2 } ) }; $@ };
-    ok $err, 'refused';
-    like $err, qr/3/, 'and says how many are enrolled';
-    is reload($session)->capacity, 10, 'the capacity is unchanged';
+    $session->update_session_settings( $db, { capacity => 3 } );
+    is reload($session)->capacity, 3, 'exactly full is allowed';
+
+    $session->update_session_settings( $db, { capacity => 12 } );
+    is reload($session)->capacity, 12, 'and raising it is always allowed';
 };
 
-subtest 'capacity can be cut as far as the enrolled count, but not past it' => sub {
-    my $session = a_session(10);
-    enrol( $session, a_child() ) for 1 .. 3;
+subtest 'unpublishing hides the session from the storefront' => sub {
+    my $session = make_session($db);
+    my $on_sale = sub { Registry::DAO::WorkflowSteps::SessionCart->session_on_sale( $db, $session->id ) ? 1 : 0 };
+    my $days    = sub { $db->select( 'events', 'status', { session_resource_id => $session->id } )->hashes->map( sub { $_->{status} } )->to_array };
 
-    my $updated = $session->apply_settings( $db, { capacity => 3 } );
-    is $updated->capacity, 3, 'exactly full is allowed';
+    $session->set_session_published( $db, 0 );
+    is_deeply $days->(), [ ('draft') x 3 ], 'every day is a draft';
+    ok !$session->on_sale($db), 'the session is off sale';
+    ok !$on_sale->(), 'and the storefront does not list it';
 
-    my $err = do { local $@;
-        eval { $updated->apply_settings( $db, { capacity => 2 } ) }; $@ };
-    ok $err, 'one below is not';
+    $session->set_session_published( $db, 1 );
+    is_deeply $days->(), [ ('published') x 3 ], 'every day is published';
+    ok $on_sale->(), 'and the storefront lists it again';
 };
 
-subtest 'raising capacity is always allowed' => sub {
-    my $session = a_session(5);
-    enrol( $session, a_child() ) for 1 .. 5;
+subtest 'capacity below held units is refused' => sub {
+    my $session = make_session($db);
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version ) for 1 .. 3;
 
-    my $updated = $session->apply_settings( $db, { capacity => 12 } );
-    is $updated->capacity, 12, 'a full session can be made bigger';
+    my $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2 } ) }; $@ };
+    like $err, qr/Capacity cannot go below 3, the seats already held or offered\./, 'refused with a sentence naming the held seats';
+    is reload($session)->capacity, 12, 'the capacity is unchanged';
+
+    $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2, waitlist => { kind => 'queue', offer_hold_hours => 5 } } ) }; $@ };
+    ok $err, 'refused with a waitlist change alongside';
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'and nothing of it was written';
+
+    for my $bad ( 0, -1, 'many', '' ) {
+        ok do { local $@; eval { $session->update_session_settings( $db, { capacity => $bad } ) }; $@ }, "capacity '$bad' is refused";
+    }
 };
 
-subtest 'a price change supersedes the plan rather than rewriting it' => sub {
-    # The session's price is a versioned pricing_plans row. Mutating
-    # amount_cents in place would rewrite what everyone who already paid was
-    # charged under; revise() retires the old version and adds a new one.
-    my $session = a_session(10);
-    Registry::DAO::PricingPlan->create( $db, {
-        session_id => $session->id, plan_name => 'Standard',
-        plan_type => 'standard', amount_cents => 5000 } );
+subtest 'capacity below held or offered seats is refused' => sub {
+    # Entitlements are not the only seats spoken for: a live hold is one too.
+    my $session = make_session($db);
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version ) for 1 .. 2;
+    my $kid = Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => 'SE Holder', birth_date => '2015-01-01', grade => '4',
+        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+    my ( $run, $hold ) = cart_at_hold( $dao, $parent->id, [ $kid->id, $session->id, $version->id, 'pay' ] );
+    ok !$run->process( $db, $hold, {} )->{errors}, 'a third seat is held in a checkout';
+    is $session->committed_units($db), 3, 'three seats are committed: two booked, one held';
 
-    $session->apply_settings( $db, { price_cents => 7500 } );
-
-    my $plans = Registry::DAO::PricingPlan->get_pricing_plans( $db, $session->id );
-    my @current = grep { !defined $_->superseded_at } @$plans;
-    is scalar @current, 1, 'exactly one current version';
-    is $current[0]->amount_cents, 7500, 'at the new price';
-
-    my $history = $current[0]->versions($db);
-    is scalar @$history, 2, 'and the old price is still on record';
-    is $history->[0]->amount_cents, 5000, 'unchanged, as what someone actually paid';
+    my $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2 } ) }; $@ };
+    like $err, qr/Capacity cannot go below 3, the seats already held or offered\./, 'refused below the held seat too';
+    $session->update_session_settings( $db, { capacity => 3 } );
+    is reload($session)->capacity, 3, 'exactly the committed seats is allowed';
 };
 
-subtest 'a session with no price yet gets one' => sub {
-    # GenerateEvents only creates a plan when the override was filled in, so a
-    # session can legitimately have none. Editing the price has to be able to
-    # add the first one rather than failing on a missing plan.
-    my $session = a_session(10);
-    is scalar @{ Registry::DAO::PricingPlan->get_pricing_plans( $db, $session->id ) }, 0,
-        'no plan to begin with';
+subtest 'the waitlist cannot be turned off while children are waiting' => sub {
+    my $session = make_session( $db, capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version );
+    for my $name ( 'SE Wait A', 'SE Wait B' ) {
+        my $kid = Registry::DAO::Family->add_child( $db, $parent->id, {
+            child_name => $name, birth_date => '2015-01-01', grade => '4',
+            medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+        Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+    }
 
-    $session->apply_settings( $db, { price_cents => 4200 } );
+    my $err = do { local $@; eval { $session->update_session_settings( $db, { waitlist => { kind => 'none' } } ) }; $@ };
+    like $err, qr/The waitlist cannot be turned off while 2 children are waiting or offered a seat\./, 'refused with the count';
+    is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'and it is still a queue';
 
-    my $plans = Registry::DAO::PricingPlan->get_pricing_plans( $db, $session->id );
-    my @current = grep { !defined $_->superseded_at } @$plans;
-    is scalar @current, 1, 'a plan was created';
-    is $current[0]->amount_cents, 4200, 'at the given price';
+    $session->update_session_settings( $db, { waitlist => { kind => 'queue', offer_hold_hours => 6 } } );
+    is reload($session)->waitlist->{offer_hold_hours}, 6, 'changing the hold hours of a queue is allowed';
+
+    Registry::DAO::WaitlistEntry->find( $db, { resource_id => $session->id, state => 'waiting' }, { -asc => 'id' } )->leave($db) for 1 .. 2;
+    $session->update_session_settings( $db, { waitlist => { kind => 'none' } } );
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'once nobody is in line it can be turned off';
 };
 
-subtest 'a free session is a price, not a missing one' => sub {
-    # An override of 0 is how GenerateEvents produces a free, registerable
-    # session, so 0 has to be distinguishable from "leave the price alone".
-    my $session = a_session(10);
-    Registry::DAO::PricingPlan->create( $db, {
-        session_id => $session->id, plan_name => 'Standard',
-        plan_type => 'standard', amount_cents => 5000 } );
-
-    $session->apply_settings( $db, { price_cents => 0 } );
-
-    my $plans = Registry::DAO::PricingPlan->get_pricing_plans( $db, $session->id );
-    my @current = grep { !defined $_->superseded_at } @$plans;
-    is $current[0]->amount_cents, 0, 'free, rather than still five thousand';
-};
-
-subtest 'a negative price is refused' => sub {
-    my $session = a_session(10);
-    my $err = do { local $@;
-        eval { $session->apply_settings( $db, { price_cents => -100 } ) }; $@ };
-    ok $err, 'refused';
-};
-
-subtest 'an empty change is a no-op, not a wipe' => sub {
-    my $session = a_session(7);
-    my $updated = $session->apply_settings( $db, {} );
-    is $updated->capacity, 7, 'capacity survives';
-    is $updated->waitlist_enabled, 1, 'and so does the waitlist setting';
+subtest 'a waitlist is a queue with whole hold hours, or none' => sub {
+    my $session = make_session($db);
+    for my $bad ( { kind => 'queue' }, { kind => 'queue', offer_hold_hours => 0 }, { kind => 'queue', offer_hold_hours => 'x' }, { kind => 'line' } ) {
+        ok do { local $@; eval { $session->update_session_settings( $db, { waitlist => $bad } ) }; $@ }, 'refused: ' . join ',', map { "$_=" . ( $bad->{$_} // '' ) } sort keys %$bad;
+    }
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'none was written';
 };
 
 done_testing;

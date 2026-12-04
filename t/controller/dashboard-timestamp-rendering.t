@@ -1,5 +1,5 @@
-# ABOUTME: Regression tests that dashboard widgets rendering DateTime->from_epoch survive real timestamp data.
-# ABOUTME: Postgres returns timestamp columns as strings; queries must EXTRACT(EPOCH) so templates do not 500 (#217).
+# ABOUTME: Regression tests that dashboard widgets render real timestamp data: the admin waitlist, and the parent's messages and days.
+# ABOUTME: Postgres returns timestamps as strings, so epochs are extracted for DateTime and the parent's days are formatted in each location's zone (#217).
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -9,16 +9,20 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw(authenticate_as);
+use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Waitlist;
+use Registry::DAO::WaitlistEntry;
+use Registry::PriceOps::Hold;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::AdminData qw( family_with_child paid_booking );
 use Registry::DAO::Message;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
+
+import_all_workflows($dao);
 
 my $t = Test::Registry::Mojo->new('Registry');
 # Pin the controller's dao() to the seeded test schema regardless of tenant.
@@ -31,55 +35,27 @@ my $tp = Test::Registry::Mojo->new('Registry');
 $tp->app->helper(dao => sub { $dao });
 
 # --- Seed an enrollment chain plus an OFFERED waitlist entry --------------
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
-    name => 'Timestamp Studio', slug => 'timestamp-studio',
-    address_info => { street => '1 Main', city => 'Orlando', state => 'FL' },
-    metadata => {},
-});
-my $program = $dao->create(Project => {
-    status => 'published', name => 'Timestamp Camp',
-    program_type_slug => 'summer-camp', metadata => {},
-});
-my $teacher = $dao->create(User => { username => 'ts_teacher', user_type => 'staff' });
-my $session = $dao->create(Session => {
-    name => 'Timestamp Week 1', start_date => '2026-01-01', end_date => '2026-12-31',
-    status => 'published', capacity => 16, metadata => {},
-});
-my $event = $dao->create(Event => {
-    time => '2026-06-15 09:00:00', duration => 420,
-    location_id => $location->id, project_id => $program->id,
-    teacher_id => $teacher->id, capacity => 16, metadata => {},
-});
-$session->add_events($dao->db, $event->id);
-
+my $teacher = $dao->create(User => { username => 'ts_teacher_' . $$, user_type => 'staff' });
 my $parent = $dao->create(User => {
-    username => 'ts_parent', name => 'Timestamp Parent',
-    user_type => 'parent', email => 'ts@example.com',
+    username => 'ts_parent_' . $$, name => 'Timestamp Parent',
+    user_type => 'parent', email => "ts_$$\@example.com",
 });
 my $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
     child_name => 'Timestamp Kid', birth_date => '2018-01-01', grade => '3',
     medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
 });
 
-# A waitlist entry that has been offered, so the template renders its
-# expires_at via DateTime->from_epoch. This is the column that comes back
-# from Postgres as a timestamp string and triggers the 500 (#217).
-my $entry = Registry::DAO::Waitlist->create($dao->db, {
-    session_id       => $session->id,
-    location_id      => $location->id,
-    student_id       => $child->id,
-    family_member_id => $child->id,
-    parent_id        => $parent->id,
-    status           => 'waiting',
-    position         => 1,
-});
-$dao->db->query(
-    q{UPDATE waitlist SET status = 'offered',
-        offered_at = NOW(),
-        expires_at = NOW() + INTERVAL '12 hours'
-      WHERE id = ?},
-    $entry->id,
-);
+# An OFFERED waitlist entry, so the template renders the offer's expiry. Postgres returns the
+# timestamp as a string, which is what used to 500 (#217). One seat, held; the child joins the
+# queue; the booking ends and the seat is offered.
+my $session = make_session( $dao->db, days => ['2099-06-15'], capacity => 1,
+    waitlist => { kind => 'queue', offer_hold_hours => 12 } );
+my $price   = session_offer( $dao->db, $session );
+my ($filler, $filler_child) = family_with_child( $dao->db );
+my ($booking) = paid_booking( $dao->db, $session, $price, $filler, $filler_child, 10000, ends_at => '2100-01-01T00:00:00Z' );
+Registry::DAO::WaitlistEntry->join( $dao->db, { resource_id => $session->id, family_member_id => $child->id, payer_user_id => $parent->id } );
+$booking->end( $dao->db, 'refunded', 're_timestamp_test' );
+Registry::DAO::WaitlistEntry->offer_next( $dao->db, $session->id ) or die "no offer was made\n";
 
 # A sent message so the parent dashboard renders sent_at via from_epoch.
 my $message = Registry::DAO::Message->send_message($dao->db, {
@@ -94,9 +70,9 @@ my $message = Registry::DAO::Message->send_message($dao->db, {
 # --- Admin assertions ------------------------------------------------------
 
 my $admin = $dao->create(User => {
-    username  => 'timestamp_admin',
+    username  => 'timestamp_admin_' . $$,
     name      => 'Timestamp Admin',
-    email     => 'timestamp_admin@test.local',
+    email     => "timestamp_admin_$$\@test.local",
     user_type => 'admin',
     password  => 'x',
 });
@@ -119,6 +95,30 @@ subtest 'parent dashboard renders recent message (sent_at)' => sub {
     $tp->get_ok('/parent/dashboard')
       ->status_is(200)
       ->content_like(qr/Timestamp Notice/, 'shows the sent message');
+};
+
+# --- A booking and an offered place in Auckland, where UTC is another day ---
+my $db      = $dao->db;
+my $nz      = make_session( $db, name => 'Auckland Booking', time_zone => 'Pacific/Auckland',
+    days => [qw( 2027-06-07 2027-06-08 )], teacher_id => $teacher->id );
+book_child( $db, $nz, session_offer( $db, $nz ), $parent->id, $child->id );
+
+my $queue = make_session( $db, name => 'Auckland Queue', time_zone => 'Pacific/Auckland',
+    waitlist => { kind => 'queue', offer_hold_hours => 12 }, teacher_id => $teacher->id );
+my $workflow = $db->insert( 'workflows', { slug => 'ts-offer', name => 'Timestamp offer' }, { returning => 'id' } )->hash->{id};
+my $run      = $db->insert( 'workflow_runs', { workflow_id => $workflow }, { returning => 'id' } )->hash->{id};
+my $hold     = Registry::PriceOps::Hold->place( $db, {
+    resource_id => $queue->id, units => 1, workflow_run_id => $run, expires_at => \"clock_timestamp() + interval '12 hours'",
+} );
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $child->id, payer_user_id => $parent->id } )
+    ->offer( $db, $hold->id, $run );
+
+subtest 'parent dashboard renders a booking\'s days and an offer\'s deadline in the location\'s zone' => sub {
+    $tp->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like(qr/Auckland Booking/, 'shows the booking')
+      ->content_like(qr/2027-06-07 to 2027-06-08/, 'its days are Auckland\'s, not the 6th UTC')
+      ->content_like(qr/Auckland Queue/, 'shows the offered place')
+      ->content_like(qr{until [^<]*\(Pacific/Auckland\)}, 'the offer\'s deadline names the location\'s zone');
 };
 
 done_testing();

@@ -1,8 +1,8 @@
-# ABOUTME: A customer, or an admin or staff member for them, moves an entitlement to another occurrence of its offer.
-# ABOUTME: Choose, hold the target, pay the change fee (passed through on a zero fee), then move it.
+# ABOUTME: A customer, or an admin or staff member for them, moves an entitlement to another occurrence or session its change policy lists.
+# ABOUTME: Choose the booking, choose where it goes, decide the price difference, wait for an admin if the policy asks, hold the target, pay (passed through on a zero charge), then move it.
 
 name: Entitlement Change
-description: Move a booking to another occurrence of the same offer, under the change policy it was sold with
+description: Move a booking to another occurrence or session its offer lists, under the change policy it was sold with
 slug: entitlement-change
 roles: [parent, admin, staff]
 
@@ -10,12 +10,21 @@ steps:
   - slug: choose-target
     description: Choose the booking to change
     class: Registry::DAO::WorkflowSteps::ChooseChangeTarget
+  - slug: choose-destination
+    description: Choose where to move the booking to
+    class: Registry::DAO::WorkflowSteps::ChooseChangeDestination
+  - slug: decide
+    description: Work out what the change costs or returns
+    class: Registry::DAO::WorkflowSteps::DecideChange
+  - slug: await-approval
+    description: Wait for an admin when the change policy needs approval
+    class: Registry::DAO::WorkflowSteps::AwaitApproval
   - slug: hold-target
-    description: Choose the occurrence to move to, and hold its seats
+    description: Hold the seats at the place chosen
     class: Registry::DAO::WorkflowSteps::HoldChangeTarget
   - slug: pay
-    description: Pay the change fee
-    class: Registry::DAO::WorkflowSteps::PayChangeFee
+    description: Pay what the change costs
+    class: Registry::DAO::WorkflowSteps::PayChangeDifference
   - slug: complete-change
     description: Move the booking onto the held occurrence
     class: Registry::DAO::WorkflowSteps::CompleteChange

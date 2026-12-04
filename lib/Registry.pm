@@ -11,12 +11,15 @@ use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
 use Registry::Job::ExpireEntitlements;
 use Registry::Job::InstalmentReconcile;
+use Registry::Job::MissedPaymentGrace;
+use Registry::Job::RefundPaidInstalment;
 use Registry::Job::InstalmentSchedule;
 use Registry::Job::SendNotifications;
 use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::ProcessWaitlist;
 use Registry::Job::WaitlistExpiration;
+use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
 use Registry::Command::template;
 use Registry::Command::workflow;
@@ -182,10 +185,13 @@ class Registry :isa(Mojolicious) {
         Registry::Job::ExpireEntitlements->register($self);
         Registry::Job::InstalmentReconcile->register($self);
         Registry::Job::InstalmentSchedule->register($self);
+        Registry::Job::MissedPaymentGrace->register($self);
+        Registry::Job::RefundPaidInstalment->register($self);
         Registry::Job::SendNotifications->register($self);
         Registry::Job::SupersededRefund->register($self);
         Registry::Job::ProcessWaitlist->register($self);
         Registry::Job::WaitlistExpiration->register($self);
+        Registry::Job::WaitlistOffers->register($self);
 
         # Register CSV renderer for data exports with Text::CSV_XS for proper escaping and streaming
         $self->renderer->add_handler(csv => sub ($renderer, $c, $output, $options) {
@@ -208,6 +214,11 @@ class Registry :isa(Mojolicious) {
                 $$output = "No data available for export\n";
                 return;
             }
+
+            # A cell a spreadsheet would read as a formula (a name someone typed as =HYPERLINK(...)) is prefixed with
+            # a quote, which the spreadsheet shows as text. shortcut: a negative number is quoted too; exports carry
+            # none today, and a typed column would be the place to tell the two apart.
+            my $cell = sub ($val) { !defined $val ? '' : $val =~ /\A[=+\-@\t\r]/ ? "'$val" : $val };
 
             # Create CSV object with proper configuration
             my $csv = Text::CSV_XS->new({
@@ -237,10 +248,7 @@ class Registry :isa(Mojolicious) {
                         my $chunk_content = '';
                         for my $j ($i..$end) {
                             my $row = $data->[$j];
-                            my @values = map {
-                                my $val = $row->{$_};
-                                defined $val ? $val : '';
-                            } @headers;
+                            my @values = map { $cell->( $row->{$_} ) } @headers;
 
                             $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                             $chunk_content .= $csv->string . "\n";
@@ -262,10 +270,7 @@ class Registry :isa(Mojolicious) {
 
                     # Generate data rows
                     for my $row (@$data) {
-                        my @values = map {
-                            my $val = $row->{$_};
-                            defined $val ? $val : '';
-                        } @headers;
+                        my @values = map { $cell->( $row->{$_} ) } @headers;
 
                         $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                         $csv_content .= $csv->string . "\n";
@@ -1075,11 +1080,6 @@ class Registry :isa(Mojolicious) {
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
         $parent->get('/dashboard/unread_messages_count')->to('parent_dashboard#unread_messages_count')->name('parent_dashboard_unread_messages_count');
-        $parent->post('/dashboard/drop_enrollment')->to('parent_dashboard#drop_enrollment')->name('parent_dashboard_drop_enrollment');
-        $parent->post('/dashboard/request_transfer')->to('parent_dashboard#request_transfer')->name('parent_dashboard_request_transfer');
-
-        # API routes for parent dashboard (also require parent/admin/staff role)
-        $r->get('/api/sessions/available')->to('parent_dashboard#available_sessions')->name('api_sessions_available');
 
         # Admin Dashboard routes: requires admin or staff role
         # Must be declared before workflow routes to avoid conflicts
@@ -1095,14 +1095,13 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/enrollment_trends')->to('admin_dashboard#enrollment_trends')->name('admin_dashboard_enrollment_trends');
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
-        $admin->get('/dashboard/pending_drop_requests')->to('admin_dashboard#pending_drop_requests')->name('admin_dashboard_pending_drop_requests');
+        $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
         $admin->post('/dashboard/process_drop_request')->to('workflows#start_workflow' => { workflow => 'admin-drop-approval' })->name('admin_dashboard_process_drop_request');
-        $admin->get('/dashboard/pending_transfer_requests')->to('admin_dashboard#pending_transfer_requests')->name('admin_dashboard_pending_transfer_requests');
         $admin->post('/dashboard/process_transfer_request')->to('workflows#start_workflow' => { workflow => 'admin-transfer-approval' })->name('admin_dashboard_process_transfer_request');
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
-        # attendance_records.marked_by are NOT NULL references to their row.
+        # entitlement_uses.recorded_by are references to their row.
         $admin->get('/people')->to('people#index')->name('admin_people');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');
         $admin->post('/people/:id/reactivate')->to('people#reactivate')->name('admin_people_reactivate');
