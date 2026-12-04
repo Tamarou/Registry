@@ -256,8 +256,15 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   });
 
   // The job is not done when the form is submitted. It is done when Nancy can
-  // see what she bought.
+  // see what she bought. The dashboard reads bookings (entitlements), which the
+  // registration screens above do not yet write, so her child is booked into a
+  // session out of band and the dashboard is checked for it.
   test('her dashboard shows the child she enrolled', async ({ registryPage, testDB }) => {
+    const booked = JSON.parse(execSync(
+      `carton exec perl t/playwright/setup_dashboard_booking.pl ${data.returning_parent.user_id} ${data.returning_parent.child_id}`,
+      { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl }, encoding: 'utf8' }
+    ).trim());
+
     // A fresh token: each test gets its own browser context, and a magic link
     // is single-use. Minting one here also keeps this test independent of the
     // one before it.
@@ -271,5 +278,6 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(data.returning_parent.child_name);
+    await expect(registryPage.locator('body')).toContainText(booked.session_name);
   });
 });
