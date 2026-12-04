@@ -54,7 +54,7 @@
                     <label for="program_id" class="block text-sm font-medium text-gray-700 mb-2">
                         Select Program
                     </label>
-                    <select id="program_id" name="scope_id" 
+                    <select id="program_id" name="program_id" 
                             class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
                         <option value="">Select program...</option>
                         % for my $program (@$programs) {
@@ -67,7 +67,7 @@
                     <label for="session_id" class="block text-sm font-medium text-gray-700 mb-2">
                         Select Session
                     </label>
-                    <select id="session_id" name="scope_id" 
+                    <select id="session_id" name="session_id" 
                             class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
                         <option value="">Select session...</option>
                         % for my $session (@$sessions) {
@@ -82,7 +82,7 @@
                     <label for="location_id" class="block text-sm font-medium text-gray-700 mb-2">
                         Select Location
                     </label>
-                    <select id="location_id" name="scope_id" 
+                    <select id="location_id" name="location_id" 
                             class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
                         <option value="">Select location...</option>
                         % for my $location (@$locations) {
@@ -98,7 +98,7 @@
                     <input type="text" id="child_search" 
                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                            placeholder="Search for child by name...">
-                    <input type="hidden" id="child_id" name="scope_id">
+                    <input type="hidden" id="child_id" name="child_id">
                     <div id="child_results" class="mt-2 hidden"></div>
                 </div>
 
@@ -161,6 +161,14 @@
 </div>
 
 <script>
+// Each scope has its own field; the one for the chosen scope is the id that is sent.
+const SCOPE_FIELD = { program: 'program_id', session: 'session_id', location: 'location_id', 'child-specific': 'child_id' };
+const scopeFields = () => Object.values(SCOPE_FIELD).map(n => document.querySelector(`[name="${n}"]`));
+function chosenScopeId(scope) {
+    const field = SCOPE_FIELD[scope] && document.querySelector(`[name="${SCOPE_FIELD[scope]}"]`);
+    return field ? field.value : '';
+}
+
 // Scope selector logic
 document.getElementById('scope').addEventListener('change', function() {
     const scope = this.value;
@@ -180,14 +188,14 @@ document.getElementById('scope').addEventListener('change', function() {
     }
     
     // Clear scope_id when scope changes
-    document.querySelectorAll('[name="scope_id"]').forEach(el => el.value = '');
+    scopeFields().forEach(el => el.value = '');
     
     // Update recipients preview
     updateRecipientsPreview();
 });
 
 // Update recipients preview when scope_id changes
-document.querySelectorAll('[name="scope_id"]').forEach(element => {
+scopeFields().forEach(element => {
     element.addEventListener('change', updateRecipientsPreview);
 });
 
@@ -209,7 +217,7 @@ document.getElementById('schedule_later').addEventListener('change', function() 
 // Recipients preview
 async function updateRecipientsPreview() {
     const scope = document.getElementById('scope').value;
-    const scopeId = document.querySelector('[name="scope_id"]:not([style*="display: none"])');
+    const scopeId = chosenScopeId(scope);
     
     if (!scope) {
         document.getElementById('recipients-preview').classList.add('hidden');
@@ -219,8 +227,8 @@ async function updateRecipientsPreview() {
     try {
         const url = new URL('/messages/preview_recipients', window.location.origin);
         url.searchParams.set('scope', scope);
-        if (scopeId && scopeId.value) {
-            url.searchParams.set('scope_id', scopeId.value);
+        if (scopeId) {
+            url.searchParams.set('scope_id', scopeId);
         }
         
         const response = await fetch(url);
@@ -232,16 +240,22 @@ async function updateRecipientsPreview() {
         
         count.textContent = `${data.count} recipients will receive this message`;
         
+        // Names and emails are text, never markup.
+        const line = (text, cls) => {
+            const div = document.createElement('div');
+            div.className = cls;
+            div.textContent = text;
+            return div;
+        };
+        list.replaceChildren();
         if (data.recipients.length > 0) {
-            list.innerHTML = data.recipients.slice(0, 10).map(r => 
-                `<div class="text-sm text-gray-600">${r.name} (${r.email})</div>`
-            ).join('');
-            
+            data.recipients.slice(0, 10).forEach(r =>
+                list.append(line(`${r.name} (${r.email})`, 'text-sm text-gray-600')));
             if (data.recipients.length > 10) {
-                list.innerHTML += `<div class="text-sm text-gray-500 mt-1">... and ${data.recipients.length - 10} more</div>`;
+                list.append(line(`... and ${data.recipients.length - 10} more`, 'text-sm text-gray-500 mt-1'));
             }
         } else {
-            list.innerHTML = '<div class="text-sm text-gray-500">No recipients found</div>';
+            list.append(line('No recipients found', 'text-sm text-gray-500'));
         }
         
         preview.classList.remove('hidden');
@@ -253,11 +267,11 @@ async function updateRecipientsPreview() {
 // Form validation
 document.getElementById('compose-form').addEventListener('submit', function(e) {
     const scope = document.getElementById('scope').value;
-    const scopeId = document.querySelector('[name="scope_id"]:not(.hidden)');
+    const scopeId = chosenScopeId(scope);
     
     // Check if scope_id is required and provided
     if (['program', 'session', 'location', 'child-specific'].includes(scope)) {
-        if (!scopeId || !scopeId.value) {
+        if (!scopeId) {
             e.preventDefault();
             alert('Please select a specific target for your message scope.');
             return;

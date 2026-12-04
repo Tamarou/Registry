@@ -238,9 +238,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     method is_active { !defined $deactivated_at }
 
     # Revoke every way in. Deactivation rather than deletion, and not by choice:
-    # events.teacher_id and attendance_records.marked_by are NOT NULL references
-    # to this row, so the register that says who marked it is what holds a departed
-    # teacher's account in place. Deleting would either be refused or destroy the
+    # events.teacher_id is a NOT NULL reference and entitlement_uses.recorded_by
+    # a reference to this row, so the register that says who marked it is what holds
+    # a departed teacher's account in place. Deleting would either be refused or destroy the
     # audit trail, and the trail is the more important of the two.
     #
     # Refuses two cases that would lock a tenant out of itself, because both are
@@ -283,7 +283,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     # user_type could be set when an account was created and never again: no
     # screen, no route, no DAO path (#424). Promoting a teacher to administrator,
     # or de-privileging someone who has left without deleting the account and
-    # orphaning events.teacher_id and attendance_records.marked_by, both needed
+    # orphaning events.teacher_id and entitlement_uses.recorded_by, both needed
     # database access.
     #
     # The guards mirror deactivate's, because the failure modes are the same

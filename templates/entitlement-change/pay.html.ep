@@ -1,13 +1,13 @@
-%# ABOUTME: entitlement-change step: the person pays the change fee while the target's seats are held.
+%# ABOUTME: entitlement-change step: the person pays what the change costs (its fee, and any difference) while the target's seats are held.
 %# ABOUTME: Posting starts the one-time payment; Stripe's form then confirms it and returns here with payment_intent.
 % extends 'layouts/workflow';
-% title 'Pay the change fee';
+% title 'Pay for the change';
 % my $change = stash('change_hold') // {};
 % my $step_data = stash('step_data') // {};
 %= include 'entitlement-change/_errors'
 
 <section class="card">
-  <p>Change fee: $<%= sprintf '%.2f', ($change->{fee_cents} // 0) / 100 %></p>
+  <p>To pay: $<%= sprintf '%.2f', ($change->{charge_cents} // 0) / 100 %></p>
   % if (my $message = $step_data->{message}) {
   <p><%= $message %></p>
   % }
@@ -17,7 +17,7 @@
 <form id="payment-form">
   <div id="payment-element"></div>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Pay $<%= sprintf '%.2f', ($change->{fee_cents} // 0) / 100 %></button>
+    <button type="submit" class="btn btn-primary">Pay $<%= sprintf '%.2f', ($change->{charge_cents} // 0) / 100 %></button>
   </div>
 </form>
 <script src="https://js.stripe.com/v3/"></script>
@@ -38,7 +38,7 @@
 % } else {
 <form method="POST" action="<%= $action %>">
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Pay the change fee</button>
+    <button type="submit" class="btn btn-primary">Pay for the change</button>
   </div>
 </form>
 % }

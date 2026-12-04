@@ -152,8 +152,10 @@ class Registry::Service::Stripe {
         return $self->_request_async('POST', "payment_intents/$intent_id/confirm", $params);
     }
     
-    method cancel_payment_intent_async($intent_id) {
-        return $self->_request_async('POST', "payment_intents/$intent_id/cancel");
+    method cancel_payment_intent_async($intent_id, $params = {}) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', "payment_intents/$intent_id/cancel", \%p, $ik);
     }
     
     # Customers API
@@ -215,7 +217,9 @@ class Registry::Service::Stripe {
     }
     
     method cancel_subscription_async($subscription_id, $params = {}) {
-        return $self->_request_async('DELETE', "subscriptions/$subscription_id", $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('DELETE', "subscriptions/$subscription_id", \%p, $ik);
     }
 
     # Subscription Schedules API
@@ -243,8 +247,16 @@ class Registry::Service::Stripe {
         return $self->_request_async('GET', 'subscription_schedules', $params);
     }
 
+    method update_subscription_schedule_async($schedule_id, $params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', "subscription_schedules/$schedule_id", \%p, $ik);
+    }
+
     method cancel_subscription_schedule_async($schedule_id, $params = {}) {
-        return $self->_request_async('POST', "subscription_schedules/$schedule_id/cancel", $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', "subscription_schedules/$schedule_id/cancel", \%p, $ik);
     }
 
     # Invoices API (for subscription payment tracking)
@@ -254,6 +266,13 @@ class Registry::Service::Stripe {
 
     method retrieve_invoice_async($invoice_id) {
         return $self->_request_async('GET', "invoices/$invoice_id");
+    }
+
+    # An open invoice becomes void: it can no longer be paid.
+    method void_invoice_async($invoice_id, $params = {}) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', "invoices/$invoice_id/void", \%p, $ik);
     }
     
     # Refunds API
@@ -441,6 +460,14 @@ class Registry::Service::Stripe {
 
     method cancel_subscription($subscription_id, $params = {}) {
         return $self->_await($self->cancel_subscription_async($subscription_id, $params));
+    }
+
+    method retrieve_invoice($invoice_id) {
+        return $self->_await($self->retrieve_invoice_async($invoice_id));
+    }
+
+    method void_invoice($invoice_id, $params = {}) {
+        return $self->_await($self->void_invoice_async($invoice_id, $params));
     }
 
     method list_invoices($params = {}) {

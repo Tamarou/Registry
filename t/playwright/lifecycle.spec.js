@@ -5,7 +5,8 @@
 // legs independently. What is only here is the meta journey: the handoff.
 //
 // Leg 2 enrols into the session Leg 1 published, in the tenant Leg 0
-// provisioned, and Leg 3 marks attendance for the enrolment Leg 2 created. The
+// provisioned, and Leg 3 marks attendance for the child Leg 2 registered (on a
+// planted PriceOps booking until step 8.8 rewires enrolment). The
 // per-persona specs each seed the world they need, which is what makes them
 // readable alone -- and means none of them proves that one persona's output is
 // the next one's input. Three features working separately is not the same
@@ -14,6 +15,7 @@
 // The relay is the point, not an accident of how it was written. Splitting it
 // would leave the seams untested and look like a tidy-up while doing it.
 const { test, expect } = require('./fixtures/base');
+const { execFileSync } = require('child_process');
 // These four were duplicated here, verbatim, from the module whose own first
 // line says "one copy, because four copies of a login helper drift and only one
 // of them is right". The drift it warned about had already happened: the shared
@@ -638,33 +640,47 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   });
 
   // ==========================================================================
-  // Leg 3: Amara logs in, navigates to her event, and marks Nancy's child present
+  // Leg 3: Amara logs in, opens her session day's register, and marks Nancy's
+  // child present
+  //
+  // The teacher register now runs on PriceOps entitlements (step 8.7): its
+  // roster is the children holding units of the day's session resource, and it
+  // posts marks[<entitlement_id>]. Leg 2 still enrols the OLD way (enrollments)
+  // and Leg 1's old-model event has no session resource; that path is rewired
+  // in step 8.8 and retired in 8.9. Until then this leg plants the PriceOps
+  // booking Leg 2 will one day create: a session day taught by Amara, started
+  // already, that Nancy's child holds a place in. Everything after is the UI.
   // ==========================================================================
   test('Leg 3: Amara marks attendance for Nancy\'s child', async ({ page, testDB }) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
-    // Roster-linkage gate: verify the Leg 1->2->3 seam before any UI work.
-    // The event must have Amara as teacher, and Nancy's child must be enrolled
-    // in the session whose event we are about to open.
+    // Plant the booking in Morgan's tenant schema, then gate on it: Amara
+    // teaches the day, and Nancy's child holds an entitlement to its session.
     // -----------------------------------------------------------------------
-    const teacherRows = queryJson(testDB, state.slug,
-      'SELECT teacher_id FROM events WHERE id = ?', state.eventId);
-    expect(teacherRows.length, 'event row exists in tenant schema').toBeGreaterThan(0);
-    expect(teacherRows[0].teacher_id, 'event.teacher_id equals amaraId').toBe(state.amaraId);
+    const planted = JSON.parse(execFileSync(
+      'carton', ['exec', 'perl', 't/playwright/setup_teacher_test_data.pl'],
+      {
+        cwd: process.cwd(), encoding: 'utf8',
+        env: {
+          ...process.env, DB_URL: testDB.dbUrl, SCHEMA: state.slug,
+          TEACHER_ID: state.amaraId, CHILD_ID: state.childId, PAYER_ID: state.nancyId,
+        },
+      }
+    ).trim());
 
-    const enrolledRows = queryJson(testDB, state.slug,
-      `SELECT e.id FROM enrollments e
-       JOIN session_events se ON se.session_id = e.session_id
-       WHERE e.family_member_id = ? AND se.event_id = ? AND e.status = 'active'`,
-      state.childId, state.eventId
-    );
-    expect(enrolledRows.length, 'Nancy\'s child is actively enrolled in the event\'s session').toBeGreaterThan(0);
+    const teacherRows = queryJson(testDB, state.slug,
+      'SELECT teacher_id FROM events WHERE id = ?', planted.event_id);
+    expect(teacherRows.length, 'session day exists in tenant schema').toBeGreaterThan(0);
+    expect(teacherRows[0].teacher_id, 'day teacher_id equals amaraId').toBe(state.amaraId);
+
+    const bookedRows = queryJson(testDB, state.slug,
+      'SELECT id FROM entitlements WHERE id = ? AND holder_family_member_id = ?',
+      planted.entitlement_id, state.childId);
+    expect(bookedRows.length, 'Nancy\'s child holds the planted booking').toBe(1);
 
     // -----------------------------------------------------------------------
     // Step 1: Amara logs in on the tenant subdomain.
-    // Magic-link login redirects to '/'; navigate to the teacher dashboard
-    // explicitly after to confirm the session is live.
     // -----------------------------------------------------------------------
     const amaraToken = loginToken(testDB, state.slug, state.amaraId);
     await loginWithToken(page, amaraToken, SUB);
@@ -675,56 +691,36 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page).toHaveTitle(/Teacher Dashboard/);
 
     // -----------------------------------------------------------------------
-    // Step 2: Navigate directly to the attendance page for the event.
-    // The event is tomorrow (upcoming, not today), so the dashboard does not
-    // render a direct link in the Today's Events list. We navigate by URL.
+    // Step 2: Open the register and find Nancy's child on it.
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/teacher/attendance/${state.eventId}`);
+    const registerUrl = `${SUB}/teacher/attendance/${planted.event_id}`;
+    await page.goto(registerUrl);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page).toHaveTitle(/Take Attendance/);
-
-    // The attendance page should list Nancy's child.
     await expect(page.locator('body')).toContainText(state.childName, { timeout: 5000 });
 
     // -----------------------------------------------------------------------
-    // Step 3: Mark Nancy's child present via the attendance API.
-    // The POST body is a flat JSON object: { [student_id]: status }.
-    // attendance_records.student_id is the family_members.id (state.childId).
+    // Step 3: Mark present through the form, as Amara does.
     // -----------------------------------------------------------------------
-    const csrfToken = await page.locator('meta[name="csrf-token"]').getAttribute('content');
-    expect(csrfToken, 'CSRF token present on attendance page').toBeTruthy();
-
-    const attendanceData = { [state.childId]: 'present' };
-
-    const response = await page.request.post(
-      `${SUB}/teacher/attendance/${state.eventId}`,
-      {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-        },
-        data: attendanceData,
-      }
-    );
-
-    // A redirect would indicate an auth/session failure; assert a real 200/201.
-    expect(response.ok(), 'attendance POST response ok').toBeTruthy();
-    expect([200, 201], 'attendance POST returns 200 or 201').toContain(response.status());
-
-    const body = await response.json();
-    expect(body.success, 'response body has success=1').toBeTruthy();
+    await page.locator(`input[name="marks[${planted.entitlement_id}]"][value="present"]`).check();
+    await page.getByRole('button', { name: 'Save attendance' }).click();
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.alert-error')).toHaveCount(0);
 
     // -----------------------------------------------------------------------
-    // Step 4: Assert the attendance record lives in the TENANT schema.
+    // Step 4: The mark lives in the TENANT schema, and the register shows it.
     // -----------------------------------------------------------------------
-    const attendanceRows = queryJson(testDB, state.slug,
-      `SELECT id, status FROM attendance_records
-       WHERE event_id = ? AND student_id = ?`,
-      state.eventId, state.childId
-    );
-    expect(attendanceRows.length, 'attendance record exists in tenant schema').toBeGreaterThan(0);
-    expect(attendanceRows[0].status, 'attendance status is present').toBe('present');
+    const useRows = queryJson(testDB, state.slug,
+      'SELECT mark, recorded_by FROM entitlement_uses WHERE entitlement_id = ? AND event_id = ?',
+      planted.entitlement_id, planted.event_id);
+    expect(useRows.length, 'a use is recorded in the tenant schema').toBe(1);
+    expect(useRows[0].mark, 'the mark is present').toBe('present');
+    expect(useRows[0].recorded_by, 'recorded by Amara').toBe(state.amaraId);
+
+    await page.goto(registerUrl);
+    await expect(page.locator(`[data-entitlement-id="${planted.entitlement_id}"] input:checked`))
+      .toHaveValue('present');
   });
 
 });

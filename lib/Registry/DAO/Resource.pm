@@ -79,6 +79,81 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
 
     method is_session ($db) { !!$self->session_days($db)->@* }
 
+    # Changes a session's seats and waitlist: $change->{capacity} (a whole
+    # number of at least one, never below the units held now or later) and
+    # $change->{waitlist} (none, or a queue with whole offer_hold_hours). What
+    # is not given is left alone; a refusal writes nothing.
+    method update_session_settings ( $db, $change ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my %set;
+        if ( exists $change->{capacity} ) {
+            my $wanted = $change->{capacity};
+            croak 'Capacity is a whole number of at least one.' unless defined $wanted && $wanted =~ /\A[1-9][0-9]*\z/;
+            $set{capacity} = 0 + $wanted;
+        }
+        if ( exists $change->{waitlist} ) {
+            my $w = $change->{waitlist};
+            if ( ref $w eq 'HASH' && ( $w->{kind} // '' ) eq 'queue' ) {
+                croak 'A waitlist holds an offer for a whole number of hours, from 1 to 9999.'
+                    unless ( $w->{offer_hold_hours} // '' ) =~ /\A[1-9][0-9]{0,3}\z/;
+                $set{waitlist} = { -json => { kind => 'queue', offer_hold_hours => 0 + $w->{offer_hold_hours} } };
+            }
+            elsif ( ref $w eq 'HASH' && ( $w->{kind} // '' ) eq 'none' ) {
+                $set{waitlist} = { -json => { kind => 'none' } };
+            }
+            else { croak 'Choose no waitlist or a queue.' }
+        }
+        return $self unless %set;
+
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $locked = ref($self)->locked( $db, $id );    # a booking cannot take a seat while the floor is read
+        if ( exists $set{capacity} ) {
+            my $committed = $locked->committed_units($db);
+            croak "Capacity cannot go below $committed, the seats already held or offered." if $set{capacity} < $committed;
+        }
+        if ( $set{waitlist} && $set{waitlist}{-json}{kind} eq 'none' ) {
+            require Registry::DAO::WaitlistEntry;
+            # Children in line would get no more offers, and the public could take the seat that is theirs.
+            my $queued = Registry::DAO::WaitlistEntry->queued_count( $db, $id );
+            croak sprintf 'The waitlist cannot be turned off while %d %s waiting or offered a seat.',
+                $queued, $queued == 1 ? 'child is' : 'children are' if $queued;
+        }
+        my $row = $db->update( 'resources', \%set, { id => $id }, { returning => '*' } )->expand->hash;
+        $tx->commit if $tx;
+        return ref($self)->new(%$row);
+    }
+
+    # Lists or hides the session: every one of its days is published, or a draft.
+    method set_session_published ( $db, $published ) {
+        $db = $db->db if $db isa Registry::DAO;
+        croak "$name ($id) has no days to publish" unless $self->is_session($db);
+        $db->update( 'events', { status => $published ? 'published' : 'draft' }, { session_resource_id => $id } );
+        return $self;
+    }
+
+    # The programs its days belong to, by name: a session may span several.
+    method session_projects ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Project;
+        return $db->query( q{
+            SELECT p.* FROM projects p
+             WHERE p.id IN (SELECT project_id FROM events WHERE session_resource_id = ?)
+             ORDER BY p.name, p.id
+        }, $id )->expand->hashes->map( sub { Registry::DAO::Project->new(%$_) } )->to_array;
+    }
+
+    # Whether a version of an offer in effect now sells it for money.
+    method is_priced ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return !!$db->query( q{
+            SELECT 1 FROM offer_versions v
+             WHERE v.published_at IS NOT NULL AND v.superseded_at IS NULL AND v.price_cents > 0
+               AND (v.resource_id = ? OR EXISTS (SELECT 1 FROM offer_version_resources s
+                                                  WHERE s.offer_version_id = v.id AND s.resource_id = ?))
+             LIMIT 1
+        }, $id, $id )->array;
+    }
+
     # The sessions of program $project_id, by first day, then name.
     sub sessions_of ( $class, $db, $project_id ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -89,6 +164,22 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
                 ON d.session_resource_id = r.id
              ORDER BY d.first, r.name
         }, $project_id )->expand->hashes->map( sub { $class->new(%$_) } )->to_array;
+    }
+
+    # The resources whose occurrence or days belong to a project that
+    # $resource_id's occurrence or days belong to (itself included), by first
+    # day, then id: what a change's same_program covers.
+    sub in_program_of ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            WITH program AS (
+                SELECT DISTINCT e.project_id FROM events e JOIN resources r ON r.id = ?
+                 WHERE e.id = r.event_id OR e.session_resource_id = r.id
+            )
+            SELECT r.* FROM resources r JOIN events e ON e.id = r.event_id OR e.session_resource_id = r.id
+             WHERE e.project_id IN (SELECT project_id FROM program)
+             GROUP BY r.id ORDER BY min(e.time), r.id
+        }, $resource_id )->expand->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
     # Whether every one of @ids names a resource here with days: an
@@ -138,11 +229,11 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
 
     # Refuses $wanted units unless it is a whole number of at least one and
     # that many are free. Call it holding locked()'s lock.
-    method claim ( $db, $wanted ) {
+    method claim ( $db, $wanted, $own_run = undef ) {
         croak "$name ($id) is unbounded: it has no units to hold" unless $kind eq 'finite';
         croak "a claim on $name ($id) holds at least one unit"
             unless defined $wanted && $wanted =~ /\A[1-9][0-9]*\z/;
-        my $free = $self->free_units($db);
+        my $free = $self->free_units( $db, $own_run );
         croak sprintf '%s (%s) has %d of %d units free: %d asked for',
             $name, $id, $free, $capacity, $wanted
             if $wanted > $free;
@@ -162,15 +253,43 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     }
 
     # How many units are free right now: capacity less units held by
-    # entitlements and by live holds (held and not yet lapsed).
-    method free_units ($db) {
+    # entitlements and by live holds (held and not yet lapsed), and by the
+    # seat of an offered child whose hold ran out while their payment is still
+    # pending or processing (their checkout may yet book it). $own_run, a run
+    # id, leaves out that run's own seat, for the payer asking about it.
+    method free_units ( $db, $own_run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::PriceOps::Hold;
         my $live    = Registry::PriceOps::Hold->live_sql('holds');
         my $on_hold = $db->query( qq{
             SELECT coalesce(sum(units), 0) FROM holds WHERE resource_id = ? AND $live
         }, $id )->array->[0];
-        return $capacity - $self->held_units($db)->@* - $on_hold;
+        my $dead   = Registry::PriceOps::Hold->live_sql('h');
+        require Registry::DAO::WaitlistEntry;
+        my $mine   = Registry::PriceOps::Hold->live_sql('l');    # the offered child's own line already counts its seat
+        my $paid   = Registry::DAO::WaitlistEntry->paying_sql('w');
+        my $paying = $db->query( qq{
+            SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+             WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND h.state <> 'converted' AND w.workflow_run_id IS DISTINCT FROM ?::uuid
+               AND NOT EXISTS (SELECT 1 FROM workflow_runs rr JOIN holds l
+                                 ON l.id::text = rr.data->'cart_holds'->>(w.family_member_id::text || ':' || w.resource_id::text)
+                                WHERE rr.id = w.workflow_run_id AND ($mine OR l.state = 'converted'))
+               AND $paid
+        }, $id, $own_run )->array->[0];
+        return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
+    }
+
+    # How many units are spoken for: capacity less the free ones, so booked
+    # units, live holds and offered seats being paid for all count.
+    method committed_units ($db) { $capacity - $self->free_units($db) }
+
+    # What a public visitor may take: the free units, or none while any child
+    # waits in its line, so a freed seat goes to the queue's offer first.
+    method free_for_public ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::WaitlistEntry;
+        return ( ( $waitlist // {} )->{kind} // '' ) eq 'queue' && Registry::DAO::WaitlistEntry->waiting_count( $db, $id )
+            ? 0 : $self->free_units($db);
     }
 }
 

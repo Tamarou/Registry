@@ -1,0 +1,9 @@
+%# ABOUTME: makeup-booking's last screen: the make-up class is booked and a seat is taken.
+%# ABOUTME: Shown once BookMakeup has booked; the day view lists the booking under the child.
+% extends 'layouts/workflow';
+% title 'Make-up class booked';
+
+<section class="card">
+  <h2>Make-up class booked</h2>
+  <p>The child has a seat. The payer has been emailed.</p>
+</section>

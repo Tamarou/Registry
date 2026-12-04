@@ -87,6 +87,39 @@ class Registry::Job::InstalmentReconcile {
                   . _printable($schedule) . ': paid invoice ' . _printable($invoice_id)
                   . ' matches no owed row; Stripe collected it but no payment records it' );
         }
+
+        # An open invoice Stripe has stopped retrying is a final failure whose
+        # webhook was dropped: applied as the webhook would, so the version's
+        # missed_payment policy is not lost with it. Idempotent per invoice.
+        my $open = $stripe->list_invoices(
+            { subscription => $sub_id, status => 'open', limit => 100, 'expand[]' => 'data.charge' } )->{data} // [];
+        # "No next attempt" also follows a subscription cancelled by hand, when
+        # Stripe turns off collection on its open invoices: that is not a missed
+        # payment. Only a subscription still billing, or one Stripe itself
+        # cancelled for non-payment, has a final failure. Asked only when an
+        # invoice looks final.
+        my $billing;
+        for my $invoice ( sort { ( $a->{created} // 0 ) <=> ( $b->{created} // 0 ) } @$open ) {
+            next unless defined $invoice->{id} && !ref $invoice->{id};
+            next unless ( $invoice->{billing_reason} // '' ) =~ /\Asubscription_(?:create|cycle|update)\z/;
+            next if $invoice->{next_payment_attempt} || !( $invoice->{attempt_count} // 0 );
+            $billing //= do {
+                my $subscription = $stripe->retrieve_subscription($sub_id);
+                my $status = $subscription->{status} // '';
+                $status =~ /\A(?:active|past_due|unpaid)\z/
+                    || ( $status eq 'canceled' && ( $subscription->{cancellation_details}{reason} // '' ) eq 'payment_failed' )
+                    ? 1 : 0;
+            };
+            next unless $billing;
+
+            my $tx = $db->begin;
+            my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
+                $db, { type => 'invoice.payment_failed', data => { object => $invoice },
+                    # When the last attempt failed, as Stripe records it: the charge it made.
+                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule );
+            $tx->commit;
+            Registry::Controller::Webhooks->new( app => $app )->_queue_schedule_cancel( $cancel, $tenant->{slug} ) if $cancel;
+        }
     }
 
     sub _printable ($v) { Registry::Controller::Webhooks::_printable($v) }

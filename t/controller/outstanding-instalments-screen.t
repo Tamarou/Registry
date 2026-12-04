@@ -17,6 +17,8 @@ use Test::Registry::Mojo;
 use Test::Registry::Helpers qw(authenticate_as);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::Payment;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking instalment_row );
 
 my $t_db = Test::Registry::DB->new;
 my $dao  = $t_db->db;
@@ -26,28 +28,18 @@ $ENV{DB_URL} = $t_db->uri;
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper( dao => sub { $dao } );
 
-my $admin = $dao->create( User => { username => 'instal_admin', user_type => 'admin' } );
+my $admin = $dao->create( User => { username => 'instal_admin_' . $$, user_type => 'admin' } );
 join_tenant( $dao, $admin );
 authenticate_as( $t, $admin );
 
-my $parent = $dao->create( User => {
-    username => 'owing_parent', user_type => 'parent',
-    email => 'owing@test.example', name => 'Dana Owing',
-} );
+# A booking on instalments: what is owed is owed against a booking, so an instalment with none is not listed.
+my ( $parent, $child ) = family_with_child( $db, parent_name => 'Dana Owing', child_name => 'Owing Child' );
+my $session = make_session( $db );
+my $version = session_offer( $db, $session );
+my ($booking) = paid_booking( $db, $session, $version, $parent, $child, 10000, plan => 'pay' );
 
 sub add_instalment ( $seq, $status, %opt ) {
-    $db->insert( 'payments', {
-        user_id          => $parent->id,
-        amount_cents     => $opt{amount} // 10000,
-        currency         => 'USD',
-        status           => $status,
-        instalment_seq   => $seq,
-        instalment_count => 3,
-        due_date         => $opt{due} // '2026-07-01',
-        stripe_schedule_id => 'sub_sched_screen',
-        error_message    => $opt{error},
-        metadata         => { -json => {} },
-    } );
+    instalment_row( $db, $booking, $parent, $seq, $status, cents => $opt{amount}, due => $opt{due} // '2026-07-01', error => $opt{error} );
 }
 
 subtest 'nothing outstanding reads as nothing outstanding' => sub {
@@ -65,7 +57,9 @@ subtest 'what is owed is listed, with the family and the instalment number' => s
     $t->get_ok('/admin/dashboard/outstanding_instalments')
       ->status_is(200)
       ->content_like( qr/Dana Owing/,        'the family' )
-      ->content_like( qr/owing\@test\.example/, 'and how to reach them' )
+      ->content_like( qr/Owing Child/,       'the child' )
+      ->content_like( qr/\Q@{[ $session->name ]}\E/, 'the session' )
+      ->content_like( qr/\Q@{[ $parent->email ]}\E/, 'and how to reach them' )
       ->content_like( qr/2 of 3/,            'which payment this is' )
       ->content_like( qr/200\.00 outstanding/, 'and what the total owed is' );
 
@@ -75,7 +69,7 @@ subtest 'what is owed is listed, with the family and the instalment number' => s
 };
 
 subtest 'a failure says the child is still enrolled' => sub {
-    $db->delete( 'payments', { stripe_schedule_id => 'sub_sched_screen' } );
+    $db->delete( 'payments', { entitlement_id => $booking->id, instalment_seq => { '>', 0 } } );
     add_instalment( 1, 'completed' );
     add_instalment( 2, 'failed', due => '2026-08-01',
         error => 'Your card was declined.' );

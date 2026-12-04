@@ -473,14 +473,21 @@ my $dao = $test_db->db;
 {    # Step 10: Program Communication
     my $morgan = $dao->find( User => { email => 'morgan@afterschoolprograms.org' });
     my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Send welcome message to all STEM parents
+
+    # The families are the ones whose children hold STEM places: each child's booking is an entitlement.
+    require Test::Registry::Sessions;
     require Registry::DAO::Message;
-    
-    my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-        $dao->db, 'session', $stem_session->id
+    my $db      = $dao->db;
+    my $booking = Test::Registry::Sessions::make_session( $db, name => 'STEM Explorers - Fall 2024', capacity => 20 );
+    my $version = Test::Registry::Sessions::session_offer( $db, $booking );
+    Test::Registry::Sessions::book_child( $db, $booking, $version, $_->{parent_id}, $_->{family_member_id} )
+        for $db->select( 'enrollments', [qw( parent_id family_member_id )], { session_id => $stem_session->id, status => 'active' } )->hashes->each;
+
+    # Send welcome message to all STEM parents
+    my $recipients = Registry::DAO::Message->recipients_for(
+        $db, { scope => 'session', id => $booking->id }
     );
-    
+
     my @recipient_ids = map { $_->{id} } @$recipients;
     
     my $welcome_message = Registry::DAO::Message->send_message($dao->db, {
@@ -509,7 +516,7 @@ Program Director
         },
         message_type => 'announcement',
         scope => 'session',
-        scope_id => $stem_session->id
+        scope_id => $booking->id
     }, \@recipient_ids, send_now => 1);
     
     ok $welcome_message, 'Welcome message sent to all parents';
@@ -699,4 +706,27 @@ Program Director
     ok $financial_check->{paid_enrollments} >= 20, 'All active enrollments have payments';
     ok $financial_check->{total_payments} >= 300000, 'Total payments match expected revenue';
     ok $financial_check->{average_payment} >= 15000, 'Average payment in expected range';
+}
+{    # Step 14: Managing a session resource: seats, waitlist, and listing it
+    require Test::Registry::Sessions;
+    my $db      = $dao->db;
+    my $stem    = $dao->find( Project => { name => 'STEM Explorers' } );
+    my $session = Test::Registry::Sessions::make_session( $db, project_id => $stem->id, name => 'STEM Explorers - Winter', capacity => 12 );
+    my $version = Test::Registry::Sessions::session_offer( $db, $session );
+    my $parent  = $dao->find( User => { email => 'parent1@families.com' } );
+    my $child   = $dao->find( FamilyMember => { family_id => $parent->id } );
+    Test::Registry::Sessions::book_child( $db, $session, $version, $parent->id, $child->id );
+
+    $session->update_session_settings( $db, { capacity => 15, waitlist => { kind => 'queue', offer_hold_hours => 24 } } );
+    my $fresh = $dao->find( Resource => { id => $session->id } );
+    is $fresh->capacity, 15, 'Morgan raised the session\'s capacity';
+    is $fresh->waitlist->{kind}, 'queue', 'and gave it a waitlist';
+
+    ok !eval { $fresh->update_session_settings( $db, { capacity => 0 } ); 1 }, 'capacity below the held seat is refused';
+    is $dao->find( Resource => { id => $session->id } )->capacity, 15, 'and nothing changed';
+
+    $session->set_session_published( $db, 0 );
+    ok !$session->on_sale($db), 'withdrawn, the session is off sale';
+    $session->set_session_published( $db, 1 );
+    ok $session->on_sale($db), 'and listed again';
 }

@@ -8,6 +8,9 @@
   % if (my $refused = $data->{refund_refused}) {
   <h2>No refund</h2>
   <p><%= $refused %></p>
+  % } elsif (defined $data->{refund_declined}) {
+  <h2>No refund</h2>
+  <p>The studio declined this refund<%= length $data->{refund_declined} ? ': ' . $data->{refund_declined} : '.' %></p>
   % } else {
   <h2>Your refund has been requested</h2>
   <p>The money goes back to the card that paid once Stripe confirms the refund.</p>

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Only a tenant admin sets a session's price; staff may run a session but never price it.
-# ABOUTME: Covers both back doors: the session edit screen and program-location-assignment's override.
+# ABOUTME: Covers both back doors: the session edit screen (which prices nothing) and program-location-assignment's override.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -11,8 +11,8 @@ use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
-use Registry::DAO::Session;
-use Registry::DAO::PricingPlan;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Registry::DAO::Resource;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
@@ -38,26 +38,22 @@ my $admin = person( 'price_admin', 'admin' );
 my $staff = person( 'price_staff', 'staff' );
 
 my $n = 0;
+
+# A session resource with one published offer at $cents. Its price is the
+# offer version's: the edit screen never writes it.
 sub priced_session ( $cents = 5000, $on = $db ) {
-    $n++;
-    my $s = Registry::DAO::Session->create( $on, {
-        name => "Priced Session $n", status => 'published',
-        capacity => 10, waitlist_enabled => 1, metadata => {} } );
-    Registry::DAO::PricingPlan->create( $on, {
-        session_id => $s->id, plan_name => 'Standard',
-        plan_type => 'standard', amount_cents => $cents } );
+    my $s = make_session( $on, capacity => 10 );
+    session_offer( $on, $s, price_cents => $cents );
     return $s;
 }
 
-sub plans ( $s, $on = $db ) {
-    $on->select( 'pricing_plans', '*', { session_id => $s->id },
-        { -asc => 'version' } )->hashes->to_array;
+sub versions ( $s, $on = $db ) {
+    $on->query( q{
+        SELECT v.id, v.price_cents FROM offer_versions v
+         WHERE v.resource_id = ? ORDER BY v.created_at, v.id
+    }, $s->id )->hashes->to_array;
 }
-sub current_cents ( $s, $on = $db ) {
-    my ($cur) = grep { !defined $_->{superseded_at} } plans( $s, $on )->@*;
-    return $cur ? $cur->{amount_cents} : undef;
-}
-sub reload ( $s, $on = $db ) { Registry::DAO::Session->find( $on, { id => $s->id } ) }
+sub reload ( $s, $on = $db ) { Registry::DAO::Resource->find( $on, { id => $s->id } ) }
 
 sub as ($user) {
     my $t = Test::Registry::Mojo->new('Registry');
@@ -67,75 +63,28 @@ sub as ($user) {
 }
 sub settings ($s) { "/admin/sessions/@{[ $s->id ]}/settings" }
 
-subtest 'admin changes a session price' => sub {
+subtest 'nobody is offered a price on the session screen' => sub {
     my $s = priced_session(5000);
-    my $t = as($admin);
-    $t->post_ok( settings($s) => form => { capacity => 12, price_cents => 7500 } )
-      ->status_is(302);
-    is current_cents($s), 7500, 'the price was revised';
-    is scalar plans($s)->@*, 2, 'by superseding, so the old price stays on record';
-    is reload($s)->capacity, 12, 'and the capacity saved alongside it';
-
-    $t->get_ok("/admin/sessions/@{[ $s->id ]}/edit")->status_is(200)
-      ->element_exists( 'input[name="price_cents"]', 'an admin is offered the price field' );
+    for my $user ( $admin, $staff ) {
+        as($user)->get_ok("/admin/sessions/@{[ $s->id ]}/edit")->status_is(200)
+          ->element_exists_not( 'input[name="price_cents"]', $user->username . ': no price field' );
+    }
 };
 
-subtest 'staff changes capacity but not price' => sub {
-    my $s = priced_session(5000);
-    my $t = as($staff);
-    $t->post_ok( settings($s) => form => {
-        capacity => 15, price_cents => 100, waitlist_enabled => 1 } )->status_is(302);
-
-    my $fresh = reload($s);
-    is $fresh->capacity, 15, 'capacity applied';
-    is $fresh->waitlist_enabled, 1, 'waitlist applied';
-    is current_cents($s), 5000, 'the price is unchanged';
-    is scalar plans($s)->@*, 1, 'and no pricing row was added';
-
-    $t->get_ok("/admin/sessions/@{[ $s->id ]}/edit")->status_is(200)
-      ->text_like( '.alert-success p', qr/Prices are set by admins/, 'the flash says who sets prices' )
-      ->element_exists_not( 'input[name="price_cents"]', 'staff are not offered a price field' )
-      ->content_like( qr/\$50\.00/, 'but still see the current price' );
+subtest 'a posted price changes nothing, for admin or staff' => sub {
+    for my $user ( $admin, $staff ) {
+        my $s = priced_session(5000);
+        as($user)->post_ok( settings($s) => form => { capacity => 15, price_cents => 100 } )->status_is(302);
+        is reload($s)->capacity, 15, 'capacity applied';
+        is_deeply [ map { $_->{price_cents} } versions($s)->@* ], [5000], 'the offer is unchanged, with no new version';
+    }
 };
 
-subtest 'staff price only post changes nothing' => sub {
+subtest 'a price only post changes nothing' => sub {
     my $s = priced_session(5000);
-    as($staff)->post_ok( settings($s) => form => { price_cents => 1 } )->status_is(302);
-    is current_cents($s), 5000, 'the price is unchanged';
-    my $rows = plans($s);
-    is scalar @$rows, 1, 'no pricing row was created';
-    ok !defined $rows->[0]{superseded_at}, 'and none was superseded';
+    as($staff)->post_ok( settings($s) => form => { price_cents => 0 } )->status_is(302);
+    is_deeply [ map { $_->{price_cents} } versions($s)->@* ], [5000], 'a zero price never frees a session';
     is reload($s)->capacity, 10, 'capacity is untouched';
-};
-
-subtest 'staff zero or empty price never frees a session' => sub {
-    my $t = as($staff);
-    for my $cents ( 0, '' ) {
-        my $s = priced_session(5000);
-        $t->post_ok( settings($s) => form => { capacity => 10, price_cents => $cents } );
-        is current_cents($s), 5000, "price_cents='$cents' leaves the price at 5000";
-        is scalar plans($s)->@*, 1, 'with no new pricing row';
-    }
-    # A session with no price yet must not gain a free one either.
-    $n++;
-    my $unpriced = Registry::DAO::Session->create( $db, {
-        name => "Unpriced $n", status => 'draft', capacity => 10, metadata => {} } );
-    $t->post_ok( settings($unpriced) => form => { price_cents => 0 } );
-    is scalar plans($unpriced)->@*, 0, 'an unpriced session stays unpriced';
-};
-
-subtest 'admin invalid price changes nothing' => sub {
-    my $t = as($admin);
-    for my $cents ( -100, 'abc' ) {
-        my $s = priced_session(5000);
-        $t->post_ok( settings($s) => form => { capacity => 20, price_cents => $cents } )
-          ->status_is(302);
-        is current_cents($s), 5000, "price_cents='$cents': the price is unchanged";
-        is scalar plans($s)->@*, 1, 'no pricing row was added';
-        is reload($s)->capacity, 10, 'and the capacity was not applied either';
-        $t->get_ok("/admin/sessions/@{[ $s->id ]}/edit")
-          ->element_exists( '.alert-error', 'the refusal is shown' );
-    }
 };
 
 subtest 'admin cannot edit another tenants session' => sub {
@@ -156,8 +105,7 @@ subtest 'admin cannot edit another tenants session' => sub {
     my $t = as($alpha_admin);
     $t->post_ok( settings($theirs) => { Host => 'price_alpha.localhost' } => form => {
         capacity => 99, price_cents => 1 } )->status_is(404);
-    is current_cents( $theirs, $beta_db ), 5000, "tenant B's price is unchanged";
-    is scalar plans( $theirs, $beta_db )->@*, 1, 'with no new pricing row';
+    is_deeply [ map { $_->{price_cents} } versions( $theirs, $beta_db )->@* ], [5000], "tenant B's price is unchanged";
     is reload( $theirs, $beta_db )->capacity, 10, "and tenant B's capacity is unchanged";
 };
 

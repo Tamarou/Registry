@@ -6,8 +6,10 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::WorkflowStep) {
-    use List::Util qw( sum0 );
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Notification;
+    use Registry::DAO::Payment;
+    use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 
     # The refunds stored Connect event $event reports, each naming its
     # payment_intent: a refund.* event carries one; charge.refunded lists the
@@ -51,42 +53,26 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     }
 
     # A succeeded refund of a payment Registry made here, matched by the intent
-    # stored on that payment. It is shared among the payment's entitlements in
-    # proportion to what each has not yet had refunded, rounding down, the
-    # leftover cents one each to the largest remainders (ties: the one created
-    # first). One whose refunds reach its share ends as refunded.
+    # stored on that payment, is applied by Entitlement->take_back, which a
+    # lost dispute shares.
     method _apply ( $db, $refund ) {
+        # One that failed or was canceled gave nothing back, whatever was recorded of it when it was asked for.
+        if ( ( $refund->{status} // '' ) =~ /\A(?:failed|canceled)\z/ ) {
+            my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            Registry::DAO::Notification->alert_admins( $db, 'A refund Registry counted as made has failed',
+                sprintf( 'Stripe says refund %s of %d cents is %s, so it is no longer counted as paid back to the %d booking(s) it was recorded against. '
+                    . 'Check the charge in the studio\'s Stripe dashboard.', $refund->{id}, $refund->{amount} // 0, $refund->{status}, scalar @$undone ),
+                { refund_id => $refund->{id} } ) if @$undone;
+            return;
+        }
         return unless ( $refund->{status} // '' ) eq 'succeeded';
         my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $refund->{amount} // '';
         return unless $amount;
-        my $payment = $db->query( 'SELECT id FROM payments WHERE stripe_payment_intent_id = ? FOR UPDATE',
-            $refund->{payment_intent} )->hash or return;
-
-        my @entitlements = sort { $a->created_at cmp $b->created_at || $a->id cmp $b->id }
-            grep { $_->payment_share_cents } Registry::DAO::Entitlement->created_by_payment( $db, $payment->{id} );
-        return unless @entitlements;
-        # Another event reporting the same refund adds nothing.
-        return if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
-            $refund->{id}, [ map { $_->id } @entitlements ] )->rows;
-
-        my @left  = map { my $l = $_->payment_share_cents - $_->refunded_cents($db); $l > 0 ? $l : 0 } @entitlements;
-        my $total = sum0(@left) or return;
-        if ( $amount > $total ) {
-            warn "Stripe refund $refund->{id} of $amount cents on payment $payment->{id} is more than its "
-               . "entitlements' unrefunded $total cents; $total applied\n";
-            $amount = $total;
-        }
-        my @part = do { use integer; map { $amount * $_ / $total } @left };
-        my $rest = $amount - sum0(@part);
-        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
-            0 .. $#left )[ 0 .. $rest - 1 ];
-
-        for my $i ( 0 .. $#entitlements ) {
-            next unless $part[$i];
-            my $e = $entitlements[$i];
-            $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id} } );
-            $e->end( $db, 'refunded', $refund->{id} ) if $part[$i] == $left[$i] && $e->state eq 'active';
-        }
+        my $ended = Registry::DAO::Entitlement->take_back( $db, {
+            id => $refund->{id}, amount => $amount, payment_intent => $refund->{payment_intent},
+            ended_as => 'refunded', noun => 'refund', asked => ( $refund->{metadata} // {} )->{entitlement_id} } );
+        # Refunded however it came about, its schedule must not keep billing.
+        Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $_ ) for @$ended;
     }
 }
 

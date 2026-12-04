@@ -228,13 +228,13 @@ subtest 'a set entitlements change targets are its other members' => sub {
         holder_tenant_id => $tenant->id, offer_version_id => $v->id, payment_plan_id => 'pay',
         starts_at        => $PAST,       resource_id      => $seat[1]->id, units => 1,
     } );
-    is_deeply ids( $held->change_targets($db) ), ids( [ @seat[ 0, 2 ] ] ), 'the members it holds no unit of';
+    is_deeply ids( [ map { $_->{resource} } $held->change_targets($db)->@* ] ), ids( [ @seat[ 0, 2 ] ] ), 'the members it holds no unit of';
 
     my $unheld = Registry::DAO::Entitlement->create( $db, {
         holder_tenant_id => new_tenant('set_rights')->id, offer_version_id => $v->id,
         payment_plan_id  => 'pay', starts_at => $PAST,
     } );
-    is_deeply ids( $unheld->change_targets($db) ), ids( \@seat ), 'every member when it holds no unit';
+    is_deeply ids( [ map { $_->{resource} } $unheld->change_targets($db)->@* ] ), ids( \@seat ), 'every member when it holds no unit';
 };
 
 done_testing;

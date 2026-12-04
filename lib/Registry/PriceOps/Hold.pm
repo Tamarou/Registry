@@ -17,7 +17,7 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx       = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $resource = Registry::DAO::Resource->locked( $db, $data->{resource_id} );
-        $resource->claim( $db, $data->{units} );
+        $resource->claim( $db, $data->{units}, $data->{workflow_run_id} );
         my $hold = $class->create( $db, $data );
         croak 'a hold must expire after it is placed' unless $hold->expires_later($db);
         # The lifetime it was placed with bounds any extension (OneTimePayment).
@@ -76,7 +76,7 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
         $entitlement->take_units( $db, $resource_id, @free[ 0 .. $units - 1 ] );
         # Expiring with its occurrence, it now ends with the new one: ending
         # with the old, the new occurrence's seats would free early and resell.
-        if ( $resource->event_id
+        if ( ( $resource->event_id || $resource->is_session($db) )
             && ( $entitlement->offer_version($db)->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence' ) {
             my ( undef, $ends ) = $resource->occurrence_window($db);
             $entitlement->end_period_at( $db, $ends );

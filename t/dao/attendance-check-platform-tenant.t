@@ -7,15 +7,10 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use DateTime;
+use Test::Registry::AttendanceCheck qw( plant_day );
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::User;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Event;
 use Registry::DAO::UserPreference;
 use Registry::DAO::Tenant;
 use Registry::DAO::WorkflowSteps::AttendanceCheck::TenantProcessor;
@@ -56,9 +51,10 @@ Registry::DAO::WorkflowStep->create($db, {
 $workflow->update($db, { first_step => 'tenants' }, { id => $workflow->id });
 
 # Plant, in the schema $sdb is connected to, an event that started ten minutes
-# ago with an active enrollment, taught by a teacher who wants in-app
-# attendance notifications only (it has no email address to send to). With
-# recorded => 1 the event's attendance is taken.
+# ago and ended five minutes later, with a child holding a place on its
+# register, taught by a teacher who wants in-app attendance notifications
+# only (it has no email address to send to). With recorded => 1 the child is
+# marked present.
 my $planted = 0;
 sub plant_event ($sdb, %opt) {
     my $n = ++$planted;
@@ -71,40 +67,7 @@ sub plant_event ($sdb, %opt) {
     Registry::DAO::UserPreference->set_preference(
         $sdb, $teacher->id, 'attendance_missing', 'email', 0
     );
-    my $student = Registry::DAO::User->create($sdb, {
-        username => "platform_student_$n", passhash => 'x',
-    });
-    my $location = Registry::DAO::Location->create($sdb, { time_zone => 'America/New_York',
-        name => "Platform Location $n", slug => "platform-location-$n",
-        address_info => { street => '1 Test St' },
-    });
-    my $project = Registry::DAO::Project->create($sdb, {
-        name => "Platform Project $n", slug => "platform-project-$n",
-    });
-    my $session = Registry::DAO::Session->create($sdb, {
-        name => "Platform Session $n", slug => "platform-session-$n",
-    });
-    Registry::DAO::Enrollment->create($sdb, {
-        student_id => $student->id, session_id => $session->id, status => 'active',
-    });
-    my $event = Registry::DAO::Event->create($sdb, {
-        location_id => $location->id,
-        project_id  => $project->id,
-        teacher_id  => $teacher->id,
-        start_time  => DateTime->now->subtract(minutes => 10),
-        end_time    => DateTime->now->add(minutes => 50),
-        metadata    => { title => "Platform Event $n" },
-    });
-    $sdb->insert('session_events', {
-        session_id => $session->id, event_id => $event->id,
-    });
-    $sdb->insert('attendance_records', {
-        event_id   => $event->id,
-        student_id => $student->id,
-        status     => 'present',
-        marked_by  => $teacher->id,
-    }) if $opt{recorded};
-    return $event->id;
+    return plant_day($sdb, teacher_id => $teacher->id, marked => $opt{recorded})->{event_id};
 }
 
 # Event ids that the missing-attendance check has notified about in a schema.

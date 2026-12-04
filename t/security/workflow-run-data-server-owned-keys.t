@@ -237,10 +237,11 @@ subtest 'selected_offer_version cannot be planted by a client' => sub {
 };
 
 subtest 'a change and its targets cannot be planted by a client' => sub {
-    # The change steps write these; the fee charge reads change_hold.fee_cents as
-    # the amount owed, so a planted one would set its own price.
+    # The change steps write these; the charge reads change_hold.charge_cents as the amount
+    # owed, and complete-change refunds what change_outcome and change_refund say, so a
+    # planted one would set its own price or ask for its own refund.
     # change_needs_admin marks a paid change an admin must settle; a planted one hides it.
-    for my $key (qw( change_hold change_entitlement_id change_targets change_needs_admin )) {
+    for my $key (qw( change_hold change_outcome change_refund change_entitlement_id change_destination_id change_targets change_needs_admin )) {
         my $run = run_on_second_step();
         $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
             "${key}[fee_cents]" => 0,
@@ -276,6 +277,30 @@ subtest 'a refund target cannot be planted by a client' => sub {
     }
 };
 
+subtest 'a refund approval cannot be planted by a client' => sub {
+    # refund_approved is what ApplyRefundPolicy sends on; only the refund's own
+    # steps write it and its outcome, decline and refusal, from the policy or an admin's decision.
+    for my $key (qw( refund_approved refund_declined refund_refused refund_outcome )) {
+        for my $form ( { $key => '1' }, { "${key}[x]" => '1' } ) {
+            my $run = run_on_second_step();
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
+        }
+    }
+};
+
+subtest 'a decision cannot be planted by a client' => sub {
+    # decision_run_id names the run an admin's decision queues to continue;
+    # only DecideRequest writes it and the decision it recorded.
+    for my $key (qw( decision_state decision_run_id )) {
+        for my $form ( { $key => '00000000-0000-0000-0000-000000000099' }, { "${key}[x]" => '1' } ) {
+            my $run = run_on_second_step();
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
+        }
+    }
+};
+
 subtest 'an agreed terms version cannot be planted by a client' => sub {
     # agreed_terms_version is what the booking is stamped with; only
     # Registry::Terms::record_agreement writes it, as the version /terms serves.
@@ -300,6 +325,25 @@ subtest 'a booking refund cannot be planted by a client' => sub {
     $t->post_ok('/run-data-test' => form => { booking_refund => 'planted' })->status_is(302);
     my ($run_id) = $t->tx->res->headers->location =~ m{/run-data-test/([^/]+)/};
     ok !exists data_for($run_id)->{booking_refund}, 'nor at run creation';
+};
+
+subtest 'a session cart and its owed charge cannot be planted by a client' => sub {
+    # SessionCart writes cart_lines, each line one it would offer the payer;
+    # owed_payment is the amount and lines the payment step charges; cart_holds
+    # names the hold each line converts; checkout_outcome is each line booked
+    # or refunded; waitlist_entry_id names the offered entry whose run may take
+    # the queue's seat. Planted, any is a child, a price, an amount, a hold or a
+    # booking of the client's choosing.
+    for my $key (qw( cart_lines owed_payment cart_holds checkout_outcome waitlist_entry_id offered_line checkout_requeued )) {
+        for my $form ( { $key => 'planted' }, { "${key}[amount_cents]" => 1 }, { "${key}[0][offer_version_id]" => 'planted' } ) {
+            my $run = run_on_second_step();
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
+        }
+        $t->post_ok('/run-data-test' => form => { $key => 'planted' })->status_is(302);
+        my ($run_id) = $t->tx->res->headers->location =~ m{/run-data-test/([^/]+)/};
+        ok !exists data_for($run_id)->{$key}, 'nor at run creation';
+    }
 };
 
 subtest 'a stored Stripe event cannot be named by a client' => sub {

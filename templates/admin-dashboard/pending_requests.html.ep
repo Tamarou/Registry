@@ -1,0 +1,33 @@
+%# ABOUTME: The one approval queue: refund and change requests waiting for an admin, each linking to its decision.
+%# ABOUTME: Opening a link decides nothing; the entitlement-decision workflow takes the decision.
+% my @queue = @{ stash('pending_requests') || [] };
+%# Deciding is the admin's: the decision workflow is admin only, so staff see the queue without a link they cannot follow.
+% my $can_decide = ( ( stash('current_user') || {} )->{role} // '' ) eq 'admin';
+
+<div class="dashboard-section" id="pending-requests">
+    % if (!@queue) {
+        <p class="text-secondary">Nothing is waiting for a decision.</p>
+    % } else {
+        <table class="admin-table">
+            <thead>
+                <tr><th>Request</th><th>Child</th><th>Offer</th><th><%= $can_decide ? '' : 'Decision' %></th></tr>
+            </thead>
+            <tbody>
+                % for my $request (@queue) {
+                    <tr data-request-id="<%= $request->{id} %>">
+                        <td><span class="badge"><%= ucfirst $request->{kind} %></span></td>
+                        <td><%= $request->{child_name} // 'the child' %></td>
+                        <td><%= $request->{offer_name} %></td>
+                        <td>
+                            % if ($can_decide) {
+                                <a class="btn btn-sm btn-primary" href="<%= $request->{decide_url} %>">Approve or decline</a>
+                            % } else {
+                                <span class="text-secondary">An admin decides</span>
+                            % }
+                        </td>
+                    </tr>
+                % }
+            </tbody>
+        </table>
+    % }
+</div>

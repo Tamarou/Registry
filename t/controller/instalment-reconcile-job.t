@@ -1,5 +1,5 @@
 # ABOUTME: The instalment_reconcile job settles paid instalment invoices whose webhook was dropped, run by Minion's own worker.
-# ABOUTME: It marks the earliest owed row (or the row the invoice is bound to) and records its fee once; a second run changes nothing.
+# ABOUTME: It marks a child's earliest owed entitlement row (or the row the invoice is bound to) and records its fee once.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -9,9 +9,11 @@ use experimental qw(signatures);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
+use Registry::DAO::Entitlement;
 use Registry::Service::Stripe;
 
 local $ENV{STRIPE_SECRET_KEY} = 'sk_test_instalment_reconcile';
@@ -30,10 +32,6 @@ Registry::DAO::Tenant->provision( $db, {
     stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
 my $tdb = Registry::DAO->new( url => $test_db->uri, schema => $slug )->db;
 
-my $parent = Registry::DAO::User->create( $tdb, {
-    username => "ir_parent_$$", email => "ir_parent_$$\@test.example",
-    name => 'IR Parent', user_type => 'parent' } );
-
 my $t      = Test::Registry::Mojo->new('Registry');
 my $minion = $t->app->minion;
 
@@ -42,26 +40,30 @@ $t->app->log->unsubscribe('message');
 $t->app->log->level('info');
 $t->app->log->on( message => sub ( $log, $level, @lines ) { push @logs, [ $level, "@lines" ] } );
 
-# A set of three as schedule_remaining_instalments leaves it: one paid, two
-# owed, all on schedule $sched. %bound binds a row (by seq) to an invoice id.
+# A child's set of three as schedule_instalments_for leaves it: part one paid
+# by the checkout charge, parts two and three owed on the child's entitlement
+# and schedule $sched. %bound binds a row (by seq) to an invoice id. Returns
+# the entitlement.
 sub build_set ( $sched, %bound ) {
-    my @ids;
-    for my $i ( 1 .. 3 ) {
-        push @ids, $tdb->insert( 'payments', {
-            user_id            => $parent->id,
+    my $c = instalment_checkout( $tdb, missed_payment => delete $bound{policy} );
+    for my $i ( 2 .. 3 ) {
+        $tdb->insert( 'payments', {
+            user_id            => $c->{parent},
             amount_cents       => 3333,
             currency           => 'USD',
-            status             => $i == 1 ? 'completed' : 'pending',
+            status             => 'pending',
             instalment_seq     => $i,
             instalment_count   => 3,
             stripe_schedule_id => $sched,
+            entitlement_id     => $c->{entitlement}->id,
             metadata           => { -json => {
                 stripe_account_id => $account,
+                instalment_of     => $c->{payment}->id,
                 ( $bound{$i} ? ( stripe_invoice_id => $bound{$i} ) : () ),
             } },
-        }, { returning => 'id' } )->hash->{id};
+        } );
     }
-    return @ids;
+    return $c->{entitlement};
 }
 
 sub paid_invoice ( $id, $created ) {
@@ -72,6 +74,9 @@ sub paid_invoice ( $id, $created ) {
 
 # Stripe's side: each schedule names its subscription, and each subscription
 # lists its paid invoices. Runs the job to its end and returns what was asked.
+# What Stripe says of a subscription, where it is not an active one.
+our %SUBSCRIPTIONS;
+
 sub run_job ( $schedules, $invoices ) {
     my @asked;
     no warnings 'redefine';
@@ -79,9 +84,14 @@ sub run_job ( $schedules, $invoices ) {
         push @asked, [ schedule => $s->stripe_account, $id ];
         return { id => $id, subscription => $schedules->{$id} };
     };
+    local *Registry::Service::Stripe::retrieve_subscription = sub ( $s, $id ) {
+        push @asked, [ subscription => $s->stripe_account, $id ];
+        return { id => $id, object => 'subscription', status => 'active', cancellation_details => { reason => undef },
+            %{ $SUBSCRIPTIONS{$id} // {} } };
+    };
     local *Registry::Service::Stripe::list_invoices = sub ( $s, $p ) {
         push @asked, [ invoices => $s->stripe_account, $p ];
-        return { data => $invoices->{ $p->{subscription} } // [] };
+        return { data => [ grep { !$p->{status} || $_->{status} eq $p->{status} } @{ $invoices->{ $p->{subscription} } // [] } ] };
     };
     my $id = $minion->enqueue('instalment_reconcile');
     $minion->perform_jobs_in_foreground( { id => $id } );
@@ -89,28 +99,31 @@ sub run_job ( $schedules, $invoices ) {
     return \@asked;
 }
 
+# Instalments two and three, in that order.
 sub rows ($sched) {
     $tdb->query( q{
         SELECT instalment_seq, status, stripe_payment_intent_id, platform_fee_cents,
-               metadata->>'stripe_invoice_id' AS invoice
+               metadata->>'stripe_invoice_id' AS invoice, entitlement_id
           FROM payments WHERE stripe_schedule_id = ? ORDER BY instalment_seq
     }, $sched )->hashes->to_array;
 }
 
-subtest 'a dropped invoice is reconciled onto the earliest owed row with its fee' => sub {
-    build_set('sub_sched_ir_dropped');
+subtest 'the reconcile job settles a paid invoice on an entitlement row' => sub {
+    my $e = build_set('sub_sched_ir_dropped');
     my $asked = run_job( { sub_sched_ir_dropped => 'sub_ir_dropped' },
         { sub_ir_dropped => [ paid_invoice( 'in_ir_dropped', 1_700_000_000 ) ] } );
 
-    is_deeply [ grep { $_->[0] eq 'invoices' && $_->[2]{subscription} eq 'sub_ir_dropped' } @$asked ],
+    is_deeply [ grep { $_->[0] eq 'invoices' && $_->[2]{subscription} eq 'sub_ir_dropped' && $_->[2]{status} eq 'paid' } @$asked ],
         [ [ invoices => $account, { subscription => 'sub_ir_dropped', status => 'paid', limit => 100 } ] ],
         "the subscription's paid invoices were listed on the tenant's account";
     my $rows = rows('sub_sched_ir_dropped');
-    is $rows->[1]{status},  'completed',     'instalment two is paid';
-    is $rows->[1]{invoice}, 'in_ir_dropped', 'bound to the invoice';
-    is $rows->[1]{stripe_payment_intent_id}, 'pi_in_ir_dropped', 'with its payment intent';
-    is $rows->[1]{platform_fee_cents}, 83, 'and its fee recorded';
-    is $rows->[2]{status}, 'pending', 'instalment three is still owed';
+    is $rows->[0]{entitlement_id}, $e->id, "the row is the child's entitlement's";
+    is $rows->[0]{status},  'completed',     'instalment two is paid';
+    is $rows->[0]{invoice}, 'in_ir_dropped', 'bound to the invoice';
+    is $rows->[0]{stripe_payment_intent_id}, 'pi_in_ir_dropped', 'with its payment intent';
+    is $rows->[0]{platform_fee_cents}, 83, 'and its fee recorded';
+    is $rows->[1]{status}, 'pending', 'instalment three is still owed';
+    is $e->paid_cents($tdb), $e->payment_share_cents + 3333, 'and the entitlement has paid its share and part two';
 
     my $before = rows('sub_sched_ir_dropped');
     run_job( { sub_sched_ir_dropped => 'sub_ir_dropped' },
@@ -130,10 +143,10 @@ for my $status (qw(pending failed)) {
         run_job( { $sched => "sub_ir_bound_$status" },
             { "sub_ir_bound_$status" => [ paid_invoice( "in_ir_bound_$status", 1_700_000_000 ) ] } );
         my $rows = rows($sched);
-        is $rows->[1]{status}, 'completed', 'instalment two is paid';
-        is $rows->[1]{stripe_payment_intent_id}, "pi_in_ir_bound_$status", 'with its payment intent';
-        is $rows->[1]{platform_fee_cents}, 83, 'and its fee recorded';
-        is $rows->[2]{status}, 'pending', 'instalment three is still owed';
+        is $rows->[0]{status}, 'completed', 'instalment two is paid';
+        is $rows->[0]{stripe_payment_intent_id}, "pi_in_ir_bound_$status", 'with its payment intent';
+        is $rows->[0]{platform_fee_cents}, 83, 'and its fee recorded';
+        is $rows->[1]{status}, 'pending', 'instalment three is still owed';
     };
 }
 
@@ -145,6 +158,14 @@ subtest 'a bound completed row is left as it is, with no second fee' => sub {
     run_job( { sub_sched_ir_bound_done => 'sub_ir_bound_done' },
         { sub_ir_bound_done => [ paid_invoice( 'in_ir_bound_done', 1_700_000_000 ) ] } );
     is_deeply rows('sub_sched_ir_bound_done'), $before, 'no row changed';
+};
+
+subtest 'an instalment paid from credit is settled' => sub {
+    build_set('sub_sched_ir_credit');
+    run_job( { sub_sched_ir_credit => 'sub_ir_credit' },
+        { sub_ir_credit => [ { %{ paid_invoice( 'in_ir_credit', 1_600_000_000 ) },
+            subtotal => 3333, amount_due => 0, amount_paid => 0 } ] } );
+    is rows('sub_sched_ir_credit')->[0]{status}, 'completed', 'instalment two is paid';
 };
 
 subtest 'a paid invoice that matches no owed row is flagged for ops' => sub {
@@ -159,6 +180,84 @@ subtest 'a paid invoice that matches no owed row is flagged for ops' => sub {
     my @flags = grep { $_->[0] eq 'error' && $_->[1] =~ /sub_sched_ir_full/ } @logs;
     is scalar @flags, 1, 'once, at error';
     like $flags[0][1] // '', qr/\Q$slug\E.*in_ir_extra\\x\{a\}/, 'naming the tenant and the escaped invoice';
+};
+
+sub open_invoice ( $id, $created ) {
+    return { id => $id, object => 'invoice', status => 'open', created => $created, attempt_count => 4,
+        next_payment_attempt => undef, hosted_invoice_url => "https://invoice.stripe.com/i/$account/$id",
+        billing_reason => 'subscription_cycle', payment_intent => "pi_$id", amount_due => 3333 };
+}
+
+sub payer_mails ($e) {
+    return $tdb->select( 'notifications', 'message', { user_id => $e->payer_user_id } )->hashes->to_array;
+}
+
+subtest 'a final failure whose webhook was dropped is applied from Stripe\'s open invoice' => sub {
+    for my $kind (qw( keep_and_owe end )) {
+        my $sched = "sub_sched_ir_final_$kind";
+        my $e = build_set( $sched, policy => { kind => $kind } );
+        my $invoices = { "sub_ir_final_$kind" => [ open_invoice( "in_ir_final_$kind", 1_700_000_000 ) ] };
+        my $asked = run_job( { $sched => "sub_ir_final_$kind" }, $invoices );
+        ok scalar( grep { $_->[0] eq 'invoices' && ( $_->[2]{status} // '' ) eq 'open' } @$asked ),
+            "$kind: Stripe's open invoices were listed";
+
+        is rows($sched)->[0]{status}, 'failed', "$kind: the row is failed";
+        my $now = Registry::DAO::Entitlement->find( $tdb, { id => $e->id } );
+        if ( $kind eq 'end' ) {
+            is $now->state, 'unpaid', 'ended unpaid';
+            is $minion->jobs( { tasks => ['cancel_instalment_schedule'], notes => [ $e->id ] } )->total, 1, 'and its cancel queued';
+        }
+        else {
+            ok $now->is_past_due, 'past due';
+        }
+
+        my $mails = scalar @{ payer_mails($e) };
+        run_job( { $sched => "sub_ir_final_$kind" }, $invoices );
+        is scalar @{ payer_mails($e) }, $mails, "$kind: a second run sends no second email";
+    }
+};
+
+subtest 'an open invoice Stripe is still retrying is left alone' => sub {
+    my $sched = 'sub_sched_ir_retrying';
+    my $e = build_set( $sched, policy => { kind => 'end' } );
+    run_job( { $sched => 'sub_ir_retrying' },
+        { sub_ir_retrying => [ { %{ open_invoice( 'in_ir_retrying', 1_700_000_000 ) }, next_payment_attempt => 1_900_000_000 } ] } );
+    is Registry::DAO::Entitlement->find( $tdb, { id => $e->id } )->state, 'active', 'still active';
+    is rows($sched)->[0]{status}, 'pending', 'and nothing recorded';
+};
+
+subtest 'an open invoice on a cancelled subscription is not a missed payment' => sub {
+    for my $case (
+        [ 'canceled by the studio' => { status => 'canceled', cancellation_details => { reason => 'cancellation_requested' } }, 'active' ],
+        [ 'canceled by Stripe for non-payment' => { status => 'canceled', cancellation_details => { reason => 'payment_failed' } }, 'unpaid' ],
+        [ 'unpaid' => { status => 'unpaid' }, 'unpaid' ],
+        [ 'past_due' => { status => 'past_due' }, 'unpaid' ],
+    ) {
+        my ( $name, $subscription, $expect ) = @$case;
+        ( my $tag = $name ) =~ s/\W+/_/g;
+        my $sched = "sub_sched_ir_cancel_$tag";
+        my $e = build_set( $sched, policy => { kind => 'end' } );
+        local %SUBSCRIPTIONS = ( "sub_ir_cancel_$tag" => $subscription );
+        run_job( { $sched => "sub_ir_cancel_$tag" },
+            { "sub_ir_cancel_$tag" => [ open_invoice( "in_ir_cancel_$tag", 1_700_000_000 ) ] } );
+        is Registry::DAO::Entitlement->find( $tdb, { id => $e->id } )->state,
+            ( $expect eq 'active' ? 'active' : 'unpaid' ), "$name: the place " . ( $expect eq 'active' ? 'is kept' : 'ends' );
+    }
+};
+
+subtest 'past due dates from the last failed charge Stripe reports' => sub {
+    my $sched = 'sub_sched_ir_charge';
+    my $e = build_set( $sched, policy => { kind => 'keep_and_owe' } );
+    my $charged = time - 5 * 86400;
+    run_job( { $sched => 'sub_ir_charge' }, { sub_ir_charge => [ {
+        %{ open_invoice( 'in_ir_charge', 1_700_000_000 ) },
+        charge => { id => 'ch_ir_charge', object => 'charge', created => $charged, status => 'failed' } } ] } );
+    my ($since) = $tdb->query( 'SELECT extract(epoch FROM past_due_since)::bigint FROM entitlements WHERE id = ?', $e->id )->array->@*;
+    is $since, $charged, "past_due_since is the charge's created, not the time the job ran";
+
+    my $b = build_set( 'sub_sched_ir_nocharge', policy => { kind => 'keep_and_owe' } );
+    run_job( { sub_sched_ir_nocharge => 'sub_ir_nocharge' }, { sub_ir_nocharge => [ open_invoice( 'in_ir_nocharge', 1_700_000_000 ) ] } );
+    ok Registry::DAO::Entitlement->find( $tdb, { id => $b->id } )->is_past_due, 'with no charge on the invoice it is past due from now';
 };
 
 done_testing;
