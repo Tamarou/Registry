@@ -131,6 +131,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $pay = $to eq 'approved' && $request->{kind} eq 'change' && ( $request->{outcome}{charge_cents} // 0 ) > 0
             ? $self->_pay_link( $db, $request->{workflow_run_id} ) : undef;
         my $meta  = { entitlement_request_id => $request->{id}, entitlement_id => $request->{entitlement_id} };
+        my $mail  = { %$meta, pay_link => $pay // '' };
         # A subject is one line: a name's or the note's own line breaks would otherwise end it.
         my $line = sub ($text) { $text =~ s/\s+/ /gr };
 
@@ -146,7 +147,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
                     ? "The studio approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
                         . ( $pay ? " Pay what it costs to finish the change: $pay" : '' )
                     : "The studio declined your request for $what$says",
-                metadata => $meta } );
+                metadata => $mail } );
         }
         Registry::DAO::Notification->alert_admins( $db,
             $line->("The request for $what was $to"),

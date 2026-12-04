@@ -198,28 +198,25 @@ class Registry::DAO::Attendance :isa(Registry::DAO::Object) {
         return $is_recent;
     }
 
-    # Get recent attendance records for a parent (moved from ParentDashboard controller)
+    # The marks most recently taken for the bookings a parent pays for, newest
+    # first: present or absent, the day in the location's zone and the day it
+    # was marked.
     sub get_recent_for_parent($class, $db, $parent_id, $limit = 10) {
         $db = $db->db if $db isa Registry::DAO;
+        $limit = 10 unless defined $limit && $limit =~ /\A\d{1,3}\z/;
 
-        my $sql = q{
-            SELECT
-                ar.id,
-                ar.status,
-                EXTRACT(EPOCH FROM ar.marked_at)::bigint as marked_at,
-                EXTRACT(EPOCH FROM ev.time)::bigint as event_time,
-                s.name as session_name,
-                fm.child_name
-            FROM attendance_records ar
-            JOIN events ev ON ar.event_id = ev.id
-            JOIN session_events se ON se.event_id = ev.id
-            JOIN sessions s ON se.session_id = s.id
-            JOIN family_members fm ON ar.student_id = fm.id
-            WHERE fm.family_id = ?
-            ORDER BY ar.marked_at DESC
-            LIMIT ?
-        };
-
-        return $db->query($sql, $parent_id, $limit)->hashes->to_array;
+        return $db->query(q{
+            SELECT x.mark AS status, fm.child_name, r.name AS session_name,
+                   to_char(ev.time AT TIME ZONE l.time_zone, 'Mon DD, HH12:MI AM') AS event_time,
+                   to_char(x.recorded_at AT TIME ZONE l.time_zone, 'Mon DD') AS marked_on
+              FROM entitlement_uses x
+              JOIN entitlements e ON e.id = x.entitlement_id AND e.payer_user_id = ?
+              JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
+              JOIN events ev ON ev.id = x.event_id
+              JOIN locations l ON l.id = ev.location_id
+              JOIN resources r ON r.id = x.occurrence_id
+             ORDER BY x.recorded_at DESC, x.event_id
+             LIMIT ?
+        }, $parent_id, $parent_id, $limit)->hashes->to_array;
     }
 }

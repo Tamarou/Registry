@@ -1,5 +1,5 @@
-# ABOUTME: Regression tests that dashboard widgets rendering DateTime->from_epoch survive real timestamp data.
-# ABOUTME: Postgres returns timestamp columns as strings; queries must EXTRACT(EPOCH) so templates do not 500 (#217).
+# ABOUTME: Regression tests that dashboard widgets render real timestamp data: the admin waitlist, and the parent's messages and days.
+# ABOUTME: Postgres returns timestamps as strings, so epochs are extracted for DateTime and the parent's days are formatted in each location's zone (#217).
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -13,7 +13,8 @@ use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::Family;
 use Registry::DAO::WaitlistEntry;
-use Test::Registry::Sessions qw( make_session session_offer );
+use Registry::PriceOps::Hold;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Test::Registry::AdminData qw( family_with_child paid_booking );
 use Registry::DAO::Message;
 
@@ -94,6 +95,30 @@ subtest 'parent dashboard renders recent message (sent_at)' => sub {
     $tp->get_ok('/parent/dashboard')
       ->status_is(200)
       ->content_like(qr/Timestamp Notice/, 'shows the sent message');
+};
+
+# --- A booking and an offered place in Auckland, where UTC is another day ---
+my $db      = $dao->db;
+my $nz      = make_session( $db, name => 'Auckland Booking', time_zone => 'Pacific/Auckland',
+    days => [qw( 2027-06-07 2027-06-08 )], teacher_id => $teacher->id );
+book_child( $db, $nz, session_offer( $db, $nz ), $parent->id, $child->id );
+
+my $queue = make_session( $db, name => 'Auckland Queue', time_zone => 'Pacific/Auckland',
+    waitlist => { kind => 'queue', offer_hold_hours => 12 }, teacher_id => $teacher->id );
+my $workflow = $db->insert( 'workflows', { slug => 'ts-offer', name => 'Timestamp offer' }, { returning => 'id' } )->hash->{id};
+my $run      = $db->insert( 'workflow_runs', { workflow_id => $workflow }, { returning => 'id' } )->hash->{id};
+my $hold     = Registry::PriceOps::Hold->place( $db, {
+    resource_id => $queue->id, units => 1, workflow_run_id => $run, expires_at => \"clock_timestamp() + interval '12 hours'",
+} );
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $child->id, payer_user_id => $parent->id } )
+    ->offer( $db, $hold->id, $run );
+
+subtest 'parent dashboard renders a booking\'s days and an offer\'s deadline in the location\'s zone' => sub {
+    $tp->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like(qr/Auckland Booking/, 'shows the booking')
+      ->content_like(qr/2027-06-07 to 2027-06-08/, 'its days are Auckland\'s, not the 6th UTC')
+      ->content_like(qr/Auckland Queue/, 'shows the offered place')
+      ->content_like(qr{until [^<]*\(Pacific/Auckland\)}, 'the offer\'s deadline names the location\'s zone');
 };
 
 done_testing();

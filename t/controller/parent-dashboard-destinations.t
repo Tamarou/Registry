@@ -1,5 +1,5 @@
 # ABOUTME: Controller tests that every link the parent dashboard offers reaches a real page.
-# ABOUTME: Follows the hrefs the templates actually render -- drop, transfer, and browse programs.
+# ABOUTME: Follows the hrefs the templates actually render: browse programs, and Drop and Transfer into the entitlement workflows.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -9,15 +9,22 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw(authenticate_as import_all_workflows days_from_now);
-use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Fixtures;
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Helpers qw(authenticate_as import_all_workflows join_tenant);
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
+use Registry::Controller::ParentDashboard;
+use Registry::Service::Stripe;
+use Mojo::Promise;
+use Time::HiRes qw( time );
 use Mojolicious::Routes::Match;
 use Mojo::URL;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 
@@ -25,34 +32,11 @@ my $t = Test::Registry::Mojo->new('Registry');
 # Pin the controller's dao() to the seeded test schema regardless of tenant.
 $t->app->helper(dao => sub { $dao });
 
-# --- Seed one published program a parent can browse and enrol in -----------
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
-    name => 'Kiln Room', slug => 'kiln-room',
-    address_info => { street => '2 Elm', city => 'Orlando', state => 'FL' },
-    metadata => {},
-});
-my $program = $dao->create(Project => {
-    status => 'published', name => 'Wheel Throwing Camp',
-    program_type_slug => 'summer-camp', metadata => {},
-});
-my $teacher = $dao->create(User => { username => 'dest_teacher', user_type => 'staff' });
-my $session = $dao->create(Session => {
-    name => 'Wheel Week 1',
-    start_date => days_from_now(-30), end_date => days_from_now(30),
-    status => 'published', capacity => 12, metadata => {},
-});
-my $event = $dao->create(Event => {
-    time => days_from_now(-3) . ' 09:00:00', duration => 420,
-    location_id => $location->id, project_id => $program->id,
-    teacher_id => $teacher->id, capacity => 12, metadata => {},
-});
-$session->add_events($dao->db, $event->id);
-
 my $parent = $dao->create(User => {
     username => 'dest_parent', name => 'Destination Parent',
     user_type => 'parent', email => 'dest@example.com',
 });
-my $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
+my $child = Registry::DAO::Family->add_child($db, $parent->id, {
     child_name => 'Destination Kid', birth_date => '2017-01-01', grade => '4',
     medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
 });
@@ -80,7 +64,7 @@ sub dispatch_of ($href) {
 
 subtest 'empty dashboard sends a parent to the storefront, not the removed /school' => sub {
     $t->get_ok('/parent/dashboard')->status_is(200)
-      ->content_like(qr/No Active Enrollments/, 'parent has nothing enrolled yet');
+      ->content_like(qr/No Active Bookings/, 'parent has nothing booked yet');
 
     my $href = link_named('Browse Programs');
     ok $href, 'empty state offers a Browse Programs link';
@@ -114,13 +98,11 @@ subtest 'waitlist status page renders and its storefront link works' => sub {
       ->element_exists('div.landing-page', 'destination renders the storefront landing page');
 };
 
-# --- Now give the parent something to drop or transfer ---------------------
-my $enrollment = Registry::DAO::Enrollment->create($dao->db, {
-    session_id       => $session->id,
-    family_member_id => $child->id,
-    parent_id        => $parent->id,
-    status           => 'active',
-});
+# --- Now give the parent a booking to drop or transfer ----------------------
+my $session = make_session( $db, name => 'Wheel Week 1' );
+my $version = session_offer( $db, $session, policies => {
+    refund => { kind => 'none' }, change => { kind => 'window', window_hours => 48, fee_cents => 0, targets => 'same_offer' } } );
+my $booking = book_child( $db, $session, $version, $parent->id, $child->id );
 
 # The newest run of a workflow is the one the request under test just started.
 sub latest_run_for ($slug) {
@@ -131,111 +113,76 @@ sub latest_run_for ($slug) {
 # Both links are followed to the page they open, not just checked against the
 # routing table: the first step of either workflow reads the acting user off the
 # run, which nothing but the controller can put there.
-subtest 'Drop link enters the drop workflow on the enrollment it names' => sub {
-
+subtest 'drop and transfer lead to the entitlement workflows' => sub {
     $t->get_ok('/parent/dashboard')->status_is(200)
-      ->content_like(qr/Wheel Week 1/, 'dashboard lists the active enrollment');
+      ->content_like(qr/Wheel Week 1/, 'dashboard lists the booking')
+      ->content_like(qr/Destination Kid/, 'under the child');
 
-    my $href = link_named('Drop');
-    ok $href, 'dashboard offers a Drop link';
+    my $drop = link_named('Drop');
+    ok $drop, 'dashboard offers a Drop link';
+    my $to = dispatch_of($drop);
+    is $to->{controller}, 'workflows',          'Drop link routes to the workflow controller';
+    is $to->{action},     'index',              'Drop link starts a workflow rather than resuming a step';
+    is $to->{workflow},   'entitlement-refund', 'Drop link names the refund workflow';
+    is Mojo::URL->new($drop)->query->param('entitlement_id'), $booking->id, 'Drop link carries this booking';
 
-    my $to = dispatch_of($href);
-    is $to->{controller}, 'workflows',           'Drop link routes to the workflow controller';
-    is $to->{action},     'index',               'Drop link starts a workflow rather than resuming a step';
-    is $to->{workflow},   'parent-drop-request', 'Drop link names the drop workflow';
+    my $transfer = link_named('Transfer');
+    ok $transfer, 'dashboard offers a Transfer link';
+    $to = dispatch_of($transfer);
+    is $to->{controller}, 'workflows',          'Transfer link routes to the workflow controller';
+    is $to->{action},     'index',              'Transfer link starts a workflow rather than resuming a step';
+    is $to->{workflow},   'entitlement-change', 'Transfer link names the change workflow';
+    is Mojo::URL->new($transfer)->query->param('entitlement_id'), $booking->id, 'Transfer link carries this booking';
 
-    # The enrollment has to travel with the link: the first step reads it from
-    # the run data the query string seeds.
-    is Mojo::URL->new($href)->query->param('enrollment_id'), $enrollment->id,
-      'Drop link carries this enrollment id';
-
-    # The screen the parent lands on is the one the run is WAITING on, not the
-    # step it has already completed. The link carries the enrollment, the
-    # selection step completes on arrival, and the reason screen is what is left
-    # to do -- which is what this subtest's own name says should happen.
-    #
-    # This asserted 'Select Enrollment to Drop': the finished step, re-rendered,
-    # with its form aimed at itself. Posting that form died on "Wrong step
-    # expected collect-reason", so every parent who pressed Drop and then
-    # Continue got an error page.
-    $t->get_ok($href)->status_is(200)
-      ->text_is( 'h1' => 'Reason for Drop Request',
-        'Drop destination renders the step the run is waiting on' );
-
-    # child_name is the step's own work: it comes from the family_members row
-    # the ownership check matched, and no part of the request carried it.
-    my $run = latest_run_for('parent-drop-request');
-    is $run->data->{enrollment_id}, $enrollment->id,
-      'run is positioned on the enrollment the link named';
-    is $run->data->{child_name}, 'Destination Kid',
-      'first step resolved the child through its ownership check';
-};
-
-subtest 'Transfer link enters the transfer workflow on the enrollment it names' => sub {
-    $t->get_ok('/parent/dashboard')->status_is(200);
-
-    my $href = link_named('Transfer');
-    ok $href, 'dashboard offers a Transfer link';
-
-    my $to = dispatch_of($href);
-    is $to->{controller}, 'workflows',               'Transfer link routes to the workflow controller';
-    is $to->{action},     'index',                   'Transfer link starts a workflow rather than resuming a step';
-    is $to->{workflow},   'parent-transfer-request', 'Transfer link names the transfer workflow';
-
-    is Mojo::URL->new($href)->query->param('enrollment_id'), $enrollment->id,
-      'Transfer link carries this enrollment id';
-
-    # Same as the drop link above: the enrollment travels with the link, the
-    # selection step completes on arrival, and what remains is choosing where to
-    # move to.
-    $t->get_ok($href)->status_is(200)
-      ->text_is( 'h1' => 'Select Target Session',
-        'Transfer destination renders the step the run is waiting on' );
-
-    my $run = latest_run_for('parent-transfer-request');
-    is $run->data->{enrollment_id}, $enrollment->id,
-      'run is positioned on the enrollment the link named';
-    is $run->data->{child_name}, 'Destination Kid',
-      'first step resolved the child through its ownership check';
-};
-
-# The acting user is derived from the session, so a request that names a
-# different one has to be ignored -- the drop step uses it as the family_id its
-# ownership check matches on. user[id] is the form the bracket rebuild would
-# turn back into that hashref, which is why it is sent alongside user_id.
-subtest 'a request cannot act on another family by naming its owner' => sub {
-    my $other_parent = $dao->create(User => {
-        username => 'other_parent', name => 'Other Parent',
-        user_type => 'parent', email => 'other@example.com',
-    });
-    my $other_child = Registry::DAO::Family->add_child($dao->db, $other_parent->id, {
-        child_name => 'Other Kid', birth_date => '2017-01-01', grade => '4',
-        medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
-    });
-    my $other_enrollment = Registry::DAO::Enrollment->create($dao->db, {
-        session_id       => $session->id,
-        family_member_id => $other_child->id,
-        parent_id        => $other_parent->id,
-        status           => 'active',
-    });
-
-    # A fresh visit, so the workflow starts a new run instead of resuming the
-    # one the Drop subtest left in the session.
+    # The booking travels with the link, so the choosing step completes on arrival.
+    $t->get_ok($drop)->status_is(200);
+    is latest_run_for('entitlement-refund')->data->{refund_entitlement_id}, $booking->id,
+        'the refund run is positioned on the booking the link named';
     $t->reset_session;
-    my $url = Mojo::URL->new('/parent-drop-request')->query(
-        enrollment_id => $other_enrollment->id,
-        user_id       => $other_parent->id,
-        'user[id]'    => $other_parent->id,
-    );
-    $t->get_ok($url)->status_is(200)
-      ->content_unlike(qr/Enrollment selected/,
-        'the page never confirms a selection it refused');
+    authenticate_as( $t, $parent );
+    $t->get_ok($transfer)->status_is(200);
+    is latest_run_for('entitlement-change')->data->{change_entitlement_id}, $booking->id,
+        'the change run is positioned on the booking the link named';
+};
 
-    my $run = latest_run_for('parent-drop-request');
-    is $run->data->{user}{id}, $parent->id,
-      'run acts as the signed-in parent, not the owner the request named';
-    is $run->data->{enrollment_id}, undef,
-      'the other family enrollment was never selected';
+subtest 'a booking with a request waiting offers neither link' => sub {
+    Registry::DAO::EntitlementRequest->open( $db, {
+        entitlement_id => $booking->id, kind => 'refund', workflow_run_id => latest_run_for('entitlement-refund')->id,
+        outcome => {}, requested_by => $parent->id,
+    } );
+    $t->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like(qr/drop request is waiting/, 'the parent is told it waits');
+    is link_named('Drop'),     undef, 'no Drop link';
+    is link_named('Transfer'), undef, 'no Transfer link';
+};
+
+subtest 'a past due booking renders without a pay link when Stripe gives none' => sub {
+    my $ic = instalment_checkout( $db, parent => $parent->id );
+    $ic->{entitlement}->mark_past_due( $db, 'in_dest_1' );
+    $t->get_ok('/parent/dashboard')->status_is(200)
+      ->content_like(qr/payment has been missed/, 'the missed payment is shown')
+      ->content_like(qr/pay link in the email/, 'with no link, the parent is pointed at the email');
+};
+
+# Real promises, one answered and one that never settles: the lookup gives back the answered
+# link inside the wait, and does not wait on the other.
+subtest 'a slow pay link lookup does not hold the dashboard' => sub {
+    my $links;
+    my $start = time;
+    Registry::Controller::ParentDashboard->links_within( 0.3, {
+        in_fast => Mojo::Promise->resolve( { status => 'open', hosted_invoice_url => 'https://invoice.stripe.com/i/fast' } ),
+        in_slow => Mojo::Promise->new,
+        in_paid => Mojo::Promise->resolve( { status => 'paid', hosted_invoice_url => 'https://invoice.stripe.com/i/paid' } ),
+        in_gone => Mojo::Promise->reject('no such invoice'),
+    }, sub ( $id, $err ) { is $id, 'in_gone', 'a failed lookup is reported' } )->then( sub ($got) { $links = $got } )->wait;
+    cmp_ok time - $start, '<', 2.5, 'it returns within the wait, not when Stripe answers';
+    is_deeply $links, { in_fast => 'https://invoice.stripe.com/i/fast' }, 'with only the open invoice that came back';
+};
+
+subtest 'the old drop, transfer and available-sessions routes are gone' => sub {
+    $t->post_ok('/parent/dashboard/drop_enrollment')->status_is(404);
+    $t->post_ok('/parent/dashboard/request_transfer')->status_is(404);
+    $t->get_ok('/api/sessions/available')->status_is(404);
 };
 
 done_testing;

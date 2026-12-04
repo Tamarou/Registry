@@ -155,6 +155,17 @@ subtest 'unpaid on day eight ends unpaid and frees the seat' => sub {
     is admin_alerts($s), $alerts + 1, 'and alerts no one again';
 };
 
+subtest 'a missed payment with no invoice link says nothing about a link' => sub {
+    my $s = setup( { kind => 'grace', days => 7 } );
+    my $mail = scalar @{ payer_mail($s) };
+    deliver( 'invoice.payment_failed', invoice( $s, hosted_invoice_url => undef ), created => time - 86400 );
+    my @new = @{ payer_mail($s) }[ $mail .. $#{ payer_mail($s) } ];
+    is scalar(@new), 1, 'the payer is emailed' or return;
+    like $new[0]{message}, qr/could not be collected/, 'it says the payment failed';
+    unlike $new[0]{message}, qr/Pay it here|here: \./, 'and does not send them to a link that is not there';
+    like $new[0]{message}, qr/place ends/, 'but still gives the deadline';
+};
+
 subtest 'an unpaid place inside its grace is left alone' => sub {
     my $s = setup( { kind => 'grace', days => 7 } );
     missed( $s, 6 );

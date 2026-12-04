@@ -117,6 +117,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 name    => $name,
                 subject => $subject,
                 body    => $message,
+                # A payment or booking message can carry the link to act on it.
+                pay_link => $meta->{pay_link} // '',
+                run_url  => $meta->{run_url}  // '',
             );
         }
         if ($type eq 'magic_link_login' || $type eq 'magic_link_invite') {
@@ -147,10 +150,13 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'enrollment_confirmation') {
             return (
-                name       => $name,
-                event      => $meta->{event_name}    // '',
-                start_date => $meta->{start_date}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                first_day    => $meta->{first_day}     // '',
+                last_day     => $meta->{last_day}      // '',
+                amount       => $meta->{amount}        // '',
+                location     => $meta->{location_name} // '',
                 # A session cart's: each child's booking, in words.
                 lines      => ref $meta->{lines} eq 'ARRAY' ? $meta->{lines} : [],
             );
@@ -169,10 +175,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'waitlist_joined') {
             return (
-                name       => $name,
-                child_name => $meta->{child_name}    // '',
-                event      => $meta->{event_name}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                location     => $meta->{location_name} // '',
                 # Only asserted where it is true. The same queueing point also
                 # serves a child demoted from a paid seat, whose parent WAS
                 # charged and is being refunded -- telling them nothing had been
@@ -184,17 +190,17 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         if ($type eq 'waitlist_offered') {
             return (
                 name       => $name,
-                child_name => $meta->{child_name} // '',
-                event      => $meta->{event_name} // '',
-                deadline   => $meta->{deadline}   // '',
-                url        => $meta->{url}        // '',
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
+                deadline     => $meta->{deadline}     // '',
+                run_url      => $meta->{run_url}      // '',
             );
         }
         if ($type eq 'waitlist_lapsed') {
             return (
                 name       => $name,
-                child_name => $meta->{child_name} // '',
-                event      => $meta->{event_name} // '',
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
             );
         }
         return (name => $name);
@@ -707,7 +713,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             message  => 'We have added you to the waitlist.',
             metadata => {
                 session_id      => $session_id,
-                event_name      => $session->name,
+                session_name    => $session->name,
                 location_name   => $location_name,
                 child_id        => $child_id,
                 child_name      => $child_name,
@@ -755,8 +761,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             message  => 'Your enrollment has been confirmed.',
             metadata => {
                 session_id    => $session_id,
-                event_name    => $session->name,
-                start_date    => $session->start_date,
+                session_name  => $session->name,
+                first_day     => $session->start_date,
+                last_day      => $session->end_date,
                 location_name => $location_name,
                 child_id      => $child_id,
                 enrollment_id => $enrollment_id,
