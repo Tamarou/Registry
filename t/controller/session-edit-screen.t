@@ -1,5 +1,5 @@
-# ABOUTME: The session edit screen is reachable, role-guarded, and applies all three fields.
-# ABOUTME: Before #419 the only session route in the application was the publish toggle.
+# ABOUTME: The session edit screen acts on a session resource: capacity and the waitlist, role-guarded.
+# ABOUTME: The id in its routes is the resource's; the price is an offer's and is not edited here.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -9,15 +9,10 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
-use Test::Registry::Helpers qw(join_tenant);
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
-use Registry::DAO::PricingPlan;
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::Family;
+use Registry::DAO::Resource;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -27,109 +22,95 @@ my $db = $dao->db;
 my $admin = $dao->create( User => {
     username => 'ses_admin', name => 'Ses Admin', user_type => 'admin',
     email => 'ses_admin@test.local', password => 'x' } );
+my $staff = $dao->create( User => {
+    username => 'ses_staff', name => 'Ses Staff', user_type => 'staff',
+    email => 'ses_staff@test.local', password => 'x' } );
 my $parent = $dao->create( User => {
     username => 'ses_parent', name => 'Ses Parent', user_type => 'parent',
     email => 'ses_parent@test.local' } );
 
-my $n = 0;
-sub a_session ( $capacity = 10 ) {
-    $n++;
-    my $loc = Registry::DAO::Location->create( $db, { time_zone => 'America/New_York',
-        name => "SES Loc $n$$", slug => "ses_loc_$n$$", address_info => {}, metadata => {} } );
-    my $proj = Registry::DAO::Project->create( $db, {
-        name => "SES Proj $n$$", status => 'published',
-        program_type_slug => 'summer-camp', metadata => {} } );
-    my $teacher = $dao->create( User => {
-        username => "ses_t_$n$$", name => 'SES T', user_type => 'staff',
-        email => "ses_t_$n$$\@test.local" } );
-    my $event = Registry::DAO::Event->create( $db, {
-        location_id => $loc->id, project_id => $proj->id, teacher_id => $teacher->id,
-        time => \'NOW()', duration => 60, capacity => $capacity, metadata => {} } );
-    my $s = Registry::DAO::Session->create( $db, {
-        name => "SES Session $n$$", status => 'published',
-        capacity => $capacity, waitlist_enabled => 1, metadata => {} } );
-    $s->add_events( $db, $event->id );
-    return $s;
-}
-sub reload ($s) { Registry::DAO::Session->find( $db, { id => $s->id } ) }
+sub reload ($s) { Registry::DAO::Resource->find( $db, { id => $s->id } ) }
 
-sub as_admin () {
+sub as ( $user, $role = undef ) {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
-    join_tenant( $dao, $admin );
-    authenticate_as( $t, $admin );
+    join_tenant( $dao, $user, $role );
+    authenticate_as( $t, $user );
     return $t;
 }
 
-subtest 'the screen renders the three editable fields' => sub {
-    my $session = a_session(10);
-    Registry::DAO::PricingPlan->create( $db, {
-        session_id => $session->id, plan_name => 'Standard',
-        plan_type => 'standard', amount_cents => 5000 } );
+my $n = 0;
+sub hold_seats ( $session, $count ) {
+    my $version = session_offer( $db, $session );
+    for ( 1 .. $count ) {
+        my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
+            child_name => 'SES Kid ' . ++$n, birth_date => '2015-01-01', grade => '4',
+            medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+        book_child( $db, $session, $version, $parent->id, $child->id );
+    }
+}
 
-    my $t = as_admin();
-    $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_is(200)
-      ->content_like( qr/name="capacity"/,        'capacity' )
-      ->content_like( qr/name="price_cents"/,     'price' )
+subtest 'the screen renders the editable fields' => sub {
+    my $session = make_session( $db, capacity => 10 );
+    as($admin)->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_is(200)
+      ->content_like( qr/name="capacity"/,         'capacity' )
       ->content_like( qr/name="waitlist_enabled"/, 'the waitlist toggle' )
-      ->content_like( qr/\$50\.00/, 'and shows the current price as money' );
+      ->content_like( qr/name="offer_hold_hours"/, 'and how long an offered seat is held' )
+      ->content_like( qr/\Q@{[ $session->name ]}\E/, 'under the session\'s name' );
 };
 
-subtest 'saving applies all three' => sub {
-    my $session = a_session(10);
-    Registry::DAO::PricingPlan->create( $db, {
-        session_id => $session->id, plan_name => 'Standard',
-        plan_type => 'standard', amount_cents => 5000 } );
-
-    my $t = as_admin();
+subtest 'the waitlist can be edited' => sub {
+    my $session = make_session( $db, capacity => 10 );
+    my $t = as($admin);
     $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => {
-        capacity => 25, price_cents => 7500 } )->status_is(302);
+        capacity => 25, waitlist_enabled => 1, offer_hold_hours => 6 } )->status_is(302);
 
     my $fresh = reload($session);
     is $fresh->capacity, 25, 'capacity saved';
-    is $fresh->waitlist_enabled, 0,
-        'an unticked checkbox turns the waitlist off, rather than being ignored';
+    is_deeply $fresh->waitlist, { kind => 'queue', offer_hold_hours => 6 }, 'the waitlist is a queue holding offers six hours';
 
-    my $plans = Registry::DAO::PricingPlan->get_pricing_plans( $db, $session->id );
-    my ($current) = grep { !defined $_->superseded_at } @$plans;
-    is $current->amount_cents, 7500, 'the price was revised';
-};
-
-subtest 'the enrolled floor is shown before it is hit' => sub {
-    my $session = a_session(10);
-    for ( 1 .. 3 ) {
-        $n++;
-        my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
-            child_name => "SES Kid $n", birth_date => '2015-01-01', grade => '4',
-            medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
-        Registry::DAO::Enrollment->create( $db, {
-            session_id => $session->id, student_id => $child->id,
-            parent_id => $parent->id, status => 'active' } );
-    }
-
-    my $t = as_admin();
     $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_is(200)
-      ->content_like( qr/id="enrolled-floor"/, 'the floor is stated on the page' )
-      ->content_like( qr/cannot go below 3/,   'with the number' );
+      ->content_like( qr/checked/, 'and the screen shows it ticked' );
 
-    # And refused if attempted anyway, with the count in the message.
-    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => {
-        capacity => 1, waitlist_enabled => 1 } )->status_is(302);
-    is reload($session)->capacity, 10, 'capacity unchanged';
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 25 } )->status_is(302);
+    is_deeply reload($session)->waitlist, { kind => 'none' },
+        'an unticked checkbox turns the waitlist off, rather than being ignored';
 };
 
-subtest 'a parent cannot reach it' => sub {
-    my $session = a_session(10);
-    my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->helper( dao => sub { $dao } );
-    join_tenant( $dao, $parent );
-    authenticate_as( $t, $parent );
+subtest 'the held seats are shown before they are hit' => sub {
+    my $session = make_session( $db, capacity => 10 );
+    hold_seats( $session, 3 );
 
+    my $t = as($admin);
+    $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_is(200)
+      ->content_like( qr/id="held-floor"/,   'the floor is stated on the page' )
+      ->content_like( qr/cannot go below 3/, 'with the number' );
+
+    # And refused if attempted anyway, with the sentence flashed.
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 1 } )->status_is(302);
+    is reload($session)->capacity, 10, 'capacity unchanged';
+    $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")
+      ->content_like( qr/Capacity cannot go below 3, the seats already held\./, 'the refusal is a sentence on the screen' );
+};
+
+subtest 'an id that is not a session is not found' => sub {
+    my $t = as($admin);
+    $t->post_ok( '/admin/sessions/00000000-0000-0000-0000-000000000000/settings' => form => { capacity => 5 } )->status_is(404);
+    $t->get_ok('/admin/sessions/00000000-0000-0000-0000-000000000000/edit')->status_is(302, 'the screen sends you back');
+    my $other = Registry::DAO::Resource->create( $db, { name => 'Not a session', kind => 'finite', capacity => 4 } );
+    $t->post_ok( "/admin/sessions/@{[ $other->id ]}/settings" => form => { capacity => 9 } )->status_is(404, 'a resource without days is no session');
+    is reload($other)->capacity, 4, 'and is not changed';
+};
+
+subtest 'staff can edit it and a parent cannot reach it' => sub {
+    my $session = make_session( $db, capacity => 10 );
+    as( $staff, 'staff' )->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 14 } )->status_is(302);
+    is reload($session)->capacity, 14, 'staff run a session';
+
+    my $t = as($parent);
     $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_isnt(200);
-    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => {
-        capacity => 99 } );
-    is reload($session)->capacity, 10,
-        'and cannot change it by posting past the screen';
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 99 } );
+    is reload($session)->capacity, 14, 'and cannot change it by posting past the screen';
 };
 
 done_testing;
