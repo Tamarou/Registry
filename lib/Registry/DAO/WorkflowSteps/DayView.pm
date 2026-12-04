@@ -68,7 +68,7 @@ class Registry::DAO::WorkflowSteps::DayView :isa(Registry::DAO::WorkflowSteps::R
             $o->{capacity} = $resource->capacity;
             $o->{held}     = $resource->capacity - $resource->free_units($db);
             $o->{bookings} = $db->query( qq{
-                SELECT e.id, coalesce(up.name, u.username) AS booker, count(*) AS seats,
+                SELECT e.id, coalesce(up.name, u.username, fm.child_name) AS booker, count(*) AS seats,
                        count(*) / ov.units_per_acceptance AS count,
                        EXISTS (SELECT 1 FROM entitlement_uses x
                                 WHERE x.entitlement_id = e.id AND x.event_id = ? AND x.mark = 'present') AS present
@@ -76,9 +76,10 @@ class Registry::DAO::WorkflowSteps::DayView :isa(Registry::DAO::WorkflowSteps::R
                   JOIN entitlements e ON e.id = eu.entitlement_id
                   JOIN offer_versions ov ON ov.id = e.offer_version_id
                   LEFT JOIN users u ON u.id = e.holder_user_id
+                  LEFT JOIN family_members fm ON fm.id = e.holder_family_member_id
                   LEFT JOIN user_profiles up ON up.user_id = u.id
                  WHERE eu.resource_id = ? AND $in_effect
-                 GROUP BY e.id, eu.resource_id, up.name, u.username, ov.units_per_acceptance
+                 GROUP BY e.id, eu.resource_id, up.name, u.username, fm.child_name, ov.units_per_acceptance
                  ORDER BY booker
             }, $resource->event_id, $o->{id} )->hashes->to_array;
             push $page{occurrences}->@*, $o;

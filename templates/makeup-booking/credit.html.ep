@@ -1,0 +1,45 @@
+%# ABOUTME: makeup-booking's first screen: staff search a child by name and choose one of that child's open make-up credits.
+%# ABOUTME: Lists what ChooseMakeupCredit offers; a credit that holds a seat already is not listed.
+% extends 'layouts/workflow';
+% title 'Find a make-up credit';
+% stash description => 'Find the child, then choose the credit to book.';
+% my $credits = stash('credits') // [];
+
+% if (my @errors = @{ stash('errors') // [] }) {
+<div class="alert alert-error" role="alert">
+  <ul>
+  % for my $error (@errors) {
+    <li><%= ref $error ? $error->{message} : $error %></li>
+  % }
+  </ul>
+</div>
+% }
+
+<form method="GET" action="<%= url_for('workflow_index', workflow => 'makeup-booking') %>">
+  <div class="form-group">
+    <label class="form-label" for="q">Child's name</label>
+    <input class="form-input" type="text" id="q" name="q" value="<%= stash('q') // '' %>">
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-secondary">Search</button>
+  </div>
+</form>
+
+<form method="POST" action="<%= $action %>">
+  % if (@$credits) {
+  <fieldset>
+    <legend>Make-up credits</legend>
+    % for my $c (@$credits) {
+    <div>
+      <input type="radio" id="credit-<%= $c->{id} %>" name="credit_id" value="<%= $c->{id} %>" required>
+      <label for="credit-<%= $c->{id} %>"><%= $c->{child_name} %>: <%= $c->{offer} %>, good until <%= $c->{ends} %></label>
+    </div>
+    % }
+  </fieldset>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+  % } else {
+  <p>No make-up credits to book.</p>
+  % }
+</form>
