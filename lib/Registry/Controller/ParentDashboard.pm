@@ -79,17 +79,25 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
         my $tenant = Registry::DAO::Tenant->find($self->dao('registry')->db, { slug => $self->tenant });
         my $stripe = eval { Registry::Service::Stripe->from_env->for_account($tenant->stripe_connect_account_id) }
             or return Mojo::Promise->resolve({});
-        # A slow Stripe must not hold the page: whatever has come back by the deadline is shown,
-        # and the rest read "use the pay link in the email".
+        return __PACKAGE__->links_within( $PAY_LINK_WAIT,
+            { map { $_ => $stripe->retrieve_invoice_async($_) } @$invoice_ids },
+            sub ( $id, $err ) { $self->app->log->warn("parent dashboard: invoice $id not read: $err") } );
+    }
+
+    # A promise of { invoice id => pay link } from $lookups, { invoice id => promise of Stripe's
+    # invoice }, for the invoices Stripe reports open. A slow Stripe must not hold the page:
+    # whatever has settled by $wait seconds is returned, and the rest are left out.
+    # $failed->($id, $error) is told of each lookup that fails.
+    sub links_within ( $class, $wait, $lookups, $failed = sub { } ) {
         my %links;
-        my @lookups = map {
+        my @settled = map {
             my $id = $_;
-            $stripe->retrieve_invoice_async($id)->then(
+            $lookups->{$id}->then(
                 sub ($invoice) { $links{$id} = $invoice->{hosted_invoice_url}
                     if ( $invoice->{status} // '' ) eq 'open' && $invoice->{hosted_invoice_url} },
-                sub ($err) { $self->app->log->warn("parent dashboard: invoice $id not read: $err") } );
-        } @$invoice_ids;
-        return Mojo::Promise->race( Mojo::Promise->all(@lookups), Mojo::Promise->timer($PAY_LINK_WAIT) )
+                sub ($err) { $failed->( $id, $err ) } );
+        } keys %$lookups;
+        return Mojo::Promise->race( Mojo::Promise->all(@settled), Mojo::Promise->timer($wait) )
             ->then( sub { +{%links} } );
     }
 

@@ -13,6 +13,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
 use DateTime;
+use DBI::Profile;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Family;
 use Registry::DAO::FamilyMember;
@@ -161,14 +162,13 @@ subtest 'paid so far counts a transferred booking\'s whole chain, as paid_cents 
     is $booking->{plan}{paid_cents}, $new->paid_cents($db), 'which is what paid_cents says';
 };
 
-# Counts the statements a block sends, by wrapping the one method every read goes through.
+# Counts the database calls a block makes, with DBI's own profiler.
 sub queries_in ($code) {
-    my $n = 0;
-    no warnings 'redefine';
-    my $query = \&Mojo::Pg::Database::query;
-    local *Mojo::Pg::Database::query = sub { $n++; goto &$query };
+    my $profile = DBI::Profile->new( Path => [] );
+    $db->dbh->{Profile} = $profile;
     $code->();
-    return $n;
+    $db->dbh->{Profile} = undef;
+    return $profile->{Data}[0];
 }
 
 subtest 'a family with many bookings issues a bounded number of queries' => sub {
