@@ -65,7 +65,7 @@ sub occurrence ( $hours, $capacity = 4 ) {
 # $days days: ( the credit, the child's name, the payer ).
 sub credit ( $days = 30 ) {
     my $n       = ++$made;
-    my $session = make_session($db);
+    my $session = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );    # its absence is marked
     my $parent  = member('parent');
     my $name    = "Mabel$n Makeup";
     my $kid     = Registry::DAO::FamilyMember->create( $db,

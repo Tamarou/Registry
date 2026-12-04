@@ -7,7 +7,7 @@
         <h3><%= $event->{metadata}{title} // $event->{program_name} // 'Class Session' %></h3>
     </div>
     <div class="card-body">
-        <p><strong>Time:</strong> <%= $event->{time} // 'TBD' %></p>
+        <p><strong>Time:</strong> <%= $event->{start}{start} %> (<%= $event->{start}{time_zone} %>)</p>
         <p><strong>Location:</strong> <%= $event->{location_name} // 'TBD' %></p>
         <p><strong>Program:</strong> <%= $event->{program_name} // 'TBD' %></p>
         <p><strong>Students:</strong> <%= scalar @$roster %></p>

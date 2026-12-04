@@ -255,7 +255,7 @@ subtest 'a lost dispute on a transferred booking ends the booking it moved to' =
     my $class = $adb->insert( 'projects', { name => 'Mk ' . ++$made, slug => "sdm-mk-$made" }, { returning => 'id' } )->hash->{id};
     my $mk    = Registry::DAO::Offer->create( $adb, { name => 'Make-up ' . $made } )
         ->draft( $adb, offer_terms( undef, class_project_id => $class ) )->publish($adb);
-    my $session = make_session($adb);
+    my $session = make_session( $adb, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );
     my @days    = map { $_->{id} } $session->session_days($adb)->@*;
     my $parent  = person();
     my $kid     = Registry::DAO::FamilyMember->create( $adb,

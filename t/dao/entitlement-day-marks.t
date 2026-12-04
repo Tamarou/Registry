@@ -24,6 +24,9 @@ sub person () { Test::Registry::Fixtures::create_user( $db, { username => 'mark-
 
 my $teacher = person();
 
+# An absence is marked for a day that has begun.
+my %past = ( days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );
+
 # An entitlement holding one seat of $resource under use policy $use, in
 # effect until the resource's last day ends.
 sub booking ( $resource, $use = { kind => 'optional_attendance' } ) {
@@ -57,7 +60,7 @@ sub occurrence () {
 sub marks ($e) { eval { $e->day_marks($db) } // "died: $@" }
 
 subtest 'a session day can be marked absent' => sub {
-    my $session = make_session($db);
+    my $session = make_session( $db, %past );
     my ( undef, $day2 ) = $session->session_days($db)->@*;
     my $makeups = Registry::DAO::Offer->create( $db, { name => 'Make-up day ' . ++$made } );
     my $e = booking( $session, { kind => 'makeup', offer_id => $makeups->id, credit_days => 30 } );
@@ -66,7 +69,7 @@ subtest 'a session day can be marked absent' => sub {
 };
 
 subtest 'a second mark replaces the first' => sub {
-    my $session = make_session($db);
+    my $session = make_session( $db, %past );
     my ( undef, $day2 ) = $session->session_days($db)->@*;
     my $e = booking($session);
     lives_ok { $e->mark_day( $db, $day2->{id}, 'absent',  $teacher ) } 'marked absent';

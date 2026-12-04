@@ -33,7 +33,7 @@ my $parent = Test::Registry::Fixtures::create_user( $db, {
     username => 'reg_parent', name => 'Reg Parent', user_type => 'parent', email => 'reg_parent@test.com' } );
 join_tenant( $dao, $teacher );
 
-my $session = make_session( $db, teacher_id => $teacher->id, days => [ map { days_from_now($_) } 1 .. 2 ] );
+my $session = make_session( $db, teacher_id => $teacher->id, days => [ map { days_from_now($_) } -2 .. -1 ] );
 my ( $monday, $tuesday ) = map { $_->{id} } $session->session_days($db)->@*;
 my $version = session_offer( $db, $session, policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
 

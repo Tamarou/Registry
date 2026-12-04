@@ -37,7 +37,7 @@ class Registry::Controller::TeacherDashboard :isa(Registry::Controller) {
             template => 'teacher/attendance',
             event    => {
                 id            => $event->id,
-                time          => $event->time,
+                start         => $event->local_start($db),
                 duration      => $event->duration,
                 metadata      => $event->metadata || {},
                 location_name => $location ? $location->name : undef,

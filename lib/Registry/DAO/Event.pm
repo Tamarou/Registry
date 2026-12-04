@@ -4,6 +4,7 @@ use Object::Pad;
 class Registry::DAO::Event :isa(Registry::DAO::Object) {
     use Carp         qw( carp );
     use DateTime;
+    use Registry::DAO::Entitlement;
 
 
     field $id :param :reader;
@@ -119,18 +120,20 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         Registry::DAO::Project->find($db, { id => $project_id });
     }
     
-    # Children holding units of its session or occurrence resource, in effect
-    # now, by name: each { entitlement_id, child_name, grade, mark }, where
+    # Children holding units of its session or occurrence resource, as of
+    # the day's start and whose offer records attendance, by name: each { entitlement_id, child_name, grade, mark }, where
     # mark is what has been recorded for this day (present, absent) or undef.
     method roster ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Entitlement;
-        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $held = Registry::DAO::Entitlement->held_at_start_sql( 'e', 'ev' );
         return $db->query( qq{
             SELECT e.id AS entitlement_id, fm.child_name, fm.grade, x.mark
               FROM events ev
               JOIN resources r ON r.id = ev.session_resource_id OR r.event_id = ev.id
-              JOIN entitlements e ON $in_effect
+              JOIN entitlements e ON $held
+              JOIN offer_versions ov ON ov.id = e.offer_version_id
+                                    AND ov.policies->'use'->>'kind' IN ('optional_attendance', 'makeup')
               JOIN family_members fm ON fm.id = e.holder_family_member_id
               LEFT JOIN entitlement_uses x ON x.entitlement_id = e.id AND x.event_id = ev.id
              WHERE ev.id = ? AND EXISTS (SELECT 1 FROM entitlement_units u WHERE u.entitlement_id = e.id AND u.resource_id = r.id)
@@ -139,13 +142,13 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         }, $id )->hashes->to_array;
     }
 
-    # How many children hold a place in event e's session or occurrence, in
-    # effect now: what its roster lists.
+    # How many children hold a place in event e's session or occurrence as of
+    # the event's start, by the same rule as the roster.
     my $ENROLLED_COUNT = q{(
         SELECT count(DISTINCT x.id) FROM entitlement_units u
           JOIN resources r ON r.id = u.resource_id AND (r.id = e.session_resource_id OR r.event_id = e.id)
           JOIN entitlements x ON x.id = u.entitlement_id AND x.holder_family_member_id IS NOT NULL
-           AND x.state = 'active' AND x.in_effect @> now()
+           AND } . Registry::DAO::Entitlement->held_at_start_sql( 'x', 'e' ) . q{
     )};
 
     # Get events for a teacher on a specific date

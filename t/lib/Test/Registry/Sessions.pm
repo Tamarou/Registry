@@ -6,7 +6,7 @@ use warnings;
 package Test::Registry::Sessions;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( make_session session_offer cart_run add_cart_line cart_at_hold held_cart makeup_use book_child );
+our @EXPORT_OK = qw( make_session session_offer cart_run add_cart_line cart_at_hold held_cart makeup_use makeup_occurrence book_child );
 
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
@@ -54,6 +54,18 @@ sub makeup_use ( $db, %o ) {
     my $offer = Registry::DAO::Offer->create( $db, { name => "Make-up offer $n" } )
         ->draft( $db, offer_terms( undef, class_project_id => $class->id ) )->publish($db);
     return { kind => 'makeup', offer_id => $offer->offer_id, credit_days => 30, %o };
+}
+
+# makeup_occurrence($db, $use, $teacher_id): the resource of a new occurrence,
+# tomorrow, of the class that make-up policy $use's credits buy.
+sub makeup_occurrence ( $db, $use, $teacher_id ) {
+    my $class = $db->select( 'offer_versions', 'class_project_id', { offer_id => $use->{offer_id} } )->hash->{class_project_id};
+    my $event = $db->insert( 'events', {
+        project_id => $class, teacher_id => $teacher_id, duration => 60, capacity => 4, status => 'published',
+        location_id => Test::Registry::Fixtures::create_location( $db, { name => 'Make-up room ' . ++$made, slug => 'makeup-room-' . $made } )->id,
+        time => \"now() + interval '1 day'",
+    }, { returning => 'id' } )->hash->{id};
+    return Registry::DAO::Resource->for_occurrence( $db, $event );
 }
 
 # book_child($db, $session, $version, $payer_id, $child_id): the entitlement

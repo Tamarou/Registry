@@ -43,7 +43,7 @@ sub makeup_offer () {
 # A child's booking of a three-day session under use policy $use: ( the
 # entitlement, its day ids, the payer, the child ).
 sub booking ($use) {
-    my $session = make_session($db);
+    my $session = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );    # absences are marked for days that have begun
     my @days    = map { $_->{id} } $session->session_days($db)->@*;
     my $parent  = person();
     my $kid     = Registry::DAO::FamilyMember->create( $db,
@@ -238,7 +238,7 @@ subtest 'a correction racing a booking is refused or the booking fails' => sub {
 };
 
 subtest 'a booking not yet in effect cannot be marked' => sub {
-    my $session = make_session($db);
+    my $session = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );    # absences are marked for days that have begun
     my @days    = map { $_->{id} } $session->session_days($db)->@*;
     my $parent  = person();
     my $kid     = Registry::DAO::FamilyMember->create( $db,
@@ -250,7 +250,7 @@ subtest 'a booking not yet in effect cannot be marked' => sub {
         holder_family_member_id => $kid, payer_user_id => $parent,
         offer_version_id => $version->id, payment_plan_id => 'pay',
         starts_at   => $db->query(q{SELECT (now() + interval '7 days')::text})->array->[0],
-        ends_at     => ( $session->occurrence_window($db) )[1],
+        ends_at     => $db->query(q{SELECT (now() + interval '30 days')::text})->array->[0],
         resource_id => $session->id, units => 1,
     } );
     ok !$e->is_in_effect($db), 'it is not in effect now';
@@ -328,7 +328,7 @@ subtest 'a refund of a transferred booking ends the credits earned before the tr
         class => 'Registry::DAO::WorkflowSteps::ApplyStripeRefund' } );
     my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow->id, slug => 'apply' } );
 
-    my $session = make_session($db);
+    my $session = make_session( $db, days => [qw( 2020-06-01 2020-06-02 2020-06-03 )] );    # absences are marked for days that have begun
     my @days    = map { $_->{id} } $session->session_days($db)->@*;
     my $parent  = person();
     my $kid     = Registry::DAO::FamilyMember->create( $db,

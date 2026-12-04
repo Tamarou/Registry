@@ -28,9 +28,9 @@ my $child    = Registry::DAO::Family->add_child( $db, $parent->id, {
 } );
 
 # Two sessions on the same day, one in the morning and one after lunch, that
-# the child holds a place in. Day-marks are for classes that are on now or
-# soon, so the day is tomorrow.
-my $class_day = days_from_now(1);
+# the child holds a place in. Day-marks are for classes that have begun, so
+# the day is past.
+my $class_day = days_from_now(-2);
 my %event;
 my %booking;
 for my $slot ( [ morning => '09:00' ], [ afternoon => '13:00' ] ) {

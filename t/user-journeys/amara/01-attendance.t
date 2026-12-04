@@ -38,10 +38,11 @@ my $amara = $dao->create(User => {
     user_type => 'staff',
 });
 
-# A session whose first day is today, so it appears on the teacher dashboard.
+# A session whose second day is today, so it appears on the teacher dashboard; its first day, already
+# begun, is the register Amara takes.
 my $db      = $dao->db;
 my $session = make_session( $db, teacher_id => $amara->id, name => "Today's Painting Class",
-    days => [ DateTime->today->ymd, DateTime->today->add( days => 1 )->ymd ] );
+    days => [ DateTime->today->subtract( days => 1 )->ymd, DateTime->today->ymd ] );
 my $day     = $session->session_days($db)->[0]{id};
 my $version = session_offer( $db, $session,
     policies => { refund => { kind => 'none' }, use => makeup_use($db) } );

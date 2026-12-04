@@ -55,8 +55,8 @@ my $parent = $dao->create(User => {
 # A session whose first day is today, with two children holding places in it.
 my $db      = $dao->db;
 my $session = make_session( $db, teacher_id => $teacher->id,
-    days => [ DateTime->today->ymd, DateTime->today->add( days => 1 )->ymd ] );
-my ($event) = $session->session_days($db)->@*;
+    days => [ DateTime->today->subtract( days => 1 )->ymd, DateTime->today->ymd ] );
+my ($yesterday, $event) = $session->session_days($db)->@*;
 my $version = session_offer( $db, $session,
     policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
 for my $name (qw( Ada Bo )) {
@@ -94,7 +94,7 @@ subtest 'GET /teacher/ renders dashboard' => sub {
 # Test 2: GET /teacher/attendance/:event_id lists the roster
 # ============================================================
 subtest 'GET /teacher/attendance/:event_id lists the roster' => sub {
-    $t->get_ok("/teacher/attendance/$event->{id}")->status_is(200)
+    $t->get_ok("/teacher/attendance/$yesterday->{id}")->status_is(200)
       ->text_like( 'title', qr/^Take Attendance/ )
       ->element_count_is( '[data-entitlement-id]', 2 );
 };

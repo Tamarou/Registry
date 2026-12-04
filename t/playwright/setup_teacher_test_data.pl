@@ -44,12 +44,13 @@ my (undef, $teacher_token) = Registry::DAO::MagicLinkToken->generate($db, {
     expires_in => 24,
 });
 
-# A session whose first day is today and the children who hold a place in it.
+# A session whose second day is today (so the dashboard links it) and whose first, already begun, is the register taken;
+# and the children who hold a place in it.
 my $today = DateTime->now->ymd;
 my $sess  = make_session( $db,
     name       => "Today's Painting Class $ts",
     teacher_id => $teacher->id,
-    days       => [ $today, DateTime->now->add( days => 1 )->ymd ],
+    days       => [ DateTime->now->subtract( days => 1 )->ymd, $today ],
 );
 my $evt     = $sess->session_days($db)->[0];
 my $version = session_offer( $db, $sess, policies => { refund => { kind => 'none' }, use => makeup_use($db) } );
