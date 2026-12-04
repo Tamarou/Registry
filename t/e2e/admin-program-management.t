@@ -473,14 +473,21 @@ my $dao = $test_db->db;
 {    # Step 10: Program Communication
     my $morgan = $dao->find( User => { email => 'morgan@afterschoolprograms.org' });
     my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Send welcome message to all STEM parents
+
+    # The families are the ones whose children hold STEM places: each child's booking is an entitlement.
+    require Test::Registry::Sessions;
     require Registry::DAO::Message;
-    
-    my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-        $dao->db, 'session', $stem_session->id
+    my $db      = $dao->db;
+    my $booking = Test::Registry::Sessions::make_session( $db, name => 'STEM Explorers - Fall 2024', capacity => 20 );
+    my $version = Test::Registry::Sessions::session_offer( $db, $booking );
+    Test::Registry::Sessions::book_child( $db, $booking, $version, $_->{parent_id}, $_->{family_member_id} )
+        for $db->select( 'enrollments', [qw( parent_id family_member_id )], { session_id => $stem_session->id, status => 'active' } )->hashes->each;
+
+    # Send welcome message to all STEM parents
+    my $recipients = Registry::DAO::Message->recipients_for(
+        $db, { scope => 'session', id => $booking->id }
     );
-    
+
     my @recipient_ids = map { $_->{id} } @$recipients;
     
     my $welcome_message = Registry::DAO::Message->send_message($dao->db, {
@@ -509,7 +516,7 @@ Program Director
         },
         message_type => 'announcement',
         scope => 'session',
-        scope_id => $stem_session->id
+        scope_id => $booking->id
     }, \@recipient_ids, send_now => 1);
     
     ok $welcome_message, 'Welcome message sent to all parents';
