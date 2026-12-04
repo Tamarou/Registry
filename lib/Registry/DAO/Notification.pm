@@ -28,7 +28,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -91,6 +91,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'passkey_removed'     if $type eq 'passkey_removed';
         return 'enrollment_confirmation' if $type eq 'enrollment_confirmation';
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
+        return 'waitlist_offered'        if $type eq 'waitlist_offered';
+        return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
         return '';  # unknown types use fallback
@@ -176,6 +178,23 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 # charged and is being refunded -- telling them nothing had been
                 # charged would be a lie in the one message they receive.
                 nothing_charged => $meta->{nothing_charged} ? 1 : 0,
+                position        => $meta->{position},
+            );
+        }
+        if ($type eq 'waitlist_offered') {
+            return (
+                name       => $name,
+                child_name => $meta->{child_name} // '',
+                event      => $meta->{event_name} // '',
+                deadline   => $meta->{deadline}   // '',
+                url        => $meta->{url}        // '',
+            );
+        }
+        if ($type eq 'waitlist_lapsed') {
+            return (
+                name       => $name,
+                child_name => $meta->{child_name} // '',
+                event      => $meta->{event_name} // '',
             );
         }
         return (name => $name);

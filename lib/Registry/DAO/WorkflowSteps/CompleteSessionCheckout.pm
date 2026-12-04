@@ -13,6 +13,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SessionCart;
     use Registry::Job::InstalmentSchedule;
     use Registry::PriceOps::Hold;
@@ -62,16 +63,27 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
                 $line->{hold_id}, $run->id, $line->{resource_id} )->array;
             if ( $held && $held->[0] ) { $hold{$key} = $line->{hold_id}; next }
             $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
-            my $again = eval {
-                Registry::PriceOps::Hold->place( $db, {
-                    resource_id     => $line->{resource_id},
-                    units           => 1,
-                    workflow_run_id => $run->id,
-                    expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
-                } );
-            };
-            if ($again) { $hold{$key} = $again->id; next }
-            die $@ unless $@ =~ /units free/;
+            # Room as the cart reads it: the seat a queue is owed is not taken for a lapsed hold.
+            my ( $again, $err );
+            if ( Registry::DAO::WorkflowSteps::SessionCart->room( $db, $session, $run->data, $run->id ) >= 1 ) {
+                $again = eval {
+                    Registry::PriceOps::Hold->place( $db, {
+                        resource_id     => $line->{resource_id},
+                        units           => 1,
+                        workflow_run_id => $run->id,
+                        expires_at      => \"clock_timestamp() + interval '1 minute'",    # converted below
+                    } );
+                };
+                $err = $@;
+            }
+            if ($again) {
+                # The cart points at the hold that counts the seat, so the seat count sees it as the child's own.
+                my $held_by = ref $run->data->{cart_holds} eq 'HASH' ? $run->data->{cart_holds} : {};
+                $run->update_data( $db, { cart_holds => { %$held_by, $key => $again->id } } );
+                $hold{$key} = $again->id;
+                next;
+            }
+            die $err if $err && $err !~ /units free/;
             $lost{$key} = 'full';
         }
 
@@ -140,6 +152,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             $booked{$key} = $entitlement->id;
         }
         $self->_store_parts( $db, $payment, { map { $_ => $parts{$_} } grep { $booked{$_} } keys %parts } );
+        # A waitlist offer's seat, booked: the entry is accepted (its session is locked above).
+        my $offer = Registry::DAO::WaitlistEntry->offered_or_lapsed_for_run( $db, $run->id );
+        $offer->accept($db) if $offer && $booked{ join ':', $offer->family_member_id, $offer->resource_id };
 
         my $outcome = { booked => \%booked, refunds => \@refunds };
         $run->update_data( $db, { checkout_outcome => $outcome } );

@@ -19,6 +19,7 @@ use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::ProcessWaitlist;
 use Registry::Job::WaitlistExpiration;
+use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
 use Registry::Command::template;
 use Registry::Command::workflow;
@@ -190,6 +191,7 @@ class Registry :isa(Mojolicious) {
         Registry::Job::SupersededRefund->register($self);
         Registry::Job::ProcessWaitlist->register($self);
         Registry::Job::WaitlistExpiration->register($self);
+        Registry::Job::WaitlistOffers->register($self);
 
         # Register CSV renderer for data exports with Text::CSV_XS for proper escaping and streaming
         $self->renderer->add_handler(csv => sub ($renderer, $c, $output, $options) {

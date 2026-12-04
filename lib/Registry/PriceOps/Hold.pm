@@ -17,7 +17,7 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx       = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $resource = Registry::DAO::Resource->locked( $db, $data->{resource_id} );
-        $resource->claim( $db, $data->{units} );
+        $resource->claim( $db, $data->{units}, $data->{workflow_run_id} );
         my $hold = $class->create( $db, $data );
         croak 'a hold must expire after it is placed' unless $hold->expires_later($db);
         # The lifetime it was placed with bounds any extension (OneTimePayment).

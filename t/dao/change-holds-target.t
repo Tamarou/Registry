@@ -12,6 +12,8 @@ use Test::Registry::DB;
 use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
 use Registry::DAO::Offer;
 use Registry::DAO::OfferVersion;
 use Registry::DAO::Entitlement;
@@ -378,6 +380,25 @@ subtest 'last seat taken while holding refused' => sub {
     like "@{ $result->{errors} // [] }", qr/room/, 'then refuses: the seat is gone'
         or diag explain $result;
     is_deeply live_holds($run), [], 'no hold is left behind';
+};
+
+subtest 'a change into a session a child waits for is refused' => sub {
+    my ( $version, $held, $target ) = occurrences( \%WINDOW, 72, 96, { capacity => 4 } );
+    my $e = booking( $version, $held );
+    my ( $run, $chose ) = chosen($e);
+    is_deeply [ map { $_->{id} } $chose->{change_targets}->@* ], [ $target->id ], 'listed while nobody waits';
+
+    # A child joins the line for the target: its free seats are the queue's.
+    $studio->update( 'resources', { waitlist => { -json => { kind => 'queue', offer_hold_hours => 48 } } }, { id => $target->id } );
+    my $payer = person();
+    my $child = Registry::DAO::FamilyMember->create( $studio, { family_id => $payer, child_name => 'Waiter', birth_date => '2016-01-01' } );
+    Registry::DAO::WaitlistEntry->join( $studio,
+        { resource_id => $target->id, family_member_id => $child->id, payer_user_id => $payer } );
+    ok $target->free_units($studio) > 0, 'the target has free seats';
+    my ( undef, $again ) = chosen($e);
+    is_deeply $again->{change_targets}, [], 'but it is no longer listed';
+    ok hold_target( $run, $target )->{errors}, 'and holding it is refused';
+    is_deeply live_holds($run), [], 'no hold is placed';
 };
 
 subtest '2-seat entitlement moves to the held target in one transaction' => sub {

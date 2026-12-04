@@ -1,226 +1,61 @@
+# ABOUTME: Families follow, accept and decline waitlist offers on the queue; only an entry's payer can see or act on it.
+# ABOUTME: Accept goes on to the offer's checkout run; decline gives the seat to the next child at once. No SQL here: the DAO does it.
 use 5.42.0;
 use utf8;
 
 use Object::Pad;
 
 class Registry::Controller::Waitlist :isa(Registry::Controller) {
-    use DateTime;
-    use DateTime::Format::Pg;
-    use Registry::DAO::Waitlist;
+    use Registry::DAO::WaitlistEntry;
 
-    # Show waitlist offer page
+    # The signed-in payer's entry named by the route, or undef: anyone else's
+    # entry, an unknown or malformed id and a signed-out visitor all look the
+    # same, so nothing about an entry leaks.
+    method _entry () {
+        my $user = $self->stash('current_user') or return undef;
+        return Registry::DAO::WaitlistEntry->find_for_payer( $self->dao->db, $self->param('id'), $user->{id} );
+    }
+
+    method _not_found () { $self->render( status => 404, text => 'Waitlist entry not found' ) }
+
+    method _notice ( $status, $message ) {
+        $self->render( template => 'waitlist/expired', status => $status, entry => undef, message => $message );
+    }
+
+    # The offer to accept or decline, or where the entry stands now.
     method show () {
-        my $user = $self->stash('current_user');
-        return $self->render(status => 401, text => 'Unauthorized') unless $user;
-
-        my $waitlist_id = $self->param('id');
-        my $dao = $self->dao;
-        my $db = $dao->db;
-
-        # Get the waitlist entry
-        my $waitlist_entry = Registry::DAO::Waitlist->find($db, { id => $waitlist_id });
-        return $self->render(status => 404, text => 'Waitlist entry not found') unless $waitlist_entry;
-
-        # Check if user is the parent
-        return $self->render(status => 403, text => 'Forbidden')
-            unless $waitlist_entry->parent_id eq $user->{id};
-
-        # Check if offer is still active
-        unless ($waitlist_entry->offer_is_active($db)) {
-            return $self->render(template => 'waitlist/expired',
-                                 waitlist_entry => $waitlist_entry);
-        }
-
-        # Get related objects
-        my $session = $waitlist_entry->session($db);
-        my $location = $waitlist_entry->location($db);
-        my $student = $waitlist_entry->family_member($db) || $waitlist_entry->student($db);
-
-        # Calculate time remaining and the offered-to-expiry window in whole hours
-        my $expires_at = DateTime::Format::Pg->parse_timestamptz($waitlist_entry->expires_at);
-        my $now = DateTime->now(time_zone => 'UTC');
-        my $time_remaining = $expires_at->subtract_datetime($now);
-
-        my $response_window_hours = 48;  # sensible default if offered_at is absent
-        if ($waitlist_entry->offered_at) {
-            my $offered_at = DateTime::Format::Pg->parse_timestamptz($waitlist_entry->offered_at);
-            # Round to whole hours so sub-second skew between the two now()
-            # evaluations that set offered_at/expires_at can't render a decimal.
-            $response_window_hours = int(
-                ( $expires_at->epoch - $offered_at->epoch ) / 3600 + 0.5
-            );
-        }
-
-        $self->stash(
-            waitlist_entry        => $waitlist_entry,
-            session               => $session,
-            location              => $location,
-            student               => $student,
-            expires_at            => $expires_at,
-            time_remaining        => $time_remaining,
-            response_window_hours => $response_window_hours,
-        );
-
-        $self->render(template => 'waitlist/offer');
+        my $entry = $self->_entry or return $self->_not_found;
+        my $summary = $entry->summary( $self->dao->db );
+        return $self->render( template => 'waitlist/offer', entry => $summary ) if $entry->state eq 'offered';
+        $self->render( template => 'waitlist/expired', entry => $summary, message => undef );
     }
 
-    # Accept waitlist offer
+    # Accepting an offer goes on to its checkout run, where the family pays; nothing is booked here.
     method accept () {
-        my $user = $self->stash('current_user');
-        return $self->render(status => 401, text => 'Unauthorized') unless $user;
-
-        my $waitlist_id = $self->param('id');
-        my $dao = $self->dao;
-        my $db = $dao->db;
-
-        # Get the waitlist entry
-        my $waitlist_entry = Registry::DAO::Waitlist->find($db, { id => $waitlist_id });
-        return $self->render(status => 404, text => 'Waitlist entry not found') unless $waitlist_entry;
-
-        # Check if user is the parent
-        return $self->render(status => 403, text => 'Forbidden')
-            unless $waitlist_entry->parent_id eq $user->{id};
-
-        try {
-            # A seat that costs money is sold, not given. #447: acceptance used to
-            # write the enrolment and collect nothing, so every freed seat was a
-            # gift. The parent goes to the registration workflow's payment step
-            # with this seat as the whole cart; the offer stays open (and so holds
-            # the seat) until the settlement writes the enrolment.
-            if ( $waitlist_entry->requires_payment($db) ) {
-                my $checkout = $waitlist_entry->checkout_run( $db, $self->tenant );
-
-                return $self->redirect_to(
-                    $self->url_for( 'workflow_step',
-                        workflow => $checkout->{workflow},
-                        run      => $checkout->{run}->id,
-                        step     => 'payment',
-                    )
-                );
-            }
-
-            # Nothing to charge: enrol on the spot, as before.
-            $waitlist_entry->accept_offer($db);
-
-            # Get session info for confirmation
-            my $session = $waitlist_entry->session($db);
-            my $student = $waitlist_entry->family_member($db) || $waitlist_entry->student($db);
-
-            if ($self->accepts('', 'html')) {
-                $self->flash(success => "Successfully enrolled " . ($student ? $student->child_name : 'your child') .
-                                       " in " . $session->name);
-                return $self->redirect_to('parent_dashboard');
-            } else {
-                return $self->render(json => {
-                    success => 1,
-                    message => "Waitlist offer accepted successfully"
-                });
-            }
-        }
-        catch ($e) {
-            $self->app->log->error("Failed to accept waitlist offer $waitlist_id: $e");
-            if ($self->accepts('', 'html')) {
-                $self->flash(error => "Failed to accept offer. Please try again or contact support.");
-                return $self->redirect_to('waitlist_show', id => $waitlist_id);
-            } else {
-                return $self->render(json => { error => "Failed to accept offer. Please try again or contact support." }, status => 400);
-            }
-        }
+        my $entry = $self->_entry or return $self->_not_found;
+        return $self->_notice( 409, 'There is no open offer for this child.' ) unless $entry->state eq 'offered';
+        $self->redirect_to(
+            $self->url_for( 'workflow_step', workflow => 'session-checkout', run => $entry->workflow_run_id, step => 'cart' ) );
     }
 
-    # Decline waitlist offer
+    # Declining gives the seat back and offers it to the next child at once.
     method decline () {
-        my $user = $self->stash('current_user');
-        return $self->render(status => 401, text => 'Unauthorized') unless $user;
-
-        my $waitlist_id = $self->param('id');
-        my $dao = $self->dao;
-        my $db = $dao->db;
-
-        # Get the waitlist entry
-        my $waitlist_entry = Registry::DAO::Waitlist->find($db, { id => $waitlist_id });
-        return $self->render(status => 404, text => 'Waitlist entry not found') unless $waitlist_entry;
-
-        # Check if user is the parent
-        return $self->render(status => 403, text => 'Forbidden')
-            unless $waitlist_entry->parent_id eq $user->{id};
-
-        try {
-            # Decline the offer (this will automatically process next person)
-            my $next_entry = $waitlist_entry->decline_offer($db);
-
-            # Get session info for confirmation
-            my $session = $waitlist_entry->session($db);
-            my $student = $waitlist_entry->family_member($db) || $waitlist_entry->student($db);
-
-            if ($self->accepts('', 'html')) {
-                $self->flash(info => "Declined offer for " . ($student ? $student->child_name : 'your child') .
-                                    " in " . $session->name . ". They remain on the waitlist.");
-                return $self->redirect_to('parent_dashboard');
-            } else {
-                return $self->render(json => {
-                    success => 1,
-                    message => "Waitlist offer declined successfully",
-                    next_processed => $next_entry ? 1 : 0
-                });
-            }
-        }
-        catch ($e) {
-            $self->app->log->error("Failed to decline waitlist offer $waitlist_id: $e");
-            if ($self->accepts('', 'html')) {
-                $self->flash(error => "Failed to decline offer. Please try again or contact support.");
-                return $self->redirect_to('waitlist_show', id => $waitlist_id);
-            } else {
-                return $self->render(json => { error => "Failed to decline offer. Please try again or contact support." }, status => 400);
-            }
-        }
+        my $entry = $self->_entry or return $self->_not_found;
+        $self->render_later;
+        $entry->decline_p( $self->dao->db )->then(
+            sub (@) { $self->_notice( 200, 'You have declined the offer. The place has gone to the next child in line.' ) },
+            sub ($err) {
+                return $self->reply->exception($err) unless ref $err && $err->isa('Registry::DAO::Entitlement::Refused');
+                $self->_notice( 409, $err->message =~ s/\s+\z//r );
+            },
+        );
     }
 
-    # Show parent's waitlist status
+    # The signed-in family's own entries, with their place in line or their offer's end.
     method parent_status () {
         my $user = $self->stash('current_user');
-        return $self->render(status => 401, text => 'Unauthorized') unless $user;
-
-        my $dao = $self->dao;
-        my $db = $dao->db;
-
-        # Get all waitlist entries for this parent
-        my $waitlist_entries = $db->select('waitlist', '*', {
-            parent_id => $user->{id},
-            status => ['waiting', 'offered']
-        })->hashes->to_array;
-
-        # Convert to objects and get related data
-        my @entries_with_data;
-        for my $entry_data (@$waitlist_entries) {
-            my $entry = Registry::DAO::Waitlist->new(%$entry_data);
-            my $session = $entry->session($db);
-            my $location = $entry->location($db);
-            my $student = $entry->family_member($db) || $entry->student($db);
-
-            # Pre-compute flags so template doesn't need $db or DateTime parsing
-            my $offer_active = $entry->offer_is_active($db);
-            my $expires_display;
-            if ($entry->expires_at) {
-                try {
-                    my $dt = DateTime::Format::Pg->parse_timestamptz($entry->expires_at);
-                    $expires_display = $dt->strftime('%B %d, %Y at %I:%M %p');
-                } catch ($e) {
-                    $expires_display = $entry->expires_at;
-                }
-            }
-
-            push @entries_with_data, {
-                entry           => $entry,
-                session         => $session,
-                location        => $location,
-                student         => $student,
-                offer_active    => $offer_active,
-                expires_display => $expires_display,
-            };
-        }
-
-        $self->stash(waitlist_entries => \@entries_with_data);
-        $self->render(template => 'waitlist/parent_status');
+        return $self->render( status => 401, text => 'Unauthorized' ) unless $user;
+        $self->stash( waitlist_entries => Registry::DAO::WaitlistEntry->summaries_for_payer( $self->dao->db, $user->{id} ) );
+        $self->render( template => 'waitlist/parent_status' );
     }
 }

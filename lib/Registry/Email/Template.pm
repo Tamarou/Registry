@@ -143,8 +143,11 @@ END
         my $location = _escape_html($v{location}   // '');
         my $who      = $child || 'your child';
 
-        # No position. It moves as people ahead accept or decline, and a parent
-        # told "you are 4th" reads any later movement as a broken promise.
+        # A position only where the queue is a first-come line (the session
+        # waitlist); the old per-class waitlist gives none.
+        my $place_html = $v{position}
+            ? "<p style=\"color:#333333;line-height:1.6;\">$who is number " . _escape_html($v{position}) . ' in line.</p>'
+            : '';
         my $charge_html = $v{nothing_charged}
             ? '<p style="color:#333333;line-height:1.6;">Nothing has been charged. '
             . 'A place is only charged for once it is offered and accepted.</p>'
@@ -158,6 +161,7 @@ END
   <tr><td style="color:#666666;width:120px;">Program:</td><td style="color:#333333;font-weight:bold;">$event</td></tr>
   <tr><td style="color:#666666;">Location:</td><td style="color:#333333;">$location</td></tr>
 </table>
+$place_html
 $charge_html
 <p style="color:#333333;line-height:1.6;">We will email you if a place opens up.</p>
 END
@@ -171,6 +175,8 @@ END
             ? "\nNothing has been charged. A place is only charged for once it is\noffered and accepted.\n"
             : '';
 
+        my $place_text = $v{position} ? "\n$raw_who is number $v{position} in line.\n" : '';
+
         my $text = <<"END";
 On the Waitlist
 
@@ -180,7 +186,7 @@ $raw_who is on the waitlist for the following program:
 
   Program:  $raw_event
   Location: $raw_loc
-$charge_text
+$place_text$charge_text
 We will email you if a place opens up.
 END
 
@@ -214,6 +220,76 @@ A spot has opened up in $raw_event. You have been offered a place from the waitl
 Please respond by $raw_deadline to confirm your enrollment.
 
 If you do not respond by the deadline, your spot will be offered to the next person on the waitlist.
+END
+        return ($html, $text);
+    },
+
+    waitlist_offered => sub {
+        my (%v) = @_;
+        my $name     = _escape_html($v{name}       // '');
+        my $event    = _escape_html($v{event}      // '');
+        my $deadline = _escape_html($v{deadline}   // '');
+        my $url      = _escape_html($v{url}        // '');
+        my $who      = _escape_html($v{child_name} // '') || 'your child';
+
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">A Place Is Open</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">A place has opened up for $who in <strong>$event</strong>, and we are holding it for you.</p>
+<p style="color:#333333;line-height:1.6;">Please check out by <strong>$deadline</strong> to confirm the booking. You choose a price and a payment plan at checkout.</p>
+<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Book the place</a></p>
+<p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$url</p>
+<p style="color:#333333;line-height:1.6;">If the place is not booked by the deadline, it will be offered to the next child on the waitlist.</p>
+END
+
+        my $raw_name     = $v{name}       // '';
+        my $raw_event    = $v{event}      // '';
+        my $raw_deadline = $v{deadline}   // '';
+        my $raw_url      = $v{url}        // '';
+        my $raw_who      = $v{child_name} || 'your child';
+        my $text = <<"END";
+A Place Is Open
+
+Hello $raw_name,
+
+A place has opened up for $raw_who in $raw_event, and we are holding it for you.
+
+Please check out by $raw_deadline to confirm the booking. You choose a price
+and a payment plan at checkout:
+
+$raw_url
+
+If the place is not booked by the deadline, it will be offered to the next
+child on the waitlist.
+END
+        return ($html, $text);
+    },
+
+    waitlist_lapsed => sub {
+        my (%v) = @_;
+        my $name  = _escape_html($v{name}       // '');
+        my $event = _escape_html($v{event}      // '');
+        my $who   = _escape_html($v{child_name} // '') || 'your child';
+
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">Your Offer Has Lapsed</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">The place held for $who in <strong>$event</strong> was not booked in time, so it has gone to the next child in line.</p>
+<p style="color:#333333;line-height:1.6;">You can join the waitlist again if the session is still full.</p>
+END
+
+        my $raw_name  = $v{name}       // '';
+        my $raw_event = $v{event}      // '';
+        my $raw_who   = $v{child_name} || 'your child';
+        my $text = <<"END";
+Your Offer Has Lapsed
+
+Hello $raw_name,
+
+The place held for $raw_who in $raw_event was not booked in time, so it has
+gone to the next child in line.
+
+You can join the waitlist again if the session is still full.
 END
         return ($html, $text);
     },

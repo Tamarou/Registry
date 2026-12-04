@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
     use Registry::DAO::Offer;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::PriceOps::Instalments qw( parts );
     use Registry::Terms ();
     use Registry::DAO::WorkflowSteps::ChooseOccurrence;
@@ -39,6 +40,31 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             my $why = __PACKAGE__->refusal( $db, $data, $added, $run->id );
             return $why ? { stay => 1, errors => [$why] } : { stay => 1, cart_lines => $added };
         }
+        if ( $action eq 'join_waitlist' ) {
+            my $child = $form_data->{family_member_id};
+            my $in    = $form_data->{resource_id};
+            # One transaction: the join, the held seat given back and the cart's
+            # new state stand or fall together. The run is locked first, then the
+            # session (join_and_tell), the order HoldSessionSeats takes them in.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            my $now = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
+            my $why = __PACKAGE__->join_waitlist( $db, $now, $child, $in );
+            return { stay => 1, errors => [$why] } if $why;
+            # The child waits instead of buying: its line for that session goes,
+            # and its held seat with it, so the seat stays closed to the public
+            # while anyone waits (it is not left held for a cart that no longer wants it).
+            my $kept = ref $now->{cart_lines} eq 'ARRAY' ? $now->{cart_lines} : [];
+            my %held = ref $now->{cart_holds} eq 'HASH' ? $now->{cart_holds}->%* : ();
+            my $hold = delete $held{"$child:$in"};
+            $db->query( q{UPDATE holds SET state = 'released' WHERE id::text = ? AND workflow_run_id = ? AND state = 'held'},
+                $hold, $run->id ) if defined $hold;
+            $run->update_data( $db, {
+                cart_lines => [ grep { !( $_->{family_member_id} eq $child && $_->{resource_id} eq $in ) } @$kept ],
+                defined $hold ? ( cart_holds => \%held, owed_payment => undef ) : (),
+            } );
+            $tx->commit if $tx;
+            return { stay => 1 };
+        }
         return { stay => 1 } unless $action eq 'checkout';
         return { stay => 1, errors => ['Choose a session for at least one child'] } unless @$lines;
         # Asked again: a session may have filled or a price ended since its line.
@@ -48,6 +74,58 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
     }
 
     sub now_instant ($class) { strftime '%Y-%m-%dT%H:%M:%SZ', gmtime }
+
+    # Puts the payer's child $child in the line for session $session_id, or
+    # says why not: it is the payer's, the session is on sale, full to the
+    # public and keeps a queue, and the child has no place in it. Joining a
+    # line the child is already in is no error and tells no one twice.
+    sub join_waitlist ( $class, $db, $data, $child, $session_id ) {
+        my $payer = $data->{user_id};
+        return 'Sign in to book' unless defined $payer && !ref $payer && $payer =~ $UUID;
+        my %mine = map { $_->id => $_->child_name } Registry::DAO::Family->list_children( $db, $payer )->@*;
+        return 'Choose one of your own children' if !defined $child || ref $child || !exists $mine{$child};
+        my $session = $class->session_on_sale( $db, $session_id ) or return 'Choose one of the listed sessions';
+        return sprintf '%s already has a place in %s', $mine{$child}, $session->name if $class->has_place( $db, $child, $session_id );
+        return sprintf '%s keeps no waitlist', $session->name unless ( ( $session->waitlist // {} )->{kind} // '' ) eq 'queue';
+        return sprintf '%s has room: add it to your cart instead', $session->name if $session->free_for_public($db) > 0;
+        return sprintf '%s cannot buy any price for %s, so a place could not be offered', $mine{$child}, $session->name
+            unless $class->offerable_line( $db, $session_id, $child );
+        Registry::DAO::WaitlistEntry->join_and_tell( $db,
+            { resource_id => $session_id, family_member_id => $child, payer_user_id => $payer } );
+        return;
+    }
+
+    # The version and plan a child would be offered in session $resource_id now:
+    # the cheapest price it may choose, by its first plan that fits. Empty if none.
+    sub offerable_line ( $class, $db, $resource_id, $child ) {
+        my ($version) = $class->choosable( $db, $resource_id, $child, [], $class->now_instant )->@* or return;
+        my ($plan) = grep { $_->{fits} } $class->plans( $db, $version, $resource_id )->@* or return;
+        return ( $version, $plan );
+    }
+
+    # How many seats of $session a cart may take now: what the public may
+    # take, or every free seat for the run that was offered this session's
+    # held seat (its waitlist_entry_id names an offered entry of its own).
+    sub room ( $class, $db, $session, $data, $run_id ) {
+        my $entry = $data->{waitlist_entry_id};
+        return $session->free_for_public($db) unless defined $run_id && defined $entry && !ref $entry && $entry =~ $UUID;
+        return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $session->id,
+            workflow_run_id => $run_id, state => 'offered' }, { -asc => 'id' } )
+            ? $session->free_units( $db, $run_id ) : $session->free_for_public($db);
+    }
+
+    # Whether $line is, field for field, the line the offer made for run
+    # $run_id (offered_line, server-owned) and its entry is still offered to
+    # this resource, child and run. No other line gets the exemption.
+    sub is_offered_line ( $class, $db, $data, $run_id, $line ) {
+        my ( $offered, $entry ) = ( $data->{offered_line}, $data->{waitlist_entry_id} );
+        return 0 unless defined $run_id && ref $offered eq 'HASH' && defined $entry && !ref $entry && $entry =~ $UUID;
+        # The version offered, not its plan: the family may pay by any plan of it that fits.
+        return 0 if grep { !defined $offered->{$_} || !defined $line->{$_} || $offered->{$_} ne $line->{$_} }
+            qw( family_member_id resource_id offer_version_id );
+        return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $line->{resource_id},
+            family_member_id => $line->{family_member_id}, workflow_run_id => $run_id, state => 'offered' }, 'id' ) ? 1 : 0;
+    }
 
     # Session $id when a line may take a seat in it now: a session, on sale.
     sub session_on_sale ( $class, $db, $id ) {
@@ -103,9 +181,12 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             return sprintf '%s already has a place in %s', $mine{$child}, $session->name
                 if $class->has_place( $db, $child, $resource_id );
             return sprintf '%s is full: it no longer has room for %s', $session->name, $mine{$child}
-                if ++$taking{$resource_id} > $session->free_units($db) + ( $own{$resource_id} // 0 );
-            my ($version) = grep { $_->id eq $version_id }
-                $class->choosable( $db, $resource_id, $child, \@earlier, $at )->@*
+                if ++$taking{$resource_id} > $class->room( $db, $session, $data, $run_id ) + ( $own{$resource_id} // 0 );
+            # The line a waitlist offer made for this run is paid at the version
+            # then in effect, though a newer one has been published since.
+            my ($version) = $class->is_offered_line( $db, $data, $run_id, $line )
+                ? Registry::DAO::OfferVersion->find( $db, { id => $version_id } )
+                : grep { $_->id eq $version_id } $class->choosable( $db, $resource_id, $child, \@earlier, $at )->@*
                 or return $UNLISTED;
             my ($plan) = grep { $_->{id} eq $plan_id } $class->plans( $db, $version, $resource_id )->@*
                 or return 'Choose one of the listed payment plans';
@@ -188,6 +269,8 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             map { $_->covered_resources($db)->@* }
             Registry::DAO::WorkflowSteps::ChooseOccurrence->current_versions($db)->@*;
         my $at = __PACKAGE__->now_instant;
+        # Seats this run holds are its own to take, as refusal counts them.
+        my %own = __PACKAGE__->own_holds( $db, $data, $run->id );
         my sub offer_name ($version) { Registry::DAO::Offer->find( $db, { id => $version->offer_id } )->name }
 
         my @shown = map {
@@ -195,7 +278,8 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             { id => $child->id, name => $child->child_name, sessions => [ map {
                 my $session = $_->[0];
                 my $taken   = grep { $_->{resource_id} eq $session->id } @$lines;
-                my @prices  = $session->free_units($db) > $taken ? map {
+                my $room    = __PACKAGE__->room( $db, $session, $data, $run->id ) + ( $own{ $session->id } // 0 );
+                my @prices  = $room > $taken ? map {
                     my $version = $_;
                     { id => $version->id, name => offer_name($version), price => dollars( $version->price_cents ),
                       policy => __PACKAGE__->policy_words($version),
@@ -204,14 +288,23 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
                 } __PACKAGE__->choosable( $db, $session->id, $child->id, $lines, $at )->@* : ();
                 # The cheapest price's first plan that fits.
                 my ($first) = map { my $v = $_; map { "$v->{id}/$_->{id}" } grep { $_->{fits} } $v->{plans}->@* } @prices;
-                { id => $session->id, name => $session->name, full => !@prices && $session->free_units($db) <= $taken,
+                my $entry = Registry::DAO::WaitlistEntry->find( $db,
+                    { resource_id => $session->id, family_member_id => $child->id, state => 'waiting' }, { -asc => 'id' } );
+                my $in_cart = $taken && grep { $_->{family_member_id} eq $child->id && $_->{resource_id} eq $session->id } @$lines;
+                { id => $session->id, name => $session->name, in_cart => $in_cart ? 1 : 0,
+                  full => !$in_cart && !@prices && $room <= $taken,
+                  queue => ( $session->waitlist // {} )->{kind} eq 'queue',
+                  waiting => $entry && Registry::DAO::WaitlistEntry->position( $db, $entry->id ),
                   prices => \@prices, preselected => $first // '' }
             } @sessions ] }
         } @children;
 
+        # A run made for a waitlist offer says how long its place is held.
+        my $offered = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
         return {
             children => \@shown,
             lines    => __PACKAGE__->summary( $db, $lines, \%name ),
+            offer    => $offered && $offered->facts($db),
         };
     }
 }

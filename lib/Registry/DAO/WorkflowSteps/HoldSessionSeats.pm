@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
     use Registry::DAO::FamilyMember;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
+    use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SessionCart;
     use Registry::PriceOps::Hold;
     use Registry::PriceOps::Instalments qw( parts );
@@ -29,10 +30,18 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         return { stay => 1, errors => ['This cart is already being paid for'] }
             if defined $data->{owed_payment_id};
 
+        # The seat a waitlist offer holds for this run is the family's until the
+        # offer lapses: a refused cart, or one without that line, does not give it
+        # back, and its line reuses it rather than holding a second seat.
+        my $offered   = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
+        my $offer_key = $offered && join ':', $offered->family_member_id, $offered->resource_id;
+        my $offer_id  = $offered && $offered->hold_id;
+
         # Gives back whatever the run held, so a refused cart holds nothing.
         my sub refuse ($why) {
-            $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ? AND state = 'held'}, $run->id );
-            $run->update_data( $db, { cart_holds => undef, owed_payment => undef } );
+            $db->query( q{UPDATE holds SET state = 'released'
+                           WHERE workflow_run_id = ? AND state = 'held' AND id IS DISTINCT FROM ?::uuid}, $run->id, $offer_id );
+            $run->update_data( $db, { cart_holds => $offered ? { $offer_key => $offer_id } : undef, owed_payment => undef } );
             $tx->commit if $tx;
             return { stay => 1, errors => [$why] };
         }
@@ -64,7 +73,7 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         }
         $db->query( q{UPDATE holds SET state = 'released'
                        WHERE workflow_run_id = ? AND state = 'held' AND NOT (id = ANY(?::uuid[]))},
-            $run->id, [ grep {defined} values %holds ] );
+            $run->id, [ grep {defined} values %holds, $offer_id ] );
 
         # All or nothing, each under its session's lock, taken in id order so
         # two carts never deadlock; the cart read the room unlocked.
@@ -72,10 +81,11 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         my $live_h  = Registry::PriceOps::Hold->live_sql('h');
         for my $line ( sort { $a->{resource_id} cmp $b->{resource_id} } @$lines ) {
             my $key = "$line->{family_member_id}:$line->{resource_id}";
+            # A hold placed before anyone waited is kept on purpose: it is the family's, not the queue's.
             next if $holds{$key};
             # Under the session's lock, so a second tab waits for the first's
             # holds and cart_holds, written together, before it looks.
-            Registry::DAO::Resource->locked( $db, $line->{resource_id} );
+            my $locked = Registry::DAO::Resource->locked( $db, $line->{resource_id} );
             return refuse( sprintf '%s is already being booked into %s in another checkout',
                 Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name,
                 Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name )
@@ -84,16 +94,22 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
                                     WHERE h.resource_id = ? AND h.workflow_run_id <> ? AND $live_h
                                       AND r.data->'cart_holds'->>? = h.id::text)
                 }, $line->{resource_id}, $run->id, $key )->array->[0];
-            my $hold = eval {
-                Registry::PriceOps::Hold->place( $db, {
-                    resource_id     => $line->{resource_id},
-                    units           => 1,
-                    workflow_run_id => $run->id,
-                    expires_at      => \[ 'clock_timestamp() + make_interval(mins => ?)', $minutes ],
-                } );
-            };
+            # The cart read this unlocked: a child may have joined the line since.
+            # Held under the lock, the public cannot take a seat the queue is owed.
+            my ( $hold, $err );
+            if ( $CART->room( $db, $locked, $data, $run->id ) >= 1 ) {
+                $hold = eval {
+                    Registry::PriceOps::Hold->place( $db, {
+                        resource_id     => $line->{resource_id},
+                        units           => 1,
+                        workflow_run_id => $run->id,
+                        expires_at      => \[ 'clock_timestamp() + make_interval(mins => ?)', $minutes ],
+                    } );
+                };
+                $err = $@;
+            }
             unless ($hold) {
-                die $@ unless $@ =~ /units free/;
+                die $err if $err && $err !~ /units free/;
                 return refuse( sprintf '%s no longer has room for %s',
                     Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name,
                     Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name );
@@ -121,7 +137,8 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         # Written with the holds, under the run's lock. owed_payment is what the
         # payment step charges; cart_holds is what completing the checkout converts.
         $run->update_data( $db, {
-            cart_holds   => \%holds,
+            # A fresh hold for the offered line wins over the offer's own, which may have lapsed.
+            cart_holds   => { ( $offered ? ( $offer_key => $offer_id ) : () ), %holds },
             owed_payment => { purpose => 'session_checkout', amount_cents => $total, lines => \@owed },
         } );
         $tx->commit if $tx;
