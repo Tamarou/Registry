@@ -125,8 +125,8 @@ subtest 'server-owned run keys are written only after authorization passes' => s
 subtest 'the overview\'s buttons reflect the viewer\'s role, not the run creator\'s' => sub {
     my $t = app_as($carol);
     $t->get_ok( '/program-setup' => $HOST )->status_is(200)
-      ->element_exists( 'form[action*="/callcc/pricing-plan-creation"]',
-        'as an admin Carol is offered pricing' );
+      ->element_exists( 'form[action*="/callcc/session-setup"]',
+        'as an admin Carol is offered session setup' );
     my ($run_id) = $t->tx->res->body =~ m{/program-setup/([0-9a-f-]{36})/callcc/};
     ok $run_id, 'the overview has a live run';
 
@@ -136,8 +136,8 @@ subtest 'the overview\'s buttons reflect the viewer\'s role, not the run creator
     is Registry::DAO::Tenant->role_in( $db, 'run_owner', $carol->id ), 'staff', 'Carol is now staff';
 
     $t->get_ok( "/program-setup/$run_id/overview" => $HOST )->status_is(200)
-      ->element_exists_not( 'form[action*="/callcc/pricing-plan-creation"]',
-        'the admin-only pricing button is gone for the staff viewer' )
+      ->element_exists_not( 'form[action*="/callcc/session-setup"]',
+        'the admin-only session setup button is gone for the staff viewer' )
       ->element_exists( 'form[action*="/callcc/location-management"]',
         'while the staff ones remain' );
 };
