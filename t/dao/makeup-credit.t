@@ -1,0 +1,196 @@
+#!/usr/bin/env perl
+# ABOUTME: An absence the teacher marks earns a $0 make-up credit under the makeup use policy, as the use policy says.
+# ABOUTME: Covers the credit's holder and period, correction, max_per_term (also under a race), booked credits and alerts.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Test::Exception;
+use Mojo::JSON ();
+use POSIX ();
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Fork qw( forget_inherited_handles reap );
+use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::Sessions qw( make_session );
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Offer;
+use Registry::DAO::Resource;
+use Registry::DAO::Entitlement;
+
+my $test_db = Test::Registry::DB->new;
+my $db      = $test_db->db->db;
+my $made    = 0;
+
+sub person (%o) { Test::Registry::Fixtures::create_user( $db, { username => 'mu-' . ++$made, %o } )->id }
+
+my $teacher = person();
+my $admin   = person( user_type => 'admin', email => 'admin@makeup.test', name => 'Admin' );
+
+# A published class offer version: where a make-up credit is spent.
+sub makeup_offer () {
+    my $class = Test::Registry::Fixtures::create_project( $db, { name => 'Make-up ' . ++$made, slug => "makeup-$made" } );
+    return Registry::DAO::Offer->create( $db, { name => 'Make-up class ' . $made } )
+        ->draft( $db, offer_terms( undef, class_project_id => $class->id ) )->publish($db);
+}
+
+# A child's booking of a three-day session under use policy $use: ( the
+# entitlement, its day ids, the payer, the child ).
+sub booking ($use) {
+    my $session = make_session($db);
+    my @days    = map { $_->{id} } $session->session_days($db)->@*;
+    my $parent  = person();
+    my $kid     = Registry::DAO::FamilyMember->create( $db,
+        { family_id => $parent, child_name => 'Kid ' . ++$made, birth_date => '2018-05-01' } )->id;
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Term ' . ++$made } )
+        ->draft( $db, offer_terms( $session->id, policies => { refund => { kind => 'none' }, use => $use } ) )
+        ->publish($db);
+    my $e = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid, payer_user_id => $parent,
+        offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1,
+    } );
+    return ( $e, \@days, $parent, $kid );
+}
+
+sub makeup ( $offer, %o ) { { kind => 'makeup', offer_id => $offer->offer_id, credit_days => 30, %o } }
+
+sub reload ($e) { Registry::DAO::Entitlement->find( $db, { id => $e->id } ) }
+sub links ($e)  { $db->select( 'entitlement_uses', [qw( event_id credit_entitlement_id )], { entitlement_id => $e->id } )->hashes->to_array }
+
+subtest 'one absence makes one credit for the child' => sub {
+    my $offer = makeup_offer();
+    my ( $e, $days, $parent, $kid ) = booking( makeup($offer) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+
+    my @credits = $e->makeup_credits($db)->@*;
+    is scalar @credits, 1, 'one credit';
+    my $credit = $credits[0];
+    is $credit->offer_version_id, $offer->id, "to the make-up offer's current version";
+    is $credit->payment_plan_id, 'pay', 'under its one-time plan';
+    is $credit->holder_family_member_id, $kid,    'held by the child';
+    is $credit->payer_user_id,           $parent, 'paid for by the same payer';
+    ok !defined $credit->holder_user_id, 'and by no one else';
+    ok !defined $credit->payment_id && !defined $credit->payment_share_cents, 'with no payment';
+    is $credit->unit_count($db), 0, 'and no units';
+    is $credit->state, 'active', 'in force';
+    my ( $secs, $starts_before_now ) = $db->query( q{
+        SELECT extract(epoch FROM upper(in_effect) - lower(in_effect)), lower(in_effect) <= now()
+          FROM entitlements WHERE id = ?
+    }, $credit->id )->array->@*;
+    is 0 + $secs, 30 * 86400, 'in effect for credit_days';
+    ok $starts_before_now && $credit->is_in_effect($db), 'starting now';
+    is_deeply links($e), [ { event_id => $days->[0], credit_entitlement_id => $credit->id } ], 'the absence names its credit';
+    ok $db->select( 'notifications', 'id', { user_id => $parent, subject => { -like => '%make-up%' } } )->rows,
+        'the payer is told';
+
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    is scalar $e->makeup_credits($db)->@*, 1, 'marking the same absence again makes no second credit';
+};
+
+subtest 'correcting an absence ends its unused credit' => sub {
+    my ( $e, $days ) = booking( makeup( makeup_offer() ) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    my ($credit) = $e->makeup_credits($db)->@*;
+    lives_ok { $e->mark_day( $db, $days->[0], 'present', $teacher ) } 'the correction is accepted';
+    my $ended = reload($credit);
+    is $ended->state,        'expired',            'the credit has ended';
+    is $ended->ended_reason, 'absence corrected', 'saying why';
+    ok !$ended->is_in_effect($db), 'and is no longer in effect';
+    is_deeply $e->makeup_credits($db), [], 'it is no longer the booking\'s credit';
+    is_deeply links($e), [ { event_id => $days->[0], credit_entitlement_id => undef } ], 'and the day names none';
+    is_deeply $e->day_marks($db), { $days->[0] => 'present' }, 'the day is present';
+};
+
+subtest 'max_per_term stops the third credit' => sub {
+    my ( $e, $days ) = booking( makeup( makeup_offer(), max_per_term => 2 ) );
+    $e->mark_day( $db, $_, 'absent', $teacher ) for @$days;
+    is scalar $e->makeup_credits($db)->@*, 2, 'two credits for three absences';
+    is_deeply $e->day_marks($db), { map { $_ => 'absent' } @$days }, 'all three days are marked';
+    is scalar( grep { $_->{credit_entitlement_id} } links($e)->@* ), 2, 'and two name a credit';
+
+    $e->mark_day( $db, $days->[0], 'present', $teacher );
+    $e->mark_day( $db, $days->[2], 'absent',  $teacher );
+    is scalar $e->makeup_credits($db)->@*, 2, 'a corrected absence frees its credit for a later one';
+};
+
+subtest 'two absences marked at once cannot pass max_per_term' => sub {
+    my ( $e, $days ) = booking( makeup( makeup_offer(), max_per_term => 1 ) );
+    my $uri = $test_db->uri;
+    pipe( my $parent_reads, my $child_writes ) or die "pipe: $!";
+    my $adb = Registry::DAO->new( url => $uri )->db;
+    my $tx  = $adb->begin;
+    $e->mark_day( $adb, $days->[0], 'absent', $teacher );
+    my $holder = $adb->query('SELECT pg_backend_pid()')->array->[0];
+    my $pid    = fork() // die "fork: $!";
+    unless ($pid) {
+        forget_inherited_handles();
+        close $parent_reads;
+        my $bdb = Registry::DAO->new( url => $uri )->db;
+        my $out = eval { $e->mark_day( $bdb, $days->[1], 'absent', $teacher ); 'marked' } // "died: $@";
+        print $child_writes $out;
+        close $child_writes;
+        POSIX::_exit(0);
+    }
+    close $child_writes;
+    my ( $blocked, $deadline ) = ( 0, time + 30 );
+    until ( $blocked || waitpid( $pid, POSIX::WNOHANG() ) || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $blocked = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+    }
+    $tx->commit;
+    reap($pid);
+    my $said = do { local $/; readline $parent_reads };
+    ok $blocked, 'the second mark waits for the first';
+    is $said, 'marked', 'then is accepted';
+    is scalar $e->makeup_credits($db)->@*, 1, 'and only one credit exists';
+};
+
+subtest 'correcting a booked credit is refused' => sub {
+    my ( $e, $days ) = booking( makeup( makeup_offer() ) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    my ($credit) = $e->makeup_credits($db)->@*;
+    my $session = make_session($db);
+    $credit->take_units( $db, $session->id, 1 );
+    throws_ok { $e->mark_day( $db, $days->[0], 'present', $teacher ) } 'Registry::DAO::Entitlement::Refused',
+        'the correction is refused';
+    like $@, qr/booked/, 'saying the credit is booked';
+    is_deeply $e->day_marks($db), { $days->[0] => 'absent' }, 'the day stays absent';
+    is reload($credit)->state, 'active', 'and the credit stays';
+    is scalar $e->makeup_credits($db)->@*, 1, 'still the booking\'s credit';
+};
+
+subtest 'no current version alerts admins and creates nothing' => sub {
+    my $unpublished = Registry::DAO::Offer->create( $db, { name => 'Not yet ' . ++$made } );
+    my ( $e, $days, $parent ) = booking( { kind => 'makeup', offer_id => $unpublished->id, credit_days => 30 } );
+    my $before = $db->select( 'entitlements', 'count(*)' )->array->[0];
+    lives_ok { $e->mark_day( $db, $days->[0], 'absent', $teacher ) } 'the absence is still marked';
+    is_deeply $e->day_marks($db), { $days->[0] => 'absent' }, 'as absent';
+    is $db->select( 'entitlements', 'count(*)' )->array->[0], $before, 'but no entitlement is created';
+    is_deeply $e->makeup_credits($db), [], 'no credit';
+    ok $db->select( 'notifications', 'id', { user_id => $admin, message => { -like => '%' . $e->id . '%' } } )->rows,
+        'the admins are told';
+    ok !$db->select( 'notifications', 'id', { user_id => $parent, subject => { -like => '%make-up%' } } )->rows,
+        'the payer is not told of a credit that does not exist';
+};
+
+subtest 'optional_attendance makes no credit' => sub {
+    my ( $e, $days ) = booking( { kind => 'optional_attendance' } );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    is_deeply $e->makeup_credits($db), [], 'no credit';
+    is_deeply $e->day_marks($db), { $days->[0] => 'absent' }, 'the absence is recorded';
+};
+
+subtest 'the database keeps a credit link on absences only' => sub {
+    my ( $e, $days ) = booking( makeup( makeup_offer() ) );
+    $e->mark_day( $db, $days->[0], 'absent', $teacher );
+    my ($credit) = $e->makeup_credits($db)->@*;
+    throws_ok {
+        $db->update( 'entitlement_uses', { mark => 'present' }, { entitlement_id => $e->id } )
+    } qr/entitlement_uses_credit_only_absent/, 'a present mark cannot carry a credit';
+};
+
+done_testing;

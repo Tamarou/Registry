@@ -713,21 +713,27 @@ their failures. It keeps its units and stays in effect while past due.
 
     # Marks day $event_id $mark (present or absent), by $recorded_by: a day is
     # its occurrence's event or one of its session's days. Marking changes no
-    # state, units, period or money; a second mark of the day replaces the
-    # first. Throws Registry::DAO::Entitlement::Refused, marking nothing,
-    # unless it is in effect now, its stamped use policy is optional
-    # attendance or makeup, and it holds units of that day's occurrence or
-    # session.
+    # state, units, period or money of this entitlement; a second mark of the
+    # day replaces the first. Throws Registry::DAO::Entitlement::Refused,
+    # marking nothing, unless it is in effect now, its stamped use policy is
+    # optional attendance or makeup, and it holds units of that day's
+    # occurrence or session. Under makeup an absence earns a make-up credit
+    # (_earn_makeup), and correcting it to present ends that credit, or is
+    # refused when the credit is booked. All of it under the entitlement's
+    # lock, so a refund cannot land between the check and the write, nor two
+    # absences race past max_per_term.
     method mark_day ( $db, $event_id, $mark, $recorded_by = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
         $refuse->('A day is marked present or absent.')
             unless defined $mark && !ref $mark && ( $mark eq 'present' || $mark eq 'absent' );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         $refuse->('This booking is not in effect: it has ended or been refunded.')
-            unless $self->is_in_effect($db);
-        my $use = ( $self->offer_version($db)->policies->{use} // {} )->{kind} // '';
+            unless __PACKAGE__->lock_current( $db, $id );
+        my $use  = $self->offer_version($db)->policies->{use} // {};
+        my $kind = $use->{kind} // '';
         $refuse->("This booking's offer does not record attendance.")
-            unless $use eq 'optional_attendance' || $use eq 'makeup';
+            unless $kind eq 'optional_attendance' || $kind eq 'makeup';
         my $held = $db->query( q{
             SELECT u.resource_id FROM entitlement_units u
               JOIN resources r ON r.id = u.resource_id
@@ -735,13 +741,81 @@ their failures. It keeps its units and stays in effect while past due.
              WHERE u.entitlement_id = ? AND ev.id::text = ? LIMIT 1
         }, $id, $event_id // '' )->array;
         $refuse->('This booking holds no place in that occurrence or session.') unless $held;
+        my $credit_id = ( $db->select( 'entitlement_uses', 'credit_entitlement_id',
+            { entitlement_id => $id, event_id => $event_id } )->array // [] )->[0];
+        if ( $mark eq 'present' && $credit_id ) {
+            my $credit = __PACKAGE__->find( $db, { id => $credit_id } );
+            $refuse->('This absence cannot be changed: its make-up credit is booked.') if $credit->unit_count($db);
+            $credit->end( $db, 'expired', 'absence corrected' ) if $credit->state eq 'active';
+            $credit_id = undef;
+        }
+        elsif ( $mark eq 'absent' && !$credit_id && $kind eq 'makeup' ) {
+            $credit_id = $self->_earn_makeup( $db, $use );
+        }
         $db->query( q{
-            INSERT INTO entitlement_uses (entitlement_id, occurrence_id, event_id, mark, recorded_by)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO entitlement_uses (entitlement_id, occurrence_id, event_id, mark, recorded_by, credit_entitlement_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (entitlement_id, event_id) DO UPDATE
-               SET mark = EXCLUDED.mark, recorded_by = EXCLUDED.recorded_by, recorded_at = now()
-        }, $id, $held->[0], $event_id, $mark, $recorded_by );
+               SET mark = EXCLUDED.mark, recorded_by = EXCLUDED.recorded_by, recorded_at = now(),
+                   credit_entitlement_id = EXCLUDED.credit_entitlement_id
+        }, $id, $held->[0], $event_id, $mark, $recorded_by, $credit_id );
+        $tx->commit if $tx;
         return $self;
+    }
+
+    # Grants the make-up credit an absence earns under use policy $use: a $0
+    # entitlement to the current version of its offer, under that version's
+    # one-time plan, held and paid for as this one is, in effect from now for
+    # credit_days, with no payment and no units. Its id, or undef when
+    # max_per_term credits already exist, or the offer has no current version
+    # or one-time plan (the admins are told). Call under this entitlement's lock.
+    method _earn_makeup ( $db, $use ) {
+        my $count = $db->select( 'entitlement_uses', 'count(credit_entitlement_id)', { entitlement_id => $id } )->array->[0];
+        return undef if defined $use->{max_per_term} && $count >= $use->{max_per_term};
+
+        require Registry::DAO::Offer;
+        require Registry::DAO::Notification;
+        my $offer   = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
+        my $version = $offer && $offer->current_version($db);
+        my ($plan)  = $version ? grep { $_->{kind} eq 'one_time' } $version->payment_plans($db)->@* : ();
+        unless ($plan) {
+            Registry::DAO::Notification->alert_admins( $db, 'A make-up credit could not be made',
+                "An absence should have earned a make-up credit, but its offer has no current version with a one-time plan. (Entitlement $id.)",
+                { entitlement_id => $id, why => 'makeup_unavailable' } );
+            return undef;
+        }
+        my ( $starts, $ends ) = $db->query( 'SELECT now(), now() + make_interval(days => ?)', $use->{credit_days} )->array->@*;
+        my %held = (
+            holder_user_id => $holder_user_id, holder_family_member_id => $holder_family_member_id,
+            holder_tenant_id => $holder_tenant_id, payer_user_id => $payer_user_id,
+        );
+        my $credit = __PACKAGE__->create( $db, {
+            ( map { $_ => $held{$_} } grep { defined $held{$_} } keys %held ),
+            offer_version_id => $version->id, payment_plan_id => $plan->{id},
+            starts_at => $starts, ends_at => $ends,
+        } );
+        if ( my $payer = $payer_user_id // $holder_user_id ) {
+            my $who = $holder_family_member_id
+                ? Registry::DAO::FamilyMember->find( $db, { id => $holder_family_member_id } )->child_name
+                : 'You';
+            Registry::DAO::Notification->create( $db, {
+                user_id => $payer, type => 'general', channel => 'email',
+                subject => 'A make-up class credit',
+                message => sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the studio to book it.',
+                    $who, $use->{credit_days} ),
+                metadata => { entitlement_id => $id, credit_entitlement_id => $credit->id },
+            } );
+        }
+        return $credit->id;
+    }
+
+    # The make-up credits its absences earned and still name, oldest first.
+    method makeup_credits ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT c.* FROM entitlements c JOIN entitlement_uses u ON u.credit_entitlement_id = c.id
+             WHERE u.entitlement_id = ? ORDER BY c.created_at, c.id
+        }, $id )->expand->hashes->map( sub { __PACKAGE__->new(%$_) } )->to_array;
     }
 
     # Its marks so far, as { event_id => present or absent }.
