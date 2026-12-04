@@ -100,7 +100,10 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('#workflow-content'), 'the change workflow is on screen').toBeVisible();
+    await expect(registryPage, 'the change workflow was started for that booking')
+      .toHaveURL(new RegExp(`/entitlement-change\\?entitlement_id=${data.entitlement_id}`));
+    await expect(registryPage.locator('#workflow-content'), 'and it is at the choose-a-place step')
+      .toContainText(/Move to|There is no other place with room for this booking/);
   });
 });
 

@@ -162,13 +162,49 @@ subtest 'paid so far counts a transferred booking\'s whole chain, as paid_cents 
     is $booking->{plan}{paid_cents}, $new->paid_cents($db), 'which is what paid_cents says';
 };
 
+subtest 'paid so far over a change with a fee, an instalment, a refund and a failed payment' => sub {
+    my $mum = parent();
+    my $eve = child( $mum, 'Eve' );
+    my $fay = child( $mum, 'Fay' );
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $offer   = session_offer( $db, $session );
+    my $paid = sub ( $cents, %more ) {
+        Registry::DAO::Payment->create( $db, { user_id => $mum->id, amount_cents => $cents, status => 'completed',
+            stripe_payment_intent_id => 'pi_paid_' . ++$made . "_$$", %more } );
+    };
+    my %grant = ( payer_user_id => $mum->id, offer_version_id => $offer->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1 );
+    my $old = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $eve->id,
+        payment_id => $paid->(4000)->id, payment_share_cents => 4000 } );
+    my $new = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $eve->id,
+        payment_id => $paid->(1500)->id, payment_share_cents => 1500, transferred_from_entitlement_id => $old->id } );
+    $old->end_transferred( $db, $new->id );
+    $paid->( 2500, entitlement_id => $new->id, metadata => { change_fee_cents => 500 } );
+    $paid->( 1000, entitlement_id => $old->id );
+    Registry::DAO::Payment->create( $db, { user_id => $mum->id, amount_cents => 999, status => 'failed', entitlement_id => $new->id } );
+    $db->insert( 'entitlement_refunds', { entitlement_id => $old->id, amount_cents => 700, stripe_refund_id => "re_paid_$$" } );
+    my $other = Registry::DAO::Entitlement->grant( $db, { %grant, holder_family_member_id => $fay->id,
+        payment_id => $paid->(800)->id, payment_share_cents => 800 } );
+
+    my %shown = map { $_->{entitlement_id} => $_->{plan}{paid_cents} }
+        map { $_->{bookings}->@* } Registry::DAO::Family->dashboard( $db, $mum->id )->{children}->@*;
+    is $shown{ $new->id }, 7800, '4000 + 1500 + (2500 - 500 fee) + 1000 - 700';
+    is $shown{ $new->id }, $new->paid_cents($db), 'which is what paid_cents says';
+    is $shown{ $other->id }, 800, 'an unrelated booking counts only its own';
+    is_deeply Registry::DAO::Entitlement->paid_cents_for( $db, [ $new->id, $other->id ] ),
+        { $new->id => 7800, $other->id => 800 }, 'paid_cents_for answers many at once';
+};
+
 # Counts the database calls a block makes, with DBI's own profiler.
 sub queries_in ($code) {
     my $profile = DBI::Profile->new( Path => [] );
     $db->dbh->{Profile} = $profile;
     $code->();
     $db->dbh->{Profile} = undef;
-    return $profile->{Data}[0];
+    my $count = $profile->{Data}[0];
+    $profile->{Data} = undef;    # an unread profile prints a report when it is destroyed
+    return $count;
 }
 
 subtest 'a family with many bookings issues a bounded number of queries' => sub {

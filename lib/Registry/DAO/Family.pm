@@ -102,20 +102,7 @@ class Registry::DAO::Family {
         my @ids = map { $_->{entitlement_id} } @$bookings;
 
         my ( %owed, %invoices, %marks, %credits, %paid );
-        # Paid so far, over each booking's transfer chain, as Entitlement->paid_cents counts it.
-        $paid{ $_->[0] } = $_->[1] for $db->query( q{
-            WITH RECURSIVE chain(root, id, prev) AS (
-                SELECT e.id, e.id, e.transferred_from_entitlement_id FROM entitlements e WHERE e.id = ANY(?::uuid[])
-                UNION ALL
-                SELECT c.root, p.id, p.transferred_from_entitlement_id FROM entitlements p JOIN chain c ON p.id = c.prev ),
-            shares AS (SELECT c.root, sum(e.payment_share_cents) AS cents FROM chain c JOIN entitlements e ON e.id = c.id GROUP BY c.root),
-            took   AS (SELECT c.root, sum(p.amount_cents - coalesce((p.metadata->>'change_fee_cents')::int, 0)) AS cents
-                         FROM chain c JOIN payments p ON p.entitlement_id = c.id AND p.status = ANY(?) GROUP BY c.root),
-            back   AS (SELECT c.root, sum(r.amount_cents) AS cents FROM chain c JOIN entitlement_refunds r ON r.entitlement_id = c.id GROUP BY c.root)
-            SELECT i.id, coalesce(shares.cents, 0) + coalesce(took.cents, 0) - coalesce(back.cents, 0)
-              FROM unnest(?::uuid[]) AS i(id)
-              LEFT JOIN shares ON shares.root = i.id LEFT JOIN took ON took.root = i.id LEFT JOIN back ON back.root = i.id
-        }, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->arrays->each;
+        %paid = %{ Registry::DAO::Entitlement->paid_cents_for( $db, \@ids ) };
         push $owed{ delete $_->{entitlement_id} }->@*, $_ for $db->query( q{
             SELECT entitlement_id, to_char(due_date, 'YYYY-MM-DD') AS due_date, amount_cents, status
               FROM payments

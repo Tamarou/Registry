@@ -694,17 +694,25 @@ their failures. It keeps its units and stays in effect while past due.
     # payments that took money (refunded or not), less what was refunded
     # against each. A change payment's fee (metadata change_fee_cents) is the
     # studio's charge for changing, not part of the place's price.
-    method paid_cents ($db) {
+    method paid_cents ($db) { __PACKAGE__->paid_cents_for( $db, [ $self->id ] )->{ $self->id } }
+
+    # paid_cents for many entitlements at once: { id => cents }, one query.
+    sub paid_cents_for ( $class, $db, $ids ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
-        my @ids = map { $_->id } $self->chain($db)->@*;
-        return $db->query( q{
-            SELECT (SELECT coalesce(sum(payment_share_cents), 0) FROM entitlements WHERE id = ANY(?::uuid[]))
-                 + (SELECT coalesce(sum(amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0)), 0) FROM payments
-                     WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))
-                 - (SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds
-                     WHERE entitlement_id = ANY(?::uuid[]))
-        }, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->array->[0];
+        return { map { $_->[0] => $_->[1] } $db->query( q{
+            WITH RECURSIVE chain(root, id, prev) AS (
+                SELECT e.id, e.id, e.transferred_from_entitlement_id FROM entitlements e WHERE e.id = ANY(?::uuid[])
+                UNION ALL
+                SELECT c.root, p.id, p.transferred_from_entitlement_id FROM entitlements p JOIN chain c ON p.id = c.prev ),
+            shares AS (SELECT c.root, sum(e.payment_share_cents) AS cents FROM chain c JOIN entitlements e ON e.id = c.id GROUP BY c.root),
+            took   AS (SELECT c.root, sum(p.amount_cents - coalesce((p.metadata->>'change_fee_cents')::int, 0)) AS cents
+                         FROM chain c JOIN payments p ON p.entitlement_id = c.id AND p.status = ANY(?) GROUP BY c.root),
+            back   AS (SELECT c.root, sum(r.amount_cents) AS cents FROM chain c JOIN entitlement_refunds r ON r.entitlement_id = c.id GROUP BY c.root)
+            SELECT i.id, coalesce(shares.cents, 0) + coalesce(took.cents, 0) - coalesce(back.cents, 0)
+              FROM unnest(?::uuid[]) AS i(id)
+              LEFT JOIN shares ON shares.root = i.id LEFT JOIN took ON took.root = i.id LEFT JOIN back ON back.root = i.id
+        }, $ids, Registry::DAO::Payment->_settled_statuses, $ids )->arrays->each };
     }
 
     # Where $cents of what it has paid is given back from, the latest payment
