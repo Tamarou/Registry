@@ -10,14 +10,12 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Registry::DAO::User;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
 use Registry::DAO::Event;
+use DateTime;
 use Test::Registry::AttendanceCheck qw( plant_day );
 use Registry::DAO::Notification;
 use Registry::DAO::UserPreference;
 use Registry::DAO::Workflow;
-use DateTime;
 
 my $db_helper = Test::Registry::DB->new;
 my $dao = $db_helper->setup_test_database;
@@ -78,6 +76,44 @@ subtest 'a fully marked event is not reported missing' => sub {
     ok !( grep { $_->{id} eq $empty->{event_id} } @$missing ), 'and an event with no holders has nothing to mark';
 };
 
+# Whether the missing-attendance finder reports the planted day.
+sub reported ($day) { scalar grep { $_->{id} eq $day->{event_id} } Registry::DAO::Event->find_events_missing_attendance($db)->@* }
+
+subtest 'a refunded or transferred booking is not reported unmarked' => sub {
+    my $teacher = make_teacher();
+    ok reported( plant_day( $db, teacher_id => $teacher->id ) ), 'a live unmarked booking is reported';
+    for my $state (qw( refunded transferred )) {
+        my $day = plant_day( $db, teacher_id => $teacher->id );
+        $day->{bookings}[0]->end( $db, $state, 'test' );
+        ok !reported($day), "a booking $state after the day began is not on the register";
+    }
+};
+
+subtest "an expired booking's last day still counts" => sub {
+    my $day = plant_day( $db, teacher_id => make_teacher()->id );
+    $day->{bookings}[0]->end( $db, 'expired', 'ran out', DateTime->now->subtract( minutes => 5 )->iso8601 . 'Z' );
+    ok reported($day), 'it held the place when the day began';
+};
+
+subtest 'a booking that records no attendance is not reported' => sub {
+    my $day = plant_day( $db, teacher_id => make_teacher()->id, use => { kind => 'none' } );
+    ok !reported($day), 'its use policy takes no attendance';
+};
+
+subtest "the unmarked holders are the register's unmarked rows" => sub {
+    my $teacher = make_teacher();
+    my $day     = plant_day( $db, teacher_id => $teacher->id, holders => 3 );
+    $day->{bookings}[0]->mark_day( $db, $day->{event_id}, 'present', $teacher->id );
+    my $event    = Registry::DAO::Event->find( $db, { id => $day->{event_id} } );
+    my @unmarked = grep { !defined $_->{mark} } $event->roster($db)->@*;
+    is scalar @unmarked, 2, 'two of the three holders have no mark';
+    ok reported($day), 'so the event is reported';
+    my @marked = map { $_->id } $day->{bookings}[1], $day->{bookings}[2];
+    $_->mark_day( $db, $day->{event_id}, 'absent', $teacher->id ) for $day->{bookings}->@[1, 2];
+    is scalar( grep { !defined $_->{mark} } $event->roster($db)->@* ), 0, 'marking the rest empties the unmarked rows';
+    ok !reported($day), 'and the event is no longer reported';
+};
+
 subtest 'upcoming reminders go to the event teacher' => sub {
     my $teacher = make_teacher();
     my $soon    = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60 );
@@ -95,7 +131,6 @@ subtest 'Job execution with notifications' => sub {
     $db->delete('notifications', {});
 
     my $teacher = make_teacher();
-    my $data = { teacher => $teacher };
 
     # Set up user preferences to allow notifications
     Registry::DAO::UserPreference->update_notification_preferences($db, $teacher->id, {
@@ -110,7 +145,7 @@ subtest 'Job execution with notifications' => sub {
 
     # Check that notifications were created
     my $notifications = $db->select('notifications', '*', {
-        user_id => $data->{teacher}->id
+        user_id => $teacher->id
     })->hashes->to_array;
 
     # Should have 4 notifications: 2 for missing attendance (email + in_app) + 2 for reminder (email + in_app)
@@ -141,12 +176,11 @@ subtest 'Prevent duplicate reminder notifications' => sub {
     $db->delete('notifications', {});
 
     my $teacher = make_teacher();
-    my $data = { teacher => $teacher };
     my $event_id = plant_day( $db, teacher_id => $teacher->id, minutes_ago => -3, minutes => 60 )->{event_id};
 
     # Manually create a reminder notification
     Registry::DAO::Notification->create($db, {
-        user_id => $data->{teacher}->id,
+        user_id => $teacher->id,
         type => 'attendance_reminder',
         channel => 'email',
         subject => 'Existing Reminder',
@@ -159,7 +193,7 @@ subtest 'Prevent duplicate reminder notifications' => sub {
     # Should still only have 1 reminder notification (no duplicates)
     my $reminder_count = $db->query(
         'SELECT count(*) FROM notifications WHERE user_id = ? AND type = ? AND metadata->>? = ?',
-        $data->{teacher}->id, 'attendance_reminder', 'event_id', $event_id
+        $teacher->id, 'attendance_reminder', 'event_id', $event_id
     )->array->[0];
 
     is($reminder_count, 1, 'No duplicate reminder notifications created');

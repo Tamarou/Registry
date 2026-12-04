@@ -269,32 +269,6 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         return $db->query($sql)->hashes->to_array;
     }
     
-    # Find events that started more than 30 minutes ago whose register has an unmarked holder
-    sub find_events_severely_overdue($class, $db) {
-        my $sql = qq{
-            SELECT 
-                e.id,
-                e.teacher_id,
-                e.metadata->>'title' as title,
-                e.time as start_time,
-                e.time + (e.duration || ' minutes')::interval as end_time,
-                l.name as location_name,
-                p.name as program_name,
-                $ENROLLED_COUNT AS enrolled_count
-            FROM events e
-            JOIN locations l ON e.location_id = l.id
-            JOIN projects p ON e.project_id = p.id
-            WHERE 
-                -- Event started more than 30 minutes ago
-                e.time < now() - interval '30 minutes'
-                -- And a holder on its register has no mark
-                AND $HAS_UNMARKED
-            ORDER BY e.time ASC
-        };
-        
-        return $db->query($sql)->hashes->to_array;
-    }
-
     # Get upcoming events for enrolled children of a parent (moved from ParentDashboard controller)
     sub get_upcoming_for_parent($class, $db, $parent_id, $days = 7) {
         $db = $db->db if $db isa Registry::DAO;
