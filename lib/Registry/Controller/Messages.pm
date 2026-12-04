@@ -57,26 +57,9 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method _staff_compose ($user) {
         my $db = $self->dao($self->stash('tenant'))->db;
 
-        # Get available programs, sessions, locations for scope selection
-        my $programs = $db->select('projects',
-            ['id', 'name'],
-            { status => 'active' }
-        )->hashes->to_array;
-
-        my $sessions = $db->select('sessions',
-            ['id', 'name'],
-            { status => 'active' }
-        )->hashes->to_array;
-
-        my $locations = $db->select('locations',
-            ['id', 'name']
-        )->hashes->to_array;
-
-        $self->stash(
-            programs => $programs,
-            sessions => $sessions,
-            locations => $locations
-        );
+        # Programs, sessions and locations to address
+        my $choices = Registry::DAO::Message->scope_choices($db);
+        $self->stash( %$choices );
 
         $self->render(template => 'messages/compose');
     }
@@ -107,8 +90,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         try {
             # Get recipients based on scope
-            my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-                $db, $scope, $scope_id
+            my $recipients = Registry::DAO::Message->recipients_for(
+                $db, { scope => $scope, id => $scope_id }
             );
 
             unless (@$recipients) {
@@ -178,12 +161,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         # Check if user has access to this message
         if ($user->{role} eq 'parent') {
             # Verify parent is a recipient
-            my $recipient = $db->select('message_recipients',
-                ['*'],
-                { message_id => $message_id, recipient_id => $user->{id} }
-            )->hash;
-
-            return $self->render(status => 403, text => 'Forbidden') unless $recipient;
+            return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
@@ -218,12 +196,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
         # Verify parent is a recipient
-        my $recipient = $db->select('message_recipients',
-            ['*'],
-            { message_id => $message_id, recipient_id => $user->{id} }
-        )->hash;
-
-        return $self->render(status => 403, text => 'Forbidden') unless $recipient;
+        return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
         # Mark as read
         $message->mark_as_read($db, $user->{id});
@@ -242,8 +215,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $scope_id = $self->param('scope_id');
         my $db = $self->dao($self->stash('tenant'))->db;
 
-        my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-            $db, $scope, $scope_id
+        my $recipients = Registry::DAO::Message->recipients_for(
+            $db, { scope => $scope, id => $scope_id }
         );
 
         $self->render(json => {

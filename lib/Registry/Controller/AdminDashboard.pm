@@ -194,7 +194,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
             my ($scope, $scope_id) = $self->_parse_recipient_scope($recipient_scope);
 
             # Get recipients
-            my $recipients = Registry::DAO::Message->get_recipients_for_scope($dao->db, $scope, $scope_id);
+            my $recipients = Registry::DAO::Message->recipients_for($dao->db, { scope => $scope, id => $scope_id });
 
             unless (@$recipients) {
                 return $self->render(json => { error => 'No recipients found for selected scope' }, status => 400);

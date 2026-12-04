@@ -12,6 +12,8 @@ defer { done_testing };
 
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Registry::DAO::Family;
 
 # Setup test database
 my $t  = Test::Registry::DB->new;
@@ -110,17 +112,28 @@ use Registry::DAO::Message;
 }
 
 {    # Recipients by scope
-    my $tenant_recipients = Registry::DAO::Message->get_recipients_for_scope(
-        $db, 'tenant-wide'
+    my $session = make_session($db);
+    my $version = session_offer($db, $session);
+    for my $parent ($parent1, $parent2) {
+        my $child = Registry::DAO::Family->add_child($db, $parent->id, {
+            child_name => 'Kid of ' . $parent->name, birth_date => '2018-01-01', grade => '3',
+            medical_info => {}, emergency_contact => { name => 'Parent', phone => '555' },
+        });
+        book_child($db, $session, $version, $parent->id, $child->id);
+    }
+
+    my $tenant_recipients = Registry::DAO::Message->recipients_for(
+        $db, { scope => 'tenant-wide' }
     );
-    
-    ok @$tenant_recipients >= 2, 'Found tenant-wide recipients';
-    
+
+    is_deeply [ sort map { $_->{id} } @$tenant_recipients ], [ sort $parent1->id, $parent2->id ],
+        'Found the payers of active entitlements tenant-wide';
+
     # Test invalid scope
-    my $invalid_recipients = Registry::DAO::Message->get_recipients_for_scope(
-        $db, 'invalid-scope'
+    my $invalid_recipients = Registry::DAO::Message->recipients_for(
+        $db, { scope => 'invalid-scope', id => $session->id }
     );
-    
+
     is_deeply $invalid_recipients, [], 'Empty array for invalid scope';
 }
 

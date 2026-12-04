@@ -177,78 +177,71 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return $db->query($sql, @params)->hashes->to_array;
     }
     
-    # Get recipients for a specific scope (program, session, etc.)
-    sub get_recipients_for_scope ($class, $db, $scope, $scope_id = undef, %opts) {
+    # Who a message to { scope, id } reaches: the payers (the payer, or the holder who paid for
+    # themselves) of active entitlements still in effect or yet to start that hold units of the
+    # program's (or location's) sessions and occurrences, of that session, or of any resource at all
+    # for the tenant, each once, as { id, name, email }. Past due is still active; ended, refunded
+    # and expired are not. A make-up credit holds no units until it is booked into an occurrence,
+    # so alone it makes nobody a recipient. 'child-specific' is that child's family.
+    sub recipients_for ( $class, $db, $to ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $sql;
-        my @params;
-        
-        if ($scope eq 'tenant-wide') {
-            # All parents in the tenant
-            $sql = q{
-                SELECT DISTINCT u.id, up.name, up.email
-                FROM users u
-                JOIN user_profiles up ON u.id = up.user_id
-                WHERE u.user_type = 'parent'
-            };
-        }
-        elsif ($scope eq 'program' && $scope_id) {
-            # Parents with children enrolled in the program
-            $sql = q{
-                SELECT DISTINCT u.id, up.name, up.email
-                FROM users u
-                JOIN user_profiles up ON u.id = up.user_id
-                JOIN family_members fm ON u.id = fm.family_id
-                JOIN enrollments e ON fm.id = e.family_member_id
-                JOIN sessions s ON e.session_id = s.id
-                WHERE s.project_id = ? AND e.status = 'active'
-            };
-            @params = ($scope_id);
-        }
-        elsif ($scope eq 'session' && $scope_id) {
-            # Parents with children enrolled in the specific session
-            $sql = q{
-                SELECT DISTINCT u.id, up.name, up.email
-                FROM users u
-                JOIN user_profiles up ON u.id = up.user_id
-                JOIN family_members fm ON u.id = fm.family_id
-                JOIN enrollments e ON fm.id = e.family_member_id
-                WHERE e.session_id = ? AND e.status = 'active'
-            };
-            @params = ($scope_id);
-        }
-        elsif ($scope eq 'location' && $scope_id) {
-            # Parents with children enrolled in programs at the location
-            $sql = q{
-                SELECT DISTINCT u.id, up.name, up.email
-                FROM users u
-                JOIN user_profiles up ON u.id = up.user_id
-                JOIN family_members fm ON u.id = fm.family_id
-                JOIN enrollments e ON fm.id = e.family_member_id
-                JOIN sessions s ON e.session_id = s.id
-                JOIN events ev ON ev.session_id = s.id
-                WHERE ev.location_id = ? AND e.status = 'active'
-            };
-            @params = ($scope_id);
-        }
-        elsif ($scope eq 'child-specific' && $scope_id) {
-            # Parent of the specific child
-            $sql = q{
+        my ( $scope, $id ) = ( $to->{scope} // '', $to->{id} );
+        my $uuid = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+        return [] if $scope ne 'tenant' && $scope ne 'tenant-wide' && !( defined $id && $id =~ $uuid );
+
+        if ( $scope eq 'child-specific' ) {
+            return $db->query( q{
                 SELECT u.id, up.name, up.email
-                FROM users u
-                JOIN user_profiles up ON u.id = up.user_id
-                JOIN family_members fm ON u.id = fm.family_id
-                WHERE fm.id = ?
-            };
-            @params = ($scope_id);
+                  FROM users u
+                  JOIN user_profiles up ON u.id = up.user_id
+                  JOIN family_members fm ON u.id = fm.family_id
+                 WHERE fm.id = ?
+            }, $id )->hashes->to_array;
         }
-        else {
-            return [];
-        }
-        
-        return $db->query($sql, @params)->hashes->to_array;
+
+        my $of = q{n.resource_id IN (SELECT r.id FROM resources r
+                      JOIN events ev ON ev.id = r.event_id OR ev.session_resource_id = r.id WHERE ev.%s = ?)};
+        my %within = (
+            program  => [ sprintf( $of, 'project_id' ),  $id ],
+            location => [ sprintf( $of, 'location_id' ), $id ],
+            session  => [ 'n.resource_id = ?',           $id ],
+            tenant   => ['true'],
+        );
+        my ( $within, @bind ) = ( $within{ $scope eq 'tenant-wide' ? 'tenant' : $scope } // return [] )->@*;
+        require Registry::DAO::Entitlement;
+        my $live = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
+        return $db->query( qq{
+            SELECT DISTINCT u.id, up.name, up.email
+              FROM entitlements e
+              JOIN entitlement_units n ON n.entitlement_id = e.id
+              JOIN users u ON u.id = coalesce(e.payer_user_id, e.holder_user_id)
+              LEFT JOIN user_profiles up ON up.user_id = u.id
+             WHERE $live AND $within
+        }, @bind )->hashes->to_array;
     }
-    
+
+    # What staff may address a message to: active programs, sessions that have not finished (with
+    # their program) and locations.
+    sub scope_choices ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return {
+            programs  => $db->select( 'projects', [ 'id', 'name' ], { status => 'active' } )->hashes->to_array,
+            locations => $db->select( 'locations', [ 'id', 'name' ] )->hashes->to_array,
+            sessions  => $db->query( q{
+                SELECT r.id, r.name, min(ev.project_id::text) AS project_id
+                  FROM resources r JOIN events ev ON ev.session_resource_id = r.id
+                 GROUP BY r.id, r.name
+                HAVING max(ev.time + ev.duration * interval '1 minute') > now()
+                 ORDER BY min(ev.time), r.name
+            } )->hashes->to_array,
+        };
+    }
+
+    # Whether user $user_id is one of this message's recipients.
+    method is_sent_to ( $db, $user_id ) {
+        return scalar grep { $_->{recipient_id} eq $user_id } $self->recipients($db)->@*;
+    }
+
     # Mark message as read for a specific recipient
     method mark_as_read ($db, $recipient_id) {
         $db = $db->db if $db isa Registry::DAO;
