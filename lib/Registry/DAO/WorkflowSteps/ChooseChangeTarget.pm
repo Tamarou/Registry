@@ -93,6 +93,8 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         my $current = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return 'This booking has ended and cannot be changed'
             unless $db->query( "SELECT $current FROM entitlements e WHERE e.id = ?", $entitlement->id )->array->[0];
+        # A make-up credit holds no place until it is booked: there is nothing to move.
+        return 'This booking holds no place, so it cannot be changed' unless $entitlement->unit_count($db);
         if ( my $owed = $class->outstanding( $db, $entitlement ) ) { return $owed }
         my $policy = $entitlement->offer_version($db)->policies->{change} // {};
         return "This booking's offer says it cannot be changed" unless ( $policy->{kind} // '' ) eq 'window';
