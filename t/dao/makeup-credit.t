@@ -13,12 +13,16 @@ use POSIX ();
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
+use Test::Registry::Async qw( settle );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Sessions qw( make_session );
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::Resource;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Payment;
+use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowStep;
 
 my $test_db = Test::Registry::DB->new;
 my $db      = $test_db->db->db;
@@ -312,6 +316,66 @@ subtest 'a refund leaves a booked credit alone' => sub {
     $e->end( $db, 'refunded', 're_proof_3' );
     is reload($booked)->state, 'active',  'the booked credit stays';
     is reload($unused)->state, 'expired', 'the unused one ends';
+};
+
+subtest 'a refund of a transferred booking ends the credits earned before the transfer' => sub {
+    my $seller  = Test::Registry::Fixtures::platform_seller($db);
+    my $account = 'acct_platform_test';
+    my $tenant  = $db->query(q{SELECT id FROM registry.tenants WHERE slug = 'registry'})->array->[0];
+    my $workflow = Registry::DAO::Workflow->create( $db,
+        { name => 'Refund proof', slug => 'refund-proof', description => 'x', first_step => 'apply' } );
+    Registry::DAO::WorkflowStep->create( $db, { workflow_id => $workflow->id, slug => 'apply', description => 'x',
+        class => 'Registry::DAO::WorkflowSteps::ApplyStripeRefund' } );
+    my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow->id, slug => 'apply' } );
+
+    my $session = make_session($db);
+    my @days    = map { $_->{id} } $session->session_days($db)->@*;
+    my $parent  = person();
+    my $kid     = Registry::DAO::FamilyMember->create( $db,
+        { family_id => $parent, child_name => 'Kid ' . ++$made, birth_date => '2018-05-01' } )->id;
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Term ' . ++$made } )
+        ->draft( $db, offer_terms( $session->id, policies => { refund => { kind => 'none' }, use => makeup( makeup_offer() ) } ) )
+        ->publish($db);
+    my $pay = Registry::DAO::Payment->create( $db, { user_id => $parent, amount_cents => 30000, status => 'completed',
+        stripe_payment_intent_id => 'pi_mu_' . ++$made, metadata => { tenant_slug => $seller } } );
+    my %seat = ( holder_family_member_id => $kid, payer_user_id => $parent, offer_version_id => $version->id,
+        payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+        resource_id => $session->id, units => 1 );
+    my $old = Registry::DAO::Entitlement->grant( $db, { %seat, payment_id => $pay->id, payment_share_cents => 30000 } );
+    $old->mark_day( $db, $days[0], 'absent', $teacher );
+    my ($before) = $old->makeup_credits($db)->@*;
+    $old->end( $db, 'transferred', 'moved' );
+    my $new = Registry::DAO::Entitlement->grant( $db, { %seat, transferred_from_entitlement_id => $old->id } );
+    $new->mark_day( $db, $days[1], 'absent', $teacher );
+    my ($after) = $new->makeup_credits($db)->@*;
+
+    my $event = 'evt_mu_' . $made;
+    $db->insert( 'registry.webhook_events', {
+        stripe_event_id => $event, event_type => 'refund.created', account => $account, tenant_id => $tenant,
+        payload => { -json => { type => 'refund.created', account => $account, data => { object => {
+            id => "re_mu_$made", object => 'refund', amount => 30000, status => 'succeeded',
+            payment_intent => $pay->stripe_payment_intent_id } } } } } );
+    my $run = $workflow->new_run($db);
+    $run->update_data( $db, { stripe_event_id => $event } );
+    settle( $run->process( $db, $step, {} ) );
+
+    is reload($new)->state,   'refunded', 'the head of the chain is refunded by the real step';
+    is reload($after)->state, 'expired',  "the head's own credit ends";
+    is reload($before)->state, 'expired', 'and so does the credit its earlier booking earned';
+    is reload($before)->ended_reason, 'booking refunded', 'saying why';
+};
+
+subtest 'a lost dispute ends unused make-up credits' => sub {
+    my ( $e, $parent ) = absent_booking(2);
+    my @credits = $e->makeup_credits($db)->@*;
+    $e->end( $db, 'dispute_lost', 'dp_proof_1' );
+    is_deeply [ map { reload($_)->state } @credits ], [qw( expired expired )], 'the credits end';
+    is reload( $credits[0] )->ended_reason, 'dispute lost', 'saying why';
+
+    my ($kept) = absent_booking( 1, on_refund => 'keep' );
+    my ($credit) = $kept->makeup_credits($db)->@*;
+    $kept->end( $db, 'dispute_lost', 'dp_proof_2' );
+    is reload($credit)->state, 'active', 'unless the policy says keep';
 };
 
 done_testing;

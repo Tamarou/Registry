@@ -272,24 +272,32 @@ their failures. It keeps its units and stays in effect while past due.
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
         my $ended = __PACKAGE__->new(%$row);
-        $ended->_end_unused_makeup_credits($db) if $to_state eq 'refunded';
+        $ended->_end_unused_makeup_credits( $db, $to_state eq 'refunded' ? 'booking refunded' : 'dispute lost' )
+            if $to_state eq 'refunded' || $to_state eq 'dispute_lost';
         return $ended;
     }
 
-    # Ends this refunded booking's make-up credits that hold no units, "booking
-    # refunded", and tells the payer, unless its use policy says on_refund keep.
-    # Each credit is locked before its units are counted (this entitlement, then
-    # the credit, as mark_day does); a booked credit is left alone.
-    method _end_unused_makeup_credits ($db) {
-        my $use = $self->offer_version($db)->policies->{use} // {};
-        return if ( $use->{kind} // '' ) ne 'makeup' || ( $use->{on_refund} // 'end' ) eq 'keep';
-        for my $credit ( $self->makeup_credits($db)->@* ) {
-            __PACKAGE__->lock_current( $db, $credit->id );
-            $credit = __PACKAGE__->find( $db, { id => $credit->id } );
-            next if $credit->state ne 'active' || $credit->unit_count($db);
-            $credit->end( $db, 'expired', 'booking refunded' );
-            $self->_tell_payer( $db, 'Your make-up class credit has ended',
-                'The booking was refunded, so its make-up class credit has ended.', $credit->id );
+    # A booking whose money went back (refunded, or a lost dispute) ends the
+    # make-up credits that hold no units, over its whole chain: each earlier
+    # entitlement under its own stamped use policy, unless that says on_refund
+    # keep. The payer is told. Each credit is locked before its units are
+    # counted (the session entitlement, then the credit, as mark_day does); a
+    # booked credit is left alone.
+    method _end_unused_makeup_credits ( $db, $why ) {
+        for my $member ( $self->chain($db)->@* ) {
+            my $use = $member->offer_version($db)->policies->{use} // {};
+            next if ( $use->{kind} // '' ) ne 'makeup' || ( $use->{on_refund} // 'end' ) eq 'keep';
+            for my $credit ( $member->makeup_credits($db)->@* ) {
+                __PACKAGE__->lock_current( $db, $credit->id );
+                $credit = __PACKAGE__->find( $db, { id => $credit->id } );
+                next if $credit->state ne 'active' || $credit->unit_count($db);
+                $credit->end( $db, 'expired', $why );
+                $member->_tell_payer( $db, 'Your make-up class credit has ended',
+                    $why eq 'dispute lost'
+                        ? 'The payment was disputed and the dispute was lost, so its make-up class credit has ended.'
+                        : 'The booking was refunded, so its make-up class credit has ended.',
+                    $credit->id );
+            }
         }
     }
 

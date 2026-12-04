@@ -141,6 +141,7 @@ subtest 'the use policy step saves a makeup offer' => sub {
         'use-policy' => { use => 'makeup', makeup_offer_id => $offer_id, credit_days => 14, on_refund => 'keep' } );
     is_deeply published($run) && published($run)->policies->{use},
         { kind => 'makeup', offer_id => $offer_id, credit_days => 14, on_refund => 'keep' }, 'on_refund keep is stamped';
+    $version{makeup_keep} = published($run);
 
     ( $run, $result ) = walk( 'offer-publishing',
         'use-policy' => { use => 'makeup', makeup_offer_id => $offer_id, credit_days => 14, on_refund => 'forfeit' } );
@@ -170,6 +171,8 @@ subtest 'policy words describe approval, price difference and make-ups' => sub {
     unlike $words->('change_charge_only'), qr/reviewed/, 'no approval, no review';
     like $words->('change_same_price_only'), qr/\QMoving is allowed only to the same price.\E/, 'same price only';
     like $words->('makeup'), qr/\QA missed day earns a make-up class within 30 days.\E/, 'make-ups';
+    like $words->('makeup'), qr/\QUnused make-up credits end if the booking is refunded.\E/, 'which end on a refund';
+    unlike $words->('makeup_keep'), qr/refunded/, 'unless the offer keeps them';
     unlike $words->('in_studio'), qr/reviewed|Moving/, 'an in-studio window says nothing of review or price';
 };
 
