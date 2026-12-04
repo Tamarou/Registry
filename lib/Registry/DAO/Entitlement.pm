@@ -652,6 +652,17 @@ their failures. It keeps its units and stays in effect while past due.
         }, $id )->expand->hashes->map( sub { delete $_->{depth}; __PACKAGE__->new(%$_) } )->to_array;
     }
 
+    # The entitlement it was transferred to, and it in turn, until the one
+    # nothing took over from; itself when it was never transferred.
+    method current ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $e = $self;
+        while ( my $next = $db->query( 'SELECT id FROM entitlements WHERE transferred_from_entitlement_id = ?', $e->id )->array ) {
+            $e = __PACKAGE__->find( $db, { id => $next->[0] } );
+        }
+        return $e;
+    }
+
     # What has been paid for it so far, over its chain: each entitlement's
     # share of the payment that created it and its instalment and change
     # payments that took money (refunded or not), less what was refunded

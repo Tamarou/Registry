@@ -120,21 +120,12 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
             next unless $part[$i];
             my $e = $entitlements[$i];
             $e->record_refund( $db, { amount_cents => $part[$i], stripe_refund_id => $refund->{id}, payment_id => $payment->{id} } );
-            my $head = $self->_current( $db, $e );
+            my $head = $e->current($db);
             next unless $head->state eq 'active' && $head->paid_cents($db) <= 0;
             $head->end( $db, 'refunded', $refund->{id} );
             # Refunded however it came about, its schedule must not keep billing.
             Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $head );
         }
-    }
-
-    # The entitlement $e was transferred to, and it in turn, until the one
-    # nothing took over from; $e itself when it was never transferred.
-    method _current ( $db, $e ) {
-        while ( my $next = $db->query( 'SELECT id FROM entitlements WHERE transferred_from_entitlement_id = ?', $e->id )->array ) {
-            $e = Registry::DAO::Entitlement->find( $db, { id => $next->[0] } );
-        }
-        return $e;
     }
 }
 
