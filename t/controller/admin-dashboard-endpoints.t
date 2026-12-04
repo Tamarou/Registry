@@ -106,6 +106,29 @@ subtest 'pending_requests queues the request with its approve link' => sub {
       ->content_like(qr{/entitlement-decision\?request_id=\Q@{[ $request->id ]}\E}, 'linking to the decision workflow');
 };
 
+# The decision workflow is the admin's. Staff reach the dashboard, so they see what waits but are not offered a
+# link they cannot follow.
+subtest 'staff see the queue read-only' => sub {
+    my $staff = $dao->create(User => {
+        username => 'dashboard_staff_' . $$, name => 'Dashboard Staff',
+        email => "dashboard_staff_$$\@test.local", user_type => 'staff', password => 'x',
+    });
+    join_tenant( $dao, $staff );
+    my $ts = Test::Registry::Mojo->new('Registry');
+    $ts->app->helper(dao => sub { $dao });
+    authenticate_as( $ts, $staff );
+
+    $ts->get_ok('/admin/dashboard/pending_requests')
+       ->status_is(200)
+       ->content_like(qr/Dashboard Kid/, 'staff see the request waiting')
+       ->content_unlike(qr{/entitlement-decision}, 'but no link to decide it');
+    $ts->get_ok('/admin/dashboard')
+       ->status_is(200)
+       ->content_unlike(qr{href="/entitlement-decision}, 'nor on the dashboard');
+    $t->get_ok('/admin/dashboard')
+      ->content_like(qr{href="/entitlement-decision"}, 'while an admin is offered the queue');
+};
+
 subtest 'the old drop and transfer request routes are not found' => sub {
     $t->get_ok('/admin/dashboard/pending_drop_requests')->status_is(404);
     $t->get_ok('/admin/dashboard/pending_transfer_requests')->status_is(404);

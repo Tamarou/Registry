@@ -4,7 +4,7 @@
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw( done_testing is ok subtest like diag plan )];
+use Test::More import => [qw( done_testing is ok subtest like unlike diag plan )];
 defer { done_testing };
 
 use Test::Registry::Mojo;
@@ -175,6 +175,26 @@ subtest "the export has the entitlement columns" => sub {
 
     $t->get_ok('/admin/dashboard/export?type=enrollments&format=json')->status_is(200);
     ok !exists $t->tx->res->json->[0]{enrollment_id}, 'no column is left from the retired enrollments table';
+};
+
+subtest "export cells cannot start a formula" => sub {
+    my $session = make_session( $db, capacity => 10 );
+    my $version = session_offer( $db, $session );
+    my ( $fp, $fc ) = family_with_child( $db, child_name => '=HYPERLINK("http://evil.example","x")' );
+    paid_booking( $db, $session, $version, $fp, $fc, 1000, ends_at => '2099-01-01T00:00:00Z' );
+    $t->get_ok('/admin/dashboard/export?type=enrollments&format=csv')->status_is(200);
+    my $csv = $t->tx->res->text;
+    like $csv, qr/"'=HYPERLINK/, 'a name that starts with = is quoted as text';
+    unlike $csv, qr/(?:\A|,|\n)"=HYPERLINK/, 'and no cell starts with it';
+    for my $lead (qw( + - @ )) {
+        my ( $p, $c ) = family_with_child( $db, child_name => "${lead}cmd|calc" );
+        paid_booking( $db, $session, $version, $p, $c, 1000, ends_at => '2099-01-01T00:00:00Z' );
+    }
+    $t->get_ok('/admin/dashboard/export?type=enrollments&format=csv');
+    like $t->tx->res->text, qr/"'\+cmd\|calc".*"'-cmd\|calc"|"'-cmd\|calc".*"'\+cmd\|calc"/s, 'as do + and -';
+    like $t->tx->res->text, qr/"'\@cmd\|calc"/, 'and @';
+    $t->get_ok('/admin/dashboard/export?type=enrollments&format=json')->status_is(200);
+    ok scalar( grep { $_->{child} =~ /\A=HYPERLINK/ } $t->tx->res->json->@* ), 'the JSON export is unchanged: only a spreadsheet reads a formula';
 };
 
 subtest "AdminDashboard controller methods exist" => sub {

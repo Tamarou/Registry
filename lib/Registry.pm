@@ -215,6 +215,11 @@ class Registry :isa(Mojolicious) {
                 return;
             }
 
+            # A cell a spreadsheet would read as a formula (a name someone typed as =HYPERLINK(...)) is prefixed with
+            # a quote, which the spreadsheet shows as text. shortcut: a negative number is quoted too; exports carry
+            # none today, and a typed column would be the place to tell the two apart.
+            my $cell = sub ($val) { !defined $val ? '' : $val =~ /\A[=+\-@\t\r]/ ? "'$val" : $val };
+
             # Create CSV object with proper configuration
             my $csv = Text::CSV_XS->new({
                 binary => 1,
@@ -243,10 +248,7 @@ class Registry :isa(Mojolicious) {
                         my $chunk_content = '';
                         for my $j ($i..$end) {
                             my $row = $data->[$j];
-                            my @values = map {
-                                my $val = $row->{$_};
-                                defined $val ? $val : '';
-                            } @headers;
+                            my @values = map { $cell->( $row->{$_} ) } @headers;
 
                             $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                             $chunk_content .= $csv->string . "\n";
@@ -268,10 +270,7 @@ class Registry :isa(Mojolicious) {
 
                     # Generate data rows
                     for my $row (@$data) {
-                        my @values = map {
-                            my $val = $row->{$_};
-                            defined $val ? $val : '';
-                        } @headers;
+                        my @values = map { $cell->( $row->{$_} ) } @headers;
 
                         $csv->combine(@values) or die "CSV error: " . $csv->error_diag;
                         $csv_content .= $csv->string . "\n";

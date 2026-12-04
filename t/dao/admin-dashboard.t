@@ -15,6 +15,7 @@ use Test::Registry::AdminData qw( family_with_child paid_booking refund_of pendi
 use Registry::DAO::AdminDashboard;
 use Registry::DAO::Entitlement;
 use Registry::DAO::EntitlementRequest;
+use Registry::DAO::Payment;
 use Registry::DAO::WaitlistEntry;
 
 # Every figure is asked of the DAO and graded against numbers this file works out from its own fixture.
@@ -178,6 +179,61 @@ subtest 'the export carries the bookings' => sub {
     ok defined Registry::DAO::AdminDashboard->get_export_data( $db, 'attendance' ), 'the attendance export runs';
     my ($waiting) = Registry::DAO::AdminDashboard->get_export_data( $db, 'waitlist' )->@*;
     is $waiting->{child_name}, $waiting_child->child_name, 'the waitlist export names the child waiting';
+};
+
+sub usd () { ( map { $_->{cents} } grep { $_->{currency} eq 'USD' } Registry::DAO::AdminDashboard->monthly_revenue($db)->@* )[0] // 0 }
+
+# A change charge is the booking's own payment as CompleteChange leaves it, linked even when the change is not made.
+sub change_charge ( $who, $cents, $fee ) {
+    my $charge = Registry::DAO::Payment->create( $db, { user_id => $who->{payer}->id, amount_cents => $cents, status => 'completed',
+        metadata => { change_fee_cents => $fee, purpose => 'change' } } );
+    Registry::DAO::Payment->attach_to_entitlement( $db, $charge->id, $who->{entitlement}->id );
+    return $charge;
+}
+
+subtest 'a refused change\'s charge and refund cancel out on the tile' => sub {
+    my $who = book( $A, $vA, 10000 );
+    my ( $tile, $paid ) = ( usd(), $who->{entitlement}->paid_cents($db) );
+
+    # Refused in full: the charge of 4000 (a 3000 difference and a 1000 fee) is refunded whole.
+    my $refused = change_charge( $who, 4000, 1000 );
+    $who->{entitlement}->record_refund( $db, { amount_cents => 4000, stripe_refund_id => 're_dash_refused', payment_id => $refused->id } );
+    is usd(), $tile, 'a charge refunded whole adds and takes back the same';
+    is $who->{entitlement}->paid_cents($db), $paid, 'and the booking has paid what it had: the fee was never part of the place';
+
+    # Needs an admin: the 5000 charge keeps its 1000 fee and gives back the 4000 difference.
+    my $kept = change_charge( $who, 5000, 1000 );
+    $who->{entitlement}->record_refund( $db, { amount_cents => 4000, stripe_refund_id => 're_dash_kept', payment_id => $kept->id } );
+    is usd(), $tile + 1000, 'the fee the studio kept is revenue, the refund taken off its own charge';
+    is $who->{entitlement}->paid_cents($db), $paid, 'and the place paid is unchanged';
+};
+
+subtest 'a refund this month of last month\'s payment lowers this month' => sub {
+    my $who = book( $A, $vA, 7000, completed_at => $long_ago );
+    my $tile = usd();
+    refund_of( $db, $who->{entitlement}, $who->{payment}, 7000 );
+    is usd(), $tile - 7000, 'the refund lowers the month Stripe reported it in';
+
+    # The other way: this month's payment refunded in a month already gone is last month's loss.
+    my $this = book( $A, $vA, 3000 );
+    my $with = usd();
+    $this->{entitlement}->record_refund( $db, { amount_cents => 3000, stripe_refund_id => 're_dash_gone_month',
+        payment_id => $this->{payment}->id, recorded_at => $long_ago } );
+    is usd(), $with, 'a refund recorded last month does not lower this month';
+};
+
+subtest 'an unbooked make-up credit is not an enrollment' => sub {
+    my $before = stats()->{active_enrollments};
+    my $rows   = scalar Registry::DAO::AdminDashboard->get_export_data( $db, 'enrollments' )->@*;
+    my $trend  = sub { my $t = 0; $t += $_ for @{ Registry::DAO::AdminDashboard->get_enrollment_trends( $db, 'quarter' )->{data} }; $t };
+    my $trended = $trend->();
+
+    # A make-up credit as an absence earns it: the same holder, no payment and no seat.
+    Registry::DAO::Entitlement->create( $db, { holder_family_member_id => $e1->{child}->id, payer_user_id => $e1->{payer}->id,
+        offer_version_id => $vA->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => $FAR } );
+    is stats()->{active_enrollments}, $before, 'the tile does not count it';
+    is scalar Registry::DAO::AdminDashboard->get_export_data( $db, 'enrollments' )->@*, $rows, 'nor the export';
+    is $trend->(), $trended, 'nor the trends';
 };
 
 done_testing;

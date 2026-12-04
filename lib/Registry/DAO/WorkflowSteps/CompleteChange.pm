@@ -152,6 +152,8 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return Mojo::Promise->resolve( {} )
             unless $payment && $payment->status eq 'completed' && ( $payment->metadata->{workflow_run_id} // '' ) eq $run->id;
         my $refund = $data->{change_refund};
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $data->{change_entitlement_id} )
+            if $data->{change_entitlement_id};
         unless ( ref $refund eq 'HASH' ) {
             $refund = { made => 0, why => 'the change was not made', refunds => [ {
                 payment_id      => $payment->id,
@@ -252,6 +254,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             $tx->commit if $tx;
             return $self->_stay($told);
         }
+        # The charge is the booking's own payment as the refund recorded against it is, or the refund would
+        # be subtracted from what the booking paid with the charge itself never added.
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $entitlement->id );
         my $refund = { made => 0, why => $why, refunds => [ {
             payment_id      => $payment->id,
             entitlement_id  => $entitlement->id,
@@ -364,6 +369,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $back    = ref $payment ? ( $change->{charge_cents} // 0 ) - ( $change->{fee_cents} // 0 ) : 0;
         my $told    = "Your change fee is paid, but $why, so your booking has not moved. The studio has been told and will sort it out with you.";
         my $refund;
+        # The booking's own payment, as when the move is made: the fee it keeps and the refund of the difference
+        # are both recorded against it.
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $change->{entitlement_id} ) if ref $payment;
         unless ( $data->{change_needs_admin} ) {
             $run->update_data( $db, { change_needs_admin => {
                 payment_id           => $payment->id,

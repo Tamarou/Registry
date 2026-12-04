@@ -698,13 +698,21 @@ their failures. It keeps its units and stays in effect while past due.
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Payment;
         my @ids = map { $_->id } $self->chain($db)->@*;
+        # A payment's part is floored at nothing: a change charge refused in full is refunded with its fee, which was
+        # never part of the place, and must not take the fee from what the booking paid for it.
         return $db->query( q{
             SELECT (SELECT coalesce(sum(payment_share_cents), 0) FROM entitlements WHERE id = ANY(?::uuid[]))
-                 + (SELECT coalesce(sum(amount_cents - coalesce((metadata->>'change_fee_cents')::int, 0)), 0) FROM payments
-                     WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))
+                 + (SELECT coalesce(sum(greatest(p.amount_cents - coalesce((p.metadata->>'change_fee_cents')::int, 0)
+                                                 - coalesce(r.cents, 0), 0)), 0)
+                      FROM payments p
+                      LEFT JOIN LATERAL (SELECT sum(amount_cents) AS cents FROM entitlement_refunds
+                                          WHERE payment_id = p.id AND entitlement_id = ANY(?::uuid[])) r ON true
+                     WHERE p.entitlement_id = ANY(?::uuid[]) AND p.status = ANY(?))
                  - (SELECT coalesce(sum(amount_cents), 0) FROM entitlement_refunds
-                     WHERE entitlement_id = ANY(?::uuid[]))
-        }, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids )->array->[0];
+                     WHERE entitlement_id = ANY(?::uuid[])
+                       AND (payment_id IS NULL OR payment_id NOT IN (SELECT id FROM payments
+                             WHERE entitlement_id = ANY(?::uuid[]) AND status = ANY(?))))
+        }, \@ids, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses, \@ids, \@ids, Registry::DAO::Payment->_settled_statuses )->array->[0];
     }
 
     # Where $cents of what it has paid is given back from, the latest payment

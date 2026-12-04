@@ -166,9 +166,11 @@
                         %= include 'admin-dashboard/pending_requests'
                     </div>
                 </div>
-                <div class="dashboard-card-footer">
-                    <a href="/entitlement-decision">Open the approval queue &rarr;</a>
-                </div>
+                % if ( ( ( stash('current_user') || {} )->{role} // '' ) eq 'admin' ) {
+                    <div class="dashboard-card-footer">
+                        <a href="/entitlement-decision">Open the approval queue &rarr;</a>
+                    </div>
+                % }
             </div>
         </div>
 

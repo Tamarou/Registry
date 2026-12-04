@@ -52,8 +52,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
               FROM payments p
              WHERE p.entitlement_id IS NOT NULL AND p.status = ANY(?)
             UNION ALL
-            SELECT r.entitlement_id, coalesce(upper(p.currency), 'USD'), -r.amount_cents,
-                   coalesce(p.completed_at, p.created_at)
+            SELECT r.entitlement_id, coalesce(upper(p.currency), 'USD'), -r.amount_cents, r.recorded_at
               FROM entitlement_refunds r
               JOIN entitlements m ON m.id = r.entitlement_id
               JOIN payments p ON p.id = coalesce(r.payment_id, m.payment_id)
@@ -77,8 +76,9 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
 
     # This month's revenue, a figure for each currency (never added across them): the cents kept of payments settled
     # in the calendar month the booking's own studio is in now, with that studio's time zone deciding where the
-    # month starts. A payment's cents are what its bookings were paid, less every refund and lost dispute
-    # recorded against them, and less a change fee Stripe took back; a change fee that stands is revenue.
+    # month starts. A payment's cents are what its bookings were paid, less a change fee Stripe took back; every
+    # refund and lost dispute recorded against them lowers the month it was recorded in, which is when Stripe reported
+    # it, whatever month the payment settled in. A change fee that stands is revenue.
     # It counts payments tied to a booking only, so a payment with no booking (the tenant's own platform
     # charges, say) is not the studio's revenue.
     sub monthly_revenue ( $class, $db ) {
@@ -100,10 +100,12 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     sub get_overview_stats($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
 
-        # Bookings held for a child and in effect now: past due counts, ended does not.
+        # Bookings held for a child and in effect now: past due counts, ended does not. A make-up credit is not
+        # one: it is a right to a seat, holding none until it is booked.
+        my $units = q{EXISTS (SELECT 1 FROM entitlement_units u WHERE u.entitlement_id = e.id)};
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
         my $active_enrollments = $db->query(
-            "SELECT count(*) FROM entitlements e WHERE e.holder_family_member_id IS NOT NULL AND $in_effect"
+            "SELECT count(*) FROM entitlements e WHERE e.holder_family_member_id IS NOT NULL AND $units AND $in_effect"
         )->array->[0];
 
         my $active_programs = $db->select('projects', 'COUNT(*)')->array->[0] || 0;
@@ -356,6 +358,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                   JOIN family_members fm ON fm.id = e.holder_family_member_id
             } . first_event_if_any('e.id') . q{
                  WHERE e.state <> 'transferred'
+                   AND EXISTS (SELECT 1 FROM entitlement_units u WHERE u.entitlement_id = e.id)
                  ORDER BY e.created_at DESC, e.id
             } )->hashes->to_array;
             # shortcut: one paid_cents query per booking; fold into the SQL above if exports grow past a few thousand rows.

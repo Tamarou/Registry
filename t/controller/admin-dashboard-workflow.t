@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::WorkflowRun;
@@ -40,6 +41,10 @@ my $admin = Registry::DAO::User->create($dao->db, {
     email     => "dashboard_workflow_admin_$$\@example.com",
     user_type => 'admin',
 });
+
+# Signed in as the admin: deciding a request is the admin's, so the queue offers its links to one.
+join_tenant( $dao, $admin );
+authenticate_as( $t, $admin );
 
 # Bypass auth by overriding require_auth and require_role helpers
 $t->app->helper(require_auth => sub { 1 });

@@ -16,6 +16,7 @@ use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::Async qw( settle );
 
 use Registry::DAO;
+use Registry::DAO::AdminDashboard;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
@@ -328,6 +329,47 @@ subtest 'a target that went off sale after the hold refunds the charge and keeps
     is_deeply [ map { [ $_->{payment_intent}, $_->{amount} ] } @refunds ],
         [ [ 'pi_cpd_' . $charge->{id}, 4000 ] ], 'the whole charge is refunded';
     is $studio->select( 'holds', 'state', { workflow_run_id => $run->id } )->array->[0], 'released', 'the hold is let go';
+};
+
+# A charge that is refunded for a change not made is the booking's own payment: what the booking has paid and
+# what the studio kept both count it and its refund, or the refund alone is subtracted.
+sub usd_tile () { ( map { $_->{cents} } grep { $_->{currency} eq 'USD' } Registry::DAO::AdminDashboard->monthly_revenue($studio)->@* )[0] // 0 }
+
+subtest 'a refused change leaves what the booking has paid unchanged' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    charged( held($run) );
+    $studio->query( q{UPDATE events SET status = 'closed' WHERE session_resource_id = ?}, $target->id );
+    my ( $paid, $tile ) = ( $e->paid_cents($studio), usd_tile() );
+
+    my $done = completed($run);
+    ok $done->{errors}, 'the change is refused, the whole charge refunded';
+    my ($charge) = change_payments($run)->@*;
+    is $charge->{entitlement_id}, $e->id, 'the charge is the booking\'s own payment';
+    is reread($e)->paid_cents($studio), $paid, 'what the booking has paid is unchanged';
+    is usd_tile(), $tile, 'and the studio kept nothing of the refused charge: its refund cancels it on the tile';
+};
+
+subtest 'a change that needs an admin leaves what the booking has paid unchanged' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    charged( held($run) );
+    $e->end( $studio, 'expired', 'ended before the change completed' );
+    my ( $paid, $tile ) = ( $e->paid_cents($studio), usd_tile() );
+
+    @refunds = ();
+    completed($run);
+    my ($charge) = change_payments($run)->@*;
+    is $charge->{entitlement_id}, $e->id, 'the charge is the booking\'s own payment';
+    is_deeply [ map { $_->{amount} } @refunds ], [3000], 'the difference is refunded, the fee kept';
+    is reread($e)->paid_cents($studio), $paid, 'what the booking has paid is unchanged: the fee is not part of the place';
+    is usd_tile(), $tile + 1000, 'and the tile gains the fee the studio kept, not a refund alone';
 };
 
 subtest 'a target the child already holds refunds the charge' => sub {
