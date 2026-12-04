@@ -15,7 +15,9 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
 use Registry::Terms;
 
-my $made = 0;
+# Numbered from the process id: browser setup scripts call these helpers in a new
+# process against one shared database, and unique names must not repeat across them.
+my $made = $$ * 1000;
 
 # make_session($db, %overrides): a session of three days from 2027-06-07,
 # 09:00 for 420 minutes, twelve seats, no waitlist. time_zone names the zone
