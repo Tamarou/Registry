@@ -20,6 +20,9 @@ method process ($db, $form_data, $run = undef) {
 
     # If form was submitted (confirmation)
     if ($form_data->{confirm_generation}) {
+        # Sending it again once the sessions are made goes on; it makes none twice.
+        return { next_step => 'complete' } if ref $data->{created_sessions} eq 'ARRAY' && $data->{created_sessions}->@*;
+
         my $generation_params = $form_data->{generation_params};
         
         # Validate required parameters

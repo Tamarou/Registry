@@ -127,6 +127,37 @@ subtest 'a generated session starts as a draft' => sub {
         [ ('draft') x 6 ], 'every day is a draft until an admin publishes the session';
 };
 
+subtest 'a malformed start time is refused' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Typo Club', status => 'published', metadata => {} } );
+    my $where   = location('The Typo');
+    my $before  = $db->query('SELECT count(*) FROM resources')->array->[0];
+    for my $start ( '9am', '25:00', '09:60', '', { 1 => '10:00', 2 => 'noon' } ) {
+        my $shown = ref $start ? 'a map with noon' : "'$start'";
+        ok !eval {
+            Registry::DAO::Resource->create_session( $db, {
+                name => 'Typo', capacity => 5, project_id => $project->id, location_id => $where->id,
+                teacher_id => $teacher->id, days => [ $monday->ymd, $monday->clone->add( days => 1 )->ymd ],
+                start => $start, minutes => 60,
+            } ); 1
+        }, "$shown is refused";
+        like $@, qr/start time/, 'saying it is the start time';
+    }
+    is $db->query('SELECT count(*) FROM resources')->array->[0], $before, 'and nothing is made';
+};
+
+subtest 'confirming generation twice makes the sessions once' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Twice Club', status => 'published', metadata => {} } );
+    my ( $first, $run ) = generate( $project, $monday->ymd, location('The Twice') );
+    ok !$first->{errors}, 'the first confirmation succeeded';
+    my $again = $step->process( $db, {
+        confirm_generation => 1, generation_params => { start_date => $monday->ymd, duration_weeks => 3 },
+        teacher_assignments => {},
+    }, $run );
+    is $again->{next_step}, 'complete', 'the second goes on to complete';
+    is scalar Registry::DAO::Resource->sessions_of( $db, $project->id )->@*, 1, 'there is still one session';
+    is $db->query( q{SELECT count(*) FROM events WHERE project_id = ?}, $project->id )->array->[0], 6, 'with its six days once';
+};
+
 # A session's days each need a start time for their weekday.
 subtest 'create_session refuses a weekday with no start time' => sub {
     my $project = Registry::DAO::Project->create( $db, { name => 'Gap Club', status => 'published', metadata => {} } );

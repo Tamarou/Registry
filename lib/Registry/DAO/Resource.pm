@@ -36,16 +36,22 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     }
 
     # A session: one finite resource of $data->{capacity} seats whose days are
-    # its events, one published event per date in $data->{days} (at least
-    # one), each at $data->{start} (HH:MM) in the location's zone for
-    # $data->{minutes}; $data->{status} (default published) is the status of every day. $data->{start} may instead map weekdays (1 Monday to 7
-    # Sunday) to their own times; every day's weekday must then be in it. A start that does not exist on a day (the spring DST
-    # gap) moves forward, by GenerateOccurrences' rule. In list context also
-    # returns those days as [ { asked, local_start } ], as that step reports them.
+    # its events, one event per date in $data->{days} (at least one), each at
+    # $data->{start} (HH:MM) in the location's zone for $data->{minutes}.
+    # $data->{start} may instead map weekdays (1 Monday to 7 Sunday) to their
+    # own times; every day's weekday must then be in it. $data->{status}
+    # (default published) is the status of every day. A start that does not
+    # exist on a day (the spring DST gap) moves forward, by GenerateOccurrences'
+    # rule. In list context also returns those days as [ { asked, local_start } ],
+    # as that step reports them.
     sub create_session ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::WorkflowSteps::GenerateOccurrences;
         croak 'a session has at least one day' unless ref $data->{days} eq 'ARRAY' && $data->{days}->@*;
+        for my $start ( ref $data->{start} eq 'HASH' ? values $data->{start}->%* : $data->{start} ) {
+            croak "the start time is a local time like 09:00, not '" . ( $start // '' ) . "'"
+                unless ( $start // "" ) =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
+        }
         my $zone = $db->select( 'locations', 'time_zone', { id => $data->{location_id} } )->array
             or croak "no location $data->{location_id} here";
 
