@@ -881,7 +881,7 @@ their failures. It keeps its units and stays in effect while past due.
             q{SELECT ?::timestamptz < coalesce(upper(in_effect), 'infinity') FROM entitlements WHERE id = ?},
             $start, $id )->array->[0];
         return 'The child already has a place in that class.' if $self->holder_has_place_in( $db, $resource->id );
-        return 'That class has no room.' if $resource->free_units($db) < $version->units_per_acceptance;
+        return 'That class has no room.' if $resource->free_for_public($db) < $version->units_per_acceptance;
         return undef;
     }
 

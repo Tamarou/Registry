@@ -19,6 +19,7 @@ use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::Resource;
+use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -183,6 +184,22 @@ subtest 'an ended credit cannot book' => sub {
     my $when = occurrence(24);
     throws_ok { $credit->book_makeup( $db, $when->id, $teacher->id ) } 'Registry::DAO::Entitlement::Refused', 'refused';
     is $when->free_units($db), $when->capacity, 'no seat taken';
+};
+
+subtest 'a make-up does not take a seat a waiting child is owed' => sub {
+    fresh_class();
+    my ($credit) = credit();
+    my $when = occurrence(24);
+    $db->update( 'resources', { waitlist => { -json => { kind => 'queue', offer_hold_hours => 24 } } }, { id => $when->id } );
+    my $waiting = Registry::DAO::FamilyMember->create( $db,
+        { family_id => member('parent')->id, child_name => 'Waiting child', birth_date => '2018-05-01' } );
+    Registry::DAO::WaitlistEntry->join( $db, {
+        resource_id => $when->id, family_member_id => $waiting->id, payer_user_id => $waiting->family_id } );
+
+    throws_ok { $credit->book_makeup( $db, $when->id, $teacher->id ) } 'Registry::DAO::Entitlement::Refused',
+        'a waiting queue closes the freed seat to a make-up';
+    is $credit->unit_count($db), 0, 'the credit is unspent';
+    is_deeply $credit->makeup_occurrences($db), [], 'and the class is not listed';
 };
 
 subtest 'a parent gets 403 from makeup-booking' => sub {
