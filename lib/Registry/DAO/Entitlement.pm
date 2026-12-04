@@ -284,7 +284,8 @@ their failures. It keeps its units and stays in effect while past due.
     # counted (the session entitlement, then the credit, as mark_day does); a
     # booked credit is left alone.
     method _end_unused_makeup_credits ( $db, $why ) {
-        for my $member ( $self->chain($db)->@* ) {
+        # Only a transferred booking has a chain to walk.
+        for my $member ( defined $transferred_from_entitlement_id ? $self->chain($db)->@* : $self ) {
             my $use = $member->offer_version($db)->policies->{use} // {};
             next if ( $use->{kind} // '' ) ne 'makeup' || ( $use->{on_refund} // 'end' ) eq 'keep';
             for my $credit ( $member->makeup_credits($db)->@* ) {
