@@ -98,4 +98,27 @@ subtest 'program card lists sessions with publish toggles' => sub {
     );
 };
 
+subtest 'clicking the session toggle flips the session and the next page offers the opposite' => sub {
+    my $toggle_session = make_session( $dao->db, project_id => $program->id, name => 'Clicked UI Session',
+        days => [$today], capacity => 10 );
+    my $id = $toggle_session->id;
+    $dao->db->update( 'events', { status => 'draft' }, { session_resource_id => $id } );
+
+    # The form as the page renders it: htmx posts its action with its hidden status.
+    my $click = sub {
+        $t->get_ok('/admin/dashboard')->status_is(200);
+        my ($form) = $t->tx->res->body =~ m{(<form class="publish-toggle-session"\s+hx-post="/admin/sessions/\Q$id\E/status".*?</form>)}s;
+        ok $form, 'the session has a toggle form' or return;
+        my ($action) = $form =~ m{hx-post="([^"]+)"};
+        my ($status) = $form =~ m{name="status" value="(\w+)"};
+        $t->post_ok( $action => form => { status => $status } )->status_is(200)->json_is( '/status' => $status );
+        return $status;
+    };
+
+    is $click->(), 'published', 'a draft session offers Publish, and clicking it publishes';
+    is_deeply [ map { $_->{status} } $dao->db->select( 'events', 'status', { session_resource_id => $id } )->hashes->each ], ['published'], 'its day is published';
+    is $click->(), 'draft', 'then it offers Unpublish, and clicking it withdraws the session';
+    is_deeply [ map { $_->{status} } $dao->db->select( 'events', 'status', { session_resource_id => $id } )->hashes->each ], ['draft'], 'and its day is a draft again';
+};
+
 done_testing();

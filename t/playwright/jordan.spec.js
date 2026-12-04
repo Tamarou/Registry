@@ -82,10 +82,6 @@ test.describe('Jordan: running the business day', () => {
   // The row is read back rather than the page re-read, because the form is
   // hx-swap="none" -- after the click the screen looks identical, which is
   // #181.
-  //
-  // The program's button, not the session's: a session's publish form is still
-  // wired to the retired sessions table, until the session screens move to
-  // resources.
   test('he can take a program off sale and put it back', async ({ registryPage, testDB }) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
@@ -126,5 +122,60 @@ test.describe('Jordan: running the business day', () => {
     await expect(card.locator('.badge').first()).toHaveText(/draft/i);
     await card.locator('form.publish-toggle').getByRole('button', { name: /^publish$/i }).click();
     await expect.poll(statusOf, { timeout: 10000 }).toBe('published');
+  });
+
+  // The session's own button acts on its resource: all of its days at once.
+  // Putting it back is refused, and rightly: the session costs $300 and this
+  // organisation has no Connect account, so it cannot be paid. That is the
+  // gate from #366 seen from the owner's chair rather than the parent's --
+  // the whole point of moving it to publish time was that Jordan finds out
+  // here instead of a parent finding out at checkout.
+  test('he can take a session off sale, and a paid one stays off until it can be paid for', async ({ registryPage, testDB }) => {
+    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+
+    const statusOf = () => queryJson(
+      testDB, 'registry',
+      `SELECT CASE WHEN bool_and(status = 'published') THEN 'published' ELSE 'draft' END AS status
+         FROM events WHERE session_resource_id = ?`, data.session_id
+    )[0].status;
+
+    expect(statusOf(), 'starts on sale').toBe('published');
+
+    const sessionRow = registryPage.locator(`li[data-session-id="${data.session_id}"]`);
+
+    await registryPage.goto('/admin/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+    await expect(sessionRow, 'his session is listed').toBeVisible({ timeout: 15000 });
+
+    const unpublish = sessionRow.getByRole('button', { name: /unpublish/i });
+    await expect(unpublish, 'and offers a way to take it off sale').toBeVisible();
+    await unpublish.click();
+    await expect.poll(statusOf, { timeout: 10000 }).toBe('draft');
+
+    await expect(sessionRow.locator('.badge'), 'the badge follows the row')
+      .toHaveText(/draft/i, { timeout: 10000 });
+    await expect(
+      sessionRow.getByRole('button', { name: /^publish$/i }),
+      'and the button now offers the opposite action'
+    ).toBeVisible();
+
+    // Reloaded, so the screen is what the database says.
+    await registryPage.goto('/admin/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+
+    const publish = sessionRow.getByRole('button', { name: /^publish/i });
+    await expect(publish, 'the screen offers to put it back').toBeVisible({ timeout: 10000 });
+    await publish.click();
+
+    // Nothing moves. Asserted by holding the poll for its full timeout rather
+    // than reading once, so a slow write cannot pass for a refusal.
+    await expect.poll(statusOf, { timeout: 5000 }).toBe('draft');
+    expect(statusOf(), 'a paid session stays off sale until it can be paid for').toBe('draft');
+
+    // And he is TOLD why: the server answers 409 with the reason.
+    const feedback = registryPage.locator('#publish-feedback');
+    await expect(feedback, 'the refusal reaches the screen').toBeVisible({ timeout: 10000 });
+    await expect(feedback, 'and says what is actually wrong')
+      .toContainText(/stripe connect/i);
   });
 });

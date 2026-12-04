@@ -13,7 +13,8 @@ use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw(authenticate_as);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::Project;
-use Registry::DAO::Session;
+use Test::Registry::Sessions qw( make_session );
+use Registry::DAO::Resource;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -74,60 +75,40 @@ subtest 'non-existent program returns 404' => sub {
     )->status_is(404, 'returns 404 for unknown id');
 };
 
+sub days_status ($session) {
+    my %seen = map { $_->{status} => 1 }
+        $dao->db->select( 'events', 'status', { session_resource_id => $session->id } )->hashes->each;
+    return join ',', sort keys %seen;
+}
+
 subtest 'session publish toggle' => sub {
-    # Session must belong to a published program before it can be
-    # published itself -- create the program, a linking event, then
-    # the session.
-    require Registry::DAO::Location;
-    require Registry::DAO::Event;
-    my $location = Registry::DAO::Location->create($dao->db, { time_zone => 'America/New_York',
-        name => 'Session Toggle Location', address_info => {},
-    });
+    # A session resource must belong to a published program before it can be
+    # published itself; publishing flips every one of its days.
     my $published_program = Registry::DAO::Project->create($dao->db, {
         name => 'Parent Program', status => 'published',
     });
-    my $session = Registry::DAO::Session->create($dao->db, {
-        name   => 'Draft Session',
-        status => 'draft',
-    });
-    Registry::DAO::Event->create($dao->db, {
-        session_id  => $session->id,
-        time        => '2099-07-04 09:00:00',
-        duration    => 60,
-        location_id => $location->id,
-        project_id  => $published_program->id,
-        teacher_id  => $admin->id,
-    });
+    my $session = make_session( $dao->db, project_id => $published_program->id );
+    $session->set_session_published( $dao->db, 0 );
+    is( days_status($session), 'draft', 'the session starts as a draft' );
 
     $t->post_ok("/admin/sessions/@{[ $session->id ]}/status" => form => {
         status => 'published',
-    })->status_is(200, 'session status update returns 200');
+    })->status_is(200, 'session status update returns 200')
+      ->json_is('/status' => 'published');
+    is( days_status($session), 'published', 'every day is published' );
 
-    my $refreshed = Registry::DAO::Session->find($dao->db, { id => $session->id });
-    is( $refreshed->status, 'published', 'session is published' );
+    $t->post_ok("/admin/sessions/@{[ $session->id ]}/status" => form => {
+        status => 'draft',
+    })->status_is(200);
+    is( days_status($session), 'draft', 'and unpublishing makes every day a draft' );
 };
 
 subtest 'cannot publish a session under a draft program' => sub {
-    require Registry::DAO::Location;
-    require Registry::DAO::Event;
-    my $location = Registry::DAO::Location->create($dao->db, { time_zone => 'America/New_York',
-        name => 'Draft Parent Location', address_info => {},
-    });
     my $draft_program = Registry::DAO::Project->create($dao->db, {
         name => 'Not-Yet-Public Program', status => 'draft',
     });
-    my $session = Registry::DAO::Session->create($dao->db, {
-        name   => 'Orphaned Session',
-        status => 'draft',
-    });
-    Registry::DAO::Event->create($dao->db, {
-        session_id  => $session->id,
-        time        => '2099-08-04 09:00:00',
-        duration    => 60,
-        location_id => $location->id,
-        project_id  => $draft_program->id,
-        teacher_id  => $admin->id,
-    });
+    my $session = make_session( $dao->db, project_id => $draft_program->id );
+    $session->set_session_published( $dao->db, 0 );
 
     $t->post_ok("/admin/sessions/@{[ $session->id ]}/status" => form => {
         status => 'published',
@@ -135,8 +116,7 @@ subtest 'cannot publish a session under a draft program' => sub {
       ->content_like(qr/parent program must be published/i,
                      'error message names the reason');
 
-    my $refreshed = Registry::DAO::Session->find($dao->db, { id => $session->id });
-    is( $refreshed->status, 'draft', 'session remains draft' );
+    is( days_status($session), 'draft', 'session remains draft' );
 };
 
 subtest 'unauthenticated users cannot toggle status' => sub {

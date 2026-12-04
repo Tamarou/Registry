@@ -143,6 +143,13 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             $resource_id )->array->[0];
     }
 
+    # How many children are in line or offered a seat on the resource.
+    sub queued_count ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{SELECT count(*) FROM waitlist_entries WHERE resource_id = ? AND state IN ('waiting', 'offered')},
+            $resource_id )->array->[0];
+    }
+
     # Moves it to $to, setting %$set, only from one of @$from and where %$where
     # also holds: a stale or repeated move changes nothing and is refused.
     method move ( $db, $to, $from, $set = {}, $where = {} ) {

@@ -707,3 +707,26 @@ Program Director
     ok $financial_check->{total_payments} >= 300000, 'Total payments match expected revenue';
     ok $financial_check->{average_payment} >= 15000, 'Average payment in expected range';
 }
+{    # Step 14: Managing a session resource: seats, waitlist, and listing it
+    require Test::Registry::Sessions;
+    my $db      = $dao->db;
+    my $stem    = $dao->find( Project => { name => 'STEM Explorers' } );
+    my $session = Test::Registry::Sessions::make_session( $db, project_id => $stem->id, name => 'STEM Explorers - Winter', capacity => 12 );
+    my $version = Test::Registry::Sessions::session_offer( $db, $session );
+    my $parent  = $dao->find( User => { email => 'parent1@families.com' } );
+    my $child   = $dao->find( FamilyMember => { family_id => $parent->id } );
+    Test::Registry::Sessions::book_child( $db, $session, $version, $parent->id, $child->id );
+
+    $session->update_session_settings( $db, { capacity => 15, waitlist => { kind => 'queue', offer_hold_hours => 24 } } );
+    my $fresh = $dao->find( Resource => { id => $session->id } );
+    is $fresh->capacity, 15, 'Morgan raised the session\'s capacity';
+    is $fresh->waitlist->{kind}, 'queue', 'and gave it a waitlist';
+
+    ok !eval { $fresh->update_session_settings( $db, { capacity => 0 } ); 1 }, 'capacity below the held seat is refused';
+    is $dao->find( Resource => { id => $session->id } )->capacity, 15, 'and nothing changed';
+
+    $session->set_session_published( $db, 0 );
+    ok !$session->on_sale($db), 'withdrawn, the session is off sale';
+    $session->set_session_published( $db, 1 );
+    ok $session->on_sale($db), 'and listed again';
+}
