@@ -89,4 +89,41 @@ function daysFromNow(n) {
   return d.toISOString().split('T')[0];
 }
 
-module.exports = { helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow };
+// Prices the session a program-location-assignment run just made, the way an
+// admin does: the complete page's button into session-setup, then every step
+// to a published offer version at $cents with a one-time payment, no refund,
+// no change and optional attendance. Leaves the page on session-setup's last
+// screen.
+async function priceSession(page, { offerName, cents }) {
+  const { expect } = require('@playwright/test');
+  await page.getByRole('button', { name: /Price this session in session setup/ }).first().click();
+  await page.waitForLoadState('networkidle');
+  for (let hops = 0; hops < 20; hops++) {
+    const step = new URL(page.url()).pathname.split('/').pop();
+    if (step === 'complete') return;
+    await expect(page.locator('body'), `session-setup ${step} renders`).not.toContainText('Internal Server Error');
+    switch (step) {
+      case 'sessions': await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'offer-basics':
+        await page.locator('input[name="resource_ids"]').first().check();
+        await page.fill('input[name="offer_name"]', offerName);
+        await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'offer-price':
+        await page.fill('input[name="price_cents"]', String(cents));
+        await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'conditions': await page.check('input[name="sibling"][value="none"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'one-time-payment': await page.check('input[name="one_time"][value="offered"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'instalment-payment': await page.check('input[name="instalments"][value="declined"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'refund-policy': await page.check('input[name="refund"][value="none"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'change-policy': await page.check('input[name="change"][value="none"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'use-policy': await page.check('input[name="use"][value="optional_attendance"]'); await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'expiry-policy': await page.getByRole('button', { name: 'Continue' }).click(); break;
+      case 'publish': await page.getByRole('button', { name: 'Publish' }).click(); break;
+      default: throw new Error(`unexpected session-setup step ${step} at ${page.url()}`);
+    }
+    await page.waitForLoadState('networkidle');
+  }
+  throw new Error(`session-setup did not finish: ${page.url()}`);
+}
+
+module.exports = { helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession };
