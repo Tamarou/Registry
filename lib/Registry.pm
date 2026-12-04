@@ -1081,11 +1081,6 @@ class Registry :isa(Mojolicious) {
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
         $parent->get('/dashboard/unread_messages_count')->to('parent_dashboard#unread_messages_count')->name('parent_dashboard_unread_messages_count');
-        $parent->post('/dashboard/drop_enrollment')->to('parent_dashboard#drop_enrollment')->name('parent_dashboard_drop_enrollment');
-        $parent->post('/dashboard/request_transfer')->to('parent_dashboard#request_transfer')->name('parent_dashboard_request_transfer');
-
-        # API routes for parent dashboard (also require parent/admin/staff role)
-        $r->get('/api/sessions/available')->to('parent_dashboard#available_sessions')->name('api_sessions_available');
 
         # Admin Dashboard routes: requires admin or staff role
         # Must be declared before workflow routes to avoid conflicts

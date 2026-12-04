@@ -269,38 +269,37 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         return $db->query($sql)->hashes->to_array;
     }
     
-    # Get upcoming events for enrolled children of a parent (moved from ParentDashboard controller)
+    # The coming days of the bookings a parent pays for, for the next $days days,
+    # soonest first: the day, start and end in the location's zone, how many of
+    # the location's days away it is, and the mark taken for it, if any.
     sub get_upcoming_for_parent($class, $db, $parent_id, $days = 7) {
         $db = $db->db if $db isa Registry::DAO;
+        $days = 7 unless defined $days && $days =~ /\A\d{1,3}\z/;
 
-        my $end_date = DateTime->now->add(days => $days)->epoch;
-
-        my $sql = q{
-            SELECT
-                ev.id as event_id,
-                EXTRACT(EPOCH FROM ev.time)::bigint as start_time,
-                (EXTRACT(EPOCH FROM ev.time) + ev.duration * 60)::bigint as end_time,
-                s.name as session_name,
-                l.name as location_name,
-                l.address_info->>'address' as location_address,
-                fm.child_name,
-                ar.status as attendance_status
-            FROM events ev
-            JOIN session_events se ON se.event_id = ev.id
-            JOIN sessions s ON se.session_id = s.id
-            JOIN enrollments e ON e.session_id = s.id
-            JOIN family_members fm ON e.family_member_id = fm.id
-            LEFT JOIN locations l ON ev.location_id = l.id
-            LEFT JOIN attendance_records ar ON ar.event_id = ev.id
-                AND ar.student_id = e.family_member_id
-            WHERE fm.family_id = ?
-            AND e.status IN ('active', 'pending')
-            AND ev.time >= to_timestamp(?)
-            AND ev.time <= to_timestamp(?)
-            ORDER BY ev.time ASC
-        };
-
-        return $db->query($sql, $parent_id, time(), $end_date)->hashes->to_array;
+        # One row for each child and day, however many seats or bookings reach it.
+        return $db->query(q{
+            SELECT * FROM (
+                SELECT DISTINCT ON (fm.id, ev.id)
+                       ev.id AS event_id, ev.time AS at,
+                       to_char(ev.time AT TIME ZONE l.time_zone, 'Mon DD') AS date,
+                       to_char(ev.time AT TIME ZONE l.time_zone, 'HH12:MI AM') AS start,
+                       to_char((ev.time + ev.duration * interval '1 minute') AT TIME ZONE l.time_zone, 'HH12:MI AM') AS finish,
+                       (ev.time AT TIME ZONE l.time_zone)::date - (now() AT TIME ZONE l.time_zone)::date AS days_away,
+                       r.name AS session_name, l.name AS location_name,
+                       l.address_info->>'address' AS location_address,
+                       fm.child_name, x.mark AS attendance_status
+                  FROM entitlements e
+                  JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
+                  JOIN entitlement_units u ON u.entitlement_id = e.id
+                  JOIN resources r ON r.id = u.resource_id
+                  JOIN events ev ON ev.session_resource_id = r.id OR ev.id = r.event_id
+                  JOIN locations l ON l.id = ev.location_id
+                  LEFT JOIN entitlement_uses x ON x.entitlement_id = e.id AND x.event_id = ev.id
+                 WHERE e.payer_user_id = ? AND e.state = 'active'
+                   AND ev.time >= now() AND ev.time <= now() + make_interval(days => ?)
+                 ORDER BY fm.id, ev.id, (x.mark IS NULL), r.name
+            ) days ORDER BY at, child_name, event_id
+        }, $parent_id, $parent_id, $days)->hashes->to_array;
     }
 
     # Get events for a specific date with attendance status (for admin dashboard)
