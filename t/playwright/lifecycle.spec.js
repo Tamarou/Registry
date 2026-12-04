@@ -1,12 +1,13 @@
-// ABOUTME: Serial lifecycle E2E — Morgan signs up, builds a free program; Nancy
-// ABOUTME: enrolls her child; Amara takes attendance — all in Morgan's tenant schema.
+// ABOUTME: Serial lifecycle E2E — Morgan signs up, builds and prices a program; Nancy
+// ABOUTME: holds a seat for her child; Amara takes attendance — all in Morgan's tenant schema.
 //
 // KEEP THIS, even though morgan.spec.js and nancy.spec.js now cover their own
 // legs independently. What is only here is the meta journey: the handoff.
 //
-// Leg 2 enrols into the session Leg 1 published, in the tenant Leg 0
-// provisioned, and Leg 3 marks attendance for the child Leg 2 registered (on a
-// planted PriceOps booking until step 8.8 rewires enrolment). The
+// Leg 2 holds a seat in the session Leg 1 priced and published, in the tenant
+// Leg 0 provisioned, up to Stripe's payment page; Leg 3 marks attendance for
+// the child Leg 2 registered, on a planted PriceOps booking (the payment is
+// Stripe's page, which no spec here drives). The
 // per-persona specs each seed the world they need, which is what makes them
 // readable alone -- and means none of them proves that one persona's output is
 // the next one's input. Three features working separately is not the same
@@ -21,7 +22,7 @@ const { execFileSync } = require('child_process');
 // of them is right". The drift it warned about had already happened: the shared
 // queryJson now reads through psql and this copy still paid 6-9s of Perl module
 // loading per call, 26 times in this file (#428).
-const { loginToken, queryJson, loginWithToken, daysFromNow } = require('./journey_helpers');
+const { loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 180000 });
 
@@ -256,14 +257,15 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/configure-location/);
 
-    // Step 3c: configure-location (capacity + $0 pricing override)
+    // Step 3c: configure-location (capacity; prices are set in session setup)
     const capacityInput = page.locator(`input[name="location_configs[${state.locationId}][capacity]"]`);
     await expect(capacityInput).toBeVisible();
     await capacityInput.fill('20');
 
-    const pricingInput = page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`);
-    await expect(pricingInput).toBeVisible();
-    await pricingInput.fill('0');
+    await expect(
+      page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`),
+      'configure-location no longer asks for a price'
+    ).toHaveCount(0);
 
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
@@ -288,31 +290,50 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page).toHaveURL(/complete/);
     await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete!' })).toBeVisible();
 
-    // Capture session id
+    // Capture the session resource and its first day. Generation writes no
+    // sessions, session_events or pricing_plans rows; an admin prices the
+    // session in session-setup.
     const sessionRows = queryJson(
       testDB, state.slug,
-      'SELECT DISTINCT s.id FROM sessions s JOIN session_events se ON se.session_id = s.id JOIN events e ON e.id = se.event_id WHERE e.project_id = ?',
+      'SELECT DISTINCT e.session_resource_id AS id FROM events e WHERE e.project_id = ? AND e.session_resource_id IS NOT NULL',
       state.programId
     );
-    expect(sessionRows.length, 'at least one session generated').toBeGreaterThan(0);
+    expect(sessionRows.length, 'one session resource generated').toBe(1);
     state.sessionId = sessionRows[0].id;
+    await expect(page.locator('form[action*="session-setup"]').first(), 'the complete page links to session-setup').toBeVisible();
 
-    // Capture first event id
     const eventRows = queryJson(
       testDB, state.slug,
-      'SELECT e.id FROM session_events se JOIN events e ON se.event_id = e.id WHERE se.session_id = ? ORDER BY e.time LIMIT 1',
+      'SELECT e.id FROM events e WHERE e.session_resource_id = ? ORDER BY e.time LIMIT 1',
       state.sessionId
     );
     expect(eventRows.length, 'at least one event generated').toBeGreaterThan(0);
     state.eventId = eventRows[0].id;
 
-    // Verify pricing plan with amount_cents=0 exists (issue #218 free plan)
-    const pricingRows = queryJson(
+    const oldRows = queryJson(
       testDB, state.slug,
-      'SELECT id FROM pricing_plans WHERE session_id = ? AND amount_cents = 0',
-      state.sessionId
+      'SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM pricing_plans) AS plans'
+    )[0];
+    expect(Number(oldRows.sessions) + Number(oldRows.plans), 'generation wrote no sessions or pricing plans').toBe(0);
+
+    // Generated sessions start as drafts: nothing is for sale until it is
+    // priced and an admin publishes it.
+    const draftStatus = () => queryJson(
+      testDB, state.slug, 'SELECT DISTINCT status FROM events WHERE session_resource_id = ?', state.sessionId
+    ).map(r => r.status);
+    expect(draftStatus(), 'every day of the generated session is a draft').toEqual(['draft']);
+
+    // -----------------------------------------------------------------------
+    // Step 3e: price it in session-setup: a published offer version of $25.00.
+    // -----------------------------------------------------------------------
+    state.offerName = `Lifecycle Camp ${RUN}`;
+    await priceSession(page, { offerName: state.offerName, cents: 2500 });
+    const versionRows = queryJson(
+      testDB, state.slug,
+      `SELECT v.price_cents FROM offer_versions v JOIN offers o ON o.id = v.offer_id
+        WHERE o.name = ? AND v.published_at IS NOT NULL`, state.offerName
     );
-    expect(pricingRows.length, 'free ($0) pricing plan exists for session').toBeGreaterThan(0);
+    expect(versionRows.map(r => Number(r.price_cents)), 'session-setup published a $25.00 version').toEqual([2500]);
 
     // -----------------------------------------------------------------------
     // Step 4: Publish program then session via admin API
@@ -321,101 +342,54 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await page.waitForLoadState('networkidle');
     const csrfToken = await page.locator('meta[name="csrf-token"]').getAttribute('content');
     expect(csrfToken).toBeTruthy();
-
-    // Publish program
-    const progResp = await page.request.post(`${SUB}/admin/programs/${state.programId}/status`, {
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'X-CSRF-Token': csrfToken,
-      },
-      form: { status: 'published' },
+    const post = (path, status) => page.request.post(`${SUB}${path}`, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': csrfToken },
+      form: { status },
     });
+
+    const progResp = await post(`/admin/programs/${state.programId}/status`, 'published');
     expect(progResp.ok(), 'program publish response ok').toBeTruthy();
-    const progBody = await progResp.json();
-    expect(progBody.status).toBe('published');
+    expect((await progResp.json()).status).toBe('published');
 
-    // Generation sets the session's own date range from the events it created
-    // (#400), and the storefront filters on it. Read it back rather than
-    // writing it: this spec used to UPDATE these dates in and then assert the
-    // storefront listed the session, which proved only that the patch worked.
-    const sessionDates = queryJson(
-      testDB, state.slug,
-      'SELECT start_date, end_date FROM sessions WHERE id = ?', state.sessionId
-    )[0];
-    expect(sessionDates.start_date, 'generation gave the session a start date').toBeTruthy();
-    expect(sessionDates.end_date, 'and an end date, which the storefront filters on').toBeTruthy();
+    // A priced session needs a studio that can be paid: refused until Connect.
+    const refused = await post(`/admin/sessions/${state.sessionId}/status`, 'published');
+    expect(refused.status(), 'a priced session is refused while the tenant cannot be paid').toBe(409);
+    expect(draftStatus(), 'and stays a draft').toEqual(['draft']);
 
-    // Publish session (program must be published first)
-    const sessResp = await page.request.post(`${SUB}/admin/sessions/${state.sessionId}/status`, {
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'X-CSRF-Token': csrfToken,
-      },
-      form: { status: 'published' },
-    });
-    expect(sessResp.ok(), 'session publish response ok').toBeTruthy();
-    const sessBody = await sessResp.json();
-    expect(sessBody.status).toBe('published');
-
-    // Verify the publish + date state in the tenant schema before checking the storefront.
-    const progStatusRows = queryJson(testDB, state.slug,
-      'SELECT status FROM projects WHERE id = ?', state.programId);
-    expect(progStatusRows[0]?.status, 'program status is published in tenant schema').toBe('published');
-
-    const sessStatusRows = queryJson(testDB, state.slug,
-      'SELECT status, end_date FROM sessions WHERE id = ?', state.sessionId);
-    expect(sessStatusRows[0]?.status, 'session status is published in tenant schema').toBe('published');
-    // end_date must be in the future for the storefront query
-    expect(sessStatusRows[0]?.end_date, 'session end_date is set').toBeTruthy();
-
-    // -----------------------------------------------------------------------
-    // Step 5: Storefront registerable check (unauthenticated)
-    // -----------------------------------------------------------------------
-
-    // Verify the storefront query would find results before visiting the page.
-    const storefrontQueryRows = queryJson(testDB, state.slug,
-      `SELECT s.id FROM sessions s
-       JOIN session_events se ON se.session_id = s.id
-       JOIN events e ON e.id = se.event_id
-       JOIN projects p ON p.id = e.project_id
-       JOIN locations l ON l.id = e.location_id
-       WHERE s.status = 'published' AND p.status = 'published'
-         AND s.end_date >= CURRENT_DATE`
+    execSql(
+      testDB, 'registry',
+      `UPDATE registry.tenants
+          SET stripe_connect_account_id = ?,
+              stripe_charges_enabled    = TRUE,
+              stripe_details_submitted  = TRUE
+        WHERE slug = ?`,
+      `acct_lifecycle_${RUN}`, state.slug
     );
-    expect(storefrontQueryRows.length, 'storefront query returns at least one row').toBeGreaterThan(0);
+    const sessResp = await post(`/admin/sessions/${state.sessionId}/status`, 'published');
+    expect(sessResp.ok(), 'session publish response ok').toBeTruthy();
+    expect((await sessResp.json()).status).toBe('published');
+    expect(draftStatus(), 'every day of the session is published').toEqual(['published']);
 
+    // -----------------------------------------------------------------------
+    // Step 5: Storefront lists the session at its price (unauthenticated)
+    // -----------------------------------------------------------------------
     await page.context().clearCookies();
     const storefrontRes = await page.goto(`${SUB}/`);
     expect(storefrontRes.status(), 'storefront renders').toBe(200);
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
 
-    // The tenant storefront uses a marketing page template that shows the
-    // program's session_id inside CTA registration forms (the template renders
-    // the form in both the hero section and the alignment section).
-    // Use .first() to avoid strict-mode failures when there are multiple forms.
-    const sessionInputLocator = page.locator(`form input[name="session_id"][value="${state.sessionId}"]`).first();
-    await expect(
-      sessionInputLocator,
-      'storefront form carries the session_id'
-    ).toBeAttached({ timeout: 10000 });
-
-    // Capture the registration workflow from the form action (callcc target)
-    const allForms = await page.locator(`form:has(input[name="session_id"][value="${state.sessionId}"])`).all();
-    expect(allForms.length, 'at least one CTA form with session_id on storefront').toBeGreaterThan(0);
-    const formAction = await allForms[0].getAttribute('action');
-    expect(formAction, 'form action is set').toBeTruthy();
-    // action is e.g. "/tenant-storefront/<run_id>/callcc/<workflow>"
-    const callccMatch = (formAction || '').match(/callcc\/([^/]+)$/);
-    expect(callccMatch, 'form action contains callcc target').toBeTruthy();
-    state.regWorkflow = callccMatch ? callccMatch[1] : null;
-    expect(state.regWorkflow, 'regWorkflow is summer-camp-registration').toBe('summer-camp-registration');
+    const card = page.locator('article').filter({ hasText: state.programName });
+    await expect(card, 'the program is on the storefront').toBeVisible({ timeout: 10000 });
+    await expect(card, 'at the price anyone can get').toContainText(/From \$25(\.00)?\b/);
+    await expect(card.locator('a.landing-cta-button[href*="session-checkout"]'), 'with a Register link into session-checkout')
+      .toHaveCount(1);
   });
 
   // ==========================================================================
-  // Leg 2: Nancy discovers Morgan's program and enrolls her child for free
+  // Leg 2: Nancy discovers Morgan's program and puts her child in the session
   // ==========================================================================
-  test('Leg 2: Nancy registers her child and free-enrolls', async ({ page, testDB }) => {
+  test('Leg 2: Nancy puts her child in the session and reaches payment', async ({ page, testDB }) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -430,16 +404,16 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const programCard = page.locator('article').filter({ hasText: state.programName });
     await expect(programCard).toBeVisible({ timeout: 10000 });
 
-    // Submit the Register callcc form inside the card.
-    const registerBtn = programCard.locator('button[type="submit"]');
+    // Follow the session's Register link into session-checkout.
+    const registerBtn = programCard.locator('a.landing-cta-button');
     await expect(registerBtn).toBeVisible();
     await registerBtn.click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
 
-    // Should land on account-check step.
+    // Should land on the account step of session-checkout.
     const accountCheckUrl = page.url();
-    expect(accountCheckUrl, 'landed on account-check step').toContain('account-check');
+    expect(accountCheckUrl, 'landed on the account step').toMatch(/\/session-checkout\/?$/);
 
     // -----------------------------------------------------------------------
     // Step 2: Create Nancy's account via the create_account form
@@ -484,7 +458,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     // Step 4: select-children — add the child, then continue
     // -----------------------------------------------------------------------
-    await expect(page).toHaveURL(/select-children/, { timeout: 10000 });
+    await expect(page).toHaveURL(/\/children/, { timeout: 10000 });
 
     // Add Nancy's child via the add-child form.
     const addChildForm = page.locator('form:has(input[name="action"][value="add_child"])');
@@ -513,130 +487,41 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
 
     // -----------------------------------------------------------------------
-    // Step 5a: camper-info (optional step; if present, fill required fields and submit)
+    // Step 5: cart -- the child, Morgan's session, the $25.00 price, one-time
+    // payment; agree to the terms and go on.
     // -----------------------------------------------------------------------
-    const currentUrl5a = page.url();
-    if (currentUrl5a.includes('camper-info')) {
-      // Fill all visible text/email/tel/number/select inputs in the fallback form.
-      // We use evaluate() to remove the 'required' attribute so HTML validation
-      // does not block submission when the form-builder renders instead, then fill
-      // what fields are present.
-      await page.evaluate(() => {
-        document.querySelectorAll('input[required], select[required], textarea[required]')
-          .forEach(el => el.removeAttribute('required'));
-      });
-      const childNameField = page.locator('input[name="childName"]');
-      if (await childNameField.isVisible({ timeout: 1000 }).catch(() => false)) {
-        await childNameField.fill(state.childName);
-      }
-      const childAgeField = page.locator('input[name="childAge"]');
-      if (await childAgeField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await childAgeField.fill('8');
-      }
-      const gradeLevelField = page.locator('select[name="gradeLevel"]');
-      if (await gradeLevelField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await gradeLevelField.selectOption('3');
-      }
-      const parentNameField = page.locator('input[name="parentName"]');
-      if (await parentNameField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await parentNameField.fill(`Nancy Parent ${state.nancyUsername}`);
-      }
-      const parentEmailField = page.locator('input[name="parentEmail"]');
-      if (await parentEmailField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await parentEmailField.fill(state.nancyEmail);
-      }
-      const parentPhoneField = page.locator('input[name="parentPhone"]');
-      if (await parentPhoneField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await parentPhoneField.fill('555-0101');
-      }
-      const emergencyField = page.locator('input[name="emergencyContact"]');
-      if (await emergencyField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await emergencyField.fill('Emergency Contact');
-      }
-      const emergencyPhoneField = page.locator('input[name="emergencyPhone"]');
-      if (await emergencyPhoneField.isVisible({ timeout: 500 }).catch(() => false)) {
-        await emergencyPhoneField.fill('555-0100');
-      }
-      // sessionWeek and extendedCare are required by the outcome definition schema.
-      // Add them to the form via JS so server-side validation passes.
-      await page.evaluate(() => {
-        const form = document.querySelector('form');
-        if (!form) return;
-        const addHidden = (name, value) => {
-          if (!form.elements[name]) {
-            const inp = document.createElement('input');
-            inp.type = 'hidden';
-            inp.name = name;
-            inp.value = value;
-            form.appendChild(inp);
-          }
-        };
-        addHidden('sessionWeek', 'week1');
-        addHidden('extendedCare', 'none');
-      });
-      await page.locator('button[type="submit"]').click();
-      await page.waitForLoadState('networkidle');
-      await expect(page.locator('body')).not.toContainText('Internal Server Error');
-    }
-
-    // -----------------------------------------------------------------------
-    // Step 5: session-selection — pick Morgan's session
-    // -----------------------------------------------------------------------
-    await expect(page).toHaveURL(/session-selection/, { timeout: 10000 });
-
-    // Select the session radio button for Morgan's session.
-    const sessionRadio = page.locator(`input[type="radio"][value="${state.sessionId}"]`).first();
-    await expect(sessionRadio).toBeVisible({ timeout: 10000 });
-    await sessionRadio.check();
-
-    await page.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(/\/cart/, { timeout: 10000 });
+    await expect(page.locator('body')).toContainText(state.offerName);
+    await page.getByRole('button', { name: 'Add to cart' }).first().click();
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('body')).not.toContainText('Internal Server Error');
+    await page.check('input[name="agree_to_terms"]');
+    await page.locator('form:has(input[name="action"][value="checkout"]) button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
 
     // -----------------------------------------------------------------------
-    // Step 6: payment — free enrollment ($0 total, check agreeTerms)
+    // Step 6: hold -- one seat held for the child while Nancy pays.
     // -----------------------------------------------------------------------
-    await expect(page).toHaveURL(/payment/, { timeout: 10000 });
-
-    // Agree to terms and submit; $0 total = free enrollment path.
-    const agreeCheckbox = page.locator('input[name="agreeTerms"]');
-    await expect(agreeCheckbox).toBeVisible({ timeout: 5000 });
-    await agreeCheckbox.check();
-    await page.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(/\/hold/, { timeout: 10000 });
+    await expect(page.locator('body')).toContainText(state.childName);
+    await page.getByRole('button', { name: /Hold the seats/ }).click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
+    await expect(page).toHaveURL(/\/payment/, { timeout: 10000 });
 
-    // -----------------------------------------------------------------------
-    // Step 7: complete
-    // -----------------------------------------------------------------------
-    await expect(page).toHaveURL(/complete/, { timeout: 10000 });
-    await expect(page.locator('body')).toContainText(/complete|registered|confirmed/i, { timeout: 5000 });
-
-    // -----------------------------------------------------------------------
-    // Step 8: Assert tenant-scoped (the whole point)
-    // All rows must live in the TENANT schema, not registry.
-    // -----------------------------------------------------------------------
-
-    // Nancy's user row in the tenant schema.
-    const nancyConfirmRows = queryJson(testDB, state.slug,
-      'SELECT id FROM users WHERE id = ?', state.nancyId);
-    expect(nancyConfirmRows.length, 'Nancy exists in tenant schema').toBeGreaterThan(0);
-
-    // Her child in family_members.
+    // The seat is held in the TENANT schema. Taking the card is Stripe's page,
+    // which this journey does not drive: payment-smoke and the controller
+    // tests cover it, so Leg 3 plants the booking this payment would make.
     const childRows = queryJson(testDB, state.slug,
       'SELECT id FROM family_members WHERE child_name = ?', state.childName);
     expect(childRows.length, 'child exists in tenant schema family_members').toBeGreaterThan(0);
     state.childId = childRows[0].id;
-
-    // An active enrollment for the session in the tenant schema.
-    const enrollmentRows = queryJson(testDB, state.slug,
-      `SELECT e.id FROM enrollments e
-       JOIN family_members fm ON e.family_member_id = fm.id
-       WHERE e.session_id = ? AND fm.id = ? AND e.status = 'active'`,
-      state.sessionId, state.childId
-    );
-    expect(enrollmentRows.length, 'active enrollment exists in tenant schema').toBeGreaterThan(0);
-    state.enrollmentId = enrollmentRows[0].id;
+    const nancyRows2 = queryJson(testDB, state.slug, 'SELECT id FROM users WHERE id = ?', state.nancyId);
+    expect(nancyRows2.length, 'Nancy exists in tenant schema').toBeGreaterThan(0);
+    const holdRows = queryJson(testDB, state.slug,
+      'SELECT h.id FROM holds h WHERE h.resource_id = ?', state.sessionId);
+    expect(holdRows.length, 'a seat of the session is held while Nancy pays').toBe(1);
   });
 
   // ==========================================================================
@@ -645,11 +530,10 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   //
   // The teacher register now runs on PriceOps entitlements (step 8.7): its
   // roster is the children holding units of the day's session resource, and it
-  // posts marks[<entitlement_id>]. Leg 2 still enrols the OLD way (enrollments)
-  // and Leg 1's old-model event has no session resource; that path is rewired
-  // in step 8.8 and retired in 8.9. Until then this leg plants the PriceOps
-  // booking Leg 2 will one day create: a session day taught by Amara, started
-  // already, that Nancy's child holds a place in. Everything after is the UI.
+  // posts marks[<entitlement_id>]. Leg 2 stops at Stripe's payment page, so this
+  // leg plants the PriceOps booking that payment would make: a session day
+  // taught by Amara, started already, that Nancy's child holds a place in.
+  // Everything after is the UI.
   // ==========================================================================
   test('Leg 3: Amara marks attendance for Nancy\'s child', async ({ page, testDB }) => {
     const SUB = `http://${state.slug}.localhost:3001`;

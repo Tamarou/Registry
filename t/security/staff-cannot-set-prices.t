@@ -141,8 +141,6 @@ sub assign_with_override ( $user, $role, $forged = {}, $finisher = undef ) {
     }
     $run->process( $db, $step->('generate-events'), {
         confirm_generation                => 1,
-        # A week of its own: Schedule::check_conflicts dies on a teacher who
-        # already has an event in the window, which is not what is tested here.
         'generation_params[start_date]'     => DateTime->new( year => 2027, month => 1, day => 4 )->add( weeks => $n )->ymd,
         'generation_params[duration_weeks]' => 1,
         %$forged,
@@ -150,39 +148,31 @@ sub assign_with_override ( $user, $role, $forged = {}, $finisher = undef ) {
 
     my $created = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )
         ->data->{created_sessions} // [];
-    return $created->[0] ? $created->[0]{session_id} : undef;
+    return $created->[0] ? $created->[0]{resource_id} : undef;
 }
-sub plan_rows ($session_id) {
-    $db->select( 'pricing_plans', '*', { session_id => $session_id } )->hashes->to_array;
-}
+# The step makes an unpriced session resource; prices come from session-setup.
+sub plan_count () { $db->query('SELECT count(*) FROM pricing_plans')->array->[0] }
 
-subtest 'staff location override creates no price' => sub {
-    my $as_staff = assign_with_override( $staff, 'staff' );
-    ok $as_staff, 'the staff run generated its session';
-    is scalar plan_rows($as_staff)->@*, 0, 'but created no pricing row from the override';
-
-    my $as_admin = assign_with_override( $admin, 'admin' );
-    ok $as_admin, 'the admin run generated its session';
-    my $rows = plan_rows($as_admin);
-    is scalar @$rows, 1, 'and the override priced it';
-    is $rows->[0]{amount_cents}, 2500, 'at the override, in cents';
+subtest 'a location override creates no price, from staff or an admin' => sub {
+    my $before = plan_count();
+    ok assign_with_override( $staff, 'staff' ), 'the staff run generated its session';
+    ok assign_with_override( $admin, 'admin' ), 'the admin run generated its session';
+    is plan_count(), $before, 'and neither override created a pricing row';
 };
 
 subtest 'forged admin user creates no override price' => sub {
-    my $sid = assign_with_override( $staff, 'staff', {
+    my $before = plan_count();
+    ok assign_with_override( $staff, 'staff', {
         'user[role]'      => 'admin',
         'user[user_type]' => 'admin',
-    } );
-    ok $sid, 'the session was generated';
-    is scalar plan_rows($sid)->@*, 0,
-        'a user claiming admin in the submitted form prices nothing';
+    } ), 'the session was generated';
+    is plan_count(), $before, 'a user claiming admin in the submitted form prices nothing';
 };
 
 subtest 'staff override is not priced when an admin finishes the run' => sub {
-    my $sid = assign_with_override( $staff, 'staff', {}, $admin );
-    ok $sid, 'the admin finished the run and generated the session';
-    is scalar plan_rows($sid)->@*, 0,
-        'the override staff entered at configure-location prices nothing';
+    my $before = plan_count();
+    ok assign_with_override( $staff, 'staff', {}, $admin ), 'the admin finished the run and generated the session';
+    is plan_count(), $before, 'the override staff entered at configure-location prices nothing';
 };
 
 done_testing;

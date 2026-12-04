@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::Resource :isa(Registry::DAO::Object) {
+    use DateTime;
     use Carp qw( croak );
     use List::Util qw( uniq );
 
@@ -35,15 +36,22 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     }
 
     # A session: one finite resource of $data->{capacity} seats whose days are
-    # its events, one published event per date in $data->{days} (at least
-    # one), each at $data->{start} (HH:MM) in the location's zone for
-    # $data->{minutes}. A start that does not exist on a day (the spring DST
-    # gap) moves forward, by GenerateOccurrences' rule. In list context also
-    # returns those days as [ { asked, local_start } ], as that step reports them.
+    # its events, one event per date in $data->{days} (at least one), each at
+    # $data->{start} (HH:MM) in the location's zone for $data->{minutes}.
+    # $data->{start} may instead map weekdays (1 Monday to 7 Sunday) to their
+    # own times; every day's weekday must then be in it. $data->{status}
+    # (default published) is the status of every day. A start that does not
+    # exist on a day (the spring DST gap) moves forward, by GenerateOccurrences'
+    # rule. In list context also returns those days as [ { asked, local_start } ],
+    # as that step reports them.
     sub create_session ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::WorkflowSteps::GenerateOccurrences;
         croak 'a session has at least one day' unless ref $data->{days} eq 'ARRAY' && $data->{days}->@*;
+        for my $start ( ref $data->{start} eq 'HASH' ? values $data->{start}->%* : $data->{start} ) {
+            croak "the start time is a local time like 09:00, not '" . ( $start // '' ) . "'"
+                unless ( $start // "" ) =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
+        }
         my $zone = $db->select( 'locations', 'time_zone', { id => $data->{location_id} } )->array
             or croak "no location $data->{location_id} here";
 
@@ -56,13 +64,19 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         } );
         my @shifted;
         for my $day ( $data->{days}->@* ) {
-            my $local = "$day $data->{start}";
+            my $start = $data->{start};
+            if ( ref $start eq 'HASH' ) {
+                my ( $y, $m, $d ) = split /-/, $day;
+                my $dow = DateTime->new( year => $y, month => $m, day => $d )->day_of_week;
+                $start = $start->{$dow} // croak "no start time for weekday $dow ($day)";
+            }
+            my $local = "$day $start";
             my $slot  = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local, $zone->[0] );
             push @shifted, { asked => $local, local_start => $slot->{local_start} } if $slot->{shifted};
             $db->insert( 'events', {
                 project_id => $data->{project_id}, location_id => $data->{location_id},
                 teacher_id => $data->{teacher_id}, time => $slot->{instant}, duration => $data->{minutes},
-                capacity   => $data->{capacity}, status => 'published', session_resource_id => $session->id,
+                capacity   => $data->{capacity}, status => $data->{status} // 'published', session_resource_id => $session->id,
             } );
         }
         $tx->commit if $tx;

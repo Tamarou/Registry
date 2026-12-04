@@ -340,6 +340,83 @@ subtest 'Location Assignment: ConfigureLocation step' => sub {
     }
 };
 
+subtest 'Location Assignment: GenerateEvents step' => sub {
+    require Registry::DAO::WorkflowSteps::GenerateEvents;
+
+    my $workflow = Registry::DAO::Workflow->find($db, { slug => 'location_assignment_smoke' });
+    my $run  = $workflow->latest_run($db);
+    my $step = Registry::DAO::WorkflowSteps::GenerateEvents->find($db, {
+        workflow_id => $workflow->id,
+        slug        => 'generate-events',
+    });
+    ok($step, 'GenerateEvents step found');
+
+    # Ensure run data has configured_locations
+    my $configured = $run->data->{configured_locations};
+    unless ($configured && @$configured) {
+        fail('run has configured_locations data - previous step failed');
+        return;
+    }
+    pass('run has configured_locations data');
+
+    # Test prepare_data
+    my $data = eval { $step->prepare_data($db) };
+    ok(!$@, 'prepare_data does not crash') or diag("Error: $@");
+
+    # Test event generation
+    # Note: events.teacher_id is NOT NULL, so a teacher must be assigned
+    my $start_epoch = time() + 86400 * 7; # one week from now
+    my $location_id = $configured->[0]{id};
+    my $result = eval {
+        $step->process($db, {
+            confirm_generation  => 1,
+            generation_params   => {
+                start_date     => $start_epoch,
+                duration_weeks => 4,
+            },
+            teacher_assignments => {
+                $location_id => $admin->id,
+            },
+        }, $run);
+    };
+    ok(!$@, 'process with generation params does not crash') or diag("Error: $@");
+
+    if ($result && $result->{errors}) {
+        fail('GenerateEvents returned errors: ' . join('; ', @{$result->{errors}}));
+    }
+    elsif ($result && $result->{next_step} && $result->{next_step} ne $step->id) {
+        is($result->{next_step}, 'complete', 'advances to complete');
+
+        # Verify DB side effects: a session resource and its days (two days
+        # per week for four weeks = 8 events) actually got written with the
+        # correct shape.
+        my $session_count = $db->query(
+            'SELECT COUNT(*) FROM resources WHERE name LIKE ?',
+            '%Dr Phillips Elementary%'
+        )->array->[0];
+        is($session_count, 1, 'session resource written');
+
+        my $event_count = $db->query(
+            'SELECT COUNT(*) FROM events WHERE location_id = ? AND teacher_id = ?',
+            $location->id, $admin->id
+        )->array->[0];
+        is($event_count, 8, '8 events written (2 days/week x 4 weeks)');
+
+        # Events should have the correct teacher, location, and project.
+        my $sample_event = $db->query(
+            'SELECT teacher_id, location_id, project_id, status FROM events
+             WHERE location_id = ? LIMIT 1',
+            $location->id
+        )->hash;
+        is($sample_event->{teacher_id},  $admin->id,    'event has teacher_id');
+        is($sample_event->{location_id}, $location->id, 'event has location_id');
+        ok($sample_event->{project_id}, 'event has project_id');
+    }
+    else {
+        fail('GenerateEvents did not advance');
+    }
+};
+
 # -- 3. What the dashboard reads from a session set up on the new model ------
 
 subtest 'A session made on the resource model shows on the dashboard' => sub {
