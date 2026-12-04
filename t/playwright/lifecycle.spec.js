@@ -256,14 +256,15 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/configure-location/);
 
-    // Step 3c: configure-location (capacity + $0 pricing override)
+    // Step 3c: configure-location (capacity; prices are set in session setup)
     const capacityInput = page.locator(`input[name="location_configs[${state.locationId}][capacity]"]`);
     await expect(capacityInput).toBeVisible();
     await capacityInput.fill('20');
 
-    const pricingInput = page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`);
-    await expect(pricingInput).toBeVisible();
-    await pricingInput.fill('0');
+    await expect(
+      page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`),
+      'configure-location no longer asks for a price'
+    ).toHaveCount(0);
 
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
@@ -288,31 +289,31 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page).toHaveURL(/complete/);
     await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete!' })).toBeVisible();
 
-    // Capture session id
+    // Capture the session resource and its first day. Generation writes no
+    // sessions, session_events or pricing_plans rows; an admin prices the
+    // session in session-setup.
     const sessionRows = queryJson(
       testDB, state.slug,
-      'SELECT DISTINCT s.id FROM sessions s JOIN session_events se ON se.session_id = s.id JOIN events e ON e.id = se.event_id WHERE e.project_id = ?',
+      'SELECT DISTINCT e.session_resource_id AS id FROM events e WHERE e.project_id = ? AND e.session_resource_id IS NOT NULL',
       state.programId
     );
-    expect(sessionRows.length, 'at least one session generated').toBeGreaterThan(0);
+    expect(sessionRows.length, 'one session resource generated').toBe(1);
     state.sessionId = sessionRows[0].id;
+    await expect(page.locator('form[action*="session-setup"]').first(), 'the complete page links to session-setup').toBeVisible();
 
-    // Capture first event id
     const eventRows = queryJson(
       testDB, state.slug,
-      'SELECT e.id FROM session_events se JOIN events e ON se.event_id = e.id WHERE se.session_id = ? ORDER BY e.time LIMIT 1',
+      'SELECT e.id FROM events e WHERE e.session_resource_id = ? ORDER BY e.time LIMIT 1',
       state.sessionId
     );
     expect(eventRows.length, 'at least one event generated').toBeGreaterThan(0);
     state.eventId = eventRows[0].id;
 
-    // Verify pricing plan with amount_cents=0 exists (issue #218 free plan)
-    const pricingRows = queryJson(
+    const oldRows = queryJson(
       testDB, state.slug,
-      'SELECT id FROM pricing_plans WHERE session_id = ? AND amount_cents = 0',
-      state.sessionId
-    );
-    expect(pricingRows.length, 'free ($0) pricing plan exists for session').toBeGreaterThan(0);
+      'SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM pricing_plans) AS plans'
+    )[0];
+    expect(Number(oldRows.sessions) + Number(oldRows.plans), 'generation wrote no sessions or pricing plans').toBe(0);
 
     // -----------------------------------------------------------------------
     // Step 4: Publish program then session via admin API
@@ -334,17 +335,6 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const progBody = await progResp.json();
     expect(progBody.status).toBe('published');
 
-    // Generation sets the session's own date range from the events it created
-    // (#400), and the storefront filters on it. Read it back rather than
-    // writing it: this spec used to UPDATE these dates in and then assert the
-    // storefront listed the session, which proved only that the patch worked.
-    const sessionDates = queryJson(
-      testDB, state.slug,
-      'SELECT start_date, end_date FROM sessions WHERE id = ?', state.sessionId
-    )[0];
-    expect(sessionDates.start_date, 'generation gave the session a start date').toBeTruthy();
-    expect(sessionDates.end_date, 'and an end date, which the storefront filters on').toBeTruthy();
-
     // Publish session (program must be published first)
     const sessResp = await page.request.post(`${SUB}/admin/sessions/${state.sessionId}/status`, {
       headers: {
@@ -362,11 +352,9 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
       'SELECT status FROM projects WHERE id = ?', state.programId);
     expect(progStatusRows[0]?.status, 'program status is published in tenant schema').toBe('published');
 
-    const sessStatusRows = queryJson(testDB, state.slug,
-      'SELECT status, end_date FROM sessions WHERE id = ?', state.sessionId);
-    expect(sessStatusRows[0]?.status, 'session status is published in tenant schema').toBe('published');
-    // end_date must be in the future for the storefront query
-    expect(sessStatusRows[0]?.end_date, 'session end_date is set').toBeTruthy();
+    const dayStatusRows = queryJson(testDB, state.slug,
+      'SELECT DISTINCT status FROM events WHERE session_resource_id = ?', state.sessionId);
+    expect(dayStatusRows.map(r => r.status), 'every day of the session is published in tenant schema').toEqual(['published']);
 
     // -----------------------------------------------------------------------
     // Step 5: Storefront registerable check (unauthenticated)

@@ -323,15 +323,12 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
       .toHaveValue('24');
     await capacityInput.fill('18');
 
-    // A priced session, not the $0 one this spec used to drive. The paid path is
-    // the one that takes money, and the screen offers a single pricing_override
-    // per run with a single location, so the free case cannot also be covered
-    // here without generating a second session. 29.99 is chosen to separate the
-    // dollars-to-cents conversion from every way of skipping it: only
-    // int($override * 100 + 0.5) yields 2999.
-    const pricingInput = page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`);
-    await expect(pricingInput).toBeVisible();
-    await pricingInput.fill('29.99');
+    // Prices are no longer set here: the session is made unpriced and an admin
+    // prices it in session-setup.
+    await expect(
+      page.locator(`input[name="location_configs[${state.locationId}][pricing_override]"]`),
+      'configure-location no longer asks for a price'
+    ).toHaveCount(0);
 
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
@@ -357,19 +354,19 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await expect(page).toHaveURL(/complete/);
     await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete!' })).toBeVisible();
 
-    // Capture session id
+    // Capture the session resource and its first day.
     const sessionRows = queryJson(
       testDB, state.slug,
-      'SELECT DISTINCT s.id FROM sessions s JOIN session_events se ON se.session_id = s.id JOIN events e ON e.id = se.event_id WHERE e.project_id = ?',
+      'SELECT DISTINCT e.session_resource_id AS id FROM events e WHERE e.project_id = ? AND e.session_resource_id IS NOT NULL',
       state.programId
     );
-    expect(sessionRows.length, 'at least one session generated').toBeGreaterThan(0);
+    expect(sessionRows.length, 'one session resource generated').toBe(1);
     state.sessionId = sessionRows[0].id;
+    await expect(page.locator('form[action*="session-setup"]').first(), 'the complete page links to session-setup').toBeVisible();
 
-    // Capture first event id
     const eventRows = queryJson(
       testDB, state.slug,
-      'SELECT e.id FROM session_events se JOIN events e ON se.event_id = e.id WHERE se.session_id = ? ORDER BY e.time LIMIT 1',
+      'SELECT e.id FROM events e WHERE e.session_resource_id = ? ORDER BY e.time LIMIT 1',
       state.sessionId
     );
     expect(eventRows.length, 'at least one event generated').toBeGreaterThan(0);
@@ -381,7 +378,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // Morgan who was driving the workflow.
     const teacherIds = queryJson(
       testDB, state.slug,
-      'SELECT DISTINCT e.teacher_id FROM session_events se JOIN events e ON se.event_id = e.id WHERE se.session_id = ?',
+      'SELECT DISTINCT e.teacher_id FROM events e WHERE e.session_resource_id = ?',
       state.sessionId
     ).map(r => r.teacher_id);
     expect(teacherIds, 'every event of the session is taught by Amara').toEqual([state.amaraId]);
@@ -391,19 +388,16 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // Capacity has to be the one configured on the screen, not the location
     // default it was pre-filled from.
     const sessionCapacity = queryJson(
-      testDB, state.slug, 'SELECT capacity FROM sessions WHERE id = ?', state.sessionId
+      testDB, state.slug, 'SELECT capacity FROM resources WHERE id = ?', state.sessionId
     )[0].capacity;
     expect(sessionCapacity, 'the generated session carries the configured capacity').toBe(18);
 
-    // The override was typed in dollars and pricing_plans.amount_cents is cents
-    // (issue #218: the override used to be collected and dropped).
-    const pricingRows = queryJson(
+    // Nothing is priced, and nothing is written to the old model's tables.
+    const oldRows = queryJson(
       testDB, state.slug,
-      'SELECT amount_cents FROM pricing_plans WHERE session_id = ?',
-      state.sessionId
-    );
-    expect(pricingRows.map(r => r.amount_cents), 'the $29.99 override priced the session at 2999 cents')
-      .toEqual([2999]);
+      'SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM pricing_plans) AS plans'
+    )[0];
+    expect(Number(oldRows.sessions) + Number(oldRows.plans), 'generation wrote no sessions or pricing plans').toBe(0);
 
     // -----------------------------------------------------------------------
     // Step 4: Publish program then session from the admin dashboard
