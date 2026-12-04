@@ -64,6 +64,12 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         $self->render(template => 'messages/compose');
     }
 
+    # The id the compose form chose: each scope has its own field, so the others' empty ones are ignored.
+    method _scope_id ($scope) {
+        my %field = ( program => 'program_id', session => 'session_id', location => 'location_id', 'child-specific' => 'child_id' );
+        return $self->param( $field{ $scope // '' } // 'scope_id' ) // $self->param('scope_id');
+    }
+
     # Send a new message
     method create {
         my $user = $self->stash('current_user');
@@ -78,7 +84,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $body = $self->param('body');
         my $message_type = $self->param('message_type');
         my $scope = $self->param('scope');
-        my $scope_id = $self->param('scope_id');
+        my $scope_id = $self->_scope_id($scope);
         my $send_now = $self->param('send_now');
         my $scheduled_for = $self->param('scheduled_for');
 
@@ -212,7 +218,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
             unless $user->{role} =~ /^(admin|staff|instructor)$/;
 
         my $scope = $self->param('scope');
-        my $scope_id = $self->param('scope_id');
+        my $scope_id = $self->_scope_id($scope);
         my $db = $self->dao($self->stash('tenant'))->db;
 
         my $recipients = Registry::DAO::Message->recipients_for(

@@ -204,6 +204,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         my %within = (
             program  => [ sprintf( $of, 'project_id' ),  $id ],
             location => [ sprintf( $of, 'location_id' ), $id ],
+            # A session's days have no occurrence resources (a trigger forbids it), so its units are all there is.
             session  => [ 'n.resource_id = ?',           $id ],
             tenant   => ['true'],
         );
@@ -220,12 +221,12 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         }, @bind )->hashes->to_array;
     }
 
-    # What staff may address a message to: active programs, sessions that have not finished (with
+    # What staff may address a message to: published programs, sessions that have not finished (with
     # their program) and locations.
     sub scope_choices ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         return {
-            programs  => $db->select( 'projects', [ 'id', 'name' ], { status => 'active' } )->hashes->to_array,
+            programs  => $db->select( 'projects', [ 'id', 'name' ], { status => 'published' } )->hashes->to_array,
             locations => $db->select( 'locations', [ 'id', 'name' ] )->hashes->to_array,
             sessions  => $db->query( q{
                 SELECT r.id, r.name, min(ev.project_id::text) AS project_id

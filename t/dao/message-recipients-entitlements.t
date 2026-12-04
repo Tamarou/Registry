@@ -114,6 +114,18 @@ subtest 'another program payers are not recipients' => sub {
     is_deeply Registry::DAO::Message->recipients_for( $other_db, { scope => 'tenant' } ), [], 'and its tenant scope is its own';
 };
 
+subtest 'a payer with no email is still a recipient' => sub {
+    # A user with no profile row has no email on file.
+    my $bare = $db->insert( 'users', { username => 'mr-bare', user_type => 'parent' }, { returning => 'id' } )->hash->{id};
+    my $kid  = Registry::DAO::Family->add_child( $db, $bare, {
+        child_name => 'Kay', birth_date => '2018-01-01', grade => '3',
+        medical_info => {}, emergency_contact => { name => 'Parent', phone => '555' } } );
+    my $e = book_child( $db, $session, $version, $bare, $kid->id );
+    my ($row) = grep { $_->{id} eq $bare } recipients( session => $session->id )->@*;
+    ok $row && !defined $row->{email}, 'they are listed without an email';
+    $e->end( $db, 'refunded', 're_msg_4' );
+};
+
 subtest 'a make-up credit alone does not make a family a recipient' => sub {
     my $mum    = parent('Credit Mum');
     my $kid    = child( $mum, 'Ivy' );

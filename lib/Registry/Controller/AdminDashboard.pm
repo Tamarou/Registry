@@ -224,18 +224,12 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     }
 
     # Parse recipient scope for bulk messaging
+    # Anything unrecognised is (undef, undef), which reaches nobody: never fall back to everyone.
     method _parse_recipient_scope ($scope_param) {
-        if ($scope_param eq 'tenant-wide') {
-            return ('tenant-wide', undef);
-        } elsif ($scope_param =~ /^program_(\d+)$/) {
-            return ('program', $1);
-        } elsif ($scope_param =~ /^session_(\d+)$/) {
-            return ('session', $1);
-        } elsif ($scope_param =~ /^location_(\d+)$/) {
-            return ('location', $1);
-        }
-
-        return ('tenant-wide', undef); # Default fallback
+        return ('tenant-wide', undef) if $scope_param eq 'tenant-wide';
+        my $uuid = qr/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+        return ($1, $2) if $scope_param =~ /\A(program|session|location)_($uuid)\z/;
+        return (undef, undef);
     }
 
     # Toggle publish state on a program. Body param `status` must be one
