@@ -1,5 +1,5 @@
 // ABOUTME: End-to-end browser test for Amara's teacher attendance journey.
-// ABOUTME: Tests dashboard access, event viewing, and attendance marking via Web Components.
+// ABOUTME: Tests dashboard access, the register of a session day, and marking present or absent on it.
 
 const { test, expect } = require('./fixtures/base');
 const { queryJson } = require('./journey_helpers');
@@ -127,65 +127,63 @@ test.describe('Amara teacher attendance journey', () => {
     await expect(registryPage).toHaveTitle(/Take Attendance/);
   });
 
-  // The bug this test exists for: the component POSTed with no CSRF token, the
-  // before_dispatch hook answered 403, and nothing was recorded. Every other
-  // attendance test added the header by hand and never pressed the button, so
-  // the register looked taken and was not. This one presses the real button,
-  // reads the rows back out of the database, and then reopens the register the
-  // way Amara does after lunch -- no header of its own, ever.
+  // The bug this test exists for: a form that looks submitted and records
+  // nothing. This one presses the real button, reads the rows back out of the
+  // database, and then reopens the register the way Amara does after lunch.
   test('Amara marks attendance on the real screen and it is recorded', async ({ registryPage, testDB }) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
-    // Both components use an open shadow root, so Playwright's locators reach in.
-    const rows = registryPage.locator('student-attendance-row');
-    await expect(rows).toHaveCount(testData.student_ids.length);
+    const rows = registryPage.locator('[data-entitlement-id]');
+    await expect(rows).toHaveCount(testData.entitlement_ids.length);
 
-    // Tap a status per child, taking the ids from the screen rather than the
+    // Pick a mark per child, taking the ids from the screen rather than the
     // fixture, and mixing present with absent so a server that recorded one
-    // blanket status would fail here.
-    const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('student-id')));
+    // blanket mark would fail here.
+    const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-entitlement-id')));
     const expected = {};
     for (let i = 0; i < ids.length; i++) {
-      const status = i === ids.length - 1 ? 'absent' : 'present';
-      await rows.nth(i).locator(`button[data-status="${status}"]`).click();
-      expected[ids[i]] = status;
+      const mark = i === ids.length - 1 ? 'absent' : 'present';
+      await registryPage.locator(`input[name="marks[${ids[i]}]"][value="${mark}"]`).check();
+      expected[ids[i]] = mark;
     }
 
-    const save = registryPage.locator('attendance-form button#submit-btn');
-    await expect(save).toBeEnabled();
-    await save.click();
-
-    // The success banner only exists on success; a failure renders .alert-error.
-    await expect(registryPage.locator('attendance-form .alert-success')).toBeVisible();
+    await registryPage.getByRole('button', { name: 'Save attendance' }).click();
+    await expect(registryPage.locator('.alert-error')).toHaveCount(0);
 
     const recorded = queryJson(
       testDB,
       'registry',
-      'SELECT student_id, status, marked_by FROM attendance_records WHERE event_id = ?',
+      'SELECT entitlement_id, mark, recorded_by FROM entitlement_uses WHERE event_id = ?',
       testData.event_id
     );
-    const byStudent = new Map(recorded.map((r) => [r.student_id, r]));
+    const byEntitlement = new Map(recorded.map((r) => [r.entitlement_id, r]));
 
     for (const id of ids) {
-      expect(byStudent.get(id)).toMatchObject({
-        status: expected[id],
-        marked_by: testData.teacher_id,
+      expect(byEntitlement.get(id)).toMatchObject({
+        mark: expected[id],
+        recorded_by: testData.teacher_id,
       });
     }
 
-    // Reopening the register is the other half of taking it: Amara comes back
-    // after lunch to correct a child. The page must still render, and each row
-    // must come back carrying the mark she made -- an empty register renders no
-    // active button at all and fails here.
-    await registryPage.reload();
+    // The absence earned a make-up credit.
+    const credits = queryJson(
+      testDB,
+      'registry',
+      'SELECT count(*)::int AS n FROM entitlement_uses WHERE event_id = ? AND credit_entitlement_id IS NOT NULL',
+      testData.event_id
+    );
+    expect(credits[0].n).toBe(1);
+
+    // Reopening the register is the other half of taking it: each row must
+    // come back carrying the mark she made.
+    await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
     await expect(rows).toHaveCount(ids.length);
 
     for (const id of ids) {
-      const row = registryPage.locator(`student-attendance-row[student-id="${id}"]`);
-      const active = row.locator('button.attendance-btn.active');
-      await expect(active).toHaveCount(1);
-      await expect(active).toHaveAttribute('data-status', expected[id]);
+      const checked = registryPage.locator(`[data-entitlement-id="${id}"] input:checked`);
+      await expect(checked).toHaveCount(1);
+      await expect(checked).toHaveValue(expected[id]);
     }
   });
 

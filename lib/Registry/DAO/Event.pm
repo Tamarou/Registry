@@ -4,6 +4,7 @@ use Object::Pad;
 class Registry::DAO::Event :isa(Registry::DAO::Object) {
     use Carp         qw( carp );
     use DateTime;
+    use Registry::DAO::Entitlement;
 
 
     field $id :param :reader;
@@ -119,9 +120,40 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         Registry::DAO::Project->find($db, { id => $project_id });
     }
     
+    # Children holding units of its session or occurrence resource, as of
+    # the day's start and whose offer records attendance, by name: each { entitlement_id, child_name, grade, mark }, where
+    # mark is what has been recorded for this day (present, absent) or undef.
+    method roster ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Entitlement;
+        my $held = Registry::DAO::Entitlement->held_at_start_sql( 'e', 'ev' );
+        return $db->query( qq{
+            SELECT e.id AS entitlement_id, fm.child_name, fm.grade, x.mark
+              FROM events ev
+              JOIN resources r ON r.id = ev.session_resource_id OR r.event_id = ev.id
+              JOIN entitlements e ON $held
+              JOIN offer_versions ov ON ov.id = e.offer_version_id
+                                    AND ov.policies->'use'->>'kind' IN ('optional_attendance', 'makeup')
+              JOIN family_members fm ON fm.id = e.holder_family_member_id
+              LEFT JOIN entitlement_uses x ON x.entitlement_id = e.id AND x.event_id = ev.id
+             WHERE ev.id = ? AND EXISTS (SELECT 1 FROM entitlement_units u WHERE u.entitlement_id = e.id AND u.resource_id = r.id)
+             GROUP BY e.id, fm.child_name, fm.grade, x.mark
+             ORDER BY fm.child_name, e.id
+        }, $id )->hashes->to_array;
+    }
+
+    # How many children hold a place in event e's session or occurrence as of
+    # the event's start, by the same rule as the roster.
+    my $ENROLLED_COUNT = q{(
+        SELECT count(DISTINCT x.id) FROM entitlement_units u
+          JOIN resources r ON r.id = u.resource_id AND (r.id = e.session_resource_id OR r.event_id = e.id)
+          JOIN entitlements x ON x.id = u.entitlement_id AND x.holder_family_member_id IS NOT NULL
+           AND } . Registry::DAO::Entitlement->held_at_start_sql( 'x', 'e' ) . q{
+    )};
+
     # Get events for a teacher on a specific date
     sub get_teacher_events_for_date($class, $db, $teacher_id, $date, %opts) {
-        my $results = $db->query(q{
+        my $results = $db->query(qq{
             SELECT
                 e.id,
                 e.time as start_time,
@@ -129,15 +161,12 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.capacity,
                 l.name as location_name,
                 p.name as program_name,
-                COUNT(en.id) as enrolled_count
+                $ENROLLED_COUNT AS enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
-            LEFT JOIN session_events se ON se.event_id = e.id
-            LEFT JOIN enrollments en ON en.session_id = se.session_id AND en.status = 'active'
             WHERE e.teacher_id = ?
               AND DATE(e.time) = ?
-            GROUP BY e.id, e.time, e.duration, e.capacity, l.name, p.name
             ORDER BY e.time
         }, $teacher_id, $date);
 
@@ -148,7 +177,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     sub get_teacher_upcoming_events($class, $db, $teacher_id, $days, %opts) {
         my $end_date = DateTime->today->add(days => $days)->ymd;
 
-        my $results = $db->query(q{
+        my $results = $db->query(qq{
             SELECT
                 e.id,
                 e.time as start_time,
@@ -156,16 +185,13 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 e.capacity,
                 l.name as location_name,
                 p.name as program_name,
-                COUNT(en.id) as enrolled_count
+                $ENROLLED_COUNT AS enrolled_count
             FROM events e
             JOIN locations l ON e.location_id = l.id
             JOIN projects p ON e.project_id = p.id
-            LEFT JOIN session_events se ON se.event_id = e.id
-            LEFT JOIN enrollments en ON en.session_id = se.session_id AND en.status = 'active'
             WHERE e.teacher_id = ?
               AND DATE(e.time) > CURRENT_DATE
               AND DATE(e.time) <= ?
-            GROUP BY e.id, e.time, e.duration, e.capacity, l.name, p.name
             ORDER BY e.time
         }, $teacher_id, $end_date);
 

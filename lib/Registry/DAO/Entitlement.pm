@@ -34,7 +34,8 @@ class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
 =head1 LIFECYCLE
 
 C<state> is C<active> until end() moves it, once, to one ended state:
-C<expired> (its occurrence ended), C<refunded> (a full refund reported by
+C<expired> (its occurrence ended; a full refund or lost dispute after that
+still moves it to C<refunded> or C<dispute_lost>, keeping its period), C<refunded> (a full refund reported by
 Stripe), C<dispute_lost> (a lost dispute), C<unpaid> (ended for a missed
 payment) or C<transferred> (moved to another offer, as a new entitlement
 naming it in C<transferred_from_entitlement_id>). Ending records C<ended_at>
@@ -252,6 +253,26 @@ their failures. It keeps its units and stays in effect while past due.
         return "($e.state = 'active' AND $e.in_effect && $when)";
     }
 
+    # The one rule for whose place a day is, as SQL over entitlement row $e
+    # and event row $ev: it was in effect when the event started, and is
+    # active or ended by natural expiry (not refunded, lost to a dispute,
+    # transferred or otherwise ended: that money went back). Roster, count
+    # and mark_day share it; mark_day also refuses an absence for a day that
+    # has not started, since only an absence earns a credit.
+    sub held_at_start_sql ( $class, $e, $ev ) {
+        return "($e.state IN ('active', 'expired') AND $e.in_effect @> $ev.time)";
+    }
+
+    # Entitlement $id, its row locked until the caller's transaction ends,
+    # whatever its state: marking an expired booking's last day takes this.
+    sub lock_row ( $class, $db, $id ) {
+        return $db->query( 'SELECT 1 FROM entitlements WHERE id = ? FOR UPDATE', $id )->rows;
+    }
+
+    # Whether a refund or lost dispute still has something to end here: it
+    # is active, or it expired naturally and nothing ended it since.
+    method money_went_back { return $state eq 'active' || $state eq 'expired' }
+
     # Is it in effect at $t (default now)?
     method is_in_effect ( $db, $t = undef ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -262,13 +283,17 @@ their failures. It keeps its units and stays in effect while past due.
 
     # The one lifecycle move: ends it as $to_state for $reason at $at (default
     # now), closing its period there in the same UPDATE. The database refuses
-    # any move out of an ended state.
+    # any move out of an ended state but one: an expired booking whose money
+    # then went back becomes refunded or dispute_lost, keeping the period it
+    # expired with (see money_went_back).
     method end ( $db, $to_state, $reason, $at = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         my $row = $db->query( q{
             UPDATE entitlements
-               SET state = ?, ended_reason = ?, ended_at = coalesce(?::timestamptz, now()),
-                   in_effect = in_effect * tstzrange(NULL, coalesce(?::timestamptz, now()))
+               SET state = ?, ended_reason = ?,
+                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE coalesce(?::timestamptz, now()) END,
+                   in_effect = CASE WHEN state = 'expired' THEN in_effect
+                                    ELSE in_effect * tstzrange(NULL, coalesce(?::timestamptz, now())) END
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
         my $ended = __PACKAGE__->new(%$row);
@@ -754,7 +779,7 @@ their failures. It keeps its units and stays in effect while past due.
     # its occurrence's event or one of its session's days. Marking changes no
     # state, units, period or money of this entitlement; a second mark of the
     # day replaces the first. Throws Registry::DAO::Entitlement::Refused,
-    # marking nothing, unless it is in effect now, its stamped use policy is
+    # marking nothing, unless it held a place when that day began (held_at_start_sql), an absence is for a day that has started, its stamped use policy is
     # optional attendance or makeup, and it holds units of that day's
     # occurrence or session. Under makeup an absence earns a make-up credit
     # (_earn_makeup), and correcting it to present ends that credit, or is
@@ -767,9 +792,14 @@ their failures. It keeps its units and stays in effect while past due.
         $refuse->('A day is marked present or absent.')
             unless defined $mark && !ref $mark && ( $mark eq 'present' || $mark eq 'absent' );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-        # lock_current also admits one that starts later; marking needs it in effect now.
-        $refuse->('This booking is not in effect: it has ended, been refunded or not started.')
-            unless __PACKAGE__->lock_current( $db, $id ) && $self->is_in_effect($db);
+        # Locked in any state, then judged by the one markable_sql rule under the lock, so a
+        # refund committing first still refuses the mark.
+        __PACKAGE__->lock_row( $db, $id );
+        $refuse->('This booking cannot be marked for that day: it was not in effect when the day began, or it was refunded or ended.')
+            unless $db->query( 'SELECT 1 FROM entitlements e JOIN events ev ON ev.id::text = ? WHERE e.id = ? AND '
+                . __PACKAGE__->held_at_start_sql( 'e', 'ev' ), $event_id // '', $id )->rows;
+        $refuse->('A day that has not started cannot be marked absent.')
+            if $mark eq 'absent' && !$db->query( 'SELECT 1 FROM events WHERE id::text = ? AND time <= now()', $event_id // '' )->rows;
         my $use  = $self->offer_version($db)->policies->{use} // {};
         my $kind = $use->{kind} // '';
         $refuse->("This booking's offer does not record attendance.")

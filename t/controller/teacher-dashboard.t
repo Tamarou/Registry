@@ -15,11 +15,11 @@ use Test::Registry::DB;
 use Test::Registry::Helpers;
 use Test::Registry::Helpers qw(join_tenant);
 use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::User;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
 use Registry::DAO::MagicLinkToken;
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -41,37 +41,31 @@ $t->app->helper(dao => sub { $dao });
 
 # --- Test Data Setup ---
 
-my $location = $dao->create(Location => { time_zone => 'America/New_York',
-    name => 'Teacher Studio', slug => 'teacher-studio',
-    address_info => { street => '1 Main', city => 'Orlando', state => 'FL' },
-    metadata => {},
-});
-
-my $program = $dao->create(Project => { status => 'published',
-    name => 'Teacher Camp', program_type_slug => 'summer-camp', metadata => {},
-});
-
 my $teacher = $dao->create(User => {
     username => 'ms_rivera', name => 'Ms Rivera',
     user_type => 'staff', email => 'rivera@test.com',
 });
 join_tenant( $dao, $teacher );
 
-my $session = $dao->create(Session => {
-    name => 'Teacher Week 1', start_date => days_from_now(-2), end_date => days_from_now(2),
-    status => 'published', capacity => 16, metadata => {},
+my $parent = $dao->create(User => {
+    username => 'rivera_parent', name => 'Rivera Parent',
+    user_type => 'parent', email => 'rivera_parent@test.com',
 });
 
-my $event = $dao->create(Event => {
-    time        => DateTime->today->ymd . ' 09:00:00',
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 16,
-    metadata    => {},
-});
-$session->add_events($dao->db, $event->id);
+# A session whose first day is today, with two children holding places in it.
+my $db      = $dao->db;
+my $session = make_session( $db, teacher_id => $teacher->id,
+    days => [ DateTime->today->subtract( days => 1 )->ymd, DateTime->today->ymd ] );
+my ($yesterday, $event) = $session->session_days($db)->@*;
+my $version = session_offer( $db, $session,
+    policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
+for my $name (qw( Ada Bo )) {
+    my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => $name, birth_date => '2018-01-01', grade => '3',
+        medical_info => {}, emergency_contact => { name => 'Rivera Parent', phone => '555' },
+    } );
+    book_child( $db, $session, $version, $parent->id, $child->id );
+}
 
 # Authenticate as teacher via magic link
 my (undef, $teacher_token) = Registry::DAO::MagicLinkToken->generate($dao->db, {
@@ -92,19 +86,17 @@ subtest 'GET /teacher/ renders dashboard' => sub {
 
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
     $t->content_like(qr/dashboard|teacher|event/i, 'Dashboard content present');
+    $t->element_exists( 'a[href="/teacher/attendance/' . $event->{id} . '"]', "today's day links to its register" );
+    $t->content_like(qr/<strong>Students:<\/strong>\s*2\b/, 'and counts the children holding places, not enrollments');
 };
 
 # ============================================================
-# Test 2: GET /teacher/attendance/:event_id finds event
+# Test 2: GET /teacher/attendance/:event_id lists the roster
 # ============================================================
-subtest 'GET /teacher/attendance/:event_id finds event' => sub {
-    my $response = $t->get_ok("/teacher/attendance/${\$event->id}");
-
-    # The controller finds the event and attempts to render attendance.
-    # The template has pre-existing issues ($event is an object but template
-    # treats it as hashref, and uses // operator). Verify the event is found.
-    my $status = $response->tx->res->code;
-    isnt $status, 404, 'Event found (not 404)';
+subtest 'GET /teacher/attendance/:event_id lists the roster' => sub {
+    $t->get_ok("/teacher/attendance/$yesterday->{id}")->status_is(200)
+      ->text_like( 'title', qr/^Take Attendance/ )
+      ->element_count_is( '[data-entitlement-id]', 2 );
 };
 
 # ============================================================
