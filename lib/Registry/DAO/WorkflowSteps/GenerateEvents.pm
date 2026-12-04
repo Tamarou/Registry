@@ -139,6 +139,8 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         teacher_id  => $teacher_id,
         days        => [ map { $_->ymd } @days ],
         start       => \%start_on,
+        # Listed only when an admin publishes it, once priced.
+        status      => 'draft',
         # The old generator's length for every day.
         minutes     => 60,
     } ) };

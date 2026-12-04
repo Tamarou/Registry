@@ -38,7 +38,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     # A session: one finite resource of $data->{capacity} seats whose days are
     # its events, one published event per date in $data->{days} (at least
     # one), each at $data->{start} (HH:MM) in the location's zone for
-    # $data->{minutes}. $data->{start} may instead map weekdays (1 Monday to 7
+    # $data->{minutes}; $data->{status} (default published) is the status of every day. $data->{start} may instead map weekdays (1 Monday to 7
     # Sunday) to their own times; every day's weekday must then be in it. A start that does not exist on a day (the spring DST
     # gap) moves forward, by GenerateOccurrences' rule. In list context also
     # returns those days as [ { asked, local_start } ], as that step reports them.
@@ -70,7 +70,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
             $db->insert( 'events', {
                 project_id => $data->{project_id}, location_id => $data->{location_id},
                 teacher_id => $data->{teacher_id}, time => $slot->{instant}, duration => $data->{minutes},
-                capacity   => $data->{capacity}, status => 'published', session_resource_id => $session->id,
+                capacity   => $data->{capacity}, status => $data->{status} // 'published', session_resource_id => $session->id,
             } );
         }
         $tx->commit if $tx;

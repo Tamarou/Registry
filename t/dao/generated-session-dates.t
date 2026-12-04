@@ -5,7 +5,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw(diag done_testing is is_deeply ok subtest)];
+use Test::More import => [qw(diag done_testing is is_deeply like ok subtest)];
 defer { done_testing };
 
 use DateTime;
@@ -116,6 +116,30 @@ subtest 'generate events makes one session resource per location' => sub {
         is_deeply [ map { $_->{local} } @$days ], \@want, 'its days are the schedule\'s, at 10:00 local';
         is scalar( grep { $_->{teacher_id} eq $teacher->id } @$days ), 6, 'taught by the assigned teacher';
     }
+};
+
+subtest 'a generated session starts as a draft' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Draft Club', status => 'published', metadata => {} } );
+    my ($result) = generate( $project, $monday->ymd, location('The Attic') );
+    ok !$result->{errors}, 'generation succeeded';
+    my ($session) = Registry::DAO::Resource->sessions_of( $db, $project->id )->@*;
+    is_deeply [ map { $_->{status} } $db->select( 'events', ['status'], { session_resource_id => $session->id } )->hashes->@* ],
+        [ ('draft') x 6 ], 'every day is a draft until an admin publishes the session';
+};
+
+# A session's days each need a start time for their weekday.
+subtest 'create_session refuses a weekday with no start time' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Gap Club', status => 'published', metadata => {} } );
+    my $before  = $db->query('SELECT count(*) FROM resources')->array->[0];
+    ok !eval {
+        Registry::DAO::Resource->create_session( $db, {
+            name => 'Gap', capacity => 5, project_id => $project->id, location_id => location('The Gap')->id,
+            teacher_id => $teacher->id, days => [ $monday->ymd, $monday->clone->add( days => 1 )->ymd ],
+            start => { 1 => '10:00' }, minutes => 60,
+        } ); 1
+    }, 'create_session dies';
+    like $@, qr/no start time for weekday 2/, 'naming the weekday';
+    is $db->query('SELECT count(*) FROM resources')->array->[0], $before, 'and nothing is made';
 };
 
 subtest 'no sessions or pricing plans rows are written' => sub {
