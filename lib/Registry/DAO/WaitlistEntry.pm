@@ -83,7 +83,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             subject => "You are on the waitlist: $session->{name}",
             message => 'We have added you to the waitlist.',
             metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $session->{child},
-                event_name => $session->{name}, location_name => $session->{location},
+                session_name => $session->{name}, location_name => $session->{location},
                 position => __PACKAGE__->position( $db, $id ), nothing_charged => 1 },
         } );
     }
@@ -474,8 +474,8 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             subject => "A place is open: $facts->{session}",
             message => 'A place has opened up for you.',
             metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},
-                event_name => $facts->{session}, location_name => $facts->{location}, deadline => $facts->{deadline},
-                url => Registry::Utility::BaseDomain::tenant_url( $slug, "/session-checkout/$workflow_run_id/cart" ) },
+                session_name => $facts->{session}, location_name => $facts->{location}, deadline => $facts->{deadline},
+                run_url => Registry::Utility::BaseDomain::tenant_url( $slug, "/session-checkout/$workflow_run_id/cart" ) },
         } );
     }
 
@@ -488,7 +488,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             subject => "Your offer has lapsed: $facts->{session}",
             message => 'The offered place has gone to the next child in line.',
             metadata => { resource_id => $resource_id, child_id => $family_member_id, child_name => $facts->{child},
-                event_name => $facts->{session}, location_name => $facts->{location} },
+                session_name => $facts->{session}, location_name => $facts->{location} },
         } );
     }
 }

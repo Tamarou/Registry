@@ -127,7 +127,7 @@ subtest 'a freed seat makes one held offer owned by the payer' => sub {
     my $offers = notes( $ann, 'waitlist_offered', $s );
     is scalar @$offers, 1, 'the payer is told once' or return;
     is $offers->[0]{channel}, 'email', 'by email';
-    like $offers->[0]{metadata}{url}, qr{/session-checkout/\Q@{[ $run->id ]}\E/cart\z}, 'with the checkout link';
+    like $offers->[0]{metadata}{run_url}, qr{/session-checkout/\Q@{[ $run->id ]}\E/cart\z}, 'with the checkout link';
     like $offers->[0]{metadata}{deadline}, qr/ \(America\/New_York\)\z/, 'and the expiry in the location\'s zone';
     ok !defined $offers->[0]{sent_at}, 'queued with the commit; the drainer sends it';
     is scalar @{ notes( $bo, 'waitlist_offered', $s ) }, 0, 'nobody else is told';
