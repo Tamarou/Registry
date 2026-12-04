@@ -49,9 +49,11 @@ my $studio = $dao->connect_schema($SLUG)->db;
 # What Stripe is asked to refund: its real object shape comes back.
 my @refunds;
 my $REFUND_STATUS = 'succeeded';    # what Stripe answers a refund with
+my $REFUND_DIES  = 0;               # Stripe is unreachable
 {
     no warnings 'redefine';
     *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
+        die "Stripe is unreachable\n" if $REFUND_DIES;
         my $id = 're_cpd_' . ( @refunds + 1 ) . "_$$";
         push @refunds, { %$p, _refund_id => $id };
         Mojo::Promise->resolve( {
@@ -370,6 +372,31 @@ subtest 'a change that needs an admin leaves what the booking has paid unchanged
     is_deeply [ map { $_->{amount} } @refunds ], [3000], 'the difference is refunded, the fee kept';
     is reread($e)->paid_cents($studio), $paid, 'what the booking has paid is unchanged: the fee is not part of the place';
     is usd_tile(), $tile + 1000, 'and the tile gains the fee the studio kept, not a refund alone';
+};
+
+subtest 'a change refund still in flight is not counted as paid' => sub {
+    my ( undef, $to ) = offered(33000);
+    my ( $session, $v ) = offered( 30000, change( { offer_ids => [ $to->offer_id ] }, price_difference => 'charge_and_refund' ) );
+    my ($target) = $to->covered_resources($studio)->@*;
+    my $e = booking( $v, $session );
+    my ($run) = decided( $e, $target );
+    charged( held($run) );
+    $e->end( $studio, 'expired', 'ended before the change completed' );
+    my $paid = $e->paid_cents($studio);
+
+    $REFUND_DIES = 1;
+    my $done = completed($run);
+    $REFUND_DIES = 0;
+    ok $done->{retry}, 'Stripe did not answer: the driver is asked to retry';
+    my ($charge) = change_payments($run)->@*;
+    is reread($e)->paid_cents($studio), $paid, 'the charge is not counted as paid while its refund is unrecorded';
+    is scalar( grep { $_->{payment_id} eq $charge->{id} } $e->refund_sources( $studio, $paid + 4000 )->@* ), 0,
+        'and is not offered as a source for another refund';
+
+    completed($run);
+    my ($linked) = change_payments($run)->@*;
+    is $linked->{entitlement_id}, $e->id, 'once the refund is recorded the charge is the booking\'s own payment';
+    is reread($e)->paid_cents($studio), $paid, 'and what the booking has paid is still unchanged: the fee is not part of the place';
 };
 
 subtest 'a target the child already holds refunds the charge' => sub {

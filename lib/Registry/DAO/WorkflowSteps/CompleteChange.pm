@@ -152,8 +152,6 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return Mojo::Promise->resolve( {} )
             unless $payment && $payment->status eq 'completed' && ( $payment->metadata->{workflow_run_id} // '' ) eq $run->id;
         my $refund = $data->{change_refund};
-        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $data->{change_entitlement_id} )
-            if $data->{change_entitlement_id};
         unless ( ref $refund eq 'HASH' ) {
             $refund = { made => 0, why => 'the change was not made', refunds => [ {
                 payment_id      => $payment->id,
@@ -254,9 +252,6 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             $tx->commit if $tx;
             return $self->_stay($told);
         }
-        # The charge is the booking's own payment as the refund recorded against it is, or the refund would
-        # be subtracted from what the booking paid with the charge itself never added.
-        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $entitlement->id );
         my $refund = { made => 0, why => $why, refunds => [ {
             payment_id      => $payment->id,
             entitlement_id  => $entitlement->id,
@@ -277,6 +272,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # driver's retries and the person's return ask it once. A failure is recorded on its
     # payment and handed to the driver to retry; its last attempt puts the run before the admins.
     method _refund ( $db, $run, $refund ) {
+        my $plan = $refund;
         my $done = $refund->{made} ? {} : $refund->{told} ? $self->_stay( $refund->{told} ) : $self->_stay(
             sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
             $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100 );
@@ -291,7 +287,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 return Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
                     { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } )
                     ->then( sub ($cents) {
-                        return unless $cents;
+                        unless ($cents) { $self->_link( $db, $plan, $current, $ask ); return }
                         return $current->refund_async( $db, {
                             amount_cents    => $cents,
                             idempotency_key => $ask->{idempotency_key},
@@ -300,8 +296,13 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                             # Recorded as Stripe answers, not when its webhook arrives, so a change made before
                             # then counts what was paid so far net of it. One still pending counts too: if it
                             # fails, Stripe's report of that takes the row back (Entitlement->reverse_refund).
-                            $e->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund->{id},
-                                payment_id => $current->id } ) if ( $refund->{status} // '' ) =~ /\A(?:succeeded|pending|requires_action)\z/;
+                            if ( ( $refund->{status} // '' ) =~ /\A(?:succeeded|pending|requires_action)\z/ ) {
+                                my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+                                $e->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund->{id},
+                                    payment_id => $current->id } );
+                                $self->_link( $db, $plan, $current, $ask );
+                                $tx->commit if $tx;
+                            }
                             return $refund;
                         } );
                     } );
@@ -314,6 +315,13 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 return { %$done, retry => sprintf( "change refund on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) };
             },
         );
+    }
+
+    # A change's charge becomes the booking's own payment with the refund recorded against it, never before: a
+    # refund still in flight would count as paid. One whose refund keeps failing stays unlinked, which errs
+    # toward under-counting, never toward refunding it twice. The move's own refunds are of other payments.
+    method _link ( $db, $plan, $payment, $ask ) {
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $ask->{entitlement_id} ) unless $plan->{made};
     }
 
     # Another offer: the hold becomes a new entitlement to the target under
@@ -369,9 +377,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $back    = ref $payment ? ( $change->{charge_cents} // 0 ) - ( $change->{fee_cents} // 0 ) : 0;
         my $told    = "Your change fee is paid, but $why, so your booking has not moved. The studio has been told and will sort it out with you.";
         my $refund;
-        # The booking's own payment, as when the move is made: the fee it keeps and the refund of the difference
-        # are both recorded against it.
-        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $change->{entitlement_id} ) if ref $payment;
+        # The booking's own payment, as when the move is made: linked with the refund of the difference (see
+        # _refund), or here when there is none.
+        Registry::DAO::Payment->attach_to_entitlement( $db, $payment->id, $change->{entitlement_id} ) if ref $payment && $back <= 0;
         unless ( $data->{change_needs_admin} ) {
             $run->update_data( $db, { change_needs_admin => {
                 payment_id           => $payment->id,
