@@ -108,8 +108,15 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $locked = ref($self)->locked( $db, $id );    # a booking cannot take a seat while the floor is read
         if ( exists $set{capacity} ) {
-            my $held = $locked->held_units($db)->@*;
-            croak "Capacity cannot go below $held, the seats already held." if $set{capacity} < $held;
+            my $committed = $locked->committed_units($db);
+            croak "Capacity cannot go below $committed, the seats already held or offered." if $set{capacity} < $committed;
+        }
+        if ( $set{waitlist} && $set{waitlist}{-json}{kind} eq 'none' ) {
+            require Registry::DAO::WaitlistEntry;
+            # Children in line would get no more offers, and the public could take the seat that is theirs.
+            my $queued = Registry::DAO::WaitlistEntry->queued_count( $db, $id );
+            croak sprintf 'The waitlist cannot be turned off while %d %s waiting or have been offered a seat.',
+                $queued, $queued == 1 ? 'child is' : 'children are' if $queued;
         }
         my $row = $db->update( 'resources', \%set, { id => $id }, { returning => '*' } )->expand->hash;
         $tx->commit if $tx;
@@ -271,6 +278,10 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         }, $id, $own_run )->array->[0];
         return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
     }
+
+    # How many units are spoken for: capacity less the free ones, so booked
+    # units, live holds and offered seats being paid for all count.
+    method committed_units ($db) { $capacity - $self->free_units($db) }
 
     # What a public visitor may take: the free units, or none while any child
     # waits in its line, so a freed seat goes to the queue's offer first.

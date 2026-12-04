@@ -10,13 +10,15 @@ use experimental 'signatures';
 
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::Sessions qw( make_session session_offer book_child cart_at_hold );
 use Registry::DAO::Family;
 use Registry::DAO::Resource;
+use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowSteps::SessionCart;
 
 my $test_db = Test::Registry::DB->new;
-my $db      = $test_db->db->db;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
 
 my $n      = 0;
 my $parent = Test::Registry::Fixtures::create_user( $db, { username => "se-parent-$$" } );
@@ -75,7 +77,7 @@ subtest 'capacity below held units is refused' => sub {
     held_child( $session, $version ) for 1 .. 3;
 
     my $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2 } ) }; $@ };
-    like $err, qr/Capacity cannot go below 3, the seats already held\./, 'refused with a sentence naming the held seats';
+    like $err, qr/Capacity cannot go below 3, the seats already held or offered\./, 'refused with a sentence naming the held seats';
     is reload($session)->capacity, 12, 'the capacity is unchanged';
 
     $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2, waitlist => { kind => 'queue', offer_hold_hours => 5 } } ) }; $@ };
@@ -85,6 +87,47 @@ subtest 'capacity below held units is refused' => sub {
     for my $bad ( 0, -1, 'many', '' ) {
         ok do { local $@; eval { $session->update_session_settings( $db, { capacity => $bad } ) }; $@ }, "capacity '$bad' is refused";
     }
+};
+
+subtest 'capacity below held or offered seats is refused' => sub {
+    # Entitlements are not the only seats spoken for: a live hold is one too.
+    my $session = make_session($db);
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version ) for 1 .. 2;
+    my $kid = Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => 'SE Holder', birth_date => '2015-01-01', grade => '4',
+        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+    my ( $run, $hold ) = cart_at_hold( $dao, $parent->id, [ $kid->id, $session->id, $version->id, 'pay' ] );
+    ok !$run->process( $db, $hold, {} )->{errors}, 'a third seat is held in a checkout';
+    is $session->committed_units($db), 3, 'three seats are committed: two booked, one held';
+
+    my $err = do { local $@; eval { $session->update_session_settings( $db, { capacity => 2 } ) }; $@ };
+    like $err, qr/Capacity cannot go below 3, the seats already held or offered\./, 'refused below the held seat too';
+    $session->update_session_settings( $db, { capacity => 3 } );
+    is reload($session)->capacity, 3, 'exactly the committed seats is allowed';
+};
+
+subtest 'the waitlist cannot be turned off while children are waiting' => sub {
+    my $session = make_session( $db, capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    my $version = session_offer( $db, $session );
+    held_child( $session, $version );
+    for my $name ( 'SE Wait A', 'SE Wait B' ) {
+        my $kid = Registry::DAO::Family->add_child( $db, $parent->id, {
+            child_name => $name, birth_date => '2015-01-01', grade => '4',
+            medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+        Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+    }
+
+    my $err = do { local $@; eval { $session->update_session_settings( $db, { waitlist => { kind => 'none' } } ) }; $@ };
+    like $err, qr/The waitlist cannot be turned off while 2 children are waiting or have been offered a seat\./, 'refused with the count';
+    is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'and it is still a queue';
+
+    $session->update_session_settings( $db, { waitlist => { kind => 'queue', offer_hold_hours => 6 } } );
+    is reload($session)->waitlist->{offer_hold_hours}, 6, 'changing the hold hours of a queue is allowed';
+
+    Registry::DAO::WaitlistEntry->find( $db, { resource_id => $session->id, state => 'waiting' }, { -asc => 'id' } )->leave($db) for 1 .. 2;
+    $session->update_session_settings( $db, { waitlist => { kind => 'none' } } );
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'once nobody is in line it can be turned off';
 };
 
 subtest 'a waitlist is a queue with whole hold hours, or none' => sub {

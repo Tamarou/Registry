@@ -25,10 +25,10 @@
             % if ($held) {
                 <p class="text-secondary" id="held-floor">
                     <%= $held %> <%= $held == 1 ? 'seat is' : 'seats are' %>
-                    already held, so capacity cannot go below <%= $held %>.
+                    already held or offered, so capacity cannot go below <%= $held %>.
                 </p>
             % } else {
-                <p class="text-secondary">No seats are held yet.</p>
+                <p class="text-secondary">No seats are held or offered yet.</p>
             % }
         </div>
 

@@ -269,7 +269,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         return $self->render(
             template => 'admin-dashboard/edit_session',
             session  => $session,
-            held     => scalar $session->held_units($db)->@*,
+            held     => $session->committed_units($db),
         );
     }
 

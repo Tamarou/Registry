@@ -13,6 +13,7 @@ use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::Family;
 use Registry::DAO::Resource;
+use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -90,7 +91,22 @@ subtest 'the held seats are shown before they are hit' => sub {
     $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 1 } )->status_is(302);
     is reload($session)->capacity, 10, 'capacity unchanged';
     $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")
-      ->content_like( qr/Capacity cannot go below 3, the seats already held\./, 'the refusal is a sentence on the screen' );
+      ->content_like( qr/Capacity cannot go below 3, the seats already held or offered\./, 'the refusal is a sentence on the screen' );
+};
+
+subtest 'the waitlist cannot be turned off while children are waiting' => sub {
+    my $session = make_session( $db, capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    hold_seats( $session, 1 );
+    my $kid = Registry::DAO::Family->add_child( $db, $parent->id, {
+        child_name => 'SES Waiter', birth_date => '2015-01-01', grade => '4',
+        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } } );
+    Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
+
+    my $t = as($admin);
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 1 } )->status_is(302);
+    is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'still a queue';
+    $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")
+      ->content_like( qr/cannot be turned off while 1 child is waiting/, 'and the screen says why' );
 };
 
 subtest 'an id that is not a session is not found' => sub {
