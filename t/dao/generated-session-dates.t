@@ -173,6 +173,18 @@ subtest 'create_session refuses a weekday with no start time' => sub {
     is $db->query('SELECT count(*) FROM resources')->array->[0], $before, 'and nothing is made';
 };
 
+subtest 'generation prices nothing' => sub {
+    my $project = Registry::DAO::Project->create( $db, { name => 'Glaze Club', status => 'published', metadata => {} } );
+    my $count   = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( offers offer_versions offer_version_payment_plans ) };
+    my @before  = $count->();
+
+    my ($result) = generate( $project, $monday->ymd, location('The Loft') );
+    ok !$result->{errors}, 'generation succeeded'
+        or diag 'errors: ' . join '; ', ( $result->{errors} // [] )->@*;
+
+    is_deeply [ $count->() ], \@before, 'and the offers, offer_versions and offer_version_payment_plans counts are unchanged';
+};
+
 subtest 'a location whose days start at different times gets each day its own time' => sub {
     my $project  = Registry::DAO::Project->create( $db, { name => 'Wheel Club', status => 'published', metadata => {} } );
     my $location = location('The Yard');

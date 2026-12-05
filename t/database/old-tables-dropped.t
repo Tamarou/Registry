@@ -44,6 +44,10 @@ $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
 tenant('before_drop');
 $db->query( q{INSERT INTO before_drop.sessions (name, slug) VALUES ('Old session', 'old-session')} );
 $db->query( q{INSERT INTO before_drop.pricing_plans (plan_name) VALUES ('Old plan')} );
+# A key from one tenant's old table into registry's: it is the tenant's own, so the
+# deploy must save it under that tenant, not under registry, and drop both tables.
+$db->query( q{ALTER TABLE before_drop.session_teachers ADD CONSTRAINT crossed_session_fkey
+                  FOREIGN KEY (session_id) REFERENCES registry.sessions(id)} );
 is_deeply present($_), [@TABLES], "$_ has the ten old tables before the change" for qw( registry before_drop );
 
 $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', $CHANGE );
@@ -81,6 +85,8 @@ subtest 'revert recreates the old tables empty' => sub {
     is $db->query( q{SELECT count(*) FROM pg_trigger WHERE tgname IN
                        ('pricing_plans_family_default', 'pricing_plans_terms_immutable')} )->array->[0], 6,
         'both pricing plan triggers are back in registry and both tenants';
+    is $db->query( q{SELECT conrelid::regclass::text FROM pg_constraint WHERE conname = 'crossed_session_fkey'} )
+        ->array->[0], 'before_drop.session_teachers', 'the tenant\'s own key into registry\'s sessions is back, on its table';
     ok !$db->query( q{SELECT to_regclass('public.old_after_school_shapes') IS NOT NULL} )->array->[0],
         'and the saved shapes are cleared away';
 };

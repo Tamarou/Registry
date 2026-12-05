@@ -8,6 +8,10 @@ BEGIN;
 
 SET client_min_messages = 'warning';
 
+-- LOCKS: this runs in one transaction and holds about 100 locks per schema (ten tables
+-- and their indexes). More than about 60 schemas at the default
+-- max_locks_per_transaction (64) needs that setting raised before the deploy.
+--
 -- Bookings, sessions, waiting, attendance and prices live in entitlements,
 -- resources, events, waitlist_entries and offers now; nothing reads these ten.
 -- Nothing was sold through the old path, so no data is lost.
@@ -124,16 +128,19 @@ BEGIN
                 n := n + 1; INSERT INTO public.old_after_school_shapes VALUES (s, n, r.d);
             END LOOP;
         END LOOP;
-        -- A tenant cloned before platform-entitlement-replaces-plan-link still holds its
-        -- copy of registry.tenants, whose dead platform_pricing_plan_id column keys into
-        -- the tenant's own pricing_plans. It is the only such key; it goes here, named,
-        -- and the column stays. Written once, after every table it could name.
+        -- Keys into the ten from tables that stay. One is known: a tenant cloned before
+        -- platform-entitlement-replaces-plan-link still holds its copy of registry.tenants,
+        -- whose dead platform_pricing_plan_id column keys into the tenant's own pricing_plans
+        -- (the column stays; the key goes). A tenant's tenant_pricing_relationships may hold
+        -- another. Any such key is saved here, named, and dropped; one from a table that is
+        -- itself one of the ten, in any schema, is not: it is saved under its own table's
+        -- schema above and goes with that table.
         FOR r IN SELECT format('ALTER TABLE %s ADD CONSTRAINT %I %s', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid)) AS d,
                         c.conrelid::regclass AS tbl, c.conname
                    FROM pg_constraint c
                   WHERE c.contype = 'f'
                     AND c.confrelid IN (SELECT to_regclass(format('%I.%I', s, x)) FROM unnest(ten) x)
-                    AND c.conrelid NOT IN (SELECT to_regclass(format('%I.%I', s, x)) FROM unnest(ten) x WHERE to_regclass(format('%I.%I', s, x)) IS NOT NULL)
+                    AND c.conrelid NOT IN (SELECT oid FROM pg_class WHERE relname = ANY (ten) AND relkind = 'r')
                   ORDER BY c.conname
         LOOP
             n := n + 1; INSERT INTO public.old_after_school_shapes VALUES (s, n, r.d);
@@ -167,18 +174,16 @@ BEGIN
 
     PERFORM set_config('search_path', keep, true);
 
-    -- Every schema's tables first: a tenant's copied trigger can name registry's
-    -- function, so no function goes while any schema still has the tables.
-    -- No CASCADE: a key from a surviving table that was not dropped above must
-    -- fail the drop rather than be dropped silently.
-    FOREACH s IN ARRAY schemas LOOP
-        CONTINUE WHEN to_regnamespace(quote_ident(s)) IS NULL;
-        FOR t IN SELECT x FROM unnest(ARRAY['drop_requests', 'transfer_requests', 'waitlist', 'attendance_records',
-                                            'payment_items', 'enrollments', 'session_events', 'session_teachers',
-                                            'sessions', 'pricing_plans']) x LOOP
-            EXECUTE format('DROP TABLE IF EXISTS %I.%I', s, t);
-        END LOOP;
-    END LOOP;
+    -- Every schema's tables in one statement, so a key from one schema's old table
+    -- into another's is no obstacle, and before any function: a tenant's copied
+    -- trigger can name registry's function. No CASCADE: a key from a surviving
+    -- table that was not dropped above must fail the drop, not vanish.
+    SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ') INTO t
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relkind = 'r' AND c.relname = ANY (ten) AND n.nspname = ANY (schemas::text[]);
+    IF t IS NOT NULL THEN
+        EXECUTE 'DROP TABLE ' || t;
+    END IF;
 
     FOREACH s IN ARRAY schemas LOOP
         CONTINUE WHEN to_regnamespace(quote_ident(s)) IS NULL;
