@@ -2262,11 +2262,9 @@ SQL
         return $row->{token};
     }
 
-    # Money has moved for exactly two statuses: a completed payment, and one the
-    # capacity gate has marked refund_pending on its way to refunding it. The
-    # gate writes that status inside its transaction and calls a refund after
-    # the COMMIT, so a guard that only admits 'completed' means the refund it
-    # just decided on never reaches Stripe.
+    # Money has moved for exactly two statuses: a completed payment, and one
+    # marked refund_pending on its way to being refunded. A guard that only
+    # admits 'completed' would keep that refund from ever reaching Stripe.
     #
     # An allow-list rather than a widened deny-list: 'pending' and 'failed' rows
     # were never charged, and refunding one would send money that never arrived.

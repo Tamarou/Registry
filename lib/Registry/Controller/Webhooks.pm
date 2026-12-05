@@ -883,9 +883,9 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         }
 
         # "Not completed" is not the same question as "not settled". A refunded
-        # or refund_pending row reaching mark_completed here is the double-refund
-        # path: re-completed, re-demoted by the capacity gate below, and refunded
-        # again. Redelivery makes this reachable without any concurrency, because
+        # or refund_pending row reaching mark_completed here would be completed
+        # over money that went back. Redelivery makes this reachable without any
+        # concurrency, because
         # a retry carries a different event id and the dedup claim lets it past.
         # The write decides, and says so if it refuses. The _money_has_moved
         # test above it and mark_completed's own predicate answer the same

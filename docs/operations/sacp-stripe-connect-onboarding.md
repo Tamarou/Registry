@@ -948,8 +948,8 @@ psql $DATABASE_URL -c \
       AND amount_cents > refund_owed_cents + refunded_cents"
 ```
 
-> **`status = 'refund_pending'` is not optional.** `record_capacity_obligation`
-> sets it unconditionally, and everything downstream depends on it: Step 4's
+> **`status = 'refund_pending'` is not optional.** The debt writer (retired with
+> the enrollment code; the runbook still reads what it left) set it unconditionally, and everything downstream depends on it: Step 4's
 > settle and status statements are both guarded on `status = 'refund_pending'`,
 > and `_refundable_status` is `completed|refund_pending`, so a debt recorded on
 > a row left `refunded` or `partially_refunded` is **invisible to every
@@ -1027,10 +1027,9 @@ record the failure **outside** the status column -- on the ticket, not on the
 row. The status column is load-bearing for three classifiers; a note is not.
 
 > **Step 4 has a consequence worth knowing.** Setting a row to `refunded` or
-> `partially_refunded` puts it in `_money_returned`, which permanently stops
-> `finalize_enrollment` from granting any further seat on that payment --
-> silently, because both callers discard its return value. That is the intended
-> behaviour for a cart whose money went back, and it is why step 4 comes only
+> `partially_refunded` puts it in `_money_returned`, which says the
+> money went back for good. That is the intended state for a cart whose money
+> went back, and it is why step 4 comes only
 > after a `succeeded` refund is confirmed. Do not use those statuses to park a
 > row you are still working on; leave it `refund_pending`.
 
