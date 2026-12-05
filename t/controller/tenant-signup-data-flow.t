@@ -29,23 +29,6 @@ $t->app->helper(dao => sub { $db });
 # Set tenant context
 $db->current_tenant('registry');
 
-# The plan-choice page is no longer in the funnel, but the template survives for
-# the day a paid tier launches, and this is the regression that put a page
-# inside a page.
-subtest 'pricing template does not use hx-post on main form' => sub {
-    my $root = curfile->dirname->dirname->dirname;
-    my $content = $root->child('templates/tenant-signup/pricing.html.ep')->slurp;
-
-    # The main form should use standard POST, not HTMX body swap.
-    # hx-post on the main form causes HTMX to intercept the submit,
-    # follow the 302 redirect, and swap the full next-page HTML into
-    # hx-target, nesting the page instead of replacing it (GitHub #122).
-    # The form tag should not contain any hx-post attribute at all.
-    # Standard form POST with browser navigation is the correct approach.
-    unlike($content, qr/<form[^>]*\bhx-post\b/s,
-        'pricing form does not have hx-post attribute');
-};
-
 subtest 'review template reads data from stash correctly' => sub {
     my $root = curfile->dirname->dirname->dirname;
     my $content = $root->child('templates/tenant-signup/review.html.ep')->slurp;

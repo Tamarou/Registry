@@ -1,5 +1,5 @@
 # ABOUTME: Tests that the signup review page lists the published plan and hardcodes no price.
-# ABOUTME: The old plan-choice step is retired; its template file is only checked for stale branding.
+# ABOUTME: The plan-choice step and its template are retired; the review page now carries the plan.
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer);
@@ -79,12 +79,4 @@ subtest 'review template does not hardcode pricing' => sub {
         'review template does not contain hardcoded $200 per month';
     unlike $content, qr/Monthly billing at \$200/,
         'review template does not contain hardcoded billing terms';
-};
-
-subtest 'pricing template uses TinyArtEmpire branding' => sub {
-    my $root = curfile->dirname->dirname->dirname;
-    my $content = $root->child('templates/tenant-signup/pricing.html.ep')->slurp;
-
-    unlike $content, qr/Registry plan/i,
-        'pricing template does not reference "Registry plan"';
 };

@@ -30,7 +30,7 @@ my $db      = $dao->db;
 # the path relative to that directory via $file->to_rel('templates'), which
 # resolves against the process's cwd, so a fixture written elsewhere would be
 # named something else entirely.
-my $file = Mojo::Home->new->child('templates/tenant-signup/pricing.html.ep');
+my $file = Mojo::Home->new->child('templates/tenant-signup/review.html.ep');
 ok -f $file, 'the fixture file exists' or BAIL_OUT "$file is missing";
 # Decoded, because that is what the database should hold: slurp gives bytes,
 # and storing those directly is what double-encoded every non-ASCII glyph.
@@ -39,7 +39,7 @@ my $on_disk = Mojo::Util::decode( 'UTF-8', $file->slurp );
 subtest 'an absent template is created from its file, and stamped' => sub {
     my $template = Registry::DAO::Template->import_from_file( $dao, $file );
     ok $template, 'import returns a template';
-    is $template->name, 'tenant-signup/pricing', 'named from the file path';
+    is $template->name, 'tenant-signup/review', 'named from the file path';
     is $template->content, $on_disk, 'content is the file';
     ok $template->metadata->{imported_sha256},
         'and it records what import wrote, so a later edit is detectable';
@@ -56,14 +56,14 @@ subtest 'an absent template is created from its file, and stamped' => sub {
 subtest 'an unstamped drifted row is reconciled with its file' => sub {
     $db->update( 'templates',
         { content => '<p>six months stale</p>', metadata => { -json => {} } },
-        { name    => 'tenant-signup/pricing' } );
+        { name    => 'tenant-signup/review' } );
 
-    my $before = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $before = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
     is $before->content, '<p>six months stale</p>', 'drifted, and unstamped';
 
     Registry::DAO::Template->import_from_file( $dao, $file );
 
-    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
     is $after->content, $on_disk, 'import writes the file over it';
     is $after->id, $before->id, 'in place, rather than inserting beside it';
     ok $after->metadata->{imported_sha256}, 'and stamps it on the way through';
@@ -74,7 +74,7 @@ subtest 'an unstamped drifted row is reconciled with its file' => sub {
 # character string, so they hashed differently by construction: on the next
 # import every stamped row looked customised and was skipped for good.
 subtest 'a stamp still matches after a database round-trip' => sub {
-    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
 
     is $row->metadata->{imported_sha256}, sha_of( $row->content ),
         'the stamp equals the hash of what the database gives back';
@@ -82,10 +82,10 @@ subtest 'a stamp still matches after a database round-trip' => sub {
 
 # The file has a checkmark and an arrow. Handing slurp's bytes to DBD::Pg makes
 # it read them as Latin-1 and re-encode, so the glyph arrives mangled -- which
-# is why the deployed pricing page showed mojibake for months after #346 fixed
+# is why the deployed signup page showed mojibake for months after #346 fixed
 # the file.
 subtest 'content is stored as characters, not double-encoded bytes' => sub {
-    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
 
     like $row->content, qr/\x{2713}/, 'the checkmark survives the round-trip';
     unlike $row->content, qr/\x{00E2}\x{0153}|\x{00E2}\x{20AC}/,
@@ -96,7 +96,7 @@ subtest 'content is stored as characters, not double-encoded bytes' => sub {
 # CHANGED file must still carry it forward. Nothing covered this, which is how
 # the round-trip defect shipped.
 subtest 'a stamped but unmodified row still follows the file' => sub {
-    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $row = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
 
     # Stand in for "the file changed since this row was written": leave the row
     # internally consistent -- content and stamp agree -- but different from disk.
@@ -115,9 +115,9 @@ subtest 'a stamped but unmodified row still follows the file' => sub {
 };
 
 subtest 'an unchanged file leaves the row alone' => sub {
-    my $before = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $before = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
     Registry::DAO::Template->import_from_file( $dao, $file );
-    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
 
     is $after->updated_at, $before->updated_at,
         'updated_at does not move when the content already matches';
@@ -143,11 +143,11 @@ subtest 'an unchanged file leaves the row alone' => sub {
 subtest 'a customised row survives import' => sub {
     $db->update( 'templates',
         { content => '<p>the root tenant edited this</p>' },
-        { name    => 'tenant-signup/pricing' } );
+        { name    => 'tenant-signup/review' } );
 
     Registry::DAO::Template->import_from_file( $dao, $file );
 
-    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/pricing' } );
+    my $after = Registry::DAO::Template->find( $db, { name => 'tenant-signup/review' } );
     is $after->content, '<p>the root tenant edited this</p>',
         'the customisation is not overwritten by the file';
 };

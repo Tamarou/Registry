@@ -20,8 +20,13 @@ use Registry::DAO::Location;
 use Registry::DAO::Project;
 use Registry::DAO::Session;
 use Registry::DAO::Event;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Waitlist;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Registry::DAO::Entitlement;
 use Registry::DAO::Notification;
 use Registry::DAO::UserPreference;
 
@@ -65,6 +70,23 @@ sub count_of ( $slug, $list ) { scalar grep { $_ eq $slug } @$list }
 
 # ---- work planted in registry, one kind per sweep ---------------------------
 
+# A one-seat queue session in registry whose freed seat was offered to a child, the offer's hold since lapsed.
+sub plant_lapsed_offer () {
+    my ( $payer, $filler ) = ( user('parent'), user('parent') );
+    my $kid = Registry::DAO::FamilyMember->create( $db, { family_id => $payer->id, child_name => 'Sweep Kid', birth_date => '2016-01-01' } );
+    my $s   = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1,
+        waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my $price   = session_offer( $db, $s, price_cents => 30000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    Registry::DAO::WaitlistEntry->join_and_tell( $db, { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $payer->id } );
+    $booking->end( $db, 'refunded', 're_sweep_platform' );
+    my $entry = Registry::DAO::WaitlistEntry->offer_next( $db, $s->id ) or die "no offer made";
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
+    return $entry->id;
+}
+
 sub plant_queued_email () {
     my $parent = user('parent');
     $db->insert( 'user_profiles', { user_id => $parent->id, email => $parent->email, name => 'Sweep Parent' },
@@ -102,6 +124,7 @@ sub attendance_emails ($event_id) {
 sub status_of ( $table, $id ) { $db->query( "SELECT status FROM $table WHERE id = ?", $id )->hash->{status} }
 
 subtest 'every sweep covers registry' => sub {
+    my $offer  = plant_lapsed_offer();
     my ($note) = plant_queued_email();
     my $event  = plant_unmarked_event();
     my $domain = plant_overdue_domain();
@@ -114,6 +137,8 @@ subtest 'every sweep covers registry' => sub {
         ok count_of( registry => covered( $info{$task} ) ), "$task reports registry among the tenants covered";
     }
 
+    is $db->query( 'SELECT state FROM waitlist_entries WHERE id = ?', $offer )->hash->{state}, 'lapsed',
+        "waitlist_offers lapsed registry's expired offer";
     ok $db->query( 'SELECT sent_at FROM notifications WHERE id = ?', $note )->hash->{sent_at},
         "send_notifications sent registry's queued email";
     is attendance_emails($event), 1, "attendance_check told registry's teacher about the unmarked register";

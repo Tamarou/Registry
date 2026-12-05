@@ -12,7 +12,10 @@ use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::Tenant;
-use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::Sessions qw( make_session session_offer held_cart );
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Async qw( settle );
+use Registry::DAO::FamilyMember;
 
 my $test_db     = Test::Registry::DB->new;
 my $registry    = $test_db->db;
@@ -110,6 +113,30 @@ subtest 'a tenant that can take payment is not warned' => sub {
 
     ok !$step->prepare_template_data( $db, $run )->{payments_blocked},
         'no warning when there is nothing to warn about';
+};
+
+subtest 'the checkout refusal does not offer a route that records nothing' => sub {
+    local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder_not_real';
+    my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'unsellable_parent',
+        name => 'Unsellable Parent', email => 'unsellable_parent@test.example' } );
+    my $kid = Registry::DAO::FamilyMember->create( $db, {
+        family_id => $parent->id, child_name => 'Kid', birth_date => '2016-01-01' } );
+    my $session = make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ] );
+    my ( $run, $pay ) = held_cart( $dao, $parent->id,
+        [ $kid->id, $session->id, session_offer( $db, $session, price_cents => 5000 )->id, 'pay' ] );
+
+    my @logged;
+    my $out = do { local $SIG{__WARN__} = sub { push @logged, @_ }; settle( $run->process( $db, $pay, {} ) ) };
+    my $message = $out->{errors}[0] // '';
+
+    # An earlier wording ended "Please contact the program organizer to complete
+    # enrollment", which describes collecting money at the event -- something
+    # Registry cannot record, so nobody knew the parent had tried. #410 settled
+    # that the Stripe gate stays, so the refusal must not imply a way around it.
+    like "@logged", qr/not Stripe Connect ready/, 'it was refused for want of a Connect account';
+    like $message, qr/nothing has been charged/i, 'it says no money moved';
+    unlike $message, qr/contact|organi[sz]er|in person|at the event|cash|cheque|check/i,
+        'and does not send the parent to an off-platform arrangement';
 };
 
 done_testing;
