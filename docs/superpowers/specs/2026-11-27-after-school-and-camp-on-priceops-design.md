@@ -37,8 +37,8 @@ model".
 ## Goals
 
 - **Camp and after-school are sold as PriceOps offers.** Camp checkout
-  opens in production, and the `camp_checkout_refusal` guard in
-  `WorkflowSteps/Payment.pm` goes.
+  is open in production: the guard that refused it (`camp_checkout_refusal`)
+  is gone.
 - **Child-held entitlements.** An entitlement is held by the child
   (`holder_family_member_id`) and paid by the parent (`payer_user_id`).
   Several children in one checkout share one payment through

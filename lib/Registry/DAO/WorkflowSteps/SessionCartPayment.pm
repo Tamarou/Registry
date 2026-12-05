@@ -13,16 +13,6 @@ class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::Workf
     my $UUID  = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
     my $CENTS = qr/\A[1-9][0-9]{0,7}\z/;
 
-    # camp_checkout_refusal($mode) -> message | undef
-    #
-    # Camp checkout stays closed in production until it moves to the PriceOps
-    # model: it records no /terms agreement (perigrin, 2026-11-26). Development
-    # and test stay open; $mode defaults to the one Mojolicious would pick.
-    sub camp_checkout_refusal ( $class, $mode = $ENV{MOJO_MODE} || $ENV{PLACK_ENV} || 'development' ) {
-        return undef if $mode eq 'development' || $mode eq 'test';
-        return 'Online payment for this program is not open yet. Nothing has been charged.';
-    }
-
     # owed_payment($db, $run) -> { payment => Payment } | { errors => [...] }
     #
     # owed_payment is HoldSessionSeats': { purpose, amount_cents, lines => [ {
@@ -36,11 +26,6 @@ class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::Workf
     method owed_payment ( $db, $run ) {
         $db = $db->db if $db isa Registry::DAO;
         my sub refuse ($why) { return { errors => [$why] } }
-
-        # Camp checkout stays closed in production until the milestone lands.
-        if ( my $closed = __PACKAGE__->camp_checkout_refusal ) {
-            return refuse($closed);
-        }
 
         my $owed  = $run->data->{owed_payment};
         my $lines = ref $owed eq 'HASH' ? $owed->{lines} : undef;

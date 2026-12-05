@@ -25,7 +25,7 @@
 - Money is integer cents. Fractions have at most 4 decimal places. `application_fee_amount` is omitted at 0. Any change to a live Stripe schedule sends `proration_behavior: 'none'`.
 - Every pricing and lifecycle rule is configuration on the stamped offer version (or, for the waitlist, the session resource). No built-in sibling, early-bird, transfer or missed-payment rule in code.
 - Absence is not zero: refuse, never charge or grant by default.
-- Camp checkout stays refused in production (`camp_checkout_refusal`) until Task 48 removes it, so nothing sells before the whole milestone lands.
+- Camp checkout was refused in production (`camp_checkout_refusal`) until Task 48 removed it, so nothing sold before the whole milestone landed.
 - Each PR runs `make test` and CI green before review. perigrin merges.
 - Commit messages end with the attribution trailer the executing session is given.
 
