@@ -15,7 +15,6 @@ use Test::Registry::Async qw( settle );
 use Mojo::Promise;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::WorkflowRun;
-use Registry::DAO::WorkflowSteps::Payment;
 use Registry::Service::Stripe;
 
 my $test_db = Test::Registry::DB->new;
@@ -59,7 +58,7 @@ subtest 'production mode refuses the cart charge' => sub {
 
 subtest 'development and test do not refuse' => sub {
     for my $mode (qw( development test )) {
-        is Registry::DAO::WorkflowSteps::Payment->camp_checkout_refusal($mode), undef, "$mode is open";
+        is Registry::DAO::WorkflowSteps::SessionCartPayment->camp_checkout_refusal($mode), undef, "$mode is open";
         my ( $run, $pay ) = held();
         no warnings 'redefine';
         local *Registry::Service::Stripe::create_payment_intent_async =
@@ -69,7 +68,7 @@ subtest 'development and test do not refuse' => sub {
     }
     local $ENV{MOJO_MODE};
     local $ENV{PLACK_ENV};
-    is Registry::DAO::WorkflowSteps::Payment->camp_checkout_refusal(), undef,
+    is Registry::DAO::WorkflowSteps::SessionCartPayment->camp_checkout_refusal(), undef,
         'no mode set is development, as Mojolicious reads it';
 };
 

@@ -1,89 +1,35 @@
 #!/usr/bin/env perl
-# ABOUTME: The shared payment step treats the platform tenant (slug registry) as a seller like any other.
+# ABOUTME: The session cart's payment step treats the platform tenant (slug registry) as a seller like any other.
 # ABOUTME: Ready, it is not refused; not ready, it is; a seller slug naming no tenant is refused and records nothing.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
 use Test::Registry::PricingProbe qw( state_platform_terms );
-use Registry::DAO;
-use Registry::DAO::Workflow;
-use Registry::DAO::WorkflowStep;
-use Registry::DAO::User;
-use Registry::DAO::Family;
-use Registry::DAO::Session;
-use Registry::DAO::PricingPlan;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Location;
-use Registry::DAO::WorkflowSteps::Payment;
+use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Test::Registry::Async qw( settle );
-use Registry::Service::Stripe;
 use Mojo::Promise;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WorkflowRun;
+use Registry::Service::Stripe;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;    # the registry schema: the platform tenant's own
+
+Test::Registry::Fixtures::platform_seller($db);
 state_platform_terms( $db, 'registry', { rate => 0 } );
+local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder_not_real';
 
-my $location = Registry::DAO::Location->create( $db, { time_zone => 'America/New_York',
-    name         => 'Platform Checkout Location',
-    address_info => { street_address => '1 Platform St', city => 'T', state => 'TS', postal_code => '12345' },
-    metadata     => {},
-} );
-my $teacher = Registry::DAO::User->create( $db, {
-    name => 'Platform Teacher', username => "plat_teacher_$$",
-    email => "plat_teacher_$$\@test.com", user_type => 'staff',
-} );
-my $project = Registry::DAO::Project->create( $db, { name => 'Platform Checkout Project', metadata => {} } );
-my $event   = Registry::DAO::Event->create( $db, {
-    time => '2024-07-01 10:00:00', duration => 120, location_id => $location->id,
-    project_id => $project->id, teacher_id => $teacher->id, metadata => {}, capacity => 20,
-} );
-my $session = Registry::DAO::Session->create( $db, {
-    name => 'Platform Paid Session', start_date => '2024-07-02', end_date => '2024-07-09',
-    status => 'published', metadata => {},
-} );
-$session->add_events( $db, $event->id );
-Registry::DAO::PricingPlan->create( $db, {
-    session_id => $session->id, plan_name => 'Standard', plan_type => 'standard', amount_cents => 15000,
-} );
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'plat_parent', name => 'Platform Parent',
+    email => 'plat_parent@test.example' } );
+my $kid = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kid', birth_date => '2016-01-01' } );
 
-my $workflow = Registry::DAO::Workflow->create( $db, {
-    name => 'Platform Checkout Workflow', slug => "platform-checkout-$$", description => 'Platform checkout',
-} );
-my $payment_row = Registry::DAO::WorkflowStep->create( $db, {
-    workflow_id => $workflow->id, slug => 'payment',
-    class => 'Registry::DAO::WorkflowSteps::Payment', description => 'Payment',
-} );
-Registry::DAO::WorkflowStep->create( $db, {
-    workflow_id => $workflow->id, slug => 'complete', class => 'Registry::DAO::WorkflowStep',
-    description => 'Complete', depends_on => $payment_row->id,
-} );
-$workflow->update( $db, { first_step => 'payment' }, { id => $workflow->id } );
-
-my $parent = Registry::DAO::User->create( $db, {
-    email => "plat_parent_$$\@example.com", username => "plat_parent_$$",
-    name => 'Platform Parent', user_type => 'parent',
-} );
-my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
-    child_name => 'Platform Child', birth_date => '2016-03-15', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'Emergency', phone => '555-0123' },
-} );
-
-sub paid_run ($seller) {
-    my $run = $workflow->new_run($db);
-    $run->update_data( $db, {
-        user_id  => $parent->id,
-        children => [ { id => $child->id, first_name => 'Platform', last_name => 'Child',
-                        birth_date => '2016-03-15', grade => '3' } ],
-        session_selections => { $child->id => $session->id },
-        enrollment_items   => [ { child_id => $child->id, session_id => $session->id } ],
-        __tenant_slug      => $seller,
-    } );
-    return $run;
-}
+my $refusal = 'This payment cannot be taken right now. Nothing has been charged.';
 
 sub set_platform_ready ($ready) {
     $db->query(
@@ -93,10 +39,15 @@ sub set_platform_ready ($ready) {
 
 sub payment_count { $db->select( 'payments', ['id'], { user_id => $parent->id } )->hashes->size }
 
-# Runs the step with Stripe's intent call replaced, as payment-step-readiness-gate.t
-# does: these tests are about the gate, and the container cannot reach Stripe.
-sub checkout ($seller) {
-    local $ENV{STRIPE_SECRET_KEY} = 'sk_test_dummy';
+# A held cart on the platform tenant, charged with Stripe's intent call replaced:
+# these tests are about the gate, and the container cannot reach Stripe.
+sub checkout ( $seller = 'registry' ) {
+    my $s = make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ] );
+    my ( $run, $pay ) = held_cart( $dao, $parent->id,
+        [ $kid->id, $s->id, session_offer( $db, $s, price_cents => 15000 )->id, 'pay' ] );
+    $run->update_data( $db, { __tenant_slug => $seller } );
+    $run = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
+
     my $intent_called = 0;
     no warnings 'redefine';
     local *Registry::Service::Stripe::create_payment_intent_async = sub {
@@ -105,16 +56,13 @@ sub checkout ($seller) {
     };
     my @warnings;
     local $SIG{__WARN__} = sub { push @warnings, @_ };
-    my $step   = $workflow->get_step( $db, { slug => 'payment' } );
-    my $result = settle( $step->process( $db, { agreeTerms => 1 }, paid_run($seller) ) );
+    my $result = settle( $run->process( $db, $pay, {} ) );
     return ( $result, $intent_called, \@warnings );
 }
 
-my $refusal = Registry::DAO::WorkflowSteps::Payment->payment_unavailable_message;
-
 subtest 'a ready platform tenant is not refused at payment' => sub {
     set_platform_ready(1);
-    my ( $result, $intent_called ) = checkout('registry');
+    my ( $result, $intent_called ) = checkout();
 
     ok !grep( { $_ eq $refusal } @{ $result->{errors} // [] } ), 'not refused as unready'
         or diag explain $result->{errors};
@@ -124,10 +72,10 @@ subtest 'a ready platform tenant is not refused at payment' => sub {
 subtest 'a platform tenant that is not ready is refused at payment' => sub {
     set_platform_ready(0);
     my $before = payment_count();
-    my ( $result, $intent_called, $warnings ) = checkout('registry');
+    my ( $result, $intent_called, $warnings ) = checkout();
 
     is_deeply $result->{errors}, [$refusal], 'refused with the step\'s own message';
-    like "@$warnings", qr/checkout refused: tenant 'registry'/, 'the refusal is logged';
+    like "@$warnings", qr/refused: tenant 'registry'/, 'the refusal is logged';
     ok !$intent_called, 'no payment intent was asked for';
     is payment_count(), $before, 'no payment row was created';
 };
@@ -138,7 +86,17 @@ subtest 'a seller slug that resolves to no tenant is refused at payment' => sub 
     my ( $result, $intent_called, $warnings ) = checkout('no_such_seller');
 
     is_deeply $result->{errors}, [$refusal], 'refused, rather than charged on some default account';
-    like "@$warnings", qr/checkout refused: tenant 'no_such_seller'/, 'the refusal is logged';
+    like "@$warnings", qr/refused: tenant 'no_such_seller'/, 'the refusal is logged';
+    ok !$intent_called, 'no payment intent was asked for';
+    is payment_count(), $before, 'no payment row was created';
+};
+
+subtest 'a run with no seller slug is refused at payment' => sub {
+    set_platform_ready(1);
+    my $before = payment_count();
+    my ( $result, $intent_called ) = checkout(undef);
+
+    is_deeply $result->{errors}, [$refusal], 'refused';
     ok !$intent_called, 'no payment intent was asked for';
     is payment_count(), $before, 'no payment row was created';
 };
