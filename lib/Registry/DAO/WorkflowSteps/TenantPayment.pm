@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::DAO::Tenant;
     use Registry::DAO::MagicLinkToken;
     use Registry::DAO::Notification;
+    use Registry::DAO::PlatformSetting;
     use Registry::DAO::Workflow;
     use Registry::DAO;
     use Registry::Utility::ErrorHandler;
@@ -74,7 +75,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             };
         }
 
-        # How many studios one address may create in an hour.
+        # How many studios one address may create in a day.
         #
         # The card used to bound this: #362 made provisioning require a verified
         # SetupIntent, and signup is anonymous by necessity -- you cannot require
@@ -166,12 +167,6 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         };
     }
 
-    # Twenty, not five. Five bounds the cost just as well and breaks legitimate
-    # bursts: a school district behind one NAT signing up a few sites, or the
-    # Playwright suite, which shares one database across a run and provisions a
-    # dozen tenants from the loopback address. Twenty clones an hour from one
-    # address is still a bound; the abuse this exists for is orders of magnitude
-    # above it.
     # Why the applicant cannot have the subdomain they typed, or undef.
     #
     # Only for a subdomain they CHOSE. A derived one is suffixed to something
@@ -193,10 +188,24 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return undef;
     }
 
-    use constant PROVISIONINGS_PER_HOUR => 20;
+    use constant SIGNUPS_PER_IP_PER_DAY_DEFAULT => 1;
 
-    # Returns a message when the caller has provisioned too many studios lately,
-    # or undef.
+    # A platform_settings number, or its default when unset. Junk warns and
+    # falls back to the default rather than to 0: a value nobody can parse must
+    # not close signup. 0 itself is a real value -- no signups -- and not "unset".
+    method _signup_limit ( $db, $key, $default ) {
+        my $raw = Registry::DAO::PlatformSetting->get( $db, $key );
+        return $default unless defined $raw && $raw =~ /\S/;
+
+        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
+        return $v + 0 if $v =~ /\A[0-9]+\z/;
+
+        warn "TenantPayment: $key is '$raw', which is not a number of studios; using $default\n";
+        return $default;
+    }
+
+    # Returns a message when this signup's address has already created
+    # signups_per_ip_per_day studios in the last rolling 24 hours, or undef.
     #
     # Counted from registry.tenants itself rather than from a separate attempts
     # table, so the thing being bounded is exactly the thing recorded and the two
@@ -204,6 +213,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     # counters live in one process's memory, reset on restart, are not shared
     # between instances, and are keyed per-address across all paths at 100/min --
     # which is 100 schema clones a minute.
+    #
+    # Inside a transaction this first takes a transaction-scoped advisory lock
+    # on the address, so two signups from one address racing for its one place
+    # line up: the second counts only once the first has committed its tenant.
     method _provisioning_rate_limited ( $db, $run ) {
         # Production only. There is no adversary in a test or on a developer's
         # machine, and both legitimately provision in bursts -- the Playwright
@@ -216,18 +229,23 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
 
         my $ip = ( $run->data || {} )->{__remote_address} or return undef;
 
-        my $recent = $db->query( q{
+        $db->query( q{SELECT pg_advisory_xact_lock(hashtext(?))}, "registry.signup-limit:$ip" )
+            unless $db->dbh->{AutoCommit};
+
+        my $limit = $self->_signup_limit( $db, 'signups_per_ip_per_day', SIGNUPS_PER_IP_PER_DAY_DEFAULT );
+
+        my $n = $db->query( q{
             SELECT count(*) AS n
               FROM registry.tenants
              WHERE created_from_ip = ?
-               AND created_at > now() - interval '1 hour'
+               AND created_at > now() - interval '24 hours'
         }, $ip )->hash->{n};
 
-        return undef if $recent < PROVISIONINGS_PER_HOUR;
+        return 'A studio has already been created from this connection today. '
+             . 'Please try again tomorrow, or contact support if you need more than one set up.'
+            if $n >= $limit;
 
-        return 'Too many organizations have been created from this connection '
-             . 'in the last hour. Please try again later, or contact support if '
-             . 'you need several set up at once.';
+        return undef;
     }
 
     # What every tier includes. Lives here rather than in the plan row because
@@ -265,6 +283,12 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             platform_offers_to_tenants($db)->@*;
         return $self->_requote( $db, $run ) unless $offer;
         my $tx = $db->begin;
+
+        # The authoritative check, under the lock, so the count and the insert
+        # below serialize. The one in process() is only the cheap early refusal.
+        if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$error] };
+        }
         my $profile = $data->{profile} || {};
 
         # Resolve user list — support both the old 'users' array format and the
