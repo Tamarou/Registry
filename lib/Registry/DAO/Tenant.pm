@@ -1141,7 +1141,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # migration moved onto a new version, and for workflows imported after
     # the grant. A copy the tenant holds is never touched (accept_platform_offer
     # alone replaces); a tenant with no schema is skipped. Returns the number
-    # of copies made. Joins the caller's transaction.
+    # of copies made. Each tenant is its own transaction, or a savepoint in the caller's.
     sub copy_granted_workflows ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
@@ -1157,8 +1157,10 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             # One transaction per tenant, the storefront fix-up included: a
             # tenant whose copy fails is reported and left with none of it,
             # and the others still get theirs.
+            # Inside a caller's transaction, a savepoint does the same.
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-            my $n  = 0;
+            $db->query('SAVEPOINT copy_granted') unless $tx;
+            my $n = 0;
             eval {
                 for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
                     next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
@@ -1166,10 +1168,14 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
                     $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
                     $n++;
                 }
-                $tx->commit if $tx;
+                $tx ? $tx->commit : $db->query('RELEASE SAVEPOINT copy_granted');
                 $made += $n;
                 1;
-            } or warn "Could not copy the workflows Solo grants into tenant '$held->{slug}': $@";
+            } or do {
+                my $err = $@;
+                $db->query('ROLLBACK TO SAVEPOINT copy_granted') unless $tx;
+                warn "Could not copy the granted workflows into tenant '$held->{slug}': $err";
+            };
         }
         return $made;
     }

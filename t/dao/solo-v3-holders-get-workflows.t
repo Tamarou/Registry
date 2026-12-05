@@ -57,7 +57,6 @@ my $files = Mojo::Home->new->child('workflows')->list->grep(qr/\.ya?ml$/)->to_ar
 my $broken = studio('aaa_broken');
 Registry::DAO::Entitlement->accept( $db,
     { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $broken->id } );
-diag join ",", $db->query("select name, slug from registry.templates where name like ?", "session-setup%")->arrays->map(sub{"@$_"})->each;
 $db->query('ALTER TABLE aaa_broken.workflow_steps ADD CONSTRAINT drifted CHECK (false) NOT VALID');
 
 my @warned;
@@ -75,8 +74,11 @@ subtest 'a studio without Solo gets no session workflows' => sub {
 
 subtest 'importing again changes nothing' => sub {
     my $before = copied('moved_v3');
-    { local $SIG{__WARN__} = sub { }; $dao->import_workflows($files); }
+    my @again;
+    { local $SIG{__WARN__} = sub { push @again, @_ }; $dao->import_workflows($files); }
     is_deeply copied('moved_v3'), $before, 'the same copies';
+    is scalar(@again), 1, 'one warning';
+    like $again[0], qr/tenant 'aaa_broken'/, 'about the broken tenant alone';
 };
 
 subtest 'an ended entitlement brings no copies' => sub {
@@ -91,6 +93,19 @@ subtest 'a tenant whose copy fails does not stop the others' => sub {
     is_deeply copied('aaa_broken'), [], 'the failing tenant has no partial copy';
     ok scalar copied('moved_v3')->@*, 'a later tenant still got its copies';
     is scalar( grep { /aaa_broken/ } @warned ), 1, 'the failure was reported once, naming the tenant';
+};
+
+subtest "a failing tenant inside a caller's transaction does not stop the others" => sub {
+    my $late = studio('zzz_late');
+    Registry::DAO::Entitlement->accept( $db,
+        { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $late->id } );
+    my $tx = $db->begin;
+    my @w;
+    { local $SIG{__WARN__} = sub { push @w, @_ }; Registry::DAO::Tenant->copy_granted_workflows($db) }
+    ok eval { $tx->commit; 1 }, 'the caller\'s transaction still commits' or diag $@;
+    ok scalar copied('zzz_late')->@*, 'the later tenant got its copies';
+    is_deeply copied('aaa_broken'), [], 'the failing tenant has none';
+    is scalar(@w), 1, 'one warning';
 };
 
 done_testing;
