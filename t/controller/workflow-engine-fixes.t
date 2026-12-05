@@ -77,17 +77,17 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
     my $next = $run->next_step($dao->db);
     is $next->slug, 'step-two', 'Next step is step-two before stay test';
 
-    # Use the select-children step (which returns {stay => 1} for add_child)
+    # Use the children step (which returns {stay => 1} for add_child)
     # to test stay semantics. But we need a simpler approach -- let's use
-    # the registration workflow's select-children with action=add_child.
+    # the registration workflow's children with action=add_child.
     #
     # Actually, for a clean test we need a step class that returns {stay => 1}.
     # The SelectChildren step does this. Let's test it directly.
 
     # Instead, test at the HTTP level with the actual SelectChildren step
-    # from the summer-camp-registration workflow.
-    my ($reg_workflow) = $dao->find(Workflow => { slug => 'summer-camp-registration' });
-    ok $reg_workflow, 'summer-camp-registration workflow exists';
+    # from the session-checkout workflow.
+    my ($reg_workflow) = $dao->find(Workflow => { slug => 'session-checkout' });
+    ok $reg_workflow, 'session-checkout workflow exists';
 
     # Start a registration workflow
     my $start_url = workflow_url($reg_workflow);
@@ -95,8 +95,8 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
 
     my $reg_run = $reg_workflow->latest_run($dao->db);
 
-    # Advance through account-check: create_account redirects to magic-link-sent,
-    # then continue_logged_in advances to select-children.
+    # Advance through account: create_account redirects to magic-link-sent,
+    # then continue_logged_in advances to children.
     my $acct_step = $reg_run->next_step($dao->db);
     $t->post_ok(workflow_process_step_url($reg_workflow, $reg_run, $acct_step) => form => {
         action => 'create_account',
@@ -112,21 +112,21 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
     authenticate_as($t, $user);
 
     ($reg_run) = $dao->find(WorkflowRun => { id => $reg_run->id });
-    $acct_step = $reg_run->next_step($dao->db);  # still account-check
+    $acct_step = $reg_run->next_step($dao->db);  # still account
     $t->post_ok(workflow_process_step_url($reg_workflow, $reg_run, $acct_step) => form => {
         action => 'continue_logged_in',
     })->status_is(302);
 
     ($reg_run) = $dao->find(WorkflowRun => { id => $reg_run->id });
     my $sel_step = $reg_run->next_step($dao->db);
-    is $sel_step->slug, 'select-children', 'At select-children step';
+    is $sel_step->slug, 'children', 'At children step';
     require Registry::DAO::Family;
     Registry::DAO::Family->add_child($dao->db, $user->id, {
         child_name => 'Stay Kid', birth_date => '2018-01-01', grade => '2',
         medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
     });
 
-    # POST add_child action -- should stay on select-children, not advance.
+    # POST add_child action -- should stay on children, not advance.
     # Stay now renders directly (200) instead of redirecting (302).
     my $step_url = workflow_process_step_url($reg_workflow, $reg_run, $sel_step);
     $t->post_ok($step_url => form => {
@@ -137,14 +137,14 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
         new_emergency_phone => '555-0000',
     })->status_is(200);
 
-    $t->content_like(qr/children/i, 'Stay: renders select-children page (not camper-info)');
+    $t->content_like(qr/children/i, 'Stay: renders children page (not cart)');
 
     # Verify the workflow is NOT completed
     ($reg_run) = $dao->find(WorkflowRun => { id => $reg_run->id });
     ok !$reg_run->completed($dao->db), 'Workflow not completed after stay';
 
-    # Verify next_step is still select-children (or camper-info depending on how stay works)
-    # The key assertion: we did NOT advance past select-children
+    # Verify next_step is still children (or cart depending on how stay works)
+    # The key assertion: we did NOT advance past children
     my $next_after_stay = $reg_run->next_step($dao->db);
     ok $next_after_stay, 'There is a next step (not completed)';
 };
@@ -152,7 +152,7 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
 subtest 'stay: value not persisted in run data' => sub {
     # Verify that {stay => 1} returned by a step is stripped from run data
     # (it should be in TRANSIENT_KEYS)
-    my ($reg_workflow) = $dao->find(Workflow => { slug => 'summer-camp-registration' });
+    my ($reg_workflow) = $dao->find(Workflow => { slug => 'session-checkout' });
     my $run = $reg_workflow->latest_run($dao->db);
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
 

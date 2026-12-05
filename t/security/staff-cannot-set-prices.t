@@ -10,7 +10,7 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as join_tenant );
+use Test::Registry::Helpers qw( authenticate_as join_tenant import_all_workflows );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Registry::DAO::Resource;
 use Registry::DAO::Tenant;
@@ -26,6 +26,7 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
 
 sub person ( $username, $role ) {
     my $user = Registry::DAO::User->create( $db, {
@@ -85,6 +86,23 @@ subtest 'a price only post changes nothing' => sub {
     as($staff)->post_ok( settings($s) => form => { price_cents => 0 } )->status_is(302);
     is_deeply [ map { $_->{price_cents} } versions($s)->@* ], [5000], 'a zero price never frees a session';
     is reload($s)->capacity, 10, 'capacity is untouched';
+};
+
+sub setup_runs () {
+    $db->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+                   WHERE w.slug = 'session-setup'} )->array->[0];
+}
+
+# session-setup is where a price is published, and it is admin-only: the run
+# a staff member cannot start is the run that would carry a price.
+subtest 'staff cannot start session-setup, where prices are published' => sub {
+    my $before = plan_count();
+    my $runs   = setup_runs();
+    as($staff)->get_ok('/session-setup')->status_is( 403, 'staff are refused' );
+    as($staff)->post_ok( '/session-setup' => form => { price_cents => 1 } )->status_is( 403, 'and a post is refused too' );
+    is setup_runs(), $runs, 'no session-setup run was created';
+    is plan_count(), $before, 'no offer version was made';
+    as($admin)->get_ok('/session-setup')->status_is( 200, 'an admin may start it' );
 };
 
 subtest 'admin cannot edit another tenants session' => sub {
@@ -151,13 +169,13 @@ sub assign_with_override ( $user, $role, $forged = {}, $finisher = undef ) {
     return $created->[0] ? $created->[0]{resource_id} : undef;
 }
 # The step makes an unpriced session resource; prices come from session-setup.
-sub plan_count () { $db->query('SELECT count(*) FROM pricing_plans')->array->[0] }
+sub plan_count () { $db->query('SELECT count(*) FROM offer_versions')->array->[0] }
 
 subtest 'a location override creates no price, from staff or an admin' => sub {
     my $before = plan_count();
     ok assign_with_override( $staff, 'staff' ), 'the staff run generated its session';
     ok assign_with_override( $admin, 'admin' ), 'the admin run generated its session';
-    is plan_count(), $before, 'and neither override created a pricing row';
+    is plan_count(), $before, 'and neither override created an offer version';
 };
 
 subtest 'forged admin user creates no override price' => sub {

@@ -163,7 +163,7 @@ subtest 'probe never edits solo v1' => sub {
     is_deeply $solo->(), $before, "Solo v1's terms and publication are unchanged";
     is $db->query( q{SELECT id FROM registry.offer_versions WHERE offer_id = ? AND published_at IS NOT NULL
                        AND superseded_at IS NULL}, $before->[0]{offer_id} )->array->[0],
-        '2f570c64-dad4-c0aa-5848-3219eb752c76', "and Solo's current version is still solo-grants-session-workflows'";
+        '8f6581c5-d82a-4bc8-146f-5366c29e6a86', "and Solo's current version is still retire-old-workflows'";
 };
 
 subtest 'refund reads the stamped versions policy' => sub {

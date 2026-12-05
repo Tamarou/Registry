@@ -11,7 +11,6 @@ use Capture::Tiny qw(capture);
 # failure paths they provoke on purpose, and diag() chatter. Each runs alone,
 # as the note derived them, so one file's output cannot hide behind another's.
 my @files = qw(
-  t/controller/camp-registration-errors.t
   t/dao/parent-dashboard.t
   t/job/attendance-check.t
   t/unit/email-templates.t

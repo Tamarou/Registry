@@ -108,7 +108,7 @@ subtest 'a version listing only the in-studio workflows grants only those' => su
     is_deeply workflows_in('in_studio_only'), [@IN_STUDIO], 'the tenant holds copies of the in-studio workflows alone';
     ok( Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "it may run $_" ) for @IN_STUDIO;
     ok( !Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "but not $_, which registry holds too" )
-        for qw( session-creation program-setup tenant-storefront admin-dashboard );
+        for qw( session-setup program-setup tenant-storefront admin-dashboard );
 };
 
 # Requests on the studio's own host.

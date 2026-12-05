@@ -38,7 +38,7 @@ is $tenant->slug, 'provision1', 'tenant slug as requested';
 
 my $tenant_dao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $tenant->slug);
 my @slugs = map { $_->{slug} } $tenant_dao->db->select('workflows', ['slug'])->hashes->each;
-for my $need (qw(program-creation program-location-assignment tenant-storefront session-creation event-creation user-creation)) {
+for my $need (qw(program-creation program-location-assignment tenant-storefront session-setup event-creation user-creation)) {
     ok( (any { $_ eq $need } @slugs), "tenant has '$need' workflow" );
 }
 ok( !(any { $_ eq 'tenant-signup' } @slugs), 'tenant does NOT have tenant-signup' );
@@ -69,8 +69,9 @@ is $db->select('registry.tenant_users', ['role'],
 #
 # This subtest mirrors the production boot order (schemas before workflows,
 # via the shared helper), provisions a tenant, and verifies that:
-#   1. summer-camp-registration (the canonical workflow with a linked outcome
-#      definition on its camper-info step) was copied into the tenant schema.
+#   1. program-creation, given a step linked to an outcome definition, was
+#      copied into the tenant schema. No shipped workflow links one any more, so
+#      the test links one in registry before provisioning.
 #   2. No step in the tenant schema has a dangling outcome_definition_id FK
 #      (join count of unresolvable IDs == 0).
 #   3. At least one step has a non-NULL outcome_definition_id so the pin
@@ -86,6 +87,11 @@ subtest 'provision copies outcome definitions before workflows (FK ordering pin)
     # Sharing the helper keeps this pin on the exact code path every other
     # provisioning test uses.
     import_all_workflows($pin_dao);
+    my ($definition) = $pin_db->query('SELECT id FROM outcome_definitions ORDER BY name LIMIT 1')->array->@*;
+    ok $definition, 'registry has an outcome definition to link';
+    $pin_db->query( q{UPDATE workflow_steps SET outcome_definition_id = ?
+                       WHERE id = (SELECT s.id FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+                                    WHERE w.slug = 'program-creation' ORDER BY s.slug LIMIT 1)}, $definition );
 
     my $pin_admin = Registry::DAO::User->create($pin_db, {
         username => 'pin_admin', user_type => 'admin',
@@ -103,11 +109,11 @@ subtest 'provision copies outcome definitions before workflows (FK ordering pin)
     my $pin_tdao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $pin_tenant->slug);
     my $pin_tdb  = $pin_tdao->db;
 
-    # Assert summer-camp-registration was copied into the tenant schema.
+    # Assert program-creation was copied into the tenant schema.
     my @tenant_wf_slugs =
       map { $_->{slug} } $pin_tdb->select('workflows', ['slug'])->hashes->each;
-    ok( (any { $_ eq 'summer-camp-registration' } @tenant_wf_slugs),
-        'tenant schema contains summer-camp-registration workflow' );
+    ok( (any { $_ eq 'program-creation' } @tenant_wf_slugs),
+        'tenant schema contains program-creation workflow' );
 
     # Assert no dangling outcome_definition_id FK in the tenant schema.
     # A dangling FK would mean copy_workflow ran before outcome defs existed

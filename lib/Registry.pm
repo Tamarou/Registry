@@ -814,7 +814,7 @@ class Registry :isa(Mojolicious) {
         # The public set stays open-ended without a list here: a project's
         # registration_workflow metadata aims the storefront at whichever
         # workflow the tenant chose, and that workflow is reachable because its
-        # YAML carries the public mark (summer-camp-registration does; it
+        # YAML carries the public mark (session-checkout does; it
         # creates the visitor's account partway through, so even a login
         # would be wrong). Returns true when the request may proceed.
         # Before any of that, the request's tenant must hold the run right
@@ -1096,8 +1096,6 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
         $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
-        $admin->post('/dashboard/process_drop_request')->to('workflows#start_workflow' => { workflow => 'admin-drop-approval' })->name('admin_dashboard_process_drop_request');
-        $admin->post('/dashboard/process_transfer_request')->to('workflows#start_workflow' => { workflow => 'admin-transfer-approval' })->name('admin_dashboard_process_transfer_request');
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and

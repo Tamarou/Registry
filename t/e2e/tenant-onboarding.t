@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: End-to-end test for tenant onboarding through registration.
-# ABOUTME: Tests the full pipeline: programs exist -> storefront shows them -> parent registers -> enrollment created.
+# ABOUTME: Tests the full pipeline: programs exist -> storefront shows them -> parent checks out -> the child's seat is held.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -20,12 +20,13 @@ use Test::Registry::Helpers qw(
     days_from_now
 );
 use Test::Registry::Sessions qw(make_session session_offer);
+my ( $LISTED, $LISTED_OFFER );
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::User;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
 use Registry::DAO::WorkflowRun;
+use Registry::Terms;
 use Mojo::Home;
 use YAML::XS qw(Load);
 use DateTime;
@@ -79,47 +80,12 @@ subtest 'tenant has programs and sessions' => sub {
         username => 'camp_instructor', user_type => 'staff',
     });
 
-    # Compute future dates relative to today so this test remains valid over time
-    my $today        = DateTime->now;
-    my $future_start = $today->clone->add(days => 30)->ymd;
-    my $future_end   = $today->clone->add(days => 37)->ymd;
-
-    my $session = $dao->create(Session => {
-        name       => 'Week 1 - Jun 1-5',
-        start_date => $future_start,
-        end_date   => $future_end,
-        status     => 'published',
-        capacity   => 16,
-        metadata   => {},
-    });
-
-    my $event = $dao->create(Event => {
-        time        => "$future_start 09:00:00",
-        duration    => 420,
-        location_id => $location->id,
-        project_id  => $program->id,
-        teacher_id  => $teacher->id,
-        capacity    => 16,
-        metadata    => {},
-    });
-    $session->add_events($dao->db, $event->id);
-
-    # Free: only a $0 cart completes without Stripe. Assigned, because
-    # Registry::DAO::create does nothing in void context.
-    my $plan = $dao->create(PricingPlan => {
-        session_id => $session->id,
-        plan_name  => 'Free',
-        plan_type  => 'standard',
-        amount_cents => 0,
-    });
-
-    ok $session, 'Session created with events and pricing';
-
     # What the storefront lists: a session resource with days, and a version selling it.
-    my $listed = make_session($dao->db, name => 'Week 1 - Jun 1-5', project_id => $program->id,
+    $LISTED = make_session($dao->db, name => 'Week 1 - Jun 1-5', project_id => $program->id,
         location_id => $location->id, teacher_id => $teacher->id, capacity => 16,
         days => [ map { days_from_now($_) } 30 .. 34 ]);
-    session_offer($dao->db, $listed, price_cents => 0);
+    $LISTED_OFFER = session_offer($dao->db, $LISTED, price_cents => 25000);
+    ok $LISTED->on_sale($dao->db), 'Session created with days and a price';
 };
 
 # ============================================================
@@ -136,21 +102,21 @@ subtest 'storefront shows available programs' => sub {
 };
 
 # ============================================================
-# Phase 3: Parent registers through the workflow
+# Phase 3: Parent checks out through the workflow
 # ============================================================
 
-subtest 'parent completes full registration' => sub {
-    # Find the registration workflow
-    my ($reg_wf) = $dao->find(Workflow => { slug => 'summer-camp-registration' });
-    ok $reg_wf, 'Registration workflow exists';
+subtest 'parent checks out through session-checkout' => sub {
+    # Find the checkout workflow
+    my ($reg_wf) = $dao->find(Workflow => { slug => 'session-checkout' });
+    ok $reg_wf, 'Checkout workflow exists';
 
     # Start the workflow
     $t->post_ok(workflow_url($reg_wf) => form => {})->status_is(302);
     my $run = $reg_wf->latest_run($dao->db);
 
-    # Account check - create account (redirects to magic-link-sent; does not advance)
+    # Account - create account (redirects to magic-link-sent; does not advance)
     my $step = $run->next_step($dao->db);
-    is $step->slug, 'account-check', 'At account-check';
+    is $step->slug, 'account', 'At account';
 
     $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
         action   => 'create_account',
@@ -165,7 +131,7 @@ subtest 'parent completes full registration' => sub {
     # Simulate magic-link login and advance via continue_logged_in
     authenticate_as($t, $user);
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
-    $step = $run->next_step($dao->db);  # still account-check
+    $step = $run->next_step($dao->db);  # still account
     $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
         action => 'continue_logged_in',
     })->status_is(302);
@@ -180,85 +146,63 @@ subtest 'parent completes full registration' => sub {
         emergency_contact => { name => 'Sofia Martinez', phone => '407-555-0123' },
     });
 
-    # Select children
+    # Choose children
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
     $step = $run->next_step($dao->db);
+    is $step->slug, 'children', 'At children';
     $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
         action                   => 'continue',
         "child_${\$child->id}"   => 1,
     })->status_is(302);
 
-    # Camper info
+    # Cart: the session at its price, then agree to the terms and check out
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
     $step = $run->next_step($dao->db);
-    $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
-        childName => 'Liam Martinez',
+    is $step->slug, 'cart', 'At cart';
+    my $cart = workflow_process_step_url($reg_wf, $run, $step);
+    $t->post_ok($cart => form => {
+        action => 'add_line', family_member_id => $child->id, resource_id => $LISTED->id,
+        choice => $LISTED_OFFER->id . '/pay',
+    })->status_is(200);
+    $t->post_ok($cart => form => {
+        action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION,
     })->status_is(302);
 
-    # Session selection - find the session
+    # Hold: a seat is held for the child while the parent pays
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
     $step = $run->next_step($dao->db);
-
-    my $session = Registry::DAO::Session->find($dao->db, { name => 'Week 1 - Jun 1-5' });
-    $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
-        action                        => 'select_sessions',
-        "session_for_${\$child->id}"  => $session->id,
-    })->status_is(302);
-
-    # Payment ($0 cart, no Stripe)
-    ($run) = $dao->find(WorkflowRun => { id => $run->id });
-    $step = $run->next_step($dao->db);
-    $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
-        agreeTerms => 1,
-    })->status_is(302);
-
-    # Complete
-    ($run) = $dao->find(WorkflowRun => { id => $run->id });
-    $step = $run->next_step($dao->db);
-    $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {})
-      ->status_is(201);
+    is $step->slug, 'hold', 'At hold';
+    $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {})->status_is(302);
 
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
-    ok $run->completed($dao->db), 'Registration workflow completed';
+    is $run->next_step($dao->db)->slug, 'payment', 'On to payment, with the seat held';
 };
 
 # ============================================================
-# Phase 4: Enrollment exists in the database
+# Phase 4: The seat is held
 # ============================================================
 
-subtest 'enrollment created and visible' => sub {
+subtest "the child's seat is held" => sub {
     my $user = Registry::DAO::User->find($dao->db, { username => 'nancy.martinez' });
     my $children = Registry::DAO::Family->list_children($dao->db, $user->id);
     ok scalar @$children >= 1, 'Child exists for parent';
 
-    my $child = $children->[0];
-    my $session = Registry::DAO::Session->find($dao->db, { name => 'Week 1 - Jun 1-5' });
-
-    my $enrollment = Registry::DAO::Enrollment->find($dao->db, {
-        family_member_id => $child->id,
-        session_id       => $session->id,
-    });
-
-    ok $enrollment, 'Enrollment exists in database';
-    is $enrollment->status, 'active', 'Enrollment is active';
-
-    # Enrollment count reflects the new registration
-    my $count = Registry::DAO::Enrollment->count_for_session(
-        $dao->db, $session->id, ['active', 'pending']
-    );
-    is $count, 1, 'Session has 1 enrollment';
+    my $held = $dao->db->query(q{SELECT count(*) FROM holds
+                                  WHERE resource_id = ? AND state = 'held'}, $LISTED->id)->array->[0];
+    is $held, 1, 'one seat of the session is held';
+    is $LISTED->free_units($dao->db), $LISTED->capacity - 1, 'and the session has one seat fewer';
 };
 
 # ============================================================
 # Phase 5: Storefront reflects updated availability
 # ============================================================
 
-subtest 'storefront renders after enrollment' => sub {
+subtest 'storefront renders after the hold' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
     # Catalog still shows the program after enrollment
-    $t->content_like(qr/Potter.*Wheel Art Camp/i, 'Program still visible after enrollment');
+    $t->content_like(qr/Potter.*Wheel Art Camp/i, 'Program still visible after the hold');
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
 };
 
