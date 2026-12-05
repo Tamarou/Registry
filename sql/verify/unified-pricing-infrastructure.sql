@@ -5,13 +5,8 @@
 
 BEGIN;
 
--- Verify pricing_plans columns exist
-SELECT
-    plan_scope,
-    pricing_model_type,
-    pricing_configuration
-FROM registry.pricing_plans
-WHERE FALSE;
+-- pricing_plans, which this change extended, is dropped by
+-- drop-old-after-school-tables; every verify runs against the final schema.
 
 -- Verify tenant_pricing_relationships table (if it still exists - may be dropped by later migrations)
 DO $$
@@ -45,12 +40,6 @@ END $$;
 SELECT id, name, slug
 FROM registry.tenants
 WHERE id = '00000000-0000-0000-0000-000000000000'::UUID;
-
--- Verify platform pricing plans exist
-SELECT COUNT(*) AS plan_count
-FROM registry.pricing_plans
-WHERE plan_scope = 'platform'
-HAVING COUNT(*) >= 3;
 
 -- Verify indexes exist (check both possible table names due to later migrations)
 SELECT indexname

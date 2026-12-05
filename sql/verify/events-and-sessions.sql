@@ -26,15 +26,6 @@ FROM projects WHERE FALSE;
 
 SELECT
     id,
-    name,
-    slug,
-    metadata,
-    notes,
-    created_at
-FROM sessions WHERE FALSE;
-
-SELECT
-    id,
     time,
     duration,
     location_id,
@@ -45,12 +36,8 @@ SELECT
     created_at
 FROM events WHERE FALSE;
 
-SELECT
-    id,
-    session_id,
-    event_id,
-    created_at
-FROM session_events WHERE FALSE;
+-- sessions and session_events are dropped by drop-old-after-school-tables;
+-- every verify runs against the final schema.
 
 DO
 $$
@@ -66,9 +53,7 @@ BEGIN
            -- Use the slug directly as the schema name
            EXECUTE format('SELECT id, name, slug, metadata, notes, created_at FROM %I.locations WHERE FALSE;', s);
            EXECUTE format('SELECT id, name, slug, metadata, notes, created_at FROM %I.projects WHERE FALSE;', s);
-           EXECUTE format('SELECT id, name, slug, metadata, notes, created_at FROM %I.sessions WHERE FALSE;', s);
            EXECUTE format('SELECT id, time, duration, location_id, project_id, teacher_id, metadata, notes, created_at FROM %I.events WHERE FALSE;', s);
-           EXECUTE format('SELECT id, session_id, event_id, created_at FROM %I.session_events WHERE FALSE;', s);
        END IF;
    END LOOP;
 END;

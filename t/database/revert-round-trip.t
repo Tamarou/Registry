@@ -84,9 +84,16 @@ my @CHANGES = qw(
     entitlement-requests-adds-moot
     entitlement-change-adds-approval
     retire-old-workflows
+    drop-old-after-school-tables
 );
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+# One tenant schema per change piles up, and drop-old-after-school-tables drops ten
+# tables with their indexes in every one of them inside one transaction, which
+# holds about a hundred locks a schema. Postgres' default of 64 per connection
+# slot allows roughly sixty; this run has fifty-odd old tenants plus the
+# standing database, so give it headroom rather than a different migration.
+my $pgsql = Test::PostgreSQL->new( pg_config => "max_locks_per_transaction = 256\n" )
+    or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 
 my $pg_dump = Test::Registry::DB::_find_pg_tool('pg_dump');
@@ -143,7 +150,7 @@ my $sqitch = App::Sqitch->new();
 # that introduced it.  Verified against live Postgres -- clone_schema('default')
 # succeeds and pg_dump renders it "default".enrollments, so the quoted assertion
 # below matches.
-my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end );
+my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right );
 @CHANGES <= @SLUGS
     or die sprintf 'revert-round-trip needs one reserved-word slug per change: %d changes, %d slugs',
         scalar @CHANGES, scalar @SLUGS;

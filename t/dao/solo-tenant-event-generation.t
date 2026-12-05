@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: A tenant of one generates session resources without first hiring somebody: the owner teaches them.
-# ABOUTME: Generation writes no sessions or pricing_plans rows; an explicit teacher and a set waitlist still win.
+# ABOUTME: Generation prices nothing; an explicit teacher and a set waitlist still win over that fallback.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -91,11 +91,11 @@ subtest 'a solo tenant generates session resources' => sub {
     is scalar( grep { $_ eq $owner->id } @$teachers ), 2, 'every one taught by the only person in the tenant';
 };
 
-subtest 'a solo tenant writes no sessions or pricing plans' => sub {
-    my $count  = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( sessions session_events pricing_plans ) };
+subtest 'a solo tenant generates no offers' => sub {
+    my $count  = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( offers offer_versions offer_version_payment_plans ) };
     my @before = $count->();
     is scalar generate( {} )->@*, 1, 'the session resource was made';
-    is_deeply [ $count->() ], \@before, 'and the sessions, session_events and pricing_plans counts are unchanged';
+    is_deeply [ $count->() ], \@before, 'and the offers, offer_versions and offer_version_payment_plans counts are unchanged';
 };
 
 subtest 'an explicit choice still wins over the fallback' => sub {
