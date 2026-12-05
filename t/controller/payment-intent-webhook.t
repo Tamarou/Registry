@@ -123,6 +123,34 @@ subtest 'amount mismatch fails loudly and does not complete (Leg W1)' => sub {
     is row_of($payment2)->{status}, 'completed', 'payment completed on matching amount';
 };
 
+subtest 'a failed claim write rolls the completion back (Leg W1)' => sub {
+    my $p = a_payment();
+    ok !defined $db->select('payments', 'platform_fee_cents', { id => $p->id })->array->[0], 'no fee is stamped yet';
+
+    # Marking the event processed is the last write: make it fail for real.
+    $db->query(q{
+        CREATE FUNCTION registry.refuse_processed() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'processed_at refused'; END $$ });
+    $db->query(q{
+        CREATE TRIGGER refuse_processed BEFORE UPDATE ON registry.webhook_events
+        FOR EACH ROW EXECUTE FUNCTION registry.refuse_processed() });
+    my $dropped;
+    my $drop = sub {
+        return if $dropped++;
+        $db->query('DROP TRIGGER refuse_processed ON registry.webhook_events');
+        $db->query('DROP FUNCTION registry.refuse_processed()');
+    };
+    eval { post_webhook(pi_event($p, 'evt_pi_claim_fail'))->status_is(500); 1 } or do { $drop->(); die $@ };
+    $drop->();
+
+    is row_of($p)->{status}, 'pending', 'the payment is still pending';
+    ok !defined $db->select('payments', 'platform_fee_cents', { id => $p->id })->array->[0], 'with no fee stamped';
+    is claim_rows('evt_pi_claim_fail'), 0, 'and no claim row is left';
+
+    post_webhook(pi_event($p, 'evt_pi_claim_fail'))->status_is(200);
+    is row_of($p)->{status}, 'completed', 'Stripe\'s retry then completes it';
+};
+
 subtest 'a delivery onto a settled row does not re-complete it (Leg 0 Task 3)' => sub {
     # The webhook's guard was widened from `status eq 'completed'` to
     # _money_has_moved, which also covers refunded, partially_refunded and

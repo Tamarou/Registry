@@ -15,6 +15,7 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::WaitlistEntry;
+use Registry::PriceOps::Hold;
 use DateTime;
 my $test_db = Test::Registry::DB->new();
 my $dao = $test_db->db;
@@ -158,10 +159,12 @@ my ( %session, %version, @families, @bookings );
     ok $alex, 'STEM instructor Alex created';
     ok $arts_instructor, 'Arts instructor Sarah created';
 
-    # Twelve weeks of two meetings each, beginning in three days
-    my $first = DateTime->now( time_zone => 'UTC' )->add( days => 3 );
-    my $days = sub (@offsets) {
-        [ map { my $w = $_; map { $first->clone->add( weeks => $w, days => $_ )->ymd } @offsets } 0 .. 11 ];
+    # Twelve weeks of two meetings each. STEM began three weeks ago, so its first days can be
+    # marked; Arts begins in three days, so its seats can still be offered.
+    my %first = ( stem => DateTime->now( time_zone => 'UTC' )->subtract( days => 21 ),
+                  arts => DateTime->now( time_zone => 'UTC' )->add( days => 3 ) );
+    my $days = sub ( $which, @offsets ) {
+        [ map { my $w = $_; map { $first{$which}->clone->add( weeks => $w, days => $_ )->ymd } @offsets } 0 .. 11 ];
     };
     my %use = ( refund => { kind => 'none' }, use => { kind => 'optional_attendance' } );
 
@@ -169,10 +172,11 @@ my ( %session, %version, @families, @bookings );
     $session{stem} = make_session( $dao->db, name => 'STEM Explorers - Fall 2024',
         project_id => $stem_program->id, location_id => $elementary->id, teacher_id => $alex->id,
         capacity => 20, waitlist => { kind => 'queue', offer_hold_hours => 24 },
-        days => $days->( 0, 2 ), start => '15:00', minutes => 120 );
+        days => $days->( stem => 0, 2 ), start => '15:00', minutes => 120 );
     $session{arts} = make_session( $dao->db, name => 'Creative Arts - Fall 2024',
         project_id => $arts_program->id, location_id => $elementary->id, teacher_id => $arts_instructor->id,
-        capacity => 15, days => $days->( 1, 3 ), start => '15:00', minutes => 120 );
+        capacity => 2, waitlist => { kind => 'queue', offer_hold_hours => 24 },
+        days => $days->( arts => 1, 3 ), start => '15:00', minutes => 120 );
     $version{stem} = session_offer( $dao->db, $session{stem}, price_cents => 18000, policies => \%use );
     $version{arts} = session_offer( $dao->db, $session{arts}, price_cents => 16000, policies => \%use );
 
@@ -251,39 +255,45 @@ sub session_teachers ($session) {
 {    # Step 8: Waitlist Management and Progression
     import_all_workflows($dao);    # the offer is made through a checkout run
 
+    # The Arts session has two seats: fill them, and a third child waits
+    my @arts = map { $families[$_] } 23, 24;
+    my @arts_booked = map { book_child( $dao->db, $session{arts}, $version{arts}, $_->{parent}->id, $_->{child}->id ) } @arts;
+    my $family = $families[22];
+    Registry::DAO::WaitlistEntry->join_and_tell( $dao->db, {
+        resource_id => $session{arts}->id,
+        family_member_id => $family->{child}->id,
+        payer_user_id => $family->{parent}->id,
+    } );
+
     # Simulate a cancellation
-    $bookings[0]{booking}->end( $dao->db, 'refunded', 're_admin_e2e' );
+    $arts_booked[0]->end( $dao->db, 'refunded', 're_admin_e2e' );
 
     # Process waitlist
-    my $offered_entry = Registry::DAO::WaitlistEntry->offer_next( $dao->db, $session{stem}->id );
+    my $offered_entry = Registry::DAO::WaitlistEntry->offer_next( $dao->db, $session{arts}->id );
 
     ok $offered_entry, 'Waitlist entry offered when spot opened';
     is $offered_entry->state, 'offered', 'First waitlist entry offered spot';
     ok $dao->db->query( 'SELECT expires_at > now() FROM holds WHERE id = ?', $offered_entry->hold_id )->array->[0],
         'Offer expiration time set in future';
-    is $session{stem}->free_units( $dao->db ), 0, 'The freed seat is held for the offer, not open to anyone';
+    is $session{arts}->free_units( $dao->db ), 0, 'The freed seat is held for the offer, not open to anyone';
 
-    # The family accepts and books the place
-    my ($family) = grep { $_->{child}->id eq $offered_entry->family_member_id } @families;
-    $dao->db->update( 'holds', { state => 'released' }, { id => $offered_entry->hold_id } );
+    # The family accepts and books the place: the checkout turns the held seat into the booking
     my $accepted = $offered_entry->accept( $dao->db );
     is $accepted->state, 'accepted', 'Waitlist offer accepted';
 
-    my $new_booking = book_child( $dao->db, $session{stem}, $version{stem}, $family->{parent}->id, $family->{child}->id );
+    my $hold = Registry::PriceOps::Hold->find( $dao->db, { id => $offered_entry->hold_id }, { -asc => 'id' } );
+    my $new_booking = $hold->convert( $dao->db, {
+        holder_family_member_id => $family->{child}->id, payer_user_id => $family->{parent}->id,
+        offer_version_id => $version{arts}->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session{arts}->occurrence_window( $dao->db ) )[1],
+    } );
     ok $new_booking, 'New booking created from waitlist acceptance';
 
-    # The cancelled booking is gone from the roll, the waitlisted child's is on it
-    shift @bookings;
-    push @bookings, { %$family, booking => $new_booking };
-
-    is scalar $session{stem}->held_units( $dao->db )->@*, 20, 'Session maintains capacity after waitlist progression';
+    is scalar $session{arts}->held_units( $dao->db )->@*, 2, 'Session maintains capacity after waitlist progression';
 }
 
 {    # Step 9: Attendance Tracking and Notifications
     my $alex = $dao->find( User => { email => 'alex.teacher@afterschool.org' });
-
-    # Three weeks pass: the first days have begun and can be marked
-    $dao->db->query( q{UPDATE events SET time = time - interval '21 days' WHERE session_resource_id = ?}, $session{stem}->id );
 
     my @days = $session{stem}->session_days( $dao->db )->@*;
     ok @days >= 2, "STEM session has at least 2 days (got " . scalar(@days) . ")";

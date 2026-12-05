@@ -84,6 +84,13 @@ my $parent_b = Registry::DAO::User->create($dao_b->db, {
     user_type => 'parent', email => 'beta@test.com',
 });
 
+my $child_b = Registry::DAO::Family->add_child($dao_b->db, $parent_b->id, {
+    child_name => 'Beta Kid', birth_date => '2018-02-02', grade => '3',
+    medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
+});
+
+my $entitlement_b = book_child($dao_b->db, $session_b, session_offer($dao_b->db, $session_b), $parent_b->id, $child_b->id);
+
 # ============================================================
 # Tests: Tenant A cannot see Tenant B's data
 # ============================================================
@@ -117,8 +124,13 @@ subtest 'Tenant A cannot see Tenant B locations' => sub {
 };
 
 subtest 'Tenant A cannot see Tenant B bookings' => sub {
+    ok +Registry::DAO::Entitlement->find($dao_b->db, { id => $entitlement_b->id }), 'Tenant B has the booking';
+
     my $found = Registry::DAO::Entitlement->find($dao_a->db, { payer_user_id => $parent_b->id });
-    ok !$found, 'Tenant A cannot find Tenant B bookings';
+    ok !$found, 'Tenant A cannot find Tenant B bookings by payer';
+
+    my $by_id = Registry::DAO::Entitlement->find($dao_a->db, { id => $entitlement_b->id });
+    ok !$by_id, 'Tenant A cannot find Tenant B booking by ID';
 };
 
 subtest 'Tenant B cannot see Tenant A bookings' => sub {

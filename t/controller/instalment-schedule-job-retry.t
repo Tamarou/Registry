@@ -134,6 +134,13 @@ sub run_against_replayed_500 ( $job, $error, $listed ) {
     return { keys => \@keys, lists => \@lists, info => run($job) };
 }
 
+# The warnings $code raises, which a test that expects one asserts rather than lets reach stderr.
+sub warned ($code) {
+    my @warned;
+    { local $SIG{__WARN__} = sub { push @warned, @_ }; $code->() }
+    return @warned;
+}
+
 sub alerts_for ($c) {
     $tdb->query( q{SELECT subject, message FROM notifications
                     WHERE user_id = ? AND message LIKE ?}, $admin->id, '%' . $c->{entitlement}->id . '%' )
@@ -143,13 +150,16 @@ sub alerts_for ($c) {
 subtest 'a replayed 500 under the key: a retry finds the schedule Stripe made and records it' => sub {
     my ( $c, $job ) = queued('instalment_schedule');
     my $eid = $c->{entitlement}->id;
-    my $ran = run_against_replayed_500( $job, 'Stripe api_error: An unknown error occurred',
+    my $ran;
+    my @warned = warned( sub { $ran = run_against_replayed_500( $job, 'Stripe api_error: An unknown error occurred',
         [ { id => 'sub_sched_other', status => 'active', metadata => { entitlement_id => 'someone-else' } },
           { id => 'sub_sched_made',  status => 'not_started', metadata => { entitlement_id => $eid },
             # Our fee in the two phases we send (3333, 3334), so it is ours to adopt.
             default_settings => { application_fee_percent => 100
                 * Registry::PriceOps::RevenueShare::revenue_share_fraction_for_tenant( $db, $slug ) },
-            phases => [ {}, {} ] } ] );
+            phases => [ {}, {} ] } ] ) } );
+    is_deeply \@warned, [ "Stripe's schedule for entitlement $eid has no dates Registry can read: its estimate stands\n" ],
+        'an adopted schedule with no dates is logged, and its estimate stands';
 
     is $ran->{info}{state}, 'finished', 'the job finishes';
     is scalar @{ $ran->{keys} }, 1, 'after one create, answered 500';
