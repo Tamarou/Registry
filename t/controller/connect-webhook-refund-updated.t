@@ -11,10 +11,9 @@ use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Async qw( settle );
 use Test::Registry::StripeWebhook;
+use Test::Registry::RefundDebt qw( owe_increment );
 use Registry::DAO::Tenant;
-use Registry::DAO::Family;
 use Registry::DAO::Payment;
-use Registry::DAO::Enrollment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
 
@@ -46,28 +45,17 @@ Registry::DAO::Tenant->provision($db, {
 my $tdb = Registry::DAO->new(url => $test_db->uri, schema => $slug)->db;
 state_platform_terms( $db, $slug, { rate => 0 } );
 
-my $session = Registry::DAO::Session->create($tdb, { name => 'RU Week',
-    start_date => '2026-01-01', end_date => '2026-12-31',
-    status => 'published', capacity => 10, metadata => {} });
 my $parent = Registry::DAO::User->create($tdb, { username => 'ru_parent',
     name => 'P', user_type => 'parent', email => 'ru_p@test.local' });
 
-# A paid seat whose drop was approved for 4000 of its 10000.
-my $kids = 0;
-sub a_dropped_seat () {
-    my $child = Registry::DAO::Family->add_child($tdb, $parent->id, {
-        child_name => 'RU Kid ' . ++$kids, birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } });
+# A paid payment of 10000, for a refund to be held against.
+my $paid = 0;
+sub a_paid_payment () {
     my $p = Registry::DAO::Payment->create($tdb, {
         user_id => $parent->id, amount_cents => 10000, status => 'completed',
-        stripe_payment_intent_id => "pi_ru_$kids",
-        metadata => { tenant_slug => $slug, stripe_account_id => $account,
-            enrollment_items => [ { session_id => $session->id, child_id => $child->id } ] } });
-    my $enrollment = Registry::DAO::Enrollment->create($tdb, {
-        session_id => $session->id, student_id => $child->id, parent_id => $parent->id,
-        payment_id => $p->id, status => 'cancelled',
-        refund_status => 'pending', refund_amount_cents => 4000 });
-    return ( Registry::DAO::Payment->find($tdb, { id => $p->id }), $enrollment );
+        stripe_payment_intent_id => 'pi_ru_' . ++$paid,
+        metadata => { tenant_slug => $slug, stripe_account_id => $account } });
+    return Registry::DAO::Payment->find($tdb, { id => $p->id });
 }
 
 # Stripe answers the refund pending, through the production refund call.
@@ -94,18 +82,15 @@ sub event_row ($event_id) {
         { stripe_event_id => $event_id })->expand->hash;
 }
 sub payment_row ($payment) { $tdb->select('payments', '*', { id => $payment->id })->expand->hash }
-sub refund_status_of ($enrollment) {
-    $tdb->select('enrollments', ['refund_status'], { id => $enrollment->id })->hash->{refund_status};
-}
 sub alerts_about ($refund_id) {
     $tdb->query( q{SELECT count(*) FROM notifications WHERE type = 'general' AND message LIKE ?},
         "%$refund_id%" )->array->[0];
 }
 
 subtest 'a pending refund that succeeds is recorded once' => sub {
-    my ( $payment, $enrollment ) = a_dropped_seat();
+    my $payment = a_paid_payment();
     refund_pending( $payment, 're_ru_ok', amount_cents => 4000,
-        idempotency_key => $payment->drop_refund_key( $enrollment->id ) );
+        idempotency_key => 'refund:test:' . $payment->id );
     is payment_row($payment)->{refunded_cents}, 0, 'held while pending';
 
     my ( $tx, $event_id ) = post_refund_updated( 're_ru_ok', 'succeeded', amount => 4000 );
@@ -114,7 +99,6 @@ subtest 'a pending refund that succeeds is recorded once' => sub {
     my $row = payment_row($payment);
     is $row->{refunded_cents}, 4000, 'the refund is counted';
     is $row->{status}, 'partially_refunded', 'and the payment status follows it';
-    is refund_status_of($enrollment), 'processed', 'the dropped seat reads processed';
     my $stored = event_row($event_id);
     is $stored->{processed_at}, undef, 'the event is stored for the entitlement move';
     is $stored->{payload}{data}{object}{id}, 're_ru_ok', 'with its payload';
@@ -133,9 +117,9 @@ subtest 'a pending refund that succeeds is recorded once' => sub {
 
 subtest 'a pending refund that fails is recorded failed and staff are alerted' => sub {
     for my $answer (qw( failed canceled )) {
-        my ( $payment, $enrollment ) = a_dropped_seat();
+        my $payment = a_paid_payment();
         refund_pending( $payment, "re_ru_$answer", amount_cents => 4000,
-            idempotency_key => $payment->drop_refund_key( $enrollment->id ) );
+            idempotency_key => 'refund:test:' . $payment->id );
 
         @logs = ();
         my ( $tx, $event_id ) = post_refund_updated( "re_ru_$answer", $answer,
@@ -148,7 +132,6 @@ subtest 'a pending refund that fails is recorded failed and staff are alerted' =
         is $row->{metadata}{refund_status}, $answer, "$answer: the refund is recorded $answer";
         like $row->{metadata}{refund_last_failure}{message} // '', qr/re_ru_\Q$answer\E/,
             "$answer: the runbook's failure record names it";
-        is refund_status_of($enrollment), 'pending', "$answer: the seat's refund is still owed";
         is alerts_about("re_ru_$answer"), 1, "$answer: the tenant admin is alerted";
         ok event_row($event_id)->{processed_at}, "$answer: the event is applied";
         ok !scalar( grep { $_->[1] =~ /\nERROR forged/ } @logs ),
@@ -156,12 +139,12 @@ subtest 'a pending refund that fails is recorded failed and staff are alerted' =
     }
 };
 
-subtest 'a pending capacity refund that succeeds settles its increment' => sub {
-    my ( $payment ) = a_dropped_seat();
-    $payment->record_capacity_obligation( $tdb, 3000, ['ru-demoted'] );
+subtest 'a pending refund of a debt increment that succeeds settles its increment' => sub {
+    my $payment = a_paid_payment();
+    owe_increment( $tdb, $payment, 3000 );
     my ($inc) = @{ $payment->unsettled_refund_increments($tdb) };
     refund_pending( $payment, 're_ru_capacity', amount_cents => $inc->{cents}, increment => 1,
-        idempotency_key => $payment->capacity_refund_key( $inc->{seq} ) );
+        idempotency_key => "refund:capacity:@{[ $payment->id ]}:$inc->{seq}" );
     is payment_row($payment)->{refund_owed_cents}, 3000, 'owed while pending';
 
     my ( $tx ) = post_refund_updated( 're_ru_capacity', 'succeeded', amount => 3000 );

@@ -908,7 +908,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
     # Every payment with an unpaid obligation, across every tenant.
     #
-    # record_capacity_obligation's own comment said it: "the runbook clears it
+    # The increment writer's own comment said it: "the runbook clears it
     # by hand; there is no automated reader". So a family could be demoted to
     # the waitlist, be owed their money back, and be visible nowhere -- the debt
     # was recorded correctly and then read by nothing.

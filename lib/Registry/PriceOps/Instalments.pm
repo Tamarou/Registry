@@ -42,8 +42,8 @@ sub cadence_dates ( $cadence, $start, $end ) {
 }
 
 # $total_cents as [ { amount_cents, due_date } ]: the surcharge first, then an
-# even split with the remainder on the last part, as
-# PricingPlan::instalment_schedule. The surcharge, a percent with at most two
+# even split with the remainder on the last part, as the old pricing plan did.
+# The surcharge, a percent with at most two
 # places, is applied in whole basis points and rounded half up: no float.
 sub parts ( $total_cents, $plan, $first_date ) {
     my ( $whole, $places ) = ( $plan->{surcharge_pct} // 0 ) =~ /\A([0-9]+)(?:\.([0-9]{1,2}))?\z/a

@@ -69,32 +69,18 @@ subtest 'user_preferences.preference_value' => sub {
     assert_round_trip( 'UserPreference', $stored, $pref->preference_value->{note} );
 };
 
-subtest 'payment_items.metadata' => sub {
-    # The money path. Today only child_id and session_id ride here -- both
-    # uuids -- so this is latent rather than live; the child's NAME goes in
-    # `description`, which is a text column and never passed through
-    # encode_json. Asserted anyway, because "no non-ASCII reaches it" is a
-    # property of today's callers and not of the column.
+subtest 'payments.metadata' => sub {
+    # The money path. Today only ids and amounts ride here, so this is latent
+    # rather than live; asserted anyway, because "no non-ASCII reaches it" is
+    # a property of today's callers and not of the column.
     my $payment = Registry::DAO::Payment->create( $db, {
         user_id => $parent->id, amount_cents => 5000, status => 'pending',
-        metadata => { enrollment_items => [] } } );
-
-    $payment->add_line_item( $db, {
-        description  => "José Müller — seat",
-        amount_cents => 5000,
-        metadata     => { note => $ACCENTED } } );
+        metadata => { note => $ACCENTED } } );
 
     my $stored = stored_text(
-        'SELECT metadata::text AS t FROM payment_items WHERE payment_id = ?',
-        $payment->id );
-    my $items = $payment->line_items($db);
-    assert_round_trip( 'payment_items', $stored, $items->[0]{metadata}{note} );
-
-    # And the sibling text column, which was never broken, to pin that it stays
-    # that way if someone "fixes" it too.
-    my $desc = stored_text(
-        'SELECT description AS t FROM payment_items WHERE payment_id = ?', $payment->id );
-    like $desc, qr/\QJosé Müller\E/, 'the description text column is also clean';
+        'SELECT metadata::text AS t FROM payments WHERE id = ?', $payment->id );
+    my $found = Registry::DAO::Payment->find( $db, { id => $payment->id } );
+    assert_round_trip( 'payments', $stored, $found->metadata->{note} );
 };
 
 done_testing;

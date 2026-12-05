@@ -11,7 +11,6 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 
-use Registry::DAO::Attendance;
 use Registry::DAO::Family;
 
 my $test_db = Test::Registry::DB->new;
@@ -41,7 +40,7 @@ subtest 'before any attendance is taken the parent sees none of three' => sub {
     ok $row, 'the booking is on the parent dashboard';
     is_deeply $row->{marks}, {}, 'no day is marked';
     is $row->{session}, 'Attend Week', 'named for the session';
-    is_deeply Registry::DAO::Attendance->get_recent_for_parent( $db, $parent->id ), [], 'and there is no recent attendance';
+    is_deeply Registry::DAO::Family->recent_attendance( $db, $parent->id ), [], 'and there is no recent attendance';
 };
 
 subtest 'a present mark and an absent one are told apart' => sub {
@@ -68,7 +67,7 @@ subtest 'a full house reads three of three' => sub {
 };
 
 subtest 'the recent marks name the child and the day in the location\'s zone' => sub {
-    my $recent = Registry::DAO::Attendance->get_recent_for_parent( $db, $parent->id, 100 );
+    my $recent = Registry::DAO::Family->recent_attendance( $db, $parent->id, 100 );
     is scalar @$recent, 4, 'one for each mark taken, both children';
     my @mine = grep { $_->{child_name} eq 'Attending Kid' } @$recent;
     is scalar @mine, 3, 'three of them this child\'s';

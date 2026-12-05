@@ -12,7 +12,6 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     field $duration :param :reader = undef;
     field $location_id :param :reader = undef;
     field $project_id :param :reader = undef;
-    field $session_id :param :reader = undef;
     field $teacher_id :param :reader = undef;
     field $metadata :param :reader = {};
     field $notes :param :reader = '';
@@ -35,23 +34,12 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
             delete $data->{end_time};
         }
         
-        # Store session_id for later linking
-        my $session_id = delete $data->{session_id};
-        
         # Handle JSON field encoding
         if (exists $data->{metadata} && ref $data->{metadata}) {
             $data->{metadata} = { -json => $data->{metadata} };
         }
         
         my $event = $class->SUPER::create( $db, $data );
-        
-        # Link to session via session_events junction table
-        if ($session_id) {
-            $db->insert('session_events', {
-                session_id => $session_id,
-                event_id => $event->id
-            });
-        }
         
         return $event;
     }
@@ -82,35 +70,8 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         Registry::DAO::User->find( $db, { id => $teacher_id } );
     }
 
-    method session ($db) {
-        Registry::DAO::Session->find( $db, { id => $session_id } );
-    }
-
-    # Get sessions this event belongs to
-    method sessions($db) {
-
-        # TODO optimize this with a join
-        $db->select( 'session_events', '*', { event_id => $id } )->hashes->map(
-            sub {
-                Registry::DAO::Session->find( $db, { id => $_->{session_id} } );
-            }
-        )->to_array->@*;
-    }
-
     # Note: Age and capacity constraints are now stored in metadata if needed
     # These constraints can be accessed via $self->metadata->{min_age}, etc.
-    
-    # Get attendance records for this event
-    method attendance_records($db) {
-        require Registry::DAO::Attendance;
-        Registry::DAO::Attendance->get_event_attendance($db, $id);
-    }
-    
-    # Get attendance summary for this event
-    method attendance_summary($db) {
-        require Registry::DAO::Attendance;
-        Registry::DAO::Attendance->get_event_summary($db, $id);
-    }
     
     # Get the project (curriculum) associated with this event
     method project($db) {
@@ -349,6 +310,3 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     }
 
 }
-
-# Note: Pricing class has been replaced by Registry::DAO::PricingPlan
-# to support multiple pricing tiers per session

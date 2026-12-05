@@ -83,7 +83,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         $self->render(template => 'admin-dashboard/recent_notifications', layout => undef);
     }
 
-    # Enrollment trends data for charts (JSON endpoint)
+    # Booking trends data for charts (JSON endpoint)
     method enrollment_trends () {
         my $dao = $self->dao($self->stash('tenant'));
         my $period = $self->param('period') || 'month'; # week, month, quarter

@@ -1,5 +1,5 @@
 # ABOUTME: Shared price formatting utility for currency display across workflow steps.
-# ABOUTME: Provides consistent price formatting for PricingPlanSelection and TenantPayment.
+# ABOUTME: Provides consistent price formatting for the offer, program-listing and tenant-payment steps.
 use 5.42.0;
 use experimental 'signatures';
 

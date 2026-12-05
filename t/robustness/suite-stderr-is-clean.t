@@ -17,13 +17,10 @@ my @files = qw(
   t/robustness/db-constraints.t
   t/database/seed-tier-pricing-options.t
   t/database/retire-registry-plus-plan.t
-  t/dao/enrollment-capacity-partial-fit.t
   t/dao/payment-refund-increments.t
   t/dao/payment-step-readiness-gate.t
   t/integration/tenant-paid-enrollment.t
   t/user-journeys/alex/02-activate-and-collect.t
-  t/dao/waitlist-position-debug.t
-  t/dao/waitlist-rapid-test.t
   t/e2e/admin-program-management.t
   t/user-journeys/alex/03-platform-billing.t
   t/database/enrollment-reenrol-tenant.t

@@ -24,8 +24,6 @@ use Registry::DAO::WorkflowStep;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::User;
 use Registry::DAO::Family;
-use Registry::DAO::Session;
-use Registry::DAO::PricingPlan;
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;

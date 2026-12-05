@@ -466,8 +466,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Gated on the step actually handling payment callbacks, so appending
         # ?payment_intent= to any other step's URL cannot advance a run on a GET.
         # Safe to repeat: the intent is checked for ownership and captured amount
-        # before anything settles, and finalize_enrollment is idempotent -- the
-        # payment_intent.succeeded webhook runs the same finalizer.
+        # before anything settles, and completing a payment is idempotent -- the
+        # payment_intent.succeeded webhook completes it the same way.
         if ( $step && $step->can('handle_payment_callback')
              && ( my $intent = $self->param('payment_intent') ) ) {
             return $self->_process_step( $run, $step,

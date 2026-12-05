@@ -203,6 +203,28 @@ class Registry::DAO::Family {
         return \@eligible;
     }
     
+    # The marks most recently taken for the bookings a parent pays for, newest
+    # first: present or absent, the day in the location's zone and the day it
+    # was marked.
+    sub recent_attendance ($class, $db, $parent_id, $limit = 10) {
+        $db = $db->db if $db isa Registry::DAO;
+        $limit = 10 unless defined $limit && $limit =~ /\A\d{1,3}\z/;
+
+        return $db->query(q{
+            SELECT x.mark AS status, fm.child_name, r.name AS session_name,
+                   to_char(ev.time AT TIME ZONE l.time_zone, 'Mon DD, HH12:MI AM') AS event_time,
+                   to_char(x.recorded_at AT TIME ZONE l.time_zone, 'Mon DD') AS marked_on
+              FROM entitlement_uses x
+              JOIN entitlements e ON e.id = x.entitlement_id AND e.payer_user_id = ?
+              JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
+              JOIN events ev ON ev.id = x.event_id
+              JOIN locations l ON l.id = ev.location_id
+              JOIN resources r ON r.id = x.occurrence_id
+             ORDER BY x.recorded_at DESC, x.event_id
+             LIMIT ?
+        }, $parent_id, $parent_id, $limit)->hashes->to_array;
+    }
+
     # Check if family has multiple children
     sub has_multiple_children ($class, $db, $family_id) {
         $db = $db->db if $db isa Registry::DAO;

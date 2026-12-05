@@ -125,21 +125,16 @@ subtest 'the retrieval-failure branch settles inside a transaction' => sub {
     # _record_retrieval_failure returns already_completed for a settled row, and
     # _settle_callback treats that exactly like success -- so the whole
     # settlement runs on this branch. The success branch opens a transaction;
-    # this one must too, or the capacity re-check, the demotion and the debt
-    # write all happen unprotected.
+    # this one must too, or the settlement's writes happen unprotected.
     my $payment = a_payment('completed');
     my $autocommit;
 
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_payment_intent_async =
         sub { Mojo::Promise->reject('connection reset by peer') };
-    local *Registry::DAO::Payment::finalize_enrollment = sub ($self, $fdb) {
-        $autocommit = $fdb->dbh->{AutoCommit} ? 1 : 0;
-        return 0;
-    };
 
     settle( $payment->process_payment_async( $db, 'pi_wg_boom',
-        sub ($result) { $payment->finalize_enrollment($db); $result } ) );
+        sub ($result) { $autocommit = $db->dbh->{AutoCommit} ? 1 : 0; $result } ) );
 
     is $autocommit, 0,
         'the settlement on the failure branch runs inside a transaction';

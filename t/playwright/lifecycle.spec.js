@@ -290,9 +290,8 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page).toHaveURL(/complete/);
     await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete!' })).toBeVisible();
 
-    // Capture the session resource and its first day. Generation writes no
-    // sessions, session_events or pricing_plans rows; an admin prices the
-    // session in session-setup.
+    // Capture the session resource and its first day. Generation
+    // writes no offer versions; an admin prices the session in session-setup.
     const sessionRows = queryJson(
       testDB, state.slug,
       'SELECT DISTINCT e.session_resource_id AS id FROM events e WHERE e.project_id = ? AND e.session_resource_id IS NOT NULL',
@@ -310,11 +309,11 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     expect(eventRows.length, 'at least one event generated').toBeGreaterThan(0);
     state.eventId = eventRows[0].id;
 
-    const oldRows = queryJson(
+    const offerRows = queryJson(
       testDB, state.slug,
-      'SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM pricing_plans) AS plans'
+      'SELECT count(*) AS offers FROM offer_versions'
     )[0];
-    expect(Number(oldRows.sessions) + Number(oldRows.plans), 'generation wrote no sessions or pricing plans').toBe(0);
+    expect(Number(offerRows.offers), 'generation priced nothing').toBe(0);
 
     // Generated sessions start as drafts: nothing is for sale until it is
     // priced and an admin publishes it.

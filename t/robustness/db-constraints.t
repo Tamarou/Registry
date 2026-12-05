@@ -12,12 +12,8 @@ use Test::Registry::DB;
 
 use Registry::DAO;
 use Registry::DAO::User;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Session;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
 use Registry::DAO::Family;
+use Test::Registry::Sessions qw( make_session );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -50,67 +46,46 @@ subtest 'duplicate username gives clear error' => sub {
 };
 
 # ============================================================
-# Test: Duplicate enrollment prevented
+# Test: Duplicate waitlist entry prevented
 # ============================================================
-subtest 'duplicate enrollment gives clear error' => sub {
-    my $location = $dao->create(Location => { time_zone => 'America/New_York',
-        name => 'Constraint Studio', slug => 'constraint-studio',
-        address_info => {}, metadata => {},
-    });
+my ( $session, $parent, $child );
+subtest 'duplicate waitlist entry gives clear error' => sub {
+    $session = make_session( $dao->db, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
 
-    my $program = $dao->create(Project => { status => 'published', name => 'Constraint Camp', metadata => {} });
-    my $teacher = $dao->create(User => { username => 'constraint_teacher', user_type => 'staff' });
-
-    my $session = $dao->create(Session => {
-        name => 'Constraint Session', start_date => '2026-06-01',
-        end_date => '2026-06-05', status => 'published', capacity => 16,
-        metadata => {},
-    });
-
-    my $parent = $dao->create(User => {
+    $parent = $dao->create(User => {
         username => 'constraint_parent', name => 'Constraint Parent',
         user_type => 'parent', email => 'constraint@test.com',
     });
 
-    my $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
+    $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
         child_name => 'Constraint Kid', birth_date => '2018-01-01', grade => '3',
         medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
     });
 
-    # First enrollment succeeds
-    my $enrollment = Registry::DAO::Enrollment->create($dao->db, {
-        session_id => $session->id, family_member_id => $child->id,
-        parent_id => $parent->id, status => 'active',
-    });
-    ok $enrollment, 'First enrollment succeeds';
+    my %entry = ( resource_id => $session->id, family_member_id => $child->id, payer_user_id => $parent->id );
 
-    # Duplicate enrollment fails
+    # First entry succeeds
+    ok $dao->db->insert( 'waitlist_entries', \%entry ), 'First waitlist entry succeeds';
+
+    # A second entry for a child already waiting fails
     my $dup;
-    eval {
-        $dup = Registry::DAO::Enrollment->create($dao->db, {
-            session_id => $session->id, family_member_id => $child->id,
-            parent_id => $parent->id, status => 'active',
-        });
-    };
+    eval { $dup = $dao->db->insert( 'waitlist_entries', \%entry ) };
 
-    ok $@, 'Duplicate enrollment throws error';
+    ok $@, 'Duplicate waitlist entry throws error';
     like $@, qr/duplicate|unique|constraint/i, 'Error indicates constraint violation';
-    ok !$dup, 'No duplicate enrollment created';
+    ok !$dup, 'No duplicate waitlist entry created';
 };
 
 # ============================================================
 # Test: Foreign key violation on nonexistent session
 # ============================================================
-subtest 'enrollment with nonexistent session gives clear error' => sub {
-    my $parent = Registry::DAO::User->find($dao->db, { username => 'constraint_parent' });
-
+subtest 'waitlist entry for a nonexistent session gives clear error' => sub {
     my $bad;
     eval {
-        $bad = $dao->db->insert('enrollments', {
-            session_id       => '00000000-0000-0000-0000-000000000000',
-            family_member_id => '00000000-0000-0000-0000-000000000001',
-            student_id       => $parent->id,
-            status           => 'active',
+        $bad = $dao->db->insert('waitlist_entries', {
+            resource_id      => '00000000-0000-0000-0000-000000000000',
+            family_member_id => $child->id,
+            payer_user_id    => $parent->id,
         });
     };
 

@@ -13,7 +13,7 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw(days_from_now);
-use Test::Registry::Sessions qw(make_session session_offer);
+use Test::Registry::Sessions qw(make_session session_offer book_child);
 
 use Registry::DAO;
 use Registry::DAO::Workflow;
@@ -23,11 +23,9 @@ use Registry::DAO::User;
 use Registry::DAO::Tenant;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Session;
 use Registry::DAO::Event;
-use Registry::DAO::PricingPlan;
+use Registry::DAO::Resource;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
 use Registry::DAO::WorkflowSteps::RegisterTenant;
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -36,6 +34,7 @@ use DateTime;
 # Ensure demo payment mode
 delete $ENV{STRIPE_SECRET_KEY};
 
+my $version;    # the published version selling the listed session
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
@@ -106,7 +105,7 @@ subtest 'tenant signup creates schema with workflows' => sub {
 # Phase 2: Admin creates programs (simulated via DAO)
 # ============================================================
 
-subtest 'admin creates location, program, session, events, pricing' => sub {
+subtest 'admin creates location, program, session, offer' => sub {
     my $tenant_dao = Registry::DAO->new(url => $test_db->uri, schema => 'super_awesome_cool');
     my $db = $tenant_dao->db;
 
@@ -138,49 +137,12 @@ subtest 'admin creates location, program, session, events, pricing' => sub {
     });
     ok $program, 'Program created';
 
-    # Compute future dates relative to today so this test remains valid over time
-    my $today        = DateTime->now;
-    my $future_start = $today->clone->add(days => 30)->ymd;
-    my $future_end   = $today->clone->add(days => 37)->ymd;
-
-    # Create session
-    my $session = Registry::DAO::Session->create($db, {
-        name       => 'Week 1 - Jun 1-5',
-        start_date => $future_start,
-        end_date   => $future_end,
-        status     => 'published',
-        capacity   => 16,
-        metadata   => {},
-    });
-    ok $session, 'Session created';
-
-    # Create event and link to session
-    my $event = Registry::DAO::Event->create($db, {
-        time        => "$future_start 09:00:00",
-        duration    => 420,
-        location_id => $location->id,
-        project_id  => $program->id,
-        teacher_id  => $admin->id,
-        capacity    => 16,
-        metadata    => {},
-    });
-    $session->add_events($db, $event->id);
-    ok $event, 'Event created and linked to session';
-
-    # Set pricing
-    my $pricing = Registry::DAO::PricingPlan->create($db, {
-        session_id => $session->id,
-        plan_name  => 'Standard',
-        plan_type  => 'standard',
-        amount_cents => 30000,
-    });
-    ok $pricing, 'Pricing plan created';
-
     # What the storefront lists: a session resource with days, and a version selling it.
     my $listed = make_session($db, name => 'Week 1 - Jun 1-5', project_id => $program->id,
         location_id => $location->id, teacher_id => $admin->id, capacity => 16,
         days => [ map { days_from_now($_) } 30 .. 34 ]);
-    session_offer($db, $listed, price_cents => 30000);
+    $version = session_offer($db, $listed, price_cents => 30000);
+    ok $listed, 'Session created with days and an offer';
 };
 
 # ============================================================
@@ -214,7 +176,7 @@ subtest 'storefront loads programs from tenant schema' => sub {
     } else {
         # Storefront workflow wasn't copied (copy_workflow function may not exist)
         # Verify the data exists in the tenant schema directly
-        my $sessions = $tenant_dao->db->select('sessions', 'COUNT(*)')->array->[0];
+        my $sessions = $tenant_dao->db->select('resources', 'COUNT(*)')->array->[0];
         ok $sessions >= 1, 'Tenant has sessions (storefront workflow not copied)';
     }
 };
@@ -223,7 +185,7 @@ subtest 'storefront loads programs from tenant schema' => sub {
 # Phase 4: Parent registers in tenant schema
 # ============================================================
 
-subtest 'parent enrolls child in tenant schema' => sub {
+subtest 'parent books child in tenant schema' => sub {
     my $tenant_dao = Registry::DAO->new(url => $test_db->uri, schema => 'super_awesome_cool');
     my $db = $tenant_dao->db;
 
@@ -238,23 +200,13 @@ subtest 'parent enrolls child in tenant schema' => sub {
         medical_info => {}, emergency_contact => { name => 'Nancy', phone => '555' },
     });
 
-    my $session = Registry::DAO::Session->find($db, { name => 'Week 1 - Jun 1-5' });
+    my $session = Registry::DAO::Resource->find($db, { name => 'Week 1 - Jun 1-5' });
 
-    # Create enrollment (simulating completed registration workflow)
-    my $enrollment = Registry::DAO::Enrollment->create($db, {
-        session_id       => $session->id,
-        family_member_id => $child->id,
-        parent_id        => $parent->id,
-        status           => 'active',
-    });
+    # The child's place, as a completed registration leaves it
+    my $entitlement = book_child($db, $session, $version, $parent->id, $child->id);
+    ok $entitlement, 'Entitlement created in tenant schema';
 
-    ok $enrollment, 'Enrollment created in tenant schema';
-    is $enrollment->status, 'active', 'Enrollment is active';
-
-    my $count = Registry::DAO::Enrollment->count_for_session(
-        $db, $session->id, ['active', 'pending']
-    );
-    is $count, 1, 'Session has 1 enrollment';
+    is scalar $session->held_units($db)->@*, 1, 'Session has 1 seat taken';
 };
 
 # ============================================================
@@ -263,7 +215,7 @@ subtest 'parent enrolls child in tenant schema' => sub {
 
 subtest 'tenant data isolated from registry schema' => sub {
     # Registry schema should NOT have the tenant's session
-    my $cross = Registry::DAO::Session->find($dao->db, { name => 'Week 1 - Jun 1-5' });
+    my $cross = Registry::DAO::Resource->find($dao->db, { name => 'Week 1 - Jun 1-5' });
     ok !$cross, 'Tenant session not visible in registry schema';
 
     my $cross_user = Registry::DAO::User->find($dao->db, { username => 'jordan_owner' });

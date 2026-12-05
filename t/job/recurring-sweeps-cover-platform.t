@@ -18,7 +18,6 @@ use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Session;
 use Registry::DAO::Event;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::WaitlistEntry;
@@ -158,7 +157,7 @@ Registry::DAO::Tenant->provision( $db, { name => "Sweep Broken $$", slug => $bro
 
 # A real failure in one tenant's schema: every table a sweep reads is renamed away.
 $db->query(qq{ALTER TABLE "$broken_slug".$_ RENAME TO ${_}_gone})
-    for qw( waitlist waitlist_entries enrollments notifications events payments entitlements );
+    for qw( waitlist_entries notifications events payments entitlements );
 
 # A tenant row whose schema was never made.
 $db->insert( 'registry.tenants', { name => "Sweep Ghost $$", slug => $ghost_slug,

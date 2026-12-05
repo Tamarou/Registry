@@ -33,7 +33,7 @@ my $db = Mojo::Pg->new($uri)->db;
 # The table in the prose above says which.  Do not drop one without checking it.
 
 # A customer-scoped hybrid plan is something a tenant can author through
-# PricingPlanBasics.  The migration must leave it alone.
+# the plan-authoring step.  The migration must leave it alone.
 my $customer_plan_id = $db->query(
     q{INSERT INTO registry.pricing_plans (plan_name, plan_type, pricing_model_type)
       VALUES ('Tenant-authored hybrid', 'hybrid', 'hybrid')
@@ -41,7 +41,7 @@ my $customer_plan_id = $db->query(
 )->hash->{id};
 
 # A tenant-scoped hybrid plan, but offered by a reseller rather than by the
-# platform.  PricingPlanBasics.pm lets any author pick the 'tenant' scope, so
+# platform.  The plan-authoring step lets any author pick the 'tenant' scope, so
 # the plan row itself is reachable from the product.  The relationship that
 # would put a consumer on it is NOT: PriceOps::PricingRelationships was deleted
 # in #427, and it held the only caller of

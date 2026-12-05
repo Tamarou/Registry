@@ -45,8 +45,8 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
         my $dao = $self->dao($self->stash('tenant'));
         my $limit = $self->param('limit') || 10;
 
-        require Registry::DAO::Attendance;
-        my $recent_attendance = Registry::DAO::Attendance->get_recent_for_parent($dao->db, $user->{id}, $limit);
+        require Registry::DAO::Family;
+        my $recent_attendance = Registry::DAO::Family->recent_attendance($dao->db, $user->{id}, $limit);
 
         $self->stash(recent_attendance => $recent_attendance);
         $self->render(template => 'parent_dashboard/recent_attendance', layout => undef);
@@ -105,13 +105,12 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
     method _get_dashboard_data ($db, $parent_id, $pay_links = {}) {
         require Registry::DAO::Family;
         require Registry::DAO::Event;
-        require Registry::DAO::Attendance;
         require Registry::DAO::Message;
 
         return {
             %{ Registry::DAO::Family->dashboard($db, $parent_id, $pay_links) },
             upcoming_events => Registry::DAO::Event->get_upcoming_for_parent($db, $parent_id, 7),
-            recent_attendance => Registry::DAO::Attendance->get_recent_for_parent($db, $parent_id, 5),
+            recent_attendance => Registry::DAO::Family->recent_attendance($db, $parent_id, 5),
             recent_messages => Registry::DAO::Message->get_recent_for_parent($db, $parent_id, 5),
             unread_message_count => Registry::DAO::Message->get_unread_count($db, $parent_id),
         };

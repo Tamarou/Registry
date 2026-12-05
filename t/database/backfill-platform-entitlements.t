@@ -10,7 +10,6 @@ use App::Sqitch;
 use Capture::Tiny qw( capture );
 use Test::PostgreSQL;
 use Mojo::Pg;
-use Registry::DAO::PricingPlan;
 
 my $CHANGE  = 'platform-entitlement-replaces-plan-link';
 my $SOLO_V1 = '00000000-0000-0000-0003-000000000001';
@@ -31,10 +30,22 @@ sub deploy (@to) {
 
 lives_ok { deploy("$CHANGE^") } 'deploy to the parent change succeeds';
 
-my $solo = Registry::DAO::PricingPlan->find( $db, { plan_name => 'Solo', superseded_at => undef } );
-ok $solo && $solo->metadata->{launch_rate}, 'the seed holds Solo, marked as the launch plan';
-my $solo_v1_plan = $solo->id;
-my $solo_v2_plan = $solo->revise( $db, { pricing_configuration => { percentage => 0.03 } } )->id;
+my $solo = $db->query( q{SELECT id, metadata FROM registry.pricing_plans WHERE plan_name = 'Solo' AND superseded_at IS NULL} )->expand->hash;
+ok $solo && $solo->{metadata}{launch_rate}, 'the seed holds Solo, marked as the launch plan';
+my $solo_v1_plan = $solo->{id};
+
+# A later version of Solo at another rate: the current row copied, retired, and its copy made current.
+my $solo_v2_plan = do {
+    my $tx = $db->begin;
+    $db->query( q{CREATE TEMP TABLE solo_next ON COMMIT DROP AS SELECT * FROM registry.pricing_plans WHERE id = ?}, $solo_v1_plan );
+    $db->query( q{UPDATE registry.pricing_plans SET superseded_at = now() WHERE id = ?}, $solo_v1_plan );
+    $db->query( q{UPDATE solo_next SET id = gen_random_uuid(), version = version + 1,
+                         plan_family_id = COALESCE(plan_family_id, id), superseded_at = NULL,
+                         pricing_configuration = '{"percentage": 0.03}'::jsonb} );
+    my $id = $db->query( q{INSERT INTO registry.pricing_plans SELECT * FROM solo_next RETURNING id} )->hash->{id};
+    $tx->commit;
+    $id;
+};
 
 sub tenant_linked_to ( $slug, $plan_id ) {
     Test::Registry::Fixtures::create_tenant( $db, { name => $slug, slug => $slug } );

@@ -104,17 +104,6 @@ class Registry::DAO::FamilyMember :isa(Registry::DAO::Object) {
         Registry::DAO::User->find($db, { id => $family_id });
     }
     
-    # Get enrollments for this child
-    method enrollments ($db) {
-        Registry::DAO::Enrollment->find($db, { family_member_id => $id });
-    }
-    
-    # Get waitlist entries for this child
-    method waitlist_entries ($db) {
-        require Registry::DAO::Waitlist;
-        Registry::DAO::Waitlist->find($db, { family_member_id => $id });
-    }
-
     # Get all children for a parent (moved from ParentDashboard controller)
     sub get_children_for_parent($class, $db, $parent_id) {
         $db = $db->db if $db isa Registry::DAO;

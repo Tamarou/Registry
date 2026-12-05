@@ -58,11 +58,6 @@ package Test::Registry::Fixtures {
         Registry::DAO::Project->create($db, $data);
     }
     
-    sub create_session ($db, $data) {
-        require Registry::DAO::Session;
-        Registry::DAO::Session->create($db, $data);
-    }
-    
     sub create_event ($db, $data) {
         require Registry::DAO::Event;
         Registry::DAO::Event->create($db, $data);
@@ -79,16 +74,6 @@ package Test::Registry::Fixtures {
         Registry::DAO::User->create($db, $data);
     }
     
-    sub create_pricing ($db, $data) {
-        require Registry::DAO::PricingPlan;
-        Registry::DAO::PricingPlan->create($db, $data);
-    }
-    
-    sub create_enrollment ($db, $data) {
-        require Registry::DAO::Enrollment;
-        Registry::DAO::Enrollment->create($db, $data);
-    }
-
 }
 
 1;

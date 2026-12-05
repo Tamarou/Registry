@@ -227,7 +227,7 @@ subtest 'Continue with selected children' => sub {
 
     ok $data->{selected_child_ids}, 'Selected child IDs stored';
     is scalar(@{$data->{selected_child_ids}}), 2, 'Two children selected';
-    is $data->{enrollment_count}, 2, 'Enrollment count stored';
+    is $data->{enrollment_count}, 2, 'Count of selected children stored';
 
     # Check that the correct children were selected
     my @selected_ids = sort @{$data->{selected_child_ids}};
