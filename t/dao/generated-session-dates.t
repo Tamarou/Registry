@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: program-location-assignment's generate step makes one session resource per location, with its days.
-# ABOUTME: It writes no sessions, session_events or pricing_plans rows; session-setup prices the resources.
+# ABOUTME: Pricing is not its job: session-setup prices the resources.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -171,18 +171,6 @@ subtest 'create_session refuses a weekday with no start time' => sub {
     }, 'create_session dies';
     like $@, qr/no start time for weekday 2/, 'naming the weekday';
     is $db->query('SELECT count(*) FROM resources')->array->[0], $before, 'and nothing is made';
-};
-
-subtest 'no sessions or pricing plans rows are written' => sub {
-    my $project = Registry::DAO::Project->create( $db, { name => 'Glaze Club', status => 'published', metadata => {} } );
-    my $count   = sub { map { $db->query("SELECT count(*) FROM $_")->array->[0] } qw( sessions session_events pricing_plans ) };
-    my @before  = $count->();
-
-    my ($result) = generate( $project, $monday->ymd, location('The Loft') );
-    ok !$result->{errors}, 'generation succeeded'
-        or diag 'errors: ' . join '; ', ( $result->{errors} // [] )->@*;
-
-    is_deeply [ $count->() ], \@before, 'sessions, session_events and pricing_plans counts are unchanged';
 };
 
 subtest 'a location whose days start at different times gets each day its own time' => sub {

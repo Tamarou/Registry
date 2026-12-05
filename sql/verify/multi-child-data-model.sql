@@ -10,10 +10,8 @@ SELECT id, family_id, child_name, birth_date, grade, medical_info,
 FROM family_members
 WHERE FALSE;
 
--- Verify new columns in related tables
-SELECT family_member_id FROM enrollments WHERE FALSE;
-SELECT family_member_id FROM waitlist WHERE FALSE;
-SELECT family_member_id FROM attendance_records WHERE FALSE;
+-- enrollments, waitlist and attendance_records, which this change also keyed to
+-- family_members, are dropped by drop-old-after-school-tables.
 
 -- Verify indexes exist
 SELECT 1 FROM pg_indexes 

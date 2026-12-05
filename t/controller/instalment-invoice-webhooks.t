@@ -17,6 +17,7 @@ use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
 use Registry::Service::Stripe;
@@ -275,9 +276,8 @@ subtest 'a failed instalment is recorded, and the child keeps their place' => su
     # keep_and_flag. A child who has been attending for six weeks does not lose
     # their place over an expired card; the debt stands and Morgan decides. She
     # knows her families, and a seat returned to a waitlist cannot be given back.
-    my $enrolments = $A->{db}->query(
-        q{SELECT count(*) FROM enrollments WHERE status = 'cancelled'} )->array->[0];
-    is $enrolments, 0, 'no enrolment was cancelled by the failure';
+    my $booking = Registry::DAO::Entitlement->find( $A->{db}, { id => $A->{checkout}{entitlement}->id } );
+    is $booking->state, 'active', 'the child\'s booking was not ended by the failure';
 };
 
 # Stripe retries a failed invoice and reports each attempt. Morgan reads the

@@ -135,16 +135,6 @@ sub ids_by_table () {
 }
 
 subtest 'seed reverts and redeploys by its own rows' => sub {
-    is $db->query( q{
-        SELECT count(*) FROM registry.offer_versions v
-          JOIN registry.pricing_plans pp ON pp.id IN (v.id, v.offer_id, v.resource_id)
-    } )->array->[0], 0, 'no offer version reuses a pricing_plans id';
-    is $db->query( q{
-        SELECT count(*) FROM pg_constraint
-         WHERE conrelid = 'registry.offer_versions'::regclass
-           AND confrelid = 'registry.pricing_plans'::regclass
-    } )->array->[0], 0, 'and none references pricing_plans';
-
     # A row the seed did not create, which the revert must leave alone.
     my $resource = $db->query( q{INSERT INTO registry.resources (name, kind)
                                  VALUES ('planted', 'unbounded') RETURNING id} )->hash->{id};

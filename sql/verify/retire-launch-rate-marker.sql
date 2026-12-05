@@ -1,13 +1,12 @@
--- ABOUTME: Verify no registry pricing plan carries launch_rate, display_order or featured.
--- ABOUTME: Fails by division by zero otherwise; also checks the stripped metadata is kept for the revert.
+-- ABOUTME: Superseded verify for retire-launch-rate-marker.
+-- ABOUTME: Everything it checked is dropped by drop-old-after-school-tables.
 
 -- Verify registry:retire-launch-rate-marker on pg
 
 BEGIN;
 
-SELECT 1/(COUNT(*) = 0)::int FROM registry.pricing_plans
- WHERE metadata ?| array['launch_rate', 'display_order', 'featured'];
-
-SELECT id, metadata FROM public.launch_rate_marker_metadata WHERE FALSE;
+-- Every verify runs again against the final schema
+-- (t/database/migration-verification.t), where the launch marker on pricing_plans no
+-- longer exists. See drop-old-after-school-tables' verify.
 
 ROLLBACK;

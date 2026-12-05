@@ -1,16 +1,12 @@
--- ABOUTME: Verify no stamped, hybrid or rateless platform plan for tenants is current any more.
--- ABOUTME: Fails by division by zero otherwise; also checks the retired rows are kept for the revert.
+-- ABOUTME: Superseded verify for retire-unpublished-platform-plans.
+-- ABOUTME: Everything it checked is dropped by drop-old-after-school-tables.
 
 -- Verify registry:retire-unpublished-platform-plans on pg
 
 BEGIN;
 
-SELECT 1/(COUNT(*) = 0)::int FROM registry.pricing_plans
- WHERE plan_scope = 'tenant' AND superseded_at IS NULL
-   AND (metadata->>'created_by_migration' = 'seed-tier-pricing-options'
-        OR plan_type = 'hybrid'
-        OR pricing_configuration->>'percentage' IS NULL);
-
-SELECT id FROM public.retired_platform_plans WHERE FALSE;
+-- Every verify runs again against the final schema
+-- (t/database/migration-verification.t), where the retired plan rows in pricing_plans no
+-- longer exists. See drop-old-after-school-tables' verify.
 
 ROLLBACK;

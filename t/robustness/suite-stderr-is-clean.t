@@ -15,15 +15,12 @@ my @files = qw(
   t/job/attendance-check.t
   t/unit/email-templates.t
   t/robustness/db-constraints.t
-  t/database/seed-tier-pricing-options.t
-  t/database/retire-registry-plus-plan.t
   t/dao/payment-refund-increments.t
   t/dao/payment-step-readiness-gate.t
   t/integration/tenant-paid-enrollment.t
   t/user-journeys/alex/02-activate-and-collect.t
   t/e2e/admin-program-management.t
   t/user-journeys/alex/03-platform-billing.t
-  t/database/enrollment-reenrol-tenant.t
   t/controller/stripe-connect-onboarding.t
 );
 
