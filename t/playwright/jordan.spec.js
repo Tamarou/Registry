@@ -2,7 +2,7 @@
 // ABOUTME: Every assertion is about what the screen offers him, not what the route returns.
 const { test, expect } = require('./fixtures/base');
 const { execSync } = require('child_process');
-const { loginToken, loginWithToken, queryJson, daysFromNow } = require('./journey_helpers');
+const { loginToken, loginWithToken, queryJson } = require('./journey_helpers');
 
 function seedWorld(testDB) {
   let out;
@@ -37,7 +37,9 @@ test.describe('Jordan: running the business day', () => {
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-    await registryPage.goto(`/admin/dashboard/todays_events?date=${daysFromNow(0)}`);
+    // The seed's studio is in America/New_York: ask for its today, not the machine's.
+    const studioToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    await registryPage.goto(`/admin/dashboard/todays_events?date=${studioToday}`);
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).toContainText(data.session_name);
   });
