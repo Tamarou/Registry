@@ -9,6 +9,9 @@ use lib qw(lib t/lib);
 use Test::More;
 use File::Spec;
 use Mojo::Promise;
+use DateTime;
+use DateTime::Format::Pg;
+use DateTime::Format::Strptime;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
@@ -24,6 +27,7 @@ use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::EntitlementRequest;
 use Registry::DAO::FamilyMember;
+use Registry::DAO::Hold;
 use Registry::DAO::Family;
 use Registry::DAO::Payment;
 use Registry::DAO::Location;
@@ -178,7 +182,7 @@ sub another_price ($t) {
 }
 
 my $EARLY_ENDS = days_from_now(40) . 'T00:00';
-my ( $makeup_version, @weeks, $term );
+my ( $makeup_version, @weeks, $term, $fall );
 
 subtest 'victoria sets up camp and after-school in session-setup' => sub {
     # The make-up class: a class offer and one occurrence a week out, as an in-studio class is set up.
@@ -218,8 +222,11 @@ subtest 'victoria sets up camp and after-school in session-setup' => sub {
     }
     my $v = current('Camp week 1 sibling');
     is_deeply $v->conditions, [ { kind => 'family_holds_entitlement' } ], 'a sibling price is for a family already holding a place';
-    like $v->conditions->[0]{kind}, qr/family/, '';
-    is_deeply current('Camp week 1 early bird')->conditions->[0]{kind}, 'before', 'an early-bird price ends at a time';
+    my ( $y, $mo, $d ) = $EARLY_ENDS =~ /\A(\d{4})-(\d\d)-(\d\d)T00:00\z/ or die "odd date $EARLY_ENDS";
+    my $ends = DateTime->new( year => $y, month => $mo, day => $d, time_zone => $studio->time_zone )->epoch;
+    my ($early) = current('Camp week 1 early bird')->conditions->@*;
+    is $early->{kind}, 'before', 'an early-bird price ends at a time';
+    is( DateTime::Format::Strptime->new( pattern => '%Y-%m-%dT%H:%M:%SZ', time_zone => 'UTC', on_error => 'croak' )->parse_datetime( $early->{at} )->epoch, $ends, "which is the midnight Victoria named, in the studio's zone" );
     my ($plan) = grep { $_->{kind} eq 'instalments' } $v->payment_plans($sdb)->@*;
     is_deeply [ $plan->@{qw( count cadence )} ], [ $PARTS, $CADENCE ], 'monthly instalments';
     is_deeply $v->policies->{missed_payment}, { kind => 'grace', days => 7 }, 'a missed one has seven days of grace';
@@ -235,10 +242,14 @@ subtest 'victoria sets up camp and after-school in session-setup' => sub {
     add_session( $t, name => 'After-school term', weekdays => [3], capacity => 12, waitlist => 'none',
         first_day => days_from_now(-21), last_day => days_from_now(-1), start => '15:00', minutes => 90 );
     $term = session_named('After-school term');
+    # And one starting in a month, which parents can buy.
+    add_session( $t, name => 'Fall after-school', weekdays => [3], capacity => 12, waitlist => 'none',
+        first_day => days_from_now(30), last_day => days_from_now(51), start => '15:00', minutes => 90 );
+    $fall = session_named('Fall after-school');
     my $term_priced = 0;
     for my $tier ( [ regular => 18000, {} ], [ sibling => 16000, { sibling => 'any' } ], [ 'early bird' => 15000, { early => $EARLY_ENDS } ] ) {
         another_price($t) if $term_priced++;
-        publish_price( $t, sessions => ['After-school term'], name => "After-school term $tier->[0]", cents => $tier->[1],
+        publish_price( $t, sessions => [ 'After-school term', 'Fall after-school' ], name => "After-school term $tier->[0]", cents => $tier->[1],
             makeup => $makeup_version, $tier->[2]->%* );
     }
     ok current("After-school term $_"), "the term has its $_ price" for 'regular', 'sibling', 'early bird';
@@ -250,7 +261,7 @@ subtest 'victoria sets up camp and after-school in session-setup' => sub {
         $admin->post_ok( '/admin/programs/' . $project->id . '/status' => \%SACP => form => { status => 'published' } )
             ->status_is( 200, "$program is published" );
     }
-    for my $session (@weeks) {
+    for my $session ( @weeks, $fall ) {
         $admin->post_ok( '/admin/sessions/' . $session->id . '/status' => \%SACP => form => { status => 'published' } )
             ->status_is( 200, $session->name . ' is published' );
         ok $session->on_sale($sdb), $session->name . ' is on sale';
@@ -367,7 +378,7 @@ subtest 'a parent buys two children in one checkout' => sub {
     is $intents[0]{amount}, $first, "for Ada's price and Ben's first part: both first parts";
     is $intents[0]{setup_future_usage}, 'off_session', "saving the card for Ben's later parts";
     is scalar @customers, 1, 'one customer';
-    is $intents[0]{application_fee_amount}, sprintf( '%.0f', $first * 0.025 ), "carrying Solo's 2.5%";
+    is $intents[0]{application_fee_amount}, 794, 'carrying 2.5% of $317.50, to the cent';
 
     $charge = Registry::DAO::Payment->find( $sdb, { id => Registry::DAO::WorkflowRun->find( $sdb, { id => $checkout->id } )->data->{owed_payment_id} } );
     is $charge->amount_cents, $first, 'registry has the one payment';
@@ -414,6 +425,7 @@ subtest 'the schedule rows and invoices settle' => sub {
     is_deeply [ $params->{"$every\[interval]"}, $params->{"$every\[interval_count]"}, $params->{'phases[0][iterations]'} ],
         [ 'month', 1, $PARTS - 1 ], 'a part every month, for the remaining parts';
     is $params->{'default_settings[application_fee_percent]'}, '2.5', "carrying Solo's 2.5%";
+    is $params->{'phases[0][items][0][price_data][unit_amount]'}, 6750, 'each part billed at $67.50';
     my $rows = rows_of($e_ben);
     is_deeply [ map { $_->instalment_seq } @$rows ], [ 2 .. $PARTS ], 'the rows are parts two to the last';
     is_deeply [ map { $_->amount_cents } @$rows ], [ (6750) x ( $PARTS - 1 ) ], 'each a quarter of $270';
@@ -444,7 +456,10 @@ subtest 'a final failed retry puts child 2 past due, paying restores it' => sub 
     my @sent = grep { $_->subject eq 'Your instalment could not be collected' } @{ mail_to($parent) };
     is scalar @sent, 1, 'the parent is emailed once';
     like $sent[0]->message, qr{https://invoice\.stripe\.com/i/\Q$ACCOUNT\E/in_acc_3}, 'with the pay link';
-    like $sent[0]->message, qr/If it is not paid before .*, Ben's place ends\./, 'and the day his place ends';
+    # Seven days of grace from the day he went past due, in the studio's zone: the place ends as the eighth begins.
+    my $ends = DateTime::Format::Pg->parse_timestamptz( $ben->past_due_since )->set_time_zone( $studio->time_zone )->truncate( to => 'day' )->add( days => 8 );
+    my $by   = $ends->month_name . ' ' . $ends->day . ', ' . $ends->year;
+    like $sent[0]->message, qr/If it is not paid before \Q$by\E, Ben's place ends\./, "and the day his place ends: $by";
     ok( ( grep { $_->subject eq 'An instalment was missed' } @{ mail_to($victoria) } ), 'and Victoria is alerted' );
     ok !fresh($e_ada)->is_past_due, "Ada's place is not touched";
 
@@ -526,6 +541,9 @@ subtest 'a third child joins the full week, gets a held seat when child 1 drops 
     $cy_entry = Registry::DAO::WaitlistEntry->find( $sdb, { id => $cy_entry->id }, 'id' );
     is $cy_entry->state, 'offered', "Cy is offered Ada's seat";
     is $weeks[0]->free_units($sdb), 0, 'and it is held for him';
+    my $hold = Registry::DAO::Hold->find( $sdb, { id => $cy_entry->hold_id }, 'id' );
+    my $lasts = DateTime::Format::Pg->parse_timestamptz( $hold->expires_at )->epoch - DateTime::Format::Pg->parse_timestamptz( $cy_entry->offered_at )->epoch;
+    ok abs( $lasts - 48 * 3600 ) < 60, "and the hold lasts the 48 hours the week sets ($lasts seconds)";
     $offer_run = Registry::DAO::WorkflowRun->find( $sdb, { id => $cy_entry->workflow_run_id } );
     is $offer_run->data->{user_id}, $parent->id, "the offer's run belongs to his parent";
     is $offer_run->workflow($sdb)->slug, 'session-checkout', 'it is a session checkout';
@@ -579,6 +597,9 @@ subtest 'a transfer to the other week settles the difference on the remaining in
     is $e_ben_moved->paid_cents($sdb), $paid, 'what he paid counts for the new place';
     is scalar @updates, scalar @updates_before + 1, 'the schedule at Stripe is updated once';
     is $updates[-1][1]{proration_behavior}, 'none', 'without proration';
+    my ($final) = sort { $b <=> $a } map { /\Aphases\[(\d+)\]/ ? $1 : () } keys $updates[-1][1]->%*;
+    is $updates[-1][1]{"phases[$final][items][0][price_data][unit_amount]"}, 6750 + 4000, "Stripe's last part is now billed at \$107.50";
+    is $updates[-1][1]{"phases[$final][iterations]"}, 1, 'once';
     is $updates[-1][0], 'sub_sched_acc_1', "on Ben's schedule";
     my $request_after = Registry::DAO::EntitlementRequest->for_run( $sdb, $run->id );
     is $request_after->state, 'approved', 'approved';
@@ -588,8 +609,8 @@ subtest 'a transfer to the other week settles the difference on the remaining in
 my ( $e_dee, $credit );
 
 subtest 'the teacher marks an absence and staff book the make-up' => sub {
-    # Dee's term place: the term is already under way, so it is not on sale; staff book her in, as a studio does
-    # for a child joining late (the one-time plan of the early-bird price).
+    # Dee's term place: the term is already under way, so it is not on sale and there is no screen to book her
+    # into it; the place is granted with a DAO call (the one-time plan of the regular price).
     my $dee = Registry::DAO::Family->add_child( $sdb, $parent->id, { child_name => 'Dee', birth_date => '2017-05-01', grade => '3',
         medical_info => {}, emergency_contact => { name => 'Pat Parent', phone => '555-0100' } } );
     my $price = current('After-school term regular');
@@ -637,6 +658,37 @@ subtest 'the teacher marks an absence and staff book the make-up' => sub {
     is $wheel->free_units($sdb), $free - 1, 'a seat of the make-up class is taken';
     is_deeply Registry::DAO::Entitlement->find( $sdb, { id => $credit->id } )->units( $sdb, $wheel->id ), [1], 'by the credit';
     is fresh($e_dee)->state, 'active', "and Dee's term place is untouched";
+
+    # After-school is sold through the same cart: Fay takes the fall term at the sibling price, Pat's family
+    # already holding places, and pays in full.
+    my $fay     = Registry::DAO::Family->add_child( $sdb, $parent->id, { child_name => 'Fay', birth_date => '2016-09-01', grade => '3',
+        medical_info => {}, emergency_contact => { name => 'Pat Parent', phone => '555-0100' } } );
+    my $sibling = current('After-school term sibling');
+    ok $fall->on_sale($sdb), 'the fall term is on sale';
+    my ( $ct, $cart ) = at_cart($fay);
+    $ct->post_ok( $cart => \%SACP => form => { action => 'add_line', family_member_id => $fay->id, resource_id => $fall->id,
+        choice => $sibling->id . '/' . plan_of( $sibling, 'one_time' )->{id} } )->status_is(200);
+    $ct->post_ok( $cart => \%SACP => form => { action => 'checkout', agree_to_terms => 1,
+        terms_version_shown => Registry::Terms::VERSION } )->status_is(302);
+    $ct->get_ok( $ct->tx->res->headers->location => \%SACP )->status_is(200);
+    submit( $ct, {} );
+    my $buy = run_at($cart);
+    is_deeply [ map { [ $_->{family_member_id}, $_->{resource_id}, $_->{offer_version_id} ] } $buy->data->{cart_lines}->@* ],
+        [ [ $fay->id, $fall->id, $sibling->id ] ], 'the cart holds Fay on the fall term at the sibling price';
+    my $pay = $sdao->find( Workflow => { slug => 'session-checkout' } )->get_step( $sdb, { slug => 'payment' } );
+    my $out = settle( $buy->process( $sdb, $pay, {} ) );
+    ok !$out->{errors}, 'the card form is offered' or diag explain $out;
+    is $intents[-1]{amount}, 16000, 'for $160';
+    is $intents[-1]{application_fee_amount}, 400, 'carrying 2.5% of it';
+    my $paid = Registry::DAO::Payment->find( $sdb, { id => Registry::DAO::WorkflowRun->find( $sdb, { id => $buy->id } )->data->{owed_payment_id} } );
+    post_succeeded( $hook, $paid, $ACCOUNT )->status_is(200);
+    drive($minion);
+    my ($term_place) = Registry::DAO::Entitlement->created_by_payment( $sdb, $paid->id );
+    ok $term_place, 'Fay has a place' or return;
+    is $term_place->holder_family_member_id, $fay->id, 'held by Fay';
+    is $term_place->offer_version_id, $sibling->id, 'on the sibling price';
+    is $term_place->state, 'active', 'active';
+    is_deeply $term_place->units( $sdb, $fall->id ), [1], 'holding a seat of the fall term';
 };
 
 subtest 'the parent and admin dashboards show it all, the storefront lists what is on sale' => sub {
@@ -649,7 +701,8 @@ subtest 'the parent and admin dashboards show it all, the storefront lists what 
     my $ben_text = $text->( '[data-booking="' . $e_ben_moved->id . '"]' );
     like $ben_text, qr/Camp week 2.*active/, 'Ben shows in the second week, active';
     like $ben_text, qr/Paid so far: \$202\.50/, 'with what he has paid';
-    like $ben_text, qr/2027-\d\d-\d\d: \$107\.50 \(pending\)/, 'and the part to come, with its new amount';
+    my ($part) = grep { $_->status eq 'pending' } @{ rows_of($e_ben_moved) };
+    like $ben_text, qr/\Q${\ $part->due_date}\E: \$107\.50 \(pending\)/, 'and the part to come, on its due date with its new amount';
     unlike $ben_text, qr/past due|missed/i, 'and nothing missed';
     like $text->( '[data-waitlist="' . $cy_entry->id . '"]' ), qr/A place is being held for Cy/, 'Cy shows his held seat';
     my $dee_text = $text->( '[data-booking="' . $e_dee->id . '"]' );
@@ -677,6 +730,7 @@ subtest 'the parent and admin dashboards show it all, the storefront lists what 
     $store->get_ok( '/' => \%SACP )->status_is(200);
     my $shop = $store->tx->res->body =~ s/<(script|style).*?<\/\1>//gsr =~ s/<[^>]+>/ /gr =~ s/\s+/ /gr;
     like $shop, qr/Camp week 1.*From \$300.*1 spot left.*Camp week 2.*From \$360.*11 spots left/, 'the storefront lists both weeks, from their regular price, with the seats left';
+    like $shop, qr/Fall after-school.*From \$180.*11 spots left/s, "and the fall after-school term, from its regular price, a seat taken by Fay";
     unlike $shop, qr/After-school term/, 'and not the term that has started';
     unlike $shop, qr/Make-up wheel/, 'nor the make-up class';
 };
@@ -775,6 +829,12 @@ subtest 'another tenant sees none of it' => sub {
         isnt $c->tx->res->code, 200, 'nor find it on its own host';
         unlike $c->tx->res->body, qr/Dee/, 'with no child shown';
     }
+    # And it may not write to SACP either: taking the fall term off sale is refused, and it stays on sale.
+    my $writer = client($other_admin);
+    $writer->post_ok( '/admin/sessions/' . $fall->id . '/status' => \%SACP => form => { status => 'draft' } )
+        ->status_is( 403, "the other tenant's admin may not change SACP's sessions" );
+    ok $fall->on_sale($sdb), 'and the fall term is still on sale';
+
     my $pat = client($parent);
     $pat->get_ok( '/parent/dashboard' => \%OTHER );
     isnt $pat->tx->res->code, 200, "SACP's parent is not let in to the other tenant's dashboard";

@@ -1,5 +1,5 @@
-# ABOUTME: Test helpers for the after-school and camp acceptance test: what it reads that no DAO method answers.
-# ABOUTME: The only SQL the acceptance file needs lives here, as the no-SQL-outside-the-DAO rule allows only t/lib.
+# ABOUTME: Test helpers for the after-school and camp acceptance test: staff_in, a staff member of a tenant, set up as signup does.
+# ABOUTME: Keeps the acceptance file free of raw SQL: the copy_user call a tenant's staff need lives here, not there.
 use 5.42.0;
 use warnings;
 

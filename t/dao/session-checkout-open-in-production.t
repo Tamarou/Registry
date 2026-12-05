@@ -14,6 +14,7 @@ use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Test::Registry::Async qw( settle );
 use Mojo::Promise;
 use Registry::DAO::FamilyMember;
+use Registry::DAO::Tenant;
 use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
 
@@ -22,13 +23,13 @@ my $dao     = $test_db->db;
 my $db      = $dao->db;
 
 my $seller = Test::Registry::Fixtures::platform_seller($db);
-$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE
-               WHERE slug = ?}, $seller );
+Registry::DAO::Tenant->find( $db, { slug => $seller } )
+    ->update( $db, { stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
 state_platform_terms( $db, $seller, { rate => '0.025' } );
 local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder_not_real';
 
-my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'closed_parent', name => 'Closed Parent',
-    email => 'closed_parent@test.example' } );
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'open_parent', name => 'Open Parent',
+    email => 'open_parent@test.example' } );
 my $kid = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kid', birth_date => '2016-01-01' } );
 
 # A cart of one child, held and owing, and its payment step.
