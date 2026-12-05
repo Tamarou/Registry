@@ -1180,7 +1180,7 @@ class Registry :isa(Mojolicious) {
 
         # The runbook queue: #426 step 4. Payments with an unpaid obligation.
         #
-        # record_capacity_obligation said outright that "the runbook clears it
+        # The increment writer said outright that "the runbook clears it
         # by hand; there is no automated reader", so a family could be demoted
         # to the waitlist, be owed their money back, and appear nowhere. The
         # debt was recorded correctly and read by nothing.

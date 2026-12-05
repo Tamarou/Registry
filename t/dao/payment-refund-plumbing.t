@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: A refund_pending payment can be refunded, and a refund carries an idempotency key.
-# ABOUTME: A per-child refund returns that child's share of a family cart, not the whole cart.
+# ABOUTME: The refund guards are an allow-list, and the key travels as a header, never a form field.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -37,21 +37,6 @@ sub payment_with ($status) {
     $db->update('payments', { stripe_payment_intent_id => 'pi_rp_' . $p->id },
         { id => $p->id });
     return Registry::DAO::Payment->find($db, { id => $p->id });
-}
-
-# A family cart: two children, different prices, one session each.
-sub cart_items_for ($payment, @rows) {
-    for my $row (@rows) {
-        $db->insert('payment_items', {
-            payment_id   => $payment->id,
-            description  => $row->{desc},
-            amount_cents => $row->{cents},
-            metadata     => { -json => {
-                child_id   => $row->{child},
-                session_id => $row->{session},
-            } },
-        });
-    }
 }
 
 subtest 'the refund guards are an allow-list of completed and refund_pending' => sub {
@@ -101,37 +86,6 @@ subtest 'a refund carries an idempotency key and does not post it as a form fiel
     ok !exists $captured{_idempotency_key},
         'and is deleted from the form body before the POST';
     ok exists $captured{payment_intent}, 'the real refund params survive';
-};
-
-subtest 'a per-child refund returns that child share, not the family cart' => sub {
-    my $payment = payment_with('completed');
-    cart_items_for($payment,
-        { desc => 'Kid A - Week 1', cents => 10000, child => 'child-a', session => 'sess-1' },
-        { desc => 'Kid B - Week 1', cents =>  5000, child => 'child-b', session => 'sess-1' },
-    );
-
-    is $payment->refund_share_for($db, 'child-a', 'sess-1'), 10000,
-        "one child's share is that child's line item";
-    is $payment->refund_share_for($db, 'child-b', 'sess-1'), 5000,
-        'and the sibling has their own, smaller share';
-    isnt $payment->refund_share_for($db, 'child-b', 'sess-1'), $payment->amount_cents,
-        'neither is the cart total -- refunding the payment would return both';
-};
-
-subtest 'the share resolver refuses rather than falling back to the cart' => sub {
-    my $payment = payment_with('completed');
-    cart_items_for($payment,
-        { desc => 'Kid A - Week 1', cents => 10000, child => 'child-a', session => 'sess-1' },
-    );
-
-    # A silent fallback to the cart total here refunds every sibling's money for
-    # one child's lost seat, which is the whole reason this resolver exists.
-    my $ok = eval { $payment->refund_share_for($db, 'child-nobody', 'sess-1'); 1 };
-    ok !$ok, 'an unmatched child refuses';
-    like $@, qr/no line item/i, 'and says why';
-
-    my $ok2 = eval { $payment->refund_share_for($db, 'child-a', 'sess-nowhere'); 1 };
-    ok !$ok2, 'an unmatched session refuses too';
 };
 
 done_testing;

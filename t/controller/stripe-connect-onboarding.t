@@ -17,7 +17,6 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(authenticate_as);
 use Test::Registry::Helpers qw(join_tenant);
-use Registry::DAO::PricingPlan;
 use Test::Registry::Sessions;
 use Registry::Service::Stripe;
 use Test::Registry::StripeWebhook;

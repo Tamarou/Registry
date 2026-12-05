@@ -84,7 +84,7 @@ subtest 'an illegal transition is refused, and the refusal is unambiguous' => su
     # deliberately reuses the same row. Both then legitimately reach completed
     # when the money lands, and refusing that strands a CAPTURED payment at
     # 'failed' with completed_at NULL and _refundable_status false: unrefundable
-    # forever, while finalize_enrollment still seats the child.
+    # forever.
     for my $from (qw( pending processing failed )) {
         my $p = a_payment($from);
         ok $p->mark_completed( $db, 'pi_ok' ), "mark_completed accepts '$from'";

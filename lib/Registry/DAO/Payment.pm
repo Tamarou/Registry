@@ -99,7 +99,7 @@ field $_stripe_client = undef;
     # fee on the destination charge. The fraction is resolved from the tenant's
     # plan by the caller. Integer cents, rounded half to even (ruling 7c).
     # Computed in integers: the rate as whole basis points (plans are saved to
-    # at most 4 decimals, PricingPlan), so a half cent is exactly a half cent.
+    # at most 4 decimals), so a half cent is exactly a half cent.
     sub application_fee_cents ($amount_cents, $fraction) {
         my $bp = sprintf '%.0f', $fraction * 10_000;
         die "revenue share $fraction is finer than a basis point\n"
@@ -112,7 +112,7 @@ field $_stripe_client = undef;
 
     # --- Instalments -------------------------------------------------------
     #
-    # A plan declares its instalment offer (PricingPlan::payment_schedule) and
+    # An offer's payment plan declares its instalment offer and
     # resolves it to amounts and due dates (instalment_schedule). These two turn
     # that list into what Stripe needs. Deliberately pure functions: the shape
     # that decides where a family's money lands should be assertable without a
@@ -166,7 +166,7 @@ field $_stripe_client = undef;
         my $product     = $args->{product};
 
         my $phases = instalment_phases(
-            $instalments, $currency, $args->{description} // 'Enrollment' );
+            $instalments, $currency, $args->{description} // 'Registration' );
 
         my %params = (
             customer   => $args->{customer},
@@ -194,7 +194,7 @@ field $_stripe_client = undef;
         # accept on a schedule that takes no fee.
         # Fixed to two places and trimmed: Stripe refuses a third decimal here
         # (t/stripe-live/schedule-fee-precision.t), and plans are saved to at
-        # most 2 (PricingPlan::_check_rate), so this only trims float noise; and
+        # most 2, so this only trims float noise; and
         # Perl would write a small rate as 1e-02 and float noise in full.
         ( my $pct = sprintf '%.2f', $args->{revenue_share_pct} // 0 ) =~ s/\.?0+\z//;
         $params{'default_settings[application_fee_percent]'} = $pct if $pct > 0;
@@ -963,14 +963,14 @@ field $_stripe_client = undef;
             }
             my $product = $changed && $live
                 ? $client->create_product_async( {
-                    name => $first->{description} // 'Enrollment', 'metadata[entitlement_id]' => $eid,
+                    name => $first->{description} // 'Registration', 'metadata[entitlement_id]' => $eid,
                     _idempotency_key => "$key:product" } )->then( sub ($made) { $made->{id} } )
                 : Mojo::Promise->resolve(undef);
             return $product->then( sub ($product_id) { +{ kind => 'update', $changed ? ( due_epoch => _epoch_for_date( $first->{due_date} ) ) : (),
                 params => resettle_params( {
                 schedule => $at, rows => $changed ? \@rows : [], entitlement_id => $eid, key => $key,
                 cadence => $plan->{cadence}, currency => lc( $first->{currency} // 'usd' ),
-                description => $first->{description} // 'Enrollment', product => $product_id } ) } } );
+                description => $first->{description} // 'Registration', product => $product_id } ) } } );
         };
 
         my $sent;
@@ -1542,7 +1542,7 @@ field $_stripe_client = undef;
         return {
             amount            => $amount_cents,
             currency          => $currency,
-            description       => $args->{description} // 'Registry Program Enrollment',
+            description       => $args->{description} // 'Registry program registration',
             receipt_email     => $args->{receipt_email},
             _idempotency_key  => $self->_charge_idempotency_key,
 
@@ -1974,365 +1974,6 @@ field $_stripe_client = undef;
         return Registry::PriceOps::PlatformTerms::platform_version_terms( $db, $version, $plan );
     }
 
-    # Idempotently create the paid enrollments and queue their confirmation
-    # emails. Safe to call from both the parent-return callback and the
-    # payment_intent.succeeded webhook; the caller passes a $db connected to the
-    # tenant schema the enrollments live in. Enrollment items and the tenant are
-    # snapshotted into metadata at create_payment time.
-    # Lock every session in the cart, in id order, before any capacity decision
-    # is made about them.
-    #
-    # Sorted is the whole point. A multi-session cart takes one lock per item,
-    # and iterating the cart in its own order means two carts holding the same
-    # pair of sessions can each take one and wait for the other. Postgres
-    # applies ORDER BY before locking -- LockRows sits above Sort in the plan --
-    # so a single sorted statement takes them in a total order every cart
-    # agrees on. Verified by execution: the unsorted form deadlocks two
-    # concurrent carts, the sorted form does not.
-    #
-    # DISTINCT because a cart with two children in one session would otherwise
-    # name it twice.
-    method _lock_cart_sessions ($db, $items) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        my %seen;
-        my @session_ids =
-            sort grep { !$seen{$_}++ }
-            grep { defined && length }
-            map  { $_->{session_id} } @$items;
-
-        return unless @session_ids;
-
-        # This statement locks `sessions`, but what it is really protecting is
-        # `enrollments` -- and the connection between the two is a foreign key,
-        # not anything visible here.
-        #
-        # enrollments_session_id_fkey makes every INSERT into enrollments take
-        # FOR KEY SHARE on the referenced sessions row, and FOR KEY SHARE
-        # conflicts with FOR UPDATE. So holding this lock blocks every
-        # concurrent enrollment insert for these sessions, including from code
-        # paths that have never heard of it. That is what stops two settlements
-        # both reading 'none' from cart_seat_state and both inserting, which
-        # would raise inside a captured settlement.
-        #
-        # Two consequences worth knowing before touching either side. Dropping
-        # or deferring that FK silently removes the mutual exclusion while this
-        # statement still looks like it provides it. And the protection covers
-        # INSERTs only: an UPDATE that changes `status` without touching
-        # `session_id` takes no lock here, so flipping a cancelled row back to
-        # live races this freely. Nothing in lib/ does that today -- there is no
-        # caller of the enrollment activate/pend helpers -- which is the only
-        # reason it is not a live defect. See #327.
-        $db->query(
-            'SELECT id FROM sessions WHERE id = ANY(?) ORDER BY id FOR UPDATE',
-            \@session_ids
-        );
-        return;
-    }
-
-    method finalize_enrollment ($db) {
-        # Seating anyone against money that has gone back to the payer is a
-        # delivery the parent no longer paid for. Returned, not "returned or
-        # owed back" -- refund_pending is owed and is deliberately outside this
-        # set; see _money_returned. The webhook's guard above
-        # covers mark_completed only, so without this a redelivery onto a
-        # refunded row re-adjudicates the whole cart and seats every unseated
-        # item.
-        #
-        # NOT _money_has_moved: mark_completed runs immediately above this in
-        # the same transaction, so on the normal path $status is already
-        # 'completed' by the time we get here and that predicate would refuse
-        # every first settlement. The question here is narrower -- has this
-        # money gone back to the payer.
-        return if __CLASS__->_money_returned($status);
-
-        # Children this registration chose to wait for rather than be turned
-        # away. No money attaches to them -- they have no seat -- so this sits
-        # above the enrollment_items guard: a cart can be all waiting and
-        # nothing else, and the queue is still what the parent asked for.
-        #
-        # Here rather than in the workflow step because the parent who pays and
-        # closes the tab never comes back to the step; the
-        # payment_intent.succeeded webhook settles them, and it lands here.
-        require Registry::DAO::Waitlist;
-        Registry::DAO::Waitlist->join_items( $db, $user_id,
-            ( ref $metadata eq 'HASH' && ref $metadata->{waitlist_items} eq 'ARRAY' )
-            ? $metadata->{waitlist_items}
-            : [],
-            # True here and nowhere else on this path: these children have no
-            # seat, so no money attached to them. The demotion path deliberately
-            # omits this, because that parent was charged and is being refunded.
-            nothing_charged => 1 );
-
-        my $items =
-            ( ref $metadata eq 'HASH' && ref $metadata->{enrollment_items} eq 'ARRAY' )
-            ? $metadata->{enrollment_items}
-            : [];
-        return unless @$items;
-
-        require Registry::DAO::Enrollment;
-        require Registry::DAO::Notification;
-
-        $self->_lock_cart_sessions($db, $items);
-
-        my $owed_cents = 0;
-        my @owed_children;
-
-        # Count what this cart already holds BEFORE deciding anything, so the
-        # arithmetic does not depend on the order items happen to sit in.
-        # payment_fits_session excludes this payment's own rows, so a held seat
-        # only counts through %granted -- and crediting it as the loop reaches
-        # it means an unseated item earlier in the list is adjudicated against a
-        # capacity that under-counts by every seat still ahead of it.
-        #
-        # The loop below re-reads each state rather than caching these. The
-        # earlier justification here -- that a cart could hold the same
-        # (session, child) twice -- was wrong: MultiChildSessionSelection keys
-        # %selections by child id, so each child appears exactly once. The
-        # re-read is kept because the loop writes enrollment rows as it goes and
-        # a cached state would be stale against its own writes; it is not
-        # load-bearing for duplicates, which cannot occur.
-        my %granted;   # session_id => seats this cart holds in this session
-        for my $item (@$items) {
-            my $sid = $item->{session_id} or next;
-            $granted{$sid}++
-                if Registry::DAO::Enrollment->cart_seat_state(
-                    $db, $id, $sid, $item->{child_id} ) eq 'seated';
-        }
-
-        for my $item (@$items) {
-            my $session_id = $item->{session_id} or next;
-
-            # What this cart already holds here decides whether we adjudicate.
-            #
-            # A seat in hand is left alone AND counted against this cart's own
-            # capacity: payment_fits_session excludes this payment's rows, so
-            # skipping without counting makes the cart invisible to itself and
-            # it oversells the session on the next delivery. The two have to
-            # move together -- fixing the vocabulary without the count just
-            # changes which way it is wrong.
-            my $held = Registry::DAO::Enrollment->cart_seat_state(
-                $db, $id, $session_id, $item->{child_id} );
-
-            next if $held eq 'seated';
-
-            # cancelled, refunded, or anything else terminal belongs to whoever
-            # put it there. Re-adjudicating it un-does an admin drop and re-owes
-            # a share another system has already returned. An earlier delivery's
-            # own demotion lands here too -- it releases the seat it is giving
-            # up -- so this is what stops a redelivery owing that share twice.
-            next if $held eq 'closed';
-
-            # A row off its seat but not released -- what Enrollment->waitlist
-            # writes. No settlement path produces one (demotion releases the
-            # seat, and lands on 'closed' above), so this is a row somebody
-            # else put here. Re-adjudicating cannot promote it --
-            # create_for_payment conflicts on (session_id, student_id,
-            # payment_id) against the very row and does nothing -- but it would
-            # still credit %granted for a seat that was never created and send a
-            # confirmation email to a family whose child is not enrolled. The
-            # phantom grant then under-counts capacity for the next item in
-            # this session, which is the defect the pre-pass above exists to
-            # prevent, reintroduced one item at a time.
-            next if $held eq 'waitlisted';
-
-            # The child already holds a live seat from another payment, so there
-            # is nothing to seat -- and trying would collide with the live-only
-            # uniqueness rule, inside a settlement Stripe has already captured.
-            # This cart paid for a seat it did not need, so its share is owed
-            # back. Not demoted: there is no row of ours to demote, and the row
-            # that exists belongs to whoever paid for it first.
-            if ( $held eq 'foreign' ) {
-                # Only the READ goes in the try. Putting the marker INSERT in
-                # here as well looked tidier and is a trap: any database error
-                # on that insert -- deadlock, serialization failure, a
-                # statement_timeout cancel, a trigger -- aborts the surrounding
-                # transaction, and the catch's first act is to UPDATE payments,
-                # which cannot run on an aborted transaction. It dies there, so
-                # the genuine error never reaches the warn below, no
-                # manual-review flag is written, and the webhook 500s into a
-                # retry loop reproducing it forever. Three failures for one
-                # fault, and the one piece of evidence a human needs is the part
-                # that gets destroyed.
-                my $share = $self->_share_or_flag(
-                    $db, $item->{child_id}, $session_id, 'duplicate-seat share' );
-
-                # The marker is recorded only once the debt it stands for
-                # resolves, and both halves of that carry weight.
-                #
-                # Recording it makes the branch idempotent: cart_seat_state
-                # reads our own cancelled row as 'closed' next delivery, so the
-                # child is not owed for twice. Without it every redelivery owes
-                # the same child again under a fresh refund_seq -- a fresh
-                # Stripe idempotency key, which Stripe does not deduplicate.
-                #
-                # Recording it only on success keeps an unresolvable share
-                # resolvable: while the state stays 'foreign' a later delivery
-                # looks at this child again, so supplying the missing line item
-                # settles it. The manual-review flag is what stops the cart
-                # settling clean in the meantime.
-                #
-                # A cancelled row is the honest record -- this cart paid for a
-                # seat it did not receive -- and it sits outside
-                # enrollments_session_student_type_live, so it cannot collide
-                # with the seat the other payment holds. drop_reason is set
-                # because this is not a drop: the unfiltered admin readers would
-                # otherwise show a family dropping a session their child is
-                # still attending.
-                #
-                # If this insert fails there is no marker and no debt, the error
-                # propagates, and the redelivery retries the whole item -- which
-                # is right, because a marker we could not write is a promise we
-                # cannot keep.
-                if ( defined $share ) {
-                    Registry::DAO::Enrollment->create_for_payment( $db, {
-                        session_id       => $session_id,
-                        family_member_id => $item->{child_id},
-                        parent_id        => $user_id,
-                        status           => 'cancelled',
-                        payment_id       => $id,
-                        drop_reason      => 'duplicate_seat_refunded',
-                    } );
-
-                    $owed_cents += $share;
-                    push @owed_children, $item->{child_id};
-                }
-
-                next;
-            }
-
-            # The seat was checked before the parent paid and is granted after.
-            # In between is a Stripe round trip, so it is re-checked here, under
-            # the lock taken above, before anything is written.
-            unless (
-                Registry::DAO::Enrollment->payment_fits_session(
-                    $db, $self, $session_id, $granted{$session_id} // 0 )
-            ) {
-                # Only count a debt for a child this pass actually moved. A
-                # redelivery re-runs the whole cart, and a child waitlisted by an
-                # earlier delivery has already been owed for -- and possibly
-                # already refunded.
-                my $newly_demoted =
-                    Registry::DAO::Enrollment->demote_to_waitlisted($db, {
-                        session_id       => $session_id,
-                        family_member_id => $item->{child_id},
-                        parent_id        => $user_id,
-                        payment_id       => $id,
-                    });
-
-                if ($newly_demoted) {
-                    # Only this child's share: the cart may hold siblings whose
-                    # seats are fine, and refunding the payment would take their
-                    # money back too.
-                    #
-                    # The resolver refuses when no line item matches, which is
-                    # right -- defaulting to the cart total refunds every
-                    # sibling. But letting that refusal escape here rolls back a
-                    # settlement Stripe has already captured, including the
-                    # paying siblings' enrollments, and every retry reproduces it
-                    # identically. A child can legitimately have no line item:
-                    # calculate_enrollment_total skips any child whose plan
-                    # returns no price, so they ride along in enrollment_items
-                    # with nothing behind them. Flag it for a human and let the
-                    # rest of the cart settle.
-                    # Flagged, not left on $metadata for a later save(): the
-                    # obligation writer stopped calling save() when the debt
-                    # moved to typed columns, so an in-memory flag would never
-                    # reach the row, and a cart whose ONLY problem is an
-                    # unpriced child would settle looking clean with nothing for
-                    # the runbook to find.
-                    my $share = $self->_share_or_flag(
-                        $db, $item->{child_id}, $session_id, 'refund share' );
-                    if ( defined $share ) {
-                        $owed_cents += $share;
-                        push @owed_children, $item->{child_id};
-                    }
-                }
-                next;
-            }
-
-            my $enrollment_id = Registry::DAO::Enrollment->create_for_payment($db, {
-                session_id       => $session_id,
-                family_member_id => $item->{child_id},
-                parent_id        => $user_id,
-                status           => 'active',
-                payment_id       => $id,
-            });
-            $granted{$session_id}++;
-
-            # Confirmation email is best-effort: a failure must not abort
-            # enrollment of remaining items. Enrollment creation above is
-            # the critical step; the email can be retried or re-sent later.
-            try {
-                Registry::DAO::Notification->ensure_enrollment_confirmation($db, {
-                    user_id       => $user_id,
-                    session_id    => $session_id,
-                    child_id      => $item->{child_id},
-                    enrollment_id => $enrollment_id,
-                });
-            }
-            catch ($e) {
-                warn "finalize_enrollment: enrollment confirmation failed for session $session_id (payment $id): $e";
-            }
-        }
-
-        # Close the waitlist offers this cart redeemed, now that the seats are
-        # actually written. Done here rather than at acceptance: until the money
-        # lands the seat is only promised, and a row marked 'accepted' early stops
-        # holding the seat it is still reserving (Enrollment::offered_seats_held).
-        #
-        # Only offers whose child this pass actually seated: a cart that lost the
-        # seat to the capacity gate leaves its offer open, so the family can be
-        # offered again rather than holding an accepted row for a seat they never
-        # got.
-        if ( ref $metadata eq 'HASH'
-             && ref $metadata->{accepted_offer_ids} eq 'ARRAY'
-             && @{ $metadata->{accepted_offer_ids} } ) {
-            require Registry::DAO::Waitlist;
-
-            my @seated = $db->query( q{
-                SELECT w.id
-                  FROM waitlist w
-                  JOIN enrollments e
-                    ON e.session_id = w.session_id
-                   AND e.student_id = w.student_id
-                 WHERE w.id = ANY(?::uuid[])
-                   AND e.payment_id = ?
-                   AND e.status = ANY(?)
-            }, $metadata->{accepted_offer_ids}, $id,
-               Registry::DAO::Enrollment->seat_holding_statuses
-            )->arrays->flatten->to_array->@*;
-
-            Registry::DAO::Waitlist->mark_accepted( $db, \@seated ) if @seated;
-        }
-
-        # Record the debt inside the same transaction as the demotion that
-        # created it, so the two cannot come apart. The refund itself happens
-        # after the COMMIT -- a refund inside this transaction is not undone by
-        # the ROLLBACK the rest of the leg depends on, and a redelivery would
-        # then refund a second time.
-        #
-        # If the process dies between the COMMIT and the refund, this row is
-        # what the operator finds: refund_pending with the amount attached. The
-        # runbook clears it by hand; there is no automated reader until Leg 3.
-        $self->record_capacity_obligation( $db, $owed_cents, \@owed_children );
-
-        return $owed_cents;
-    }
-
-    # Persist what this pass decided, merged with anything still outstanding.
-    #
-    # ACCUMULATE, never assign. An earlier delivery can have left an unpaid
-    # debt: the refund failed, or the process died between COMMIT and refund.
-    # This pass computes only what it newly demoted -- demote_to_waitlisted
-    # reports transitions, not state -- so assigning would drop the earlier
-    # balance, and no later pass can re-derive it because those children are
-    # already waitlisted. That is money kept for a seat never delivered.
-    #
-    # The status is set for ANY unresolved obligation, including one that is
-    # only a manual-review flag. Leaving such a row 'completed' hides it from
-    # the operator runbook and from Leg 3's ProcessRefunds, both of which scan
-    # for refund_pending -- a family waitlisted, unrefunded, and invisible.
     # The obligation, one increment at a time.
     #
     # Every method here is a targeted UPDATE naming only the columns it changes,
@@ -2340,131 +1981,6 @@ field $_stripe_client = undef;
     # in-memory object, so from a stale object it is a restore; and the
     # arithmetic below has to be atomic against a concurrent settlement anyway.
     # This is the shape the settlement spec's section 2.3 generalises.
-
-    # Append a new debt increment. The DELTA is recorded, not the running total:
-    # refunding the accumulated balance under a key that changes as the balance
-    # grows is how one debt gets paid twice, which is exactly what happened when
-    # the key was derived from the owed-children list.
-    method record_capacity_obligation ($db, $new_cents, $new_children = []) {
-        $db = $db->db if $db isa Registry::DAO;
-        return unless $new_cents;
-
-        # Positive, not merely non-zero. A negative delta SUBTRACTS from a real
-        # debt, and a large one violates payments_refund_owed_cents_check inside
-        # the settlement transaction -- rolling back a charge Stripe has already
-        # captured, with no enrollments, on a redelivery loop that reproduces it
-        # forever. Reachable today: PricingPlan's percentage_discount is
-        # unbounded, so a plan configured above 100 yields a negative share.
-        # Flagged rather than swallowed, because a nonsense share is exactly the
-        # case a human has to look at.
-        if ( $new_cents < 0 ) {
-            warn "record_capacity_obligation: refusing negative share "
-               . "$new_cents on payment $id\n";
-            $self->flag_refund_manual_review( $db, $_, undef ) for @$new_children;
-            $self->flag_refund_manual_review( $db, undef, undef )
-                unless @$new_children;
-            return;
-        }
-
-        # The increment records the CLAMPED delta, not what was asked for, so
-        # the increments always sum to refund_owed_cents. Clamping only the
-        # balance -- as an earlier version did -- lets the increments total more
-        # than the cart, and since the increments are what actually reach
-        # Stripe, that is a refund larger than the payment.
-        #
-        # Clamped rather than allowed to violate
-        # payments_refund_owed_cents_check: this runs inside the settlement
-        # transaction, so a CHECK violation would roll back a captured charge.
-        # Over-accumulation is a bug, but it must not cost the family their
-        # enrollment. The WHERE clause means no room produces no increment at
-        # all rather than a zero-cent one.
-        # Headroom is what the charge has left AFTER money already returned, not
-        # just after money currently owed. Settling drives refund_owed_cents to
-        # zero, so a clamp that ignored refunded_cents handed the whole cart
-        # back as headroom on every discharge -- and the increments, which are
-        # what actually reach Stripe, could then total more than the charge.
-        # Measured at 11000 against a 9000 cart.
-        my $row = $db->query( <<'SQL', $new_cents, $new_cents,
-            UPDATE payments
-               SET refund_seq        = refund_seq + 1,
-                   refund_owed_cents = refund_owed_cents + LEAST(
-                       ?::integer, amount_cents - refund_owed_cents - refunded_cents),
-                   refund_increments = refund_increments || jsonb_build_object(
-                       'seq',        refund_seq + 1,
-                       'cents',      LEAST(
-                           ?::integer, amount_cents - refund_owed_cents - refunded_cents),
-                       'children',   ?::jsonb,
-                       'settled_at', NULL ),
-                   status = 'refund_pending'
-             WHERE id = ?
-               AND amount_cents > refund_owed_cents + refunded_cents
-         RETURNING refund_owed_cents, refund_seq
-SQL
-            encode_json($new_children), $id )->hash;
-
-        # No room left. The debt is real and cannot be recorded, which is
-        # precisely the case a human has to look at.
-        unless ($row) {
-            # Same fallback the negative-share branch above has. Without it, a
-            # debt refused for lack of headroom on a cart with no named children
-            # left no balance, no increment, no flag and no warning -- and
-            # record_capacity_obligation is public with $new_children defaulted
-            # to [].
-            warn "record_capacity_obligation: no headroom for $new_cents cents "
-               . "on payment $id\n";
-            $self->flag_refund_manual_review( $db, $_, undef ) for @$new_children;
-            $self->flag_refund_manual_review( $db, undef, undef )
-                unless @$new_children;
-            return;
-        }
-
-        $status = 'refund_pending';
-        return $row->{refund_seq};
-    }
-
-    # A share this code cannot compute, recorded for a human.
-    #
-    # Kept in metadata rather than given a column: it is a list of
-    # (child, session) pairs nothing filters on, and unlike the debt it carries
-    # no arithmetic an operator can corrupt. What it does share with the debt is
-    # the status -- a row with an unresolvable share is refund_pending, so the
-    # runbook's finding query sees it even when the computable balance is zero.
-    method flag_refund_manual_review ($db, $child_id, $session_id) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        # The flag is written whatever the STATUS says -- the case that most
-        # needs recording is a debt on a row that already reached a terminal
-        # refund status, since that debt cannot be represented as an obligation
-        # at all. An earlier version guarded the whole statement on the status,
-        # so exactly that case wrote nothing anywhere.
-        #
-        # It is guarded on the PAIR, though, because the same fault recurs. The
-        # duplicate-seat branch deliberately writes no marker row when the share
-        # is unresolvable, so the state stays 'foreign' and every later delivery
-        # re-enters -- and finalize_enrollment does not early-return on
-        # refund_pending, so a parent refreshing the Stripe return URL re-enters
-        # it too. Appending unconditionally grew this array without bound on a
-        # money row, and made the runbook read one fault as N.
-        my $entry = encode_json([ { child_id => $child_id, session_id => $session_id } ]);
-        $db->query( <<'SQL', $entry, $id, $entry );
-            UPDATE payments
-               SET metadata = jsonb_set( COALESCE(metadata, '{}'::jsonb),
-                       '{refund_manual_review}',
-                       COALESCE(metadata->'refund_manual_review', '[]'::jsonb) || ?::jsonb )
-             WHERE id = ?
-               AND NOT COALESCE(metadata->'refund_manual_review', '[]'::jsonb)
-                       @> ?::jsonb
-SQL
-
-        # The status move is separate, and still refuses to walk a terminal row
-        # back to refund_pending.
-        my $moved = $db->query( <<'SQL', $id )->rows;
-            UPDATE payments SET status = 'refund_pending'
-             WHERE id = ? AND status NOT IN ('refunded', 'partially_refunded')
-SQL
-        $status = 'refund_pending' if $moved;
-        return;
-    }
 
     # What still has to reach Stripe. Ordered by seq so a retry sends the oldest
     # debt first, and so the caller's behaviour does not depend on jsonb order.
@@ -2476,20 +1992,6 @@ SQL
              WHERE p.id = ? AND e->>'settled_at' IS NULL
              ORDER BY (e->>'seq')::int
 SQL
-    }
-
-    # Names the increment it pays for. Stable forever for that increment, so a
-    # retry of a failed attempt is deduplicated by Stripe, and distinct from
-    # every other increment, so a genuinely new debt is never folded into one
-    # already sent.
-    method capacity_refund_key ($seq) { return "refund:capacity:$id:$seq" }
-
-    # One dropped seat is one refund. Keyed on the enrollment rather than a
-    # counter because the drop is the event being paid for: re-driving the
-    # workflow, or an admin pressing approve twice, reuses the key and Stripe
-    # returns the original refund instead of making a second one.
-    method drop_refund_key ($enrollment_id) {
-        return "refund:drop:$id:$enrollment_id";
     }
 
     # Discharge one increment: mark it settled, subtract exactly its amount, and
@@ -2566,7 +2068,7 @@ SQL
         # The old code deleted the flag on discharge. Its stated reason was
         # mechanical: a leftover flag re-entered the obligation write and
         # stamped refund_pending back over a terminal status. That path is gone
-        # -- record_capacity_obligation returns early on a zero increment -- so
+        # -- the increment writer never wrote a zero increment -- so
         # what is left is the money question, and the answer to that is no.
         my $now = $row->{refunded_cents} >= $row->{amount_cents}
             ? 'refunded' : 'partially_refunded';
@@ -2588,8 +2090,8 @@ SQL
 
     # refund.updated for a refund _apply_refund_result held as pending. A
     # terminal answer is recorded as _apply_refund_result records any other,
-    # from what the refund was sent as; a succeeded one then discharges its
-    # capacity increment or marks its dropped seat processed. Returns the
+    # from what the refund was sent as; a succeeded one then discharges the
+    # increment it was sent for, if it was one. Returns the
     # status recorded, or nothing when the refund is not held here or is
     # still in flight. Once: the hold is released by the recording.
     method settle_pending_refund ($db, $refund) {
@@ -2603,15 +2105,12 @@ SQL
         my $held = $row && $row->{held} or return;
         my $key  = $held->{key} // '';
         my ($seq)        = $key =~ /\Arefund:capacity:\Q$id\E:(\d+)\z/;
-        my ($enrollment) = $key =~ /\Arefund:drop:\Q$id\E:(.+)\z/;
 
         $self->_apply_refund_result( $db, $refund, $held->{cents}, $held->{reason},
             defined $seq ? 1 : 0, $held->{key} );
 
         if ( ( $refund->{status} // '' ) eq 'succeeded' ) {
             $self->settle_refund_increment( $db, $seq, $refund ) if defined $seq;
-            $db->update( 'enrollments', { refund_status => 'processed' },
-                { id => $enrollment, payment_id => $id } ) if defined $enrollment;
         }
         else {
             # So a replay of this refund's first "pending" answer is not held again.
@@ -2627,46 +2126,6 @@ SQL
         }
         return $refund->{status};
     }
-
-    method add_line_item ($db, $args) {
-        $db = $db->db if $db isa Registry::DAO;
-        
-        die "Description required" unless defined $args->{description};
-        die "Amount required" unless defined $args->{amount_cents};
-
-        my $item = {
-            payment_id => $self->id,
-            enrollment_id => $args->{enrollment_id},
-            description => $args->{description},
-            amount_cents => $args->{amount_cents},
-            quantity => $args->{quantity} // 1,
-            # Which plan version set this price. Nullable: line items are also
-            # written for things no plan priced, and a historical row must not
-            # start failing because a plan family was pruned.
-            pricing_plan_id => $args->{pricing_plan_id},
-            # -json rather than encode_json: the latter hands UTF-8 bytes to a
-            # jsonb column and Postgres encodes them again (#485). Latent here
-            # today -- only child_id and session_id ride in this metadata, and
-            # the child's NAME goes in `description`, which is a text column --
-            # but that is a property of today's callers, not of the column.
-            metadata => { -json => $args->{metadata} // {} },
-        };
-        
-        $db->insert('payment_items', $item);
-    }
-    
-    method line_items ($db) {
-        $db = $db->db if $db isa Registry::DAO;
-        # ->expand, so Mojo::Pg decodes the jsonb column itself -- which is what
-        # DAO::Object::find does and what every other reader here relies on.
-        # This hand-decoded with decode_json instead, which decodes BYTES, while
-        # Postgres returns characters: it died with "Input is not UTF-8 encoded"
-        # on anything non-ASCII the moment the write side stopped storing
-        # double-encoded bytes (#485).
-        return $db->select( 'payment_items', '*',
-            { payment_id => $self->id } )->expand->hashes;
-    }
-    
 
     # status = 'failed', with its legality in the WHERE. Three call sites wrote
     # this: the two intent-creation failures and the retrieval failure. Each
@@ -2803,107 +2262,9 @@ SQL
         return $row->{token};
     }
 
-    # One child's share of a family cart.
-    #
-    # A payment is a cart, and refunding "the payment" because one child lost a
-    # seat returns every sibling's money too. The line items carry
-    # (child_id, session_id) in metadata -- calculate_enrollment_total writes
-    # both on every row -- so a child's share is the sum of the items matching
-    # that pair.
-    #
-    # Deliberately not payment_items.enrollment_id: line items are written
-    # before the charge and enrollments only exist after settlement, so that
-    # column cannot be populated at the natural write point.
-    #
-    # Refuses rather than defaulting. A silent fallback to the cart total is
-    # precisely the mistake this exists to prevent, and it is the expensive
-    # direction to be wrong in.
-    # Resolve one child's share, or flag it for a human and return undef.
-    #
-    # Wrapped in a SAVEPOINT because the callers run inside a transaction --
-    # Webhooks opens one, and process_payment_async opens one around the
-    # parent-return callback. A statement that fails at the DATABASE level
-    # (statement_timeout cancel, deadlock, serialization failure, a trigger)
-    # aborts that transaction, after which every further statement on the
-    # connection is refused. The catch's job is to write a manual-review flag,
-    # which is a statement, so without the savepoint the recovery path is itself
-    # refused: the real cause is replaced by "current transaction is aborted",
-    # no flag is written, and the warn never runs because it sits after the
-    # write. Three failures for one fault, and the evidence a human needs is the
-    # part destroyed.
-    #
-    # The guard is conditional because a savepoint outside a transaction is an
-    # error in its own right, and the tests -- like any autocommit caller --
-    # have no enclosing transaction. There, a failed statement poisons nothing
-    # and no savepoint is wanted.
-    #
-    # The warn comes FIRST. If the flag write fails for any reason, the cause
-    # has already reached the log.
-    method _share_or_flag ($db, $child_id, $session_id, $what) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        my $in_txn = !$db->dbh->{AutoCommit};
-        $db->query('SAVEPOINT registry_share_lookup') if $in_txn;
-
-        my $share;
-        try {
-            $share = $self->refund_share_for( $db, $child_id, $session_id );
-            $db->query('RELEASE SAVEPOINT registry_share_lookup') if $in_txn;
-        }
-        catch ($e) {
-            if ($in_txn) {
-                # ROLLBACK TO undoes the failed statement but LEAVES the
-                # savepoint defined; without the RELEASE a cart re-issuing the
-                # same name once per child stacks a subtransaction per failure.
-                $db->query('ROLLBACK TO SAVEPOINT registry_share_lookup');
-                $db->query('RELEASE SAVEPOINT registry_share_lookup');
-            }
-            warn "finalize_enrollment: unresolvable $what for child $child_id "
-               . "in session $session_id (payment $id): $e";
-            $self->flag_refund_manual_review( $db, $child_id, $session_id );
-        }
-        return $share;
-    }
-
-    method refund_share_for ($db, $child_id, $session_id) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        # COUNT as well as SUM: no matching line item and a matching one worth
-        # nothing are different answers, and only the first is an error.
-        my $row = $db->query(
-            q{SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS cents
-                FROM payment_items
-               WHERE payment_id = ?
-                 AND metadata->>'child_id'   = ?
-                 AND metadata->>'session_id' = ?},
-            $id, $child_id, $session_id
-        )->hash;
-
-        die "refund_share_for: no line item for child $child_id in session "
-          . "$session_id on payment $id\n"
-            unless $row->{n};
-
-        # Refuse a negative share HERE, where both accumulation sites route
-        # through it, rather than at the obligation writer. That writer guards
-        # the cart TOTAL, so one child's negative share silently cancelled
-        # another child's real debt: +5000 and -2000 recorded 3000, tripped no
-        # guard, wrote no manual-review flag and warned nobody, leaving the
-        # child who actually lost their seat under-refunded by 2000 with
-        # nothing to find. Reachable because PricingPlan's percentage_discount
-        # is unbounded and payment_items.amount_cents carries no CHECK.
-        # Dying here reaches the caller's catch, which flags for review.
-        die "refund_share_for: negative share $row->{cents} for child "
-          . "$child_id in session $session_id on payment $id\n"
-            if $row->{cents} < 0;
-
-        return $row->{cents};
-    }
-
-    # Money has moved for exactly two statuses: a completed payment, and one the
-    # capacity gate has marked refund_pending on its way to refunding it. The
-    # gate writes that status inside its transaction and calls a refund after
-    # the COMMIT, so a guard that only admits 'completed' means the refund it
-    # just decided on never reaches Stripe.
+    # Money has moved for exactly two statuses: a completed payment, and one
+    # marked refund_pending on its way to being refunded. A guard that only
+    # admits 'completed' would keep that refund from ever reaching Stripe.
     #
     # An allow-list rather than a widened deny-list: 'pending' and 'failed' rows
     # were never charged, and refunding one would send money that never arrived.
@@ -2938,7 +2299,7 @@ SQL
     # It covers those three and no more. An earlier version listed
     # refund_pending, refunded and partially_refunded too, which no writer
     # consulted and which contradicted the predicates the real refund writers
-    # use -- record_capacity_obligation and _apply_refund_result carry headroom
+    # use -- the increment writers and _apply_refund_result carried headroom
     # and increment conditions this table cannot express. A table that is half
     # documentation and half false is worse than a smaller true one, in the
     # place a future author will trust.
@@ -2956,7 +2317,7 @@ SQL
         # completed when the money lands. Refusing that leaves a charge Stripe
         # took sitting at 'failed' with completed_at NULL, outside
         # _refundable_status and so unrefundable forever, while
-        # finalize_enrollment still seats the child.
+        # the child's place is still booked.
         #
         # failed -> failed is legal because each decline must record its own
         # reason; refusing it showed the parent the previous card's error.
@@ -3136,131 +2497,6 @@ SQL
           $child->{first_name}, $child->{last_name};
     }
 
-    sub calculate_enrollment_total ($class, $db, $enrollment_data) {
-        my $total = 0;
-        my $items = [];
-        
-        # Import Session class
-        require Registry::DAO::Session;
-        require Registry::DAO::PricingPlan;
-
-        my $children = $enrollment_data->{children} // [];
-
-        # How many children are in THIS cart, which is the question a family or
-        # sibling plan's min_children asks. It was hardcoded to 1, so no family
-        # plan could ever be satisfied and the MVP's sibling discount was
-        # unreachable through the cart -- the plan type exists, the schema allows
-        # it, and nothing could ever qualify for it.
-        my $child_count = scalar @$children;
-
-        # The plans this cart is actually priced by, collected so the instalment
-        # offer can be decided from all of them together rather than per line.
-        my @plans;
-
-        # Calculate cost for each child-session pair
-        for my $child (@$children) {
-            my $child_key = $child->{id} || 0;
-            my $session_id = $enrollment_data->{session_selections}->{$child_key} 
-                          || $enrollment_data->{session_selections}->{all};
-            
-            next unless $session_id;
-            
-            my $session = Registry::DAO::Session->find($db, { id => $session_id });
-            next unless $session;
-
-            # The cheapest plan whose requirements this cart MEETS. get_best_price
-            # was written for exactly this and was not being called.
-            #
-            # Taking $pricing_plans->[0] charged whichever row Postgres happened
-            # to hand back first -- get_pricing_plans has no ORDER BY, so one cart
-            # could be priced differently between two runs. Worse, when that row
-            # was an early bird past its cutoff, calculate_price correctly
-            # returned undef and the child was then skipped altogether: no line
-            # item, nothing added to the total, and still sitting in
-            # enrollment_items. Enrolled, and charged nothing.
-            my ( $plan, $price_cents ) = Registry::DAO::PricingPlan->best_plan(
-                $db, $session_id,
-                { child_count => $child_count, date => time(), %$child }
-            );
-
-            if (defined $price_cents) {
-                $total += $price_cents;
-                push @plans, $plan if $plan;
-
-                # A nameless child still gets a line naming the session, rather
-                # than one that opens with a dangling separator.
-                my $label = _child_label($child);
-
-                push @$items, {
-                    description => $label
-                      ? "$label - " . $session->name
-                      : $session->name,
-                    amount_cents => $price_cents,
-                    # The plan VERSION this price came from. The pricing basis of
-                    # a charge was recorded nowhere: an amount does not say which
-                    # plan produced it, so neither a dispute nor a pricing
-                    # experiment could be settled after the fact.
-                    pricing_plan_id => $plan ? $plan->id : undef,
-                    metadata => {
-                        child_id => $child->{id},
-                        session_id => $session_id,
-                    }
-                };
-            }
-        }
-        
-        return {
-            total => $total,
-            items => $items,
-            schedule_options =>
-                _schedule_options( $db, $total, \@plans ),
-        };
-    }
-
-    # The ways this cart may be paid: always in full, and in instalments when
-    # every priced line agrees on the same schedule.
-    #
-    # Agreement is the rule because a cart is ONE charge. Offering instalments
-    # for the part of a cart that allows them would mean two Stripe objects, two
-    # failure modes and a statement no parent could read -- so a cart whose lines
-    # disagree is paid in full, which every plan permits.
-    sub _schedule_options ( $db, $total_cents, $plans ) {
-        my @options = ( { key => 'full', label => 'Pay in full',
-                          instalments => [ { amount_cents => $total_cents,
-                                             due_date     => undef } ] } );
-
-        # Nothing to split, and no plan to split it by.
-        return \@options unless $total_cents > 0 && @$plans;
-
-        my @declared = map { $_->payment_schedule } @$plans;
-        return \@options if grep { !defined } @declared;
-
-        # Identical terms, not merely "all present". Three instalments and four
-        # do not reconcile into a single schedule, and picking one of them would
-        # charge somebody terms they were not shown.
-        my $first = $declared[0];
-        for my $d (@declared) {
-            return \@options
-                unless $d->{count} == $first->{count}
-                    && $d->{cadence} eq $first->{cadence}
-                    && $d->{surcharge_pct} == $first->{surcharge_pct};
-        }
-
-        # Resolved through the plan, so the arithmetic that keeps every cent has
-        # exactly one home.
-        my $instalments = $plans->[0]->instalment_schedule($total_cents)
-            or return \@options;
-
-        push @options, {
-            key         => 'instalments',
-            label       => sprintf( 'Pay in %d %s instalments',
-                             $first->{count}, $first->{cadence} ),
-            instalments => $instalments,
-        };
-
-        return \@options;
-    }
-    
     # Async payment methods. These are what the web request path uses: a
     # blocking Stripe call inside the running IOLoop can never settle, because
     # Mojo::Promise::wait is a no-op once its loop is already running.

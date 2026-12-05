@@ -64,14 +64,25 @@ $ic->{entitlement}->mark_past_due( $db, 'in_stranger_1' );
 
 # Cross wiring that should never exist, and must show nothing if it does: the payer pays
 # for the stranger's child, and the stranger pays for the payer's child.
-my $cross_session = make_session( $db, name => 'Crossed Wires', days => ['2027-06-07'], teacher_id => $teacher->id );
-my $cross_offer   = session_offer( $db, $cross_session );
-book_child( $db, $cross_session, $cross_offer, $payer->id, $their_child->id );
-my $cross_session2 = make_session( $db, name => 'Crossed Wires Two', days => ['2027-06-07'], teacher_id => $teacher->id );
-book_child( $db, $cross_session2, session_offer( $db, $cross_session2 ), $stranger->id, $own_child->id );
+# Their days are past and marked present, so a read that ignored whose child it is would show them.
+my $attends = { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } };
+my $cross_session = make_session( $db, name => 'Crossed Wires', days => ['2020-06-01'], teacher_id => $teacher->id );
+my $cross_e = book_child( $db, $cross_session, session_offer( $db, $cross_session, policies => $attends ), $payer->id, $their_child->id );
+$cross_e->mark_day( $db, $cross_session->session_days($db)->[0]{id}, 'present', $teacher->id );
+my $cross_session2 = make_session( $db, name => 'Crossed Wires Two', days => ['2020-06-01'], teacher_id => $teacher->id );
+my $cross_e2 = book_child( $db, $cross_session2, session_offer( $db, $cross_session2, policies => $attends ), $stranger->id, $own_child->id );
+$cross_e2->mark_day( $db, $cross_session2->session_days($db)->[0]{id}, 'present', $teacher->id );
 
 join_tenant( $dao, $payer );
 authenticate_as( $t, $payer );
+
+subtest 'recent attendance lists only marks of the payer\'s own children' => sub {
+    is_deeply Registry::DAO::Family->recent_attendance( $db, $payer->id, 100 ), [],
+        'the payer paid for the stranger\'s child, and that child\'s mark is not theirs to see';
+    is_deeply [ map { $_->{session_name} } Registry::DAO::Family->recent_attendance( $db, $stranger->id, 100 )->@* ],
+        [ 'Their Secret Chess' ],
+        'the stranger sees their own child\'s mark, not the payer\'s child\'s under a booking they paid for';
+};
 
 subtest 'another parent child never appears' => sub {
     my $dash = Registry::DAO::Family->dashboard( $db, $payer->id );

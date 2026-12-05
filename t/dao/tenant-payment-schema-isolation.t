@@ -35,11 +35,11 @@ ok $tenant, 'tenant provisioned';
 
 # ---- structural assertions --------------------------------------------------
 # These must be green both before AND after the migration is written because
-# clone_schema copies all registry tables (including payments and
-# payment_items) at provisioning time.
+# clone_schema copies all registry tables (including payments) at
+# provisioning time.
 
 subtest 'payment tables exist in tenant schema' => sub {
-    for my $tbl (qw(payments payment_items)) {
+    for my $tbl (qw(payments)) {
         my ($row) = $db->select('information_schema.tables', ['table_name'], {
             table_schema => $slug,
             table_name   => $tbl,
@@ -48,8 +48,8 @@ subtest 'payment tables exist in tenant schema' => sub {
     }
 };
 
-subtest 'enrollments.payment_id FK references tenant payments table' => sub {
-    # Query pg_constraint to find the FK on enrollments(payment_id) in the
+subtest 'entitlements.payment_id FK references tenant payments table' => sub {
+    # Query pg_constraint to find the FK on entitlements(payment_id) in the
     # tenant schema and verify it references the tenant's own payments table
     # (not registry.payments).
     my $row = $db->query(q{
@@ -66,11 +66,11 @@ subtest 'enrollments.payment_id FK references tenant payments table' => sub {
         JOIN pg_namespace  ref_ns  ON ref_ns.oid  = ref_cl.relnamespace
         WHERE con.contype    = 'f'
           AND src_ns.nspname = $1
-          AND src_cl.relname = 'enrollments'
+          AND src_cl.relname = 'entitlements'
           AND att.attname    = 'payment_id'
     }, $slug)->hash;
 
-    ok $row, 'found enrollments.payment_id FK in tenant schema';
+    ok $row, 'found entitlements.payment_id FK in tenant schema';
     is $row->{ref_schema}, $slug,      'FK references tenant schema (not registry)';
     is $row->{ref_table},  'payments', 'FK references payments table';
 };

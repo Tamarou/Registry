@@ -13,6 +13,7 @@ use Registry::PriceOps::RevenueShare;
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Sessions qw(make_session session_offer);
 use Test::Registry::Helpers qw( join_tenant );
 use Test::Registry::SoloVersion qw( publish_solo_version );
 use Test::Registry::Fixtures;
@@ -54,17 +55,10 @@ my $project = $dao->create(Project => { status => 'published',
     notes => 'Platform for art educators',
     metadata => { registration_workflow => 'tenant-signup' },
 });
-my $session = $dao->create(Session => {
-    name => 'Get Started', slug => 'get-started-reg-test',
-    start_date => days_from_now(-30), end_date => days_from_now(3650),
-    status => 'published', capacity => 999999, metadata => {},
-});
-my $event = $dao->create(Event => {
-    time => days_from_now(-30) . ' 00:00:00', duration => 0,
-    location_id => $location->id, project_id => $project->id,
-    teacher_id => $teacher->id, capacity => 999999, metadata => {},
-});
-$session->add_events($dao->db, $event->id);
+my $session = make_session($dao->db, name => 'Get Started',
+    project_id => $project->id, location_id => $location->id, teacher_id => $teacher->id,
+    capacity => 999999, days => [ map { days_from_now($_) } 30 .. 32 ]);
+session_offer($dao->db, $session, price_cents => 0);
 
 # Load the registry landing page template into the DB
 my $template_content = Mojo::File->new($template_file)->slurp;

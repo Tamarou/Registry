@@ -341,8 +341,8 @@ subtest 'the revenue screen is behind the guard, and admits its gaps' => sub {
 };
 
 subtest 'the runbook queue is behind the guard, and names the family owed' => sub {
-    # #426 step 4. record_capacity_obligation recorded the debt and nothing
-    # read it, so a family could be waitlisted, owed their money, and invisible.
+    # #426 step 4. A refund debt was recorded and nothing read it, so a family
+    # could be owed their money and invisible.
     # The assertion that matters is that BOTH kinds of row reach the page: one
     # with money still owed, and one with nothing computably owed that is held
     # by an unresolved manual-review flag. A reader keyed on the money alone

@@ -224,79 +224,7 @@ subtest 'Family member relations' => sub {
     my $family = $child->family($db);
     is($family->id, $parent1->id, 'Family relation works');
 
-    # Enroll the child so the relation has a row to return
-    my $relation_session = Test::Registry::Fixtures::create_session($db, {
-        name => "Family Member Relations Session " . time(),
-    });
-    Registry::DAO::Enrollment->create($db, {
-        session_id       => $relation_session->id,
-        family_member_id => $child->id,
-        student_type     => 'family_member',
-        status           => 'active',
-    });
-
-    # Test enrollments relation
-    my $enrollments = $child->enrollments($db);
-    ok($enrollments, 'Can retrieve enrollments');
-    isa_ok($enrollments, 'ARRAY', 'Enrollments is array');
 };
-
-subtest 'Flexible enrollment architecture' => sub {
-    # Test the flexible enrollment architecture supporting multiple student types
-    my $session = Test::Registry::Fixtures::create_session($db, {
-        name => 'Flexible Enrollment Session',
-    });
-    
-    my $family_members = Registry::DAO::Family->list_children($db, $parent1->id);
-    
-    # Test family member enrollment
-    my $family_enrollment = Registry::DAO::Enrollment->create($db, {
-        session_id => $session->id,
-        family_member_id => $family_members->[0]->id,
-        student_type => 'family_member',
-        status => 'active',
-    });
-    
-    ok($family_enrollment, 'Can create family member enrollment');
-    ok($family_enrollment->family_member_id, 'Family member ID set');
-    ok($family_enrollment->parent_id, 'Parent ID auto-populated');
-    is($family_enrollment->student_id, $family_members->[0]->id, 'Student ID references family member');
-    ok($family_enrollment->is_family_member, 'Correctly identified as family member');
-    
-    # Test relationships
-    my $family_member = $family_enrollment->family_member($db);
-    is($family_member->id, $family_members->[0]->id, 'Can retrieve family member');
-    
-    my $parent = $family_enrollment->parent($db);
-    is($parent->id, $parent1->id, 'Can retrieve parent');
-    
-    my $student = $family_enrollment->student($db);
-    is($student->id, $family_members->[0]->id, 'Student method returns family member');
-    
-    # Test individual student enrollment (future use case)
-    my $individual_user = Test::Registry::Fixtures::create_user($db, {
-        username => 'individual_' . time(),
-        password => 'password123',
-        user_type => 'student',
-    });
-    
-    my $individual_enrollment = Registry::DAO::Enrollment->create($db, {
-        session_id => $session->id,
-        student_id => $individual_user->id,
-        student_type => 'individual',
-        parent_id => $individual_user->id, # Self-enrolled
-        status => 'active',
-    });
-    
-    ok($individual_enrollment, 'Can create individual enrollment');
-    ok($individual_enrollment->is_individual, 'Correctly identified as individual');
-    is($individual_enrollment->student_id, $individual_user->id, 'Student ID references user');
-    
-    # Test that different student types can coexist in same session
-    ok($family_enrollment->session_id eq $individual_enrollment->session_id, 
-       'Both enrollment types can exist in same session');
-};
-
 
 # family_id reaches SQL::Abstract as a WHERE value, where a hashref is an
 # OPERATOR rather than a value: { '!=' => $x } renders `family_id != ?` and

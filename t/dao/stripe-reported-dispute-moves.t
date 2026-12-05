@@ -114,7 +114,7 @@ sub dispute ( $type, $account, $intent, $status, $id = "dp_$intent" ) {
 # Posts $event signed to the Connect endpoint and runs whatever it queued.
 sub deliver ($event) {
     Test::Registry::StripeWebhook::post_connect( $t, {%$event} )->status_is(200);
-    $minion->perform_jobs;
+    $minion->perform_jobs_in_foreground;
 }
 
 subtest 'lost dispute ends entitlement and frees seats' => sub {
@@ -130,6 +130,13 @@ subtest 'lost dispute ends entitlement and frees seats' => sub {
     ok !$after->is_in_effect($adb), 'it is no longer in effect';
     is $occurrence->free_units($adb), 4, 'and its 2 seats are free';
 };
+
+# The warnings $code raises, which a test that expects one asserts rather than lets reach stderr.
+sub warned ($code) {
+    my @warned;
+    { local $SIG{__WARN__} = sub { push @warned, @_ }; $code->() }
+    return @warned;
+}
 
 sub count ( $table, $tdb = $adb ) { $tdb->query("SELECT count(*) FROM $table")->array->[0] }
 
@@ -243,7 +250,9 @@ subtest 'dispute after full refund keeps reason' => sub {
 
     my $event = dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_refd_$$", 'lost' );
     $event->{id} = "evt_refd_$$";
-    deliver($event);
+    my @warned = warned( sub { deliver($event) } );
+    like "@warned", qr/\AStripe dispute dp_pi_refd_$$ of 2000 cents on payment \S+ is more than its entitlements' remaining 0 cents; 0 applied\n\z/,
+        'Stripe disputing money already refunded is logged as the disagreement it is';
     my $after = reread($e);
     is $after->state,        'refunded',    'a later lost dispute leaves it refunded';
     is $after->ended_reason, "re_refd_$$",  'naming the refund';
@@ -374,8 +383,10 @@ subtest 'a lost dispute that leaves money paid keeps the booking' => sub {
     drive( move_run("evt_kb_$$") );
     is $e->refunded_cents($adb), 2000, 'a replay of the event takes back nothing more';
 
-    deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
-        id => "re_kb_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_kb_$$" } } } );
+    my @warned = warned( sub { deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
+        id => "re_kb_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_kb_$$" } } } ) } );
+    like "@warned", qr/\AStripe refund re_kb_$$ of 2000 cents on payment \S+ is more than its entitlements' remaining 0 cents; 0 applied\n\z/,
+        'and Stripe taking back more than was paid is logged';
     is $e->refunded_cents($adb), 2000, 'a refund of the same payment after its dispute takes back no more than was paid';
     is $e->paid_cents($adb), 4000, 'paid so far is unchanged';
     is reread($e)->state, 'active', 'and the booking stays';

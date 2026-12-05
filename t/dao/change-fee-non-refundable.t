@@ -50,6 +50,12 @@ sub refunded ( $intent, $id, $cents ) {
     event( 'ApplyStripeRefund', 'refund.updated',
         { id => $id, object => 'refund', amount => $cents, status => 'succeeded', payment_intent => $intent } );
 }
+# The warnings $code raises, which a test that expects one asserts rather than lets reach stderr.
+sub warned ($code) {
+    my @warned;
+    { local $SIG{__WARN__} = sub { push @warned, @_ }; $code->() }
+    return @warned;
+}
 sub told ($like) { $db->query( q{SELECT count(*) FROM notifications WHERE subject LIKE ?}, $like )->array->[0] }
 
 my $resource = Registry::DAO::Resource->create( $db, { name => 'Fee seats', kind => 'finite', capacity => 50 } );
@@ -95,7 +101,9 @@ subtest 'admins are told when a change fee goes back' => sub {
     is told($subject), $fee + 1, 'the admins are told a non-refundable change fee was refunded';
     is told('Stripe and Registry disagree%'), $differ, 'which is not a disagreement: the fee is the whole excess';
     refunded( 'pi_cfnr_b3', 're_cfnr_3', 1500 );
-    lost( 'pi_cfnr_b3', 'dp_cfnr_3', 1500 );
+    my @warned = warned( sub { lost( 'pi_cfnr_b3', 'dp_cfnr_3', 1500 ) } );
+    like "@warned", qr/\AStripe dispute dp_cfnr_3 of 1500 cents on payment \S+ is more than its entitlements' remaining 0 cents; 0 applied\n\z/,
+        'a dispute of money already refunded is logged as a disagreement';
     is told($subject), $fee + 1, 'and once per payment, replays and a later dispute included';
 
     my $f = changed(4);
@@ -105,7 +113,9 @@ subtest 'admins are told when a change fee goes back' => sub {
 
     my $g = changed(5);
     my $before = told('Stripe and Registry disagree%');
-    refunded( 'pi_cfnr_b5', 're_cfnr_5', 1800 );
+    @warned = warned( sub { refunded( 'pi_cfnr_b5', 're_cfnr_5', 1800 ) } );
+    like "@warned", qr/\AStripe refund re_cfnr_5 of 1800 cents on payment \S+ is more than its entitlements' remaining 1000 cents; 1000 applied\n\z/,
+        'and the disagreement is logged';
     is told('Stripe and Registry disagree%'), $before + 1, 'Stripe taking more than the fee beyond the place still disagrees';
     is $g->paid_cents($db), 2000, 'and the place loses only the 1000';
 };
@@ -133,7 +143,9 @@ subtest 'a fee taken back over two refunds never disagrees' => sub {
     is told('%non-refundable change fee%'), $fee + 1, 'the admins are told once, for the first fee taken';
     is told('Stripe and Registry disagree%'), $differ, 'the totals match Stripe, so no disagreement';
     is $e->paid_cents($db), 2000, 'the place lost only the 1000';
-    refunded( 'pi_cfnr_b8', 're_cfnr_8c', 100 );
+    my @warned = warned( sub { refunded( 'pi_cfnr_b8', 're_cfnr_8c', 100 ) } );
+    like "@warned", qr/\AStripe refund re_cfnr_8c of 100 cents on payment \S+ is more than its entitlements' remaining 0 cents; 0 applied\n\z/,
+        'and it is logged';
     is told('Stripe and Registry disagree%'), $differ + 1, 'a take-back beyond the whole fee still disagrees';
 };
 

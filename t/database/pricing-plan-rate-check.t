@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: A plan rate written straight into SQL meets the rule PricingPlan->create enforces.
+# ABOUTME: A plan rate written straight into SQL meets the rate rule the table itself enforces.
 # ABOUTME: A fraction from 0 to 1 with at most 4 decimals, in every schema; the deploy refuses rows that break it.
 use 5.42.0;
 use lib qw(lib t/lib);

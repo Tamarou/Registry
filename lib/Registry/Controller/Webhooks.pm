@@ -477,10 +477,6 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
         return unless $self->_claim_event( $db, $event );
 
-        # Set inside the transaction, acted on after it: the id of a payment the
-        # capacity gate demoted and now owes a refund.
-        my $refund_for;
-
         # Set when a superseded intent was paid: the refund owed, after COMMIT.
         my $superseded;
 
@@ -496,7 +492,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             # One-time program payment finalized by Stripe (e.g. 3DS/redirect
             # cards confirmed off-site). Idempotent with the parent-return path.
             if ($event->{type} eq 'payment_intent.succeeded') {
-                $refund_for = $self->_process_payment_intent_succeeded($db, $event,
+                $self->_process_payment_intent_succeeded($db, $event,
                     \$superseded, \$continue_run);
             }
             else {
@@ -553,8 +549,6 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
                { payment_id => $payment, payment_intent_id => $intent } );
             return $self->render(status => 200, text => 'OK');
         }
-        return $self->_settle_owed_refund($dao, $slug, $refund_for) if $refund_for;
-
         $self->render(status => 200, text => 'OK');
     }
 
@@ -790,117 +784,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         return $applied eq 'ended' ? Registry::DAO::Payment->find( $db, { id => $row->{id} } )->entitlement_id : undef;
     }
 
-    # Refund what the capacity gate demoted, after its transaction committed.
-    #
-    # On a tenant-scoped DAO, not the transaction's handle. The search_path
-    # override was transaction-local and is gone by now, so this handle is back
-    # on registry -- and settle_refund_increment writes the status itself, inside
-    # its own ->then, on whatever handle it was given. Unqualified, that write
-    # would hit registry.payments, match no rows, and return quietly while
-    # Stripe had already refunded the customer. connect_schema hands back a
-    # connection whose search_path Mojo::Pg set when it opened it.
-    #
-    # Always renders 2xx. A refund failure on an already-committed settlement
-    # must not answer Stripe with a 500: the retry would hit the dedup claim and
-    # be acknowledged as a duplicate, so the refund would never be retried
-    # anyway -- and repeated 500s on successful deliveries are how an endpoint
-    # gets disabled. The row stays refund_pending for the runbook to find.
-    method _settle_owed_refund ($dao, $slug, $payment_id) {
-        my $tdao = ( $slug && $slug ne 'registry' ) ? $dao->connect_schema($slug) : $dao;
-        my $tdb  = $tdao->db;
-
-        require Registry::DAO::Payment;
-        my $payment = Registry::DAO::Payment->find($tdb, { id => $payment_id });
-
-        unless ($payment) {
-            $self->app->log->error(
-                "capacity refund: payment $payment_id vanished after commit");
-            return $self->render(status => 200, text => 'OK');
-        }
-
-
-        # Started from a resolved promise so a *synchronous* throw becomes a
-        # rejection this chain's ->catch can see. refund_async dies before
-        # returning a promise in several real ways -- the status guard, a
-        # missing intent id, stripe_client refusing a live key or failing SSL
-        # init -- and a bare ->catch on the returned promise never sees any of
-        # them. The exception escapes the action and Mojolicious renders a 500
-        # on an already-committed settlement, which is precisely what the
-        # always-2xx rule below exists to prevent.
-        # One Stripe call per unsettled increment, each for its own amount under
-        # its own key -- never the accumulated balance under a key that changes
-        # as the balance grows, which is how one debt got paid twice. Sequenced
-        # rather than concurrent so a failure stops the chain with the remaining
-        # increments still owed and still retryable.
-        # Inside the ->then, not above it. unsettled_refund_increments casts
-        # jsonb the runbook now invites operators to hand-edit, so it can throw
-        # -- and above the resolve that exception escapes the action, after
-        # render_later and after the COMMIT, producing exactly the 500 on an
-        # already-committed settlement that the always-2xx rule below exists to
-        # prevent.
-        #
-        # The work queue is the predicate, in both callers. An earlier version
-        # gated here on refund_owed_cents while the workflow step gated on the
-        # queue; they agree only while the invariant holds, and a migration bug
-        # produced precisely the row where they disagreed.
-        return Mojo::Promise->resolve->then(sub {
-            my $due = $payment->unsettled_refund_increments($tdb);
-            return unless $due && @$due;
-
-            my $chain = Mojo::Promise->resolve;
-            for my $inc (@$due) {
-                $chain = $chain->then(sub {
-                    $payment->refund_async($tdb, {
-                        amount_cents    => $inc->{cents},
-                        reason          => 'requested_by_customer',
-                        idempotency_key => $payment->capacity_refund_key($inc->{seq}),
-                        # settle_refund_increment owns the status for an increment;
-                        # said rather than inferred from the key (#286).
-                        increment => 1,
-                    })->then(sub ($refund) {
-                        # Still owed until refund.updated settles it.
-                        return $refund if Registry::DAO::Payment->refund_is_pending($refund);
-                        # Settled per increment, so a partial success is kept.
-                        # Discharging the whole obligation on one response is
-                        # how a debt that grew mid-flight got erased.
-                        # A zero-row settle is indistinguishable from success
-                        # otherwise: Stripe has paid and the increment is still
-                        # due, with nobody told.
-                        $payment->settle_refund_increment($tdb, $inc->{seq}, $refund)
-                            or $self->app->log->error(
-                                "capacity refund: settling increment $inc->{seq} of "
-                              . "payment $payment_id matched no row after Stripe paid");
-                        return $refund;
-                    });
-                });
-            }
-            return $chain;
-        })->then(sub {
-            $self->render(status => 200, text => 'OK');
-        })->catch(sub ($err) {
-            # Say whether anything was sent. 'not_sent' is certain -- no
-            # request was dispatched, so no money moved -- and it spares the
-            # operator the runbook's list-refunds-from-Stripe step, which
-            # exists only because the row could not answer that question.
-            my $class = Registry::DAO::Payment->classify_refund_failure($err);
-            $payment->record_refund_failure( $tdb, $err );
-
-            $self->app->log->error(
-                "capacity refund failed for payment $payment_id "
-              . "($class, nothing was sent to Stripe): $err")
-                if $class eq 'not_sent';
-            $self->app->log->error(
-                "capacity refund failed for payment $payment_id "
-              . "($class, the refund may or may not have been taken): $err")
-                if $class ne 'not_sent';
-            $self->render(status => 200, text => 'OK');
-        });
-    }
-
     # Finalize a one-time program payment when Stripe confirms the intent. This
     # is the safety net for cards finalized off-site (3DS / redirect) where the
-    # parent may never return to the success page. finalize_enrollment is
-    # idempotent, so this is safe alongside the parent-return callback.
+    # parent may never return to the success page. It completes the payment
+    # row once, so it is safe alongside the parent-return callback.
     # $db arrives inside the caller's transaction with search_path already
     # pointing at the tenant, so every unqualified name below resolves there.
     # $superseded, if given, is set when the intent is one this row replaced.
@@ -971,8 +858,8 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             unless defined $stored && defined $intent->{id} && $intent->{id} eq $stored;
 
         # The intent's captured amount must match the payment row before the
-        # enrollment snapshot is granted: a stale intent completing after a
-        # cart refresh must not enroll the new cart against the old charge.
+        # booking is granted: a stale intent completing after a cart refresh
+        # must not book the new cart against the old charge.
         # Dying releases the dedup claim, so Stripe retries and a healed row
         # finalizes on a later delivery. Events without an amount (internal
         # fixtures) pass; real Stripe events always carry one.
@@ -996,9 +883,9 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         }
 
         # "Not completed" is not the same question as "not settled". A refunded
-        # or refund_pending row reaching mark_completed here is the double-refund
-        # path: re-completed, re-demoted by the capacity gate below, and refunded
-        # again. Redelivery makes this reachable without any concurrency, because
+        # or refund_pending row reaching mark_completed here would be completed
+        # over money that went back. Redelivery makes this reachable without any
+        # concurrency, because
         # a retry carries a different event id and the dedup claim lets it past.
         # The write decides, and says so if it refuses. The _money_has_moved
         # test above it and mark_completed's own predicate answer the same
@@ -1013,8 +900,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         # the row, so a redelivery or a later event cannot overwrite it.
         if ( $payment->mark_completed( $db, $intent->{id}, $intent->{payment_method} ) ) {
             $payment->record_platform_fee( $db, $intent );
-            # Only a payment quoted under offer versions: an enrollment
-            # cart's run is finished by the parent, and its enrollment just below.
+            # Only a payment quoted under offer versions has a run to continue.
             $$continue_run = $meta->{workflow_run_id}
                 if $payment->is_quoted && $meta->{workflow_run_id};
         }
@@ -1022,53 +908,6 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             $self->app->log->info(
                 "payment $payment_id not completed from status @{[ $payment->status ]}");
         }
-
-        # Non-zero when the capacity gate demoted someone: the caller refunds
-        # after the COMMIT. Returns the payment id rather than the amount so the
-        # post-COMMIT step re-reads the committed row instead of trusting a
-        # value carried across the transaction boundary.
-        $payment->finalize_enrollment($db);
-
-        # Gate on the row's persisted obligation, not on what this pass alone
-        # computed. An earlier delivery can have recorded a debt whose refund
-        # failed; this pass may demote nobody new and still owe it.
-        #
-        # NOT because redelivery retries it. Earlier comments here claimed
-        # "Stripe's own redelivery becomes the retry, the only automated retry
-        # there is" -- that is false and measured false: the dedup claim is on
-        # stripe_event_id and commits WITH the settlement, so a redelivery of
-        # the same event is refused above before this is reached. Only a
-        # DIFFERENT event on the same payment reaches here. Until Leg 3's
-        # ProcessRefunds exists, a failed capacity refund waits for the runbook.
-        # The runbook says so correctly; this file said the opposite.
-        my $settled = Registry::DAO::Payment->find($db, { id => $payment_id });
-
-        # The work queue, not the balance -- the same predicate
-        # _settle_owed_refund uses. Round 1 unified the two callers one frame
-        # too shallow: this gate decides whether the settle runs at all, and it
-        # still read the balance. A row whose balance was zeroed while
-        # increments remained due is then invisible to a later event that would
-        # otherwise have carried the refund.
-        #
-        # jsonb_array_length, not unsettled_refund_increments: this runs INSIDE
-        # the settlement transaction, and that method casts (e->>'cents')::int
-        # over jsonb the runbook lets operators hand-edit. A non-numeric value
-        # there would throw here, roll back a captured charge with no
-        # enrollments, and take the dedup claim with it -- so every retry
-        # reproduces it.
-        #
-        # A length test still raises on a non-array, so the real guarantee is
-        # payments_refund_increments_is_array, which makes that state
-        # unrepresentable. This predicate is cheap and cast-free; the constraint
-        # is what makes it safe.
-        return undef unless $settled;
-        my $due = $db->query(
-            q{SELECT 1 FROM payments
-               WHERE id = ?
-                 AND ( refund_owed_cents > 0
-                       OR jsonb_array_length(refund_increments) > 0 )},
-            $payment_id )->rows;
-        return $due ? $payment_id : undef;
     }
 
     # Connect sends account.updated when a connected account's capabilities
