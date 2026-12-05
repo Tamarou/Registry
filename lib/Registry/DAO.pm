@@ -159,6 +159,10 @@ class Registry::DAO {
             }
         }
 
+        # A studio whose Solo version was granted without a copy (a migration
+        # moved it) or before the workflow existed gets the copy now.
+        Registry::DAO::Tenant->copy_granted_workflows( $self->db ) if $schema eq 'registry';
+
         return $output unless $verbose;
     }
 }
