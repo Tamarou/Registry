@@ -49,7 +49,7 @@ class Registry::DAO::Project :isa(Registry::DAO::Object) {
     }
 
     sub create ( $class, $db, $data ) {
-        $data->{slug} //= lc( $data->{name} =~ s/\s+/_/gr );
+        $data->{slug} //= lc( $data->{name} =~ s/\s+/_/gr ) if defined $data->{name};
         
         # Encode metadata as JSON if it's a hashref
         if (exists $data->{metadata} && ref $data->{metadata} eq 'HASH') {
