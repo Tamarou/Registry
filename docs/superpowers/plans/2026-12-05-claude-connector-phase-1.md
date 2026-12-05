@@ -64,6 +64,7 @@
 18. **`origins`** (DNS-rebinding guard): `https://claude.ai`, the canonical origin, and the request's own origin. A request without `Origin` (server to server) passes, as the SDK does.
 19. **Observability.** One `info` line per MCP tool call: `mcp tool=<name> user=<id> client=<client_id> ms=<n> outcome=<ok|refused|error>`. Never arguments, never tokens.
 20. **Help text.** `/admin/connections` shows the connector URL to paste into claude.ai (`<canonical origin>/mcp`) above the list of connected apps.
+21. **Authenticated requests get a higher limit (perigrin, Question 10).** A request that authenticates a person is counted against that person (`person:<tenant slug>:<user id>`, 300 a minute), not its IP, so studios behind claude.ai's shared addresses do not share a bucket. A credential buys that tier only after it is checked: the bearer path and session auth run first, then the limit. A credential the database knows but can't use (an expired or revoked token, an expired API key) still counts against its person, so claude.ai retrying a stale token never spends the shared IP's budget. A credential the database doesn't know is counted per IP (`badcred:<ip>`, 100 a minute), and once an IP is over that, its credential-bearing requests get 429 before any lookup. Paths that issue credentials (`@AUTH_PATHS`, including `oauth/token` and `oauth/register`) stay 10 a minute per IP whatever the request carries. Anonymous requests are unchanged.
 
 ---
 
@@ -638,6 +639,54 @@ subtest 'each call is logged without arguments or the token' => sub { ... };    
 - [ ] **Step 4: Run it, then `carton exec prove -l t/controller/ t/security/`.** Expected: PASS.
 - [ ] **Step 5: Commit** `POST /mcp serves read tools as the token's person in the host's tenant`.
 
+### Task 11b: Authenticated requests get their own, higher rate limit (TIER_2)
+
+**Files:**
+- Modify: `lib/Registry/Middleware/RateLimit.pm` (new `$AUTHENTICATED_LIMIT = 300`, `$BAD_CREDENTIAL_LIMIT = 100`; `limited` defers credential-bearing requests; new `limited_after_auth`), `lib/Registry.pm` (a `before_dispatch` registered with the limiter, `:965-975`, so it runs after the auth hook at `:482`; the bearer path and session auth stash `rate_limit.person` and `rate_limit.bad_credential`), `lib/Registry/DAO/OAuthToken.pm` (`owner_of`)
+- Test: `t/unit/rate-limit-authenticated.t`
+
+**Interfaces:**
+- Consumes: Task 11's bearer path; `ApiKey->find_by_plaintext` (returns expired keys too); Task 3's token table.
+- Produces:
+  - `OAuthToken->owner_of($db, $plaintext) -> $user_id|undef`: the person behind any token row with that hash, whatever its state. Used only for counting; it authenticates nothing.
+  - `RateLimit->limited($c)`: for a path in `@AUTH_PATHS`, per IP at `$AUTH_LIMIT` as today. Otherwise, a request carrying `Authorization: Bearer` or a session `user_id` is not counted here; it is refused 429 only when `badcred:<ip>` is already over `$BAD_CREDENTIAL_LIMIT` (checked without incrementing). Anything else is per IP at `$GENERAL_LIMIT` as today.
+  - `RateLimit->limited_after_auth($c)`: does nothing for requests `limited` already counted. If the stash has `rate_limit.person`, counts `person:<tenant>:<id>` at `$AUTHENTICATED_LIMIT`. If the stash has `rate_limit.bad_credential`, counts `badcred:<ip>` at `$BAD_CREDENTIAL_LIMIT`. Otherwise (a session cookie naming no live user), counts the IP at `$GENERAL_LIMIT`. A request already rendered (a 401 from the bearer path) is still counted, and nothing is rendered over it.
+  - The bearer path stashes `rate_limit.person` for a valid credential and for a known but unusable one (`ApiKey` found but expired; `OAuthToken->owner_of` defined), and `rate_limit.bad_credential => 1` for an unknown one. Session auth stashes `rate_limit.person` when it stashes `current_user`.
+
+- [ ] **Step 1: Write the failing test** (each subtest sets `local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0` and a fresh app)
+
+```perl
+# t/unit/rate-limit-authenticated.t
+subtest 'a token holder keeps going past the per-IP limit' => sub {
+    mcp_ok( $t, $h, $at ) for 1 .. $GENERAL_LIMIT + 20;              # one IP, all 200
+};
+subtest 'two people behind one address have separate budgets' => sub {
+    mcp_ok( $t, $h, $admin_at ) for 1 .. $AUTHENTICATED_LIMIT;
+    mcp_ok( $t, $h, $staff_at );                                     # still 200
+    $t->post_ok( '/mcp' => { Host => $h, Authorization => "Bearer $admin_at" } => json => $list )->status_is(429)->header_exists('Retry-After');
+};
+subtest 'a signed-in browser session is counted against its person' => sub {
+    authenticate_as( $t, $admin ); $t->get_ok('/admin/dashboard')->status_is(200) for 1 .. $GENERAL_LIMIT + 20;
+};
+subtest 'an expired or revoked token counts against its person, not the address' => sub {
+    $t->post_ok( '/mcp' => { Host => $h, Authorization => "Bearer $revoked" } => json => $list )->status_is(401) for 1 .. $BAD_CREDENTIAL_LIMIT + 5;
+    mcp_ok( $t, $h, $other_at );                                      # same IP, another person: 200
+};
+subtest 'unknown tokens are counted per address and then refused before lookup' => sub {
+    $t->post_ok( '/mcp' => { Host => $h, Authorization => 'Bearer roa_' . 'x' x 43 } => json => $list )->status_is(401) for 1 .. $BAD_CREDENTIAL_LIMIT;
+    $t->post_ok( '/mcp' => { Host => $h, Authorization => "Bearer $at" } => json => $list )->status_is(429);   # even a good token, from that address, this window
+};
+subtest 'credential-issuing paths stay at 10 a minute per address, signed in or not' => sub {
+    authenticate_as( $t, $admin ); token_request() for 1 .. 10; token_request_is(429);
+};
+subtest 'anonymous requests keep the per-address limit' => sub { ... };   # $GENERAL_LIMIT + 1 -> 429
+```
+
+- [ ] **Step 2: Run it**: `carton exec prove -l t/unit/rate-limit-authenticated.t`. Expected: FAIL.
+- [ ] **Step 3: Implement** as the Interfaces say. Update the limiter's ABOUTME and the comment at `lib/Registry.pm:965-969`: authenticated requests now pass the auth hook before they are counted.
+- [ ] **Step 4: Run it, then `carton exec prove -l t/unit/rate-limit*.t t/unit/provisioning-rate-limit.t t/controller/ t/security/`.** Expected: PASS.
+- [ ] **Step 5: Commit** `Authenticated requests are rate-limited per person, not per address`.
+
 ### Task 12: One revenue ledger by period, and revenue_summary (TIER_2)
 
 **Files:**
@@ -913,6 +962,6 @@ Not a CI test. It is the gate for telling studios about the connector. It runs a
 7. **Public clients only.** The plan answers every registration as `token_endpoint_auth_method: none`, as the spec's table implies, and stores no client secrets. If the release gate shows claude.ai insists on a secret, that is a follow-up task.
 8. **CORS.** Only the metadata documents send `Access-Control-Allow-Origin`. The spec's end-to-end check mentions proving CORS; the plan assumes claude.ai calls registration, token and `/mcp` server-side.
 9. **The SDK's protocol path.** MCP 0.15 speaks revision 2026-07-28 and answers older clients' `initialize` through `MCP::Server::Legacy`, which its own docs say "will be removed in a future release". claude.ai uses that path today. The README also calls dynamic client registration deprecated in that revision, in favour of Client ID Metadata Documents. The exact pin (Task 1) holds 0.15; upgrading is a deliberate change.
-10. **The rate limit is per IP.** `/oauth/token` and `/oauth/register` get the login tier (10 a minute per IP). claude.ai's requests come from a few Anthropic egress addresses, so many studios refreshing at once could share one bucket and see 429s. Accept for phase 1, or give those paths a higher tier?
+10. **Decided (perigrin, 2026-12-05): authenticated requests get a higher limit.** See call 21 and Task 11b. `/oauth/token` and `/oauth/register` still get the login tier (10 a minute per IP): at one refresh an hour per studio, that holds about 600 studios per claude.ai address.
 11. **The spec's "public price from `free_for_public`".** `free_for_public` returns seats, not a price (`lib/Registry/DAO/Resource.pm:302-307`). Task 14 takes prices from `OfferVersion->choosable_for` and open seats from `capacity - committed_units`, as the spec's Revenue section says. It also uses no `free_for_public`, because that method returns 0 whenever a child waits.
 12. **What "upcoming" means for `booked_revenue`.** Owed instalments belong to bookings that may have started already (a term in progress still owes). The plan counts every pending or failed instalment row, grouped by program, rather than only programs not yet begun.
