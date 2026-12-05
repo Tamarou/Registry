@@ -58,6 +58,11 @@ $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug =>
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'complete' } ), {} );
 $db->query('SET search_path = registry, public');
 
+# A tenant signed up before retire-registry-storefront-session carries both keys in a copied
+# type (default_price never was in a config; here so the strip of each key can fail).
+$db->query(q{UPDATE sacp.program_types
+                SET config = config || '{"default_price": 300, "enrollment_rules": {"same_session_for_siblings": true}}'::jsonb
+              WHERE slug = 'afterschool'});
 is(run_seed(), 0, 'seed script runs without error after signup');
 
 subtest 'signup tenant holds solo' => sub {

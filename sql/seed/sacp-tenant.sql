@@ -64,8 +64,9 @@ INSERT INTO program_types (slug, name, config) VALUES
         '{"session_pattern": "one_time"}'::jsonb),
     ('birthday-party','Birthday Party',
         '{"session_pattern": "one_time", "default_capacity": 15}'::jsonb)
--- The program-types migration already gave every tenant afterschool and summer-camp,
--- with the enrollment_rules key nothing reads; take it out, leave the rest as Victoria has it.
+-- Signup copied registry's program types into sacp, and a tenant signed up before
+-- retire-registry-storefront-session carries the enrollment_rules key nothing reads;
+-- take that and default_price out, leave the rest as Victoria has it.
 ON CONFLICT (slug) DO UPDATE
 SET config = program_types.config - 'enrollment_rules' - 'default_price';
 
