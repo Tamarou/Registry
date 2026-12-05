@@ -476,9 +476,10 @@ TDD throughout. The existing suite stays at 100%.
   admin dashboard's numbers on the same seed data.
 - **Data-minimization tests:** no phase-1 tool's output contains seeded
   family member names, birth dates or contact details.
-- **End-to-end:** a Playwright or manual check that claude.ai can add the
-  connector against a staging tenant, sign in, and call a tool. This proves
-  DCR, the metadata and CORS against the real client.
+- **End-to-end:** a manual check that claude.ai can add the connector
+  against a test tenant on production, sign in, and call a tool. This proves
+  DCR, the metadata and CORS against the real client. Before that, the same
+  flow by hand with Claude Code against a local Registry.
 
 ## Left to the builder
 
@@ -495,8 +496,16 @@ TDD throughout. The existing suite stays at 100%.
 ## Open risks
 
 - **The MCP SDK is young** (0.15). Pin the version in `cpanfile.snapshot`.
-  Confirm early, with a spike against claude.ai, that its protected-resource
-  and 401 behaviour satisfy claude.ai's connector flow.
+- **There is no staging environment** (perigrin, 2026-12-05), and claude.ai
+  can only reach a public HTTPS host. So the early check is local:
+  - automated tests drive the whole OAuth and MCP flow as claude.ai would
+    (metadata discovery, 401 with `resource_metadata`, dynamic registration,
+    PKCE, token, tool call);
+  - perigrin can repeat it by hand with Claude Code, which connects to a
+    remote MCP server over OAuth, against a local Registry.
+
+  The claude.ai check comes last, against a test tenant on production, and
+  is the release gate for telling studios about the connector.
 - **claude.ai's DCR and redirect URI behaviour** is defined by Anthropic and
   may change. The end-to-end check is the guard.
 - **Custom domains.** A tenant that adds a custom domain after connecting
