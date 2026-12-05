@@ -47,10 +47,13 @@ BEGIN
     END IF;
 END $$;
 
--- The stored workflows, in registry and every tenant: runs, then steps, then the workflow.
+-- The stored workflows, in registry and every tenant: runs, then steps, then the workflow;
+-- then the templates and outcome definitions only they used (as Tenant::_drop_workflow_copy does).
 DO $$
 DECLARE
     s name;
+    tpls uuid[];
+    ods uuid[];
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -70,6 +73,20 @@ BEGIN
             DELETE FROM %1$I.workflow_runs
              WHERE workflow_id IN (SELECT w.id FROM %1$I.workflows w JOIN retired_workflows d ON d.slug = w.slug)
         $f$, s);
+        -- Rows the retired steps use, and templates named for a retired workflow.
+        EXECUTE format($f$
+            SELECT coalesce(array_agg(DISTINCT id), '{}') FROM (
+                SELECT st.template_id AS id FROM %1$I.workflow_steps st
+                  JOIN %1$I.workflows w ON w.id = st.workflow_id JOIN retired_workflows d ON d.slug = w.slug
+                UNION
+                SELECT t.id FROM %1$I.templates t JOIN retired_workflows d ON t.name LIKE d.slug || '/%%') x
+             WHERE id IS NOT NULL
+        $f$, s) INTO tpls;
+        EXECUTE format($f$
+            SELECT coalesce(array_agg(DISTINCT st.outcome_definition_id), '{}') FROM %1$I.workflow_steps st
+              JOIN %1$I.workflows w ON w.id = st.workflow_id JOIN retired_workflows d ON d.slug = w.slug
+             WHERE st.outcome_definition_id IS NOT NULL
+        $f$, s) INTO ods;
         EXECUTE format($f$
             DELETE FROM %1$I.workflow_steps
              WHERE workflow_id IN (SELECT w.id FROM %1$I.workflows w JOIN retired_workflows d ON d.slug = w.slug)
@@ -77,6 +94,14 @@ BEGIN
         EXECUTE format($f$
             DELETE FROM %1$I.workflows WHERE slug IN (SELECT slug FROM retired_workflows)
         $f$, s);
+        EXECUTE format($f$
+            DELETE FROM %1$I.templates t WHERE t.id = ANY($1)
+               AND NOT EXISTS (SELECT 1 FROM %1$I.workflow_steps st WHERE st.template_id = t.id)
+        $f$, s) USING tpls;
+        EXECUTE format($f$
+            DELETE FROM %1$I.outcome_definitions o WHERE o.id = ANY($1)
+               AND NOT EXISTS (SELECT 1 FROM %1$I.workflow_steps st WHERE st.outcome_definition_id = o.id)
+        $f$, s) USING ods;
     END LOOP;
 END $$;
 

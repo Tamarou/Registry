@@ -811,12 +811,10 @@ class Registry :isa(Mojolicious) {
         # names in a different placeholder. Closed by default: a slug with no
         # row in this tenant's schema (never registry's row instead), or a row
         # with no roles and no public mark, is refused 403 for everyone.
-        # The public set stays open-ended without a list here: a project's
-        # registration_workflow metadata aims the storefront at whichever
-        # workflow the tenant chose, and that workflow is reachable because its
-        # YAML carries the public mark (session-checkout does; it
-        # creates the visitor's account partway through, so even a login
-        # would be wrong). Returns true when the request may proceed.
+        # The public set stays open-ended without a list here: a workflow is
+        # reachable by anyone because its YAML carries the public mark
+        # (session-checkout does; it creates the visitor's account partway
+        # through, so even a login would be wrong). Returns true when the request may proceed.
         # Before any of that, the request's tenant must hold the run right
         # (Entitlement->tenant_may_run, registry's live rows), whoever is
         # asking: a copy without one is refused, and so is any lookup that errors.

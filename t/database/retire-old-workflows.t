@@ -105,6 +105,50 @@ subtest 'no retired workflow rows remain in any schema' => sub {
     undef $db;
 };
 
+subtest 'no retired templates or outcome definitions remain' => sub {
+    my ( $pg, $db ) = at_parent();
+    my $v3 = solo_current($db);
+    tenant_holding( $db, $v3->{id}, 'form_studio' );
+    my $json = '{"fields": []}';
+    for my $schema ( 'registry', 'form_studio' ) {
+        my $q = sub ($sql) { $sql =~ s/\$S/"$schema"/gr };
+        # Used by retired steps alone, or named for a retired workflow and used by none.
+        my $tpl_of = sub ( $name, $slug ) {
+            $db->query( $q->(q{INSERT INTO $S.templates (name, slug, content) VALUES (?, ?, 'x') RETURNING id}), $name, $slug )->array->[0];
+        };
+        my $gone_tpl   = $tpl_of->( 'pricing-plan-creation/plan-basics', 'pricing-plan-creation-plan-basics' );
+        my $unused_tpl = $tpl_of->( 'summer-camp-registration/landing',  'summer-camp-registration-landing' );
+        my $kept_tpl   = $tpl_of->( 'session-checkout/shared',           'session-checkout-shared' );
+        my $shared_tpl = $tpl_of->( 'pricing-plan-creation/shared',      'pricing-plan-creation-shared' );
+        my $od = sub ($name) {
+            $db->query( $q->(q{INSERT INTO $S.outcome_definitions (name, schema) VALUES (?, ?::jsonb) RETURNING id}), $name, $json )->array->[0];
+        };
+        my $gone_od   = $od->('Plan Basics');
+        my $shared_od = $od->('Shared Form');
+        my $loose_od  = $od->('Unreferenced Form');
+
+        for my $slug ( 'pricing-plan-creation', 'session-checkout' ) {
+            my $wf = $db->query( $q->(q{INSERT INTO $S.workflows (slug, name, first_step) VALUES (?, ?, 'one') RETURNING id}), $slug, $slug )->array->[0];
+            my $retired = $slug eq 'pricing-plan-creation';
+            $db->query( $q->(q{INSERT INTO $S.workflow_steps (slug, workflow_id, template_id, outcome_definition_id) VALUES ('one', ?, ?, ?)}),
+                $wf, $retired ? ( $gone_tpl, $gone_od ) : ( $kept_tpl, $shared_od ) );
+            # A retired step and a surviving one both use the shared rows.
+            $db->query( $q->(q{INSERT INTO $S.workflow_steps (slug, workflow_id, template_id, outcome_definition_id) VALUES ('two', ?, ?, ?)}),
+                $wf, $shared_tpl, $shared_od );
+        }
+    }
+
+    lives_ok { deploy($pg) } 'the deploy runs';
+    for my $schema ( 'registry', 'form_studio' ) {
+        is_deeply $db->query( qq{SELECT name FROM "$schema".templates WHERE name ~ '^(pricing-plan-creation|summer-camp-registration|session-checkout)/' ORDER BY name} )->arrays->flatten->to_array,
+            [ 'pricing-plan-creation/shared', 'session-checkout/shared' ],
+            "$schema keeps only the templates a surviving step uses";
+        is_deeply $db->query( qq{SELECT name FROM "$schema".outcome_definitions WHERE name IN ('Plan Basics', 'Shared Form', 'Unreferenced Form') ORDER BY name} )->arrays->flatten->to_array,
+            [ 'Shared Form', 'Unreferenced Form' ], "$schema keeps the forms a surviving step uses, and ones no retired step used";
+    }
+    undef $db;
+};
+
 subtest 'solo v4 lists no retired slug' => sub {
     my ( $pg, $db ) = at_parent();
     my $v3 = solo_current($db);

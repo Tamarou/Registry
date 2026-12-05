@@ -1,7 +1,13 @@
 -- ABOUTME: Reverts retire-old-workflows: removes Solo v4 so v3 is current again. The deleted workflow rows are not restored.
--- ABOUTME: Refuses while anyone holds v4: a moved holder's ended v3 entitlement cannot be reopened.
+-- ABOUTME: Effectively one-way: it refuses once any tenant holds Solo v4, and the deploy moved every v3 holder to v4.
 
 -- Revert registry:retire-old-workflows from pg
+--
+-- This is effectively one-way. The deploy moved every active Solo v3 holder
+-- onto v4 and ended its v3 entitlement, which cannot be reopened, so the revert
+-- refuses as soon as any tenant holds v4. It succeeds only on a database where
+-- nobody has held v4 (a fresh deploy, a test). It never restores the deleted
+-- workflows, templates, outcome definitions or runs either.
 
 BEGIN;
 

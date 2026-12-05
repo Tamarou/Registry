@@ -73,8 +73,8 @@ subtest 'tenant signup creates schema with workflows' => sub {
 
     # Copy workflows to tenant schema (what RegisterTenant does)
     for my $slug (qw(
-        user-creation session-creation event-creation location-creation
-        project-creation location-management pricing-plan-creation
+        user-creation event-creation location-creation
+        project-creation location-management
         tenant-storefront admin-dashboard program-creation
     )) {
         my $workflow = Registry::DAO::Workflow->find($dao->db, { slug => $slug });
