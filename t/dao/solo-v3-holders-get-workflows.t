@@ -9,6 +9,7 @@ use Mojo::Home;
 
 use Test::Registry::DB;
 use Registry::DAO::Tenant;
+use Registry::DAO::User;
 use Registry::DAO::Entitlement;
 use Registry::PriceOps::PlatformTerms ();
 
@@ -39,8 +40,28 @@ Registry::DAO::Entitlement->accept( $db,
     { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $holder->id } );
 my $bystander = studio('no_solo');
 
+# Holders that must get nothing: an ended entitlement, and one held by a person.
+my $ended = studio('ended_solo');
+my $ended_e = Registry::DAO::Entitlement->accept( $db,
+    { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $ended->id } );
+$db->query( q{UPDATE registry.entitlements SET state = 'refunded', ended_at = now(), ended_reason = 'refunded',
+                     in_effect = tstzrange(lower(in_effect), now()) WHERE id = ?}, $ended_e->id );
+my $person = studio('person_solo');
+my $user = Registry::DAO::User->create( $db, { username => 'solo_person', name => 'P', email => 'p@solo.test' } );
+Registry::DAO::Entitlement->accept( $db,
+    { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_user_id => $user->id } );
+
 my $files = Mojo::Home->new->child('workflows')->list->grep(qr/\.ya?ml$/)->to_array;
-$dao->import_workflows($files);
+
+# A studio whose schema has drifted so that a copied step is refused: its copy fails for real; it sorts before the good one.
+my $broken = studio('aaa_broken');
+Registry::DAO::Entitlement->accept( $db,
+    { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $broken->id } );
+diag join ",", $db->query("select name, slug from registry.templates where name like ?", "session-setup%")->arrays->map(sub{"@$_"})->each;
+$db->query('ALTER TABLE aaa_broken.workflow_steps ADD CONSTRAINT drifted CHECK (false) NOT VALID');
+
+my @warned;
+{ local $SIG{__WARN__} = sub { push @warned, @_ }; $dao->import_workflows($files); }
 
 subtest 'a studio moved to v3 can run the session workflows' => sub {
     my %have = map { $_ => 1 } copied('moved_v3')->@*;
@@ -54,8 +75,22 @@ subtest 'a studio without Solo gets no session workflows' => sub {
 
 subtest 'importing again changes nothing' => sub {
     my $before = copied('moved_v3');
-    $dao->import_workflows($files);
+    { local $SIG{__WARN__} = sub { }; $dao->import_workflows($files); }
     is_deeply copied('moved_v3'), $before, 'the same copies';
+};
+
+subtest 'an ended entitlement brings no copies' => sub {
+    is_deeply copied('ended_solo'), [], 'a refunded holder gets nothing';
+};
+
+subtest 'an entitlement held by a person brings no copies' => sub {
+    is_deeply copied('person_solo'), [], 'the person\'s studio gets nothing';
+};
+
+subtest 'a tenant whose copy fails does not stop the others' => sub {
+    is_deeply copied('aaa_broken'), [], 'the failing tenant has no partial copy';
+    ok scalar copied('moved_v3')->@*, 'a later tenant still got its copies';
+    is scalar( grep { /aaa_broken/ } @warned ), 1, 'the failure was reported once, naming the tenant';
 };
 
 done_testing;

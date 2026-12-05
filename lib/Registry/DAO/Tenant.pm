@@ -1154,12 +1154,22 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
              ORDER BY t.slug
         } )->hashes->each ) {
             my $schema = $db->dbh->quote_identifier( $held->{slug} );
-            for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
-                next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
-                next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
-                $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
-                $made++;
-            }
+            # One transaction per tenant, the storefront fix-up included: a
+            # tenant whose copy fails is reported and left with none of it,
+            # and the others still get theirs.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            my $n  = 0;
+            eval {
+                for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
+                    next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
+                    next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
+                    $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
+                    $n++;
+                }
+                $tx->commit if $tx;
+                $made += $n;
+                1;
+            } or warn "Could not copy the workflows Solo grants into tenant '$held->{slug}': $@";
         }
         return $made;
     }
