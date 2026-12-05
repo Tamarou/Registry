@@ -55,10 +55,11 @@ sub refund_of ( $db, $entitlement, $payment, $cents ) {
 }
 
 # pending_request($db, $entitlement, $by, %o): a pending request (kind refund unless %o says) about $entitlement.
+# %o{run_data} is what its parked run remembers (the booking key the decision page checks).
 sub pending_request ( $db, $entitlement, $by, %o ) {
     state $flow = Registry::DAO::Workflow->create( $db, { slug => 'dash-flow-' . $$, name => 'Dashboard request flow ' . $$ } );
     return Registry::DAO::EntitlementRequest->open( $db, {
-        entitlement_id => $entitlement->id, kind => $o{kind} // 'refund', workflow_run_id => $flow->new_run($db)->id,
+        entitlement_id => $entitlement->id, kind => $o{kind} // 'refund', workflow_run_id => $flow->new_run( $db, $o{run_data} ? { data => $o{run_data} } : {} )->id,
         outcome        => { amount_cents => $o{amount_cents} // 1000 }, requested_by => $by->id,
     } );
 }

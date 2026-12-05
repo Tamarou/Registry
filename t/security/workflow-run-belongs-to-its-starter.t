@@ -57,26 +57,26 @@ my $carol = member( 'owner_carol', 'admin' );
 
 subtest 'user B, allowed on a workflow, is refused user A\'s run and A\'s run data is unchanged' => sub {
     my $ta = app_as($alice);
-    $ta->post_ok( '/pricing-plan-creation' => $HOST => form => {} )->status_is(302);
-    my ($run_id) = $ta->tx->res->headers->location =~ m{/pricing-plan-creation/([0-9a-f-]{36})/};
+    $ta->post_ok( '/session-setup' => $HOST => form => {} )->status_is(302);
+    my ($run_id) = $ta->tx->res->headers->location =~ m{/session-setup/([0-9a-f-]{36})/};
     ok $run_id, 'Alice has a run in progress';
     my $before = snapshot($run_id);
     like $before->{data}, qr/\Q${\ $alice->id }\E/, "the run records Alice as its user";
 
     my $tb = app_as($bob);
-    $tb->get_ok( '/pricing-plan-creation' => $HOST )->status_is( 200, 'Bob may run pricing plan creation' );
+    $tb->get_ok( '/session-setup' => $HOST )->status_is( 200, 'Bob may run session setup' );
 
-    $tb->get_ok( "/pricing-plan-creation/$run_id/plan-basics" => $HOST )
+    $tb->get_ok( "/session-setup/$run_id/program" => $HOST )
       ->status_is( 404, "Bob cannot open Alice's run" );
-    $tb->post_ok( "/pricing-plan-creation/$run_id/plan-basics" => $HOST => form => {
+    $tb->post_ok( "/session-setup/$run_id/program" => $HOST => form => {
         plan_name => 'Bob Plan', plan_type => 'standard', plan_scope => 'customer',
     } )->status_is( 404, "Bob cannot post to Alice's run" );
-    $tb->post_ok( "/pricing-plan-creation/$run_id/callcc/program-creation" => $HOST => form => {} )
+    $tb->post_ok( "/session-setup/$run_id/callcc/program-creation" => $HOST => form => {} )
       ->status_is( 404, "nor continue out of it" );
 
     is_deeply snapshot($run_id), $before, "Alice's run, its user included, is unchanged";
 
-    $ta->get_ok( "/pricing-plan-creation/$run_id/plan-basics" => $HOST )
+    $ta->get_ok( "/session-setup/$run_id/program" => $HOST )
       ->status_is( 200, 'while Alice still reaches her own run' );
 };
 
@@ -110,13 +110,13 @@ subtest 'server-owned run keys are written only after authorization passes' => s
     # Bob is refused before anything is written: Alice's run never gains Bob
     # as its user, not even transiently.
     my $ta = app_as($alice);
-    $ta->post_ok( '/pricing-plan-creation' => $HOST => form => {} )->status_is(302);
-    my ($run_id) = $ta->tx->res->headers->location =~ m{/pricing-plan-creation/([0-9a-f-]{36})/};
+    $ta->post_ok( '/session-setup' => $HOST => form => {} )->status_is(302);
+    my ($run_id) = $ta->tx->res->headers->location =~ m{/session-setup/([0-9a-f-]{36})/};
 
     my $tb = app_as($bob);
-    $tb->post_ok( "/pricing-plan-creation/$run_id/plan-basics" => $HOST => form => {} )
+    $tb->post_ok( "/session-setup/$run_id/program" => $HOST => form => {} )
       ->status_is(404);
-    $tb->get_ok( "/pricing-plan-creation/$run_id/plan-basics" => $HOST )->status_is(404);
+    $tb->get_ok( "/session-setup/$run_id/program" => $HOST )->status_is(404);
 
     my $data = snapshot($run_id)->{data};
     unlike $data, qr/\Q${\ $bob->id }\E/, "Bob's id is nowhere in Alice's run";

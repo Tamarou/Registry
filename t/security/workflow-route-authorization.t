@@ -80,7 +80,7 @@ subtest 'anonymous location-management is refused on a tenant host' => sub {
 # Direction 2: the acquisition funnels stay anonymous
 #
 # This is the half that matters. tenant-signup onboards a prospect who has no
-# account, and summer-camp-registration onboards a parent who creates one
+# account, and session-checkout onboards a parent who creates one
 # partway through; a guard broad enough to catch either has cost more than the
 # bug it fixed. Each is walked past its landing page so that a run really
 # advances, not merely renders.
@@ -110,18 +110,18 @@ subtest 'tenant-signup is refused on a tenant host, where it has no row' => sub 
       ->status_is( 403, 'refused, not sent to login' );
 };
 
-subtest 'summer-camp-registration is anonymous on a tenant host, and advances' => sub {
-    $t->get_ok( '/summer-camp-registration' => { Host => $TENANT_HOST } )
+subtest 'session-checkout is anonymous on a tenant host, and advances' => sub {
+    $t->get_ok( '/session-checkout' => { Host => $TENANT_HOST } )
       ->status_is(200, 'served to an anonymous parent')
-      ->content_like( qr/Begin Registration/,
-        'the registration landing rendered, not the login page' )
+      ->content_like( qr/Create (an )?account|Sign in/i,
+        'the account step rendered, not the login page' )
       ->content_unlike( qr/Send Magic Link/, 'not the login page' );
 
-    # Past the landing and into account-check -- the step where a parent with
-    # no account creates one. An anonymous visitor must be able to get here.
-    $t->post_ok( '/summer-camp-registration' => { Host => $TENANT_HOST } )
+    # Into the account step -- where a parent with no account creates one. An
+    # anonymous visitor must be able to get here.
+    $t->post_ok( '/session-checkout' => { Host => $TENANT_HOST } )
       ->status_is( 302, 'anonymous POST starts a run' )
-      ->header_like( Location => qr{^/summer-camp-registration/$UUID/account-check$},
+      ->header_like( Location => qr{^/session-checkout/$UUID/account$},
         'the run advanced to the account-creation step' );
 };
 
@@ -157,7 +157,7 @@ subtest 'a callcc out of a public storefront cannot start an admin run' => sub {
 
 subtest 'a callcc into the registration funnel still works anonymously' => sub {
     # The storefront's own call-to-action is a callcc; blocking it would break
-    # the funnel just as thoroughly as blocking /summer-camp-registration.
+    # the funnel just as thoroughly as blocking /session-checkout.
     my $tenant_dao =
       Registry::DAO->new( url => $test_db->uri, schema => 'guardtest' );
     my ($storefront) =
@@ -167,11 +167,11 @@ subtest 'a callcc into the registration funnel still works anonymously' => sub {
     my $run = $storefront->latest_run( $tenant_dao->db );
 
     $t->post_ok(
-        "/tenant-storefront/@{[ $run->id ]}/callcc/summer-camp-registration"
+        "/tenant-storefront/@{[ $run->id ]}/callcc/session-checkout"
           => { Host => $TENANT_HOST } )
       ->status_is( 302, 'anonymous callcc into the funnel is allowed' )
       ->header_like(
-        Location => qr{^/summer-camp-registration/$UUID/account-check$},
+        Location => qr{^/session-checkout/$UUID/account$},
         'and lands on the account-creation step' );
 };
 

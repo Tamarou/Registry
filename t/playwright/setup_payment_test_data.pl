@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds payment smoke-test data for a Connect-ready tenant.
-# ABOUTME: Provisions tenant, paid session, parent/child, pre-seeded workflow run; outputs JSON.
+# ABOUTME: Provisions tenant, a paid session resource with its offer, parent/child, and a session-checkout run held at its payment step; outputs JSON.
 
 use strict;
 use warnings;
@@ -12,16 +12,9 @@ use lib qw(lib t/lib);
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::Tenant;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
-use Registry::DAO::PricingPlan;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::MagicLinkToken;
-use Registry::DAO::Workflow;
-use Registry::DAO::WorkflowStep;
-use Registry::DAO::WorkflowRun;
+use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Test::Registry::StripeConnect;
 use Test::Registry::SoloVersion qw( accept_solo );
 use JSON::PP qw(encode_json);
@@ -69,7 +62,7 @@ my $admin = Registry::DAO::User->create($db, {
 # ---------------------------------------------------------------------------
 # Provision a full tenant with its own schema.
 # provision() clones the schema and copies program_types and the admin user.
-# The tenant's workflows (summer-camp-registration among them) and their
+# The tenant's workflows (session-checkout among them) and their
 # outcome definitions arrive when it accepts Solo, below.
 # ---------------------------------------------------------------------------
 my $slug = "pay_smoke_$ts";
@@ -94,7 +87,7 @@ $db->query(
 # The tenant accepts Solo, as signup would. A freshly provisioned tenant holds
 # no platform terms and no run rights: the fee resolver would refuse and the
 # run gate would answer 403. Solo states the 2.5% terms and grants the run
-# right to summer-camp-registration, which the smoke test walks.
+# right to session-checkout, which the smoke test walks.
 accept_solo( $db, $tenant );
 
 # ---------------------------------------------------------------------------
@@ -104,77 +97,12 @@ my $tdao = Registry::DAO->new(url => $db_url, schema => $slug);
 my $tdb  = $tdao->db;
 
 # ---------------------------------------------------------------------------
-# Location (tenant schema)
+# Paid session: $150, a session resource with published days and an offer
+# (tenant schema). make_session makes the program, location and teacher it
+# needs, and dates its days from today.
 # ---------------------------------------------------------------------------
-my $location = Registry::DAO::Location->create($tdb, { time_zone => 'America/New_York',
-    name         => "Payment Smoke Studio $ts",
-    address_info => {
-        street_address => '100 Payment Ave',
-        city           => 'Orlando',
-        state          => 'FL',
-        postal_code    => '32801',
-    },
-    metadata => {},
-});
-
-# ---------------------------------------------------------------------------
-# Program / Project (tenant schema)
-# ---------------------------------------------------------------------------
-my $program = Registry::DAO::Project->create($tdb, {
-    name              => "Payment Smoke Camp $ts",
-    slug              => "pay-smoke-camp-$ts",
-    status            => 'published',
-    program_type_slug => 'summer-camp',
-    metadata          => {
-        age_range   => { min => 5, max => 11 },
-        description => 'Smoke-test camp for payment E2E.',
-    },
-});
-
-# ---------------------------------------------------------------------------
-# Teacher (tenant schema)
-# ---------------------------------------------------------------------------
-my $teacher = Registry::DAO::User->create($tdb, {
-    username  => "pay_teacher_$ts",
-    email     => "pay_teacher_${ts}\@example.com",
-    name      => 'Payment Teacher',
-    user_type => 'staff',
-});
-
-# ---------------------------------------------------------------------------
-# Paid session: $150 (tenant schema)
-# ---------------------------------------------------------------------------
-my $session = Registry::DAO::Session->create($tdb, {
-    name       => "Payment Smoke Week ($ts)",
-    start_date => days_from_now(30),
-    end_date   => days_from_now(34),
-    status     => 'published',
-    capacity   => 10,
-    metadata   => {
-        program_id  => $program->id,
-        location_id => $location->id,
-    },
-});
-
-# One event so the session is fully formed
-Registry::DAO::Event->create($tdb, {
-    session_id  => $session->id,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    time        => '2027-07-07 09:00:00',
-    duration    => 420,   # 7 hours (09:00-16:00)
-    capacity    => 10,
-    metadata    => {},
-});
-
-# Pricing plan: $150 standard
-Registry::DAO::PricingPlan->create($tdb, {
-    session_id => $session->id,
-    plan_name  => 'Standard',
-    plan_type  => 'standard',
-    amount_cents => 15000,
-});
+my $session = make_session($tdb, name => "Payment Smoke Week ($ts)", capacity => 10);
+my $version = session_offer($tdb, $session, price_cents => 15000);
 
 # ---------------------------------------------------------------------------
 # Parent user: created in registry schema so the magic-link lookup (which
@@ -201,7 +129,7 @@ $db->insert('tenant_users', {
 });
 
 # ---------------------------------------------------------------------------
-# Child (tenant schema) -- enrollments are created in the tenant schema
+# Child (tenant schema) -- bookings are created in the tenant schema
 # ---------------------------------------------------------------------------
 my $child = Registry::DAO::FamilyMember->create($tdb, {
     family_id         => $parent->id,
@@ -226,38 +154,10 @@ my (undef, $parent_token) = Registry::DAO::MagicLinkToken->generate($db, {
 });
 
 # ---------------------------------------------------------------------------
-# Pre-seeded workflow run in the tenant schema.
-# latest_step_id is set to session-selection so that next_step($db) returns
-# the payment step -- allowing process_workflow_run_step to accept a POST
-# to the payment step without "Wrong step expected" errors.
+# A session-checkout run in the tenant schema with the child's seat held and
+# the cart's charge owed: its next step is payment.
 # ---------------------------------------------------------------------------
-my ($workflow) = Registry::DAO::Workflow->find($tdb, { slug => 'summer-camp-registration' });
-die "summer-camp-registration workflow not found in tenant schema $slug\n" unless $workflow;
-
-my ($session_selection_step) = Registry::DAO::WorkflowStep->find($tdb, {
-    workflow_id => $workflow->id,
-    slug        => 'session-selection',
-});
-die "session-selection step not found in tenant schema $slug\n" unless $session_selection_step;
-
-my $run = Registry::DAO::WorkflowRun->create($tdb, {
-    workflow_id    => $workflow->id,
-    latest_step_id => $session_selection_step->id,
-});
-
-$run->update_data($tdb, {
-    user_id            => $parent->id,
-    children           => [ {
-        id         => $child->id,
-        first_name => 'Smoke',
-        last_name  => 'Child',
-        birth_date => '2018-04-01',
-        grade      => '2',
-    } ],
-    session_selections => { $child->id => $session->id },
-    enrollment_items   => [ { child_id => $child->id, session_id => $session->id } ],
-    __tenant_slug      => $slug,
-});
+my ($run) = held_cart($tdao, $parent->id, [ $child->id, $session->id, $version->id, 'pay' ]);
 
 # ---------------------------------------------------------------------------
 # Output JSON for the spec to consume

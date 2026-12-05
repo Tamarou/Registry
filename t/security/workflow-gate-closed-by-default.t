@@ -192,8 +192,6 @@ subtest 'fixed-slug routes are gated by the tenant row' => sub {
     my $staff = member( 'gate_staff', 'staff' );
     for my $case (
         [ 'admin-dashboard',         get  => '/admin/dashboard' ],
-        [ 'admin-drop-approval',     post => '/admin/dashboard/process_drop_request' ],
-        [ 'admin-transfer-approval', post => '/admin/dashboard/process_transfer_request' ],
         [ 'template-editor',         get  => '/admin/templates' ],
         [ 'template-editor',         post => '/admin/templates' ],
       )

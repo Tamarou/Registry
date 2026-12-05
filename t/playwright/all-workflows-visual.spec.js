@@ -12,16 +12,13 @@ const { loginToken, loginWithToken } = require('./journey_helpers');
 // dropped out of this list the moment the guard landed -- it was only ever
 // passing because the route was open.
 //
-// Three workflows stay out, and the reasons are all about the templates rather
+// Other workflows stay out, and the reasons are about the templates rather
 // than the guard:
-//   session-creation and event-creation have hand-written standalone
-//     index.html.ep documents that use no layout at all -- hence no lang
-//     attribute and no htmx. (An older comment here blamed an authentication
-//     gate page; signing in does not change them, because the layout is not
-//     what they are missing. session-creation's is titled "Login" and offers a
-//     bare "Start Here" button -- an unfinished scaffold, see #399.)
-//   summer-camp-registration is public but its landing step uses
-//     layout 'default', which loads no htmx.
+//   event-creation has a hand-written standalone index.html.ep document that
+//     uses no layout at all -- hence no lang attribute and no htmx. (An older
+//     comment here blamed an authentication gate page; signing in does not
+//     change it, because the layout is not what it is missing.)
+//   session-checkout is public and is not walked here.
 const WORKFLOWS_TO_TEST = [
   'tenant-signup',
   'user-creation'

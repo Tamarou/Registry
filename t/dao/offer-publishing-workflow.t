@@ -578,8 +578,8 @@ subtest 'platform publishes through the same workflow' => sub {
     };
     is_deeply $classes->($rdb), $classes->($tdb), 'through the same steps and step classes as a tenant';
 
-    is platform_solo_offer_version_id($dao), '2f570c64-dad4-c0aa-5848-3219eb752c76',
-        'the platform\'s current Solo version is solo-grants-session-workflows\'';
+    is platform_solo_offer_version_id($dao), '8f6581c5-d82a-4bc8-146f-5366c29e6a86',
+        'the platform\'s current Solo version is retire-old-workflows\'';
 };
 
 subtest 'publish capacity check refuses missing units without a warning' => sub {

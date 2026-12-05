@@ -29,7 +29,7 @@ import_all_workflows($dao);
 my $PAYMENT_PROCESSING = '00000000-0000-0000-0001-000000000001';
 my $SOLO               = '00000000-0000-0000-0002-000000000001';
 my $SOLO_V1            = '00000000-0000-0000-0003-000000000001';
-my $SOLO_V3            = '2f570c64-dad4-c0aa-5848-3219eb752c76';    # solo-grants-session-workflows'
+my $SOLO_V4            = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
 
 my $alex = Test::Registry::Fixtures::create_user( $dao,
     { username => 'alex', name => 'Alex', email => 'alex@registry.test', user_type => 'admin' } );
@@ -89,7 +89,7 @@ subtest 'other tenant admin refused on the registry host' => sub {
 };
 
 subtest 'alex publishes a later solo version' => sub {
-    is_deeply [ map { $_->{id} } solo_current()->@* ], [$SOLO_V3], 'Solo starts at its session-workflows version';
+    is_deeply [ map { $_->{id} } solo_current()->@* ], [$SOLO_V4], 'Solo starts at its retire-old-workflows version';
 
     # Solo's current version buys a set (payment processing and the workflow
     # run rights); offer-basics versions an offer only to sell the one
@@ -105,10 +105,10 @@ subtest 'alex publishes a later solo version' => sub {
 
     my $current = solo_current();
     is scalar @$current, 1, 'Solo has exactly one current version';
-    is $current->[0]{version}, 4, 'the new one, version 4';
+    is $current->[0]{version}, 5, 'the new one, version 5';
     cmp_ok $current->[0]{fraction}, '==', 0.024, 'at 2.4%';
-    ok defined $db->query( 'SELECT superseded_at FROM registry.offer_versions WHERE id = ?', $SOLO_V3 )
-        ->hash->{superseded_at}, 'the session-workflows version is superseded';
+    ok defined $db->query( 'SELECT superseded_at FROM registry.offer_versions WHERE id = ?', $SOLO_V4 )
+        ->hash->{superseded_at}, 'the retire-old-workflows version is superseded';
 };
 
 subtest 'signup resolves one platform offer after alex publishes' => sub {

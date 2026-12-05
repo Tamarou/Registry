@@ -1,5 +1,5 @@
-// ABOUTME: End-to-end browser tests for summer camp registration workflow.
-// ABOUTME: Covers workflow landing page, account setup options, returning parent flow, and resume.
+// ABOUTME: End-to-end browser tests for camp registration through the session-checkout workflow.
+// ABOUTME: Covers the account step, the returning parent's children and cart, and coming back to a run.
 
 const { test, expect } = require('./fixtures/base');
 const { execSync } = require('child_process');
@@ -40,48 +40,21 @@ async function loginWithToken(page, token) {
 }
 
 // ===========================================================================
-// 1. Registration landing page
+// 1. Account step
 // ===========================================================================
-test.describe('Registration landing page', () => {
-  test('shows camp info and begin registration button', async ({ registryPage, testDB }) => {
-    seedRegistrationData(testDB);
-
-    await registryPage.goto('/summer-camp-registration');
-    await registryPage.waitForLoadState('networkidle');
-
-    // Page renders without error
-    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-
-    // Has camp heading
-    await expect(registryPage.locator('main h1, .landing-intro h1').first()).toContainText(/camp|registration/i);
-
-    // Has begin registration button
-    const submitBtn = registryPage.locator('button[type="submit"]');
-    await expect(submitBtn).toBeVisible();
-  });
-});
-
-// ===========================================================================
-// 2. Account check page
-// ===========================================================================
-test.describe('Account check page', () => {
+test.describe('Account step', () => {
   test('shows login and create account options', async ({ registryPage, testDB }) => {
     seedRegistrationData(testDB);
 
-    // Start the workflow
-    await registryPage.goto('/summer-camp-registration');
-    await registryPage.click('button[type="submit"]');
+    // The workflow opens on its account step.
+    await registryPage.goto('/session-checkout');
     await registryPage.waitForLoadState('networkidle');
-
-    // Should be on account-check step
-    const url = registryPage.url();
-    expect(url).toContain('account-check');
 
     // Page renders without error
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
     // Shows account setup heading
-    await expect(registryPage.locator('h2')).toContainText(/account/i);
+    await expect(registryPage.locator('h1, h2').first()).toContainText(/account/i);
 
     // Has login form
     const loginForm = registryPage.locator('form:has(input[value="login"])');
@@ -94,75 +67,82 @@ test.describe('Account check page', () => {
 });
 
 // ===========================================================================
-// 3. Returning parent - logged in flow
+// 2. Returning parent - logged in flow
 // ===========================================================================
 test.describe('Returning parent registration', () => {
-  test('logged-in parent sees continue option and existing child', async ({ registryPage, testDB }) => {
+  test('logged-in parent continues to choose her existing child, then sees the sessions', async ({ registryPage, testDB }) => {
     const testData = seedRegistrationData(testDB);
 
     // Authenticate as returning parent via magic link
     await loginWithToken(registryPage, testData.returning_parent.token);
 
-    // Start the registration workflow
-    await registryPage.goto('/summer-camp-registration');
-    await registryPage.click('button[type="submit"]');
+    await registryPage.goto('/session-checkout');
     await registryPage.waitForLoadState('networkidle');
 
-    // At account-check, the logged-in parent should see the continue option
+    // At the account step, the logged-in parent sees the continue option
     const continueForm = registryPage.locator('form:has(input[value="continue_logged_in"])');
-    const isVisible = await continueForm.isVisible({ timeout: 3000 }).catch(() => false);
+    await expect(continueForm).toBeVisible({ timeout: 5000 });
+    await continueForm.locator('button[type="submit"]').click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-    if (isVisible) {
-      // Parent recognized as logged in - click continue
-      await registryPage.click('button:has-text("Continue")');
-      await registryPage.waitForLoadState('networkidle');
+    // Children: existing child Emma is offered, with a checkbox for selection
+    await expect(registryPage).toHaveURL(/\/children/, { timeout: 10000 });
+    await expect(registryPage.locator('body')).toContainText('Emma Johnson');
+    const chooseForm = registryPage.locator('form:has(input[name="action"][value="continue"])');
+    const childCheckbox = chooseForm.locator('input[type="checkbox"]').first();
+    await expect(childCheckbox).toBeVisible();
+    await childCheckbox.check();
+    await chooseForm.locator('button[type="submit"]').click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-      // Should be on select-children page
-      const url = registryPage.url();
-      expect(url).toContain('select-children');
-
-      // Existing child Emma should be visible
-      await expect(registryPage.locator('body')).toContainText('Emma Johnson');
-
-      // Child should have a checkbox for selection
-      const childCheckbox = registryPage.locator('input[type="checkbox"][name^="child_"]');
-      await expect(childCheckbox.first()).toBeVisible();
-    } else {
-      // If the session doesn't carry through to the workflow context,
-      // the parent sees the standard login/create options
-      await expect(registryPage.locator('h2')).toContainText(/account/i);
+    // Cart: the open sessions are offered as controls, the full one offers its waitlist
+    await expect(registryPage).toHaveURL(/\/cart/, { timeout: 10000 });
+    for (const key of ['week1', 'week2']) {
+      await expect(
+        registryPage.locator(
+          `form:has(input[name="action"][value="add_line"]):has(input[name="resource_id"][value="${testData.sessions[key].id}"])`
+        ),
+        `${key} is offered`
+      ).toBeVisible();
     }
+    await expect(
+      registryPage.locator(
+        `form:has(input[name="action"][value="join_waitlist"]):has(input[name="resource_id"][value="${testData.sessions.week3_full.id}"])`
+      ),
+      'the full session offers the waitlist'
+    ).toBeVisible();
   });
 });
 
 // ===========================================================================
-// 4. Workflow resume
+// 3. Workflow resume
 // ===========================================================================
 test.describe('Workflow resume', () => {
-  test('navigating back to workflow URL loads without error', async ({ registryPage, testDB }) => {
-    seedRegistrationData(testDB);
+  test('navigating back to a run step loads without error', async ({ registryPage, testDB }) => {
+    const testData = seedRegistrationData(testDB);
+    await loginWithToken(registryPage, testData.returning_parent.token);
 
-    // Start a workflow
-    await registryPage.goto('/summer-camp-registration');
-    await registryPage.click('button[type="submit"]');
+    // Start a run and go on to its children step
+    await registryPage.goto('/session-checkout');
+    await registryPage.locator('form:has(input[value="continue_logged_in"]) button[type="submit"]').click();
     await registryPage.waitForLoadState('networkidle');
 
-    // Capture the account-check URL (contains run ID)
-    const accountCheckUrl = registryPage.url();
-    expect(accountCheckUrl).toContain('account-check');
+    // Capture the children URL (contains run ID)
+    const childrenUrl = registryPage.url();
+    expect(childrenUrl).toContain('children');
 
     // Navigate away
     await registryPage.goto('/');
     await registryPage.waitForLoadState('networkidle');
 
     // Navigate back to the workflow URL
-    await registryPage.goto(accountCheckUrl);
+    await registryPage.goto(childrenUrl);
     await registryPage.waitForLoadState('networkidle');
 
-    // Page should render without error
+    // Page should render without error, still on the children step
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-
-    // Should still show account-check content
-    await expect(registryPage.locator('h2')).toContainText(/account/i);
+    await expect(registryPage.locator('body')).toContainText('Emma Johnson');
   });
 });

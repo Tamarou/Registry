@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds drop/transfer test data: a parent with a booked child, an admin, and magic link tokens.
-# ABOUTME: The booking is an entitlement in a session with a change window; names are numbered from the process id.
+# ABOUTME: The booking is an entitlement in a session with a change window; `pending-request` adds a refund request waiting for the admin.
 
 use strict;
 use warnings;
@@ -16,6 +16,7 @@ use Registry::DAO::Tenant;
 use Registry::DAO::FamilyMember;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::AdminData qw( pending_request );
 use JSON::PP qw(encode_json);
 
 # Session dates are derived from the day the suite runs, never written down.
@@ -58,6 +59,9 @@ my $child = Registry::DAO::FamilyMember->create($db, {
 
 my $booking = book_child( $db, $session, $version, $parent->id, $child->id );
 
+# A refund the offer's policy sent to an admin, waiting for the one approval queue.
+my $request = ( $ARGV[0] // '' ) eq 'pending-request' ? pending_request( $db, $booking, $parent, run_data => { refund_entitlement_id => $booking->id } ) : undef;
+
 # Admin user
 my $admin = Registry::DAO::User->create($db, {
     username  => "drop_admin_$ts",
@@ -82,6 +86,7 @@ print encode_json({
     parent_token   => $parent_token,
     admin_token    => $admin_token,
     entitlement_id => $booking->id,
+    request_id     => $request ? $request->id : undef,
     child_name     => $child->child_name,
     session_name   => $session->name,
 });

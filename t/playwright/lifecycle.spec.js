@@ -126,7 +126,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const workflowSlugs = workflowRows.map(r => r.slug);
     expect(workflowSlugs, 'program-creation workflow exists').toContain('program-creation');
     expect(workflowSlugs, 'program-location-assignment workflow exists').toContain('program-location-assignment');
-    expect(workflowSlugs, 'summer-camp-registration workflow exists').toContain('summer-camp-registration');
+    expect(workflowSlugs, 'session-checkout workflow exists').toContain('session-checkout');
   });
 
   // ==========================================================================

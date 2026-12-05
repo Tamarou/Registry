@@ -24,7 +24,7 @@ my $db      = $dao->db;
 # Two platform workflows, with their templates, as `template import` and
 # `workflow import` leave them in registry.
 my $home = Mojo::Home->new;
-for my $wf (qw( session-creation event-creation )) {
+for my $wf (qw( location-creation event-creation )) {
     Registry::DAO::Template->import_from_file( $dao, $_ )
         for $home->child( 'templates', $wf )->list->grep(qr/\.html\.ep$/)->each;
     Registry::DAO::Workflow->from_yaml( $dao, $home->child( 'workflows', "$wf.yml" )->slurp );
@@ -36,7 +36,7 @@ Registry::DAO::Workflow->from_yaml( $dao, $home->child(qw( workflows tenant-stor
 my $outcome = $db->insert( 'registry.outcome_definitions',
     { name => 'Session intake', schema => { -json => { fields => [] } } }, { returning => 'id' } )->hash->{id};
 $db->query( q{UPDATE registry.workflow_steps s SET outcome_definition_id = ?
-                FROM registry.workflows w WHERE w.id = s.workflow_id AND w.slug = 'session-creation'
+                FROM registry.workflows w WHERE w.id = s.workflow_id AND w.slug = 'location-creation'
                  AND s.slug = 'info'}, $outcome );
 
 sub run_resource ($slug) {
@@ -52,7 +52,7 @@ sub platform_bundle (@slugs) {
             payment_plans => [ { id => 'share', kind => 'percentage_of_sales', fraction => 0.01 } ] ) )
         ->publish($db);
 }
-my $bundle = platform_bundle(qw( session-creation event-creation ));
+my $bundle = platform_bundle(qw( location-creation event-creation ));
 sub grant ( $version = $bundle ) { { offer_version_id => $version->id, payment_plan_id => 'share' } }
 
 # A tenant with an empty schema: no workflow copies at all.
@@ -91,20 +91,20 @@ sub entitlements ($tenant) {
 
 subtest 'a tenant without a copy gains it by accepting' => sub {
     my $tenant = bare_tenant('accept_fresh');
-    is copies( 'accept_fresh', 'session-creation' ), 0, 'no copy before';
+    is copies( 'accept_fresh', 'location-creation' ), 0, 'no copy before';
 
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() );
 
-    is_deeply definition( 'accept_fresh', 'session-creation' ), definition( 'registry', 'session-creation' ),
+    is_deeply definition( 'accept_fresh', 'location-creation' ), definition( 'registry', 'location-creation' ),
         "the tenant's copy has the platform's steps, classes, templates and outcome definition";
     is_deeply definition( 'accept_fresh', 'event-creation' ), definition( 'registry', 'event-creation' ),
         'and so does every workflow the offer grants';
     is $db->query( 'SELECT schema->>? FROM accept_fresh.outcome_definitions WHERE id = ?', 'fields', $outcome )
         ->array->[0], '[]', 'the outcome definition is in its schema';
     ok( Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "it holds the run right for $_" )
-        for qw( session-creation event-creation );
-    is $result->{workflows}{'session-creation'}, 'copied', 'the accept reports the copy';
-    is scalar( grep { defined $_->{template} } definition( 'accept_fresh', 'session-creation' )->{steps}->@* ), 3,
+        for qw( location-creation event-creation );
+    is $result->{workflows}{'location-creation'}, 'copied', 'the accept reports the copy';
+    is scalar( grep { defined $_->{template} } definition( 'accept_fresh', 'location-creation' )->{steps}->@* ), 3,
         'every step brought its template';
 };
 
@@ -126,46 +126,46 @@ sub diverge ( $schema, $slug ) {
 
 subtest 'an identical copy is kept as the one copy' => sub {
     my $tenant = bare_tenant('accept_same');
-    held_copy( 'accept_same', 'session-creation' );
+    held_copy( 'accept_same', 'location-creation' );
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() );
-    is copies( 'accept_same', 'session-creation' ), 1, 'one copy, no duplicate';
-    is_deeply definition( 'accept_same', 'session-creation' ), definition( 'registry', 'session-creation' ),
+    is copies( 'accept_same', 'location-creation' ), 1, 'one copy, no duplicate';
+    is_deeply definition( 'accept_same', 'location-creation' ), definition( 'registry', 'location-creation' ),
         "still the platform's definition";
-    is $result->{workflows}{'session-creation'}, 'identical', 'reported as identical';
+    is $result->{workflows}{'location-creation'}, 'identical', 'reported as identical';
     is $result->{workflows}{'event-creation'}, 'copied', 'the missing one is copied';
 };
 
 subtest 'a diverged copy with no ruling is kept and reported' => sub {
     my $tenant = bare_tenant('accept_unruled');
-    held_copy( 'accept_unruled', 'session-creation' );
-    diverge( 'accept_unruled', 'session-creation' );
-    my $before = definition( 'accept_unruled', 'session-creation' );
+    held_copy( 'accept_unruled', 'location-creation' );
+    diverge( 'accept_unruled', 'location-creation' );
+    my $before = definition( 'accept_unruled', 'location-creation' );
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(), {} );
-    is_deeply definition( 'accept_unruled', 'session-creation' ), $before, 'its copy is left as it was';
-    like $result->{workflows}{'session-creation'}, qr/^kept: diverged, no ruling\n.*step `complete`: class/s,
+    is_deeply definition( 'accept_unruled', 'location-creation' ), $before, 'its copy is left as it was';
+    like $result->{workflows}{'location-creation'}, qr/^kept: diverged, no ruling\n.*step `complete`: class/s,
         'the accept records why, naming the difference';
-    ok( Registry::DAO::Entitlement->may_run( $db, $tenant->id, 'session-creation' ), 'it still holds the run right' );
+    ok( Registry::DAO::Entitlement->may_run( $db, $tenant->id, 'location-creation' ), 'it still holds the run right' );
 };
 
 subtest 'a replace ruling gets the platform definition' => sub {
     my $tenant = bare_tenant('accept_replace');
-    held_copy( 'accept_replace', 'session-creation' );
-    diverge( 'accept_replace', 'session-creation' );
+    held_copy( 'accept_replace', 'location-creation' );
+    diverge( 'accept_replace', 'location-creation' );
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(),
-        Registry::WorkflowDivergence::rulings("Ruling: replace accept_replace/session-creation\n") );
-    is_deeply definition( 'accept_replace', 'session-creation' ), definition( 'registry', 'session-creation' ),
+        Registry::WorkflowDivergence::rulings("Ruling: replace accept_replace/location-creation\n") );
+    is_deeply definition( 'accept_replace', 'location-creation' ), definition( 'registry', 'location-creation' ),
         "the platform's definition replaced the copy";
-    is copies( 'accept_replace', 'session-creation' ), 1, 'one copy';
+    is copies( 'accept_replace', 'location-creation' ), 1, 'one copy';
     is $db->query('SELECT count(*) FROM accept_replace.templates')->array->[0], 6,
         "the old copy's templates went with it";
-    is $result->{workflows}{'session-creation'}, 'replaced', 'reported as replaced';
+    is $result->{workflows}{'location-creation'}, 'replaced', 'reported as replaced';
 };
 
 subtest 'signup accepting the offer copies each workflow once' => sub {
     my $tenant = Registry::DAO::Tenant->provision( $db,
         { name => 'Signup Studio', slug => 'accept_signup', platform_entitlement => grant() } );
-    is copies( 'accept_signup', $_ ), 1, "one copy of $_" for qw( session-creation event-creation );
-    is_deeply definition( 'accept_signup', 'session-creation' ), definition( 'registry', 'session-creation' ),
+    is copies( 'accept_signup', $_ ), 1, "one copy of $_" for qw( location-creation event-creation );
+    is_deeply definition( 'accept_signup', 'location-creation' ), definition( 'registry', 'location-creation' ),
         "the platform's definition";
     is entitlements($tenant), 1, 'and one entitlement';
 };
@@ -177,16 +177,16 @@ subtest 'accepting twice yields one copy and one entitlement' => sub {
     Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() );
     my $again = refusal_of( sub { Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() ) } );
     isa_ok $again, 'Registry::DAO::Entitlement::Refused', 'the second accept';
-    is copies( 'accept_twice', $_ ), 1, "one copy of $_" for qw( session-creation event-creation );
+    is copies( 'accept_twice', $_ ), 1, "one copy of $_" for qw( location-creation event-creation );
     is entitlements($tenant), 1, 'one entitlement';
 };
 
 subtest 'failed copy leaves no entitlement and no partial workflow' => sub {
     my $tenant = bare_tenant('accept_fails');
-    # A template already named as one session-creation's copy inserts, so the
-    # copy fails partway: after event-creation and session-creation's steps.
+    # A template already named as one location-creation's copy inserts, so the
+    # copy fails partway: after event-creation and location-creation's steps.
     $db->insert( 'accept_fails.templates',
-        { name => 'session-creation/info', slug => 'stray-info', content => 'stray' } );
+        { name => 'location-creation/info', slug => 'stray-info', content => 'stray' } );
     ok refusal_of( sub { Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() ) } ),
         'the accept fails';
     is entitlements($tenant), 0, 'no entitlement';
@@ -199,32 +199,32 @@ subtest 'failed copy leaves no entitlement and no partial workflow' => sub {
 subtest 'replace ruling applies only to its tenant and slug' => sub {
     my ( $a, $b ) = map { bare_tenant($_) } qw( ruled_a ruled_b );
     for my $schema (qw( ruled_a ruled_b )) {
-        for my $slug (qw( session-creation event-creation )) { held_copy( $schema, $slug ); diverge( $schema, $slug ) }
+        for my $slug (qw( location-creation event-creation )) { held_copy( $schema, $slug ); diverge( $schema, $slug ) }
     }
     my %before;
     for my $schema (qw( ruled_a ruled_b )) {
-        $before{"$schema/$_"} = definition( $schema, $_ ) for qw( session-creation event-creation );
+        $before{"$schema/$_"} = definition( $schema, $_ ) for qw( location-creation event-creation );
     }
-    my $rulings = Registry::WorkflowDivergence::rulings("Ruling: replace ruled_a/session-creation\n");
+    my $rulings = Registry::WorkflowDivergence::rulings("Ruling: replace ruled_a/location-creation\n");
     Registry::DAO::Tenant->accept_platform_offer( $db, $_, grant(), $rulings ) for $a, $b;
 
-    is_deeply definition( 'ruled_a', 'session-creation' ), definition( 'registry', 'session-creation' ),
+    is_deeply definition( 'ruled_a', 'location-creation' ), definition( 'registry', 'location-creation' ),
         "the ruled tenant's ruled slug is replaced";
     is_deeply definition( 'ruled_a', 'event-creation' ), $before{'ruled_a/event-creation'},
         'its other slug is not';
     is_deeply definition( 'ruled_b', $_ ), $before{"ruled_b/$_"}, "another tenant's $_ is not"
-        for qw( session-creation event-creation );
+        for qw( location-creation event-creation );
 };
 
 subtest 'merge ruling does not overwrite' => sub {
     my $tenant = bare_tenant('accept_merge');
-    held_copy( 'accept_merge', 'session-creation' );
-    diverge( 'accept_merge', 'session-creation' );
-    my $before = definition( 'accept_merge', 'session-creation' );
+    held_copy( 'accept_merge', 'location-creation' );
+    diverge( 'accept_merge', 'location-creation' );
+    my $before = definition( 'accept_merge', 'location-creation' );
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(),
-        Registry::WorkflowDivergence::rulings("Ruling: merge accept_merge/session-creation\n") );
-    is_deeply definition( 'accept_merge', 'session-creation' ), $before, 'its copy is left as it was';
-    like $result->{workflows}{'session-creation'}, qr/^kept: merge ruling, needs a hand merge\n/,
+        Registry::WorkflowDivergence::rulings("Ruling: merge accept_merge/location-creation\n") );
+    is_deeply definition( 'accept_merge', 'location-creation' ), $before, 'its copy is left as it was';
+    like $result->{workflows}{'location-creation'}, qr/^kept: merge ruling, needs a hand merge\n/,
         'and the accept records that it needs a hand merge';
 };
 
@@ -233,7 +233,7 @@ subtest 'copy target is the accepting tenant only' => sub {
     my %named = ( holder_tenant_id => $other->id, slug => 'target_other', schema => 'target_other',
         tenant => 'target_other', dest_schema => 'target_other' );
     Registry::DAO::Tenant->accept_platform_offer( $db, $mine, { %{ grant() }, %named } );
-    is copies( 'target_mine', 'session-creation' ), 1, 'the accepting tenant has the copy';
+    is copies( 'target_mine', 'location-creation' ), 1, 'the accepting tenant has the copy';
     is $db->query('SELECT count(*) FROM target_other.workflows')->array->[0], 0, 'the named tenant has none';
     is entitlements($mine), 1, 'the accepting tenant holds the entitlement';
     is entitlements($other), 0, 'the named tenant holds none';
@@ -242,7 +242,7 @@ subtest 'copy target is the accepting tenant only' => sub {
 subtest 'unpublished offer acceptance refused without copy' => sub {
     my $tenant = bare_tenant('accept_stale');
     my $offer  = Registry::DAO::Offer->create( $db, { name => 'Stale bundle' } );
-    my $terms  = offer_terms( undef, resource_ids => [ run_resource('session-creation')->id ], price_cents => 0,
+    my $terms  = offer_terms( undef, resource_ids => [ run_resource('location-creation')->id ], price_cents => 0,
         payment_plans => [ { id => 'share', kind => 'percentage_of_sales', fraction => 0.01 } ] );
     my $old    = $offer->draft( $db, $terms )->publish($db);
     $offer->draft( $db, $terms )->publish($db);    # supersedes $old
@@ -253,7 +253,7 @@ subtest 'unpublished offer acceptance refused without copy' => sub {
     my $own       = $elsewhere->dao($dao)->db;
     my $foreign   = Registry::DAO::Offer->create( $own, { name => 'Foreign bundle' } )->draft( $own,
         { %$terms, resource_ids => [ Registry::DAO::Resource->create( $own,
-            { name => 'run:session-creation', kind => 'unbounded' } )->id ] } )->publish($own);
+            { name => 'run:location-creation', kind => 'unbounded' } )->id ] } )->publish($own);
 
     for my $case ( [ unpublished => $db, $draft ], [ superseded => $db, $old ],
                    [ 'not the platform\'s' => $db, $foreign ], [ 'not the platform\'s, on its own connection' => $own, $foreign ] ) {
@@ -261,7 +261,7 @@ subtest 'unpublished offer acceptance refused without copy' => sub {
         isa_ok refusal_of( sub { Registry::DAO::Tenant->accept_platform_offer( $conn, $tenant, grant($version) ) } ),
             'Registry::DAO::Entitlement::Refused', "$why: refused";
     }
-    is copies( 'accept_stale', 'session-creation' ), 0, 'no copy';
+    is copies( 'accept_stale', 'location-creation' ), 0, 'no copy';
     is entitlements($tenant), 0, 'no entitlement in registry';
     is $own->query('SELECT count(*) FROM entitlements')->array->[0], 0, "none in the offering tenant's schema";
 };
@@ -269,31 +269,31 @@ subtest 'unpublished offer acceptance refused without copy' => sub {
 subtest 'platform definition untouched by accept' => sub {
     my $platform = sub {
         return {
-            map( { $_ => definition( 'registry', $_ ) } qw( session-creation event-creation tenant-storefront ) ),
+            map( { $_ => definition( 'registry', $_ ) } qw( location-creation event-creation tenant-storefront ) ),
             templates => $db->query('SELECT id, name, slug, content FROM registry.templates ORDER BY id')->hashes->to_array,
             outcomes  => $db->query('SELECT id, name, schema::text FROM registry.outcome_definitions ORDER BY id')->hashes->to_array,
         };
     };
     my $before = $platform->();
     my $tenant = bare_tenant('accept_untouched');
-    held_copy( 'accept_untouched', 'session-creation' );
-    diverge( 'accept_untouched', 'session-creation' );
+    held_copy( 'accept_untouched', 'location-creation' );
+    diverge( 'accept_untouched', 'location-creation' );
     Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(),
-        Registry::WorkflowDivergence::rulings("Ruling: replace accept_untouched/session-creation\n") );
-    is copies( 'accept_untouched', 'session-creation' ), 1, 'the tenant copy was replaced';
+        Registry::WorkflowDivergence::rulings("Ruling: replace accept_untouched/location-creation\n") );
+    is copies( 'accept_untouched', 'location-creation' ), 1, 'the tenant copy was replaced';
     is_deeply $platform->(), $before, "registry's workflows, templates and outcome definitions are unchanged";
 };
 
 subtest 'copied workflow keeps roles or public mark' => sub {
     my $tenant = bare_tenant('accept_roles');
-    held_copy( 'accept_roles', 'session-creation' );
-    diverge( 'accept_roles', 'session-creation' );
-    Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant( platform_bundle(qw( session-creation tenant-storefront )) ),
-        Registry::WorkflowDivergence::rulings("Ruling: replace accept_roles/session-creation\n") );
+    held_copy( 'accept_roles', 'location-creation' );
+    diverge( 'accept_roles', 'location-creation' );
+    Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant( platform_bundle(qw( location-creation tenant-storefront )) ),
+        Registry::WorkflowDivergence::rulings("Ruling: replace accept_roles/location-creation\n") );
     my $row = sub ( $schema, $slug ) {
         $db->query( "SELECT roles, public FROM $schema.workflows WHERE slug = ?", $slug )->hash;
     };
-    is_deeply $row->( 'accept_roles', 'session-creation' ), { roles => [qw( admin staff )], public => 0 },
+    is_deeply $row->( 'accept_roles', 'location-creation' ), { roles => [qw( admin staff )], public => 0 },
         'a replaced copy keeps its roles';
     is_deeply $row->( 'accept_roles', 'tenant-storefront' ), $row->( 'registry', 'tenant-storefront' ),
         'a new copy keeps the public mark';
@@ -304,24 +304,24 @@ subtest 'platform-only workflow never copied by accept' => sub {
     Registry::DAO::Workflow->from_yaml( $dao, $home->child(qw( workflows registry-storefront.yaml ))->slurp );
     my $tenant = bare_tenant('accept_platform_only');
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant,
-        grant( platform_bundle(qw( session-creation registry-storefront )) ) );
+        grant( platform_bundle(qw( location-creation registry-storefront )) ) );
     is copies( 'accept_platform_only', 'registry-storefront' ), 0, "the platform's storefront is not copied";
     ok !exists $result->{workflows}{'registry-storefront'}, 'nor reported as copied';
-    is copies( 'accept_platform_only', 'session-creation' ), 1, 'the rest of the grant is';
+    is copies( 'accept_platform_only', 'location-creation' ), 1, 'the rest of the grant is';
 };
 
 subtest 'a copy differing only in roles is diverged' => sub {
     my $tenant = bare_tenant('accept_roles_differ');
-    held_copy( 'accept_roles_differ', 'session-creation' );
-    $db->query(q{UPDATE accept_roles_differ.workflows SET roles = '{admin}' WHERE slug = 'session-creation'});
+    held_copy( 'accept_roles_differ', 'location-creation' );
+    $db->query(q{UPDATE accept_roles_differ.workflows SET roles = '{admin}' WHERE slug = 'location-creation'});
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(), {} );
-    like $result->{workflows}{'session-creation'}, qr/^kept: diverged, no ruling\n.*roles/s,
+    like $result->{workflows}{'location-creation'}, qr/^kept: diverged, no ruling\n.*roles/s,
         'not kept as identical: reported as diverged, naming roles';
 
     my $public = bare_tenant('accept_public_differs');
-    held_copy( 'accept_public_differs', 'session-creation' );
-    $db->query(q{UPDATE accept_public_differs.workflows SET public = true, roles = NULL WHERE slug = 'session-creation'});
-    like Registry::DAO::Tenant->accept_platform_offer( $db, $public, grant(), {} )->{workflows}{'session-creation'},
+    held_copy( 'accept_public_differs', 'location-creation' );
+    $db->query(q{UPDATE accept_public_differs.workflows SET public = true, roles = NULL WHERE slug = 'location-creation'});
+    like Registry::DAO::Tenant->accept_platform_offer( $db, $public, grant(), {} )->{workflows}{'location-creation'},
         qr/^kept: diverged, no ruling\n.*public/s, 'a public mark the platform lacks is a difference too';
 };
 

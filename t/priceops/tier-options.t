@@ -48,8 +48,8 @@ my $plans = $step->prepare_pricing_data($db, $run)->{pricing_plans};
 subtest 'the signup page offers exactly the published Solo version' => sub {
     is_deeply [ map { $_->{plan_name} } @$plans ], ['Solo'], 'Solo alone is on offer'
         or diag 'got: ' . join( ', ', map { $_->{plan_name} } @$plans );
-    is $plans->[0]{id}, '2f570c64-dad4-c0aa-5848-3219eb752c76',
-        'as the version solo-grants-session-workflows publishes';
+    is $plans->[0]{id}, '8f6581c5-d82a-4bc8-146f-5366c29e6a86',
+        'as the version retire-old-workflows publishes';
 };
 
 subtest 'an unpublished offer cannot be selected' => sub {

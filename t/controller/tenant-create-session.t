@@ -89,19 +89,9 @@ END {
           'Bob not in the main schema';
     }
 
-    # tenants can create sessions
+    # tenants can set sessions up: session-setup is theirs, and none of the retired session-creation
     {
-        use Time::Piece qw( localtime );
-        my $time = localtime;
-        process_workflow(
-            $t,
-            '/session-creation' => {
-                name       => 'Test Session',
-                time       => $time->datetime,
-                teacher_id => $tenant->primary_user( $dao->db )->id,
-                time_zone  => 'America/New_York',    # location-creation asks for it
-            },
-            { 'X-As-Tenant' => $tenant->slug }
-        );
+        ok $tenant_dao->find( Workflow => { slug => 'session-setup' } ), 'the tenant holds a session-setup workflow';
+        is $tenant_dao->find( Workflow => { slug => 'session-creation' } ), undef, 'and no session-creation';
     }
 }
