@@ -2,14 +2,16 @@
 
 Status: draft
 
-Base commit: `main` at 0b57ffc (#508 merged: entitlements move, and money follows Stripe). Plan against current `main`'s entitlement and payment tables.
+Base commit: `main` at edbdcd6 (#523 merged: priceops-step-8 complete, camp checkout open). Revised from a draft based on 0b57ffc (#508); the PriceOps model is now on `main`.
 
 Related: ADR 005 (membership role is authority), `docs/specs/auth-system.md`
 (passwordless auth, bearer keys, credentials in the tenant schema), the PriceOps
 model (`docs/superpowers/specs/2026-11-21-priceops-model-design.md`, branch
 `docs/priceops-model-design`) and in-studio bookings
-(`docs/superpowers/specs/2026-11-24-in-studio-bookings-design.md`). Where this
-draft and the PriceOps model disagree about where data lives, the model wins.
+(`docs/superpowers/specs/2026-11-24-in-studio-bookings-design.md`), and after-school
+and camp on PriceOps
+(`docs/superpowers/specs/2026-11-27-after-school-and-camp-on-priceops-design.md`).
+Where this draft and current `main` disagree about where data lives, `main` wins.
 
 ## What this is
 
@@ -312,15 +314,43 @@ where they exist, so the numbers agree with what she sees on screen.
 | Tool | Returns | Built on |
 |---|---|---|
 | `tenant_overview` | Counts and this month's revenue, as on the dashboard | `DAO::AdminDashboard->get_overview_stats` |
-| `list_programs` | Programs or classes with dates, status, capacity, enrolled or booked, waitlist count; range = current, upcoming, all | `Project->get_program_overview`, plus PriceOps classes and offers |
-| `get_program` | One program or class: sessions and occurrences, capacity, filled seats, published offers and prices, waitlist count | Project, Session, Event, Offer/OfferVersion, Entitlement |
-| `revenue_summary` | Collected, refunded and net by period (day, week, month) over a date range | `payments`, using the same formula as `get_overview_stats` (net of `refund_owed_cents` and `refunded_cents`) |
-| `outstanding_instalments` | Instalments due or overdue, with amounts and due dates | `Payment->outstanding_instalments` |
-| `booked_revenue` | Money owed but not yet collected, for upcoming programs and classes, by program and by the month it is due (perigrin, 2026-11-25). Collected money is excluded, so this never overlaps `revenue_summary` | entitlements, instalment schedules and outstanding payments on current `main` (#508) |
-| `capacity_and_pricing` | For each upcoming program or class: open seats, price per offer, and the revenue if every open seat sold at each offer | sessions/events capacity, offers |
+| `list_programs` | Programs or classes with dates, status, capacity, enrolled or booked, waitlist count; range = current, upcoming, all | `DAO::AdminDashboard->program_overview($db, $range)` (already per program: sessions, capacity, waiting, utilisation, revenue per currency), plus in-studio class offers |
+| `get_program` | One program or class: sessions and occurrences, capacity, filled seats, published offers and prices, waitlist count | Project; session resources (`Resource`) and their days (`Event`); Offer/OfferVersion; Entitlement; `Resource->committed_units`; `WaitlistEntry->queued_count` |
+| `revenue_summary` | Collected, refunded and net by period (day, week, month) over a date range, per currency | The money ledger behind `AdminDashboard->monthly_revenue` (see Revenue on today's model), generalised by period |
+| `outstanding_instalments` | Instalments due and past due, totalled by due month and currency, with counts | An aggregate over the same rows as `AdminDashboard->outstanding_instalments`; never that method's rows, which name children and payers |
+| `booked_revenue` | Money owed but not yet collected, for upcoming programs and classes, by program and by the month it is due (perigrin, 2026-11-25). Collected money is excluded, so this never overlaps `revenue_summary` | instalment rows on `payments` (see Revenue on today's model) |
+| `capacity_and_pricing` | For each upcoming program or class: open seats, price per offer version, and the revenue if every open seat sold at each, with conditional prices labelled | capacity less `Resource->committed_units`; the public price from `free_for_public` |
 | `enrollment_trends` | Enrolments and bookings over time | `DAO::AdminDashboard->get_enrollment_trends` |
-| `waitlists` | Waitlists by program, with counts and offer status | `Waitlist->get_waitlist_management_data`, aggregated |
-| `upcoming_events` | Classes and events in a date range, with filled seats against capacity | `Event` queries |
+| `waitlists` | Waitlists by program, with counts and offer status | `WaitlistEntry` counts by session and state; never `AdminDashboard->waitlist`'s rows, which name who to contact |
+| `upcoming_events` | Classes and events in a date range, with filled seats against capacity | `Event` queries; dates as local dates in each location's zone |
+
+### Revenue on today's model
+
+- **Collected revenue** is the money ledger `AdminDashboard` uses (the `$MONEY`
+  rows): each booking's share of a settled payment, less every refund and lost
+  dispute in `entitlement_refunds`, which count in the month Stripe reported
+  them, not the month the payment settled. A change fee that stands is
+  revenue.
+- **Per currency, never summed.** Every money field is a list of
+  `{currency, cents}`.
+- **Dates are local.** Periods bucket by each booking's location zone, as the
+  dashboard does. Tenants have no zone of their own. However perigrin rules on
+  the dashboard's default "today" (open since #522), the connector follows the
+  dashboard exactly.
+- **One query path.** `revenue_summary` generalises the dashboard's ledger by
+  period; the dashboard's month must come out of the same code. Do not use
+  `refund_owed_cents`: it is the capacity-debt ledger, unwritten in production
+  since step 8.9.
+- **Owed money** (`booked_revenue`, `outstanding_instalments`): future
+  instalments are `payments` rows with `instalment_seq`, `due_date` and
+  `stripe_schedule_id`, in status `pending` or `failed`. Stripe is the source
+  of truth for billing; Registry mirrors its schedule. Past due means `failed`
+  or a `due_date` before today in the location's zone: in grace, not lost.
+- **Possible money** (`capacity_and_pricing`): open seats are capacity less
+  `Resource->committed_units`, which counts booked, held and offered seats, so
+  a seat owed to a waiting child is taken. Sibling and early-bird prices are
+  conditional offer versions; label them, so the possible figure is not
+  overstated.
 
 `booked_revenue` and `capacity_and_pricing` are the ones the car conversation
 needed. They keep money already committed separate from money only
@@ -331,7 +361,12 @@ possible, so Claude never presents the potential figure as the projection.
 - Phase-1 tools return aggregates and program-level data.
 - They never return children's or family members' names, birth dates,
   medical or emergency details, or parents' contact details.
-- Money is in cents, with the currency.
+- Several existing dashboard queries do return people:
+  `AdminDashboard->outstanding_instalments` (children and sessions),
+  `Payment->outstanding_instalments` (payer name and email) and
+  `AdminDashboard->waitlist` (who to contact). Tools use aggregate queries
+  over the same rows, never these methods' output.
+- Money is in cents, as a list of `{currency, cents}`.
 
 A roster tool that lists people is deliberately absent from phase 1. If
 perigrin wants one later, it gets its own decision: which fields, which
@@ -449,9 +484,8 @@ TDD throughout. The existing suite stays at 100%.
 
 - **How tools are named and grouped,** within the starting set and its
   rules.
-- **SQL for `booked_revenue` and `capacity_and_pricing`.** Read the PriceOps
-  model and in-studio bookings design for where bookings, entitlements and
-  offer prices live. Wherever the dashboard already has a query, reuse it.
+- **SQL for `booked_revenue` and `capacity_and_pricing`,** within Revenue on
+  today's model. Wherever the dashboard already has a query, reuse it.
 - **The token prefix** (`ro_` is a placeholder), the exact lifetimes within
   the bounds above, and the client-pruning policy.
 - **The `/admin/connections` screen's layout,** using the design system.
