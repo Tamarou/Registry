@@ -43,7 +43,7 @@ sub member ( $role, $type = $role ) {
 
 my %user = map { $_ => member($_) } qw( admin staff parent );
 
-# A studio location; registry's seed already has 'Online', so pages name the location.
+# A studio location; the day view asks which location only when there is more than one.
 my $floor = Test::Registry::Fixtures::create_location( $db,
     { name => 'Studio floor', slug => 'studio-floor', time_zone => 'America/New_York' } );
 my $class = $db->insert( 'projects', { name => 'Wheel throwing', slug => 'wheel-throwing' },
@@ -148,6 +148,8 @@ subtest 'staff see a local day\'s occurrences with seats held and bookings' => s
     client( $user{admin} )->get_ok( day_url('') )->status_is(200)
         ->element_exists( qq{#workflow-content input[name="day"][value="$today"]},
             'an admin sees it too, defaulting to today in the studio\'s zone' );
+    Test::Registry::Fixtures::create_location( $db,
+        { name => 'Second floor', slug => 'second-floor', time_zone => 'America/New_York' } );
     client( $user{staff} )->get_ok('/in-studio-day-view')->status_is(200)
         ->element_exists( qq{#workflow-content select[name="location_id"] option[value="${\ $floor->id }"]},
             'with several locations and none chosen, it asks which' )
