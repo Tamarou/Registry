@@ -176,6 +176,44 @@ subtest 'a callcc into the registration funnel still works anonymously' => sub {
 };
 
 # ============================================================
+# Retired workflows have no route
+#
+# The old registration, drop, transfer, pricing-plan and session-creation
+# workflows are gone from every schema; the /:workflow catch-all must not find
+# them, and nothing may be left in a tenant's schema that no file ships.
+# ============================================================
+
+my @RETIRED = qw(
+    summer-camp-registration parent-drop-request parent-transfer-request
+    admin-drop-approval admin-transfer-approval drop-request-processing
+    transfer-request-processing pricing-plan-creation session-creation
+);
+
+subtest 'only surviving workflows have routes' => sub {
+    my %shipped = map { Load( $_->slurp )->{slug} => 1 }
+      grep { !Load( $_->slurp )->{draft} } @files;
+    my $tenant_dao =
+      Registry::DAO->new( url => $test_db->uri, schema => 'guardtest' );
+    for my $schema ( [ registry => $dao ], [ guardtest => $tenant_dao ] ) {
+        my ( $name, $d ) = @$schema;
+        my @stored = map { $_->slug } Workflow->find( $d->db, {} );
+        ok @stored, "$name holds workflows";
+        is_deeply [ grep { !$shipped{$_} } @stored ], [],
+            "$name holds only workflows a file ships";
+    }
+    is_deeply [ grep { $shipped{$_} } @RETIRED ], [],
+        'no retired slug has a workflow file';
+};
+
+subtest 'a retired workflow route is not found' => sub {
+    for my $slug (@RETIRED) {
+        $t->get_ok( "/$slug" => { Host => $TENANT_HOST } )
+          ->status_is( 404, "$slug is not found on a tenant host" );
+        $t->get_ok("/$slug")->status_is( 404, "$slug is not found on the registry host" );
+    }
+};
+
+# ============================================================
 # The guard admits the people it is for. Without this, "refuse everyone" would
 # satisfy every assertion above.
 #

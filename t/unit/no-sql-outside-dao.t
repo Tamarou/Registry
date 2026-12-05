@@ -16,7 +16,6 @@ my %ALLOWED = (
     'lib/Registry/Controller/Webhooks.pm'       => 4,
     'lib/Registry/Controller/Workflows.pm'      => 6,
     'lib/Registry/Job/DomainVerification.pm'    => 2,
-    'lib/Registry/Job/ProcessWaitlist.pm'       => 3,
     'lib/Registry/Job/SendNotifications.pm'     => 3,
 );
 
