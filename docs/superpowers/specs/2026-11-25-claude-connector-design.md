@@ -1,6 +1,6 @@
 # Claude connector — design
 
-Status: draft
+Status: approved by perigrin, 2026-12-05 (phase 1 to plan; phase 2 gets its own plan)
 
 Base commit: `main` at edbdcd6 (#523 merged: priceops-step-8 complete, camp checkout open). Revised from a draft based on 0b57ffc (#508); the PriceOps model is now on `main`.
 
