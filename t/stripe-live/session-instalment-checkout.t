@@ -36,6 +36,9 @@ END {
     local $?;
     my $s = $stripe or return;
 
+    # Products are left behind on purpose: Stripe refuses to delete a product
+    # that has prices, and each run's account is fresh, so they touch nothing.
+
     # Schedules first: a customer with a live schedule cannot be deleted. Those
     # recorded, and any the customer has that a dying subtest never recorded.
     my %live = map { $_ => 1 } @schedules;
@@ -144,7 +147,9 @@ subtest 'one payment intent saves the card and takes the fee' => sub {
         'and the card is now the customer\'s';
 
     settle( $run->process( $tdb, $pay, { payment_intent_id => $intent_id } ) );
-    is payment_of_run()->status, 'completed', 'the return completes the payment';
+    # Reload: the DAO's status is a plain field, so the earlier object is stale.
+    $payment = payment_of_run();
+    is $payment->status, 'completed', 'the return completes the payment';
 };
 
 subtest 'completion builds one weekly schedule with the entitlement id' => sub {
@@ -228,7 +233,8 @@ subtest 'the checkout payment carries no instalment columns' => sub {
     is_deeply [ map { $_->instalment_seq } @later ], [ 2, 3 ], 'the later parts are rows of their own';
     is_deeply [ map { $_->instalment_count } @later ], [ 3, 3 ], 'each of three';
     is_deeply [ map { $_->amount_cents } @later ], [ 9000, 9000 ], 'at $90';
-    ok !grep( { $_->stripe_schedule_id ne $schedule_id } @later ), 'each naming the schedule Stripe made' if $schedule_id;
+    ok $schedule_id && !grep( { ( $_->stripe_schedule_id // '' ) ne $schedule_id } @later ),
+        'each naming the schedule Stripe made';
 };
 
 done_testing;
