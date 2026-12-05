@@ -47,20 +47,15 @@ Each card: short headline + one sentence. No jargon. Jordan is an artist, not a 
 
 ### Template Location
 
-This is the `tenant-storefront/program-listing` template for the **registry tenant only**. The registry tenant's copy lives in the registry schema's `templates` table. The filesystem template is the initial version that seeds new tenant schemas.
+This is the `registry-storefront/landing` template, served by the registry tenant's `registry-storefront` workflow (`templates/registry-storefront/landing.html.ep`).
 
 ### Data Source
 
-Rendered by the `ProgramListing` workflow step (`Registry::DAO::WorkflowSteps::ProgramListing`). The step provides `programs` (array) and `run` (workflow run object). The template needs:
-
-- `$run->id` for the callcc form action URL
-- `$programs->[0]{project}->metadata->{registration_workflow}` for the callcc target workflow (resolves to `tenant-signup` for the registry tenant)
-
-The rest of the ProgramListing data (sessions, pricing, enrollment counts) is available but not displayed on Jordan's landing page. It will be used when Alex runs multiple programs.
+None. The `landing` step's class is `ProgramListing`, but the registry tenant has no programs and the template reads nothing from the step: the page is static.
 
 ### CTA Mechanism
 
-The "Get Started" button is a form POST to `/tenant-storefront/<run_id>/callcc/tenant-signup`. This creates a continuation and redirects Jordan into the tenant-signup workflow.
+The "Get Started" buttons link to the `workflow_start` route for `tenant-signup`, which starts the tenant-signup workflow.
 
 ### Copy Writing
 

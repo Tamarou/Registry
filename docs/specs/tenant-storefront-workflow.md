@@ -647,12 +647,10 @@ This can be a sqitch migration or a one-off script run during deployment.
    session. Run IDs in `callcc` URLs remain valid as long as the session
    persists.
 
-3. **Tiny Art Empire marketing page**: The `registry` tenant has a single
-   program (the platform itself). Same `ProgramListing` step class, but a
-   different template specified in the registry tenant's workflow YAML. The
-   registry's workflow uses `template: tenant-storefront/marketing` while
-   other tenants use `template: tenant-storefront/program-listing`. The step
-   class returns data either way; the template decides how to render it.
+3. **Tiny Art Empire landing page**: The `registry` tenant has no programs of
+   its own. Its `registry-storefront` workflow renders the static
+   `registry-storefront/landing` template, whose call to action links to
+   `tenant-signup`. The template reads nothing from the step's data.
 
 4. **No intermediate migration state**: The old Landing and Schools
    controllers are removed in the same phase as the new storefront is added.
