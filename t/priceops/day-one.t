@@ -56,6 +56,13 @@ subtest 'registry is the one platform tenant and publishes only solo' => sub {
     is $offers->[0]{fraction}, '0.025', 'and 2.5% of sales';
 };
 
+subtest 'registry has no storefront project' => sub {
+    is( $db->query(q{SELECT count(*) FROM registry.projects WHERE slug = 'tiny-art-empire'})->array->[0], 0,
+        'no tiny-art-empire project' );
+    is( $db->query(q{SELECT count(*) FROM registry.events WHERE event_type = 'registration'})->array->[0], 0,
+        'and no registration event' );
+};
+
 # SACP signs up as any studio does: the tenant-signup workflow, accepting the
 # Solo version the review page offers; then sql/seed/sacp-tenant.sql adds its data.
 my ($signup) = Registry::DAO::Workflow->find( $db, { slug => 'tenant-signup' } );

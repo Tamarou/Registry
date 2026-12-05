@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Verifies the SACP seed refuses without a signed-up sacp tenant, and
-# ABOUTME: adds program data to the one tenant signup created, which holds Solo.
+# ABOUTME: adds program types and locations to the one tenant signup created, which holds Solo.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -95,17 +95,20 @@ subtest 'locations seeded with addresses' => sub {
     is($drp->{address_info}{city}, 'Orlando', 'Dr Phillips city');
 };
 
-subtest 'projects seeded as draft' => sub {
-    my $rows = $db->query(
-        "SELECT slug, status FROM sacp.projects ORDER BY slug"
-    )->hashes;
-    is(scalar @$rows, 2, 'two draft projects seeded');
+subtest 'sacp has no projects after the seed' => sub {
+    is( $db->query("SELECT COUNT(*) FROM sacp.projects")->array->[0], 0,
+        'Victoria creates programs in session-setup; the seed writes none' );
+};
+
+subtest 'no program type config has enrollment_rules' => sub {
+    my $rows = $db->query("SELECT slug, config FROM sacp.program_types")->expand->hashes;
+    ok( scalar @$rows, 'there are program types to check' );
     for my $row (@$rows) {
-        is($row->{status}, 'draft', "$row->{slug} is draft");
+        ok( !exists $row->{config}{$_}, "$row->{slug} has no $_" ) for qw( enrollment_rules default_price );
     }
 };
 
-subtest 'seed script is idempotent' => sub {
+subtest 'the seed runs twice cleanly' => sub {
     my $types = $db->query("SELECT COUNT(*) FROM sacp.program_types")->array->[0];
     is(run_seed(), 0, 'running again is a no-op');
 
