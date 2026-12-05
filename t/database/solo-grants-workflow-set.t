@@ -27,6 +27,11 @@ my @SHIPPED = sort grep { !Registry::WorkflowDivergence::never_copied($_) && !$V
     map  { $_->{slug} } grep { !$_->{draft} }
     map  { YAML::XS::Load( $_->slurp ) } Mojo::Home->new->child('workflows')->list->grep(qr/\.ya?ml$/)->each;
 
+# Workflows this change listed that retire-old-workflows later deleted from workflows/.
+push @SHIPPED, qw( summer-camp-registration pricing-plan-creation session-creation parent-drop-request
+    parent-transfer-request admin-drop-approval admin-transfer-approval drop-request-processing transfer-request-processing );
+@SHIPPED = sort @SHIPPED;
+
 my $sqitch = App::Sqitch->new();
 
 # A database deployed to the change's parent.

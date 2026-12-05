@@ -1,13 +1,12 @@
+-- ABOUTME: Superseded verify for enrollment-payment-dedup.
+-- ABOUTME: Everything it checked is dropped by drop-old-after-school-tables.
+
 -- Verify registry:enrollment-payment-dedup on pg
 
 BEGIN;
 
-SET search_path TO registry, public;
-
-SELECT 1 / count(*)
-  FROM pg_indexes
- WHERE schemaname = 'registry'
-   AND tablename = 'enrollments'
-   AND indexname = 'enrollments_payment_dedup';
+-- Every verify runs again against the final schema
+-- (t/database/migration-verification.t), where the enrollments payment index no
+-- longer exists. See drop-old-after-school-tables' verify.
 
 ROLLBACK;

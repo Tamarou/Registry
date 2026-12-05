@@ -39,7 +39,7 @@ $dao->current_tenant('registry');
 # The bootstrap seed's fixed ids.
 my $SOLO               = '00000000-0000-0000-0002-000000000001';
 my $SOLO_V1            = '00000000-0000-0000-0003-000000000001';
-my $SOLO_V3            = '2f570c64-dad4-c0aa-5848-3219eb752c76';    # solo-grants-session-workflows'
+my $SOLO_V4            = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
 my $SELF_OFFER         = '00000000-0000-0000-0003-000000000002';
 my $PAYMENT_PROCESSING = '00000000-0000-0000-0001-000000000001';
 
@@ -111,8 +111,8 @@ sub page_text () {
 
 subtest 'review page lists published offers with solo preselected' => sub {
     to_review();
-    is_deeply_list( choices(), [$SOLO_V3], 'Solo v3 is the one choice' );
-    is checked(), $SOLO_V3, 'and it is preselected';
+    is_deeply_list( choices(), [$SOLO_V4], 'Solo v4 is the one choice' );
+    is checked(), $SOLO_V4, 'and it is preselected';
     my $text = page_text();
     like $text, qr/Solo/, 'named from the offer';
     like $text, qr/\$0 a month, 2\.5% of each payment you take/, 'with its terms from the version';
@@ -179,17 +179,11 @@ subtest 'pages quote the chosen version' => sub {
     withdraw($kiln);
 };
 
-subtest 'retired platform plans not listed or accepted' => sub {
-    is $db->query( q{SELECT count(*) FROM registry.pricing_plans
-                      WHERE metadata->>'created_by_migration' = 'seed-tier-pricing-options'} )
-        ->array->[0], 0, 'the seeded Studio and Empire plans are gone';
-    # Solo's legacy plan row is the one left, and it is not a published version.
-    my $plan = $db->query( q{SELECT id, plan_name FROM registry.pricing_plans
-                              WHERE plan_name = 'Solo' AND superseded_at IS NULL} )->hash;
-    ok $plan, "Solo's legacy plan row resolved" or return;
-    my $review = to_review();
-    unlike $t->tx->res->body, qr/\Q$plan->{id}\E/, 'its id is not listed';
-    refused( $review, $plan->{id}, 'the legacy plan id' );
+subtest 'an id that is no published platform offer version is not listed or accepted' => sub {
+    my $stranger = $db->query('SELECT gen_random_uuid()::text')->array->[0];
+    my $review   = to_review();
+    unlike $t->tx->res->body, qr/\Q$stranger\E/, 'its id is not listed';
+    refused( $review, $stranger, 'an unknown id' );
 };
 
 subtest 'other tenant offer not listed or accepted' => sub {

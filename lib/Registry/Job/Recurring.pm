@@ -17,8 +17,6 @@ package Registry::Job::Recurring {
         instalment_reconcile => { delay => 3600, priority => 5 },
         # Ends the places whose grace under a missed payment has run out.
         missed_payment_grace => { delay => 3600, priority => 5 },
-        waitlist_expiration  => { delay => 300,  priority => 6 },
-        process_waitlist     => { delay => 600,  priority => 6 },
         # Lapses offers whose held seat has gone and offers freed seats to the next child in line.
         waitlist_offers      => { delay => 300,  priority => 6 },
     );

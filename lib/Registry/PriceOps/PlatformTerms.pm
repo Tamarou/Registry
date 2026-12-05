@@ -128,7 +128,7 @@ sub rate_fraction ($raw, $context) {
       . "- express the rate as a fraction (0.02 means 2%)."
         if ( $negative || $point > 1 || $point == 1 && $digits ne '1' );
 
-    # Whole basis points, as the database and PricingPlan hold it: a finer rate
+    # Whole basis points, as the database holds it: a finer rate
     # dies in application_fee_cents mid-checkout, so refuse it here by name.
     die "Revenue-share percentage '$raw' has more than 4 decimal places for $context "
       . "- a rate is whole basis points (0.0125 means 1.25%)."

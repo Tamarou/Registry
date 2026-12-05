@@ -11,7 +11,6 @@ use Registry::DAO::User;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::Payment;
-use Registry::DAO::WorkflowSteps::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
 use Test::Registry::Async qw( settle );
@@ -181,94 +180,6 @@ subtest 'tenant with no platform entitlement is refused before stripe' => sub {
     like $@, qr/'\Q$bare_slug\E' holds no platform entitlement/, 'naming the tenant';
     is $bare_db->query('SELECT count(*) FROM payments')->array->[0], 0, 'no payment row is written';
     is $requests, 0, 'and no request reached Stripe';
-};
-
-# ---- (c) retry path: handle_payment_callback failure re-issues same connect params ----
-subtest 'retry intent is a direct charge on the same account' => sub {
-    # Build a real Payment with tenant_slug in metadata. Leave
-    # Registry::DAO::Payment::find REAL so the payment (and its metadata) is
-    # reloaded from the DB and round-trips through the jsonb -> ADJUST decode
-    # path before _connect_params reads tenant_slug. Stub only the
-    # processing/network edges so handle_payment_callback reaches the retry
-    # branch without touching the real Stripe API.
-
-    # Create a minimal workflow + run in the tenant schema for handle_payment_callback.
-    my $workflow = Registry::DAO::Workflow->create($tenant_db, {
-        name        => 'DC Retry Workflow',
-        slug        => "dc-retry-workflow-$$",
-        description => 'Retry path test workflow',
-    });
-    Registry::DAO::WorkflowStep->create($tenant_db, {
-        workflow_id => $workflow->id,
-        slug        => 'payment',
-        class       => 'Registry::DAO::WorkflowSteps::Payment',
-        description => 'Payment step',
-    });
-    $workflow->update($tenant_db, { first_step => 'payment' }, { id => $workflow->id });
-
-    # Create a real payment with tenant_slug in metadata so _connect_params can look it up.
-    my $real_payment = Registry::DAO::Payment->create($tenant_db, {
-        user_id  => $parent->id,
-        amount_cents => 10000,
-        metadata => {
-            tenant_slug      => $slug,
-            enrollment_items => [],
-        },
-    });
-
-    my $run = $workflow->new_run($tenant_db);
-    $run->update_data($tenant_db, {
-        user_id    => $parent->id,
-        payment_id => $real_payment->id,
-    });
-
-    my $step = $workflow->get_step($tenant_db, { slug => 'payment' });
-
-    my ($retry_captured, $retry_account);
-    {
-        no warnings qw(redefine once);
-        # Leave Registry::DAO::Payment::find REAL so the payment (and its
-        # metadata) is reloaded from the DB and round-trips through the
-        # jsonb -> ADJUST decode path before _connect_params reads tenant_slug.
-        # intent_status must be the terminal decline state: only
-        # requires_payment_method / canceled earn a fresh intent, so
-        # omitting it would skip the retry branch this subtest exists to
-        # cover.
-        # The third argument is the caller's settlement, which real
-        # process_payment_async runs inside its own transaction; a stub that
-        # drops it never reaches the retry branch this subtest covers.
-        local *Registry::DAO::Payment::process_payment_async =
-            sub ($self, $db, $intent_id, $settle = undef) {
-                my $result = {
-                    success       => 0,
-                    error         => 'Card declined',
-                    intent_status => 'requires_payment_method',
-                };
-                return Mojo::Promise->resolve(
-                    $settle ? $settle->($result) : $result);
-            };
-        local *Registry::Service::Stripe::create_payment_intent_async = sub {
-            my ($self, $params) = @_;
-            $retry_captured = $params;
-            $retry_account  = $self->stripe_account;
-            return Mojo::Promise->resolve(
-                { id => 'pi_dc_retry', client_secret => 'cs_dc_retry' });
-        };
-        local $ENV{STRIPE_SECRET_KEY} = 'sk_test_dummy';
-        settle($step->handle_payment_callback($tenant_db, $run, {
-            payment_intent_id => 'pi_dc_initial',
-        }));
-    }
-
-    ok $retry_captured, 'retry intent was requested';
-    is $retry_account, 'acct_test123',
-        'retry intent is created on the same tenant account';
-    ok !exists $retry_captured->{'transfer_data[destination]'},
-        'retry intent carries no transfer_data[destination]';
-    ok !exists $retry_captured->{'on_behalf_of'},
-        'retry intent carries no on_behalf_of';
-    is $retry_captured->{'application_fee_amount'}, $expected_fee,
-        'retry intent carries same application_fee_amount';
 };
 
 # ---- (d) async parity: create_payment_intent_async also carries connect params -----

@@ -18,7 +18,7 @@ my $uri    = $pgsql->uri;
 my $sqitch = App::Sqitch->new();
 
 # Deploy to this change's parent so memberships can be planted before it runs.
-# See retire-registry-plus-plan.t for why the change is named with '^'.
+# Deploying to the change's parent with 'NAME^' keeps this right when a later change is appended.
 lives_ok { $sqitch->run( 'sqitch', 'deploy', '-t', $uri, '--to', CHANGE . '^' ) }
     'deploy to the parent change succeeds';
 

@@ -253,15 +253,24 @@ subtest 'a payer nobody can email alerts the admins and still applies the policy
 subtest 'a cancel that cannot be queued alerts the admins' => sub {
     my $s = setup( { kind => 'end' } );
     my $alerts = admin_alerts();
-    {
-        no warnings 'redefine';
-        local *Minion::enqueue = sub { die "minion is down\n" };
-        deliver( 'invoice.payment_failed', invoice($s) );
-    }
+    # The queue refuses the cancel job for real: a trigger on its table, dropped after.
+    my $mdb = $t->app->minion->backend->pg->db;
+    $mdb->query(q{
+        CREATE FUNCTION refuse_cancel_job() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'minion is down'; END $$ });
+    $mdb->query(q{
+        CREATE TRIGGER refuse_cancel_job BEFORE INSERT ON minion_jobs
+        FOR EACH ROW WHEN (NEW.task = 'cancel_instalment_schedule') EXECUTE FUNCTION refuse_cancel_job() });
+    my $drop = sub {
+        $mdb->query('DROP TRIGGER refuse_cancel_job ON minion_jobs');
+        $mdb->query('DROP FUNCTION refuse_cancel_job()');
+    };
+    eval { deliver( 'invoice.payment_failed', invoice($s) ); 1 } or do { $drop->(); die $@ };
+    $drop->();
     is entitlement($s)->state, 'unpaid', 'the place still ended';
     # one for the ended place, one for the schedule left running
     is admin_alerts(), $alerts + 2, 'and the admins are told the schedule was not cancelled';
-    ok scalar( grep { $_->{message} =~ /could not queue the cancel/ && $_->{message} =~ /\Q$s->{eid}\E/ }
+    ok scalar( grep { $_->{message} =~ /could not queue the cancel.*minion is down/s && $_->{message} =~ /\Q$s->{eid}\E/ }
         @{ $db->select( 'notifications', 'message', { user_id => $admin->id } )->hashes->to_array } ), 'saying which place and why';
 };
 

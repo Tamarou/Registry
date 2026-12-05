@@ -22,8 +22,8 @@ my $base_uri = $pgsql->uri;
 # that database: each scenario plants a different set of fixtures on the row the
 # change deletes, and the change cannot be reverted back to two rows with them
 # intact.  sqitch's own registry lives in the same database, so a template copy
-# carries the deploy state with it.  See retire-registry-plus-plan.t for why the
-# change is named with '^' rather than its predecessor.
+# carries the deploy state with it.  The parent is named as CHANGE^, not by
+# its own name, so a change appended later cannot move it.
 lives_ok { App::Sqitch->new->run( 'sqitch', 'deploy', '-t', $base_uri, '--to', CHANGE . '^' ) }
     'deploy to the parent change succeeds';
 

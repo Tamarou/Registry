@@ -12,7 +12,7 @@ defer { done_testing };
 
 use Test::Registry::DB;
 use Test::Registry::Mojo;
-use Test::Registry::Helpers qw(authenticate_as import_all_workflows days_from_now);
+use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO;
 use Registry::DAO::User;
@@ -97,7 +97,7 @@ subtest 'Dashboard shows navigation with admin links' => sub {
 # The suite asserted the page rendered and never that it listed anything, so it
 # would have passed against a query returning nothing.
 subtest "today's events lists the session running today" => sub {
-    $t->get_ok("/admin/dashboard/todays_events?date=" . days_from_now(0))
+    $t->get_ok("/admin/dashboard/todays_events?date=$today")
       ->status_is(200)
       ->content_like(qr/Week 1 - Painting/, 'the session running today is named');
 };

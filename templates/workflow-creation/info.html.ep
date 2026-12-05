@@ -51,7 +51,6 @@
                     <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
                     <option value="Registry::DAO::WorkflowSteps::CreateProject">Registry::DAO::WorkflowSteps::CreateProject</option>
                     <option value="Registry::DAO::WorkflowSteps::CreateEvent">Registry::DAO::WorkflowSteps::CreateEvent</option>
-                    <option value="Registry::DAO::WorkflowSteps::CreateSession">Registry::DAO::WorkflowSteps::CreateSession</option>
                 </select>
             </div>
         </div>
@@ -101,7 +100,6 @@
                         <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
                         <option value="Registry::DAO::WorkflowSteps::CreateProject">Registry::DAO::WorkflowSteps::CreateProject</option>
                         <option value="Registry::DAO::WorkflowSteps::CreateEvent">Registry::DAO::WorkflowSteps::CreateEvent</option>
-                        <option value="Registry::DAO::WorkflowSteps::CreateSession">Registry::DAO::WorkflowSteps::CreateSession</option>
                     </select>
                 </div>
                 

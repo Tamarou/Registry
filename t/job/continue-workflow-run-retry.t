@@ -1,8 +1,7 @@
 # ABOUTME: The continue_workflow_run job is safe to retry and to run twice at once: one driver per run,
 # ABOUTME: each failure recorded on the run under __driver, and the last failed attempt marks it halted.
-# The paid branch of the Payment step answers to Stripe, so moving money once on
-# a retry is proven in t/stripe-live/continue-workflow-run-retry.t; here the
-# shipped Payment step settles a $0 cart, which enrolls without the gateway.
+# The step that fails is CreateProject: it dies on a run that names no project,
+# and creates one project when it does. No gateway is involved.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -12,18 +11,12 @@ use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
 use Test::Registry::Mojo;
-use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Mojo::Pg;
 use POSIX ();
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
-use Registry::DAO::Family;
-use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::PricingPlan;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::OutcomeDefinition;
@@ -43,39 +36,6 @@ my $adb = $dao->connect_schema($slug)->db;
 my $t      = Test::Registry::Mojo->new('Registry');
 my $minion = $t->app->minion;
 
-# A $0 session a child can be enrolled in without the gateway.
-my $location = Registry::DAO::Location->create( $adb, { time_zone => 'America/New_York',
-    name => 'Loc', address_info => { street_address => '1 A', city => 'T', state => 'TS',
-                                     postal_code => '12345' }, metadata => {} } );
-my $teacher = Registry::DAO::User->create( $adb, {
-    name => 'Teacher', username => "cwrr_t_$$", email => "cwrr_t_$$\@test.example",
-    user_type => 'staff' } );
-my $project = Registry::DAO::Project->create( $adb, { name => 'Free Program', metadata => {} } );
-my $event   = Registry::DAO::Event->create( $adb, {
-    time => '2024-07-01 10:00:00', duration => 120, location_id => $location->id,
-    project_id => $project->id, teacher_id => $teacher->id, metadata => {}, capacity => 20 } );
-my $session = Registry::DAO::Session->create( $adb, {
-    name => 'Free Session', start_date => '2024-07-02', end_date => '2024-07-09',
-    status => 'published', metadata => {} } );
-$session->add_events( $adb, $event->id );
-Registry::DAO::PricingPlan->create( $adb, {
-    session_id => $session->id, plan_name => 'Free', plan_type => 'standard', amount_cents => 0 } );
-my $parent = Registry::DAO::User->create( $adb, {
-    username => "cwrr_p_$$", email => "cwrr_p_$$\@test.example", name => 'Parent',
-    user_type => 'parent' } );
-my $child = Registry::DAO::Family->add_child( $adb, $parent->id, {
-    child_name => 'Kid', birth_date => '2016-03-15', grade => '3', medical_info => {},
-    emergency_contact => { name => 'E', phone => '555-0123' } } );
-
-# What the Payment step settles a $0 cart from.
-my %free_cart = (
-    user_id            => $parent->id,
-    children           => [ { id => $child->id } ],
-    session_selections => { all => $session->id },
-    enrollment_items   => [ { session_id => $session->id, child_id => $child->id } ],
-    agreeTerms         => 1,
-);
-
 sub requiring ( $db, $field ) {
     Registry::DAO::OutcomeDefinition->create( $db, {
         name   => "needs $field $$ " . rand,
@@ -83,7 +43,7 @@ sub requiring ( $db, $field ) {
     } )->id;
 }
 
-# step-1 -> step-2 (needs only_once) -> the shipped Payment step -> step-4.
+# step-1 -> step-2 (needs only_once) -> CreateProject -> step-4.
 my $wf_n = 0;
 sub payment_workflow ($db = $adb) {
     $wf_n++;
@@ -92,7 +52,7 @@ sub payment_workflow ($db = $adb) {
     $wf->add_step( $db, { slug => 'step-1', class => 'Registry::DAO::WorkflowStep' } );
     $wf->add_step( $db, { slug => 'step-2', class => 'Registry::DAO::WorkflowStep',
                           outcome_definition_id => requiring( $db, 'only_once' ) } );
-    $wf->add_step( $db, { slug => 'payment', class => 'Registry::DAO::WorkflowSteps::Payment' } );
+    $wf->add_step( $db, { slug => 'payment', class => 'Registry::DAO::WorkflowSteps::CreateProject' } );
     $wf->add_step( $db, { slug => 'step-4', class => 'Registry::DAO::WorkflowStep' } );
     return $wf;
 }
@@ -106,9 +66,8 @@ sub parked_run ( $wf, $data ) {
 sub reload ($run) { Registry::DAO::WorkflowRun->find( $adb, { id => $run->id } ) }
 sub at ($run)     { reload($run)->latest_step($adb)->slug }
 
-sub enrollments () {
-    $adb->query( 'SELECT count(*) FROM enrollments WHERE family_member_id = ?', $child->id )
-        ->array->[0];
+sub projects ($name) {
+    $adb->query( 'SELECT count(*) FROM projects WHERE name = ?', $name )->array->[0];
 }
 
 sub enqueue ($run) {
@@ -124,8 +83,8 @@ sub retry_at_once ($id) {
     $minion->backoff($backoff);
 }
 
-# The Payment step dies settling a callback for a run that names no payment.
-my %dies_at_payment = ( payment_intent_id => 'pi_cwrr_none' );
+# CreateProject dies on a run that names no project.
+my %dies_at_payment = ( unrelated => 'x' );
 
 subtest 'non-final failure does not halt run' => sub {
     my $run = parked_run( payment_workflow(), \%dies_at_payment );
@@ -138,7 +97,7 @@ subtest 'non-final failure does not halt run' => sub {
     my $driver = reload($run)->data->{__driver};
     is $driver->{step}, 'payment', 'the failure names the failing step';
     is $driver->{attempt}, 1, 'and the attempt';
-    like $driver->{error}, qr/No payment_id in workflow data/, 'and the error';
+    like $driver->{error}, qr/null value in column "name"/, 'and the error';
     ok $driver->{at}, 'and when';
     ok !exists $driver->{state}, 'but the run is not halted';
     is at($run), 'step-2', 'the run is parked at the last persisted step';
@@ -157,7 +116,7 @@ subtest 'exhausted attempts mark run halted' => sub {
     is $driver->{state}, 'halted', 'the run is marked halted';
     is $driver->{step}, 'payment', 'at the failing step';
     is $driver->{attempt}, 3, 'on the last attempt';
-    like $driver->{error}, qr/No payment_id in workflow data/, 'with its error';
+    like $driver->{error}, qr/null value in column "name"/, 'with its error';
     is at($run), 'step-2', 'latest_step_id is unchanged';
 };
 
@@ -196,9 +155,8 @@ subtest 'halted run resumes at halted step' => sub {
     is reload($run)->data->{__driver}{state}, 'halted', 'setup: the run is halted';
 
     # An admin fixes what the step died on. Step 2 would now refuse to run again.
-    $adb->query( q{UPDATE workflow_runs SET data = data - 'only_once' - 'payment_intent_id'
-                                                 || ?::jsonb WHERE id = ?},
-                 Mojo::JSON::encode_json( { %free_cart, enrollment_items => [] } ), $run->id );
+    $adb->query( q{UPDATE workflow_runs SET data = data - 'only_once' || ?::jsonb WHERE id = ?},
+                 Mojo::JSON::encode_json( { name => "Resumed $$" } ), $run->id );
 
     my $again = enqueue($run);
     $minion->perform_jobs( { id => $again } );
@@ -206,7 +164,7 @@ subtest 'halted run resumes at halted step' => sub {
     my $info = $minion->job($again)->info;
     is_deeply $info->{result},
         { run_id => $run->id, stopped_at => 'step-4', reason => 'completed' },
-        'the run went on from the payment step to its end, not back through step 2'
+        'the run went on from the failed step to its end, not back through step 2'
         or diag explain $info->{result};
     ok !defined reload($run)->data->{__driver}, 'and is no longer marked halted';
 };
@@ -235,12 +193,11 @@ sub perform_in_child ($id) {
     POSIX::_exit(0);
 }
 
-subtest 'concurrent drivers move money once' => sub {
-    my $run    = parked_run( payment_workflow(), \%free_cart );
-    my $before = enrollments();
+subtest 'concurrent drivers run a step once' => sub {
+    my $run    = parked_run( payment_workflow(), { name => "Once $$" } );
     my ( $j1, $j2 ) = ( enqueue($run), enqueue($run) );
 
-    # Hold the run's row so the first driver stops inside the payment step.
+    # Hold the run's row so the first driver stops at the run.
     my $tx = $adb->begin;
     $adb->query( 'SELECT 1 FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id );
     my $me = $adb->pid;
@@ -260,84 +217,8 @@ subtest 'concurrent drivers move money once' => sub {
 
     is $minion->job($_)->info->{state}, 'finished', "job $_ finished"
         or diag explain $minion->job($_)->info->{result} for $j1, $j2;
-    is enrollments() - $before, 1, 'the payment step settled once';
+    is projects("Once $$"), 1, 'the step ran once';
     is at($run), 'step-4', 'and the run completed';
-};
-
-subtest 'retried $0 settlement enrols once' => sub {
-    # A driver that died after the settlement and before the advance runs the
-    # payment step again on the same run.
-    my $kid = Registry::DAO::Family->add_child( $adb, $parent->id, {
-        child_name => 'Second Kid', birth_date => '2017-03-15', grade => '2', medical_info => {},
-        emergency_contact => { name => 'E', phone => '555-0123' } } );
-    my %cart = ( %free_cart, children => [ { id => $kid->id } ],
-                 enrollment_items => [ { session_id => $session->id, child_id => $kid->id } ] );
-    my $wf   = payment_workflow();
-    my $run  = parked_run( $wf, \%cart );
-    my $step = Registry::DAO::WorkflowStep->find( $adb, { workflow_id => $wf->id, slug => 'payment' } );
-
-    my $ok = eval { $step->process( $adb, \%cart, $run ) for 1 .. 2; 1 };
-
-    ok $ok, 'the second settlement succeeds' or diag $@;
-    is $adb->query( q{SELECT count(*) FROM enrollments WHERE family_member_id = ?
-                         AND session_id = ? AND status = 'active'}, $kid->id, $session->id )
-           ->array->[0], 1, 'and the child holds one enrollment';
-};
-
-# --- the charge's idempotency key -------------------------------------------------
-#
-# A money-moving step keys its Stripe call on state it saved before the call,
-# not on a run:<id>:step:<slug> key the driver would hand it: the Payment step
-# links its payment row to the run before creating the intent, and keys the
-# intent on that row's token (pi-create:<token>). A re-run of the step reuses
-# the row and so the key; a cart whose amount changed rotates the token, which
-# a fixed run:step key could not do without Stripe refusing the new amount.
-# Stripe is never reached with a usable key here: the call fails and the step
-# waits for a person, after the row and its token are written. A refused call
-# marks the row failed, so a re-run here mints a new row; that the key holds
-# across a re-run after Stripe ANSWERED, and the money moves once, is proven
-# against real Stripe in t/stripe-live/continue-workflow-run-retry.t.
-
-my $priced = Registry::DAO::Session->create( $adb, {
-    name => 'Paid Session', start_date => '2024-07-02', end_date => '2024-07-09',
-    status => 'published', metadata => {} } );
-$priced->add_events( $adb, $event->id );
-Registry::DAO::PricingPlan->create( $adb, {
-    session_id => $priced->id, plan_name => 'Paid', plan_type => 'standard', amount_cents => 5000 } );
-$dao->db->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_cwrrlocal',
-                   stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE WHERE slug = ?},
-                 $slug );
-give_tenant_terms( $dao->db, $slug, { rate => '0.025' } );
-
-my %paid_cart = (
-    %free_cart,
-    session_selections => { all => $priced->id },
-    enrollment_items   => [ { session_id => $priced->id, child_id => $child->id } ],
-    __tenant_slug      => $slug,
-);
-
-# The keys of the charges a run's payment rows would send, read from the database.
-sub charge_keys ($run) {
-    $adb->query( q{SELECT 'pi-create:' || (metadata->>'idempotency_token') FROM payments
-                    WHERE metadata->>'workflow_run_id' = ? ORDER BY created_at},
-                 $run->id )->arrays->map( sub { $_->[0] } )->to_array;
-}
-
-sub drive ($run) {
-    my $id = enqueue($run);
-    $minion->perform_jobs( { id => $id } );
-    return $minion->job($id)->info;
-}
-
-subtest 'idempotency key differs between runs' => sub {
-    my $wf = payment_workflow();
-    my ( $one, $two ) = map { parked_run( $wf, \%paid_cart ) } 1 .. 2;
-    drive($_) for $one, $two;
-
-    my ( $k1, $k2 ) = map { charge_keys($_)->[0] } $one, $two;
-    like $k1, qr/\Api-create:[0-9a-f-]{36}\z/, 'the first run\'s charge has a key';
-    like $k2, qr/\Api-create:[0-9a-f-]{36}\z/, 'and so does the second\'s';
-    isnt $k1, $k2, 'at the same step slug, the two runs\' keys differ';
 };
 
 # --- the client cannot write __driver -------------------------------------------

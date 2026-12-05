@@ -1,11 +1,12 @@
 # ABOUTME: Validates that setup_registration_test_data.pl creates correct test data
-# ABOUTME: Ensures tenant, location, program, sessions, events, pricing, users exist
+# ABOUTME: Ensures tenant, location, program, session resources with days and offers, bookings and users exist
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use JSON::PP qw(decode_json);
+use Registry::DAO::Resource;
 
 my $test_db = Test::Registry::DB->new;
 my $dao = $test_db->db;
@@ -74,20 +75,20 @@ subtest 'database records exist' => sub {
     my $project = $db->select('projects', '*', { id => $data->{program_id} })->hash;
     ok($project, 'project exists in DB');
 
-    # Sessions
+    # Sessions: finite resources whose days are published events
     for my $key (qw(week1 week2 week3_full)) {
-        my $session = $db->select('sessions', '*', { id => $data->{sessions}{$key}{id} })->hash;
+        my $session = Registry::DAO::Resource->find($dao->db, { id => $data->{sessions}{$key}{id} });
         ok($session, "session $key exists in DB");
-        is($session->{status}, 'published', "session $key is published");
+        is($session->kind, 'finite', "session $key is a finite resource");
+        is(scalar $session->session_days($db)->@*, 5, "session $key has 5 days (Mon-Fri)");
+        ok($session->on_sale($db), "session $key is on sale");
     }
 
-    # Week 3 should be at capacity (2 enrollments filling capacity of 2)
+    # Week 3 should be at capacity (2 bookings filling capacity of 2)
     my $week3_id = $data->{sessions}{week3_full}{id};
-    my $week3 = $db->select('sessions', '*', { id => $week3_id })->hash;
-    my $enrollment_count = $db->select('enrollments', 'count(*) as cnt',
-        { session_id => $week3_id, status => 'active' })->hash->{cnt};
-    my $capacity = $week3->{capacity} // 0;
-    is($enrollment_count, $capacity, "week3_full is at capacity ($capacity enrolled)");
+    my $week3 = Registry::DAO::Resource->find($dao->db, { id => $week3_id });
+    is($week3->waitlist->{kind}, 'queue', 'week3_full keeps a waitlist');
+    is($week3->committed_units($db), $week3->capacity, "week3_full is at capacity (" . $week3->capacity . " booked)");
 
     # Returning parent user
     my $parent = $db->select('users', '*', { id => $data->{returning_parent}{user_id} })->hash;
@@ -103,13 +104,6 @@ subtest 'database records exist' => sub {
     my $admin = $db->select('users', '*', { id => $data->{admin}{user_id} })->hash;
     ok($admin, 'admin exists in DB');
     is($admin->{user_type}, 'admin', 'admin has user_type=admin');
-
-    # Events exist for sessions (linked via session_events junction table)
-    for my $key (qw(week1 week2)) {
-        my $event_count = $db->select('session_events', 'count(*) as cnt',
-            { session_id => $data->{sessions}{$key}{id} })->hash->{cnt};
-        is($event_count, 5, "session $key has 5 events (Mon-Fri)");
-    }
 };
 
 done_testing;

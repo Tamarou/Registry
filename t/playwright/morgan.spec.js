@@ -137,7 +137,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     const workflowSlugs = workflowRows.map(r => r.slug);
     expect(workflowSlugs, 'program-creation workflow exists').toContain('program-creation');
     expect(workflowSlugs, 'program-location-assignment workflow exists').toContain('program-location-assignment');
-    expect(workflowSlugs, 'summer-camp-registration workflow exists').toContain('summer-camp-registration');
+    expect(workflowSlugs, 'session-checkout workflow exists').toContain('session-checkout');
   });
 
   // ==========================================================================
@@ -391,12 +391,12 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     )[0].capacity;
     expect(sessionCapacity, 'the generated session carries the configured capacity').toBe(18);
 
-    // Nothing is priced, and nothing is written to the old model's tables.
-    const oldRows = queryJson(
+    // Nothing is priced: generation writes no offer versions.
+    const offerRows = queryJson(
       testDB, state.slug,
-      'SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM pricing_plans) AS plans'
+      'SELECT count(*) AS offers FROM offer_versions'
     )[0];
-    expect(Number(oldRows.sessions) + Number(oldRows.plans), 'generation wrote no sessions or pricing plans').toBe(0);
+    expect(Number(offerRows.offers), 'generation priced nothing').toBe(0);
 
     // -----------------------------------------------------------------------
     // Step 4: Publish program then session from the admin dashboard

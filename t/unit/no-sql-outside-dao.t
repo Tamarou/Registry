@@ -13,10 +13,9 @@ my %ALLOWED = (
     'lib/Mojolicious/Plugin/DBTemplates.pm'     => 1,
     'lib/Registry.pm'                           => 4,
     'lib/Registry/Command/workflow.pm'          => 1,
-    'lib/Registry/Controller/Webhooks.pm'       => 4,
+    'lib/Registry/Controller/Webhooks.pm'       => 3,
     'lib/Registry/Controller/Workflows.pm'      => 6,
     'lib/Registry/Job/DomainVerification.pm'    => 2,
-    'lib/Registry/Job/ProcessWaitlist.pm'       => 3,
     'lib/Registry/Job/SendNotifications.pm'     => 3,
 );
 

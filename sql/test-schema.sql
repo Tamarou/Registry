@@ -750,25 +750,6 @@ $_$;
 ALTER FUNCTION registry.entitlement_stamp() OWNER TO postgres;
 
 --
--- Name: get_next_waitlist_position(uuid); Type: FUNCTION; Schema: registry; Owner: postgres
---
-
-CREATE FUNCTION registry.get_next_waitlist_position(p_session_id uuid) RETURNS integer
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    RETURN COALESCE(
-        (SELECT MAX(position) + 1 FROM waitlist 
-         WHERE session_id = p_session_id AND status = 'waiting'),
-        1
-    );
-END;
-$$;
-
-
-ALTER FUNCTION registry.get_next_waitlist_position(p_session_id uuid) OWNER TO postgres;
-
---
 -- Name: locations_time_zone_known(); Type: FUNCTION; Schema: registry; Owner: postgres
 --
 
@@ -1059,48 +1040,6 @@ $$;
 ALTER FUNCTION registry.payment_offer_version_stamp() OWNER TO postgres;
 
 --
--- Name: pricing_plan_family_default(); Type: FUNCTION; Schema: registry; Owner: postgres
---
-
-CREATE FUNCTION registry.pricing_plan_family_default() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF NEW.plan_family_id IS NULL THEN
-        NEW.plan_family_id := NEW.id;
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
-ALTER FUNCTION registry.pricing_plan_family_default() OWNER TO postgres;
-
---
--- Name: pricing_plan_terms_immutable(); Type: FUNCTION; Schema: registry; Owner: postgres
---
-
-CREATE FUNCTION registry.pricing_plan_terms_immutable() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF ( to_jsonb(NEW) - 'superseded_at' - 'updated_at' )
-       IS DISTINCT FROM
-       ( to_jsonb(OLD) - 'superseded_at' - 'updated_at' )
-    THEN
-        RAISE EXCEPTION
-            'pricing_plans rows are immutable (plan % version %): append a new '
-            'version instead of editing this one. Only superseded_at may change.',
-            OLD.plan_family_id, OLD.version;
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
-ALTER FUNCTION registry.pricing_plan_terms_immutable() OWNER TO postgres;
-
---
 -- Name: registry_holds_run_right(text); Type: FUNCTION; Schema: registry; Owner: postgres
 --
 
@@ -1282,6 +1221,26 @@ CREATE TABLE public.launch_rate_marker_metadata (
 ALTER TABLE public.launch_rate_marker_metadata OWNER TO postgres;
 
 --
+-- Name: old_after_school_shapes; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.old_after_school_shapes (
+    schema_name text NOT NULL,
+    seq integer NOT NULL,
+    statement text NOT NULL
+);
+
+
+ALTER TABLE public.old_after_school_shapes OWNER TO postgres;
+
+--
+-- Name: TABLE old_after_school_shapes; Type: COMMENT; Schema: public; Owner: postgres
+--
+
+COMMENT ON TABLE public.old_after_school_shapes IS 'The DDL that rebuilds the dropped old after-school tables, per schema; drop-old-after-school-tables'' revert replays it and drops this.';
+
+
+--
 -- Name: removed_free_platform_plan; Type: TABLE; Schema: public; Owner: postgres
 --
 
@@ -1351,145 +1310,6 @@ CREATE TABLE registry.api_keys (
 
 
 ALTER TABLE registry.api_keys OWNER TO postgres;
-
---
--- Name: attendance_records; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.attendance_records (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    event_id uuid NOT NULL,
-    student_id uuid NOT NULL,
-    status text NOT NULL,
-    marked_at timestamp with time zone DEFAULT now() NOT NULL,
-    marked_by uuid NOT NULL,
-    notes text,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    family_member_id uuid,
-    CONSTRAINT attendance_records_status_check CHECK ((status = ANY (ARRAY['present'::text, 'absent'::text])))
-);
-
-
-ALTER TABLE registry.attendance_records OWNER TO postgres;
-
---
--- Name: drop_requests; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.drop_requests (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    enrollment_id uuid NOT NULL,
-    requested_by uuid NOT NULL,
-    reason text NOT NULL,
-    refund_requested boolean DEFAULT false,
-    status text DEFAULT 'pending'::text,
-    admin_notes text,
-    processed_by uuid,
-    processed_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now(),
-    refund_amount_requested_cents integer,
-    CONSTRAINT drop_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text])))
-);
-
-
-ALTER TABLE registry.drop_requests OWNER TO postgres;
-
---
--- Name: TABLE drop_requests; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON TABLE registry.drop_requests IS 'Requests to drop enrollments that require admin approval';
-
-
---
--- Name: enrollments; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.enrollments (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    student_id uuid NOT NULL,
-    status text DEFAULT 'active'::text,
-    metadata jsonb,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    family_member_id uuid,
-    payment_id uuid,
-    parent_id uuid,
-    student_type text DEFAULT 'family_member'::text,
-    drop_reason text,
-    dropped_at timestamp with time zone,
-    dropped_by uuid,
-    refund_status text DEFAULT 'none'::text,
-    transfer_to_session_id uuid,
-    transfer_status text DEFAULT 'none'::text,
-    refund_amount_cents integer,
-    CONSTRAINT enrollments_refund_status_check CHECK ((refund_status = ANY (ARRAY['none'::text, 'pending'::text, 'approved'::text, 'processed'::text, 'denied'::text]))),
-    CONSTRAINT enrollments_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'cancelled'::text, 'waitlisted'::text]))),
-    CONSTRAINT enrollments_student_type_check CHECK ((student_type = ANY (ARRAY['family_member'::text, 'individual'::text, 'group_member'::text, 'corporate'::text]))),
-    CONSTRAINT enrollments_transfer_status_check CHECK ((transfer_status = ANY (ARRAY['none'::text, 'requested'::text, 'approved'::text, 'denied'::text, 'completed'::text])))
-);
-
-
-ALTER TABLE registry.enrollments OWNER TO postgres;
-
---
--- Name: COLUMN enrollments.payment_id; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.payment_id IS 'Reference to payment record for this enrollment';
-
-
---
--- Name: COLUMN enrollments.drop_reason; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.drop_reason IS 'Reason why enrollment was dropped';
-
-
---
--- Name: COLUMN enrollments.dropped_at; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.dropped_at IS 'Timestamp when enrollment was dropped';
-
-
---
--- Name: COLUMN enrollments.dropped_by; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.dropped_by IS 'User who processed the drop (admin or parent)';
-
-
---
--- Name: COLUMN enrollments.refund_status; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.refund_status IS 'Status of refund processing for dropped enrollment';
-
-
---
--- Name: COLUMN enrollments.transfer_to_session_id; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.transfer_to_session_id IS 'Target session if enrollment was transferred';
-
-
---
--- Name: COLUMN enrollments.transfer_status; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.transfer_status IS 'Status of transfer processing';
-
-
---
--- Name: COLUMN enrollments.refund_amount_cents; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON COLUMN registry.enrollments.refund_amount_cents IS 'Amount refunded for dropped enrollment, in cents';
-
 
 --
 -- Name: entitlement_past_due_invoices; Type: TABLE; Schema: registry; Owner: postgres
@@ -1957,25 +1777,6 @@ CREATE TABLE registry.passkeys (
 ALTER TABLE registry.passkeys OWNER TO postgres;
 
 --
--- Name: payment_items; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.payment_items (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    payment_id uuid NOT NULL,
-    enrollment_id uuid,
-    description text NOT NULL,
-    quantity integer DEFAULT 1,
-    metadata jsonb DEFAULT '{}'::jsonb,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    amount_cents integer DEFAULT 0 NOT NULL,
-    pricing_plan_id uuid
-);
-
-
-ALTER TABLE registry.payment_items OWNER TO postgres;
-
---
 -- Name: payments; Type: TABLE; Schema: registry; Owner: postgres
 --
 
@@ -2080,48 +1881,6 @@ COMMENT ON COLUMN registry.platform_settings.value IS 'NULL means not set: the c
 
 
 --
--- Name: pricing_plans; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.pricing_plans (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid,
-    plan_scope character varying(20) DEFAULT 'customer'::character varying,
-    plan_name text NOT NULL,
-    plan_type text DEFAULT 'standard'::text,
-    pricing_model_type character varying(50) DEFAULT 'fixed'::character varying,
-    currency text DEFAULT 'USD'::text,
-    requirements jsonb DEFAULT '{}'::jsonb,
-    pricing_configuration jsonb DEFAULT '{}'::jsonb,
-    metadata jsonb DEFAULT '{}'::jsonb,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    amount_cents integer DEFAULT 0 NOT NULL,
-    plan_family_id uuid NOT NULL,
-    version integer DEFAULT 1 NOT NULL,
-    superseded_at timestamp with time zone,
-    CONSTRAINT pricing_plans_percentage_rate_check CHECK (((((pricing_configuration ->> 'percentage'::text) IS NULL) AND ((pricing_model_type)::text <> ALL ((ARRAY['percentage'::character varying, 'hybrid'::character varying, 'revenue_share'::character varying])::text[]))) OR
-CASE
-    WHEN ((pricing_configuration ->> 'percentage'::text) ~ '^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$'::text) THEN (((((pricing_configuration ->> 'percentage'::text))::numeric >= (0)::numeric) AND (((pricing_configuration ->> 'percentage'::text))::numeric <= (1)::numeric)) AND (((pricing_configuration ->> 'percentage'::text))::numeric = round(((pricing_configuration ->> 'percentage'::text))::numeric, 4)))
-    ELSE false
-END)),
-    CONSTRAINT pricing_plans_plan_scope_check CHECK (((plan_scope)::text = ANY ((ARRAY['customer'::character varying, 'tenant'::character varying, 'platform'::character varying])::text[]))),
-    CONSTRAINT pricing_plans_pricing_model_type_check CHECK (((pricing_model_type)::text = ANY ((ARRAY['fixed'::character varying, 'percentage'::character varying, 'tiered'::character varying, 'hybrid'::character varying, 'transaction_fee'::character varying])::text[])))
-);
-
-
-ALTER TABLE registry.pricing_plans OWNER TO postgres;
-
---
--- Name: TABLE pricing_plans; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON TABLE registry.pricing_plans IS 'Defines pricing plans (what is offered) - relationship-agnostic.
-WHO gets access is handled by pricing_relationships table.
-Plans can have different scopes: customer (B2C), tenant (B2B), or platform (infrastructure).';
-
-
---
 -- Name: program_types; Type: TABLE; Schema: registry; Owner: postgres
 --
 
@@ -2180,60 +1939,6 @@ CREATE TABLE registry.resources (
 
 
 ALTER TABLE registry.resources OWNER TO postgres;
-
---
--- Name: session_events; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.session_events (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    event_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
-ALTER TABLE registry.session_events OWNER TO postgres;
-
---
--- Name: session_teachers; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.session_teachers (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    teacher_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-
-ALTER TABLE registry.session_teachers OWNER TO postgres;
-
---
--- Name: sessions; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.sessions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    name text NOT NULL,
-    slug text NOT NULL,
-    metadata jsonb,
-    notes text,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    session_type text DEFAULT 'regular'::text,
-    start_date date,
-    end_date date,
-    status text DEFAULT 'draft'::text,
-    capacity integer,
-    waitlist_enabled boolean DEFAULT true NOT NULL,
-    CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'closed'::text])))
-);
-
-
-ALTER TABLE registry.sessions OWNER TO postgres;
 
 --
 -- Name: subscription_events; Type: TABLE; Schema: registry; Owner: postgres
@@ -2361,35 +2066,6 @@ COMMENT ON COLUMN registry.tenants.created_from_ip IS 'Client address that provi
 
 
 --
--- Name: transfer_requests; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.transfer_requests (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    enrollment_id uuid NOT NULL,
-    target_session_id uuid NOT NULL,
-    requested_by uuid NOT NULL,
-    reason text NOT NULL,
-    status text DEFAULT 'pending'::text,
-    admin_notes text,
-    processed_by uuid,
-    processed_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now(),
-    CONSTRAINT transfer_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text, 'completed'::text])))
-);
-
-
-ALTER TABLE registry.transfer_requests OWNER TO postgres;
-
---
--- Name: TABLE transfer_requests; Type: COMMENT; Schema: registry; Owner: postgres
---
-
-COMMENT ON TABLE registry.transfer_requests IS 'Requests to transfer enrollments between sessions';
-
-
---
 -- Name: user_preferences; Type: TABLE; Schema: registry; Owner: postgres
 --
 
@@ -2441,30 +2117,6 @@ CREATE TABLE registry.users (
 
 
 ALTER TABLE registry.users OWNER TO postgres;
-
---
--- Name: waitlist; Type: TABLE; Schema: registry; Owner: postgres
---
-
-CREATE TABLE registry.waitlist (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    location_id uuid NOT NULL,
-    student_id uuid NOT NULL,
-    parent_id uuid NOT NULL,
-    "position" integer NOT NULL,
-    status text DEFAULT 'waiting'::text NOT NULL,
-    offered_at timestamp with time zone,
-    expires_at timestamp with time zone,
-    notes text,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    family_member_id uuid,
-    CONSTRAINT waitlist_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'offered'::text, 'accepted'::text, 'expired'::text, 'declined'::text])))
-);
-
-
-ALTER TABLE registry.waitlist OWNER TO postgres;
 
 --
 -- Name: waitlist_entries; Type: TABLE; Schema: registry; Owner: postgres
@@ -3071,7 +2723,136 @@ COMMENT ON COLUMN sqitch.tags.planner_email IS 'Email address of the user who pl
 --
 
 COPY public.launch_rate_marker_metadata (id, metadata) FROM stdin;
-01125065-4e6f-4c69-8e4f-ae2a644c35a8	{"default": false, "featured": true, "launch_rate": true, "display_order": 1}
+1e2d01d2-557a-41d5-8960-03835fcbea54	{"default": false, "featured": true, "launch_rate": true, "display_order": 1}
+\.
+
+
+--
+-- Data for Name: old_after_school_shapes; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.old_after_school_shapes (schema_name, seq, statement) FROM stdin;
+registry	1	CREATE OR REPLACE FUNCTION registry.get_next_waitlist_position(p_session_id uuid)\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    RETURN COALESCE(\n        (SELECT MAX(position) + 1 FROM waitlist \n         WHERE session_id = p_session_id AND status = 'waiting'),\n        1\n    );\nEND;\n$function$\n
+registry	2	CREATE OR REPLACE FUNCTION registry.pricing_plan_family_default()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    IF NEW.plan_family_id IS NULL THEN\n        NEW.plan_family_id := NEW.id;\n    END IF;\n    RETURN NEW;\nEND;\n$function$\n
+registry	3	CREATE OR REPLACE FUNCTION registry.pricing_plan_terms_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    IF ( to_jsonb(NEW) - 'superseded_at' - 'updated_at' )\n       IS DISTINCT FROM\n       ( to_jsonb(OLD) - 'superseded_at' - 'updated_at' )\n    THEN\n        RAISE EXCEPTION\n            'pricing_plans rows are immutable (plan % version %): append a new '\n            'version instead of editing this one. Only superseded_at may change.',\n            OLD.plan_family_id, OLD.version;\n    END IF;\n    RETURN NEW;\nEND;\n$function$\n
+registry	4	CREATE TABLE registry.sessions (id uuid DEFAULT gen_random_uuid() NOT NULL, name text NOT NULL, slug text NOT NULL, metadata jsonb, notes text, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL, session_type text DEFAULT 'regular'::text, start_date date, end_date date, status text DEFAULT 'draft'::text, capacity integer, waitlist_enabled boolean DEFAULT true NOT NULL)
+registry	5	CREATE TABLE registry.pricing_plans (id uuid DEFAULT gen_random_uuid() NOT NULL, session_id uuid, plan_scope character varying(20) DEFAULT 'customer'::character varying, plan_name text NOT NULL, plan_type text DEFAULT 'standard'::text, pricing_model_type character varying(50) DEFAULT 'fixed'::character varying, currency text DEFAULT 'USD'::text, requirements jsonb DEFAULT '{}'::jsonb, pricing_configuration jsonb DEFAULT '{}'::jsonb, metadata jsonb DEFAULT '{}'::jsonb, created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP, updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP, amount_cents integer DEFAULT 0 NOT NULL, plan_family_id uuid NOT NULL, version integer DEFAULT 1 NOT NULL, superseded_at timestamp with time zone)
+registry	6	CREATE TABLE registry.enrollments (id uuid DEFAULT gen_random_uuid() NOT NULL, session_id uuid NOT NULL, student_id uuid NOT NULL, status text DEFAULT 'active'::text, metadata jsonb, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL, family_member_id uuid, payment_id uuid, parent_id uuid, student_type text DEFAULT 'family_member'::text, drop_reason text, dropped_at timestamp with time zone, dropped_by uuid, refund_status text DEFAULT 'none'::text, transfer_to_session_id uuid, transfer_status text DEFAULT 'none'::text, refund_amount_cents integer)
+registry	7	CREATE TABLE registry.drop_requests (id uuid DEFAULT gen_random_uuid() NOT NULL, enrollment_id uuid NOT NULL, requested_by uuid NOT NULL, reason text NOT NULL, refund_requested boolean DEFAULT false, status text DEFAULT 'pending'::text, admin_notes text, processed_by uuid, processed_at timestamp with time zone, created_at timestamp with time zone DEFAULT now(), updated_at timestamp with time zone DEFAULT now(), refund_amount_requested_cents integer)
+registry	8	CREATE TABLE registry.transfer_requests (id uuid DEFAULT gen_random_uuid() NOT NULL, enrollment_id uuid NOT NULL, target_session_id uuid NOT NULL, requested_by uuid NOT NULL, reason text NOT NULL, status text DEFAULT 'pending'::text, admin_notes text, processed_by uuid, processed_at timestamp with time zone, created_at timestamp with time zone DEFAULT now(), updated_at timestamp with time zone DEFAULT now())
+registry	9	CREATE TABLE registry.waitlist (id uuid DEFAULT gen_random_uuid() NOT NULL, session_id uuid NOT NULL, location_id uuid NOT NULL, student_id uuid NOT NULL, parent_id uuid NOT NULL, "position" integer NOT NULL, status text DEFAULT 'waiting'::text NOT NULL, offered_at timestamp with time zone, expires_at timestamp with time zone, notes text, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL, family_member_id uuid)
+registry	10	CREATE TABLE registry.attendance_records (id uuid DEFAULT gen_random_uuid() NOT NULL, event_id uuid NOT NULL, student_id uuid NOT NULL, status text NOT NULL, marked_at timestamp with time zone DEFAULT now() NOT NULL, marked_by uuid NOT NULL, notes text, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL, family_member_id uuid)
+registry	11	CREATE TABLE registry.payment_items (id uuid DEFAULT gen_random_uuid() NOT NULL, payment_id uuid NOT NULL, enrollment_id uuid, description text NOT NULL, quantity integer DEFAULT 1, metadata jsonb DEFAULT '{}'::jsonb, created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP, amount_cents integer DEFAULT 0 NOT NULL, pricing_plan_id uuid)
+registry	12	CREATE TABLE registry.session_events (id uuid DEFAULT gen_random_uuid() NOT NULL, session_id uuid NOT NULL, event_id uuid NOT NULL, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL)
+registry	13	CREATE TABLE registry.session_teachers (id uuid DEFAULT gen_random_uuid() NOT NULL, session_id uuid NOT NULL, teacher_id uuid NOT NULL, created_at timestamp with time zone DEFAULT now(), updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL)
+registry	14	ALTER TABLE registry.sessions ADD CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'closed'::text])))
+registry	15	ALTER TABLE registry.sessions ADD CONSTRAINT sessions_pkey PRIMARY KEY (id)
+registry	16	ALTER TABLE registry.sessions ADD CONSTRAINT sessions_name_key UNIQUE (name)
+registry	17	ALTER TABLE registry.sessions ADD CONSTRAINT sessions_slug_key UNIQUE (slug)
+registry	18	CREATE INDEX idx_sessions_name ON registry.sessions USING btree (name)
+registry	19	CREATE INDEX idx_sessions_slug ON registry.sessions USING btree (slug)
+registry	20	CREATE INDEX idx_sessions_created_at ON registry.sessions USING btree (created_at)
+registry	21	ALTER TABLE registry.pricing_plans ADD CONSTRAINT pricing_plans_percentage_rate_check CHECK (( pricing_configuration->>'percentage' IS NULL AND\n                      pricing_model_type NOT IN ('percentage', 'hybrid', 'revenue_share') ) OR\n                    CASE WHEN pricing_configuration->>'percentage'\n                              ~ '^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?$'\n                         THEN (pricing_configuration->>'percentage')::numeric BETWEEN 0 AND 1\n                          AND (pricing_configuration->>'percentage')::numeric\n                              = round( (pricing_configuration->>'percentage')::numeric, 4 )\n                         ELSE false\n                    END )
+registry	22	ALTER TABLE registry.pricing_plans ADD CONSTRAINT pricing_plans_plan_scope_check CHECK (plan_scope IN ('customer', 'tenant', 'platform'))
+registry	23	ALTER TABLE registry.pricing_plans ADD CONSTRAINT pricing_plans_pricing_model_type_check CHECK (pricing_model_type IN ('fixed', 'percentage', 'tiered', 'hybrid', 'transaction_fee'))
+registry	24	ALTER TABLE registry.pricing_plans ADD CONSTRAINT pricing_plans_pkey PRIMARY KEY (id)
+registry	25	CREATE UNIQUE INDEX pricing_plans_family_version_key ON registry.pricing_plans USING btree (plan_family_id, version)
+registry	26	CREATE UNIQUE INDEX pricing_plans_one_current_per_family ON registry.pricing_plans USING btree (plan_family_id) WHERE (superseded_at IS NULL)
+registry	27	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_refund_status_check CHECK ((refund_status = ANY (ARRAY['none'::text, 'pending'::text, 'approved'::text, 'processed'::text, 'denied'::text])))
+registry	28	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'cancelled'::text, 'waitlisted'::text])))
+registry	29	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_student_type_check CHECK ((student_type = ANY (ARRAY['family_member'::text, 'individual'::text, 'group_member'::text, 'corporate'::text])))
+registry	30	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_transfer_status_check CHECK ((transfer_status = ANY (ARRAY['none'::text, 'requested'::text, 'approved'::text, 'denied'::text, 'completed'::text])))
+registry	31	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_pkey PRIMARY KEY (id)
+registry	32	CREATE INDEX idx_enrollments_family_member_id ON registry.enrollments USING btree (family_member_id)
+registry	33	CREATE INDEX idx_enrollments_payment_id ON registry.enrollments USING btree (payment_id)
+registry	34	CREATE INDEX idx_enrollments_session_id ON registry.enrollments USING btree (session_id)
+registry	35	CREATE INDEX idx_enrollments_status ON registry.enrollments USING btree (status)
+registry	36	CREATE INDEX idx_enrollments_session_status ON registry.enrollments USING btree (session_id, status)
+registry	37	CREATE INDEX idx_enrollments_created_at ON registry.enrollments USING btree (created_at)
+registry	38	CREATE INDEX idx_enrollments_dashboard ON registry.enrollments USING btree (status, created_at) WHERE (status = ANY (ARRAY['active'::text, 'pending'::text]))
+registry	39	CREATE INDEX idx_enrollments_parent_id ON registry.enrollments USING btree (parent_id)
+registry	40	CREATE INDEX idx_enrollments_student_type ON registry.enrollments USING btree (student_type)
+registry	41	CREATE INDEX idx_enrollments_drop_status ON registry.enrollments USING btree (status) WHERE (drop_reason IS NOT NULL)
+registry	42	CREATE UNIQUE INDEX enrollments_payment_dedup ON registry.enrollments USING btree (session_id, student_id, payment_id) WHERE (payment_id IS NOT NULL)
+registry	43	CREATE UNIQUE INDEX enrollments_session_student_type_live ON registry.enrollments USING btree (session_id, student_id, student_type) WHERE (status IS DISTINCT FROM 'cancelled'::text)
+registry	44	ALTER TABLE registry.drop_requests ADD CONSTRAINT drop_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text])))
+registry	45	ALTER TABLE registry.drop_requests ADD CONSTRAINT drop_requests_pkey PRIMARY KEY (id)
+registry	46	CREATE INDEX idx_drop_requests_enrollment_id ON registry.drop_requests USING btree (enrollment_id)
+registry	47	CREATE INDEX idx_drop_requests_status ON registry.drop_requests USING btree (status)
+registry	48	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text, 'completed'::text])))
+registry	49	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_pkey PRIMARY KEY (id)
+registry	50	CREATE INDEX idx_transfer_requests_enrollment_id ON registry.transfer_requests USING btree (enrollment_id)
+registry	51	CREATE INDEX idx_transfer_requests_status ON registry.transfer_requests USING btree (status)
+registry	52	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'offered'::text, 'accepted'::text, 'expired'::text, 'declined'::text])))
+registry	53	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_pkey PRIMARY KEY (id)
+registry	54	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_session_id_student_id_key UNIQUE (session_id, student_id)
+registry	55	CREATE INDEX idx_waitlist_session_id ON registry.waitlist USING btree (session_id)
+registry	56	CREATE INDEX idx_waitlist_student_id ON registry.waitlist USING btree (student_id)
+registry	57	CREATE INDEX idx_waitlist_parent_id ON registry.waitlist USING btree (parent_id)
+registry	58	CREATE INDEX idx_waitlist_status ON registry.waitlist USING btree (status)
+registry	59	CREATE INDEX idx_waitlist_position ON registry.waitlist USING btree (session_id, "position")
+registry	60	CREATE INDEX idx_waitlist_family_member_id ON registry.waitlist USING btree (family_member_id)
+registry	61	CREATE INDEX idx_waitlist_expires_at ON registry.waitlist USING btree (expires_at) WHERE (expires_at IS NOT NULL)
+registry	62	CREATE INDEX idx_waitlist_active ON registry.waitlist USING btree (session_id, "position") WHERE (status = ANY (ARRAY['waiting'::text, 'offered'::text]))
+registry	63	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_status_check CHECK ((status = ANY (ARRAY['present'::text, 'absent'::text])))
+registry	64	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_pkey PRIMARY KEY (id)
+registry	65	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_event_id_student_id_key UNIQUE (event_id, student_id)
+registry	66	CREATE INDEX idx_attendance_event_id ON registry.attendance_records USING btree (event_id)
+registry	67	CREATE INDEX idx_attendance_student_id ON registry.attendance_records USING btree (student_id)
+registry	68	CREATE INDEX idx_attendance_marked_at ON registry.attendance_records USING btree (marked_at)
+registry	69	CREATE INDEX idx_attendance_status ON registry.attendance_records USING btree (status)
+registry	70	CREATE INDEX idx_attendance_family_member_id ON registry.attendance_records USING btree (family_member_id)
+registry	71	CREATE INDEX idx_attendance_event_student ON registry.attendance_records USING btree (event_id, student_id)
+registry	72	ALTER TABLE registry.payment_items ADD CONSTRAINT payment_items_pkey PRIMARY KEY (id)
+registry	73	CREATE INDEX idx_payment_items_payment_id ON registry.payment_items USING btree (payment_id)
+registry	74	CREATE INDEX payment_items_pricing_plan_id_idx ON registry.payment_items USING btree (pricing_plan_id) WHERE (pricing_plan_id IS NOT NULL)
+registry	75	ALTER TABLE registry.session_events ADD CONSTRAINT session_events_pkey PRIMARY KEY (id)
+registry	76	ALTER TABLE registry.session_events ADD CONSTRAINT session_events_session_id_event_id_key UNIQUE (session_id, event_id)
+registry	77	ALTER TABLE registry.session_teachers ADD CONSTRAINT session_teachers_pkey PRIMARY KEY (id)
+registry	78	ALTER TABLE registry.session_teachers ADD CONSTRAINT session_teachers_session_id_teacher_id_key UNIQUE (session_id, teacher_id)
+registry	79	CREATE INDEX idx_session_teachers_session_id ON registry.session_teachers USING btree (session_id)
+registry	80	CREATE INDEX idx_session_teachers_teacher_id ON registry.session_teachers USING btree (teacher_id)
+registry	81	CREATE INDEX idx_session_teachers_created_at ON registry.session_teachers USING btree (created_at)
+registry	82	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_dropped_by_fkey FOREIGN KEY (dropped_by) REFERENCES registry.users(id)
+registry	83	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id)
+registry	84	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES registry.users(id)
+registry	85	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES registry.payments(id)
+registry	86	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id)
+registry	87	ALTER TABLE registry.enrollments ADD CONSTRAINT enrollments_transfer_to_session_id_fkey FOREIGN KEY (transfer_to_session_id) REFERENCES registry.sessions(id)
+registry	88	ALTER TABLE registry.drop_requests ADD CONSTRAINT drop_requests_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES registry.enrollments(id)
+registry	89	ALTER TABLE registry.drop_requests ADD CONSTRAINT drop_requests_processed_by_fkey FOREIGN KEY (processed_by) REFERENCES registry.users(id)
+registry	90	ALTER TABLE registry.drop_requests ADD CONSTRAINT drop_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES registry.users(id)
+registry	91	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES registry.enrollments(id)
+registry	92	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_processed_by_fkey FOREIGN KEY (processed_by) REFERENCES registry.users(id)
+registry	93	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES registry.users(id)
+registry	94	ALTER TABLE registry.transfer_requests ADD CONSTRAINT transfer_requests_target_session_id_fkey FOREIGN KEY (target_session_id) REFERENCES registry.sessions(id)
+registry	95	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id)
+registry	96	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_location_id_fkey FOREIGN KEY (location_id) REFERENCES registry.locations(id)
+registry	97	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES registry.users(id)
+registry	98	ALTER TABLE registry.waitlist ADD CONSTRAINT waitlist_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id)
+registry	99	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_event_id_fkey FOREIGN KEY (event_id) REFERENCES registry.events(id)
+registry	100	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id)
+registry	101	ALTER TABLE registry.attendance_records ADD CONSTRAINT attendance_records_marked_by_fkey FOREIGN KEY (marked_by) REFERENCES registry.users(id)
+registry	102	ALTER TABLE registry.payment_items ADD CONSTRAINT payment_items_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES registry.payments(id) ON DELETE CASCADE
+registry	103	ALTER TABLE registry.session_events ADD CONSTRAINT session_events_event_id_fkey FOREIGN KEY (event_id) REFERENCES registry.events(id)
+registry	104	ALTER TABLE registry.session_events ADD CONSTRAINT session_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id)
+registry	105	ALTER TABLE registry.session_teachers ADD CONSTRAINT session_teachers_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id)
+registry	106	ALTER TABLE registry.session_teachers ADD CONSTRAINT session_teachers_teacher_id_fkey FOREIGN KEY (teacher_id) REFERENCES registry.users(id)
+registry	107	CREATE TRIGGER pricing_plans_family_default BEFORE INSERT ON registry.pricing_plans FOR EACH ROW EXECUTE FUNCTION registry.pricing_plan_family_default()
+registry	108	CREATE TRIGGER pricing_plans_terms_immutable BEFORE UPDATE ON registry.pricing_plans FOR EACH ROW EXECUTE FUNCTION registry.pricing_plan_terms_immutable()
+registry	109	COMMENT ON TABLE registry.pricing_plans IS 'Defines pricing plans (what is offered) - relationship-agnostic.\nWHO gets access is handled by pricing_relationships table.\nPlans can have different scopes: customer (B2C), tenant (B2B), or platform (infrastructure).'
+registry	110	COMMENT ON COLUMN registry.enrollments.payment_id IS 'Reference to payment record for this enrollment'
+registry	111	COMMENT ON COLUMN registry.enrollments.drop_reason IS 'Reason why enrollment was dropped'
+registry	112	COMMENT ON COLUMN registry.enrollments.dropped_at IS 'Timestamp when enrollment was dropped'
+registry	113	COMMENT ON COLUMN registry.enrollments.dropped_by IS 'User who processed the drop (admin or parent)'
+registry	114	COMMENT ON COLUMN registry.enrollments.refund_status IS 'Status of refund processing for dropped enrollment'
+registry	115	COMMENT ON COLUMN registry.enrollments.transfer_to_session_id IS 'Target session if enrollment was transferred'
+registry	116	COMMENT ON COLUMN registry.enrollments.transfer_status IS 'Status of transfer processing'
+registry	117	COMMENT ON COLUMN registry.enrollments.refund_amount_cents IS 'Amount refunded for dropped enrollment, in cents'
+registry	118	COMMENT ON TABLE registry.drop_requests IS 'Requests to drop enrollments that require admin approval'
+registry	119	COMMENT ON TABLE registry.transfer_requests IS 'Requests to transfer enrollments between sessions'
+registry	120	CREATE TRIGGER update_waitlist_updated_at BEFORE UPDATE ON registry.waitlist FOR EACH ROW EXECUTE FUNCTION registry.update_updated_at_column()
+registry	121	CREATE TRIGGER update_attendance_records_updated_at BEFORE UPDATE ON registry.attendance_records FOR EACH ROW EXECUTE FUNCTION registry.update_updated_at_column()
 \.
 
 
@@ -3080,7 +2861,7 @@ COPY public.launch_rate_marker_metadata (id, metadata) FROM stdin;
 --
 
 COPY public.removed_free_platform_plan (id, session_id, plan_scope, plan_name, plan_type, pricing_model_type, currency, requirements, pricing_configuration, metadata, created_at, updated_at, amount_cents, plan_family_id, version, superseded_at) FROM stdin;
-ec4569a9-a7e3-4545-a65a-f83efa4739b7	\N	platform	Registry Free	standard	percentage	USD	{}	{"applies_to": "customer_payments", "percentage": 0.00, "minimum_monthly": 0, "refund_application_fee": true}	{"default": true, "description": "Platform fallback: no revenue share"}	2026-12-04 03:39:27.522069+00	2026-12-04 03:39:27.522069+00	0	ec4569a9-a7e3-4545-a65a-f83efa4739b7	1	\N
+d8756a2f-f6f4-4cff-89f2-f21ddbfa6e7e	\N	platform	Registry Free	standard	percentage	USD	{}	{"applies_to": "customer_payments", "percentage": 0.00, "minimum_monthly": 0, "refund_application_fee": true}	{"default": true, "description": "Platform fallback: no revenue share"}	2026-12-05 07:36:25.199068+00	2026-12-05 07:36:25.199068+00	0	d8756a2f-f6f4-4cff-89f2-f21ddbfa6e7e	1	\N
 \.
 
 
@@ -3089,10 +2870,10 @@ ec4569a9-a7e3-4545-a65a-f83efa4739b7	\N	platform	Registry Free	standard	percenta
 --
 
 COPY public.retired_platform_plans (id, session_id, plan_scope, plan_name, plan_type, pricing_model_type, currency, requirements, pricing_configuration, metadata, created_at, updated_at, amount_cents, plan_family_id, version, superseded_at) FROM stdin;
-fceeb67a-8ecb-4b88-9c9a-a1bad322b1e2	\N	tenant	Registry Standard - $200/month	subscription	fixed	USD	{}	{"includes": ["unlimited_programs", "unlimited_enrollments", "email_support"], "monthly_amount": 200.00}	{"default": true, "description": "Standard monthly subscription"}	2026-12-04 03:39:25.914282+00	2026-12-04 03:39:25.914282+00	20000	fceeb67a-8ecb-4b88-9c9a-a1bad322b1e2	1	\N
-078057f5-39ff-41c7-bc70-b6f9a524a3ca	\N	tenant	Registry Plus - $100/month + 1%	hybrid	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.01, "monthly_base": 100.00}	{"default": false, "description": "Reduced monthly fee with revenue share"}	2026-12-04 03:39:25.914282+00	2026-12-04 03:39:25.914282+00	10000	078057f5-39ff-41c7-bc70-b6f9a524a3ca	1	\N
-85d74160-34ea-4e55-bda0-6e7d1fa63094	\N	tenant	Studio	standard	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.02, "description": "Everything in Solo, plus multi-location scheduling", "refund_application_fee": true}	{"coming_soon": true, "description": "Everything in Solo, plus multi-location scheduling", "seeded_tier": "Studio", "display_order": 2, "created_by_migration": "seed-tier-pricing-options"}	2026-12-04 03:39:28.561376+00	2026-12-04 03:39:28.561376+00	19900	85d74160-34ea-4e55-bda0-6e7d1fa63094	1	\N
-e9bee999-5ce1-4206-8148-ad7c0d8face6	\N	tenant	Empire	standard	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.01, "description": "Everything in Studio, plus priority support", "refund_application_fee": true}	{"coming_soon": true, "description": "Everything in Studio, plus priority support", "seeded_tier": "Empire", "display_order": 3, "created_by_migration": "seed-tier-pricing-options"}	2026-12-04 03:39:28.561376+00	2026-12-04 03:39:28.561376+00	99900	e9bee999-5ce1-4206-8148-ad7c0d8face6	1	\N
+614ebfbf-785f-4fdc-b688-812570e14437	\N	tenant	Registry Standard - $200/month	subscription	fixed	USD	{}	{"includes": ["unlimited_programs", "unlimited_enrollments", "email_support"], "monthly_amount": 200.00}	{"default": true, "description": "Standard monthly subscription"}	2026-12-05 07:36:23.766159+00	2026-12-05 07:36:23.766159+00	20000	614ebfbf-785f-4fdc-b688-812570e14437	1	\N
+bd84a4d6-0464-4ce8-8b26-be4168b4b2ae	\N	tenant	Registry Plus - $100/month + 1%	hybrid	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.01, "monthly_base": 100.00}	{"default": false, "description": "Reduced monthly fee with revenue share"}	2026-12-05 07:36:23.766159+00	2026-12-05 07:36:23.766159+00	10000	bd84a4d6-0464-4ce8-8b26-be4168b4b2ae	1	\N
+4ec2e655-74b6-4f91-a99b-60d3cb4762da	\N	tenant	Studio	standard	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.02, "description": "Everything in Solo, plus multi-location scheduling", "refund_application_fee": true}	{"coming_soon": true, "description": "Everything in Solo, plus multi-location scheduling", "seeded_tier": "Studio", "display_order": 2, "created_by_migration": "seed-tier-pricing-options"}	2026-12-05 07:36:26.120754+00	2026-12-05 07:36:26.120754+00	19900	4ec2e655-74b6-4f91-a99b-60d3cb4762da	1	\N
+faaaddd8-fd7c-46f5-a0cd-4f2b578a4edd	\N	tenant	Empire	standard	hybrid	USD	{}	{"applies_to": "customer_payments", "percentage": 0.01, "description": "Everything in Studio, plus priority support", "refund_application_fee": true}	{"coming_soon": true, "description": "Everything in Studio, plus priority support", "seeded_tier": "Empire", "display_order": 3, "created_by_migration": "seed-tier-pricing-options"}	2026-12-05 07:36:26.120754+00	2026-12-05 07:36:26.120754+00	99900	faaaddd8-fd7c-46f5-a0cd-4f2b578a4edd	1	\N
 \.
 
 
@@ -3101,30 +2882,6 @@ e9bee999-5ce1-4206-8148-ad7c0d8face6	\N	tenant	Empire	standard	hybrid	USD	{}	{"a
 --
 
 COPY registry.api_keys (id, user_id, key_hash, key_prefix, name, scopes, expires_at, last_used_at, created_at) FROM stdin;
-\.
-
-
---
--- Data for Name: attendance_records; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.attendance_records (id, event_id, student_id, status, marked_at, marked_by, notes, created_at, updated_at, family_member_id) FROM stdin;
-\.
-
-
---
--- Data for Name: drop_requests; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.drop_requests (id, enrollment_id, requested_by, reason, refund_requested, status, admin_notes, processed_by, processed_at, created_at, updated_at, refund_amount_requested_cents) FROM stdin;
-\.
-
-
---
--- Data for Name: enrollments; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.enrollments (id, session_id, student_id, status, metadata, created_at, updated_at, family_member_id, payment_id, parent_id, student_type, drop_reason, dropped_at, dropped_by, refund_status, transfer_to_session_id, transfer_status, refund_amount_cents) FROM stdin;
 \.
 
 
@@ -3173,14 +2930,14 @@ COPY registry.entitlement_uses (entitlement_id, occurrence_id, recorded_by, reco
 --
 
 COPY registry.entitlements (id, holder_user_id, holder_family_member_id, holder_tenant_id, payer_user_id, offer_version_id, payment_plan_id, in_effect, created_at, offer_id, plan_kind, state, ended_at, ended_reason, payment_id, payment_share_cents, terms_version, past_due_since, transferred_from_entitlement_id) FROM stdin;
-00000000-0000-0000-0004-000000000002	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000002	revenue_share	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000002	percentage_of_sales	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000003	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000003	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000003	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000011	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000011	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000011	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000012	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000012	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000012	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000013	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000013	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000013	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000014	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000014	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000014	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0000-0004-000000000015	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000015	one_time	["2026-12-04 03:39:30.981772+00",)	2026-12-04 03:39:30.981772+00	00000000-0000-0000-0002-000000000015	one_time	active	\N	\N	\N	\N	\N	\N	\N
-00000000-0000-0001-0004-000000000001	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0001-0003-000000000001	one_time	["2026-12-04 03:39:31.132007+00",)	2026-12-04 03:39:31.132007+00	00000000-0000-0001-0002-000000000001	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000002	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000002	revenue_share	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000002	percentage_of_sales	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000003	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000003	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000003	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000011	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000011	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000011	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000012	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000012	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000012	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000013	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000013	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000013	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000014	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000014	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000014	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0000-0004-000000000015	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0000-0003-000000000015	one_time	["2026-12-05 07:36:28.497639+00",)	2026-12-05 07:36:28.497639+00	00000000-0000-0000-0002-000000000015	one_time	active	\N	\N	\N	\N	\N	\N	\N
+00000000-0000-0001-0004-000000000001	\N	\N	00000000-0000-0000-0000-000000000000	\N	00000000-0000-0001-0003-000000000001	one_time	["2026-12-05 07:36:28.63458+00",)	2026-12-05 07:36:28.63458+00	00000000-0000-0001-0002-000000000001	one_time	active	\N	\N	\N	\N	\N	\N	\N
 \.
 
 
@@ -3189,7 +2946,6 @@ COPY registry.entitlements (id, holder_user_id, holder_family_member_id, holder_
 --
 
 COPY registry.events (id, "time", duration, location_id, project_id, teacher_id, metadata, notes, created_at, updated_at, min_age, max_age, capacity, event_type, status, session_resource_id) FROM stdin;
-2eb36899-48ca-4c6d-b734-97f53d277b10	2026-12-04 03:39:26.690355+00	0	dcba3d48-fc62-45ae-8f59-ba71f9ef982e	af08340b-fd6a-4df6-8618-34c3f4434de9	b2f81835-fd80-43c9-9b19-a8664c2f4c18	\N	\N	2026-12-04 03:39:26.690355+00	2026-12-04 03:39:26.690355	\N	\N	999999	registration	published	\N
 \.
 
 
@@ -3214,7 +2970,7 @@ COPY registry.holds (id, resource_id, units, workflow_run_id, expires_at, state,
 --
 
 COPY registry.locations (id, name, slug, address_info, metadata, notes, created_at, updated_at, address_street, address_city, address_state, address_zip, capacity, contact_info, facilities, latitude, longitude, contact_person_id, time_zone) FROM stdin;
-dcba3d48-fc62-45ae-8f59-ba71f9ef982e	Online	online	{"type": "virtual"}	\N	\N	2026-12-04 03:39:26.688568+00	2026-12-04 03:39:26.688568	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	America/New_York
+77f44e03-0807-40da-b062-e610b76d75bc	Online	online	{"type": "virtual"}	\N	\N	2026-12-05 07:36:24.419556+00	2026-12-05 07:36:24.419556	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	America/New_York
 \.
 
 
@@ -3239,9 +2995,9 @@ COPY registry.message_recipients (id, message_id, recipient_id, recipient_type, 
 --
 
 COPY registry.message_templates (id, name, subject_template, body_template, message_type, scope, variables, created_by, is_active, created_at, updated_at) FROM stdin;
-3fdd9f6c-764b-40ce-bc52-b26c7a60cb24	Program Announcement	Important Update: {{program_name}}	Dear {{parent_name}},\n\nWe have an important announcement regarding {{program_name}}.\n\n{{announcement_details}}\n\nIf you have any questions, please don't hesitate to contact us.\n\nBest regards,\n{{sender_name}}\n{{organization_name}}	announcement	program	{"parent_name": "Parent's name", "sender_name": "Staff member name", "program_name": "Name of the program", "organization_name": "Organization name", "announcement_details": "Details of the announcement"}	00000000-0000-0000-0000-000000000000	t	2026-12-04 03:39:24.807007+00	2026-12-04 03:39:24.807007+00
-3d5c8a15-d37b-4c13-a413-ffb73c913d84	Session Update	Session Update: {{session_name}}	Dear {{parent_name}},\n\nWe wanted to update you about {{session_name}} for {{child_name}}.\n\n{{update_details}}\n\nThank you for your understanding.\n\nBest regards,\n{{sender_name}}	update	session	{"child_name": "Child's name", "parent_name": "Parent's name", "sender_name": "Staff member name", "session_name": "Name of the session", "update_details": "Details of the update"}	00000000-0000-0000-0000-000000000000	t	2026-12-04 03:39:24.807007+00	2026-12-04 03:39:24.807007+00
-4d2031e3-b184-489e-9ff8-2b1474437e0f	Emergency Alert	URGENT: {{emergency_title}}	Dear {{parent_name}},\n\nThis is an urgent message regarding {{scope_description}}.\n\n{{emergency_details}}\n\nPlease take immediate action as needed.\n\n{{contact_information}}\n\n{{sender_name}}\n{{organization_name}}	emergency	tenant-wide	{"parent_name": "Parent's name", "sender_name": "Staff member name", "emergency_title": "Title of emergency", "emergency_details": "Emergency details", "organization_name": "Organization name", "scope_description": "What the emergency affects", "contact_information": "Emergency contact info"}	00000000-0000-0000-0000-000000000000	t	2026-12-04 03:39:24.807007+00	2026-12-04 03:39:24.807007+00
+17dfd474-f917-4126-b04e-9ce50a81c529	Program Announcement	Important Update: {{program_name}}	Dear {{parent_name}},\n\nWe have an important announcement regarding {{program_name}}.\n\n{{announcement_details}}\n\nIf you have any questions, please don't hesitate to contact us.\n\nBest regards,\n{{sender_name}}\n{{organization_name}}	announcement	program	{"parent_name": "Parent's name", "sender_name": "Staff member name", "program_name": "Name of the program", "organization_name": "Organization name", "announcement_details": "Details of the announcement"}	00000000-0000-0000-0000-000000000000	t	2026-12-05 07:36:22.888407+00	2026-12-05 07:36:22.888407+00
+510cb900-f174-4a74-ae69-c7f5c22f9a06	Session Update	Session Update: {{session_name}}	Dear {{parent_name}},\n\nWe wanted to update you about {{session_name}} for {{child_name}}.\n\n{{update_details}}\n\nThank you for your understanding.\n\nBest regards,\n{{sender_name}}	update	session	{"child_name": "Child's name", "parent_name": "Parent's name", "sender_name": "Staff member name", "session_name": "Name of the session", "update_details": "Details of the update"}	00000000-0000-0000-0000-000000000000	t	2026-12-05 07:36:22.888407+00	2026-12-05 07:36:22.888407+00
+fdecc591-c9ab-49cb-bb99-6f4fbb8f704c	Emergency Alert	URGENT: {{emergency_title}}	Dear {{parent_name}},\n\nThis is an urgent message regarding {{scope_description}}.\n\n{{emergency_details}}\n\nPlease take immediate action as needed.\n\n{{contact_information}}\n\n{{sender_name}}\n{{organization_name}}	emergency	tenant-wide	{"parent_name": "Parent's name", "sender_name": "Staff member name", "emergency_title": "Title of emergency", "emergency_details": "Emergency details", "organization_name": "Organization name", "scope_description": "What the emergency affects", "contact_information": "Emergency contact info"}	00000000-0000-0000-0000-000000000000	t	2026-12-05 07:36:22.888407+00	2026-12-05 07:36:22.888407+00
 \.
 
 
@@ -3277,6 +3033,7 @@ COPY registry.offer_version_payment_plans (offer_version_id, id, kind, fraction,
 00000000-0000-0001-0003-000000000001	one_time	one_time	\N	\N	\N	\N
 9bc4069a-f0a7-0026-3a84-aeb0d0732995	revenue_share	percentage_of_sales	0.025	\N	\N	\N
 2f570c64-dad4-c0aa-5848-3219eb752c76	revenue_share	percentage_of_sales	0.025	\N	\N	\N
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	revenue_share	percentage_of_sales	0.025	\N	\N	\N
 \.
 
 
@@ -3361,6 +3118,37 @@ COPY registry.offer_version_resources (offer_version_id, resource_id) FROM stdin
 2f570c64-dad4-c0aa-5848-3219eb752c76	0f476970-32f9-eb3a-2090-0edcc01caffc
 2f570c64-dad4-c0aa-5848-3219eb752c76	9a8ddaf2-9fbc-ccbb-8409-173da519a7e5
 2f570c64-dad4-c0aa-5848-3219eb752c76	9c85a744-3145-a00a-019c-5cc44f768c89
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	4943eff0-1c62-8438-0213-84d9c9e0c10f
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	0729a219-c037-d5d5-3f4f-af65d808593b
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	b0175cb8-3c98-5941-e463-e388919d0762
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	15b95d96-27e7-1834-7f0b-9700d79b439a
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	8254f7d0-1ea9-a719-9d7b-e7663aa11ba3
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	1083d29d-c553-4cf2-e13d-3f6fc38efa97
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	aa19b1c2-e0e5-b34b-e144-6473f5ad329d
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	2be7da75-3682-2150-dad2-3af3ee9af1a9
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	c28d80f3-76e7-2060-e76c-bebb49cfad05
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	a8b7fe9b-1e51-849b-0070-b2026176a71a
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	bb843707-353b-aa7e-6dd0-2942e52d95b1
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0001-000000000015
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	4a979b2a-69a0-f824-24da-bf5418e68500
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	82d0b0e8-f9ce-0f04-965e-b5393f486ed8
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0001-000000000012
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0001-000000000001
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0001-000000000011
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	e82ebe9f-55ad-07c4-44eb-dd3e83cfa927
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	806aca8f-6b02-ee48-0d63-36a58fdb8bc9
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00a7a9e5-2593-0014-6e29-0b6849a43938
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	5e964138-9b49-21b9-b091-7bd3b125d800
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	be868677-0995-799c-094e-4b1d4dd5fea1
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0001-000000000013
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	5d55704d-f899-3d82-cc6d-964127f09300
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	d6a30e56-511f-f3b1-bcd5-b333ab8960da
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	e70d6b60-cae6-744e-64bb-c59c5c13906b
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	aea73b00-e88b-815b-8f77-6f09358cfab5
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	a2863997-bdb7-2109-80ba-d8697efe6e70
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	0f476970-32f9-eb3a-2090-0edcc01caffc
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	9a8ddaf2-9fbc-ccbb-8409-173da519a7e5
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	9c85a744-3145-a00a-019c-5cc44f768c89
 \.
 
 
@@ -3369,17 +3157,18 @@ COPY registry.offer_version_resources (offer_version_id, resource_id) FROM stdin
 --
 
 COPY registry.offer_versions (id, offer_id, version, resource_id, published_at, superseded_at, created_at, price_cents, currency, units_per_acceptance, per_booking_cap, policies, conditions, class_project_id) FROM stdin;
-00000000-0000-0000-0003-000000000002	00000000-0000-0000-0002-000000000002	1	00000000-0000-0000-0001-000000000001	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000003	00000000-0000-0000-0002-000000000003	1	00000000-0000-0000-0001-000000000002	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000011	00000000-0000-0000-0002-000000000011	1	00000000-0000-0000-0001-000000000011	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000012	00000000-0000-0000-0002-000000000012	1	00000000-0000-0000-0001-000000000012	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000013	00000000-0000-0000-0002-000000000013	1	00000000-0000-0000-0001-000000000013	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000014	00000000-0000-0000-0002-000000000014	1	00000000-0000-0000-0001-000000000014	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000015	00000000-0000-0000-0002-000000000015	1	00000000-0000-0000-0001-000000000015	2026-12-04 03:39:30.981772+00	\N	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0001-0003-000000000001	00000000-0000-0001-0002-000000000001	1	00000000-0000-0001-0001-000000000001	2026-12-04 03:39:31.132007+00	\N	2026-12-04 03:39:31.132007+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
-00000000-0000-0000-0003-000000000001	00000000-0000-0000-0002-000000000001	1	00000000-0000-0000-0001-000000000001	2026-12-04 03:39:30.981772+00	2026-12-04 03:39:33.080037+00	2026-12-04 03:39:30.981772+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
-9bc4069a-f0a7-0026-3a84-aeb0d0732995	00000000-0000-0000-0002-000000000001	2	\N	2026-12-04 03:39:33.080037+00	2026-12-04 03:39:33.273943+00	2026-12-04 03:39:33.080037+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
-2f570c64-dad4-c0aa-5848-3219eb752c76	00000000-0000-0000-0002-000000000001	3	\N	2026-12-04 03:39:33.273943+00	\N	2026-12-04 03:39:33.273943+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
+00000000-0000-0000-0003-000000000002	00000000-0000-0000-0002-000000000002	1	00000000-0000-0000-0001-000000000001	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000003	00000000-0000-0000-0002-000000000003	1	00000000-0000-0000-0001-000000000002	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000011	00000000-0000-0000-0002-000000000011	1	00000000-0000-0000-0001-000000000011	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000012	00000000-0000-0000-0002-000000000012	1	00000000-0000-0000-0001-000000000012	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000013	00000000-0000-0000-0002-000000000013	1	00000000-0000-0000-0001-000000000013	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000014	00000000-0000-0000-0002-000000000014	1	00000000-0000-0000-0001-000000000014	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000015	00000000-0000-0000-0002-000000000015	1	00000000-0000-0000-0001-000000000015	2026-12-05 07:36:28.497639+00	\N	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0001-0003-000000000001	00000000-0000-0001-0002-000000000001	1	00000000-0000-0001-0001-000000000001	2026-12-05 07:36:28.63458+00	\N	2026-12-05 07:36:28.63458+00	0	usd	1	1	{"refund": {"kind": "none"}}	[{"kind": "holder_is_offerer"}]	\N
+00000000-0000-0000-0003-000000000001	00000000-0000-0000-0002-000000000001	1	00000000-0000-0000-0001-000000000001	2026-12-05 07:36:28.497639+00	2026-12-05 07:36:30.753892+00	2026-12-05 07:36:28.497639+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
+9bc4069a-f0a7-0026-3a84-aeb0d0732995	00000000-0000-0000-0002-000000000001	2	\N	2026-12-05 07:36:30.753892+00	2026-12-05 07:36:30.941944+00	2026-12-05 07:36:30.753892+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
+2f570c64-dad4-c0aa-5848-3219eb752c76	00000000-0000-0000-0002-000000000001	3	\N	2026-12-05 07:36:30.941944+00	2026-12-05 07:36:32.357138+00	2026-12-05 07:36:30.941944+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
+8f6581c5-d82a-4bc8-146f-5366c29e6a86	00000000-0000-0000-0002-000000000001	4	\N	2026-12-05 07:36:32.357138+00	\N	2026-12-05 07:36:32.357138+00	0	usd	1	1	{"use": {"kind": "none"}, "change": {"kind": "none"}, "expiry": {"kind": "never"}, "refund": {"kind": "keep_fee_with_admin_exception"}}	[]	\N
 \.
 
 
@@ -3388,15 +3177,15 @@ COPY registry.offer_versions (id, offer_id, version, resource_id, published_at, 
 --
 
 COPY registry.offers (id, name, created_at) FROM stdin;
-00000000-0000-0000-0002-000000000001	Solo	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000002	Platform payment processing	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000003	Platform email sending	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000011	Platform run offer-publishing	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000012	Platform run program-creation	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000013	Platform run program-setup	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000014	Platform run session-creation	2026-12-04 03:39:30.981772+00
-00000000-0000-0000-0002-000000000015	Platform run event-creation	2026-12-04 03:39:30.981772+00
-00000000-0000-0001-0002-000000000001	Platform operator right	2026-12-04 03:39:31.132007+00
+00000000-0000-0000-0002-000000000001	Solo	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000002	Platform payment processing	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000003	Platform email sending	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000011	Platform run offer-publishing	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000012	Platform run program-creation	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000013	Platform run program-setup	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000014	Platform run session-creation	2026-12-05 07:36:28.497639+00
+00000000-0000-0000-0002-000000000015	Platform run event-creation	2026-12-05 07:36:28.497639+00
+00000000-0000-0001-0002-000000000001	Platform operator right	2026-12-05 07:36:28.63458+00
 \.
 
 
@@ -3417,14 +3206,6 @@ COPY registry.passkeys (id, user_id, credential_id, public_key, sign_count, devi
 
 
 --
--- Data for Name: payment_items; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.payment_items (id, payment_id, enrollment_id, description, quantity, metadata, created_at, amount_cents, pricing_plan_id) FROM stdin;
-\.
-
-
---
 -- Data for Name: payments; Type: TABLE DATA; Schema: registry; Owner: postgres
 --
 
@@ -3437,17 +3218,8 @@ COPY registry.payments (id, user_id, currency, status, stripe_payment_intent_id,
 --
 
 COPY registry.platform_settings (key, value, description, default_note, updated_at, updated_by) FROM stdin;
-inert_tenant_days	\N	How long a tenant may sit unused before `registry tenant inert` reports it as abandoned. Set to 0 for never.	Not set: 90 days.	2026-12-04 03:39:29.321759+00	\N
-unverified_tenant_daily_mail_cap	\N	How many bulk messages a day a tenant may send before its own domain is verified. Announcements and updates only -- sign-in links, enrolment confirmations and emergencies are never capped. Set to 0 to hold all bulk mail from unverified tenants.	Not set: 200 a day.	2026-12-04 03:39:29.663869+00	\N
-\.
-
-
---
--- Data for Name: pricing_plans; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.pricing_plans (id, session_id, plan_scope, plan_name, plan_type, pricing_model_type, currency, requirements, pricing_configuration, metadata, created_at, updated_at, amount_cents, plan_family_id, version, superseded_at) FROM stdin;
-01125065-4e6f-4c69-8e4f-ae2a644c35a8	\N	tenant	Solo	revenue_share	percentage	USD	{}	{"applies_to": "customer_payments", "percentage": 0.025, "description": "Revenue share on customer payments. No monthly fee, no minimums.", "minimum_monthly": 0, "refund_application_fee": true}	{"default": false}	2026-12-04 03:39:25.914282+00	2026-12-04 03:39:28.561376+00	0	01125065-4e6f-4c69-8e4f-ae2a644c35a8	1	\N
+inert_tenant_days	\N	How long a tenant may sit unused before `registry tenant inert` reports it as abandoned. Set to 0 for never.	Not set: 90 days.	2026-12-05 07:36:26.797965+00	\N
+unverified_tenant_daily_mail_cap	\N	How many bulk messages a day a tenant may send before its own domain is verified. Announcements and updates only -- sign-in links, enrolment confirmations and emergencies are never capped. Set to 0 to hold all bulk mail from unverified tenants.	Not set: 200 a day.	2026-12-05 07:36:27.153794+00	\N
 \.
 
 
@@ -3456,8 +3228,8 @@ COPY registry.pricing_plans (id, session_id, plan_scope, plan_name, plan_type, p
 --
 
 COPY registry.program_types (id, slug, name, config, created_at, updated_at) FROM stdin;
-71d54486-8d1c-450b-a519-8c7aa34d90d1	afterschool	After School Program	{"standard_times": {"friday": "15:00", "monday": "15:00", "tuesday": "15:00", "thursday": "15:00", "wednesday": "14:00"}, "session_pattern": "weekly_for_x_weeks", "enrollment_rules": {"same_session_for_siblings": true}}	2026-12-04 03:39:24.036977+00	2026-12-04 03:39:24.036977
-e5a991b7-a047-4c67-8ac2-7ce1882b7003	summer-camp	Summer Camp	{"standard_times": {"end": "15:00", "start": "09:00"}, "session_pattern": "daily_for_x_days", "enrollment_rules": {"same_session_for_siblings": false}}	2026-12-04 03:39:24.036977+00	2026-12-04 03:39:24.036977
+c027af76-76e3-4dae-b7d9-495806bbee38	afterschool	After School Program	{"standard_times": {"friday": "15:00", "monday": "15:00", "tuesday": "15:00", "thursday": "15:00", "wednesday": "14:00"}, "session_pattern": "weekly_for_x_weeks"}	2026-12-05 07:36:22.281801+00	2026-12-05 07:36:32.529599
+c0fcd677-6890-4ac4-a656-e9e35021d7b6	summer-camp	Summer Camp	{"standard_times": {"end": "15:00", "start": "09:00"}, "session_pattern": "daily_for_x_days"}	2026-12-05 07:36:22.281801+00	2026-12-05 07:36:32.529599
 \.
 
 
@@ -3466,7 +3238,6 @@ e5a991b7-a047-4c67-8ac2-7ce1882b7003	summer-camp	Summer Camp	{"standard_times": 
 --
 
 COPY registry.projects (id, name, slug, metadata, notes, created_at, updated_at, program_type_slug, status, seats_per_occurrence) FROM stdin;
-af08340b-fd6a-4df6-8618-34c3f4434de9	Tiny Art Empire	tiny-art-empire	{"registration_workflow": "tenant-signup"}	Start your own art education business. Create programs, manage enrollments, accept payments — all in one platform.	2026-12-04 03:39:26.689185+00	2026-12-04 03:39:26.689185	\N	draft	\N
 \.
 
 
@@ -3475,74 +3246,48 @@ af08340b-fd6a-4df6-8618-34c3f4434de9	Tiny Art Empire	tiny-art-empire	{"registrat
 --
 
 COPY registry.resources (id, name, kind, capacity, created_at, event_id, waitlist) FROM stdin;
-00000000-0000-0000-0001-000000000001	payment processing	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000002	email sending	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000011	run:offer-publishing	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000012	run:program-creation	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000013	run:program-setup	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000014	run:session-creation	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0000-0001-000000000015	run:event-creation	unbounded	\N	2026-12-04 03:39:30.981772+00	\N	{"kind": "none"}
-00000000-0000-0001-0001-000000000001	operator	unbounded	\N	2026-12-04 03:39:31.132007+00	\N	{"kind": "none"}
-c28d80f3-76e7-2060-e76c-bebb49cfad05	run:__default__	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-e82ebe9f-55ad-07c4-44eb-dd3e83cfa927	run:admin-dashboard	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-e6a08b86-ff05-b3ee-0094-f303ee2e1dcb	run:admin-drop-approval	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-38071009-96e5-8856-8ab3-eeb4cf635be7	run:admin-transfer-approval	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-4a979b2a-69a0-f824-24da-bf5418e68500	run:attendance-check	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-be067612-3b3f-14d7-cc9d-e7dcbac4cb2e	run:drop-request-processing	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-1083d29d-c553-4cf2-e13d-3f6fc38efa97	run:entitlement-change	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-aa19b1c2-e0e5-b34b-e144-6473f5ad329d	run:entitlement-refund	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-a8b7fe9b-1e51-849b-0070-b2026176a71a	run:entitlement-stripe-move	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-e70d6b60-cae6-744e-64bb-c59c5c13906b	run:in-studio-booking	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-d6a30e56-511f-f3b1-bcd5-b333ab8960da	run:in-studio-class-setup	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-0729a219-c037-d5d5-3f4f-af65d808593b	run:in-studio-day-view	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-be868677-0995-799c-094e-4b1d4dd5fea1	run:in-studio-schedule	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-8254f7d0-1ea9-a719-9d7b-e7663aa11ba3	run:location-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-2be7da75-3682-2150-dad2-3af3ee9af1a9	run:location-management	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-15b95d96-27e7-1834-7f0b-9700d79b439a	run:outcome-definition-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-7b1bbb1c-53c6-4a52-6575-8b2d0d57ff35	run:parent-drop-request	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-d7a0cd48-f5a3-dbf7-759f-782c2feaacb6	run:parent-transfer-request	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-806aca8f-6b02-ee48-0d63-36a58fdb8bc9	run:platform-fee-refund-exception	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-d05e6a7f-e875-07c4-bae6-660adfd00086	run:pricing-plan-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-b0175cb8-3c98-5941-e463-e388919d0762	run:program-creation-enhanced	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-aea73b00-e88b-815b-8f77-6f09358cfab5	run:program-location-assignment	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-bb843707-353b-aa7e-6dd0-2942e52d95b1	run:program-type-management	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-9c85a744-3145-a00a-019c-5cc44f768c89	run:project-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-38f8503d-9732-ae5a-c9aa-c9e30e7b9f56	run:summer-camp-registration	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-0f476970-32f9-eb3a-2090-0edcc01caffc	run:template-editor	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-82d0b0e8-f9ce-0f04-965e-b5393f486ed8	run:tenant-storefront	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-64a006c9-0410-de32-4ae3-14173289c70a	run:transfer-request-processing	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-a2863997-bdb7-2109-80ba-d8697efe6e70	run:user-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-00a7a9e5-2593-0014-6e29-0b6849a43938	run:workflow-creation	unbounded	\N	2026-12-04 03:39:33.080037+00	\N	{"kind": "none"}
-9a8ddaf2-9fbc-ccbb-8409-173da519a7e5	run:entitlement-decision	unbounded	\N	2026-12-04 03:39:33.273943+00	\N	{"kind": "none"}
-4943eff0-1c62-8438-0213-84d9c9e0c10f	run:makeup-booking	unbounded	\N	2026-12-04 03:39:33.273943+00	\N	{"kind": "none"}
-5e964138-9b49-21b9-b091-7bd3b125d800	run:session-checkout	unbounded	\N	2026-12-04 03:39:33.273943+00	\N	{"kind": "none"}
-5d55704d-f899-3d82-cc6d-964127f09300	run:session-setup	unbounded	\N	2026-12-04 03:39:33.273943+00	\N	{"kind": "none"}
-\.
-
-
---
--- Data for Name: session_events; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.session_events (id, session_id, event_id, created_at, updated_at) FROM stdin;
-f5a29289-afa0-43ff-a2d8-1fad0788636f	182fc85c-bfdb-49ae-8cdb-bd108a5d43bc	2eb36899-48ca-4c6d-b734-97f53d277b10	2026-12-04 03:39:26.691627+00	2026-12-04 03:39:26.691627
-\.
-
-
---
--- Data for Name: session_teachers; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.session_teachers (id, session_id, teacher_id, created_at, updated_at) FROM stdin;
-\.
-
-
---
--- Data for Name: sessions; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.sessions (id, name, slug, metadata, notes, created_at, updated_at, session_type, start_date, end_date, status, capacity, waitlist_enabled) FROM stdin;
-182fc85c-bfdb-49ae-8cdb-bd108a5d43bc	Get Started Today	get-started	\N	\N	2026-12-04 03:39:26.689784+00	2026-12-04 03:39:26.689784	regular	2026-12-04	2036-12-04	published	999999	t
+00000000-0000-0000-0001-000000000001	payment processing	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000002	email sending	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000011	run:offer-publishing	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000012	run:program-creation	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000013	run:program-setup	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000014	run:session-creation	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0000-0001-000000000015	run:event-creation	unbounded	\N	2026-12-05 07:36:28.497639+00	\N	{"kind": "none"}
+00000000-0000-0001-0001-000000000001	operator	unbounded	\N	2026-12-05 07:36:28.63458+00	\N	{"kind": "none"}
+c28d80f3-76e7-2060-e76c-bebb49cfad05	run:__default__	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+e82ebe9f-55ad-07c4-44eb-dd3e83cfa927	run:admin-dashboard	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+e6a08b86-ff05-b3ee-0094-f303ee2e1dcb	run:admin-drop-approval	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+38071009-96e5-8856-8ab3-eeb4cf635be7	run:admin-transfer-approval	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+4a979b2a-69a0-f824-24da-bf5418e68500	run:attendance-check	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+be067612-3b3f-14d7-cc9d-e7dcbac4cb2e	run:drop-request-processing	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+1083d29d-c553-4cf2-e13d-3f6fc38efa97	run:entitlement-change	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+aa19b1c2-e0e5-b34b-e144-6473f5ad329d	run:entitlement-refund	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+a8b7fe9b-1e51-849b-0070-b2026176a71a	run:entitlement-stripe-move	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+e70d6b60-cae6-744e-64bb-c59c5c13906b	run:in-studio-booking	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+d6a30e56-511f-f3b1-bcd5-b333ab8960da	run:in-studio-class-setup	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+0729a219-c037-d5d5-3f4f-af65d808593b	run:in-studio-day-view	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+be868677-0995-799c-094e-4b1d4dd5fea1	run:in-studio-schedule	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+8254f7d0-1ea9-a719-9d7b-e7663aa11ba3	run:location-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+2be7da75-3682-2150-dad2-3af3ee9af1a9	run:location-management	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+15b95d96-27e7-1834-7f0b-9700d79b439a	run:outcome-definition-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+7b1bbb1c-53c6-4a52-6575-8b2d0d57ff35	run:parent-drop-request	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+d7a0cd48-f5a3-dbf7-759f-782c2feaacb6	run:parent-transfer-request	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+806aca8f-6b02-ee48-0d63-36a58fdb8bc9	run:platform-fee-refund-exception	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+d05e6a7f-e875-07c4-bae6-660adfd00086	run:pricing-plan-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+b0175cb8-3c98-5941-e463-e388919d0762	run:program-creation-enhanced	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+aea73b00-e88b-815b-8f77-6f09358cfab5	run:program-location-assignment	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+bb843707-353b-aa7e-6dd0-2942e52d95b1	run:program-type-management	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+9c85a744-3145-a00a-019c-5cc44f768c89	run:project-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+38f8503d-9732-ae5a-c9aa-c9e30e7b9f56	run:summer-camp-registration	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+0f476970-32f9-eb3a-2090-0edcc01caffc	run:template-editor	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+82d0b0e8-f9ce-0f04-965e-b5393f486ed8	run:tenant-storefront	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+64a006c9-0410-de32-4ae3-14173289c70a	run:transfer-request-processing	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+a2863997-bdb7-2109-80ba-d8697efe6e70	run:user-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+00a7a9e5-2593-0014-6e29-0b6849a43938	run:workflow-creation	unbounded	\N	2026-12-05 07:36:30.753892+00	\N	{"kind": "none"}
+9a8ddaf2-9fbc-ccbb-8409-173da519a7e5	run:entitlement-decision	unbounded	\N	2026-12-05 07:36:30.941944+00	\N	{"kind": "none"}
+4943eff0-1c62-8438-0213-84d9c9e0c10f	run:makeup-booking	unbounded	\N	2026-12-05 07:36:30.941944+00	\N	{"kind": "none"}
+5e964138-9b49-21b9-b091-7bd3b125d800	run:session-checkout	unbounded	\N	2026-12-05 07:36:30.941944+00	\N	{"kind": "none"}
+5d55704d-f899-3d82-cc6d-964127f09300	run:session-setup	unbounded	\N	2026-12-05 07:36:30.941944+00	\N	{"kind": "none"}
 \.
 
 
@@ -3559,7 +3304,7 @@ COPY registry.subscription_events (id, tenant_id, stripe_event_id, event_type, e
 --
 
 COPY registry.templates (id, name, slug, content, metadata, notes, created_at, updated_at) FROM stdin;
-fd1e21cb-3291-4d41-93c0-2a8a4ed01c3b	tenant-storefront/program-listing	tenant-storefront-program-listing	% layout 'default';\n% title 'Tiny Art Empire';\n% stash no_container => 1, enable_background_effects => 1;\n\n% # Extract data for callcc form\n% my $prog = $programs->[0] || {};\n% my $project = $prog->{project};\n% my $sess_info = ($prog->{sessions} || [])->[0] || {};\n% my $session = $sess_info->{session};\n% my $reg_workflow = ($project && $project->metadata || {})->{registration_workflow} || 'tenant-signup';\n\n<div class="landing-page">\n  <nav class="landing-nav">\n    <div class="landing-logo">Tiny Art Empire</div>\n  </nav>\n\n  <!-- Hero: The Why -->\n  <section class="landing-hero">\n    <h1>Your art deserves a real business.</h1>\n    <p class="landing-hero-subtitle">\n      Everything you need to fill classes, get paid, and stay organized\n      -- so you can get back to making art.\n    </p>\n    <div class="landing-cta-container">\n      % if ($project && $session) {\n        <form method="POST"\n              action="/registry-storefront/<%= $run->id %>/callcc/<%= $reg_workflow %>">\n          <input type="hidden" name="session_id" value="<%= $session->id %>">\n          <input type="hidden" name="program_id" value="<%= $project->id %>">\n          <button type="submit" class="landing-cta-button">Get Started</button>\n        </form>\n      % } else {\n        <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">\n          Get Started\n        </a>\n      % }\n    </div>\n  </section>\n\n  <!-- Problem Cards: The How -->\n  <section class="landing-features">\n    <div class="landing-features-container">\n      <h2>Less paperwork. More studio time.</h2>\n      <div class="landing-features-grid" style="grid-template-columns: repeat(3, 1fr);">\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Fill your classes without the hustle</h3>\n          <p class="landing-feature-description">\n            Parents find your programs and register online -- no back-and-forth\n            emails or paper forms.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Get paid before class starts</h3>\n          <p class="landing-feature-description">\n            Online payments at registration. No chasing checks, no awkward reminders.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">One place for all of it</h3>\n          <p class="landing-feature-description">\n            Scheduling, attendance, waitlists, and families with three kids -- handled.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Keep parents in the loop</h3>\n          <p class="landing-feature-description">\n            Automatic updates and notifications so you're not writing the same\n            email twelve times.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">See how your business is doing</h3>\n          <p class="landing-feature-description">\n            Plain-English reports on revenue, enrollment, and trends.\n            No spreadsheet required.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Grow when you're ready</h3>\n          <p class="landing-feature-description">\n            Add instructors, locations, and programs without adding chaos.\n          </p>\n        </article>\n      </div>\n    </div>\n  </section>\n\n  <!-- Alignment: The Trust -->\n  <section class="landing-features">\n    <div class="landing-features-container" style="text-align: center;">\n      <h2>Free to Start</h2>\n      <p class="landing-hero-subtitle">\n        There are no monthly fees, no set up fees.\n        % if (defined( my $rate = platform_rate_percent )) {\n        We have a <%= $rate %>% revenue share, so we only make\n        money when you do.\n        % }\n        Our entire job is to help you succeed!\n      </p>\n      <div class="landing-cta-container">\n        % if ($project && $session) {\n          <form method="POST"\n                action="/registry-storefront/<%= $run->id %>/callcc/<%= $reg_workflow %>">\n            <input type="hidden" name="session_id" value="<%= $session->id %>">\n            <input type="hidden" name="program_id" value="<%= $project->id %>">\n            <button type="submit" class="landing-cta-button">Get Started</button>\n          </form>\n        % } else {\n          <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">\n            Get Started\n          </a>\n        % }\n      </div>\n    </div>\n  </section>\n\n  <footer style="text-align: center; padding: var(--space-8); color: var(--landing-text-secondary); font-size: var(--font-size-sm);">\n    <p>A <strong>Tamarou</strong> &amp; <strong>Super Awesome Cool Pottery</strong> project</p>\n  </footer>\n</div>	{}	Registry tenant landing page for Jordan (art teacher) user journey	2026-12-04 03:39:26.770423+00	2026-12-04 03:39:26.898955+00
+e8d6bef3-166b-4db5-b7fe-4d9539eeae18	tenant-storefront/program-listing	tenant-storefront-program-listing	% layout 'default';\n% title 'Tiny Art Empire';\n% stash no_container => 1, enable_background_effects => 1;\n\n<div class="landing-page">\n  <nav class="landing-nav">\n    <div class="landing-logo">Tiny Art Empire</div>\n  </nav>\n\n  <!-- Hero: The Why -->\n  <section class="landing-hero">\n    <h1>Your art deserves a real business.</h1>\n    <p class="landing-hero-subtitle">\n      Everything you need to fill classes, get paid, and stay organized\n      -- so you can get back to making art.\n    </p>\n    <div class="landing-cta-container">\n      <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">\n        Get Started\n      </a>\n    </div>\n  </section>\n\n  <!-- Problem Cards: The How -->\n  <section class="landing-features">\n    <div class="landing-features-container">\n      <h2>Less paperwork. More studio time.</h2>\n      <div class="landing-features-grid" style="grid-template-columns: repeat(3, 1fr);">\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Fill your classes without the hustle</h3>\n          <p class="landing-feature-description">\n            Parents find your programs and register online -- no back-and-forth\n            emails or paper forms.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Get paid before class starts</h3>\n          <p class="landing-feature-description">\n            Online payments at registration. No chasing checks, no awkward reminders.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">One place for all of it</h3>\n          <p class="landing-feature-description">\n            Scheduling, attendance, waitlists, and families with three kids -- handled.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Keep parents in the loop</h3>\n          <p class="landing-feature-description">\n            Automatic updates and notifications so you're not writing the same\n            email twelve times.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">See how your business is doing</h3>\n          <p class="landing-feature-description">\n            Plain-English reports on revenue, enrollment, and trends.\n            No spreadsheet required.\n          </p>\n        </article>\n        <article class="landing-feature-card">\n          <h3 class="landing-feature-title">Grow when you're ready</h3>\n          <p class="landing-feature-description">\n            Add instructors, locations, and programs without adding chaos.\n          </p>\n        </article>\n      </div>\n    </div>\n  </section>\n\n  <!-- Alignment: The Trust -->\n  <section class="landing-features">\n    <div class="landing-features-container" style="text-align: center;">\n      <h2>Free to Start</h2>\n      <p class="landing-hero-subtitle">\n        There are no monthly fees, no set up fees.\n        % if (defined( my $rate = platform_rate_percent )) {\n        We have a <%= $rate %>% revenue share, so we only make\n        money when you do.\n        % }\n        Our entire job is to help you succeed!\n      </p>\n      <div class="landing-cta-container">\n        <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">\n          Get Started\n        </a>\n      </div>\n    </div>\n  </section>\n\n  <footer style="text-align: center; padding: var(--space-8); color: var(--landing-text-secondary); font-size: var(--font-size-sm);">\n    <p>A <strong>Tamarou</strong> &amp; <strong>Super Awesome Cool Pottery</strong> project</p>\n  </footer>\n</div>	{}	Registry tenant landing page for Jordan (art teacher) user journey	2026-12-05 07:36:24.478854+00	2026-12-05 07:36:24.594671+00
 \.
 
 
@@ -3584,7 +3329,7 @@ COPY registry.tenant_profiles (tenant_id, description, created_at, billing_email
 --
 
 COPY registry.tenant_users (tenant_id, user_id, is_primary, created_at, role) FROM stdin;
-00000000-0000-0000-0000-000000000000	d432f9e7-d66a-4ffa-b13b-30d90217d206	t	2026-12-04 03:39:27.59561+00	admin
+00000000-0000-0000-0000-000000000000	69ef08a9-c013-46fe-a85e-cf616237b3b5	t	2026-12-05 07:36:25.254502+00	admin
 \.
 
 
@@ -3593,15 +3338,7 @@ COPY registry.tenant_users (tenant_id, user_id, is_primary, created_at, role) FR
 --
 
 COPY registry.tenants (id, name, slug, created_at, canonical_domain, magic_link_expiry_hours, stripe_connect_account_id, stripe_charges_enabled, stripe_details_submitted, created_from_ip) FROM stdin;
-00000000-0000-0000-0000-000000000000	Registry Platform	registry	2026-12-04 03:39:25.914282+00	\N	1	\N	f	f	\N
-\.
-
-
---
--- Data for Name: transfer_requests; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.transfer_requests (id, enrollment_id, target_session_id, requested_by, reason, status, admin_notes, processed_by, processed_at, created_at, updated_at) FROM stdin;
+00000000-0000-0000-0000-000000000000	Registry Platform	registry	2026-12-05 07:36:23.766159+00	\N	1	\N	f	f	\N
 \.
 
 
@@ -3618,8 +3355,8 @@ COPY registry.user_preferences (id, user_id, preference_key, preference_value, c
 --
 
 COPY registry.user_profiles (user_id, email, name, phone, data, created_at) FROM stdin;
-b2f81835-fd80-43c9-9b19-a8664c2f4c18	system@tinyartempire.com	System	\N	\N	2026-12-04 03:39:26.68757+00
-d432f9e7-d66a-4ffa-b13b-30d90217d206	admin@registry.platform	Platform Admin	\N	\N	2026-12-04 03:39:27.59561+00
+d8398aa7-a35e-4f6e-8335-eebdf62614f7	system@tinyartempire.com	System	\N	\N	2026-12-05 07:36:24.418836+00
+69ef08a9-c013-46fe-a85e-cf616237b3b5	admin@registry.platform	Platform Admin	\N	\N	2026-12-05 07:36:25.254502+00
 \.
 
 
@@ -3628,16 +3365,8 @@ d432f9e7-d66a-4ffa-b13b-30d90217d206	admin@registry.platform	Platform Admin	\N	\
 --
 
 COPY registry.users (id, username, passhash, created_at, birth_date, user_type, grade, email_verified_at, invite_pending, deactivated_at) FROM stdin;
-b2f81835-fd80-43c9-9b19-a8664c2f4c18	system	nologin	2026-12-04 03:39:26.68662+00	\N	parent	\N	\N	f	\N
-d432f9e7-d66a-4ffa-b13b-30d90217d206	platform_admin	$2b$12$DummyHashForSystemUser	2026-12-04 03:39:27.59561+00	\N	admin	\N	\N	f	\N
-\.
-
-
---
--- Data for Name: waitlist; Type: TABLE DATA; Schema: registry; Owner: postgres
---
-
-COPY registry.waitlist (id, session_id, location_id, student_id, parent_id, "position", status, offered_at, expires_at, notes, created_at, updated_at, family_member_id) FROM stdin;
+d8398aa7-a35e-4f6e-8335-eebdf62614f7	system	nologin	2026-12-05 07:36:24.418039+00	\N	parent	\N	\N	f	\N
+69ef08a9-c013-46fe-a85e-cf616237b3b5	platform_admin	$2b$12$DummyHashForSystemUser	2026-12-05 07:36:25.254502+00	\N	admin	\N	\N	f	\N
 \.
 
 
@@ -3686,163 +3415,166 @@ COPY registry.workflows (id, slug, name, description, first_step, created_at, up
 --
 
 COPY sqitch.changes (change_id, script_hash, change, project, note, committed_at, committer_name, committer_email, planned_at, planner_name, planner_email) FROM stdin;
-c9235c00bc368836d5323cd4b98cadfa673aa00e	a363697ff7f1f2ad0642dfc426f003e430fbb342	users	registry	initial creation of users table and basic schema etc	2026-12-04 03:39:23.412484+00	root	root@vm	2024-05-13 17:21:58+00	Chris Prather	chris@prather.org
-2960f6c6a1df94ef7f1c75a036db14aefe121bc5	978d2b0afaad7749217fc4bf998d858c91cb9e93	workflows	registry	add workflows\n\nWorkflows define a sequence of steps to be executed. We process each step and record the outcome in a workflow run.	2026-12-04 03:39:23.496613+00	root	root@vm	2024-05-13 17:30:35+00	Chris Prather	chris@prather.org
-2abd1a15dc06e9db731062527f8541e8c79ffb6f	24d73f7d6572fe110f256ca48b0a2a48dfafa96b	tenant-on-boarding	registry	create an onboarding workflow for tenants	2026-12-04 03:39:23.56424+00	root	root@vm	2024-05-20 21:00:32+00	Chris Prather	chris@prather.org
-2f7ae3c1f6f41d31425a9ba8fa21f2e73560115c	707b1c42fa45736727df395e145cbf439387c241	schema-based-multitennancy	registry	add the tools to do the schema-based multi-tenancy	2026-12-04 03:39:23.63179+00	root	root@vm	2024-05-21 01:43:52+00	Chris Prather	chris@prather.org
-5920ebcdc5fd6c9478af9fb1e435aedd26b5b5ce	3020bd64a1a510456cf157551ff7d475b0f916ef	events-and-sessions	registry	Add events and sessions to the system	2026-12-04 03:39:23.716242+00	root	root@vm	2024-05-31 03:36:11+00	Chris Prather	chris.prather@tamarou.com
-72bea40753b0250624322f67c9a64fe479f02df7	67a0442cd1589b353394cbd451cca098bb8e8634	edit-template-workflow	registry	default workflow for editing templates	2026-12-04 03:39:23.773068+00	root	root@vm	2025-02-11 23:59:19+00	Chris Prather	chris.prather@tamarou.com
-daf665c0e9b4b1255a0cf09bb88e322f6609b59f	db62b982c609c21307787f014f58577662cca0cd	outcomes	registry	add outcome definitions	2026-12-04 03:39:23.842845+00	root	root@vm	2025-02-21 06:45:47+00	Chris Prather	chris.prather@tamarou.com
-c0bb268a4a0c27a97351166c95d50a5f6d73d0ae	7d3e7133c01ac03e83020ba1578259ec444584cd	summer-camp-module	registry	add summer-camp-module	2026-12-04 03:39:23.929896+00	root	root@vm	2025-02-22 04:38:37+00	Chris Prather	chris.prather@tamarou.com
-6d1c676dccf7787d99a54edd3ec556193ff0562d	464a90d2ef6e7939e38fa2717439f3796e2f6936	fix-tenant-workflows	registry	Fix tenant workflows to include first_step	2026-12-04 03:39:24.00206+00	root	root@vm	2025-03-22 18:57:13+00	Chris Prather	chris.prather@tamarou.com
-4d1cce9dd15eadfe664b1a909c36f1afd6d943f2	7851550d6b87474630cd02469c9772024987ce32	program-types	registry	Add program types configuration system	2026-12-04 03:39:24.076815+00	root	root@vm	2025-01-27 12:00:00+00	Claude	noreply@anthropic.com
-ac009951a991475b6b82050987874c5e1562b227	e79fc2deea1f57838d388bd3effc672f3d9de20b	enhanced-pricing-model	registry	Transform pricing to flexible pricing_plans with multiple tiers per session	2026-12-04 03:39:24.153737+00	root	root@vm	2025-01-27 12:30:00+00	Claude	noreply@anthropic.com
-ca85da23e2f52eb6ef3b500530d301617d8d64d3	6e636122ad2b14731a616bee3fb8d06083559358	attendance-tracking	registry	Add attendance tracking infrastructure	2026-12-04 03:39:24.236365+00	root	root@vm	2025-01-27 13:00:00+00	Claude	noreply@anthropic.com
-9478a08db15d08f6fae783493e14eb2348a478a4	1b0a9ae93451b1aad3fcad727c30430146b39669	waitlist-management	registry	Add waitlist functionality to enrollment system	2026-12-04 03:39:24.315168+00	root	root@vm	2025-01-27 13:30:00+00	Claude	noreply@anthropic.com
-125881c219bfb9b9053e66b6b5fb5fdb720a1ee3	fa279aaea8c8f5c6fc0fc942ac69274ced15c1d4	add-program-type-to-projects	registry	Add program type reference to projects	2026-12-04 03:39:24.379021+00	root	root@vm	2025-01-27 14:00:00+00	Claude	noreply@anthropic.com
-b935f44f3eace95edc2fa318ed7de32c27e8ac1a	b93b975d490c4384a02a3f8a66a48d99fd35a84b	add-user-fields-for-family	registry	Add birth_date, user_type, grade fields to users	2026-12-04 03:39:24.44205+00	root	root@vm	2025-01-27 14:25:00+00	Claude	noreply@anthropic.com
-7deaa9fb9f8f3d0309d635af087792c28525f78e	189953a84a37895f33e367d8eb0fe3b647a2bfdf	multi-child-data-model	registry	Add family_members table for multi-child support	2026-12-04 03:39:24.531208+00	root	root@vm	2025-01-27 14:30:00+00	Claude	noreply@anthropic.com
-815c14422aeab29c0c21415ea7e8927785a1c910	36fd27b0aff2c634ec86eb7662a0ecbc11d188e6	payments	registry	Add payments infrastructure for Stripe integration	2026-12-04 03:39:24.615208+00	root	root@vm	2025-01-27 19:00:00+00	Claude	noreply@anthropic.com
-eee70c0e408183c5d818fa1a6ce7e3b34d3b7cf6	344a280c4b37d460e57e312c538aa0507dae53e1	add-payment-to-enrollments	registry	Add payment_id reference to enrollments table	2026-12-04 03:39:24.69151+00	root	root@vm	2025-01-27 19:15:00+00	Claude	noreply@anthropic.com
-acd808bf85b5a9d8971f598186ced619196ffd0e	8cdbcbf5f5d6b5933c1027b75293e23c21f82f45	notifications-and-preferences	registry	Add notifications and user preferences for attendance tracking	2026-12-04 03:39:24.77836+00	root	root@vm	2025-01-28 10:00:00+00	Claude	noreply@anthropic.com
-5ce709b8eff5b3b920e7a675d78bee9dabd98367	9f6bfbd59ca138c524285ed7d9f0b7895354f801	parent-communication-system	registry	Add parent communication system with messages, recipients, and templates	2026-12-04 03:39:24.862187+00	root	root@vm	2025-01-28 11:00:00+00	Claude	noreply@anthropic.com
-fbe73787977942423bb4d7ba5dd152c0c1551e38	fea7e5a85e605358de32808abb27b09f7dd78e83	performance-optimization	registry	Add database indexes and performance optimizations for production readiness	2026-12-04 03:39:24.967614+00	root	root@vm	2025-01-28 15:00:00+00	Claude	noreply@anthropic.com
-d7d8aaecb2610865fd3801bb68ef57e474b29181	4a0067318476e1aa7150a0f54458884434cf9bfb	stripe-subscription-integration	registry	Add Stripe subscription integration for tenant billing	2026-12-04 03:39:25.049992+00	root	root@vm	2025-01-28 16:00:00+00	Claude	noreply@anthropic.com
-8eb88eeec3cb411430882061df8d5563af64ba1c	3fa34c99f03fa41b55239b2a0c7f393ba3d49bbf	fix-multi-child-enrollments	registry	Fix multi-child enrollment constraints for cleaner architecture	2026-12-04 03:39:25.12813+00	root	root@vm	2025-07-15 00:34:24+00	Chris Prather	chris.prather@tamarou.com
-4883848eccc158220c9e751882d20ae963d71f52	c4e3ea6ffbffc982060b0d165f60f0ff17bf78e7	flexible-enrollment-architecture	registry	Create flexible enrollment architecture supporting family, individual, group, and corporate students	2026-12-04 03:39:25.207739+00	root	root@vm	2025-07-15 01:09:59+00	Chris Prather	chris.prather@tamarou.com
-f6dbddd094284b0b7296c6e8258922882ae24b5d	b5baa9d2cf71178ed6fd3382231eb69d0b310cfd	remove-student-id-foreign-key	registry	Remove student_id foreign key constraint to support polymorphic student references	2026-12-04 03:39:25.280414+00	root	root@vm	2025-07-15 01:28:59+00	Chris Prather	chris.prather@tamarou.com
-ffe9a13ee38d1ffa2c706750718b34126adfe6e1	d2feca17971e5f93417b098a4295ff70ead570ee	fix-waitlist-family-member-refs	registry	Fix waitlist student_id to reference family_members instead of users	2026-12-04 03:39:25.350123+00	root	root@vm	2025-07-16 14:30:00+00	Claude	noreply@anthropic.com
-3c3d83d65febc9de2fbce70f02fa01b5483736e8	49be975f75b20172863921261abf3906bc100990	fix-waitlist-reorder	registry	Fix waitlist position reordering to avoid unique constraint violations	2026-12-04 03:39:25.42604+00	root	root@vm	2025-07-16 12:30:00+00	Claude	noreply@anthropic.com
-300e4d9f1d6bafe1b45f937ea482260f3313760d	b2b54846389dbdf3e2cf7ecbb15ae53fb4175d82	fix-waitlist-reorder-v2	registry	Improved waitlist position reordering to fully avoid constraint violations	2026-12-04 03:39:25.504746+00	root	root@vm	2025-07-16 22:50:00+00	Claude	noreply@anthropic.com
-0903ffab54af2242711b1cb470a44753acf6c9d7	695f0a352ff02e4b5f84381856fe538ac1badbb7	fix-waitlist-reorder-v3	registry	Remove problematic database trigger and handle position reordering in application code	2026-12-04 03:39:25.572813+00	root	root@vm	2025-07-17 00:00:00+00	Claude	noreply@anthropic.com
-acbd53f8d5ddfc205c3c1ca518ed92170803e32c	7b6df5319ffd75e81b5f3f06e95102a1df7f2e92	drop-transfer-business-rules	registry	Add drop and transfer business rules with admin approval workflow	2026-12-04 03:39:25.652642+00	root	root@vm	2025-09-18 00:00:00+00	Claude	noreply@anthropic.com
-41ae5ed8ebd0150b8a8c2987bdbfd98967252b18	4ca09b1d82b01de2a829979849fa4a7f4c3120d4	remove-waitlist-position-constraint	registry	Remove unique constraint on waitlist position to allow status-based visibility	2026-12-04 03:39:25.718684+00	root	root@vm	2025-09-21 00:00:00+00	Claude	noreply@anthropic.com
-788f8edbabafb05aef3b90f4b634beb1aaab7b8b	7dda1d870afb87ee03300b43bacf070e53c5c5ba	installment-payment-schedules	registry	Add payment schedules and scheduled payments for installment processing	2026-12-04 03:39:25.812185+00	root	root@vm	2025-09-23 03:35:05+00	Chris Prather	chris.prather@tamarou.com
-2fc34cc17316d64ee48ef1c04e4d9c5e096b29ba	e7ea8e7d72a0222c7493190abb060dd0767adb28	simplify-installment-schema-for-stripe	registry	Simplify database schema to use Stripe native scheduling and retry features	2026-12-04 03:39:25.88572+00	root	root@vm	2025-09-24 18:00:00+00	Claude	noreply@anthropic.com
-f61a99336db06d9d07bd30abcf6e18e98d7609ac	0f1e40107de5540b06f5181f72d75c6741728143	unified-pricing-infrastructure	registry	Add unified tenant-to-tenant pricing infrastructure	2026-12-04 03:39:25.976054+00	root	root@vm	2025-09-29 00:44:03+00	Chris Prather	chris.prather@tamarou.com
-eb5973974d4f4c06b6e5a93c84b5a66bfcd8f342	031717d9b7ea0651ef6b5f67942c8c978f502dbe	consolidate-pricing-relationships	registry	Consolidate pricing relationships into unified model	2026-12-04 03:39:26.053301+00	root	root@vm	2025-09-29 16:07:15+00	Chris Prather	chris.prather@tamarou.com
-20f187ed4e2e4c35404fcb5f7d48df933cebfcd5	6017815b229c39d2e9f7af54f1a963e3257a5bf2	pricing-relationship-events	registry	Add event sourcing for pricing relationship audit trail	2026-12-04 03:39:26.138217+00	root	root@vm	2025-09-29 19:55:59+00	Chris Prather	chris.prather@tamarou.com
-5f3d84a4d2158ce0ffcfeabc5772970faca7c3d3	f41063facc70f0ff67e7cc54de594af5b99d358b	remove-pricing-plan-relationship-fields	registry	Remove obsolete target_tenant_id and offering_tenant_id from pricing_plans	2026-12-04 03:39:26.207926+00	root	root@vm	2025-09-29 22:27:51+00	Chris Prather	chris.prather@tamarou.com
-a2248de7c1f81778ea19e6f9bc5c94e806e21268	5c6daf2fa1ab2205c6f0f0a0b153947e9304f3bd	passwordless-auth	registry	Passwordless auth: passkeys, magic links, API keys	2026-12-04 03:39:26.30262+00	root	root@vm	2026-03-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-afdf73989587e92e423e0b5f643361890a90a860	bdd207b58bea14042c69ffad9efcc71e3cbfbcd7	auth-notification-types	registry	Add auth notification types to notification_type enum	2026-12-04 03:39:26.364973+00	root	root@vm	2026-03-30 06:56:54+00	Chris Prather	chris.prather@tamarou.com
-c0834addb5a970c41dc185be91f226cba562e013	314f27eca2ee77ce95e888776a12618b7d1bb0fc	tenant-domains	registry	Custom domain management for tenants	2026-12-04 03:39:26.443094+00	root	root@vm	2026-03-30 19:04:42+00	Chris Prather	chris.prather@tamarou.com
-5656344b5447eb9e8d5b274f18d9fbfffa20f8d4	aeab9e685093de23275127520d1387c90bff2e78	magic-link-verification	registry	Add verified_at column for two-step magic link flow	2026-12-04 03:39:26.510151+00	root	root@vm	2026-03-31 12:11:05+00	Chris Prather	chris.prather@tamarou.com
-c3c7ae6599f4db30315a79d7021519f29dafa31d	ca3c13270b018c747b12a06b702742a416a46a0e	waitlist-accepted-status	registry	Add accepted status to waitlist check constraint	2026-12-04 03:39:26.583174+00	root	root@vm	2026-04-05 01:37:21+00	Chris Prather	chris.prather@tamarou.com
-b1024a8fd0df88c3fd8a543fb5a09512b3fa1cfb	a54ac0d95185ebb088b7bc391c48cb9cfbfb792e	seed-registry-storefront	registry	Seed registry tenant storefront (empty stub, deployed to production)	2026-12-04 03:39:26.648331+00	root	root@vm	2026-04-07 13:42:30+00	Chris Prather	chris.prather@tamarou.com
-0d0c296e547099f9f75884c8283a0077920abc8c	70ca373942437f7f4629b935d4f21ac4b07c0c2e	seed-registry-storefront-v2	registry	Seed registry tenant storefront with actual data	2026-12-04 03:39:26.733401+00	root	root@vm	2026-04-07 14:44:00+00	Chris Prather	chris.prather@tamarou.com
-3c41efd35c15d993a9e2b9e7621c7f14de92649e	a27a8dd63d8941cf02199a86b6f9115998857b58	registry-landing-page-template	registry	Customize registry tenant landing page for Jordan's user journey	2026-12-04 03:39:26.804306+00	root	root@vm	2026-04-11 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-730dfd28d76922a358dc3e5eaeb144725df7111e	526f15f28e63d0a77f4806b4d3b7aa513564d281	fix-utf8-mojibake	registry	Delete DB templates with mojibake so app reimports fixed versions	2026-12-04 03:39:26.868027+00	root	root@vm	2026-04-11 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-4a34ed08664b5ae39f7caacd4f663285efb88267	819d7e62eb2165db006a8d41131c2cfaa0ab9f00	update-registry-landing-copy	registry	Update registry landing page copy and 3x2 card grid	2026-12-04 03:39:26.93279+00	root	root@vm	2026-04-11 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-44c65bead55e0a35c5372aa2410a7fe5b3bf0e6b	83f48bc9c421c0e1cf1f0825a2e6a9498ca63e0d	program-publish-status	registry	Add status to projects and contact_person_id to locations for admin program setup	2026-12-04 03:39:27.014539+00	root	root@vm	2026-04-19 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-c2d827c1542f2cf88b9769412919a1ee176147e7	3e1b6a2bee1de37a32150e01a522d5d6ed4caa09	enrollment-confirmation-notification-type	registry	Add enrollment_confirmation notification type	2026-12-04 03:39:27.07494+00	root	root@vm	2026-04-23 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-d8dd117aea69688b601f189b8a05f2cc9975b897	8c6355a7f1a9332e26a6d5cc6b845776838157c7	webhook-event-dedup	registry	Track processed Stripe webhook event IDs for deduplication	2026-12-04 03:39:27.138793+00	root	root@vm	2026-06-01 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-bfb052f4957649f0ccf5c59096ee321a100f2886	aa1d00cc663322063dd336e664e72e0f60d56910	enrollment-payment-dedup	registry	Unique index to make paid-enrollment finalization idempotent	2026-12-04 03:39:27.20402+00	root	root@vm	2026-06-01 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-e9ff0519934e4fcea62f4734c5b9d3b20c09ef4c	8951d1778d26f1f372e59ee27de44183a0470533	fix-attendance-student-id-fkey	registry	Remove student_id FK from attendance_records to allow polymorphic family_member references	2026-12-04 03:39:27.275708+00	root	root@vm	2026-06-08 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-3c299ff8324976d192be357e48699e64c975784f	5b0df8b63eb927e6f21cec635192008cda10414e	fix-clone-schema-identifier-quoting	registry	Quote dest_schema consistently with quote_ident in clone_schema to support reserved-word schema names	2026-12-04 03:39:27.351231+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-3207dcbdd391a3113f62367a901b0319137093bc	4aa621090f6b0cab6de2d09acb81779587e32827	tenant-stripe-connect	registry	Add per-tenant Stripe Connect account and readiness flags for destination charges	2026-12-04 03:39:27.422771+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-28e0bf2c6d92e23110f116d7ec4bd11d3a37c607	e1650770850473953cf5a6b823e1218eb79898a0	tenant-scoped-payments	registry	Move payment tables into tenant schemas and repoint enrollments.payment_id FK for tenant-local payment isolation	2026-12-04 03:39:27.493338+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-28d74506683168469a7f47f7ba0500804400ebeb	2f7b7598efa787ec0a430cca91477d7261b9414f	seed-free-platform-plan	registry	Seed platform-scope Free (0%) fallback plan	2026-12-04 03:39:27.556857+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-ab661862f6c5f4126610587fd3e7da46123c2f04	0660243596d8771fa9e2afcefbee446c73cf1cc6	create-default-pricing-relationships	registry	Create active platform relationships so tenant plans are selectable	2026-12-04 03:39:27.640641+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-a3a7d4de067885cf24f3b965cee829661b4e7c63	155381d51a2aa54184c5a14f38a58449f288d20c	tenant-platform-pricing-plan	registry	Add tenants.platform_pricing_plan_id FK and backfill existing tenants	2026-12-04 03:39:27.713977+00	root	root@vm	2026-06-16 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-4f5c0e1ad6352f2a79bd35ab6532bea463f381dc	742ee7a544d54b7c6d9052e7ffbf2fe7022b38dd	refund-application-fee-config	registry	Declare refund_application_fee on seeded platform + tenant plans	2026-12-04 03:39:27.77493+00	root	root@vm	2026-07-03 23:09:47+00	Chris Prather	chris.prather@tamarou.com
-f2e5326eff1970535911be0d1222e035d521c000	82e0ce0ff7efe488352cae133cbe6d6f7725993d	suspend-rateless-tenant-plans	registry	Stop offering tenant plans with no resolvable revenue-share rate	2026-12-04 03:39:27.840334+00	root	root@vm	2026-08-03 23:18:43+00	Chris Prather	chris.prather@tamarou.com
-0efcbdec112780d02871150d379f0e2b07264241	41842368d11c145c5430b6507668c56cb17014b7	pricing-plans-amount-cents	registry	Store pricing_plans money as integer cents; the rate lives only in pricing_configuration	2026-12-04 03:39:27.915847+00	root	root@vm	2026-08-06 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-d685f3eb74071b32ce295c7722ef57a33c66f5d5	bf42fde8d39cdadb38af50afa9b589bd1e036804	payments-amount-cents	registry	Store payments and payment_items money as integer cents	2026-12-04 03:39:27.995854+00	root	root@vm	2026-08-06 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-723b2c3e0164207d1f004b5584857c3f892cb0cc	0e5f13b006f2d71bff25eca81cecded06fe708b0	schedule-amounts-cents	registry	Store installment schedule money as integer cents	2026-12-04 03:39:28.057399+00	root	root@vm	2026-08-06 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-7299cb40a004b6904fadeecd2da45cb01f18da03	892f9c723523cda0a17dcb6f9fa3bfa143a12d87	refund-amounts-cents	registry	Store refund money as integer cents	2026-12-04 03:39:28.130863+00	root	root@vm	2026-08-06 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-1e944e76794f6455bcc241ac32a0cf7ad80786f0	483666918399420d0bbfee4a43e8deb77d5252f2	drop-installment-schedules	registry	Drop the installment schedule tables from registry and every tenant schema	2026-12-04 03:39:28.194517+00	root	root@vm	2026-08-13 13:50:16+00	Chris Prather	chris.prather@tamarou.com
-124e93eb6de0fd73c5506f9d21d246c748f42f60	9591878e59201ab231ca064b0d779101c4a73e91	retire-registry-plus-plan	registry	Stop offering the seeded Registry Plus hybrid plan	2026-12-04 03:39:28.262297+00	root	root@vm	2026-08-13 14:37:13+00	Chris Prather	chris.prather@tamarou.com
-51493d6426abe6800146664a09dd14c4845ef24c	4fabd2002bc65abf6f175b4f55da593797e00fb6	webhook-events-processed-at	registry	Add processed_at to registry.webhook_events for received-to-processed latency	2026-12-04 03:39:28.321794+00	root	root@vm	2026-08-15 14:37:28+00	Chris Prather	chris.prather@tamarou.com
-38dbe5f9ef7655079f93ab63a547b6ae7ea6c022	a6066943256c26ecb505ae52cc54919030e8534d	payments-typed-obligation	registry	Typed columns for the capacity-refund obligation, and a CHECK on payments.status	2026-12-04 03:39:28.396446+00	root	root@vm	2026-08-22 23:30:00+00	Chris Prather	chris.prather@tamarou.com
-cd225459045762634487962815fd105ace1caf30	d693d33b9dab7f8231ffe47cb365268b54d159ef	enrollment-reenrol-after-drop	registry	A cancelled enrollment stops occupying its seat, so a dropped child can re-join	2026-12-04 03:39:28.463693+00	root	root@vm	2026-08-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-4f4968a7059d18a3163416e0754cd69981058282	9924e24152ed3c4b860e21f4cadb23f5d91d8e35	set-launch-revenue-share-rate	registry	Move the offered revenue-share plan to the launch rate and mark it as the launch plan	2026-12-04 03:39:28.528528+00	root	root@vm	2026-09-04 14:50:00+00	Chris Prather	chris.prather@tamarou.com
-49f1934e333630282a31ceaf6eeb71898b27d9c5	e6fb13e011417f470d6d4ee424ba9bfb6ddf0fa5	seed-tier-pricing-options	registry	Put the Solo/Studio/Empire tier model into the plans the signup page renders	2026-12-04 03:39:28.59953+00	root	root@vm	2026-09-04 16:05:00+00	Chris Prather	chris.prather@tamarou.com
-0f7d16835c8b41ad227ab66d68c36003de68fc21	19f7d9dbbb4d29ecfc81ee77d521b8b57f801d5f	clear-template-import-stamps	registry	Drop stamps computed from bytes so the fixed character-based import re-stamps every row	2026-12-04 03:39:28.67177+00	root	root@vm	2026-09-13 21:15:00+00	Chris Prather	chris.prather@tamarou.com
-20680f8b72d460b535289c226047d46b15a1a499	168162a565c0683a207bd496b7098582d120d22b	tenant-slug-lowercase	registry	Tenant slugs must be lowercase: clone_schema case-folds an unquoted dest_schema	2026-12-04 03:39:28.74843+00	root	root@vm	2026-09-14 04:05:00+00	Chris Prather	chris.prather@tamarou.com
-a7040f956947ab1eaa9b1eb52dac77c768d24082	b954ff9b2c773c4b94766e46b4c7867c62fb2ab6	session-waitlist-toggle	registry	A session can turn its waitlist off, so a full one is simply full	2026-12-04 03:39:28.816833+00	root	root@vm	2026-09-24 12:10:00+00	Chris Prather	chris.prather@tamarou.com
-2a46bba61658475c68afeeaf8a8333220197df38	e12fab7b39c35cd9c3740e9e177858d2412a0632	pricing-plan-versions	registry	Pricing plans become append-only versions, and a charge records the version it used	2026-12-04 03:39:28.915752+00	root	root@vm	2026-09-26 19:20:00+00	Chris Prather	chris.prather@tamarou.com
-e5488490cd4c51eeff34b23533b1a576214ba3dc	7e188e2af6ae740b521a797f7c9874fb12c957d1	user-deactivation	registry	A departed staff member can be deactivated, which revokes every way in	2026-12-04 03:39:28.986237+00	root	root@vm	2026-09-27 15:30:00+00	Chris Prather	chris.prather@tamarou.com
-3b44ac15d9b45f35b00f7fdcb7bc0455f131f2de	2545a59d5d8631265f410068732e1784bf5e5003	tenant-signup-drop-plan-page	registry	Signup stops asking which plan: everyone starts on the one tier that is on sale	2026-12-04 03:39:29.061969+00	root	root@vm	2026-09-28 17:45:00+00	Chris Prather	chris.prather@tamarou.com
-5f054736a12b03dd860447d9c5aa4354124fa7fc	b2d61546b298825409fb563ca6703acefcd64f4f	tenant-created-from-ip	registry	Record which address provisioned a tenant, so the clone cost can be bounded	2026-12-04 03:39:29.132743+00	root	root@vm	2026-09-28 23:20:00+00	Chris Prather	chris.prather@tamarou.com
-a985ade9d594ea8f7f23d090f87782247ab35b1a	8ffa4bff43425fec72bd6fd38d6bb70425b89f1b	instalments-declared-in-configuration	registry	An instalment offer becomes a declared shape rather than a boolean and a count	2026-12-04 03:39:29.212441+00	root	root@vm	2026-09-29 17:55:00+00	Chris Prather	chris.prather@tamarou.com
-8b18333bb7b02f9e0b7b8bd9a06119c2bdae7f29	3e2c7d9745770f77757b455a88ec99c4e9f60b96	payments-carry-instalments	registry	A payment can be one instalment of several, recorded at enrolment rather than derived from Stripe	2026-12-04 03:39:29.291982+00	root	root@vm	2026-09-29 19:40:00+00	Chris Prather	chris.prather@tamarou.com
-482b7ffee557fb56a318a238cad5bfa863c3ebd3	029ad6f760c9a2dca55b55da29fab103fe7f480c	platform-settings	registry	Platform configuration Alex can see and change without a deploy	2026-12-04 03:39:29.359008+00	root	root@vm	2026-09-30 15:45:00+00	Chris Prather	chris.prather@tamarou.com
-0b109058cb119603bba20014e1c322f8cdbb41bd	930660ff8c37f61d4cfb9513c59fe7b37c799105	magic-link-expiry-one-hour	registry	A magic link lasts an hour rather than a day	2026-12-04 03:39:29.42615+00	root	root@vm	2026-10-03 00:30:00+00	Chris Prather	chris.prather@tamarou.com
-9226348ab8a8de0a5d645aab5a60e085d9e5603e	46f6591370f3bd1deae323a9aaf2513921692bbf	payments-record-platform-fee	registry	Record what the platform took on a charge, and the plan version it took it under	2026-12-04 03:39:29.494618+00	root	root@vm	2026-10-05 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-36339a19600bb0603d8b549e379a84d2f4c31770	55639760aae3dd8c687dc961cf161b3a5ff87ae3	waitlist-joined-notification-type	registry	A parent who joins a waitlist gets it in writing	2026-12-04 03:39:29.555865+00	root	root@vm	2026-10-08 17:30:00+00	Chris Prather	chris.prather@tamarou.com
-4b26e805ef3f76017e8e2f48bb26f096032c5544	e7cfdc953acc75ede33464c31ca4967fd09beca8	domain-notification-types	registry	A tenant hears the outcome of domain verification	2026-12-04 03:39:29.630673+00	root	root@vm	2026-10-10 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-003b7c0f8200f5fd1ec223e09741654ae9662a4a	cd5862a2e613bd8cc84ad4f5c2d2fda728dbdb7b	send-cap-setting	registry	The unverified-tenant send cap is a row Alex can change	2026-12-04 03:39:29.694895+00	root	root@vm	2026-10-10 19:30:00+00	Chris Prather	chris.prather@tamarou.com
-9d8ffe01420a63c9d947f43cfd750757da3dcb62	f0688e40e7b42210bd73805592617b5a387074a2	workflow-step-label	registry	A workflow step has a name a person can read, beside the note for developers	2026-12-04 03:39:29.762271+00	root	root@vm	2026-10-13 16:10:00+00	Chris Prather	chris.prather@tamarou.com
-61e86b5860902410a8a28e1a212b299689d11a00	85cbc4fff6fea29cf38f30c7041578952dbb3f19	collapse-platform-tenant	registry	The platform is one tenant row: the all-zeros row, slug registry	2026-12-04 03:39:29.841761+00	root	root@vm	2026-11-23 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-f4e3c4f22d425732fcbe9751b2cc4f11b83c9b0a	f99fe69ed6827e388fe5b7aaf6812c5dd8770051	tenant-users-role	registry	A membership carries its own role, so authority is read per tenant	2026-12-04 03:39:29.920262+00	root	root@vm	2026-11-23 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-b6a2f0778c5f1b8c4f45841129ee9a2d52a1e91a	13f95cc3fda3cbb7fe88c72ede391fbe03250b13	platform-tenant-unlinks-solo	registry	The platform takes no share of its own sales	2026-12-04 03:39:29.996972+00	root	root@vm	2026-11-23 20:00:00+00	Chris Prather	chris.prather@tamarou.com
-ca6fec4debbcbf8af172ae04d882036c4b0d132a	f2db380186128185c26aba247c34995675e9a06b	operator-right	registry	The platform tenant holds the operator right as seeded data	2026-12-04 03:39:30.059296+00	root	root@vm	2026-11-23 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-98439380cc75400ca65bc48ee27e7f19a20981df	d4aa7bb524027066e63c138be712ae081d03ddcc	waitlist-offer-notification-types	registry	A parent who opted in hears about a waitlist offer and its expiry	2026-12-04 03:39:30.126713+00	root	root@vm	2026-11-23 23:00:00+00	Chris Prather	chris.prather@tamarou.com
-bea3ff7c2f9ee2383a93a41094664bc77bc8e1d7	4ebbed270385b6930ffe021dea847db44faee19a	tenant-stripe-account-unique	registry	A Stripe account id belongs to one tenant at most	2026-12-04 03:39:30.19473+00	root	root@vm	2026-11-24 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-e8b8d42aaf2238ce300b9a8934a881ddf24eeeb1	e9ce1ca6bd4e067f173f9f53ae11277165683fcc	webhook-events-connect-payload	registry	Store refund, dispute and customer events from the Connect endpoint for later	2026-12-04 03:39:30.265862+00	root	root@vm	2026-11-24 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-a672b8f94e5d63882b800757856c05f9cd461fec	d280fdb7ca1ff91940044af5d86ace0afa4365fd	pricing-plan-rate-check	registry	A plan rate written in SQL is held to the rule PricingPlan->create enforces	2026-12-04 03:39:30.335842+00	root	root@vm	2026-11-24 02:00:00+00	Chris Prather	chris.prather@tamarou.com
-47c63377bec3e8cbec9e1027d6b00ebefef03401	539f4b536695d7b1581ccf03e38edf7555f2a2b1	payments-platform-fee-refunded	registry	Record how much of the platform fee Stripe reports refunded	2026-12-04 03:39:30.405732+00	root	root@vm	2026-11-24 03:00:00+00	Chris Prather	chris.prather@tamarou.com
-25b283927f9405f30b299027f21e58d81f242400	4ed1ab2db923466ed037b6c191900c04ce004481	tenant-plan-has-rate	registry	A tenant links only to a platform plan that carries a rate	2026-12-04 03:39:30.470547+00	root	root@vm	2026-11-24 03:30:00+00	Chris Prather	chris.prather@tamarou.com
-b1afd3dadcbc64642cf1280bb90f683e3aa7e214	48f2a066ad267f31d37f8593d53d5f0864e6aa70	priceops-offer-versions	registry	Resources and offers with append-only versions, immutable once published	2026-12-04 03:39:30.539366+00	root	root@vm	2026-11-24 04:00:00+00	Chris Prather	chris.prather@tamarou.com
-4693a092868c7a89538d03a8d72be9ba8a383922	28d0adf04ef910d1cdc6abf8083181fbef400e6e	priceops-offer-policies	registry	Offer versions carry price, units, payment plans, policies and conditions as data	2026-12-04 03:39:30.610397+00	root	root@vm	2026-11-24 05:00:00+00	Chris Prather	chris.prather@tamarou.com
-9c29b9f3efcea6df803676964f375f39e1b2f9cb	43566c99de5d7df5d97a6558bea739c682b178ff	priceops-entitlements	registry	Entitlements record holder, payer, stamped offer version and plan, and in-effect period	2026-12-04 03:39:30.681359+00	root	root@vm	2026-11-24 06:00:00+00	Chris Prather	chris.prather@tamarou.com
-44af8b065e0e4213dd2658b391307be392b6330a	d19fe4d7e1b5d37a251331a14cf825e440c4aa34	priceops-entitlement-one-phase	registry	One schedule phase of an offer in effect at a time per holder, by exclusion constraint	2026-12-04 03:39:30.783531+00	root	root@vm	2026-11-24 07:00:00+00	Chris Prather	chris.prather@tamarou.com
-7aa55c6bc7e28c6e05f161d2c4b9a0297c54b97c	0562fc15b4a8d89398b694896b02e32c65e46400	priceops-entitlement-units	registry	A discrete entitlement holds named units of a finite resource, never past its capacity	2026-12-04 03:39:30.866931+00	root	root@vm	2026-11-24 07:30:00+00	Chris Prather	chris.prather@tamarou.com
-f9f623bf03447c600f457a7eda26623fe0261165	87b255a8222a7df0f7ca81c80dfc7e5d99d6ac31	priceops-entitlement-lifecycle	registry	An entitlement is active or ended once, with when and why, and links to the payment that created it	2026-12-04 03:39:30.945677+00	root	root@vm	2026-11-24 08:00:00+00	Chris Prather	chris.prather@tamarou.com
-f4bafd47b218c3ced235d8f4d268ac6f97e74a11	97070b035912d8bc25a735aafd92e8388fd8d92e	bootstrap-platform-offers	registry	The bootstrap seeds Solo v1 and the platform's offers to itself, with registry's entitlements	2026-12-04 03:39:31.025791+00	root	root@vm	2026-11-24 08:30:00+00	Chris Prather	chris.prather@tamarou.com
-c10baef3750b3cb270c857057a98d09391b041a9	93afac3f5042c053cd653895626aee96373d3f87	priceops-occurrence-resources	registry	An occurrence is its own finite resource, and a class offer covers its class's occurrences	2026-12-04 03:39:31.102693+00	root	root@vm	2026-11-24 09:00:00+00	Chris Prather	chris.prather@tamarou.com
-bc3408ec460bb93f449568284cc0d84a5f9e9ab5	25f732f2e408a21f93ffc8ada5fcfbd26bef4546	operator-right-entitlement	registry	The platform holds the operator right as an entitlement, and the interim table goes	2026-12-04 03:39:31.170537+00	root	root@vm	2026-11-24 09:30:00+00	Chris Prather	chris.prather@tamarou.com
-c12f623ddfbb54d4c55ae4ec2866f0df51b710ca	ec3a93940f3905d600f569a5f411fa36cdaffbb1	self-offer-guard	registry	Only the platform tenant may hold the platform's offers to itself (holder_is_offerer)	2026-12-04 03:39:31.237783+00	root	root@vm	2026-11-24 10:00:00+00	Chris Prather	chris.prather@tamarou.com
-4b0a66a2145016179573b21f17579912018052d5	ac2ddc88c594ff8397c9bb54f5f0bd5d99e6e4a7	platform-entitlement-one-in-effect	registry	A tenant holds one active platform entitlement to payment processing at a time	2026-12-04 03:39:31.301547+00	root	root@vm	2026-11-24 11:00:00+00	Chris Prather	chris.prather@tamarou.com
-53fbbe230350dec54c28791a4e837b9f7cd8f792	3fa4ee189b121258e1071b6c452f4a50a746c97f	platform-entitlement-replaces-plan-link	registry	A tenant's platform fee comes from its platform entitlement, and the plan link is dropped	2026-12-04 03:39:31.372551+00	root	root@vm	2026-11-24 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-c64592d9d2dde57f3eec4c6ebbb3659cb063743b	73ed775c6952803f21bd0e90ca674c53ecbc852e	offer-publishing-adds-percentage-of-sales	registry	offer-publishing gains a percentage-of-sales payment step; the stored workflow is cleared so import rebuilds it	2026-12-04 03:39:31.433437+00	root	root@vm	2026-11-24 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-f0a4f55ba657aa26ca574bf9ba40872cf441059f	7be578d022b2680319b6dff005a9309fe8e2fd38	offer-publishing-adds-use-policy	registry	offer-publishing asks for a use policy, so the stored workflow is rebuilt from YAML	2026-12-04 03:39:31.494401+00	root	root@vm	2026-11-24 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-62388102bfbedfdd7640f8b026241a36b5f57ab5	ef6dffd671ef5d85e91a5dd4259d9667ef2a72b5	offer-publishing-adds-resource-step	registry	offer-publishing starts at a resource step, so the stored workflow is cleared for re-import	2026-12-04 03:39:31.552401+00	root	root@vm	2026-11-24 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-73a3d860a6912b73de7c53a9a01b84d88cb98c6f	831d2b69052857ade91c808b407eb3db9c5afa48	offer-publishing-adds-refund-policy	registry	offer-publishing asks for a refund policy at its own step, so the stored workflow is rebuilt from YAML	2026-12-04 03:39:31.629344+00	root	root@vm	2026-11-24 16:00:00+00	Chris Prather	chris.prather@tamarou.com
-d8a9b842a07bd75be465900ed0d5bb00f05a2fde	5facc90472dbed22d12feb3da1ec2de9e9ac1f5a	offer-publishing-adds-change-policy	registry	offer-publishing asks for a change policy, so the stored workflow is rebuilt from YAML	2026-12-04 03:39:31.690987+00	root	root@vm	2026-11-24 17:00:00+00	Chris Prather	chris.prather@tamarou.com
-48de20285d571433867e32335386b105696fba0e	44836d16a17f8cb536ef01cbb1514525de84925f	offer-publishing-adds-expiry-policy	registry	offer-publishing asks for an expiry policy, so the stored workflow is rebuilt from YAML	2026-12-04 03:39:31.767331+00	root	root@vm	2026-11-24 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-49a28efbfc9b2d28e6e167b3c4e60a7d416badfc	59d47cc63b7cfc5bc281a448ba82ccd20f63382e	platform-offer-to-tenants-guard	registry	Registry always keeps a current platform offer to tenants, checked at commit	2026-12-04 03:39:31.830199+00	root	root@vm	2026-11-24 19:00:00+00	Chris Prather	chris.prather@tamarou.com
-cd855e623cbb9cf7e60b1c5d2e3d6a15a6e5d864	c7bb07b1f2e58d38a459fe582116c8fa52d2a634	platform-offer-resource-keeps-name	registry	The resource a current platform offer to tenants is for keeps its name	2026-12-04 03:39:31.8899+00	root	root@vm	2026-11-24 20:00:00+00	Chris Prather	chris.prather@tamarou.com
-8ad790e56f462911d4768cd91c094d64343c1e8e	68eead1eea4aec23b85012fe077f038f507a10df	payments-offer-version-stamp	registry	A payment is stamped with the offer version it was sold under, fixed once set	2026-12-04 03:39:31.953233+00	root	root@vm	2026-11-24 21:00:00+00	Chris Prather	chris.prather@tamarou.com
-abddbe52ed4533f4efc0bb4423aec799763ee573	69eda6e95dda347a1ac7926a6033e55b3ace6e88	drop-pricing-relationships	registry	Drop pricing_relationships, its event log and view, and billing_periods from registry and every tenant schema	2026-12-04 03:39:32.019628+00	root	root@vm	2026-11-24 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-9ec6474834d9d6fc8e43ac0f336626e4d837c222	9a06ed3eebb4b2270311c286594ea196e2449352	remove-free-platform-plan	registry	The platform Free plan goes: absence is not zero, so no tenant falls back to 0%	2026-12-04 03:39:32.090717+00	root	root@vm	2026-11-24 23:00:00+00	Chris Prather	chris.prather@tamarou.com
-4c1f74488040d08e3d9e72887d056cd5ab60c65f	52936d899c8687e8d8cefe37b1cf7650ffd317e3	entitlement-uses	registry	Marking attendance records one use of the entitlement held for that occurrence, with who and when	2026-12-04 03:39:32.15513+00	root	root@vm	2026-11-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-7f159e1fb1795c0da3731556dc2c8c4ffe5d4f33	346477fe99aa97d9374e2815a38cfe2839badf4b	holds-placed-at	registry	A hold records when it was placed, so a charge can extend it by its own length	2026-12-04 03:39:32.220578+00	root	root@vm	2026-11-25 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-f0fed98016186cb02bfc0481f9e5360d9c621332	8d1f45ccaaa4af8387ef3296c0a7ee17e3564bac	entitlement-refunds-per-entitlement	registry	A Stripe refund is recorded once per entitlement, so one refund can be shared among a payment's entitlements	2026-12-04 03:39:32.292499+00	root	root@vm	2026-11-25 02:00:00+00	Chris Prather	chris.prather@tamarou.com
-2860defe903d61948ef856ce7a5bdd386dcdbda0	dafe754b7e8c5578e3dd04b07b009a19038e3846	retire-unpublished-platform-plans	registry	Studio, Empire, Registry Plus and Standard stop being platform plans: Solo is the one offer	2026-12-04 03:39:32.387572+00	root	root@vm	2026-11-25 03:00:00+00	Chris Prather	chris.prather@tamarou.com
-c210cfe77ab168e5efbd5bcd0dcff7bf4d2bc4a6	dc598d32b828082ce7b277405771d558fa77bcf7	holds-lifetime	registry	A hold records its placed lifetime, so a charge extends it once and never past twice that	2026-12-04 03:39:32.4641+00	root	root@vm	2026-11-25 04:00:00+00	Chris Prather	chris.prather@tamarou.com
-140a3f0a370b0c376d380c3f46afbb1443facee7	abc7e6ddeb6433ba1f666ff9cbe3d5405703e734	retire-launch-rate-marker	registry	No metadata marker names the plan the platform sells: the quote reads its current published Solo version	2026-12-04 03:39:32.533167+00	root	root@vm	2026-11-25 05:00:00+00	Chris Prather	chris.prather@tamarou.com
-fea14fe6fc7f251f8bdf86a66fb4345a7b7fbbbf	b9c8292410a8a9fd960b84d8cb28f4b9907e6e5a	entitlement-stripe-move-adds-dispute-step	registry	entitlement-stripe-move gains its apply-dispute step: the stored workflow is cleared so import rebuilds it	2026-12-04 03:39:32.595481+00	root	root@vm	2026-11-25 06:00:00+00	Chris Prather	chris.prather@tamarou.com
-67fc57895824976451550fb437a642ca0f07a778	29c74ab638f73bba9ba5d09087ec2480a59e14b9	drop-tenant-billing-columns	registry	The platform no longer bills tenants by subscription, so the tenants billing columns go	2026-12-04 03:39:32.666412+00	root	root@vm	2026-11-25 07:00:00+00	Chris Prather	chris.prather@tamarou.com
-ad67f3eca9776f5999c39c65df263fdbf4724adb	ab57ad3b565d60ff60c97844eaf8e9ee2af15fa6	workflow-roles-data	registry	Who may run a workflow is stored on its row as roles or the public mark, in registry and every tenant schema	2026-12-04 03:39:32.730964+00	root	root@vm	2026-11-25 08:00:00+00	Chris Prather	chris.prather@tamarou.com
-dbbc9c8c85556862d3742c17b98211058384d8d9	0b3c0c6c14e9d1933bc33483308f6f467140803b	attendance-check-drops-schedule-next	registry	The attendance check queues its own next run, so the no-op schedule-next step leaves every stored attendance-check workflow	2026-12-04 03:39:32.797056+00	root	root@vm	2026-11-25 09:00:00+00	Chris Prather	chris.prather@tamarou.com
-ad814aaf80548100a79610c9aa3d848555116901	6e51a63098e63560ec5851b55b8f27c3f3527928	offer-version-resource-set	registry	An offer version may buy a set of resources, frozen at publish, in registry and every tenant schema	2026-12-04 03:39:32.865374+00	root	root@vm	2026-11-25 10:00:00+00	Chris Prather	chris.prather@tamarou.com
-ac0e104c608ea826e424a905464b7fb7bbf5f66a	c5898408667f251e1915d2a39d43cc2496169d88	workflow-run-entitlements	registry	The right to run a workflow is an entitlement from registry: registry holds one per workflow; one in effect per holder and workflow	2026-12-04 03:39:32.928723+00	root	root@vm	2026-11-25 11:00:00+00	Chris Prather	chris.prather@tamarou.com
-c4577f9ed002d22ef252cde75c41fef3d61212e0	b7f97ac13671c7e62ca35dc65021163d2ffba34a	location-time-zone	registry	Each location records its IANA time zone, so an occurrence reads its local start and date there	2026-12-04 03:39:32.992964+00	root	root@vm	2026-11-25 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-555dfe51268290f1d67b6a9afd2bc657dc3a6e48	4538fc31832fc331ac4b0c497f0df371c47f46a9	entitlement-terms-version	registry	Each entitlement records the /terms version its booker agreed to, set only at insert, in registry and every tenant schema	2026-12-04 03:39:33.052963+00	root	root@vm	2026-11-25 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-d37b390cab22dfc0184121debf99110ed1c70e53	46f6c748e681b6645aa59124b8392ef28da56c5f	solo-grants-workflow-set	registry	Solo v2 supersedes the unheld v1 on its terms; its stored set grants payment processing and every shipped workflow's run right	2026-12-04 03:39:33.122399+00	root	root@vm	2026-11-26 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-e457e55538adbe6fca95c5612401000fa7b33f50	54770d29fbfc29aed4349a332f77cc440d8fc5dd	registry-run-right-at-import	registry	registry holds the run right to each workflow imported into it, at import, and to any imported since workflow-run-entitlements	2026-12-04 03:39:33.185328+00	root	root@vm	2026-11-26 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-7ff2f2f6f557429c874e03b97ba70a6832c0d2f0	af31bb80700a3bd59f6a4d1a77ddb68d2102bff1	template-editor-admin-only	registry	Every stored template-editor workflow is admin only, as its YAML declares: saved template text runs as Perl on the server	2026-12-04 03:39:33.246718+00	root	root@vm	2026-11-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-f6d351ef0625ac816b0c5c8af9e8c114f47a8a80	7e43d10972d76cc92ca37b75ee283625a2fa4370	solo-grants-session-workflows	registry	Solo v3 lists v2's set plus the four session workflows' run rights; each active v2 holder moves onto it on identical terms	2026-12-04 03:39:33.319481+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-3a2b3f6f7c975fad6bd6ebf6cf6f1a29d9126bf3	509950b70ff8610490918c81b038e3425d14d9bd	session-resources	registry	A session is one finite resource whose days are its events; a finite resource may keep a queue waitlist, in registry and every tenant schema	2026-12-04 03:39:33.384022+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-1fc697a1697ca1691fd16713ed3f44f3c69bdb7d	a9b4648172c147c5ec0dc05db69cc459ccbe52d4	priceops-session-vocabulary	registry	Offer versions declare approval, change targets and price difference, make-ups, missed payment, and the sibling (offer_ids?) and early-bird conditions; the singular sibling shape is retired	2026-12-04 03:39:33.452991+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-ef54a8998315efad90d1d17e28655804ae89c02d	3a18efede6ad9ed0619b4e4ab6bf6ab10d9b577f	entitlement-past-due-and-transfer	registry	An entitlement can be past due (a flag), end unpaid or transferred, link the one it was transferred from; payments name their entitlement	2026-12-04 03:39:33.533549+00	root	root@vm	2026-11-27 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-92b24fc832c751c3e379f8f5ee39b197ef0e003a	67ec7c686054cfaaf4c9ea71c7d668071cecd7c5	entitlement-uses-per-day	registry	A use is a present or absent mark of one day, an occurrence's event or a session's day, in registry and every tenant schema; an absence may link its make-up credit	2026-12-04 03:39:33.611551+00	root	root@vm	2026-11-27 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-f1efe1aba6ecc1aeceff4dd1c3d00a01390fe10a	ca3dc8348e6dadf7119715c2de995e1f771d7cac	waitlist-entries	registry	A session resource's waitlist is a first-come queue of children, in registry and every tenant schema	2026-12-04 03:39:33.679703+00	root	root@vm	2026-11-27 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-289d691cfe2233b10e76ddb5da8855573e65716a	df857c54706b692209173995a3b36692e599f7d9	instalment-payment-plans	registry	Instalments are a payment plan kind (count, cadence, optional surcharge); a version offering them is published only with a missed_payment policy, in registry and every tenant schema	2026-12-04 03:39:33.745719+00	root	root@vm	2026-11-27 16:00:00+00	Chris Prather	chris.prather@tamarou.com
-4bacd8baf5a866d87fc5edf3508822d0803d7b8b	8e7fb12d85ee6aee57be4ba63c69f45a4c2aad59	entitlement-requests	registry	A refund or change whose policy needs approval is a request an admin decides once, in registry and every tenant schema	2026-12-04 03:39:33.810411+00	root	root@vm	2026-11-27 17:00:00+00	Chris Prather	chris.prather@tamarou.com
-11e424ad0d774c0125663cc2fce23c808ce35330	3c969dd236e5b498057bda5e44b37bc582333230	parallel-session-days	registry	Two sessions of one program may share a location and start: session days are unique per session and instant, other events per program, location and time, in registry and every tenant schema	2026-12-04 03:39:33.871939+00	root	root@vm	2026-11-27 17:30:00+00	Chris Prather	chris.prather@tamarou.com
-8e9e120f4debf9b877d91a67333f4ef3cb1d0c8c	7f4274e4c0eb794fde6543748e4996164584c1fc	offer-publishing-asks-approval	registry	offer-publishing and in-studio-class-setup ask for approval, change targets, price difference and make-ups; registry's stored copies are cleared so import rebuilds them	2026-12-04 03:39:33.934165+00	root	root@vm	2026-11-27 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-952cbce5312b577296dd089916345a46f0931db9	0e11662b1879415a13c53111bf3ff63dc4c19057	payments-status-adds-cancelled	registry	A payment can be cancelled: an instalment row nothing will bill once its schedule is cancelled, in registry and every tenant schema	2026-12-04 03:39:33.998882+00	root	root@vm	2026-11-28 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-e79111c004df75507ff3bed5723c92c2c8671c34	975d58e03090b2130d0d285c258a6a69bdf823cf	entitlement-change-adds-destination	registry	A change picks its destination in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-04 03:39:34.056783+00	root	root@vm	2026-11-29 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-97e97bc5542edc8e579815ba2484a8f846dba134	868ccee7babf3f7380061f969983b4f1758680b1	entitlement-refunds-name-their-payment	registry	A refund recorded against an entitlement names the payment it returned money on, in registry and every tenant schema	2026-12-04 03:39:34.116404+00	root	root@vm	2026-11-30 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-4c8036a9097644286bc68e1f959b9c8c728a37fd	e44454f205e40917a81e7959fa1d023502d9f7ab	entitlement-change-adds-decide	registry	A change decides its price difference in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-04 03:39:34.186373+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-de5b5e62828dee6a159079ae35348ad77499b948	965f66212813d4e527f95268d1f1babe9b33d9c0	entitlement-refund-adds-approval	registry	A refund whose policy needs approval waits for an admin: the stored entitlement-refund workflow is cleared so import rebuilds it, in registry only	2026-12-04 03:39:34.268409+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-d6d73ab91539a193b53ded6e0bf0d2dc9c713f35	17ec5d13ae99048de8c08fc25b79229334d66df2	entitlement-requests-adds-moot	registry	A request whose booking ended or whose run finished before an admin decided becomes moot, in registry and every tenant schema	2026-12-04 03:39:34.346277+00	root	root@vm	2026-11-30 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-056653080f1b04181cdfee3fa655deeff7ad3169	b01b8db0a30c3b60381e283a932e4e045c388a94	entitlement-change-adds-approval	registry	A change whose policy needs approval waits for an admin: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-04 03:39:34.406721+00	root	root@vm	2026-11-30 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-c60d49da268b19878952e993d87a8d1991c85787	c2fdf9fdd59f9b1128f481e975c90579e7398b5b	waitlist-offer-lapse-notification-types	registry	The queue's offer and its lapse are their own notification types, apart from the old model's	2026-12-04 03:39:34.465416+00	root	root@vm	2026-12-03 19:00:00+00	Chris Prather	chris.prather@tamarou.com
-d06db825aac19d0762b5f6e9eff73d309b754e26	ad4b4e06f60e5f7074aaea4a2f421d908095e640	entitlement-uses-credit-only-absent	registry	Only an absence may name the make-up credit it earned, in registry and every tenant schema	2026-12-04 03:39:34.526421+00	root	root@vm	2026-12-04 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	098cbfc6b0a6500da7bd3b123a68b1458f81c9f6	entitlement-expired-can-be-refunded	registry	A booking that expired may still be refunded or lose a dispute, keeping its period, in registry and every tenant schema	2026-12-04 03:39:34.583497+00	root	root@vm	2026-12-04 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+c9235c00bc368836d5323cd4b98cadfa673aa00e	a363697ff7f1f2ad0642dfc426f003e430fbb342	users	registry	initial creation of users table and basic schema etc	2026-12-05 07:36:21.759021+00	root	root@vm	2024-05-13 17:21:58+00	Chris Prather	chris@prather.org
+2960f6c6a1df94ef7f1c75a036db14aefe121bc5	978d2b0afaad7749217fc4bf998d858c91cb9e93	workflows	registry	add workflows\n\nWorkflows define a sequence of steps to be executed. We process each step and record the outcome in a workflow run.	2026-12-05 07:36:21.832323+00	root	root@vm	2024-05-13 17:30:35+00	Chris Prather	chris@prather.org
+2abd1a15dc06e9db731062527f8541e8c79ffb6f	24d73f7d6572fe110f256ca48b0a2a48dfafa96b	tenant-on-boarding	registry	create an onboarding workflow for tenants	2026-12-05 07:36:21.905054+00	root	root@vm	2024-05-20 21:00:32+00	Chris Prather	chris@prather.org
+2f7ae3c1f6f41d31425a9ba8fa21f2e73560115c	707b1c42fa45736727df395e145cbf439387c241	schema-based-multitennancy	registry	add the tools to do the schema-based multi-tenancy	2026-12-05 07:36:21.960035+00	root	root@vm	2024-05-21 01:43:52+00	Chris Prather	chris@prather.org
+5920ebcdc5fd6c9478af9fb1e435aedd26b5b5ce	3020bd64a1a510456cf157551ff7d475b0f916ef	events-and-sessions	registry	Add events and sessions to the system	2026-12-05 07:36:22.026082+00	root	root@vm	2024-05-31 03:36:11+00	Chris Prather	chris.prather@tamarou.com
+72bea40753b0250624322f67c9a64fe479f02df7	67a0442cd1589b353394cbd451cca098bb8e8634	edit-template-workflow	registry	default workflow for editing templates	2026-12-05 07:36:22.077644+00	root	root@vm	2025-02-11 23:59:19+00	Chris Prather	chris.prather@tamarou.com
+daf665c0e9b4b1255a0cf09bb88e322f6609b59f	db62b982c609c21307787f014f58577662cca0cd	outcomes	registry	add outcome definitions	2026-12-05 07:36:22.138823+00	root	root@vm	2025-02-21 06:45:47+00	Chris Prather	chris.prather@tamarou.com
+c0bb268a4a0c27a97351166c95d50a5f6d73d0ae	7d3e7133c01ac03e83020ba1578259ec444584cd	summer-camp-module	registry	add summer-camp-module	2026-12-05 07:36:22.202347+00	root	root@vm	2025-02-22 04:38:37+00	Chris Prather	chris.prather@tamarou.com
+6d1c676dccf7787d99a54edd3ec556193ff0562d	464a90d2ef6e7939e38fa2717439f3796e2f6936	fix-tenant-workflows	registry	Fix tenant workflows to include first_step	2026-12-05 07:36:22.256943+00	root	root@vm	2025-03-22 18:57:13+00	Chris Prather	chris.prather@tamarou.com
+4d1cce9dd15eadfe664b1a909c36f1afd6d943f2	7851550d6b87474630cd02469c9772024987ce32	program-types	registry	Add program types configuration system	2026-12-05 07:36:22.31586+00	root	root@vm	2025-01-27 12:00:00+00	Claude	noreply@anthropic.com
+ac009951a991475b6b82050987874c5e1562b227	e79fc2deea1f57838d388bd3effc672f3d9de20b	enhanced-pricing-model	registry	Transform pricing to flexible pricing_plans with multiple tiers per session	2026-12-05 07:36:22.376256+00	root	root@vm	2025-01-27 12:30:00+00	Claude	noreply@anthropic.com
+ca85da23e2f52eb6ef3b500530d301617d8d64d3	6e636122ad2b14731a616bee3fb8d06083559358	attendance-tracking	registry	Add attendance tracking infrastructure	2026-12-05 07:36:22.434647+00	root	root@vm	2025-01-27 13:00:00+00	Claude	noreply@anthropic.com
+9478a08db15d08f6fae783493e14eb2348a478a4	1b0a9ae93451b1aad3fcad727c30430146b39669	waitlist-management	registry	Add waitlist functionality to enrollment system	2026-12-05 07:36:22.493582+00	root	root@vm	2025-01-27 13:30:00+00	Claude	noreply@anthropic.com
+125881c219bfb9b9053e66b6b5fb5fdb720a1ee3	fa279aaea8c8f5c6fc0fc942ac69274ced15c1d4	add-program-type-to-projects	registry	Add program type reference to projects	2026-12-05 07:36:22.549509+00	root	root@vm	2025-01-27 14:00:00+00	Claude	noreply@anthropic.com
+b935f44f3eace95edc2fa318ed7de32c27e8ac1a	b93b975d490c4384a02a3f8a66a48d99fd35a84b	add-user-fields-for-family	registry	Add birth_date, user_type, grade fields to users	2026-12-05 07:36:22.610121+00	root	root@vm	2025-01-27 14:25:00+00	Claude	noreply@anthropic.com
+7deaa9fb9f8f3d0309d635af087792c28525f78e	189953a84a37895f33e367d8eb0fe3b647a2bfdf	multi-child-data-model	registry	Add family_members table for multi-child support	2026-12-05 07:36:22.67425+00	root	root@vm	2025-01-27 14:30:00+00	Claude	noreply@anthropic.com
+815c14422aeab29c0c21415ea7e8927785a1c910	36fd27b0aff2c634ec86eb7662a0ecbc11d188e6	payments	registry	Add payments infrastructure for Stripe integration	2026-12-05 07:36:22.736089+00	root	root@vm	2025-01-27 19:00:00+00	Claude	noreply@anthropic.com
+eee70c0e408183c5d818fa1a6ce7e3b34d3b7cf6	344a280c4b37d460e57e312c538aa0507dae53e1	add-payment-to-enrollments	registry	Add payment_id reference to enrollments table	2026-12-05 07:36:22.796704+00	root	root@vm	2025-01-27 19:15:00+00	Claude	noreply@anthropic.com
+acd808bf85b5a9d8971f598186ced619196ffd0e	8cdbcbf5f5d6b5933c1027b75293e23c21f82f45	notifications-and-preferences	registry	Add notifications and user preferences for attendance tracking	2026-12-05 07:36:22.86287+00	root	root@vm	2025-01-28 10:00:00+00	Claude	noreply@anthropic.com
+5ce709b8eff5b3b920e7a675d78bee9dabd98367	9f6bfbd59ca138c524285ed7d9f0b7895354f801	parent-communication-system	registry	Add parent communication system with messages, recipients, and templates	2026-12-05 07:36:22.932155+00	root	root@vm	2025-01-28 11:00:00+00	Claude	noreply@anthropic.com
+fbe73787977942423bb4d7ba5dd152c0c1551e38	fea7e5a85e605358de32808abb27b09f7dd78e83	performance-optimization	registry	Add database indexes and performance optimizations for production readiness	2026-12-05 07:36:23.006462+00	root	root@vm	2025-01-28 15:00:00+00	Claude	noreply@anthropic.com
+d7d8aaecb2610865fd3801bb68ef57e474b29181	4a0067318476e1aa7150a0f54458884434cf9bfb	stripe-subscription-integration	registry	Add Stripe subscription integration for tenant billing	2026-12-05 07:36:23.064835+00	root	root@vm	2025-01-28 16:00:00+00	Claude	noreply@anthropic.com
+8eb88eeec3cb411430882061df8d5563af64ba1c	3fa34c99f03fa41b55239b2a0c7f393ba3d49bbf	fix-multi-child-enrollments	registry	Fix multi-child enrollment constraints for cleaner architecture	2026-12-05 07:36:23.120245+00	root	root@vm	2025-07-15 00:34:24+00	Chris Prather	chris.prather@tamarou.com
+4883848eccc158220c9e751882d20ae963d71f52	c4e3ea6ffbffc982060b0d165f60f0ff17bf78e7	flexible-enrollment-architecture	registry	Create flexible enrollment architecture supporting family, individual, group, and corporate students	2026-12-05 07:36:23.176109+00	root	root@vm	2025-07-15 01:09:59+00	Chris Prather	chris.prather@tamarou.com
+f6dbddd094284b0b7296c6e8258922882ae24b5d	b5baa9d2cf71178ed6fd3382231eb69d0b310cfd	remove-student-id-foreign-key	registry	Remove student_id foreign key constraint to support polymorphic student references	2026-12-05 07:36:23.232427+00	root	root@vm	2025-07-15 01:28:59+00	Chris Prather	chris.prather@tamarou.com
+ffe9a13ee38d1ffa2c706750718b34126adfe6e1	d2feca17971e5f93417b098a4295ff70ead570ee	fix-waitlist-family-member-refs	registry	Fix waitlist student_id to reference family_members instead of users	2026-12-05 07:36:23.292731+00	root	root@vm	2025-07-16 14:30:00+00	Claude	noreply@anthropic.com
+3c3d83d65febc9de2fbce70f02fa01b5483736e8	49be975f75b20172863921261abf3906bc100990	fix-waitlist-reorder	registry	Fix waitlist position reordering to avoid unique constraint violations	2026-12-05 07:36:23.352798+00	root	root@vm	2025-07-16 12:30:00+00	Claude	noreply@anthropic.com
+300e4d9f1d6bafe1b45f937ea482260f3313760d	b2b54846389dbdf3e2cf7ecbb15ae53fb4175d82	fix-waitlist-reorder-v2	registry	Improved waitlist position reordering to fully avoid constraint violations	2026-12-05 07:36:23.412232+00	root	root@vm	2025-07-16 22:50:00+00	Claude	noreply@anthropic.com
+0903ffab54af2242711b1cb470a44753acf6c9d7	695f0a352ff02e4b5f84381856fe538ac1badbb7	fix-waitlist-reorder-v3	registry	Remove problematic database trigger and handle position reordering in application code	2026-12-05 07:36:23.47614+00	root	root@vm	2025-07-17 00:00:00+00	Claude	noreply@anthropic.com
+acbd53f8d5ddfc205c3c1ca518ed92170803e32c	7b6df5319ffd75e81b5f3f06e95102a1df7f2e92	drop-transfer-business-rules	registry	Add drop and transfer business rules with admin approval workflow	2026-12-05 07:36:23.551223+00	root	root@vm	2025-09-18 00:00:00+00	Claude	noreply@anthropic.com
+41ae5ed8ebd0150b8a8c2987bdbfd98967252b18	4ca09b1d82b01de2a829979849fa4a7f4c3120d4	remove-waitlist-position-constraint	registry	Remove unique constraint on waitlist position to allow status-based visibility	2026-12-05 07:36:23.621233+00	root	root@vm	2025-09-21 00:00:00+00	Claude	noreply@anthropic.com
+788f8edbabafb05aef3b90f4b634beb1aaab7b8b	7dda1d870afb87ee03300b43bacf070e53c5c5ba	installment-payment-schedules	registry	Add payment schedules and scheduled payments for installment processing	2026-12-05 07:36:23.684636+00	root	root@vm	2025-09-23 03:35:05+00	Chris Prather	chris.prather@tamarou.com
+2fc34cc17316d64ee48ef1c04e4d9c5e096b29ba	e7ea8e7d72a0222c7493190abb060dd0767adb28	simplify-installment-schema-for-stripe	registry	Simplify database schema to use Stripe native scheduling and retry features	2026-12-05 07:36:23.740414+00	root	root@vm	2025-09-24 18:00:00+00	Claude	noreply@anthropic.com
+f61a99336db06d9d07bd30abcf6e18e98d7609ac	0f1e40107de5540b06f5181f72d75c6741728143	unified-pricing-infrastructure	registry	Add unified tenant-to-tenant pricing infrastructure	2026-12-05 07:36:23.813555+00	root	root@vm	2025-09-29 00:44:03+00	Chris Prather	chris.prather@tamarou.com
+eb5973974d4f4c06b6e5a93c84b5a66bfcd8f342	031717d9b7ea0651ef6b5f67942c8c978f502dbe	consolidate-pricing-relationships	registry	Consolidate pricing relationships into unified model	2026-12-05 07:36:23.883762+00	root	root@vm	2025-09-29 16:07:15+00	Chris Prather	chris.prather@tamarou.com
+20f187ed4e2e4c35404fcb5f7d48df933cebfcd5	6017815b229c39d2e9f7af54f1a963e3257a5bf2	pricing-relationship-events	registry	Add event sourcing for pricing relationship audit trail	2026-12-05 07:36:23.957972+00	root	root@vm	2025-09-29 19:55:59+00	Chris Prather	chris.prather@tamarou.com
+5f3d84a4d2158ce0ffcfeabc5772970faca7c3d3	f41063facc70f0ff67e7cc54de594af5b99d358b	remove-pricing-plan-relationship-fields	registry	Remove obsolete target_tenant_id and offering_tenant_id from pricing_plans	2026-12-05 07:36:24.021306+00	root	root@vm	2025-09-29 22:27:51+00	Chris Prather	chris.prather@tamarou.com
+a2248de7c1f81778ea19e6f9bc5c94e806e21268	5c6daf2fa1ab2205c6f0f0a0b153947e9304f3bd	passwordless-auth	registry	Passwordless auth: passkeys, magic links, API keys	2026-12-05 07:36:24.0994+00	root	root@vm	2026-03-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+afdf73989587e92e423e0b5f643361890a90a860	bdd207b58bea14042c69ffad9efcc71e3cbfbcd7	auth-notification-types	registry	Add auth notification types to notification_type enum	2026-12-05 07:36:24.16544+00	root	root@vm	2026-03-30 06:56:54+00	Chris Prather	chris.prather@tamarou.com
+c0834addb5a970c41dc185be91f226cba562e013	314f27eca2ee77ce95e888776a12618b7d1bb0fc	tenant-domains	registry	Custom domain management for tenants	2026-12-05 07:36:24.226266+00	root	root@vm	2026-03-30 19:04:42+00	Chris Prather	chris.prather@tamarou.com
+5656344b5447eb9e8d5b274f18d9fbfffa20f8d4	aeab9e685093de23275127520d1387c90bff2e78	magic-link-verification	registry	Add verified_at column for two-step magic link flow	2026-12-05 07:36:24.281007+00	root	root@vm	2026-03-31 12:11:05+00	Chris Prather	chris.prather@tamarou.com
+c3c7ae6599f4db30315a79d7021519f29dafa31d	ca3c13270b018c747b12a06b702742a416a46a0e	waitlist-accepted-status	registry	Add accepted status to waitlist check constraint	2026-12-05 07:36:24.334428+00	root	root@vm	2026-04-05 01:37:21+00	Chris Prather	chris.prather@tamarou.com
+b1024a8fd0df88c3fd8a543fb5a09512b3fa1cfb	a54ac0d95185ebb088b7bc391c48cb9cfbfb792e	seed-registry-storefront	registry	Seed registry tenant storefront (empty stub, deployed to production)	2026-12-05 07:36:24.390257+00	root	root@vm	2026-04-07 13:42:30+00	Chris Prather	chris.prather@tamarou.com
+0d0c296e547099f9f75884c8283a0077920abc8c	a9ba1addc33ff4db697d5d08772d901f93ca4312	seed-registry-storefront-v2	registry	Seed registry tenant storefront with actual data	2026-12-05 07:36:24.450627+00	root	root@vm	2026-04-07 14:44:00+00	Chris Prather	chris.prather@tamarou.com
+3c41efd35c15d993a9e2b9e7621c7f14de92649e	a27a8dd63d8941cf02199a86b6f9115998857b58	registry-landing-page-template	registry	Customize registry tenant landing page for Jordan's user journey	2026-12-05 07:36:24.507037+00	root	root@vm	2026-04-11 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+730dfd28d76922a358dc3e5eaeb144725df7111e	526f15f28e63d0a77f4806b4d3b7aa513564d281	fix-utf8-mojibake	registry	Delete DB templates with mojibake so app reimports fixed versions	2026-12-05 07:36:24.56427+00	root	root@vm	2026-04-11 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+4a34ed08664b5ae39f7caacd4f663285efb88267	819d7e62eb2165db006a8d41131c2cfaa0ab9f00	update-registry-landing-copy	registry	Update registry landing page copy and 3x2 card grid	2026-12-05 07:36:24.62537+00	root	root@vm	2026-04-11 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+44c65bead55e0a35c5372aa2410a7fe5b3bf0e6b	83f48bc9c421c0e1cf1f0825a2e6a9498ca63e0d	program-publish-status	registry	Add status to projects and contact_person_id to locations for admin program setup	2026-12-05 07:36:24.711351+00	root	root@vm	2026-04-19 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+c2d827c1542f2cf88b9769412919a1ee176147e7	3e1b6a2bee1de37a32150e01a522d5d6ed4caa09	enrollment-confirmation-notification-type	registry	Add enrollment_confirmation notification type	2026-12-05 07:36:24.775889+00	root	root@vm	2026-04-23 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+d8dd117aea69688b601f189b8a05f2cc9975b897	8c6355a7f1a9332e26a6d5cc6b845776838157c7	webhook-event-dedup	registry	Track processed Stripe webhook event IDs for deduplication	2026-12-05 07:36:24.838723+00	root	root@vm	2026-06-01 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+bfb052f4957649f0ccf5c59096ee321a100f2886	aa1d00cc663322063dd336e664e72e0f60d56910	enrollment-payment-dedup	registry	Unique index to make paid-enrollment finalization idempotent	2026-12-05 07:36:24.904799+00	root	root@vm	2026-06-01 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+e9ff0519934e4fcea62f4734c5b9d3b20c09ef4c	8951d1778d26f1f372e59ee27de44183a0470533	fix-attendance-student-id-fkey	registry	Remove student_id FK from attendance_records to allow polymorphic family_member references	2026-12-05 07:36:24.965221+00	root	root@vm	2026-06-08 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+3c299ff8324976d192be357e48699e64c975784f	5b0df8b63eb927e6f21cec635192008cda10414e	fix-clone-schema-identifier-quoting	registry	Quote dest_schema consistently with quote_ident in clone_schema to support reserved-word schema names	2026-12-05 07:36:25.036639+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+3207dcbdd391a3113f62367a901b0319137093bc	4aa621090f6b0cab6de2d09acb81779587e32827	tenant-stripe-connect	registry	Add per-tenant Stripe Connect account and readiness flags for destination charges	2026-12-05 07:36:25.105011+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+28e0bf2c6d92e23110f116d7ec4bd11d3a37c607	e1650770850473953cf5a6b823e1218eb79898a0	tenant-scoped-payments	registry	Move payment tables into tenant schemas and repoint enrollments.payment_id FK for tenant-local payment isolation	2026-12-05 07:36:25.17248+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+28d74506683168469a7f47f7ba0500804400ebeb	2f7b7598efa787ec0a430cca91477d7261b9414f	seed-free-platform-plan	registry	Seed platform-scope Free (0%) fallback plan	2026-12-05 07:36:25.228284+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+ab661862f6c5f4126610587fd3e7da46123c2f04	0660243596d8771fa9e2afcefbee446c73cf1cc6	create-default-pricing-relationships	registry	Create active platform relationships so tenant plans are selectable	2026-12-05 07:36:25.291526+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+a3a7d4de067885cf24f3b965cee829661b4e7c63	155381d51a2aa54184c5a14f38a58449f288d20c	tenant-platform-pricing-plan	registry	Add tenants.platform_pricing_plan_id FK and backfill existing tenants	2026-12-05 07:36:25.353245+00	root	root@vm	2026-06-16 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+4f5c0e1ad6352f2a79bd35ab6532bea463f381dc	742ee7a544d54b7c6d9052e7ffbf2fe7022b38dd	refund-application-fee-config	registry	Declare refund_application_fee on seeded platform + tenant plans	2026-12-05 07:36:25.420146+00	root	root@vm	2026-07-03 23:09:47+00	Chris Prather	chris.prather@tamarou.com
+f2e5326eff1970535911be0d1222e035d521c000	82e0ce0ff7efe488352cae133cbe6d6f7725993d	suspend-rateless-tenant-plans	registry	Stop offering tenant plans with no resolvable revenue-share rate	2026-12-05 07:36:25.486917+00	root	root@vm	2026-08-03 23:18:43+00	Chris Prather	chris.prather@tamarou.com
+0efcbdec112780d02871150d379f0e2b07264241	41842368d11c145c5430b6507668c56cb17014b7	pricing-plans-amount-cents	registry	Store pricing_plans money as integer cents; the rate lives only in pricing_configuration	2026-12-05 07:36:25.545636+00	root	root@vm	2026-08-06 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+d685f3eb74071b32ce295c7722ef57a33c66f5d5	bf42fde8d39cdadb38af50afa9b589bd1e036804	payments-amount-cents	registry	Store payments and payment_items money as integer cents	2026-12-05 07:36:25.610574+00	root	root@vm	2026-08-06 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+723b2c3e0164207d1f004b5584857c3f892cb0cc	0e5f13b006f2d71bff25eca81cecded06fe708b0	schedule-amounts-cents	registry	Store installment schedule money as integer cents	2026-12-05 07:36:25.667929+00	root	root@vm	2026-08-06 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+7299cb40a004b6904fadeecd2da45cb01f18da03	892f9c723523cda0a17dcb6f9fa3bfa143a12d87	refund-amounts-cents	registry	Store refund money as integer cents	2026-12-05 07:36:25.72398+00	root	root@vm	2026-08-06 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+1e944e76794f6455bcc241ac32a0cf7ad80786f0	483666918399420d0bbfee4a43e8deb77d5252f2	drop-installment-schedules	registry	Drop the installment schedule tables from registry and every tenant schema	2026-12-05 07:36:25.78147+00	root	root@vm	2026-08-13 13:50:16+00	Chris Prather	chris.prather@tamarou.com
+124e93eb6de0fd73c5506f9d21d246c748f42f60	9591878e59201ab231ca064b0d779101c4a73e91	retire-registry-plus-plan	registry	Stop offering the seeded Registry Plus hybrid plan	2026-12-05 07:36:25.848874+00	root	root@vm	2026-08-13 14:37:13+00	Chris Prather	chris.prather@tamarou.com
+51493d6426abe6800146664a09dd14c4845ef24c	4fabd2002bc65abf6f175b4f55da593797e00fb6	webhook-events-processed-at	registry	Add processed_at to registry.webhook_events for received-to-processed latency	2026-12-05 07:36:25.902857+00	root	root@vm	2026-08-15 14:37:28+00	Chris Prather	chris.prather@tamarou.com
+38dbe5f9ef7655079f93ab63a547b6ae7ea6c022	a6066943256c26ecb505ae52cc54919030e8534d	payments-typed-obligation	registry	Typed columns for the capacity-refund obligation, and a CHECK on payments.status	2026-12-05 07:36:25.972425+00	root	root@vm	2026-08-22 23:30:00+00	Chris Prather	chris.prather@tamarou.com
+cd225459045762634487962815fd105ace1caf30	d693d33b9dab7f8231ffe47cb365268b54d159ef	enrollment-reenrol-after-drop	registry	A cancelled enrollment stops occupying its seat, so a dropped child can re-join	2026-12-05 07:36:26.034095+00	root	root@vm	2026-08-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+4f4968a7059d18a3163416e0754cd69981058282	9924e24152ed3c4b860e21f4cadb23f5d91d8e35	set-launch-revenue-share-rate	registry	Move the offered revenue-share plan to the launch rate and mark it as the launch plan	2026-12-05 07:36:26.094182+00	root	root@vm	2026-09-04 14:50:00+00	Chris Prather	chris.prather@tamarou.com
+49f1934e333630282a31ceaf6eeb71898b27d9c5	e6fb13e011417f470d6d4ee424ba9bfb6ddf0fa5	seed-tier-pricing-options	registry	Put the Solo/Studio/Empire tier model into the plans the signup page renders	2026-12-05 07:36:26.153925+00	root	root@vm	2026-09-04 16:05:00+00	Chris Prather	chris.prather@tamarou.com
+0f7d16835c8b41ad227ab66d68c36003de68fc21	19f7d9dbbb4d29ecfc81ee77d521b8b57f801d5f	clear-template-import-stamps	registry	Drop stamps computed from bytes so the fixed character-based import re-stamps every row	2026-12-05 07:36:26.223505+00	root	root@vm	2026-09-13 21:15:00+00	Chris Prather	chris.prather@tamarou.com
+20680f8b72d460b535289c226047d46b15a1a499	168162a565c0683a207bd496b7098582d120d22b	tenant-slug-lowercase	registry	Tenant slugs must be lowercase: clone_schema case-folds an unquoted dest_schema	2026-12-05 07:36:26.289329+00	root	root@vm	2026-09-14 04:05:00+00	Chris Prather	chris.prather@tamarou.com
+a7040f956947ab1eaa9b1eb52dac77c768d24082	b954ff9b2c773c4b94766e46b4c7867c62fb2ab6	session-waitlist-toggle	registry	A session can turn its waitlist off, so a full one is simply full	2026-12-05 07:36:26.364279+00	root	root@vm	2026-09-24 12:10:00+00	Chris Prather	chris.prather@tamarou.com
+2a46bba61658475c68afeeaf8a8333220197df38	e12fab7b39c35cd9c3740e9e177858d2412a0632	pricing-plan-versions	registry	Pricing plans become append-only versions, and a charge records the version it used	2026-12-05 07:36:26.443263+00	root	root@vm	2026-09-26 19:20:00+00	Chris Prather	chris.prather@tamarou.com
+e5488490cd4c51eeff34b23533b1a576214ba3dc	7e188e2af6ae740b521a797f7c9874fb12c957d1	user-deactivation	registry	A departed staff member can be deactivated, which revokes every way in	2026-12-05 07:36:26.515979+00	root	root@vm	2026-09-27 15:30:00+00	Chris Prather	chris.prather@tamarou.com
+3b44ac15d9b45f35b00f7fdcb7bc0455f131f2de	2545a59d5d8631265f410068732e1784bf5e5003	tenant-signup-drop-plan-page	registry	Signup stops asking which plan: everyone starts on the one tier that is on sale	2026-12-05 07:36:26.575375+00	root	root@vm	2026-09-28 17:45:00+00	Chris Prather	chris.prather@tamarou.com
+5f054736a12b03dd860447d9c5aa4354124fa7fc	b2d61546b298825409fb563ca6703acefcd64f4f	tenant-created-from-ip	registry	Record which address provisioned a tenant, so the clone cost can be bounded	2026-12-05 07:36:26.636942+00	root	root@vm	2026-09-28 23:20:00+00	Chris Prather	chris.prather@tamarou.com
+a985ade9d594ea8f7f23d090f87782247ab35b1a	8ffa4bff43425fec72bd6fd38d6bb70425b89f1b	instalments-declared-in-configuration	registry	An instalment offer becomes a declared shape rather than a boolean and a count	2026-12-05 07:36:26.70403+00	root	root@vm	2026-09-29 17:55:00+00	Chris Prather	chris.prather@tamarou.com
+8b18333bb7b02f9e0b7b8bd9a06119c2bdae7f29	3e2c7d9745770f77757b455a88ec99c4e9f60b96	payments-carry-instalments	registry	A payment can be one instalment of several, recorded at enrolment rather than derived from Stripe	2026-12-05 07:36:26.771712+00	root	root@vm	2026-09-29 19:40:00+00	Chris Prather	chris.prather@tamarou.com
+482b7ffee557fb56a318a238cad5bfa863c3ebd3	029ad6f760c9a2dca55b55da29fab103fe7f480c	platform-settings	registry	Platform configuration Alex can see and change without a deploy	2026-12-05 07:36:26.833713+00	root	root@vm	2026-09-30 15:45:00+00	Chris Prather	chris.prather@tamarou.com
+0b109058cb119603bba20014e1c322f8cdbb41bd	930660ff8c37f61d4cfb9513c59fe7b37c799105	magic-link-expiry-one-hour	registry	A magic link lasts an hour rather than a day	2026-12-05 07:36:26.908862+00	root	root@vm	2026-10-03 00:30:00+00	Chris Prather	chris.prather@tamarou.com
+9226348ab8a8de0a5d645aab5a60e085d9e5603e	46f6591370f3bd1deae323a9aaf2513921692bbf	payments-record-platform-fee	registry	Record what the platform took on a charge, and the plan version it took it under	2026-12-05 07:36:26.987776+00	root	root@vm	2026-10-05 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+36339a19600bb0603d8b549e379a84d2f4c31770	55639760aae3dd8c687dc961cf161b3a5ff87ae3	waitlist-joined-notification-type	registry	A parent who joins a waitlist gets it in writing	2026-12-05 07:36:27.05079+00	root	root@vm	2026-10-08 17:30:00+00	Chris Prather	chris.prather@tamarou.com
+4b26e805ef3f76017e8e2f48bb26f096032c5544	e7cfdc953acc75ede33464c31ca4967fd09beca8	domain-notification-types	registry	A tenant hears the outcome of domain verification	2026-12-05 07:36:27.117115+00	root	root@vm	2026-10-10 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+003b7c0f8200f5fd1ec223e09741654ae9662a4a	cd5862a2e613bd8cc84ad4f5c2d2fda728dbdb7b	send-cap-setting	registry	The unverified-tenant send cap is a row Alex can change	2026-12-05 07:36:27.19272+00	root	root@vm	2026-10-10 19:30:00+00	Chris Prather	chris.prather@tamarou.com
+9d8ffe01420a63c9d947f43cfd750757da3dcb62	f0688e40e7b42210bd73805592617b5a387074a2	workflow-step-label	registry	A workflow step has a name a person can read, beside the note for developers	2026-12-05 07:36:27.264394+00	root	root@vm	2026-10-13 16:10:00+00	Chris Prather	chris.prather@tamarou.com
+61e86b5860902410a8a28e1a212b299689d11a00	85cbc4fff6fea29cf38f30c7041578952dbb3f19	collapse-platform-tenant	registry	The platform is one tenant row: the all-zeros row, slug registry	2026-12-05 07:36:27.340945+00	root	root@vm	2026-11-23 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+f4e3c4f22d425732fcbe9751b2cc4f11b83c9b0a	f99fe69ed6827e388fe5b7aaf6812c5dd8770051	tenant-users-role	registry	A membership carries its own role, so authority is read per tenant	2026-12-05 07:36:27.409175+00	root	root@vm	2026-11-23 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+b6a2f0778c5f1b8c4f45841129ee9a2d52a1e91a	13f95cc3fda3cbb7fe88c72ede391fbe03250b13	platform-tenant-unlinks-solo	registry	The platform takes no share of its own sales	2026-12-05 07:36:27.473006+00	root	root@vm	2026-11-23 20:00:00+00	Chris Prather	chris.prather@tamarou.com
+ca6fec4debbcbf8af172ae04d882036c4b0d132a	f2db380186128185c26aba247c34995675e9a06b	operator-right	registry	The platform tenant holds the operator right as seeded data	2026-12-05 07:36:27.533132+00	root	root@vm	2026-11-23 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+98439380cc75400ca65bc48ee27e7f19a20981df	d4aa7bb524027066e63c138be712ae081d03ddcc	waitlist-offer-notification-types	registry	A parent who opted in hears about a waitlist offer and its expiry	2026-12-05 07:36:27.591354+00	root	root@vm	2026-11-23 23:00:00+00	Chris Prather	chris.prather@tamarou.com
+bea3ff7c2f9ee2383a93a41094664bc77bc8e1d7	4ebbed270385b6930ffe021dea847db44faee19a	tenant-stripe-account-unique	registry	A Stripe account id belongs to one tenant at most	2026-12-05 07:36:27.663443+00	root	root@vm	2026-11-24 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+e8b8d42aaf2238ce300b9a8934a881ddf24eeeb1	e9ce1ca6bd4e067f173f9f53ae11277165683fcc	webhook-events-connect-payload	registry	Store refund, dispute and customer events from the Connect endpoint for later	2026-12-05 07:36:27.73703+00	root	root@vm	2026-11-24 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+a672b8f94e5d63882b800757856c05f9cd461fec	d280fdb7ca1ff91940044af5d86ace0afa4365fd	pricing-plan-rate-check	registry	A plan rate written in SQL is held to the rule PricingPlan->create enforces	2026-12-05 07:36:27.820256+00	root	root@vm	2026-11-24 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+47c63377bec3e8cbec9e1027d6b00ebefef03401	539f4b536695d7b1581ccf03e38edf7555f2a2b1	payments-platform-fee-refunded	registry	Record how much of the platform fee Stripe reports refunded	2026-12-05 07:36:27.903384+00	root	root@vm	2026-11-24 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+25b283927f9405f30b299027f21e58d81f242400	4ed1ab2db923466ed037b6c191900c04ce004481	tenant-plan-has-rate	registry	A tenant links only to a platform plan that carries a rate	2026-12-05 07:36:27.983365+00	root	root@vm	2026-11-24 03:30:00+00	Chris Prather	chris.prather@tamarou.com
+b1afd3dadcbc64642cf1280bb90f683e3aa7e214	48f2a066ad267f31d37f8593d53d5f0864e6aa70	priceops-offer-versions	registry	Resources and offers with append-only versions, immutable once published	2026-12-05 07:36:28.072659+00	root	root@vm	2026-11-24 04:00:00+00	Chris Prather	chris.prather@tamarou.com
+4693a092868c7a89538d03a8d72be9ba8a383922	28d0adf04ef910d1cdc6abf8083181fbef400e6e	priceops-offer-policies	registry	Offer versions carry price, units, payment plans, policies and conditions as data	2026-12-05 07:36:28.145327+00	root	root@vm	2026-11-24 05:00:00+00	Chris Prather	chris.prather@tamarou.com
+9c29b9f3efcea6df803676964f375f39e1b2f9cb	43566c99de5d7df5d97a6558bea739c682b178ff	priceops-entitlements	registry	Entitlements record holder, payer, stamped offer version and plan, and in-effect period	2026-12-05 07:36:28.216775+00	root	root@vm	2026-11-24 06:00:00+00	Chris Prather	chris.prather@tamarou.com
+44af8b065e0e4213dd2658b391307be392b6330a	d19fe4d7e1b5d37a251331a14cf825e440c4aa34	priceops-entitlement-one-phase	registry	One schedule phase of an offer in effect at a time per holder, by exclusion constraint	2026-12-05 07:36:28.306212+00	root	root@vm	2026-11-24 07:00:00+00	Chris Prather	chris.prather@tamarou.com
+7aa55c6bc7e28c6e05f161d2c4b9a0297c54b97c	0562fc15b4a8d89398b694896b02e32c65e46400	priceops-entitlement-units	registry	A discrete entitlement holds named units of a finite resource, never past its capacity	2026-12-05 07:36:28.393212+00	root	root@vm	2026-11-24 07:30:00+00	Chris Prather	chris.prather@tamarou.com
+f9f623bf03447c600f457a7eda26623fe0261165	87b255a8222a7df0f7ca81c80dfc7e5d99d6ac31	priceops-entitlement-lifecycle	registry	An entitlement is active or ended once, with when and why, and links to the payment that created it	2026-12-05 07:36:28.469388+00	root	root@vm	2026-11-24 08:00:00+00	Chris Prather	chris.prather@tamarou.com
+f4bafd47b218c3ced235d8f4d268ac6f97e74a11	97070b035912d8bc25a735aafd92e8388fd8d92e	bootstrap-platform-offers	registry	The bootstrap seeds Solo v1 and the platform's offers to itself, with registry's entitlements	2026-12-05 07:36:28.541074+00	root	root@vm	2026-11-24 08:30:00+00	Chris Prather	chris.prather@tamarou.com
+c10baef3750b3cb270c857057a98d09391b041a9	93afac3f5042c053cd653895626aee96373d3f87	priceops-occurrence-resources	registry	An occurrence is its own finite resource, and a class offer covers its class's occurrences	2026-12-05 07:36:28.606546+00	root	root@vm	2026-11-24 09:00:00+00	Chris Prather	chris.prather@tamarou.com
+bc3408ec460bb93f449568284cc0d84a5f9e9ab5	25f732f2e408a21f93ffc8ada5fcfbd26bef4546	operator-right-entitlement	registry	The platform holds the operator right as an entitlement, and the interim table goes	2026-12-05 07:36:28.672331+00	root	root@vm	2026-11-24 09:30:00+00	Chris Prather	chris.prather@tamarou.com
+c12f623ddfbb54d4c55ae4ec2866f0df51b710ca	ec3a93940f3905d600f569a5f411fa36cdaffbb1	self-offer-guard	registry	Only the platform tenant may hold the platform's offers to itself (holder_is_offerer)	2026-12-05 07:36:28.738592+00	root	root@vm	2026-11-24 10:00:00+00	Chris Prather	chris.prather@tamarou.com
+4b0a66a2145016179573b21f17579912018052d5	ac2ddc88c594ff8397c9bb54f5f0bd5d99e6e4a7	platform-entitlement-one-in-effect	registry	A tenant holds one active platform entitlement to payment processing at a time	2026-12-05 07:36:28.800761+00	root	root@vm	2026-11-24 11:00:00+00	Chris Prather	chris.prather@tamarou.com
+53fbbe230350dec54c28791a4e837b9f7cd8f792	3fa4ee189b121258e1071b6c452f4a50a746c97f	platform-entitlement-replaces-plan-link	registry	A tenant's platform fee comes from its platform entitlement, and the plan link is dropped	2026-12-05 07:36:28.888931+00	root	root@vm	2026-11-24 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+c64592d9d2dde57f3eec4c6ebbb3659cb063743b	73ed775c6952803f21bd0e90ca674c53ecbc852e	offer-publishing-adds-percentage-of-sales	registry	offer-publishing gains a percentage-of-sales payment step; the stored workflow is cleared so import rebuilds it	2026-12-05 07:36:28.945892+00	root	root@vm	2026-11-24 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+f0a4f55ba657aa26ca574bf9ba40872cf441059f	7be578d022b2680319b6dff005a9309fe8e2fd38	offer-publishing-adds-use-policy	registry	offer-publishing asks for a use policy, so the stored workflow is rebuilt from YAML	2026-12-05 07:36:29.007015+00	root	root@vm	2026-11-24 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+62388102bfbedfdd7640f8b026241a36b5f57ab5	ef6dffd671ef5d85e91a5dd4259d9667ef2a72b5	offer-publishing-adds-resource-step	registry	offer-publishing starts at a resource step, so the stored workflow is cleared for re-import	2026-12-05 07:36:29.092683+00	root	root@vm	2026-11-24 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+73a3d860a6912b73de7c53a9a01b84d88cb98c6f	831d2b69052857ade91c808b407eb3db9c5afa48	offer-publishing-adds-refund-policy	registry	offer-publishing asks for a refund policy at its own step, so the stored workflow is rebuilt from YAML	2026-12-05 07:36:29.154497+00	root	root@vm	2026-11-24 16:00:00+00	Chris Prather	chris.prather@tamarou.com
+d8a9b842a07bd75be465900ed0d5bb00f05a2fde	5facc90472dbed22d12feb3da1ec2de9e9ac1f5a	offer-publishing-adds-change-policy	registry	offer-publishing asks for a change policy, so the stored workflow is rebuilt from YAML	2026-12-05 07:36:29.212652+00	root	root@vm	2026-11-24 17:00:00+00	Chris Prather	chris.prather@tamarou.com
+48de20285d571433867e32335386b105696fba0e	44836d16a17f8cb536ef01cbb1514525de84925f	offer-publishing-adds-expiry-policy	registry	offer-publishing asks for an expiry policy, so the stored workflow is rebuilt from YAML	2026-12-05 07:36:29.266256+00	root	root@vm	2026-11-24 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+49a28efbfc9b2d28e6e167b3c4e60a7d416badfc	59d47cc63b7cfc5bc281a448ba82ccd20f63382e	platform-offer-to-tenants-guard	registry	Registry always keeps a current platform offer to tenants, checked at commit	2026-12-05 07:36:29.323264+00	root	root@vm	2026-11-24 19:00:00+00	Chris Prather	chris.prather@tamarou.com
+cd855e623cbb9cf7e60b1c5d2e3d6a15a6e5d864	c7bb07b1f2e58d38a459fe582116c8fa52d2a634	platform-offer-resource-keeps-name	registry	The resource a current platform offer to tenants is for keeps its name	2026-12-05 07:36:29.386121+00	root	root@vm	2026-11-24 20:00:00+00	Chris Prather	chris.prather@tamarou.com
+8ad790e56f462911d4768cd91c094d64343c1e8e	68eead1eea4aec23b85012fe077f038f507a10df	payments-offer-version-stamp	registry	A payment is stamped with the offer version it was sold under, fixed once set	2026-12-05 07:36:29.477031+00	root	root@vm	2026-11-24 21:00:00+00	Chris Prather	chris.prather@tamarou.com
+abddbe52ed4533f4efc0bb4423aec799763ee573	69eda6e95dda347a1ac7926a6033e55b3ace6e88	drop-pricing-relationships	registry	Drop pricing_relationships, its event log and view, and billing_periods from registry and every tenant schema	2026-12-05 07:36:29.563463+00	root	root@vm	2026-11-24 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+9ec6474834d9d6fc8e43ac0f336626e4d837c222	9a06ed3eebb4b2270311c286594ea196e2449352	remove-free-platform-plan	registry	The platform Free plan goes: absence is not zero, so no tenant falls back to 0%	2026-12-05 07:36:29.654317+00	root	root@vm	2026-11-24 23:00:00+00	Chris Prather	chris.prather@tamarou.com
+4c1f74488040d08e3d9e72887d056cd5ab60c65f	52936d899c8687e8d8cefe37b1cf7650ffd317e3	entitlement-uses	registry	Marking attendance records one use of the entitlement held for that occurrence, with who and when	2026-12-05 07:36:29.737777+00	root	root@vm	2026-11-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+7f159e1fb1795c0da3731556dc2c8c4ffe5d4f33	346477fe99aa97d9374e2815a38cfe2839badf4b	holds-placed-at	registry	A hold records when it was placed, so a charge can extend it by its own length	2026-12-05 07:36:29.816171+00	root	root@vm	2026-11-25 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+f0fed98016186cb02bfc0481f9e5360d9c621332	8d1f45ccaaa4af8387ef3296c0a7ee17e3564bac	entitlement-refunds-per-entitlement	registry	A Stripe refund is recorded once per entitlement, so one refund can be shared among a payment's entitlements	2026-12-05 07:36:29.902926+00	root	root@vm	2026-11-25 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+2860defe903d61948ef856ce7a5bdd386dcdbda0	dafe754b7e8c5578e3dd04b07b009a19038e3846	retire-unpublished-platform-plans	registry	Studio, Empire, Registry Plus and Standard stop being platform plans: Solo is the one offer	2026-12-05 07:36:29.996909+00	root	root@vm	2026-11-25 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+c210cfe77ab168e5efbd5bcd0dcff7bf4d2bc4a6	dc598d32b828082ce7b277405771d558fa77bcf7	holds-lifetime	registry	A hold records its placed lifetime, so a charge extends it once and never past twice that	2026-12-05 07:36:30.058543+00	root	root@vm	2026-11-25 04:00:00+00	Chris Prather	chris.prather@tamarou.com
+140a3f0a370b0c376d380c3f46afbb1443facee7	abc7e6ddeb6433ba1f666ff9cbe3d5405703e734	retire-launch-rate-marker	registry	No metadata marker names the plan the platform sells: the quote reads its current published Solo version	2026-12-05 07:36:30.11925+00	root	root@vm	2026-11-25 05:00:00+00	Chris Prather	chris.prather@tamarou.com
+fea14fe6fc7f251f8bdf86a66fb4345a7b7fbbbf	b9c8292410a8a9fd960b84d8cb28f4b9907e6e5a	entitlement-stripe-move-adds-dispute-step	registry	entitlement-stripe-move gains its apply-dispute step: the stored workflow is cleared so import rebuilds it	2026-12-05 07:36:30.177318+00	root	root@vm	2026-11-25 06:00:00+00	Chris Prather	chris.prather@tamarou.com
+67fc57895824976451550fb437a642ca0f07a778	29c74ab638f73bba9ba5d09087ec2480a59e14b9	drop-tenant-billing-columns	registry	The platform no longer bills tenants by subscription, so the tenants billing columns go	2026-12-05 07:36:30.240086+00	root	root@vm	2026-11-25 07:00:00+00	Chris Prather	chris.prather@tamarou.com
+ad67f3eca9776f5999c39c65df263fdbf4724adb	ab57ad3b565d60ff60c97844eaf8e9ee2af15fa6	workflow-roles-data	registry	Who may run a workflow is stored on its row as roles or the public mark, in registry and every tenant schema	2026-12-05 07:36:30.300953+00	root	root@vm	2026-11-25 08:00:00+00	Chris Prather	chris.prather@tamarou.com
+dbbc9c8c85556862d3742c17b98211058384d8d9	0b3c0c6c14e9d1933bc33483308f6f467140803b	attendance-check-drops-schedule-next	registry	The attendance check queues its own next run, so the no-op schedule-next step leaves every stored attendance-check workflow	2026-12-05 07:36:30.377427+00	root	root@vm	2026-11-25 09:00:00+00	Chris Prather	chris.prather@tamarou.com
+ad814aaf80548100a79610c9aa3d848555116901	6e51a63098e63560ec5851b55b8f27c3f3527928	offer-version-resource-set	registry	An offer version may buy a set of resources, frozen at publish, in registry and every tenant schema	2026-12-05 07:36:30.460083+00	root	root@vm	2026-11-25 10:00:00+00	Chris Prather	chris.prather@tamarou.com
+ac0e104c608ea826e424a905464b7fb7bbf5f66a	c5898408667f251e1915d2a39d43cc2496169d88	workflow-run-entitlements	registry	The right to run a workflow is an entitlement from registry: registry holds one per workflow; one in effect per holder and workflow	2026-12-05 07:36:30.543628+00	root	root@vm	2026-11-25 11:00:00+00	Chris Prather	chris.prather@tamarou.com
+c4577f9ed002d22ef252cde75c41fef3d61212e0	b7f97ac13671c7e62ca35dc65021163d2ffba34a	location-time-zone	registry	Each location records its IANA time zone, so an occurrence reads its local start and date there	2026-12-05 07:36:30.627743+00	root	root@vm	2026-11-25 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+555dfe51268290f1d67b6a9afd2bc657dc3a6e48	4538fc31832fc331ac4b0c497f0df371c47f46a9	entitlement-terms-version	registry	Each entitlement records the /terms version its booker agreed to, set only at insert, in registry and every tenant schema	2026-12-05 07:36:30.708059+00	root	root@vm	2026-11-25 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+d37b390cab22dfc0184121debf99110ed1c70e53	46f6c748e681b6645aa59124b8392ef28da56c5f	solo-grants-workflow-set	registry	Solo v2 supersedes the unheld v1 on its terms; its stored set grants payment processing and every shipped workflow's run right	2026-12-05 07:36:30.796717+00	root	root@vm	2026-11-26 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+e457e55538adbe6fca95c5612401000fa7b33f50	54770d29fbfc29aed4349a332f77cc440d8fc5dd	registry-run-right-at-import	registry	registry holds the run right to each workflow imported into it, at import, and to any imported since workflow-run-entitlements	2026-12-05 07:36:30.856893+00	root	root@vm	2026-11-26 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+7ff2f2f6f557429c874e03b97ba70a6832c0d2f0	af31bb80700a3bd59f6a4d1a77ddb68d2102bff1	template-editor-admin-only	registry	Every stored template-editor workflow is admin only, as its YAML declares: saved template text runs as Perl on the server	2026-12-05 07:36:30.915813+00	root	root@vm	2026-11-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+f6d351ef0625ac816b0c5c8af9e8c114f47a8a80	7e43d10972d76cc92ca37b75ee283625a2fa4370	solo-grants-session-workflows	registry	Solo v3 lists v2's set plus the four session workflows' run rights; each active v2 holder moves onto it on identical terms	2026-12-05 07:36:30.997914+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+3a2b3f6f7c975fad6bd6ebf6cf6f1a29d9126bf3	509950b70ff8610490918c81b038e3425d14d9bd	session-resources	registry	A session is one finite resource whose days are its events; a finite resource may keep a queue waitlist, in registry and every tenant schema	2026-12-05 07:36:31.066219+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+1fc697a1697ca1691fd16713ed3f44f3c69bdb7d	a9b4648172c147c5ec0dc05db69cc459ccbe52d4	priceops-session-vocabulary	registry	Offer versions declare approval, change targets and price difference, make-ups, missed payment, and the sibling (offer_ids?) and early-bird conditions; the singular sibling shape is retired	2026-12-05 07:36:31.132805+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+ef54a8998315efad90d1d17e28655804ae89c02d	3a18efede6ad9ed0619b4e4ab6bf6ab10d9b577f	entitlement-past-due-and-transfer	registry	An entitlement can be past due (a flag), end unpaid or transferred, link the one it was transferred from; payments name their entitlement	2026-12-05 07:36:31.201698+00	root	root@vm	2026-11-27 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+92b24fc832c751c3e379f8f5ee39b197ef0e003a	67ec7c686054cfaaf4c9ea71c7d668071cecd7c5	entitlement-uses-per-day	registry	A use is a present or absent mark of one day, an occurrence's event or a session's day, in registry and every tenant schema; an absence may link its make-up credit	2026-12-05 07:36:31.270817+00	root	root@vm	2026-11-27 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+f1efe1aba6ecc1aeceff4dd1c3d00a01390fe10a	ca3dc8348e6dadf7119715c2de995e1f771d7cac	waitlist-entries	registry	A session resource's waitlist is a first-come queue of children, in registry and every tenant schema	2026-12-05 07:36:31.343352+00	root	root@vm	2026-11-27 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+289d691cfe2233b10e76ddb5da8855573e65716a	df857c54706b692209173995a3b36692e599f7d9	instalment-payment-plans	registry	Instalments are a payment plan kind (count, cadence, optional surcharge); a version offering them is published only with a missed_payment policy, in registry and every tenant schema	2026-12-05 07:36:31.41875+00	root	root@vm	2026-11-27 16:00:00+00	Chris Prather	chris.prather@tamarou.com
+4bacd8baf5a866d87fc5edf3508822d0803d7b8b	8e7fb12d85ee6aee57be4ba63c69f45a4c2aad59	entitlement-requests	registry	A refund or change whose policy needs approval is a request an admin decides once, in registry and every tenant schema	2026-12-05 07:36:31.481486+00	root	root@vm	2026-11-27 17:00:00+00	Chris Prather	chris.prather@tamarou.com
+11e424ad0d774c0125663cc2fce23c808ce35330	3c969dd236e5b498057bda5e44b37bc582333230	parallel-session-days	registry	Two sessions of one program may share a location and start: session days are unique per session and instant, other events per program, location and time, in registry and every tenant schema	2026-12-05 07:36:31.541434+00	root	root@vm	2026-11-27 17:30:00+00	Chris Prather	chris.prather@tamarou.com
+8e9e120f4debf9b877d91a67333f4ef3cb1d0c8c	7f4274e4c0eb794fde6543748e4996164584c1fc	offer-publishing-asks-approval	registry	offer-publishing and in-studio-class-setup ask for approval, change targets, price difference and make-ups; registry's stored copies are cleared so import rebuilds them	2026-12-05 07:36:31.638233+00	root	root@vm	2026-11-27 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+952cbce5312b577296dd089916345a46f0931db9	0e11662b1879415a13c53111bf3ff63dc4c19057	payments-status-adds-cancelled	registry	A payment can be cancelled: an instalment row nothing will bill once its schedule is cancelled, in registry and every tenant schema	2026-12-05 07:36:31.725592+00	root	root@vm	2026-11-28 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+e79111c004df75507ff3bed5723c92c2c8671c34	975d58e03090b2130d0d285c258a6a69bdf823cf	entitlement-change-adds-destination	registry	A change picks its destination in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-05 07:36:31.786531+00	root	root@vm	2026-11-29 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+97e97bc5542edc8e579815ba2484a8f846dba134	868ccee7babf3f7380061f969983b4f1758680b1	entitlement-refunds-name-their-payment	registry	A refund recorded against an entitlement names the payment it returned money on, in registry and every tenant schema	2026-12-05 07:36:31.858515+00	root	root@vm	2026-11-30 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+4c8036a9097644286bc68e1f959b9c8c728a37fd	e44454f205e40917a81e7959fa1d023502d9f7ab	entitlement-change-adds-decide	registry	A change decides its price difference in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-05 07:36:31.92535+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+de5b5e62828dee6a159079ae35348ad77499b948	965f66212813d4e527f95268d1f1babe9b33d9c0	entitlement-refund-adds-approval	registry	A refund whose policy needs approval waits for an admin: the stored entitlement-refund workflow is cleared so import rebuilds it, in registry only	2026-12-05 07:36:31.998821+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+d6d73ab91539a193b53ded6e0bf0d2dc9c713f35	17ec5d13ae99048de8c08fc25b79229334d66df2	entitlement-requests-adds-moot	registry	A request whose booking ended or whose run finished before an admin decided becomes moot, in registry and every tenant schema	2026-12-05 07:36:32.058461+00	root	root@vm	2026-11-30 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+056653080f1b04181cdfee3fa655deeff7ad3169	b01b8db0a30c3b60381e283a932e4e045c388a94	entitlement-change-adds-approval	registry	A change whose policy needs approval waits for an admin: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	2026-12-05 07:36:32.114608+00	root	root@vm	2026-11-30 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+c60d49da268b19878952e993d87a8d1991c85787	c2fdf9fdd59f9b1128f481e975c90579e7398b5b	waitlist-offer-lapse-notification-types	registry	The queue's offer and its lapse are their own notification types, apart from the old model's	2026-12-05 07:36:32.171652+00	root	root@vm	2026-12-03 19:00:00+00	Chris Prather	chris.prather@tamarou.com
+d06db825aac19d0762b5f6e9eff73d309b754e26	ad4b4e06f60e5f7074aaea4a2f421d908095e640	entitlement-uses-credit-only-absent	registry	Only an absence may name the make-up credit it earned, in registry and every tenant schema	2026-12-05 07:36:32.260697+00	root	root@vm	2026-12-04 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	098cbfc6b0a6500da7bd3b123a68b1458f81c9f6	entitlement-expired-can-be-refunded	registry	A booking that expired may still be refunded or lose a dispute, keeping its period, in registry and every tenant schema	2026-12-05 07:36:32.330725+00	root	root@vm	2026-12-04 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+c2dfc929adf63935b809f0c6ac8bdefc04bce97a	5a82492bb92a3a7d7cd58ea60c89e856585d0498	retire-old-workflows	registry	The old camp, pricing-plan, session and drop/transfer workflows go from registry and every tenant; Solo v4 lists none of their run rights and each v3 holder moves onto it on identical terms	2026-12-05 07:36:32.410873+00	root	root@vm	2026-12-05 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+9dbabc5082f6a7e54dc48f2460aa11eecd042641	2f5e59105acec9d6f7b191c517ee2faca173c8cc	drop-old-after-school-tables	registry	The old enrollment, session, waitlist, attendance, drop/transfer, payment-item and pricing-plan tables go from registry and every tenant schema, with their triggers and the waitlist position function	2026-12-05 07:36:32.493168+00	root	root@vm	2026-12-05 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+9bc75ef2baeba13707247aef39ca14a245743584	02785bc88c2e2865d1f9dbb2c36592709699a17d	retire-registry-storefront-session	registry	Registry's tiny-art-empire storefront project and its registration event go, and registry's program types lose the unused enrollment_rules and default_price keys	2026-12-05 07:36:32.575632+00	root	root@vm	2026-12-05 03:00:00+00	Chris Prather	chris.prather@tamarou.com
 \.
 
 
@@ -4018,6 +3750,9 @@ d6d73ab91539a193b53ded6e0bf0d2dc9c713f35	require	entitlement-refund-adds-approva
 c60d49da268b19878952e993d87a8d1991c85787	require	entitlement-change-adds-approval	056653080f1b04181cdfee3fa655deeff7ad3169
 d06db825aac19d0762b5f6e9eff73d309b754e26	require	waitlist-offer-lapse-notification-types	c60d49da268b19878952e993d87a8d1991c85787
 2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	require	entitlement-uses-credit-only-absent	d06db825aac19d0762b5f6e9eff73d309b754e26
+c2dfc929adf63935b809f0c6ac8bdefc04bce97a	require	entitlement-expired-can-be-refunded	2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03
+9dbabc5082f6a7e54dc48f2460aa11eecd042641	require	retire-old-workflows	c2dfc929adf63935b809f0c6ac8bdefc04bce97a
+9bc75ef2baeba13707247aef39ca14a245743584	require	drop-old-after-school-tables	9dbabc5082f6a7e54dc48f2460aa11eecd042641
 \.
 
 
@@ -4026,163 +3761,166 @@ d06db825aac19d0762b5f6e9eff73d309b754e26	require	waitlist-offer-lapse-notificati
 --
 
 COPY sqitch.events (event, change_id, change, project, note, requires, conflicts, tags, committed_at, committer_name, committer_email, planned_at, planner_name, planner_email) FROM stdin;
-deploy	c9235c00bc368836d5323cd4b98cadfa673aa00e	users	registry	initial creation of users table and basic schema etc	{}	{}	{}	2026-12-04 03:39:23.413815+00	root	root@vm	2024-05-13 17:21:58+00	Chris Prather	chris@prather.org
-deploy	2960f6c6a1df94ef7f1c75a036db14aefe121bc5	workflows	registry	add workflows\n\nWorkflows define a sequence of steps to be executed. We process each step and record the outcome in a workflow run.	{users}	{}	{}	2026-12-04 03:39:23.498135+00	root	root@vm	2024-05-13 17:30:35+00	Chris Prather	chris@prather.org
-deploy	2abd1a15dc06e9db731062527f8541e8c79ffb6f	tenant-on-boarding	registry	create an onboarding workflow for tenants	{workflows,users}	{}	{}	2026-12-04 03:39:23.565249+00	root	root@vm	2024-05-20 21:00:32+00	Chris Prather	chris@prather.org
-deploy	2f7ae3c1f6f41d31425a9ba8fa21f2e73560115c	schema-based-multitennancy	registry	add the tools to do the schema-based multi-tenancy	{tenant-on-boarding}	{}	{}	2026-12-04 03:39:23.632802+00	root	root@vm	2024-05-21 01:43:52+00	Chris Prather	chris@prather.org
-deploy	5920ebcdc5fd6c9478af9fb1e435aedd26b5b5ce	events-and-sessions	registry	Add events and sessions to the system	{schema-based-multitennancy}	{}	{}	2026-12-04 03:39:23.717486+00	root	root@vm	2024-05-31 03:36:11+00	Chris Prather	chris.prather@tamarou.com
-deploy	72bea40753b0250624322f67c9a64fe479f02df7	edit-template-workflow	registry	default workflow for editing templates	{}	{}	{}	2026-12-04 03:39:23.77411+00	root	root@vm	2025-02-11 23:59:19+00	Chris Prather	chris.prather@tamarou.com
-deploy	daf665c0e9b4b1255a0cf09bb88e322f6609b59f	outcomes	registry	add outcome definitions	{}	{}	{}	2026-12-04 03:39:23.843403+00	root	root@vm	2025-02-21 06:45:47+00	Chris Prather	chris.prather@tamarou.com
-deploy	c0bb268a4a0c27a97351166c95d50a5f6d73d0ae	summer-camp-module	registry	add summer-camp-module	{}	{}	{}	2026-12-04 03:39:23.930491+00	root	root@vm	2025-02-22 04:38:37+00	Chris Prather	chris.prather@tamarou.com
-deploy	6d1c676dccf7787d99a54edd3ec556193ff0562d	fix-tenant-workflows	registry	Fix tenant workflows to include first_step	{schema-based-multitennancy}	{}	{}	2026-12-04 03:39:24.00312+00	root	root@vm	2025-03-22 18:57:13+00	Chris Prather	chris.prather@tamarou.com
-deploy	4d1cce9dd15eadfe664b1a909c36f1afd6d943f2	program-types	registry	Add program types configuration system	{schema-based-multitennancy}	{}	{}	2026-12-04 03:39:24.077589+00	root	root@vm	2025-01-27 12:00:00+00	Claude	noreply@anthropic.com
-deploy	ac009951a991475b6b82050987874c5e1562b227	enhanced-pricing-model	registry	Transform pricing to flexible pricing_plans with multiple tiers per session	{summer-camp-module}	{}	{}	2026-12-04 03:39:24.154517+00	root	root@vm	2025-01-27 12:30:00+00	Claude	noreply@anthropic.com
-deploy	ca85da23e2f52eb6ef3b500530d301617d8d64d3	attendance-tracking	registry	Add attendance tracking infrastructure	{summer-camp-module,program-types}	{}	{}	2026-12-04 03:39:24.237434+00	root	root@vm	2025-01-27 13:00:00+00	Claude	noreply@anthropic.com
-deploy	9478a08db15d08f6fae783493e14eb2348a478a4	waitlist-management	registry	Add waitlist functionality to enrollment system	{summer-camp-module,program-types}	{}	{}	2026-12-04 03:39:24.316389+00	root	root@vm	2025-01-27 13:30:00+00	Claude	noreply@anthropic.com
-deploy	125881c219bfb9b9053e66b6b5fb5fdb720a1ee3	add-program-type-to-projects	registry	Add program type reference to projects	{program-types}	{}	{}	2026-12-04 03:39:24.379925+00	root	root@vm	2025-01-27 14:00:00+00	Claude	noreply@anthropic.com
-deploy	b935f44f3eace95edc2fa318ed7de32c27e8ac1a	add-user-fields-for-family	registry	Add birth_date, user_type, grade fields to users	{users}	{}	{}	2026-12-04 03:39:24.443481+00	root	root@vm	2025-01-27 14:25:00+00	Claude	noreply@anthropic.com
-deploy	7deaa9fb9f8f3d0309d635af087792c28525f78e	multi-child-data-model	registry	Add family_members table for multi-child support	{summer-camp-module,add-user-fields-for-family,program-types}	{}	{}	2026-12-04 03:39:24.532374+00	root	root@vm	2025-01-27 14:30:00+00	Claude	noreply@anthropic.com
-deploy	815c14422aeab29c0c21415ea7e8927785a1c910	payments	registry	Add payments infrastructure for Stripe integration	{schema-based-multitennancy}	{}	{}	2026-12-04 03:39:24.616115+00	root	root@vm	2025-01-27 19:00:00+00	Claude	noreply@anthropic.com
-deploy	eee70c0e408183c5d818fa1a6ce7e3b34d3b7cf6	add-payment-to-enrollments	registry	Add payment_id reference to enrollments table	{payments,summer-camp-module}	{}	{}	2026-12-04 03:39:24.692522+00	root	root@vm	2025-01-27 19:15:00+00	Claude	noreply@anthropic.com
-deploy	acd808bf85b5a9d8971f598186ced619196ffd0e	notifications-and-preferences	registry	Add notifications and user preferences for attendance tracking	{attendance-tracking}	{}	{}	2026-12-04 03:39:24.779546+00	root	root@vm	2025-01-28 10:00:00+00	Claude	noreply@anthropic.com
-deploy	5ce709b8eff5b3b920e7a675d78bee9dabd98367	parent-communication-system	registry	Add parent communication system with messages, recipients, and templates	{notifications-and-preferences}	{}	{}	2026-12-04 03:39:24.86296+00	root	root@vm	2025-01-28 11:00:00+00	Claude	noreply@anthropic.com
-deploy	fbe73787977942423bb4d7ba5dd152c0c1551e38	performance-optimization	registry	Add database indexes and performance optimizations for production readiness	{parent-communication-system}	{}	{}	2026-12-04 03:39:24.9686+00	root	root@vm	2025-01-28 15:00:00+00	Claude	noreply@anthropic.com
-deploy	d7d8aaecb2610865fd3801bb68ef57e474b29181	stripe-subscription-integration	registry	Add Stripe subscription integration for tenant billing	{enhanced-pricing-model}	{}	{}	2026-12-04 03:39:25.051608+00	root	root@vm	2025-01-28 16:00:00+00	Claude	noreply@anthropic.com
-deploy	8eb88eeec3cb411430882061df8d5563af64ba1c	fix-multi-child-enrollments	registry	Fix multi-child enrollment constraints for cleaner architecture	{multi-child-data-model}	{}	{}	2026-12-04 03:39:25.129046+00	root	root@vm	2025-07-15 00:34:24+00	Chris Prather	chris.prather@tamarou.com
-deploy	4883848eccc158220c9e751882d20ae963d71f52	flexible-enrollment-architecture	registry	Create flexible enrollment architecture supporting family, individual, group, and corporate students	{fix-multi-child-enrollments}	{}	{}	2026-12-04 03:39:25.208621+00	root	root@vm	2025-07-15 01:09:59+00	Chris Prather	chris.prather@tamarou.com
-deploy	f6dbddd094284b0b7296c6e8258922882ae24b5d	remove-student-id-foreign-key	registry	Remove student_id foreign key constraint to support polymorphic student references	{flexible-enrollment-architecture}	{}	{}	2026-12-04 03:39:25.281358+00	root	root@vm	2025-07-15 01:28:59+00	Chris Prather	chris.prather@tamarou.com
-deploy	ffe9a13ee38d1ffa2c706750718b34126adfe6e1	fix-waitlist-family-member-refs	registry	Fix waitlist student_id to reference family_members instead of users	{remove-student-id-foreign-key}	{}	{}	2026-12-04 03:39:25.351101+00	root	root@vm	2025-07-16 14:30:00+00	Claude	noreply@anthropic.com
-deploy	3c3d83d65febc9de2fbce70f02fa01b5483736e8	fix-waitlist-reorder	registry	Fix waitlist position reordering to avoid unique constraint violations	{waitlist-management}	{}	{}	2026-12-04 03:39:25.426869+00	root	root@vm	2025-07-16 12:30:00+00	Claude	noreply@anthropic.com
-deploy	300e4d9f1d6bafe1b45f937ea482260f3313760d	fix-waitlist-reorder-v2	registry	Improved waitlist position reordering to fully avoid constraint violations	{fix-waitlist-reorder}	{}	{}	2026-12-04 03:39:25.505667+00	root	root@vm	2025-07-16 22:50:00+00	Claude	noreply@anthropic.com
-deploy	0903ffab54af2242711b1cb470a44753acf6c9d7	fix-waitlist-reorder-v3	registry	Remove problematic database trigger and handle position reordering in application code	{fix-waitlist-reorder-v2}	{}	{}	2026-12-04 03:39:25.574545+00	root	root@vm	2025-07-17 00:00:00+00	Claude	noreply@anthropic.com
-deploy	acbd53f8d5ddfc205c3c1ca518ed92170803e32c	drop-transfer-business-rules	registry	Add drop and transfer business rules with admin approval workflow	{fix-multi-child-enrollments}	{}	{}	2026-12-04 03:39:25.65387+00	root	root@vm	2025-09-18 00:00:00+00	Claude	noreply@anthropic.com
-deploy	41ae5ed8ebd0150b8a8c2987bdbfd98967252b18	remove-waitlist-position-constraint	registry	Remove unique constraint on waitlist position to allow status-based visibility	{fix-waitlist-reorder-v3}	{}	{}	2026-12-04 03:39:25.721021+00	root	root@vm	2025-09-21 00:00:00+00	Claude	noreply@anthropic.com
-deploy	788f8edbabafb05aef3b90f4b634beb1aaab7b8b	installment-payment-schedules	registry	Add payment schedules and scheduled payments for installment processing	{payments}	{}	{}	2026-12-04 03:39:25.813618+00	root	root@vm	2025-09-23 03:35:05+00	Chris Prather	chris.prather@tamarou.com
-deploy	2fc34cc17316d64ee48ef1c04e4d9c5e096b29ba	simplify-installment-schema-for-stripe	registry	Simplify database schema to use Stripe native scheduling and retry features	{installment-payment-schedules}	{}	{}	2026-12-04 03:39:25.886729+00	root	root@vm	2025-09-24 18:00:00+00	Claude	noreply@anthropic.com
-deploy	f61a99336db06d9d07bd30abcf6e18e98d7609ac	unified-pricing-infrastructure	registry	Add unified tenant-to-tenant pricing infrastructure	{}	{}	{}	2026-12-04 03:39:25.977036+00	root	root@vm	2025-09-29 00:44:03+00	Chris Prather	chris.prather@tamarou.com
-deploy	eb5973974d4f4c06b6e5a93c84b5a66bfcd8f342	consolidate-pricing-relationships	registry	Consolidate pricing relationships into unified model	{unified-pricing-infrastructure}	{}	{}	2026-12-04 03:39:26.05438+00	root	root@vm	2025-09-29 16:07:15+00	Chris Prather	chris.prather@tamarou.com
-deploy	20f187ed4e2e4c35404fcb5f7d48df933cebfcd5	pricing-relationship-events	registry	Add event sourcing for pricing relationship audit trail	{consolidate-pricing-relationships}	{}	{}	2026-12-04 03:39:26.139053+00	root	root@vm	2025-09-29 19:55:59+00	Chris Prather	chris.prather@tamarou.com
-deploy	5f3d84a4d2158ce0ffcfeabc5772970faca7c3d3	remove-pricing-plan-relationship-fields	registry	Remove obsolete target_tenant_id and offering_tenant_id from pricing_plans	{}	{}	{}	2026-12-04 03:39:26.208673+00	root	root@vm	2025-09-29 22:27:51+00	Chris Prather	chris.prather@tamarou.com
-deploy	a2248de7c1f81778ea19e6f9bc5c94e806e21268	passwordless-auth	registry	Passwordless auth: passkeys, magic links, API keys	{users,schema-based-multitennancy}	{}	{}	2026-12-04 03:39:26.303607+00	root	root@vm	2026-03-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	afdf73989587e92e423e0b5f643361890a90a860	auth-notification-types	registry	Add auth notification types to notification_type enum	{notifications-and-preferences,passwordless-auth}	{}	{}	2026-12-04 03:39:26.36602+00	root	root@vm	2026-03-30 06:56:54+00	Chris Prather	chris.prather@tamarou.com
-deploy	c0834addb5a970c41dc185be91f226cba562e013	tenant-domains	registry	Custom domain management for tenants	{notifications-and-preferences}	{}	{}	2026-12-04 03:39:26.444034+00	root	root@vm	2026-03-30 19:04:42+00	Chris Prather	chris.prather@tamarou.com
-deploy	5656344b5447eb9e8d5b274f18d9fbfffa20f8d4	magic-link-verification	registry	Add verified_at column for two-step magic link flow	{passwordless-auth}	{}	{}	2026-12-04 03:39:26.511055+00	root	root@vm	2026-03-31 12:11:05+00	Chris Prather	chris.prather@tamarou.com
-deploy	c3c7ae6599f4db30315a79d7021519f29dafa31d	waitlist-accepted-status	registry	Add accepted status to waitlist check constraint	{waitlist-management}	{}	{}	2026-12-04 03:39:26.584798+00	root	root@vm	2026-04-05 01:37:21+00	Chris Prather	chris.prather@tamarou.com
-deploy	b1024a8fd0df88c3fd8a543fb5a09512b3fa1cfb	seed-registry-storefront	registry	Seed registry tenant storefront (empty stub, deployed to production)	{events-and-sessions}	{}	{}	2026-12-04 03:39:26.649246+00	root	root@vm	2026-04-07 13:42:30+00	Chris Prather	chris.prather@tamarou.com
-deploy	0d0c296e547099f9f75884c8283a0077920abc8c	seed-registry-storefront-v2	registry	Seed registry tenant storefront with actual data	{seed-registry-storefront}	{}	{}	2026-12-04 03:39:26.734258+00	root	root@vm	2026-04-07 14:44:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	3c41efd35c15d993a9e2b9e7621c7f14de92649e	registry-landing-page-template	registry	Customize registry tenant landing page for Jordan's user journey	{seed-registry-storefront-v2}	{}	{}	2026-12-04 03:39:26.805272+00	root	root@vm	2026-04-11 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	730dfd28d76922a358dc3e5eaeb144725df7111e	fix-utf8-mojibake	registry	Delete DB templates with mojibake so app reimports fixed versions	{registry-landing-page-template}	{}	{}	2026-12-04 03:39:26.868884+00	root	root@vm	2026-04-11 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4a34ed08664b5ae39f7caacd4f663285efb88267	update-registry-landing-copy	registry	Update registry landing page copy and 3x2 card grid	{fix-utf8-mojibake}	{}	{}	2026-12-04 03:39:26.933704+00	root	root@vm	2026-04-11 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	44c65bead55e0a35c5372aa2410a7fe5b3bf0e6b	program-publish-status	registry	Add status to projects and contact_person_id to locations for admin program setup	{summer-camp-module,tenant-domains}	{}	{}	2026-12-04 03:39:27.015397+00	root	root@vm	2026-04-19 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c2d827c1542f2cf88b9769412919a1ee176147e7	enrollment-confirmation-notification-type	registry	Add enrollment_confirmation notification type	{auth-notification-types}	{}	{}	2026-12-04 03:39:27.075746+00	root	root@vm	2026-04-23 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d8dd117aea69688b601f189b8a05f2cc9975b897	webhook-event-dedup	registry	Track processed Stripe webhook event IDs for deduplication	{payments}	{}	{}	2026-12-04 03:39:27.139824+00	root	root@vm	2026-06-01 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	bfb052f4957649f0ccf5c59096ee321a100f2886	enrollment-payment-dedup	registry	Unique index to make paid-enrollment finalization idempotent	{add-payment-to-enrollments}	{}	{}	2026-12-04 03:39:27.205643+00	root	root@vm	2026-06-01 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	e9ff0519934e4fcea62f4734c5b9d3b20c09ef4c	fix-attendance-student-id-fkey	registry	Remove student_id FK from attendance_records to allow polymorphic family_member references	{attendance-tracking}	{}	{}	2026-12-04 03:39:27.276542+00	root	root@vm	2026-06-08 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	3c299ff8324976d192be357e48699e64c975784f	fix-clone-schema-identifier-quoting	registry	Quote dest_schema consistently with quote_ident in clone_schema to support reserved-word schema names	{schema-based-multitennancy}	{}	{}	2026-12-04 03:39:27.352938+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	3207dcbdd391a3113f62367a901b0319137093bc	tenant-stripe-connect	registry	Add per-tenant Stripe Connect account and readiness flags for destination charges	{stripe-subscription-integration}	{}	{}	2026-12-04 03:39:27.423921+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	28e0bf2c6d92e23110f116d7ec4bd11d3a37c607	tenant-scoped-payments	registry	Move payment tables into tenant schemas and repoint enrollments.payment_id FK for tenant-local payment isolation	{payments,installment-payment-schedules,add-payment-to-enrollments,enrollment-payment-dedup,tenant-stripe-connect}	{}	{}	2026-12-04 03:39:27.495339+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	28d74506683168469a7f47f7ba0500804400ebeb	seed-free-platform-plan	registry	Seed platform-scope Free (0%) fallback plan	{unified-pricing-infrastructure}	{}	{}	2026-12-04 03:39:27.558122+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ab661862f6c5f4126610587fd3e7da46123c2f04	create-default-pricing-relationships	registry	Create active platform relationships so tenant plans are selectable	{remove-pricing-plan-relationship-fields,unified-pricing-infrastructure,seed-free-platform-plan}	{}	{}	2026-12-04 03:39:27.641613+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	a3a7d4de067885cf24f3b965cee829661b4e7c63	tenant-platform-pricing-plan	registry	Add tenants.platform_pricing_plan_id FK and backfill existing tenants	{create-default-pricing-relationships}	{}	{}	2026-12-04 03:39:27.715219+00	root	root@vm	2026-06-16 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4f5c0e1ad6352f2a79bd35ab6532bea463f381dc	refund-application-fee-config	registry	Declare refund_application_fee on seeded platform + tenant plans	{seed-free-platform-plan}	{}	{}	2026-12-04 03:39:27.775872+00	root	root@vm	2026-07-03 23:09:47+00	Chris Prather	chris.prather@tamarou.com
-deploy	f2e5326eff1970535911be0d1222e035d521c000	suspend-rateless-tenant-plans	registry	Stop offering tenant plans with no resolvable revenue-share rate	{create-default-pricing-relationships}	{}	{}	2026-12-04 03:39:27.841263+00	root	root@vm	2026-08-03 23:18:43+00	Chris Prather	chris.prather@tamarou.com
-deploy	0efcbdec112780d02871150d379f0e2b07264241	pricing-plans-amount-cents	registry	Store pricing_plans money as integer cents; the rate lives only in pricing_configuration	{suspend-rateless-tenant-plans}	{}	{}	2026-12-04 03:39:27.916688+00	root	root@vm	2026-08-06 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d685f3eb74071b32ce295c7722ef57a33c66f5d5	payments-amount-cents	registry	Store payments and payment_items money as integer cents	{pricing-plans-amount-cents}	{}	{}	2026-12-04 03:39:27.996678+00	root	root@vm	2026-08-06 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	723b2c3e0164207d1f004b5584857c3f892cb0cc	schedule-amounts-cents	registry	Store installment schedule money as integer cents	{payments-amount-cents}	{}	{}	2026-12-04 03:39:28.058225+00	root	root@vm	2026-08-06 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	7299cb40a004b6904fadeecd2da45cb01f18da03	refund-amounts-cents	registry	Store refund money as integer cents	{schedule-amounts-cents}	{}	{}	2026-12-04 03:39:28.131721+00	root	root@vm	2026-08-06 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	1e944e76794f6455bcc241ac32a0cf7ad80786f0	drop-installment-schedules	registry	Drop the installment schedule tables from registry and every tenant schema	{schedule-amounts-cents,tenant-scoped-payments}	{}	{}	2026-12-04 03:39:28.195337+00	root	root@vm	2026-08-13 13:50:16+00	Chris Prather	chris.prather@tamarou.com
-deploy	124e93eb6de0fd73c5506f9d21d246c748f42f60	retire-registry-plus-plan	registry	Stop offering the seeded Registry Plus hybrid plan	{suspend-rateless-tenant-plans}	{}	{}	2026-12-04 03:39:28.263163+00	root	root@vm	2026-08-13 14:37:13+00	Chris Prather	chris.prather@tamarou.com
-deploy	51493d6426abe6800146664a09dd14c4845ef24c	webhook-events-processed-at	registry	Add processed_at to registry.webhook_events for received-to-processed latency	{webhook-event-dedup}	{}	{}	2026-12-04 03:39:28.322629+00	root	root@vm	2026-08-15 14:37:28+00	Chris Prather	chris.prather@tamarou.com
-deploy	38dbe5f9ef7655079f93ab63a547b6ae7ea6c022	payments-typed-obligation	registry	Typed columns for the capacity-refund obligation, and a CHECK on payments.status	{refund-amounts-cents}	{}	{}	2026-12-04 03:39:28.397377+00	root	root@vm	2026-08-22 23:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	cd225459045762634487962815fd105ace1caf30	enrollment-reenrol-after-drop	registry	A cancelled enrollment stops occupying its seat, so a dropped child can re-join	{flexible-enrollment-architecture}	{}	{}	2026-12-04 03:39:28.464567+00	root	root@vm	2026-08-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4f4968a7059d18a3163416e0754cd69981058282	set-launch-revenue-share-rate	registry	Move the offered revenue-share plan to the launch rate and mark it as the launch plan	{retire-registry-plus-plan}	{}	{}	2026-12-04 03:39:28.529426+00	root	root@vm	2026-09-04 14:50:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	49f1934e333630282a31ceaf6eeb71898b27d9c5	seed-tier-pricing-options	registry	Put the Solo/Studio/Empire tier model into the plans the signup page renders	{set-launch-revenue-share-rate}	{}	{}	2026-12-04 03:39:28.600972+00	root	root@vm	2026-09-04 16:05:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	0f7d16835c8b41ad227ab66d68c36003de68fc21	clear-template-import-stamps	registry	Drop stamps computed from bytes so the fixed character-based import re-stamps every row	{seed-tier-pricing-options}	{}	{}	2026-12-04 03:39:28.673612+00	root	root@vm	2026-09-13 21:15:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	20680f8b72d460b535289c226047d46b15a1a499	tenant-slug-lowercase	registry	Tenant slugs must be lowercase: clone_schema case-folds an unquoted dest_schema	{clear-template-import-stamps}	{}	{}	2026-12-04 03:39:28.749298+00	root	root@vm	2026-09-14 04:05:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	a7040f956947ab1eaa9b1eb52dac77c768d24082	session-waitlist-toggle	registry	A session can turn its waitlist off, so a full one is simply full	{tenant-slug-lowercase}	{}	{}	2026-12-04 03:39:28.818176+00	root	root@vm	2026-09-24 12:10:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	2a46bba61658475c68afeeaf8a8333220197df38	pricing-plan-versions	registry	Pricing plans become append-only versions, and a charge records the version it used	{session-waitlist-toggle}	{}	{}	2026-12-04 03:39:28.91694+00	root	root@vm	2026-09-26 19:20:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	e5488490cd4c51eeff34b23533b1a576214ba3dc	user-deactivation	registry	A departed staff member can be deactivated, which revokes every way in	{pricing-plan-versions}	{}	{}	2026-12-04 03:39:28.987451+00	root	root@vm	2026-09-27 15:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	3b44ac15d9b45f35b00f7fdcb7bc0455f131f2de	tenant-signup-drop-plan-page	registry	Signup stops asking which plan: everyone starts on the one tier that is on sale	{user-deactivation}	{}	{}	2026-12-04 03:39:29.063475+00	root	root@vm	2026-09-28 17:45:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	5f054736a12b03dd860447d9c5aa4354124fa7fc	tenant-created-from-ip	registry	Record which address provisioned a tenant, so the clone cost can be bounded	{tenant-signup-drop-plan-page}	{}	{}	2026-12-04 03:39:29.133786+00	root	root@vm	2026-09-28 23:20:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	a985ade9d594ea8f7f23d090f87782247ab35b1a	instalments-declared-in-configuration	registry	An instalment offer becomes a declared shape rather than a boolean and a count	{tenant-created-from-ip}	{}	{}	2026-12-04 03:39:29.213685+00	root	root@vm	2026-09-29 17:55:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	8b18333bb7b02f9e0b7b8bd9a06119c2bdae7f29	payments-carry-instalments	registry	A payment can be one instalment of several, recorded at enrolment rather than derived from Stripe	{instalments-declared-in-configuration}	{}	{}	2026-12-04 03:39:29.292929+00	root	root@vm	2026-09-29 19:40:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	482b7ffee557fb56a318a238cad5bfa863c3ebd3	platform-settings	registry	Platform configuration Alex can see and change without a deploy	{payments-carry-instalments}	{}	{}	2026-12-04 03:39:29.359815+00	root	root@vm	2026-09-30 15:45:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	0b109058cb119603bba20014e1c322f8cdbb41bd	magic-link-expiry-one-hour	registry	A magic link lasts an hour rather than a day	{platform-settings}	{}	{}	2026-12-04 03:39:29.426962+00	root	root@vm	2026-10-03 00:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	9226348ab8a8de0a5d645aab5a60e085d9e5603e	payments-record-platform-fee	registry	Record what the platform took on a charge, and the plan version it took it under	{magic-link-expiry-one-hour}	{}	{}	2026-12-04 03:39:29.495436+00	root	root@vm	2026-10-05 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	36339a19600bb0603d8b549e379a84d2f4c31770	waitlist-joined-notification-type	registry	A parent who joins a waitlist gets it in writing	{payments-record-platform-fee}	{}	{}	2026-12-04 03:39:29.556667+00	root	root@vm	2026-10-08 17:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4b26e805ef3f76017e8e2f48bb26f096032c5544	domain-notification-types	registry	A tenant hears the outcome of domain verification	{waitlist-joined-notification-type}	{}	{}	2026-12-04 03:39:29.631548+00	root	root@vm	2026-10-10 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	003b7c0f8200f5fd1ec223e09741654ae9662a4a	send-cap-setting	registry	The unverified-tenant send cap is a row Alex can change	{domain-notification-types}	{}	{}	2026-12-04 03:39:29.695705+00	root	root@vm	2026-10-10 19:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	9d8ffe01420a63c9d947f43cfd750757da3dcb62	workflow-step-label	registry	A workflow step has a name a person can read, beside the note for developers	{send-cap-setting}	{}	{}	2026-12-04 03:39:29.76321+00	root	root@vm	2026-10-13 16:10:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	61e86b5860902410a8a28e1a212b299689d11a00	collapse-platform-tenant	registry	The platform is one tenant row: the all-zeros row, slug registry	{workflow-step-label}	{}	{}	2026-12-04 03:39:29.842921+00	root	root@vm	2026-11-23 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f4e3c4f22d425732fcbe9751b2cc4f11b83c9b0a	tenant-users-role	registry	A membership carries its own role, so authority is read per tenant	{collapse-platform-tenant}	{}	{}	2026-12-04 03:39:29.921531+00	root	root@vm	2026-11-23 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	b6a2f0778c5f1b8c4f45841129ee9a2d52a1e91a	platform-tenant-unlinks-solo	registry	The platform takes no share of its own sales	{tenant-users-role}	{}	{}	2026-12-04 03:39:29.997829+00	root	root@vm	2026-11-23 20:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ca6fec4debbcbf8af172ae04d882036c4b0d132a	operator-right	registry	The platform tenant holds the operator right as seeded data	{platform-tenant-unlinks-solo}	{}	{}	2026-12-04 03:39:30.060202+00	root	root@vm	2026-11-23 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	98439380cc75400ca65bc48ee27e7f19a20981df	waitlist-offer-notification-types	registry	A parent who opted in hears about a waitlist offer and its expiry	{operator-right}	{}	{}	2026-12-04 03:39:30.127519+00	root	root@vm	2026-11-23 23:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	bea3ff7c2f9ee2383a93a41094664bc77bc8e1d7	tenant-stripe-account-unique	registry	A Stripe account id belongs to one tenant at most	{waitlist-offer-notification-types}	{}	{}	2026-12-04 03:39:30.195593+00	root	root@vm	2026-11-24 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	e8b8d42aaf2238ce300b9a8934a881ddf24eeeb1	webhook-events-connect-payload	registry	Store refund, dispute and customer events from the Connect endpoint for later	{tenant-stripe-account-unique}	{}	{}	2026-12-04 03:39:30.266605+00	root	root@vm	2026-11-24 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	a672b8f94e5d63882b800757856c05f9cd461fec	pricing-plan-rate-check	registry	A plan rate written in SQL is held to the rule PricingPlan->create enforces	{webhook-events-connect-payload}	{}	{}	2026-12-04 03:39:30.336611+00	root	root@vm	2026-11-24 02:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	47c63377bec3e8cbec9e1027d6b00ebefef03401	payments-platform-fee-refunded	registry	Record how much of the platform fee Stripe reports refunded	{pricing-plan-rate-check}	{}	{}	2026-12-04 03:39:30.407022+00	root	root@vm	2026-11-24 03:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	25b283927f9405f30b299027f21e58d81f242400	tenant-plan-has-rate	registry	A tenant links only to a platform plan that carries a rate	{payments-platform-fee-refunded}	{}	{}	2026-12-04 03:39:30.471449+00	root	root@vm	2026-11-24 03:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	b1afd3dadcbc64642cf1280bb90f683e3aa7e214	priceops-offer-versions	registry	Resources and offers with append-only versions, immutable once published	{tenant-plan-has-rate}	{}	{}	2026-12-04 03:39:30.540496+00	root	root@vm	2026-11-24 04:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4693a092868c7a89538d03a8d72be9ba8a383922	priceops-offer-policies	registry	Offer versions carry price, units, payment plans, policies and conditions as data	{priceops-offer-versions}	{}	{}	2026-12-04 03:39:30.61194+00	root	root@vm	2026-11-24 05:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	9c29b9f3efcea6df803676964f375f39e1b2f9cb	priceops-entitlements	registry	Entitlements record holder, payer, stamped offer version and plan, and in-effect period	{priceops-offer-policies}	{}	{}	2026-12-04 03:39:30.682574+00	root	root@vm	2026-11-24 06:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	44af8b065e0e4213dd2658b391307be392b6330a	priceops-entitlement-one-phase	registry	One schedule phase of an offer in effect at a time per holder, by exclusion constraint	{priceops-entitlements}	{}	{}	2026-12-04 03:39:30.784675+00	root	root@vm	2026-11-24 07:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	7aa55c6bc7e28c6e05f161d2c4b9a0297c54b97c	priceops-entitlement-units	registry	A discrete entitlement holds named units of a finite resource, never past its capacity	{priceops-entitlement-one-phase}	{}	{}	2026-12-04 03:39:30.868191+00	root	root@vm	2026-11-24 07:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f9f623bf03447c600f457a7eda26623fe0261165	priceops-entitlement-lifecycle	registry	An entitlement is active or ended once, with when and why, and links to the payment that created it	{priceops-entitlement-units}	{}	{}	2026-12-04 03:39:30.946959+00	root	root@vm	2026-11-24 08:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f4bafd47b218c3ced235d8f4d268ac6f97e74a11	bootstrap-platform-offers	registry	The bootstrap seeds Solo v1 and the platform's offers to itself, with registry's entitlements	{priceops-entitlement-lifecycle}	{}	{}	2026-12-04 03:39:31.02752+00	root	root@vm	2026-11-24 08:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c10baef3750b3cb270c857057a98d09391b041a9	priceops-occurrence-resources	registry	An occurrence is its own finite resource, and a class offer covers its class's occurrences	{bootstrap-platform-offers}	{}	{}	2026-12-04 03:39:31.103657+00	root	root@vm	2026-11-24 09:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	bc3408ec460bb93f449568284cc0d84a5f9e9ab5	operator-right-entitlement	registry	The platform holds the operator right as an entitlement, and the interim table goes	{priceops-occurrence-resources}	{}	{}	2026-12-04 03:39:31.171871+00	root	root@vm	2026-11-24 09:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c12f623ddfbb54d4c55ae4ec2866f0df51b710ca	self-offer-guard	registry	Only the platform tenant may hold the platform's offers to itself (holder_is_offerer)	{operator-right-entitlement}	{}	{}	2026-12-04 03:39:31.238639+00	root	root@vm	2026-11-24 10:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4b0a66a2145016179573b21f17579912018052d5	platform-entitlement-one-in-effect	registry	A tenant holds one active platform entitlement to payment processing at a time	{self-offer-guard}	{}	{}	2026-12-04 03:39:31.302319+00	root	root@vm	2026-11-24 11:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	53fbbe230350dec54c28791a4e837b9f7cd8f792	platform-entitlement-replaces-plan-link	registry	A tenant's platform fee comes from its platform entitlement, and the plan link is dropped	{platform-entitlement-one-in-effect}	{}	{}	2026-12-04 03:39:31.373807+00	root	root@vm	2026-11-24 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c64592d9d2dde57f3eec4c6ebbb3659cb063743b	offer-publishing-adds-percentage-of-sales	registry	offer-publishing gains a percentage-of-sales payment step; the stored workflow is cleared so import rebuilds it	{platform-entitlement-replaces-plan-link}	{}	{}	2026-12-04 03:39:31.434727+00	root	root@vm	2026-11-24 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f0a4f55ba657aa26ca574bf9ba40872cf441059f	offer-publishing-adds-use-policy	registry	offer-publishing asks for a use policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-percentage-of-sales}	{}	{}	2026-12-04 03:39:31.495435+00	root	root@vm	2026-11-24 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	62388102bfbedfdd7640f8b026241a36b5f57ab5	offer-publishing-adds-resource-step	registry	offer-publishing starts at a resource step, so the stored workflow is cleared for re-import	{offer-publishing-adds-use-policy}	{}	{}	2026-12-04 03:39:31.554013+00	root	root@vm	2026-11-24 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	73a3d860a6912b73de7c53a9a01b84d88cb98c6f	offer-publishing-adds-refund-policy	registry	offer-publishing asks for a refund policy at its own step, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-resource-step}	{}	{}	2026-12-04 03:39:31.630203+00	root	root@vm	2026-11-24 16:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d8a9b842a07bd75be465900ed0d5bb00f05a2fde	offer-publishing-adds-change-policy	registry	offer-publishing asks for a change policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-refund-policy}	{}	{}	2026-12-04 03:39:31.691922+00	root	root@vm	2026-11-24 17:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	48de20285d571433867e32335386b105696fba0e	offer-publishing-adds-expiry-policy	registry	offer-publishing asks for an expiry policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-change-policy}	{}	{}	2026-12-04 03:39:31.768313+00	root	root@vm	2026-11-24 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	49a28efbfc9b2d28e6e167b3c4e60a7d416badfc	platform-offer-to-tenants-guard	registry	Registry always keeps a current platform offer to tenants, checked at commit	{offer-publishing-adds-expiry-policy}	{}	{}	2026-12-04 03:39:31.831049+00	root	root@vm	2026-11-24 19:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	cd855e623cbb9cf7e60b1c5d2e3d6a15a6e5d864	platform-offer-resource-keeps-name	registry	The resource a current platform offer to tenants is for keeps its name	{platform-offer-to-tenants-guard}	{}	{}	2026-12-04 03:39:31.891339+00	root	root@vm	2026-11-24 20:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	8ad790e56f462911d4768cd91c094d64343c1e8e	payments-offer-version-stamp	registry	A payment is stamped with the offer version it was sold under, fixed once set	{platform-offer-resource-keeps-name}	{}	{}	2026-12-04 03:39:31.954113+00	root	root@vm	2026-11-24 21:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	abddbe52ed4533f4efc0bb4423aec799763ee573	drop-pricing-relationships	registry	Drop pricing_relationships, its event log and view, and billing_periods from registry and every tenant schema	{payments-offer-version-stamp}	{}	{}	2026-12-04 03:39:32.020508+00	root	root@vm	2026-11-24 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	9ec6474834d9d6fc8e43ac0f336626e4d837c222	remove-free-platform-plan	registry	The platform Free plan goes: absence is not zero, so no tenant falls back to 0%	{drop-pricing-relationships}	{}	{}	2026-12-04 03:39:32.091767+00	root	root@vm	2026-11-24 23:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4c1f74488040d08e3d9e72887d056cd5ab60c65f	entitlement-uses	registry	Marking attendance records one use of the entitlement held for that occurrence, with who and when	{remove-free-platform-plan}	{}	{}	2026-12-04 03:39:32.156345+00	root	root@vm	2026-11-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	7f159e1fb1795c0da3731556dc2c8c4ffe5d4f33	holds-placed-at	registry	A hold records when it was placed, so a charge can extend it by its own length	{entitlement-uses}	{}	{}	2026-12-04 03:39:32.221797+00	root	root@vm	2026-11-25 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f0fed98016186cb02bfc0481f9e5360d9c621332	entitlement-refunds-per-entitlement	registry	A Stripe refund is recorded once per entitlement, so one refund can be shared among a payment's entitlements	{holds-placed-at}	{}	{}	2026-12-04 03:39:32.294798+00	root	root@vm	2026-11-25 02:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	2860defe903d61948ef856ce7a5bdd386dcdbda0	retire-unpublished-platform-plans	registry	Studio, Empire, Registry Plus and Standard stop being platform plans: Solo is the one offer	{entitlement-refunds-per-entitlement}	{}	{}	2026-12-04 03:39:32.38896+00	root	root@vm	2026-11-25 03:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c210cfe77ab168e5efbd5bcd0dcff7bf4d2bc4a6	holds-lifetime	registry	A hold records its placed lifetime, so a charge extends it once and never past twice that	{retire-unpublished-platform-plans}	{}	{}	2026-12-04 03:39:32.465434+00	root	root@vm	2026-11-25 04:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	140a3f0a370b0c376d380c3f46afbb1443facee7	retire-launch-rate-marker	registry	No metadata marker names the plan the platform sells: the quote reads its current published Solo version	{holds-lifetime}	{}	{}	2026-12-04 03:39:32.534379+00	root	root@vm	2026-11-25 05:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	fea14fe6fc7f251f8bdf86a66fb4345a7b7fbbbf	entitlement-stripe-move-adds-dispute-step	registry	entitlement-stripe-move gains its apply-dispute step: the stored workflow is cleared so import rebuilds it	{retire-launch-rate-marker}	{}	{}	2026-12-04 03:39:32.596391+00	root	root@vm	2026-11-25 06:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	67fc57895824976451550fb437a642ca0f07a778	drop-tenant-billing-columns	registry	The platform no longer bills tenants by subscription, so the tenants billing columns go	{entitlement-stripe-move-adds-dispute-step}	{}	{}	2026-12-04 03:39:32.667399+00	root	root@vm	2026-11-25 07:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ad67f3eca9776f5999c39c65df263fdbf4724adb	workflow-roles-data	registry	Who may run a workflow is stored on its row as roles or the public mark, in registry and every tenant schema	{drop-tenant-billing-columns}	{}	{}	2026-12-04 03:39:32.732061+00	root	root@vm	2026-11-25 08:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	dbbc9c8c85556862d3742c17b98211058384d8d9	attendance-check-drops-schedule-next	registry	The attendance check queues its own next run, so the no-op schedule-next step leaves every stored attendance-check workflow	{workflow-roles-data}	{}	{}	2026-12-04 03:39:32.79808+00	root	root@vm	2026-11-25 09:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ad814aaf80548100a79610c9aa3d848555116901	offer-version-resource-set	registry	An offer version may buy a set of resources, frozen at publish, in registry and every tenant schema	{attendance-check-drops-schedule-next}	{}	{}	2026-12-04 03:39:32.866291+00	root	root@vm	2026-11-25 10:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ac0e104c608ea826e424a905464b7fb7bbf5f66a	workflow-run-entitlements	registry	The right to run a workflow is an entitlement from registry: registry holds one per workflow; one in effect per holder and workflow	{offer-version-resource-set}	{}	{}	2026-12-04 03:39:32.929811+00	root	root@vm	2026-11-25 11:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c4577f9ed002d22ef252cde75c41fef3d61212e0	location-time-zone	registry	Each location records its IANA time zone, so an occurrence reads its local start and date there	{workflow-run-entitlements}	{}	{}	2026-12-04 03:39:32.993866+00	root	root@vm	2026-11-25 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	555dfe51268290f1d67b6a9afd2bc657dc3a6e48	entitlement-terms-version	registry	Each entitlement records the /terms version its booker agreed to, set only at insert, in registry and every tenant schema	{location-time-zone}	{}	{}	2026-12-04 03:39:33.053885+00	root	root@vm	2026-11-25 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d37b390cab22dfc0184121debf99110ed1c70e53	solo-grants-workflow-set	registry	Solo v2 supersedes the unheld v1 on its terms; its stored set grants payment processing and every shipped workflow's run right	{entitlement-terms-version}	{}	{}	2026-12-04 03:39:33.123273+00	root	root@vm	2026-11-26 00:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	e457e55538adbe6fca95c5612401000fa7b33f50	registry-run-right-at-import	registry	registry holds the run right to each workflow imported into it, at import, and to any imported since workflow-run-entitlements	{solo-grants-workflow-set}	{}	{}	2026-12-04 03:39:33.186391+00	root	root@vm	2026-11-26 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	7ff2f2f6f557429c874e03b97ba70a6832c0d2f0	template-editor-admin-only	registry	Every stored template-editor workflow is admin only, as its YAML declares: saved template text runs as Perl on the server	{registry-run-right-at-import}	{}	{}	2026-12-04 03:39:33.247566+00	root	root@vm	2026-11-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f6d351ef0625ac816b0c5c8af9e8c114f47a8a80	solo-grants-session-workflows	registry	Solo v3 lists v2's set plus the four session workflows' run rights; each active v2 holder moves onto it on identical terms	{template-editor-admin-only}	{}	{}	2026-12-04 03:39:33.320291+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	3a2b3f6f7c975fad6bd6ebf6cf6f1a29d9126bf3	session-resources	registry	A session is one finite resource whose days are its events; a finite resource may keep a queue waitlist, in registry and every tenant schema	{solo-grants-session-workflows}	{}	{}	2026-12-04 03:39:33.385062+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	1fc697a1697ca1691fd16713ed3f44f3c69bdb7d	priceops-session-vocabulary	registry	Offer versions declare approval, change targets and price difference, make-ups, missed payment, and the sibling (offer_ids?) and early-bird conditions; the singular sibling shape is retired	{session-resources}	{}	{}	2026-12-04 03:39:33.454458+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	ef54a8998315efad90d1d17e28655804ae89c02d	entitlement-past-due-and-transfer	registry	An entitlement can be past due (a flag), end unpaid or transferred, link the one it was transferred from; payments name their entitlement	{priceops-session-vocabulary}	{}	{}	2026-12-04 03:39:33.53528+00	root	root@vm	2026-11-27 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	92b24fc832c751c3e379f8f5ee39b197ef0e003a	entitlement-uses-per-day	registry	A use is a present or absent mark of one day, an occurrence's event or a session's day, in registry and every tenant schema; an absence may link its make-up credit	{entitlement-past-due-and-transfer}	{}	{}	2026-12-04 03:39:33.613004+00	root	root@vm	2026-11-27 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	f1efe1aba6ecc1aeceff4dd1c3d00a01390fe10a	waitlist-entries	registry	A session resource's waitlist is a first-come queue of children, in registry and every tenant schema	{entitlement-uses-per-day}	{}	{}	2026-12-04 03:39:33.681273+00	root	root@vm	2026-11-27 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	289d691cfe2233b10e76ddb5da8855573e65716a	instalment-payment-plans	registry	Instalments are a payment plan kind (count, cadence, optional surcharge); a version offering them is published only with a missed_payment policy, in registry and every tenant schema	{waitlist-entries}	{}	{}	2026-12-04 03:39:33.746901+00	root	root@vm	2026-11-27 16:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4bacd8baf5a866d87fc5edf3508822d0803d7b8b	entitlement-requests	registry	A refund or change whose policy needs approval is a request an admin decides once, in registry and every tenant schema	{instalment-payment-plans}	{}	{}	2026-12-04 03:39:33.81177+00	root	root@vm	2026-11-27 17:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	11e424ad0d774c0125663cc2fce23c808ce35330	parallel-session-days	registry	Two sessions of one program may share a location and start: session days are unique per session and instant, other events per program, location and time, in registry and every tenant schema	{entitlement-requests}	{}	{}	2026-12-04 03:39:33.872768+00	root	root@vm	2026-11-27 17:30:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	8e9e120f4debf9b877d91a67333f4ef3cb1d0c8c	offer-publishing-asks-approval	registry	offer-publishing and in-studio-class-setup ask for approval, change targets, price difference and make-ups; registry's stored copies are cleared so import rebuilds them	{parallel-session-days}	{}	{}	2026-12-04 03:39:33.935019+00	root	root@vm	2026-11-27 18:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	952cbce5312b577296dd089916345a46f0931db9	payments-status-adds-cancelled	registry	A payment can be cancelled: an instalment row nothing will bill once its schedule is cancelled, in registry and every tenant schema	{offer-publishing-asks-approval}	{}	{}	2026-12-04 03:39:33.999987+00	root	root@vm	2026-11-28 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	e79111c004df75507ff3bed5723c92c2c8671c34	entitlement-change-adds-destination	registry	A change picks its destination in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{payments-status-adds-cancelled}	{}	{}	2026-12-04 03:39:34.057733+00	root	root@vm	2026-11-29 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	97e97bc5542edc8e579815ba2484a8f846dba134	entitlement-refunds-name-their-payment	registry	A refund recorded against an entitlement names the payment it returned money on, in registry and every tenant schema	{entitlement-change-adds-destination}	{}	{}	2026-12-04 03:39:34.117283+00	root	root@vm	2026-11-30 12:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	4c8036a9097644286bc68e1f959b9c8c728a37fd	entitlement-change-adds-decide	registry	A change decides its price difference in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{entitlement-refunds-name-their-payment}	{}	{}	2026-12-04 03:39:34.187201+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	de5b5e62828dee6a159079ae35348ad77499b948	entitlement-refund-adds-approval	registry	A refund whose policy needs approval waits for an admin: the stored entitlement-refund workflow is cleared so import rebuilds it, in registry only	{entitlement-change-adds-decide}	{}	{}	2026-12-04 03:39:34.269349+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d6d73ab91539a193b53ded6e0bf0d2dc9c713f35	entitlement-requests-adds-moot	registry	A request whose booking ended or whose run finished before an admin decided becomes moot, in registry and every tenant schema	{entitlement-refund-adds-approval}	{}	{}	2026-12-04 03:39:34.347444+00	root	root@vm	2026-11-30 14:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	056653080f1b04181cdfee3fa655deeff7ad3169	entitlement-change-adds-approval	registry	A change whose policy needs approval waits for an admin: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{entitlement-requests-adds-moot}	{}	{}	2026-12-04 03:39:34.407578+00	root	root@vm	2026-11-30 15:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	c60d49da268b19878952e993d87a8d1991c85787	waitlist-offer-lapse-notification-types	registry	The queue's offer and its lapse are their own notification types, apart from the old model's	{entitlement-change-adds-approval}	{}	{}	2026-12-04 03:39:34.466277+00	root	root@vm	2026-12-03 19:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	d06db825aac19d0762b5f6e9eff73d309b754e26	entitlement-uses-credit-only-absent	registry	Only an absence may name the make-up credit it earned, in registry and every tenant schema	{waitlist-offer-lapse-notification-types}	{}	{}	2026-12-04 03:39:34.527381+00	root	root@vm	2026-12-04 01:00:00+00	Chris Prather	chris.prather@tamarou.com
-deploy	2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	entitlement-expired-can-be-refunded	registry	A booking that expired may still be refunded or lose a dispute, keeping its period, in registry and every tenant schema	{entitlement-uses-credit-only-absent}	{}	{}	2026-12-04 03:39:34.584284+00	root	root@vm	2026-12-04 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c9235c00bc368836d5323cd4b98cadfa673aa00e	users	registry	initial creation of users table and basic schema etc	{}	{}	{}	2026-12-05 07:36:21.760263+00	root	root@vm	2024-05-13 17:21:58+00	Chris Prather	chris@prather.org
+deploy	2960f6c6a1df94ef7f1c75a036db14aefe121bc5	workflows	registry	add workflows\n\nWorkflows define a sequence of steps to be executed. We process each step and record the outcome in a workflow run.	{users}	{}	{}	2026-12-05 07:36:21.833459+00	root	root@vm	2024-05-13 17:30:35+00	Chris Prather	chris@prather.org
+deploy	2abd1a15dc06e9db731062527f8541e8c79ffb6f	tenant-on-boarding	registry	create an onboarding workflow for tenants	{workflows,users}	{}	{}	2026-12-05 07:36:21.905869+00	root	root@vm	2024-05-20 21:00:32+00	Chris Prather	chris@prather.org
+deploy	2f7ae3c1f6f41d31425a9ba8fa21f2e73560115c	schema-based-multitennancy	registry	add the tools to do the schema-based multi-tenancy	{tenant-on-boarding}	{}	{}	2026-12-05 07:36:21.960857+00	root	root@vm	2024-05-21 01:43:52+00	Chris Prather	chris@prather.org
+deploy	5920ebcdc5fd6c9478af9fb1e435aedd26b5b5ce	events-and-sessions	registry	Add events and sessions to the system	{schema-based-multitennancy}	{}	{}	2026-12-05 07:36:22.02682+00	root	root@vm	2024-05-31 03:36:11+00	Chris Prather	chris.prather@tamarou.com
+deploy	72bea40753b0250624322f67c9a64fe479f02df7	edit-template-workflow	registry	default workflow for editing templates	{}	{}	{}	2026-12-05 07:36:22.080526+00	root	root@vm	2025-02-11 23:59:19+00	Chris Prather	chris.prather@tamarou.com
+deploy	daf665c0e9b4b1255a0cf09bb88e322f6609b59f	outcomes	registry	add outcome definitions	{}	{}	{}	2026-12-05 07:36:22.139339+00	root	root@vm	2025-02-21 06:45:47+00	Chris Prather	chris.prather@tamarou.com
+deploy	c0bb268a4a0c27a97351166c95d50a5f6d73d0ae	summer-camp-module	registry	add summer-camp-module	{}	{}	{}	2026-12-05 07:36:22.202888+00	root	root@vm	2025-02-22 04:38:37+00	Chris Prather	chris.prather@tamarou.com
+deploy	6d1c676dccf7787d99a54edd3ec556193ff0562d	fix-tenant-workflows	registry	Fix tenant workflows to include first_step	{schema-based-multitennancy}	{}	{}	2026-12-05 07:36:22.257697+00	root	root@vm	2025-03-22 18:57:13+00	Chris Prather	chris.prather@tamarou.com
+deploy	4d1cce9dd15eadfe664b1a909c36f1afd6d943f2	program-types	registry	Add program types configuration system	{schema-based-multitennancy}	{}	{}	2026-12-05 07:36:22.317556+00	root	root@vm	2025-01-27 12:00:00+00	Claude	noreply@anthropic.com
+deploy	ac009951a991475b6b82050987874c5e1562b227	enhanced-pricing-model	registry	Transform pricing to flexible pricing_plans with multiple tiers per session	{summer-camp-module}	{}	{}	2026-12-05 07:36:22.376971+00	root	root@vm	2025-01-27 12:30:00+00	Claude	noreply@anthropic.com
+deploy	ca85da23e2f52eb6ef3b500530d301617d8d64d3	attendance-tracking	registry	Add attendance tracking infrastructure	{summer-camp-module,program-types}	{}	{}	2026-12-05 07:36:22.43538+00	root	root@vm	2025-01-27 13:00:00+00	Claude	noreply@anthropic.com
+deploy	9478a08db15d08f6fae783493e14eb2348a478a4	waitlist-management	registry	Add waitlist functionality to enrollment system	{summer-camp-module,program-types}	{}	{}	2026-12-05 07:36:22.494264+00	root	root@vm	2025-01-27 13:30:00+00	Claude	noreply@anthropic.com
+deploy	125881c219bfb9b9053e66b6b5fb5fdb720a1ee3	add-program-type-to-projects	registry	Add program type reference to projects	{program-types}	{}	{}	2026-12-05 07:36:22.55015+00	root	root@vm	2025-01-27 14:00:00+00	Claude	noreply@anthropic.com
+deploy	b935f44f3eace95edc2fa318ed7de32c27e8ac1a	add-user-fields-for-family	registry	Add birth_date, user_type, grade fields to users	{users}	{}	{}	2026-12-05 07:36:22.611062+00	root	root@vm	2025-01-27 14:25:00+00	Claude	noreply@anthropic.com
+deploy	7deaa9fb9f8f3d0309d635af087792c28525f78e	multi-child-data-model	registry	Add family_members table for multi-child support	{summer-camp-module,add-user-fields-for-family,program-types}	{}	{}	2026-12-05 07:36:22.675088+00	root	root@vm	2025-01-27 14:30:00+00	Claude	noreply@anthropic.com
+deploy	815c14422aeab29c0c21415ea7e8927785a1c910	payments	registry	Add payments infrastructure for Stripe integration	{schema-based-multitennancy}	{}	{}	2026-12-05 07:36:22.736828+00	root	root@vm	2025-01-27 19:00:00+00	Claude	noreply@anthropic.com
+deploy	eee70c0e408183c5d818fa1a6ce7e3b34d3b7cf6	add-payment-to-enrollments	registry	Add payment_id reference to enrollments table	{payments,summer-camp-module}	{}	{}	2026-12-05 07:36:22.797422+00	root	root@vm	2025-01-27 19:15:00+00	Claude	noreply@anthropic.com
+deploy	acd808bf85b5a9d8971f598186ced619196ffd0e	notifications-and-preferences	registry	Add notifications and user preferences for attendance tracking	{attendance-tracking}	{}	{}	2026-12-05 07:36:22.863628+00	root	root@vm	2025-01-28 10:00:00+00	Claude	noreply@anthropic.com
+deploy	5ce709b8eff5b3b920e7a675d78bee9dabd98367	parent-communication-system	registry	Add parent communication system with messages, recipients, and templates	{notifications-and-preferences}	{}	{}	2026-12-05 07:36:22.932923+00	root	root@vm	2025-01-28 11:00:00+00	Claude	noreply@anthropic.com
+deploy	fbe73787977942423bb4d7ba5dd152c0c1551e38	performance-optimization	registry	Add database indexes and performance optimizations for production readiness	{parent-communication-system}	{}	{}	2026-12-05 07:36:23.007095+00	root	root@vm	2025-01-28 15:00:00+00	Claude	noreply@anthropic.com
+deploy	d7d8aaecb2610865fd3801bb68ef57e474b29181	stripe-subscription-integration	registry	Add Stripe subscription integration for tenant billing	{enhanced-pricing-model}	{}	{}	2026-12-05 07:36:23.065532+00	root	root@vm	2025-01-28 16:00:00+00	Claude	noreply@anthropic.com
+deploy	8eb88eeec3cb411430882061df8d5563af64ba1c	fix-multi-child-enrollments	registry	Fix multi-child enrollment constraints for cleaner architecture	{multi-child-data-model}	{}	{}	2026-12-05 07:36:23.120946+00	root	root@vm	2025-07-15 00:34:24+00	Chris Prather	chris.prather@tamarou.com
+deploy	4883848eccc158220c9e751882d20ae963d71f52	flexible-enrollment-architecture	registry	Create flexible enrollment architecture supporting family, individual, group, and corporate students	{fix-multi-child-enrollments}	{}	{}	2026-12-05 07:36:23.176833+00	root	root@vm	2025-07-15 01:09:59+00	Chris Prather	chris.prather@tamarou.com
+deploy	f6dbddd094284b0b7296c6e8258922882ae24b5d	remove-student-id-foreign-key	registry	Remove student_id foreign key constraint to support polymorphic student references	{flexible-enrollment-architecture}	{}	{}	2026-12-05 07:36:23.233131+00	root	root@vm	2025-07-15 01:28:59+00	Chris Prather	chris.prather@tamarou.com
+deploy	ffe9a13ee38d1ffa2c706750718b34126adfe6e1	fix-waitlist-family-member-refs	registry	Fix waitlist student_id to reference family_members instead of users	{remove-student-id-foreign-key}	{}	{}	2026-12-05 07:36:23.294027+00	root	root@vm	2025-07-16 14:30:00+00	Claude	noreply@anthropic.com
+deploy	3c3d83d65febc9de2fbce70f02fa01b5483736e8	fix-waitlist-reorder	registry	Fix waitlist position reordering to avoid unique constraint violations	{waitlist-management}	{}	{}	2026-12-05 07:36:23.353587+00	root	root@vm	2025-07-16 12:30:00+00	Claude	noreply@anthropic.com
+deploy	300e4d9f1d6bafe1b45f937ea482260f3313760d	fix-waitlist-reorder-v2	registry	Improved waitlist position reordering to fully avoid constraint violations	{fix-waitlist-reorder}	{}	{}	2026-12-05 07:36:23.413217+00	root	root@vm	2025-07-16 22:50:00+00	Claude	noreply@anthropic.com
+deploy	0903ffab54af2242711b1cb470a44753acf6c9d7	fix-waitlist-reorder-v3	registry	Remove problematic database trigger and handle position reordering in application code	{fix-waitlist-reorder-v2}	{}	{}	2026-12-05 07:36:23.477283+00	root	root@vm	2025-07-17 00:00:00+00	Claude	noreply@anthropic.com
+deploy	acbd53f8d5ddfc205c3c1ca518ed92170803e32c	drop-transfer-business-rules	registry	Add drop and transfer business rules with admin approval workflow	{fix-multi-child-enrollments}	{}	{}	2026-12-05 07:36:23.552024+00	root	root@vm	2025-09-18 00:00:00+00	Claude	noreply@anthropic.com
+deploy	41ae5ed8ebd0150b8a8c2987bdbfd98967252b18	remove-waitlist-position-constraint	registry	Remove unique constraint on waitlist position to allow status-based visibility	{fix-waitlist-reorder-v3}	{}	{}	2026-12-05 07:36:23.622574+00	root	root@vm	2025-09-21 00:00:00+00	Claude	noreply@anthropic.com
+deploy	788f8edbabafb05aef3b90f4b634beb1aaab7b8b	installment-payment-schedules	registry	Add payment schedules and scheduled payments for installment processing	{payments}	{}	{}	2026-12-05 07:36:23.685406+00	root	root@vm	2025-09-23 03:35:05+00	Chris Prather	chris.prather@tamarou.com
+deploy	2fc34cc17316d64ee48ef1c04e4d9c5e096b29ba	simplify-installment-schema-for-stripe	registry	Simplify database schema to use Stripe native scheduling and retry features	{installment-payment-schedules}	{}	{}	2026-12-05 07:36:23.741208+00	root	root@vm	2025-09-24 18:00:00+00	Claude	noreply@anthropic.com
+deploy	f61a99336db06d9d07bd30abcf6e18e98d7609ac	unified-pricing-infrastructure	registry	Add unified tenant-to-tenant pricing infrastructure	{}	{}	{}	2026-12-05 07:36:23.814109+00	root	root@vm	2025-09-29 00:44:03+00	Chris Prather	chris.prather@tamarou.com
+deploy	eb5973974d4f4c06b6e5a93c84b5a66bfcd8f342	consolidate-pricing-relationships	registry	Consolidate pricing relationships into unified model	{unified-pricing-infrastructure}	{}	{}	2026-12-05 07:36:23.884583+00	root	root@vm	2025-09-29 16:07:15+00	Chris Prather	chris.prather@tamarou.com
+deploy	20f187ed4e2e4c35404fcb5f7d48df933cebfcd5	pricing-relationship-events	registry	Add event sourcing for pricing relationship audit trail	{consolidate-pricing-relationships}	{}	{}	2026-12-05 07:36:23.958914+00	root	root@vm	2025-09-29 19:55:59+00	Chris Prather	chris.prather@tamarou.com
+deploy	5f3d84a4d2158ce0ffcfeabc5772970faca7c3d3	remove-pricing-plan-relationship-fields	registry	Remove obsolete target_tenant_id and offering_tenant_id from pricing_plans	{}	{}	{}	2026-12-05 07:36:24.021832+00	root	root@vm	2025-09-29 22:27:51+00	Chris Prather	chris.prather@tamarou.com
+deploy	a2248de7c1f81778ea19e6f9bc5c94e806e21268	passwordless-auth	registry	Passwordless auth: passkeys, magic links, API keys	{users,schema-based-multitennancy}	{}	{}	2026-12-05 07:36:24.10033+00	root	root@vm	2026-03-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	afdf73989587e92e423e0b5f643361890a90a860	auth-notification-types	registry	Add auth notification types to notification_type enum	{notifications-and-preferences,passwordless-auth}	{}	{}	2026-12-05 07:36:24.16625+00	root	root@vm	2026-03-30 06:56:54+00	Chris Prather	chris.prather@tamarou.com
+deploy	c0834addb5a970c41dc185be91f226cba562e013	tenant-domains	registry	Custom domain management for tenants	{notifications-and-preferences}	{}	{}	2026-12-05 07:36:24.226908+00	root	root@vm	2026-03-30 19:04:42+00	Chris Prather	chris.prather@tamarou.com
+deploy	5656344b5447eb9e8d5b274f18d9fbfffa20f8d4	magic-link-verification	registry	Add verified_at column for two-step magic link flow	{passwordless-auth}	{}	{}	2026-12-05 07:36:24.281773+00	root	root@vm	2026-03-31 12:11:05+00	Chris Prather	chris.prather@tamarou.com
+deploy	c3c7ae6599f4db30315a79d7021519f29dafa31d	waitlist-accepted-status	registry	Add accepted status to waitlist check constraint	{waitlist-management}	{}	{}	2026-12-05 07:36:24.335232+00	root	root@vm	2026-04-05 01:37:21+00	Chris Prather	chris.prather@tamarou.com
+deploy	b1024a8fd0df88c3fd8a543fb5a09512b3fa1cfb	seed-registry-storefront	registry	Seed registry tenant storefront (empty stub, deployed to production)	{events-and-sessions}	{}	{}	2026-12-05 07:36:24.391132+00	root	root@vm	2026-04-07 13:42:30+00	Chris Prather	chris.prather@tamarou.com
+deploy	0d0c296e547099f9f75884c8283a0077920abc8c	seed-registry-storefront-v2	registry	Seed registry tenant storefront with actual data	{seed-registry-storefront}	{}	{}	2026-12-05 07:36:24.451299+00	root	root@vm	2026-04-07 14:44:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	3c41efd35c15d993a9e2b9e7621c7f14de92649e	registry-landing-page-template	registry	Customize registry tenant landing page for Jordan's user journey	{seed-registry-storefront-v2}	{}	{}	2026-12-05 07:36:24.507686+00	root	root@vm	2026-04-11 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	730dfd28d76922a358dc3e5eaeb144725df7111e	fix-utf8-mojibake	registry	Delete DB templates with mojibake so app reimports fixed versions	{registry-landing-page-template}	{}	{}	2026-12-05 07:36:24.564961+00	root	root@vm	2026-04-11 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4a34ed08664b5ae39f7caacd4f663285efb88267	update-registry-landing-copy	registry	Update registry landing page copy and 3x2 card grid	{fix-utf8-mojibake}	{}	{}	2026-12-05 07:36:24.626022+00	root	root@vm	2026-04-11 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	44c65bead55e0a35c5372aa2410a7fe5b3bf0e6b	program-publish-status	registry	Add status to projects and contact_person_id to locations for admin program setup	{summer-camp-module,tenant-domains}	{}	{}	2026-12-05 07:36:24.712182+00	root	root@vm	2026-04-19 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c2d827c1542f2cf88b9769412919a1ee176147e7	enrollment-confirmation-notification-type	registry	Add enrollment_confirmation notification type	{auth-notification-types}	{}	{}	2026-12-05 07:36:24.776763+00	root	root@vm	2026-04-23 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d8dd117aea69688b601f189b8a05f2cc9975b897	webhook-event-dedup	registry	Track processed Stripe webhook event IDs for deduplication	{payments}	{}	{}	2026-12-05 07:36:24.839432+00	root	root@vm	2026-06-01 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	bfb052f4957649f0ccf5c59096ee321a100f2886	enrollment-payment-dedup	registry	Unique index to make paid-enrollment finalization idempotent	{add-payment-to-enrollments}	{}	{}	2026-12-05 07:36:24.905574+00	root	root@vm	2026-06-01 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	e9ff0519934e4fcea62f4734c5b9d3b20c09ef4c	fix-attendance-student-id-fkey	registry	Remove student_id FK from attendance_records to allow polymorphic family_member references	{attendance-tracking}	{}	{}	2026-12-05 07:36:24.966144+00	root	root@vm	2026-06-08 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	3c299ff8324976d192be357e48699e64c975784f	fix-clone-schema-identifier-quoting	registry	Quote dest_schema consistently with quote_ident in clone_schema to support reserved-word schema names	{schema-based-multitennancy}	{}	{}	2026-12-05 07:36:25.037616+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	3207dcbdd391a3113f62367a901b0319137093bc	tenant-stripe-connect	registry	Add per-tenant Stripe Connect account and readiness flags for destination charges	{stripe-subscription-integration}	{}	{}	2026-12-05 07:36:25.106437+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	28e0bf2c6d92e23110f116d7ec4bd11d3a37c607	tenant-scoped-payments	registry	Move payment tables into tenant schemas and repoint enrollments.payment_id FK for tenant-local payment isolation	{payments,installment-payment-schedules,add-payment-to-enrollments,enrollment-payment-dedup,tenant-stripe-connect}	{}	{}	2026-12-05 07:36:25.173984+00	root	root@vm	2026-06-10 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	28d74506683168469a7f47f7ba0500804400ebeb	seed-free-platform-plan	registry	Seed platform-scope Free (0%) fallback plan	{unified-pricing-infrastructure}	{}	{}	2026-12-05 07:36:25.22905+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ab661862f6c5f4126610587fd3e7da46123c2f04	create-default-pricing-relationships	registry	Create active platform relationships so tenant plans are selectable	{remove-pricing-plan-relationship-fields,unified-pricing-infrastructure,seed-free-platform-plan}	{}	{}	2026-12-05 07:36:25.2923+00	root	root@vm	2026-06-13 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	a3a7d4de067885cf24f3b965cee829661b4e7c63	tenant-platform-pricing-plan	registry	Add tenants.platform_pricing_plan_id FK and backfill existing tenants	{create-default-pricing-relationships}	{}	{}	2026-12-05 07:36:25.353926+00	root	root@vm	2026-06-16 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4f5c0e1ad6352f2a79bd35ab6532bea463f381dc	refund-application-fee-config	registry	Declare refund_application_fee on seeded platform + tenant plans	{seed-free-platform-plan}	{}	{}	2026-12-05 07:36:25.421588+00	root	root@vm	2026-07-03 23:09:47+00	Chris Prather	chris.prather@tamarou.com
+deploy	f2e5326eff1970535911be0d1222e035d521c000	suspend-rateless-tenant-plans	registry	Stop offering tenant plans with no resolvable revenue-share rate	{create-default-pricing-relationships}	{}	{}	2026-12-05 07:36:25.487724+00	root	root@vm	2026-08-03 23:18:43+00	Chris Prather	chris.prather@tamarou.com
+deploy	0efcbdec112780d02871150d379f0e2b07264241	pricing-plans-amount-cents	registry	Store pricing_plans money as integer cents; the rate lives only in pricing_configuration	{suspend-rateless-tenant-plans}	{}	{}	2026-12-05 07:36:25.546466+00	root	root@vm	2026-08-06 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d685f3eb74071b32ce295c7722ef57a33c66f5d5	payments-amount-cents	registry	Store payments and payment_items money as integer cents	{pricing-plans-amount-cents}	{}	{}	2026-12-05 07:36:25.611589+00	root	root@vm	2026-08-06 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	723b2c3e0164207d1f004b5584857c3f892cb0cc	schedule-amounts-cents	registry	Store installment schedule money as integer cents	{payments-amount-cents}	{}	{}	2026-12-05 07:36:25.668788+00	root	root@vm	2026-08-06 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	7299cb40a004b6904fadeecd2da45cb01f18da03	refund-amounts-cents	registry	Store refund money as integer cents	{schedule-amounts-cents}	{}	{}	2026-12-05 07:36:25.724731+00	root	root@vm	2026-08-06 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	1e944e76794f6455bcc241ac32a0cf7ad80786f0	drop-installment-schedules	registry	Drop the installment schedule tables from registry and every tenant schema	{schedule-amounts-cents,tenant-scoped-payments}	{}	{}	2026-12-05 07:36:25.782156+00	root	root@vm	2026-08-13 13:50:16+00	Chris Prather	chris.prather@tamarou.com
+deploy	124e93eb6de0fd73c5506f9d21d246c748f42f60	retire-registry-plus-plan	registry	Stop offering the seeded Registry Plus hybrid plan	{suspend-rateless-tenant-plans}	{}	{}	2026-12-05 07:36:25.849539+00	root	root@vm	2026-08-13 14:37:13+00	Chris Prather	chris.prather@tamarou.com
+deploy	51493d6426abe6800146664a09dd14c4845ef24c	webhook-events-processed-at	registry	Add processed_at to registry.webhook_events for received-to-processed latency	{webhook-event-dedup}	{}	{}	2026-12-05 07:36:25.903498+00	root	root@vm	2026-08-15 14:37:28+00	Chris Prather	chris.prather@tamarou.com
+deploy	38dbe5f9ef7655079f93ab63a547b6ae7ea6c022	payments-typed-obligation	registry	Typed columns for the capacity-refund obligation, and a CHECK on payments.status	{refund-amounts-cents}	{}	{}	2026-12-05 07:36:25.973161+00	root	root@vm	2026-08-22 23:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	cd225459045762634487962815fd105ace1caf30	enrollment-reenrol-after-drop	registry	A cancelled enrollment stops occupying its seat, so a dropped child can re-join	{flexible-enrollment-architecture}	{}	{}	2026-12-05 07:36:26.034785+00	root	root@vm	2026-08-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4f4968a7059d18a3163416e0754cd69981058282	set-launch-revenue-share-rate	registry	Move the offered revenue-share plan to the launch rate and mark it as the launch plan	{retire-registry-plus-plan}	{}	{}	2026-12-05 07:36:26.095169+00	root	root@vm	2026-09-04 14:50:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	49f1934e333630282a31ceaf6eeb71898b27d9c5	seed-tier-pricing-options	registry	Put the Solo/Studio/Empire tier model into the plans the signup page renders	{set-launch-revenue-share-rate}	{}	{}	2026-12-05 07:36:26.15461+00	root	root@vm	2026-09-04 16:05:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	0f7d16835c8b41ad227ab66d68c36003de68fc21	clear-template-import-stamps	registry	Drop stamps computed from bytes so the fixed character-based import re-stamps every row	{seed-tier-pricing-options}	{}	{}	2026-12-05 07:36:26.224308+00	root	root@vm	2026-09-13 21:15:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	20680f8b72d460b535289c226047d46b15a1a499	tenant-slug-lowercase	registry	Tenant slugs must be lowercase: clone_schema case-folds an unquoted dest_schema	{clear-template-import-stamps}	{}	{}	2026-12-05 07:36:26.290058+00	root	root@vm	2026-09-14 04:05:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	a7040f956947ab1eaa9b1eb52dac77c768d24082	session-waitlist-toggle	registry	A session can turn its waitlist off, so a full one is simply full	{tenant-slug-lowercase}	{}	{}	2026-12-05 07:36:26.365163+00	root	root@vm	2026-09-24 12:10:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	2a46bba61658475c68afeeaf8a8333220197df38	pricing-plan-versions	registry	Pricing plans become append-only versions, and a charge records the version it used	{session-waitlist-toggle}	{}	{}	2026-12-05 07:36:26.443945+00	root	root@vm	2026-09-26 19:20:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	e5488490cd4c51eeff34b23533b1a576214ba3dc	user-deactivation	registry	A departed staff member can be deactivated, which revokes every way in	{pricing-plan-versions}	{}	{}	2026-12-05 07:36:26.516716+00	root	root@vm	2026-09-27 15:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	3b44ac15d9b45f35b00f7fdcb7bc0455f131f2de	tenant-signup-drop-plan-page	registry	Signup stops asking which plan: everyone starts on the one tier that is on sale	{user-deactivation}	{}	{}	2026-12-05 07:36:26.576045+00	root	root@vm	2026-09-28 17:45:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	5f054736a12b03dd860447d9c5aa4354124fa7fc	tenant-created-from-ip	registry	Record which address provisioned a tenant, so the clone cost can be bounded	{tenant-signup-drop-plan-page}	{}	{}	2026-12-05 07:36:26.637634+00	root	root@vm	2026-09-28 23:20:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	a985ade9d594ea8f7f23d090f87782247ab35b1a	instalments-declared-in-configuration	registry	An instalment offer becomes a declared shape rather than a boolean and a count	{tenant-created-from-ip}	{}	{}	2026-12-05 07:36:26.704863+00	root	root@vm	2026-09-29 17:55:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	8b18333bb7b02f9e0b7b8bd9a06119c2bdae7f29	payments-carry-instalments	registry	A payment can be one instalment of several, recorded at enrolment rather than derived from Stripe	{instalments-declared-in-configuration}	{}	{}	2026-12-05 07:36:26.772638+00	root	root@vm	2026-09-29 19:40:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	482b7ffee557fb56a318a238cad5bfa863c3ebd3	platform-settings	registry	Platform configuration Alex can see and change without a deploy	{payments-carry-instalments}	{}	{}	2026-12-05 07:36:26.834607+00	root	root@vm	2026-09-30 15:45:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	0b109058cb119603bba20014e1c322f8cdbb41bd	magic-link-expiry-one-hour	registry	A magic link lasts an hour rather than a day	{platform-settings}	{}	{}	2026-12-05 07:36:26.909777+00	root	root@vm	2026-10-03 00:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9226348ab8a8de0a5d645aab5a60e085d9e5603e	payments-record-platform-fee	registry	Record what the platform took on a charge, and the plan version it took it under	{magic-link-expiry-one-hour}	{}	{}	2026-12-05 07:36:26.988785+00	root	root@vm	2026-10-05 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	36339a19600bb0603d8b549e379a84d2f4c31770	waitlist-joined-notification-type	registry	A parent who joins a waitlist gets it in writing	{payments-record-platform-fee}	{}	{}	2026-12-05 07:36:27.051493+00	root	root@vm	2026-10-08 17:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4b26e805ef3f76017e8e2f48bb26f096032c5544	domain-notification-types	registry	A tenant hears the outcome of domain verification	{waitlist-joined-notification-type}	{}	{}	2026-12-05 07:36:27.118101+00	root	root@vm	2026-10-10 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	003b7c0f8200f5fd1ec223e09741654ae9662a4a	send-cap-setting	registry	The unverified-tenant send cap is a row Alex can change	{domain-notification-types}	{}	{}	2026-12-05 07:36:27.193433+00	root	root@vm	2026-10-10 19:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9d8ffe01420a63c9d947f43cfd750757da3dcb62	workflow-step-label	registry	A workflow step has a name a person can read, beside the note for developers	{send-cap-setting}	{}	{}	2026-12-05 07:36:27.265351+00	root	root@vm	2026-10-13 16:10:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	61e86b5860902410a8a28e1a212b299689d11a00	collapse-platform-tenant	registry	The platform is one tenant row: the all-zeros row, slug registry	{workflow-step-label}	{}	{}	2026-12-05 07:36:27.341729+00	root	root@vm	2026-11-23 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f4e3c4f22d425732fcbe9751b2cc4f11b83c9b0a	tenant-users-role	registry	A membership carries its own role, so authority is read per tenant	{collapse-platform-tenant}	{}	{}	2026-12-05 07:36:27.41002+00	root	root@vm	2026-11-23 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	b6a2f0778c5f1b8c4f45841129ee9a2d52a1e91a	platform-tenant-unlinks-solo	registry	The platform takes no share of its own sales	{tenant-users-role}	{}	{}	2026-12-05 07:36:27.473729+00	root	root@vm	2026-11-23 20:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ca6fec4debbcbf8af172ae04d882036c4b0d132a	operator-right	registry	The platform tenant holds the operator right as seeded data	{platform-tenant-unlinks-solo}	{}	{}	2026-12-05 07:36:27.533885+00	root	root@vm	2026-11-23 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	98439380cc75400ca65bc48ee27e7f19a20981df	waitlist-offer-notification-types	registry	A parent who opted in hears about a waitlist offer and its expiry	{operator-right}	{}	{}	2026-12-05 07:36:27.592137+00	root	root@vm	2026-11-23 23:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	bea3ff7c2f9ee2383a93a41094664bc77bc8e1d7	tenant-stripe-account-unique	registry	A Stripe account id belongs to one tenant at most	{waitlist-offer-notification-types}	{}	{}	2026-12-05 07:36:27.664291+00	root	root@vm	2026-11-24 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	e8b8d42aaf2238ce300b9a8934a881ddf24eeeb1	webhook-events-connect-payload	registry	Store refund, dispute and customer events from the Connect endpoint for later	{tenant-stripe-account-unique}	{}	{}	2026-12-05 07:36:27.738332+00	root	root@vm	2026-11-24 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	a672b8f94e5d63882b800757856c05f9cd461fec	pricing-plan-rate-check	registry	A plan rate written in SQL is held to the rule PricingPlan->create enforces	{webhook-events-connect-payload}	{}	{}	2026-12-05 07:36:27.821706+00	root	root@vm	2026-11-24 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	47c63377bec3e8cbec9e1027d6b00ebefef03401	payments-platform-fee-refunded	registry	Record how much of the platform fee Stripe reports refunded	{pricing-plan-rate-check}	{}	{}	2026-12-05 07:36:27.904439+00	root	root@vm	2026-11-24 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	25b283927f9405f30b299027f21e58d81f242400	tenant-plan-has-rate	registry	A tenant links only to a platform plan that carries a rate	{payments-platform-fee-refunded}	{}	{}	2026-12-05 07:36:27.984843+00	root	root@vm	2026-11-24 03:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	b1afd3dadcbc64642cf1280bb90f683e3aa7e214	priceops-offer-versions	registry	Resources and offers with append-only versions, immutable once published	{tenant-plan-has-rate}	{}	{}	2026-12-05 07:36:28.073798+00	root	root@vm	2026-11-24 04:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4693a092868c7a89538d03a8d72be9ba8a383922	priceops-offer-policies	registry	Offer versions carry price, units, payment plans, policies and conditions as data	{priceops-offer-versions}	{}	{}	2026-12-05 07:36:28.146308+00	root	root@vm	2026-11-24 05:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9c29b9f3efcea6df803676964f375f39e1b2f9cb	priceops-entitlements	registry	Entitlements record holder, payer, stamped offer version and plan, and in-effect period	{priceops-offer-policies}	{}	{}	2026-12-05 07:36:28.217778+00	root	root@vm	2026-11-24 06:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	44af8b065e0e4213dd2658b391307be392b6330a	priceops-entitlement-one-phase	registry	One schedule phase of an offer in effect at a time per holder, by exclusion constraint	{priceops-entitlements}	{}	{}	2026-12-05 07:36:28.307457+00	root	root@vm	2026-11-24 07:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	7aa55c6bc7e28c6e05f161d2c4b9a0297c54b97c	priceops-entitlement-units	registry	A discrete entitlement holds named units of a finite resource, never past its capacity	{priceops-entitlement-one-phase}	{}	{}	2026-12-05 07:36:28.394606+00	root	root@vm	2026-11-24 07:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f9f623bf03447c600f457a7eda26623fe0261165	priceops-entitlement-lifecycle	registry	An entitlement is active or ended once, with when and why, and links to the payment that created it	{priceops-entitlement-units}	{}	{}	2026-12-05 07:36:28.470418+00	root	root@vm	2026-11-24 08:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f4bafd47b218c3ced235d8f4d268ac6f97e74a11	bootstrap-platform-offers	registry	The bootstrap seeds Solo v1 and the platform's offers to itself, with registry's entitlements	{priceops-entitlement-lifecycle}	{}	{}	2026-12-05 07:36:28.542088+00	root	root@vm	2026-11-24 08:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c10baef3750b3cb270c857057a98d09391b041a9	priceops-occurrence-resources	registry	An occurrence is its own finite resource, and a class offer covers its class's occurrences	{bootstrap-platform-offers}	{}	{}	2026-12-05 07:36:28.607971+00	root	root@vm	2026-11-24 09:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	bc3408ec460bb93f449568284cc0d84a5f9e9ab5	operator-right-entitlement	registry	The platform holds the operator right as an entitlement, and the interim table goes	{priceops-occurrence-resources}	{}	{}	2026-12-05 07:36:28.673475+00	root	root@vm	2026-11-24 09:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c12f623ddfbb54d4c55ae4ec2866f0df51b710ca	self-offer-guard	registry	Only the platform tenant may hold the platform's offers to itself (holder_is_offerer)	{operator-right-entitlement}	{}	{}	2026-12-05 07:36:28.739833+00	root	root@vm	2026-11-24 10:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4b0a66a2145016179573b21f17579912018052d5	platform-entitlement-one-in-effect	registry	A tenant holds one active platform entitlement to payment processing at a time	{self-offer-guard}	{}	{}	2026-12-05 07:36:28.801976+00	root	root@vm	2026-11-24 11:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	53fbbe230350dec54c28791a4e837b9f7cd8f792	platform-entitlement-replaces-plan-link	registry	A tenant's platform fee comes from its platform entitlement, and the plan link is dropped	{platform-entitlement-one-in-effect}	{}	{}	2026-12-05 07:36:28.889959+00	root	root@vm	2026-11-24 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c64592d9d2dde57f3eec4c6ebbb3659cb063743b	offer-publishing-adds-percentage-of-sales	registry	offer-publishing gains a percentage-of-sales payment step; the stored workflow is cleared so import rebuilds it	{platform-entitlement-replaces-plan-link}	{}	{}	2026-12-05 07:36:28.946866+00	root	root@vm	2026-11-24 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f0a4f55ba657aa26ca574bf9ba40872cf441059f	offer-publishing-adds-use-policy	registry	offer-publishing asks for a use policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-percentage-of-sales}	{}	{}	2026-12-05 07:36:29.00828+00	root	root@vm	2026-11-24 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	62388102bfbedfdd7640f8b026241a36b5f57ab5	offer-publishing-adds-resource-step	registry	offer-publishing starts at a resource step, so the stored workflow is cleared for re-import	{offer-publishing-adds-use-policy}	{}	{}	2026-12-05 07:36:29.094058+00	root	root@vm	2026-11-24 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	73a3d860a6912b73de7c53a9a01b84d88cb98c6f	offer-publishing-adds-refund-policy	registry	offer-publishing asks for a refund policy at its own step, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-resource-step}	{}	{}	2026-12-05 07:36:29.155676+00	root	root@vm	2026-11-24 16:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d8a9b842a07bd75be465900ed0d5bb00f05a2fde	offer-publishing-adds-change-policy	registry	offer-publishing asks for a change policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-refund-policy}	{}	{}	2026-12-05 07:36:29.21364+00	root	root@vm	2026-11-24 17:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	48de20285d571433867e32335386b105696fba0e	offer-publishing-adds-expiry-policy	registry	offer-publishing asks for an expiry policy, so the stored workflow is rebuilt from YAML	{offer-publishing-adds-change-policy}	{}	{}	2026-12-05 07:36:29.267274+00	root	root@vm	2026-11-24 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	49a28efbfc9b2d28e6e167b3c4e60a7d416badfc	platform-offer-to-tenants-guard	registry	Registry always keeps a current platform offer to tenants, checked at commit	{offer-publishing-adds-expiry-policy}	{}	{}	2026-12-05 07:36:29.324236+00	root	root@vm	2026-11-24 19:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	cd855e623cbb9cf7e60b1c5d2e3d6a15a6e5d864	platform-offer-resource-keeps-name	registry	The resource a current platform offer to tenants is for keeps its name	{platform-offer-to-tenants-guard}	{}	{}	2026-12-05 07:36:29.387408+00	root	root@vm	2026-11-24 20:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	8ad790e56f462911d4768cd91c094d64343c1e8e	payments-offer-version-stamp	registry	A payment is stamped with the offer version it was sold under, fixed once set	{platform-offer-resource-keeps-name}	{}	{}	2026-12-05 07:36:29.478219+00	root	root@vm	2026-11-24 21:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	abddbe52ed4533f4efc0bb4423aec799763ee573	drop-pricing-relationships	registry	Drop pricing_relationships, its event log and view, and billing_periods from registry and every tenant schema	{payments-offer-version-stamp}	{}	{}	2026-12-05 07:36:29.564597+00	root	root@vm	2026-11-24 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9ec6474834d9d6fc8e43ac0f336626e4d837c222	remove-free-platform-plan	registry	The platform Free plan goes: absence is not zero, so no tenant falls back to 0%	{drop-pricing-relationships}	{}	{}	2026-12-05 07:36:29.655483+00	root	root@vm	2026-11-24 23:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4c1f74488040d08e3d9e72887d056cd5ab60c65f	entitlement-uses	registry	Marking attendance records one use of the entitlement held for that occurrence, with who and when	{remove-free-platform-plan}	{}	{}	2026-12-05 07:36:29.738716+00	root	root@vm	2026-11-25 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	7f159e1fb1795c0da3731556dc2c8c4ffe5d4f33	holds-placed-at	registry	A hold records when it was placed, so a charge can extend it by its own length	{entitlement-uses}	{}	{}	2026-12-05 07:36:29.817116+00	root	root@vm	2026-11-25 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f0fed98016186cb02bfc0481f9e5360d9c621332	entitlement-refunds-per-entitlement	registry	A Stripe refund is recorded once per entitlement, so one refund can be shared among a payment's entitlements	{holds-placed-at}	{}	{}	2026-12-05 07:36:29.903881+00	root	root@vm	2026-11-25 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	2860defe903d61948ef856ce7a5bdd386dcdbda0	retire-unpublished-platform-plans	registry	Studio, Empire, Registry Plus and Standard stop being platform plans: Solo is the one offer	{entitlement-refunds-per-entitlement}	{}	{}	2026-12-05 07:36:29.99817+00	root	root@vm	2026-11-25 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c210cfe77ab168e5efbd5bcd0dcff7bf4d2bc4a6	holds-lifetime	registry	A hold records its placed lifetime, so a charge extends it once and never past twice that	{retire-unpublished-platform-plans}	{}	{}	2026-12-05 07:36:30.059619+00	root	root@vm	2026-11-25 04:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	140a3f0a370b0c376d380c3f46afbb1443facee7	retire-launch-rate-marker	registry	No metadata marker names the plan the platform sells: the quote reads its current published Solo version	{holds-lifetime}	{}	{}	2026-12-05 07:36:30.120471+00	root	root@vm	2026-11-25 05:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	fea14fe6fc7f251f8bdf86a66fb4345a7b7fbbbf	entitlement-stripe-move-adds-dispute-step	registry	entitlement-stripe-move gains its apply-dispute step: the stored workflow is cleared so import rebuilds it	{retire-launch-rate-marker}	{}	{}	2026-12-05 07:36:30.178308+00	root	root@vm	2026-11-25 06:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	67fc57895824976451550fb437a642ca0f07a778	drop-tenant-billing-columns	registry	The platform no longer bills tenants by subscription, so the tenants billing columns go	{entitlement-stripe-move-adds-dispute-step}	{}	{}	2026-12-05 07:36:30.241156+00	root	root@vm	2026-11-25 07:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ad67f3eca9776f5999c39c65df263fdbf4724adb	workflow-roles-data	registry	Who may run a workflow is stored on its row as roles or the public mark, in registry and every tenant schema	{drop-tenant-billing-columns}	{}	{}	2026-12-05 07:36:30.301826+00	root	root@vm	2026-11-25 08:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	dbbc9c8c85556862d3742c17b98211058384d8d9	attendance-check-drops-schedule-next	registry	The attendance check queues its own next run, so the no-op schedule-next step leaves every stored attendance-check workflow	{workflow-roles-data}	{}	{}	2026-12-05 07:36:30.378301+00	root	root@vm	2026-11-25 09:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ad814aaf80548100a79610c9aa3d848555116901	offer-version-resource-set	registry	An offer version may buy a set of resources, frozen at publish, in registry and every tenant schema	{attendance-check-drops-schedule-next}	{}	{}	2026-12-05 07:36:30.461008+00	root	root@vm	2026-11-25 10:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ac0e104c608ea826e424a905464b7fb7bbf5f66a	workflow-run-entitlements	registry	The right to run a workflow is an entitlement from registry: registry holds one per workflow; one in effect per holder and workflow	{offer-version-resource-set}	{}	{}	2026-12-05 07:36:30.544451+00	root	root@vm	2026-11-25 11:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c4577f9ed002d22ef252cde75c41fef3d61212e0	location-time-zone	registry	Each location records its IANA time zone, so an occurrence reads its local start and date there	{workflow-run-entitlements}	{}	{}	2026-12-05 07:36:30.628461+00	root	root@vm	2026-11-25 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	555dfe51268290f1d67b6a9afd2bc657dc3a6e48	entitlement-terms-version	registry	Each entitlement records the /terms version its booker agreed to, set only at insert, in registry and every tenant schema	{location-time-zone}	{}	{}	2026-12-05 07:36:30.70882+00	root	root@vm	2026-11-25 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d37b390cab22dfc0184121debf99110ed1c70e53	solo-grants-workflow-set	registry	Solo v2 supersedes the unheld v1 on its terms; its stored set grants payment processing and every shipped workflow's run right	{entitlement-terms-version}	{}	{}	2026-12-05 07:36:30.797395+00	root	root@vm	2026-11-26 00:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	e457e55538adbe6fca95c5612401000fa7b33f50	registry-run-right-at-import	registry	registry holds the run right to each workflow imported into it, at import, and to any imported since workflow-run-entitlements	{solo-grants-workflow-set}	{}	{}	2026-12-05 07:36:30.857634+00	root	root@vm	2026-11-26 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	7ff2f2f6f557429c874e03b97ba70a6832c0d2f0	template-editor-admin-only	registry	Every stored template-editor workflow is admin only, as its YAML declares: saved template text runs as Perl on the server	{registry-run-right-at-import}	{}	{}	2026-12-05 07:36:30.916495+00	root	root@vm	2026-11-26 22:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f6d351ef0625ac816b0c5c8af9e8c114f47a8a80	solo-grants-session-workflows	registry	Solo v3 lists v2's set plus the four session workflows' run rights; each active v2 holder moves onto it on identical terms	{template-editor-admin-only}	{}	{}	2026-12-05 07:36:30.998603+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	3a2b3f6f7c975fad6bd6ebf6cf6f1a29d9126bf3	session-resources	registry	A session is one finite resource whose days are its events; a finite resource may keep a queue waitlist, in registry and every tenant schema	{solo-grants-session-workflows}	{}	{}	2026-12-05 07:36:31.066918+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	1fc697a1697ca1691fd16713ed3f44f3c69bdb7d	priceops-session-vocabulary	registry	Offer versions declare approval, change targets and price difference, make-ups, missed payment, and the sibling (offer_ids?) and early-bird conditions; the singular sibling shape is retired	{session-resources}	{}	{}	2026-12-05 07:36:31.133597+00	root	root@vm	2026-11-27 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	ef54a8998315efad90d1d17e28655804ae89c02d	entitlement-past-due-and-transfer	registry	An entitlement can be past due (a flag), end unpaid or transferred, link the one it was transferred from; payments name their entitlement	{priceops-session-vocabulary}	{}	{}	2026-12-05 07:36:31.202363+00	root	root@vm	2026-11-27 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	92b24fc832c751c3e379f8f5ee39b197ef0e003a	entitlement-uses-per-day	registry	A use is a present or absent mark of one day, an occurrence's event or a session's day, in registry and every tenant schema; an absence may link its make-up credit	{entitlement-past-due-and-transfer}	{}	{}	2026-12-05 07:36:31.271555+00	root	root@vm	2026-11-27 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	f1efe1aba6ecc1aeceff4dd1c3d00a01390fe10a	waitlist-entries	registry	A session resource's waitlist is a first-come queue of children, in registry and every tenant schema	{entitlement-uses-per-day}	{}	{}	2026-12-05 07:36:31.344041+00	root	root@vm	2026-11-27 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	289d691cfe2233b10e76ddb5da8855573e65716a	instalment-payment-plans	registry	Instalments are a payment plan kind (count, cadence, optional surcharge); a version offering them is published only with a missed_payment policy, in registry and every tenant schema	{waitlist-entries}	{}	{}	2026-12-05 07:36:31.419454+00	root	root@vm	2026-11-27 16:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4bacd8baf5a866d87fc5edf3508822d0803d7b8b	entitlement-requests	registry	A refund or change whose policy needs approval is a request an admin decides once, in registry and every tenant schema	{instalment-payment-plans}	{}	{}	2026-12-05 07:36:31.48251+00	root	root@vm	2026-11-27 17:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	11e424ad0d774c0125663cc2fce23c808ce35330	parallel-session-days	registry	Two sessions of one program may share a location and start: session days are unique per session and instant, other events per program, location and time, in registry and every tenant schema	{entitlement-requests}	{}	{}	2026-12-05 07:36:31.542612+00	root	root@vm	2026-11-27 17:30:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	8e9e120f4debf9b877d91a67333f4ef3cb1d0c8c	offer-publishing-asks-approval	registry	offer-publishing and in-studio-class-setup ask for approval, change targets, price difference and make-ups; registry's stored copies are cleared so import rebuilds them	{parallel-session-days}	{}	{}	2026-12-05 07:36:31.639066+00	root	root@vm	2026-11-27 18:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	952cbce5312b577296dd089916345a46f0931db9	payments-status-adds-cancelled	registry	A payment can be cancelled: an instalment row nothing will bill once its schedule is cancelled, in registry and every tenant schema	{offer-publishing-asks-approval}	{}	{}	2026-12-05 07:36:31.726736+00	root	root@vm	2026-11-28 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	e79111c004df75507ff3bed5723c92c2c8671c34	entitlement-change-adds-destination	registry	A change picks its destination in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{payments-status-adds-cancelled}	{}	{}	2026-12-05 07:36:31.787876+00	root	root@vm	2026-11-29 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	97e97bc5542edc8e579815ba2484a8f846dba134	entitlement-refunds-name-their-payment	registry	A refund recorded against an entitlement names the payment it returned money on, in registry and every tenant schema	{entitlement-change-adds-destination}	{}	{}	2026-12-05 07:36:31.860067+00	root	root@vm	2026-11-30 12:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	4c8036a9097644286bc68e1f959b9c8c728a37fd	entitlement-change-adds-decide	registry	A change decides its price difference in its own step: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{entitlement-refunds-name-their-payment}	{}	{}	2026-12-05 07:36:31.926571+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	de5b5e62828dee6a159079ae35348ad77499b948	entitlement-refund-adds-approval	registry	A refund whose policy needs approval waits for an admin: the stored entitlement-refund workflow is cleared so import rebuilds it, in registry only	{entitlement-change-adds-decide}	{}	{}	2026-12-05 07:36:32.000072+00	root	root@vm	2026-11-30 13:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d6d73ab91539a193b53ded6e0bf0d2dc9c713f35	entitlement-requests-adds-moot	registry	A request whose booking ended or whose run finished before an admin decided becomes moot, in registry and every tenant schema	{entitlement-refund-adds-approval}	{}	{}	2026-12-05 07:36:32.0596+00	root	root@vm	2026-11-30 14:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	056653080f1b04181cdfee3fa655deeff7ad3169	entitlement-change-adds-approval	registry	A change whose policy needs approval waits for an admin: the stored entitlement-change workflow is cleared so import rebuilds it, in registry only	{entitlement-requests-adds-moot}	{}	{}	2026-12-05 07:36:32.115778+00	root	root@vm	2026-11-30 15:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c60d49da268b19878952e993d87a8d1991c85787	waitlist-offer-lapse-notification-types	registry	The queue's offer and its lapse are their own notification types, apart from the old model's	{entitlement-change-adds-approval}	{}	{}	2026-12-05 07:36:32.172985+00	root	root@vm	2026-12-03 19:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	d06db825aac19d0762b5f6e9eff73d309b754e26	entitlement-uses-credit-only-absent	registry	Only an absence may name the make-up credit it earned, in registry and every tenant schema	{waitlist-offer-lapse-notification-types}	{}	{}	2026-12-05 07:36:32.261478+00	root	root@vm	2026-12-04 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	entitlement-expired-can-be-refunded	registry	A booking that expired may still be refunded or lose a dispute, keeping its period, in registry and every tenant schema	{entitlement-uses-credit-only-absent}	{}	{}	2026-12-05 07:36:32.331955+00	root	root@vm	2026-12-04 03:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	c2dfc929adf63935b809f0c6ac8bdefc04bce97a	retire-old-workflows	registry	The old camp, pricing-plan, session and drop/transfer workflows go from registry and every tenant; Solo v4 lists none of their run rights and each v3 holder moves onto it on identical terms	{entitlement-expired-can-be-refunded}	{}	{}	2026-12-05 07:36:32.411827+00	root	root@vm	2026-12-05 01:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9dbabc5082f6a7e54dc48f2460aa11eecd042641	drop-old-after-school-tables	registry	The old enrollment, session, waitlist, attendance, drop/transfer, payment-item and pricing-plan tables go from registry and every tenant schema, with their triggers and the waitlist position function	{retire-old-workflows}	{}	{}	2026-12-05 07:36:32.494037+00	root	root@vm	2026-12-05 02:00:00+00	Chris Prather	chris.prather@tamarou.com
+deploy	9bc75ef2baeba13707247aef39ca14a245743584	retire-registry-storefront-session	registry	Registry's tiny-art-empire storefront project and its registration event go, and registry's program types lose the unused enrollment_rules and default_price keys	{drop-old-after-school-tables}	{}	{}	2026-12-05 07:36:32.576498+00	root	root@vm	2026-12-05 03:00:00+00	Chris Prather	chris.prather@tamarou.com
 \.
 
 
@@ -4191,7 +3929,7 @@ deploy	2b50cbd67355a3f1d1d7fae7a6dd8040e7551e03	entitlement-expired-can-be-refun
 --
 
 COPY sqitch.projects (project, uri, created_at, creator_name, creator_email) FROM stdin;
-registry	\N	2026-12-04 03:39:23.329968+00	root	root@vm
+registry	\N	2026-12-05 07:36:21.688031+00	root	root@vm
 \.
 
 
@@ -4200,7 +3938,7 @@ registry	\N	2026-12-04 03:39:23.329968+00	root	root@vm
 --
 
 COPY sqitch.releases (version, installed_at, installer_name, installer_email) FROM stdin;
-1.1	2026-12-04 03:39:23.329014+00	root	root@vm
+1.1	2026-12-05 07:36:21.686899+00	root	root@vm
 \.
 
 
@@ -4210,6 +3948,14 @@ COPY sqitch.releases (version, installed_at, installer_name, installer_email) FR
 
 COPY sqitch.tags (tag_id, tag, project, change_id, note, committed_at, committer_name, committer_email, planned_at, planner_name, planner_email) FROM stdin;
 \.
+
+
+--
+-- Name: old_after_school_shapes old_after_school_shapes_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.old_after_school_shapes
+    ADD CONSTRAINT old_after_school_shapes_pkey PRIMARY KEY (schema_name, seq);
 
 
 --
@@ -4226,38 +3972,6 @@ ALTER TABLE ONLY registry.api_keys
 
 ALTER TABLE ONLY registry.api_keys
     ADD CONSTRAINT api_keys_pkey PRIMARY KEY (id);
-
-
---
--- Name: attendance_records attendance_records_event_id_student_id_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.attendance_records
-    ADD CONSTRAINT attendance_records_event_id_student_id_key UNIQUE (event_id, student_id);
-
-
---
--- Name: attendance_records attendance_records_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.attendance_records
-    ADD CONSTRAINT attendance_records_pkey PRIMARY KEY (id);
-
-
---
--- Name: drop_requests drop_requests_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.drop_requests
-    ADD CONSTRAINT drop_requests_pkey PRIMARY KEY (id);
-
-
---
--- Name: enrollments enrollments_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_pkey PRIMARY KEY (id);
 
 
 --
@@ -4533,14 +4247,6 @@ ALTER TABLE ONLY registry.passkeys
 
 
 --
--- Name: payment_items payment_items_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.payment_items
-    ADD CONSTRAINT payment_items_pkey PRIMARY KEY (id);
-
-
---
 -- Name: payments payments_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
 --
 
@@ -4554,14 +4260,6 @@ ALTER TABLE ONLY registry.payments
 
 ALTER TABLE ONLY registry.platform_settings
     ADD CONSTRAINT platform_settings_pkey PRIMARY KEY (key);
-
-
---
--- Name: pricing_plans pricing_plans_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.pricing_plans
-    ADD CONSTRAINT pricing_plans_pkey PRIMARY KEY (id);
 
 
 --
@@ -4618,62 +4316,6 @@ ALTER TABLE ONLY registry.resources
 
 ALTER TABLE ONLY registry.resources
     ADD CONSTRAINT resources_pkey PRIMARY KEY (id);
-
-
---
--- Name: session_events session_events_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_events
-    ADD CONSTRAINT session_events_pkey PRIMARY KEY (id);
-
-
---
--- Name: session_events session_events_session_id_event_id_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_events
-    ADD CONSTRAINT session_events_session_id_event_id_key UNIQUE (session_id, event_id);
-
-
---
--- Name: session_teachers session_teachers_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_teachers
-    ADD CONSTRAINT session_teachers_pkey PRIMARY KEY (id);
-
-
---
--- Name: session_teachers session_teachers_session_id_teacher_id_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_teachers
-    ADD CONSTRAINT session_teachers_session_id_teacher_id_key UNIQUE (session_id, teacher_id);
-
-
---
--- Name: sessions sessions_name_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.sessions
-    ADD CONSTRAINT sessions_name_key UNIQUE (name);
-
-
---
--- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.sessions
-    ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
-
-
---
--- Name: sessions sessions_slug_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.sessions
-    ADD CONSTRAINT sessions_slug_key UNIQUE (slug);
 
 
 --
@@ -4765,14 +4407,6 @@ ALTER TABLE ONLY registry.tenants
 
 
 --
--- Name: transfer_requests transfer_requests_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.transfer_requests
-    ADD CONSTRAINT transfer_requests_pkey PRIMARY KEY (id);
-
-
---
 -- Name: user_preferences user_preferences_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
 --
 
@@ -4826,22 +4460,6 @@ ALTER TABLE ONLY registry.users
 
 ALTER TABLE ONLY registry.waitlist_entries
     ADD CONSTRAINT waitlist_entries_pkey PRIMARY KEY (id);
-
-
---
--- Name: waitlist waitlist_pkey; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_pkey PRIMARY KEY (id);
-
-
---
--- Name: waitlist waitlist_session_id_student_id_key; Type: CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_session_id_student_id_key UNIQUE (session_id, student_id);
 
 
 --
@@ -4981,20 +4599,6 @@ ALTER TABLE ONLY sqitch.tags
 
 
 --
--- Name: enrollments_payment_dedup; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE UNIQUE INDEX enrollments_payment_dedup ON registry.enrollments USING btree (session_id, student_id, payment_id) WHERE (payment_id IS NOT NULL);
-
-
---
--- Name: enrollments_session_student_type_live; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE UNIQUE INDEX enrollments_session_student_type_live ON registry.enrollments USING btree (session_id, student_id, student_type) WHERE (status IS DISTINCT FROM 'cancelled'::text);
-
-
---
 -- Name: entitlement_requests_created_at_id_idx; Type: INDEX; Schema: registry; Owner: postgres
 --
 
@@ -5041,132 +4645,6 @@ CREATE INDEX idx_api_keys_key_hash ON registry.api_keys USING btree (key_hash);
 --
 
 CREATE INDEX idx_api_keys_user_id ON registry.api_keys USING btree (user_id);
-
-
---
--- Name: idx_attendance_event_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_event_id ON registry.attendance_records USING btree (event_id);
-
-
---
--- Name: idx_attendance_event_student; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_event_student ON registry.attendance_records USING btree (event_id, student_id);
-
-
---
--- Name: idx_attendance_family_member_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_family_member_id ON registry.attendance_records USING btree (family_member_id);
-
-
---
--- Name: idx_attendance_marked_at; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_marked_at ON registry.attendance_records USING btree (marked_at);
-
-
---
--- Name: idx_attendance_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_status ON registry.attendance_records USING btree (status);
-
-
---
--- Name: idx_attendance_student_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_attendance_student_id ON registry.attendance_records USING btree (student_id);
-
-
---
--- Name: idx_drop_requests_enrollment_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_drop_requests_enrollment_id ON registry.drop_requests USING btree (enrollment_id);
-
-
---
--- Name: idx_drop_requests_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_drop_requests_status ON registry.drop_requests USING btree (status);
-
-
---
--- Name: idx_enrollments_created_at; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_created_at ON registry.enrollments USING btree (created_at);
-
-
---
--- Name: idx_enrollments_dashboard; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_dashboard ON registry.enrollments USING btree (status, created_at) WHERE (status = ANY (ARRAY['active'::text, 'pending'::text]));
-
-
---
--- Name: idx_enrollments_drop_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_drop_status ON registry.enrollments USING btree (status) WHERE (drop_reason IS NOT NULL);
-
-
---
--- Name: idx_enrollments_family_member_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_family_member_id ON registry.enrollments USING btree (family_member_id);
-
-
---
--- Name: idx_enrollments_parent_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_parent_id ON registry.enrollments USING btree (parent_id);
-
-
---
--- Name: idx_enrollments_payment_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_payment_id ON registry.enrollments USING btree (payment_id);
-
-
---
--- Name: idx_enrollments_session_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_session_id ON registry.enrollments USING btree (session_id);
-
-
---
--- Name: idx_enrollments_session_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_session_status ON registry.enrollments USING btree (session_id, status);
-
-
---
--- Name: idx_enrollments_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_status ON registry.enrollments USING btree (status);
-
-
---
--- Name: idx_enrollments_student_type; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_enrollments_student_type ON registry.enrollments USING btree (student_type);
 
 
 --
@@ -5422,13 +4900,6 @@ CREATE INDEX idx_passkeys_user_id ON registry.passkeys USING btree (user_id);
 
 
 --
--- Name: idx_payment_items_payment_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_payment_items_payment_id ON registry.payment_items USING btree (payment_id);
-
-
---
 -- Name: idx_payments_created_at; Type: INDEX; Schema: registry; Owner: postgres
 --
 
@@ -5506,48 +4977,6 @@ CREATE INDEX idx_projects_slug ON registry.projects USING btree (slug);
 
 
 --
--- Name: idx_session_teachers_created_at; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_session_teachers_created_at ON registry.session_teachers USING btree (created_at);
-
-
---
--- Name: idx_session_teachers_session_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_session_teachers_session_id ON registry.session_teachers USING btree (session_id);
-
-
---
--- Name: idx_session_teachers_teacher_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_session_teachers_teacher_id ON registry.session_teachers USING btree (teacher_id);
-
-
---
--- Name: idx_sessions_created_at; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_sessions_created_at ON registry.sessions USING btree (created_at);
-
-
---
--- Name: idx_sessions_name; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_sessions_name ON registry.sessions USING btree (name);
-
-
---
--- Name: idx_sessions_slug; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_sessions_slug ON registry.sessions USING btree (slug);
-
-
---
 -- Name: idx_subscription_events_status; Type: INDEX; Schema: registry; Owner: postgres
 --
 
@@ -5587,20 +5016,6 @@ CREATE INDEX idx_tenant_domains_tenant_id ON registry.tenant_domains USING btree
 --
 
 CREATE INDEX idx_tenants_created_from_ip_created_at ON registry.tenants USING btree (created_from_ip, created_at);
-
-
---
--- Name: idx_transfer_requests_enrollment_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_transfer_requests_enrollment_id ON registry.transfer_requests USING btree (enrollment_id);
-
-
---
--- Name: idx_transfer_requests_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_transfer_requests_status ON registry.transfer_requests USING btree (status);
 
 
 --
@@ -5653,62 +5068,6 @@ CREATE INDEX idx_users_deactivated_at ON registry.users USING btree (deactivated
 
 
 --
--- Name: idx_waitlist_active; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_active ON registry.waitlist USING btree (session_id, "position") WHERE (status = ANY (ARRAY['waiting'::text, 'offered'::text]));
-
-
---
--- Name: idx_waitlist_expires_at; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_expires_at ON registry.waitlist USING btree (expires_at) WHERE (expires_at IS NOT NULL);
-
-
---
--- Name: idx_waitlist_family_member_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_family_member_id ON registry.waitlist USING btree (family_member_id);
-
-
---
--- Name: idx_waitlist_parent_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_parent_id ON registry.waitlist USING btree (parent_id);
-
-
---
--- Name: idx_waitlist_position; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_position ON registry.waitlist USING btree (session_id, "position");
-
-
---
--- Name: idx_waitlist_session_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_session_id ON registry.waitlist USING btree (session_id);
-
-
---
--- Name: idx_waitlist_status; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_status ON registry.waitlist USING btree (status);
-
-
---
--- Name: idx_waitlist_student_id; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX idx_waitlist_student_id ON registry.waitlist USING btree (student_id);
-
-
---
 -- Name: location_address_gin; Type: INDEX; Schema: registry; Owner: postgres
 --
 
@@ -5720,27 +5079,6 @@ CREATE INDEX location_address_gin ON registry.locations USING gin (address_info)
 --
 
 CREATE UNIQUE INDEX offer_versions_one_current_per_offer ON registry.offer_versions USING btree (offer_id) WHERE ((published_at IS NOT NULL) AND (superseded_at IS NULL));
-
-
---
--- Name: payment_items_pricing_plan_id_idx; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE INDEX payment_items_pricing_plan_id_idx ON registry.payment_items USING btree (pricing_plan_id) WHERE (pricing_plan_id IS NOT NULL);
-
-
---
--- Name: pricing_plans_family_version_key; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE UNIQUE INDEX pricing_plans_family_version_key ON registry.pricing_plans USING btree (plan_family_id, version);
-
-
---
--- Name: pricing_plans_one_current_per_family; Type: INDEX; Schema: registry; Owner: postgres
---
-
-CREATE UNIQUE INDEX pricing_plans_one_current_per_family ON registry.pricing_plans USING btree (plan_family_id) WHERE (superseded_at IS NULL);
 
 
 --
@@ -5891,20 +5229,6 @@ CREATE TRIGGER payments_offer_version_stamp BEFORE UPDATE OF offer_version_id ON
 
 
 --
--- Name: pricing_plans pricing_plans_family_default; Type: TRIGGER; Schema: registry; Owner: postgres
---
-
-CREATE TRIGGER pricing_plans_family_default BEFORE INSERT ON registry.pricing_plans FOR EACH ROW EXECUTE FUNCTION registry.pricing_plan_family_default();
-
-
---
--- Name: pricing_plans pricing_plans_terms_immutable; Type: TRIGGER; Schema: registry; Owner: postgres
---
-
-CREATE TRIGGER pricing_plans_terms_immutable BEFORE UPDATE ON registry.pricing_plans FOR EACH ROW EXECUTE FUNCTION registry.pricing_plan_terms_immutable();
-
-
---
 -- Name: resources resources_keep_platform_offer_name; Type: TRIGGER; Schema: registry; Owner: postgres
 --
 
@@ -5923,13 +5247,6 @@ CREATE TRIGGER resources_session_day_has_no_occurrence BEFORE INSERT OR UPDATE O
 --
 
 CREATE TRIGGER tenant_domains_updated_at BEFORE UPDATE ON registry.tenant_domains FOR EACH ROW EXECUTE FUNCTION registry.tenant_domains_updated_at();
-
-
---
--- Name: attendance_records update_attendance_records_updated_at; Type: TRIGGER; Schema: registry; Owner: postgres
---
-
-CREATE TRIGGER update_attendance_records_updated_at BEFORE UPDATE ON registry.attendance_records FOR EACH ROW EXECUTE FUNCTION registry.update_updated_at_column();
 
 
 --
@@ -5982,13 +5299,6 @@ CREATE TRIGGER update_user_preferences_updated_at BEFORE UPDATE ON registry.user
 
 
 --
--- Name: waitlist update_waitlist_updated_at; Type: TRIGGER; Schema: registry; Owner: postgres
---
-
-CREATE TRIGGER update_waitlist_updated_at BEFORE UPDATE ON registry.waitlist FOR EACH ROW EXECUTE FUNCTION registry.update_updated_at_column();
-
-
---
 -- Name: workflows workflow_registry_run_right; Type: TRIGGER; Schema: registry; Owner: postgres
 --
 
@@ -6001,102 +5311,6 @@ CREATE TRIGGER workflow_registry_run_right AFTER INSERT ON registry.workflows FO
 
 ALTER TABLE ONLY registry.api_keys
     ADD CONSTRAINT api_keys_user_id_fkey FOREIGN KEY (user_id) REFERENCES registry.users(id) ON DELETE CASCADE;
-
-
---
--- Name: attendance_records attendance_records_event_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.attendance_records
-    ADD CONSTRAINT attendance_records_event_id_fkey FOREIGN KEY (event_id) REFERENCES registry.events(id);
-
-
---
--- Name: attendance_records attendance_records_family_member_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.attendance_records
-    ADD CONSTRAINT attendance_records_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id);
-
-
---
--- Name: attendance_records attendance_records_marked_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.attendance_records
-    ADD CONSTRAINT attendance_records_marked_by_fkey FOREIGN KEY (marked_by) REFERENCES registry.users(id);
-
-
---
--- Name: drop_requests drop_requests_enrollment_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.drop_requests
-    ADD CONSTRAINT drop_requests_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES registry.enrollments(id);
-
-
---
--- Name: drop_requests drop_requests_processed_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.drop_requests
-    ADD CONSTRAINT drop_requests_processed_by_fkey FOREIGN KEY (processed_by) REFERENCES registry.users(id);
-
-
---
--- Name: drop_requests drop_requests_requested_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.drop_requests
-    ADD CONSTRAINT drop_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES registry.users(id);
-
-
---
--- Name: enrollments enrollments_dropped_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_dropped_by_fkey FOREIGN KEY (dropped_by) REFERENCES registry.users(id);
-
-
---
--- Name: enrollments enrollments_family_member_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id);
-
-
---
--- Name: enrollments enrollments_parent_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES registry.users(id);
-
-
---
--- Name: enrollments enrollments_payment_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES registry.payments(id);
-
-
---
--- Name: enrollments enrollments_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id);
-
-
---
--- Name: enrollments enrollments_transfer_to_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.enrollments
-    ADD CONSTRAINT enrollments_transfer_to_session_id_fkey FOREIGN KEY (transfer_to_session_id) REFERENCES registry.sessions(id);
 
 
 --
@@ -6428,14 +5642,6 @@ ALTER TABLE ONLY registry.passkeys
 
 
 --
--- Name: payment_items payment_items_payment_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.payment_items
-    ADD CONSTRAINT payment_items_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES registry.payments(id) ON DELETE CASCADE;
-
-
---
 -- Name: payments payments_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
 --
 
@@ -6476,38 +5682,6 @@ ALTER TABLE ONLY registry.resources
 
 
 --
--- Name: session_events session_events_event_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_events
-    ADD CONSTRAINT session_events_event_id_fkey FOREIGN KEY (event_id) REFERENCES registry.events(id);
-
-
---
--- Name: session_events session_events_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_events
-    ADD CONSTRAINT session_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id);
-
-
---
--- Name: session_teachers session_teachers_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_teachers
-    ADD CONSTRAINT session_teachers_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id);
-
-
---
--- Name: session_teachers session_teachers_teacher_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.session_teachers
-    ADD CONSTRAINT session_teachers_teacher_id_fkey FOREIGN KEY (teacher_id) REFERENCES registry.users(id);
-
-
---
 -- Name: subscription_events subscription_events_tenant_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
 --
 
@@ -6545,38 +5719,6 @@ ALTER TABLE ONLY registry.tenant_users
 
 ALTER TABLE ONLY registry.tenant_users
     ADD CONSTRAINT tenant_users_user_id_fkey FOREIGN KEY (user_id) REFERENCES registry.users(id);
-
-
---
--- Name: transfer_requests transfer_requests_enrollment_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.transfer_requests
-    ADD CONSTRAINT transfer_requests_enrollment_id_fkey FOREIGN KEY (enrollment_id) REFERENCES registry.enrollments(id);
-
-
---
--- Name: transfer_requests transfer_requests_processed_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.transfer_requests
-    ADD CONSTRAINT transfer_requests_processed_by_fkey FOREIGN KEY (processed_by) REFERENCES registry.users(id);
-
-
---
--- Name: transfer_requests transfer_requests_requested_by_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.transfer_requests
-    ADD CONSTRAINT transfer_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES registry.users(id);
-
-
---
--- Name: transfer_requests transfer_requests_target_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.transfer_requests
-    ADD CONSTRAINT transfer_requests_target_session_id_fkey FOREIGN KEY (target_session_id) REFERENCES registry.sessions(id);
 
 
 --
@@ -6633,38 +5775,6 @@ ALTER TABLE ONLY registry.waitlist_entries
 
 ALTER TABLE ONLY registry.waitlist_entries
     ADD CONSTRAINT waitlist_entries_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES registry.workflow_runs(id);
-
-
---
--- Name: waitlist waitlist_family_member_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_family_member_id_fkey FOREIGN KEY (family_member_id) REFERENCES registry.family_members(id);
-
-
---
--- Name: waitlist waitlist_location_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_location_id_fkey FOREIGN KEY (location_id) REFERENCES registry.locations(id);
-
-
---
--- Name: waitlist waitlist_parent_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES registry.users(id);
-
-
---
--- Name: waitlist waitlist_session_id_fkey; Type: FK CONSTRAINT; Schema: registry; Owner: postgres
---
-
-ALTER TABLE ONLY registry.waitlist
-    ADD CONSTRAINT waitlist_session_id_fkey FOREIGN KEY (session_id) REFERENCES registry.sessions(id);
 
 
 --

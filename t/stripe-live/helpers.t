@@ -20,7 +20,6 @@ use Test::Registry::StripeConfirm;
 use Test::Registry::StripeWebhook;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
-use Registry::DAO::Family;
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 
@@ -107,67 +106,35 @@ subtest 'StripeWebhook: post_succeeded finalizes payment and deduplicates' => su
     $t->app->helper(dao => sub { $dao });
 
     # Seed minimal data -- mirrors payment-intent-webhook.t
-    my $loc = $dao->create(Location => { time_zone => 'America/New_York',
-        name => 'Helper Studio', slug => 'helper-studio',
-        address_info => {}, metadata => {},
-    });
-    my $prog = $dao->create(Project => {
-        status => 'published', name => 'Helper Camp',
-        program_type_slug => 'summer-camp', metadata => {},
-    });
-    my $teacher = $dao->create(User => {
-        username  => 'helper_teacher', name => 'T',
-        user_type => 'staff', email => 'ht@test.local',
-    });
-    my $session = $dao->create(Session => {
-        name => 'Helper Week', start_date => '2026-01-01', end_date => '2026-12-31',
-        status => 'published', capacity => 10, metadata => {},
-    });
-    my $event = $dao->create(Event => {
-        time => '2026-06-15 09:00:00', duration => 60,
-        location_id => $loc->id, project_id => $prog->id,
-        teacher_id  => $teacher->id, capacity => 10, metadata => {},
-    });
-    $session->add_events($db, $event->id);
-
     my $parent = $dao->create(User => {
         username  => 'helper_parent', name => 'HP',
         user_type => 'parent', email => 'hp@test.local',
     });
-    my $child = Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => 'Helper Kid', birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
-    });
-
     my $payment = Registry::DAO::Payment->create($db, {
         user_id      => $parent->id,
         amount_cents => 500,
         status       => 'pending',
-        metadata => {
-            enrollment_items => [ { session_id => $session->id, child_id => $child->id } ],
-            tenant_slug      => undef,
-        },
+        metadata     => { tenant_slug => undef },
     });
 
     # Only the intent Registry stored settles a payment.
     $db->update('payments', { stripe_payment_intent_id => 'pi_helper_fake_001' },
         { id => $payment->id });
 
-    my sub enrollment_count {
-        scalar @{ $db->select('enrollments', '*', { payment_id => $payment->id })->hashes };
+    my sub completed_at {
+        $db->select('payments', ['completed_at'], { id => $payment->id })->hash->{completed_at};
     }
 
-    # First delivery: should finalize enrollment and mark payment completed.
+    # First delivery: should mark the payment completed.
     my $event_id = sprintf('evt_helper_dedup_%d_%d', time(), $$);
     Test::Registry::StripeWebhook::post_succeeded(
         $t, $payment->id, undef, 'pi_helper_fake_001',
         event_id => $event_id,
     )->status_is(200, 'first webhook delivery returns 200');
 
-    is enrollment_count(), 1, 'enrollment created after first delivery';
-
     my $refreshed = Registry::DAO::Payment->find($db, { id => $payment->id });
     is $refreshed->status, 'completed', 'payment marked completed';
+    my $stamped = completed_at();
 
     # Replay the identical event_id: dedup ledger must absorb it.
     Test::Registry::StripeWebhook::post_succeeded(
@@ -175,7 +142,7 @@ subtest 'StripeWebhook: post_succeeded finalizes payment and deduplicates' => su
         event_id => $event_id,
     )->status_is(200, 'replay of same event_id returns 200');
 
-    is enrollment_count(), 1, 'replay deduped -- still exactly one enrollment';
+    is completed_at(), $stamped, 'replay deduped -- the payment is not completed again';
 };
 
 # ---------------------------------------------------------------------------

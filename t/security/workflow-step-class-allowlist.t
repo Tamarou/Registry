@@ -16,7 +16,7 @@ subtest 'is_allowed accepts shipped step classes and refuses everything else' =>
     ok Registry::WorkflowStepClasses::is_allowed($_), "$_ is allowed"
       for qw(
       Registry::DAO::WorkflowStep
-      Registry::DAO::WorkflowSteps::Payment
+      Registry::DAO::WorkflowSteps::OneTimePayment
       Registry::DAO::WorkflowSteps::AttendanceCheck::UpcomingEventProcessor
     );
 
@@ -30,11 +30,11 @@ subtest 'is_allowed accepts shipped step classes and refuses everything else' =>
 };
 
 # Perl's `$` matches before a trailing newline, so a pattern anchored with it
-# would let "Registry::DAO::WorkflowSteps::Payment\n" through -- and that string,
+# would let "Registry::DAO::WorkflowSteps::OneTimePayment\n" through -- and that string,
 # interpolated into a require, is no longer the class it looks like.
 subtest 'a shipped class name with a trailing newline is refused' => sub {
-    ok !Registry::WorkflowStepClasses::is_allowed("Registry::DAO::WorkflowSteps::Payment\n"),
-      'Payment with a trailing newline is refused';
+    ok !Registry::WorkflowStepClasses::is_allowed("Registry::DAO::WorkflowSteps::OneTimePayment\n"),
+      'OneTimePayment with a trailing newline is refused';
     ok !Registry::WorkflowStepClasses::is_allowed("Registry::DAO::WorkflowStep\n"),
       'the base class with a trailing newline is refused';
 };
@@ -45,15 +45,15 @@ subtest 'lookalike class names are refused without warnings' => sub {
 
     ok !Registry::WorkflowStepClasses::is_allowed($_->[0]), "$_->[1] is refused"
       for (
-        [ 'Registry::DAO::WorkflowSteps::payment',        'lower-case class' ],
+        [ 'Registry::DAO::WorkflowSteps::oneTimePayment',        'lower-case class' ],
         [ 'Registry::DAO::WorkflowSteps',                 'bare namespace' ],
         [ 'Registry::DAO::WorkflowSteps::',               'trailing ::' ],
-        [ 'Registry::DAO::WorkflowSteps::Payment::',      'shipped class with trailing ::' ],
-        [ q{Registry'DAO'WorkflowSteps'Payment},          "old ' separator" ],
+        [ 'Registry::DAO::WorkflowSteps::OneTimePayment::',      'shipped class with trailing ::' ],
+        [ q{Registry'DAO'WorkflowSteps'OneTimePayment},          "old ' separator" ],
         [ 'Registry::DAO::WorkflowSteps::..::..::Tenant', 'path traversal' ],
-        [ 'Registry/DAO/WorkflowSteps/Payment',           'slash path' ],
-        [ ' Registry::DAO::WorkflowSteps::Payment',       'leading space' ],
-        [ 'Registry::DAO::WorkflowSteps::Payment ',       'trailing space' ],
+        [ 'Registry/DAO/WorkflowSteps/OneTimePayment',           'slash path' ],
+        [ ' Registry::DAO::WorkflowSteps::OneTimePayment',       'leading space' ],
+        [ 'Registry::DAO::WorkflowSteps::OneTimePayment ',       'trailing space' ],
         [ '',                                             'empty string' ],
         [ undef,                                          'undef' ],
       );
@@ -95,22 +95,22 @@ subtest 'the allowlist directory does not move with the working directory' => su
 
     chdir "$dir" or die $!;
     my $planted = Registry::WorkflowStepClasses::is_allowed('Registry::DAO::WorkflowSteps::Planted');
-    my $shipped = Registry::WorkflowStepClasses::is_allowed('Registry::DAO::WorkflowSteps::Payment');
+    my $shipped = Registry::WorkflowStepClasses::is_allowed('Registry::DAO::WorkflowSteps::OneTimePayment');
     chdir $home or die $!;
 
     ok !$planted, 'a step file planted under the new working directory is not allowed';
-    ok $shipped,  'and the shipped Payment step still is';
+    ok $shipped,  'and the shipped OneTimePayment step still is';
 };
 
-# On a case-insensitive filesystem a file test accepts PAYMENT.pm for
-# Payment.pm. Loading such a name could not run injected code, but the check is
+# On a case-insensitive filesystem a file test accepts ONETIMEPAYMENT.pm for
+# OneTimePayment.pm. Loading such a name could not run injected code, but the check is
 # meant to name shipped classes exactly. (This filesystem is case-sensitive, so
 # this subtest guards the rule rather than reproducing the bug.)
 subtest 'a class name matches its file name exactly' => sub {
     ok !Registry::WorkflowStepClasses::is_allowed($_), "$_ is refused"
       for qw(
-      Registry::DAO::WorkflowSteps::PAYMENT
-      Registry::DAO::WorkflowSteps::PayMent
+      Registry::DAO::WorkflowSteps::ONETIMEPAYMENT
+      Registry::DAO::WorkflowSteps::OneTimePayMent
       Registry::DAO::WorkflowSteps::AttendanceCheck::upcomingEventProcessor
     );
 };
@@ -264,7 +264,7 @@ subtest 'find still loads a shipped step class' => sub {
     for my $shipped (
         qw(
         Registry::DAO::WorkflowStep
-        Registry::DAO::WorkflowSteps::Payment
+        Registry::DAO::WorkflowSteps::OneTimePayment
         Registry::DAO::WorkflowSteps::AttendanceCheck::UpcomingEventProcessor
         )
       )

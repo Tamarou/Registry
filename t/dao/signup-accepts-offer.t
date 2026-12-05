@@ -29,8 +29,8 @@ $dao->import_workflows( ['workflows/tenant-signup.yml'] );
 my ($workflow) = Registry::DAO::Workflow->find( $db, { slug => 'tenant-signup' } );
 my ($review)   = $workflow->get_step( $db, { slug => 'review' } );
 
-# Solo v3's fixed id (solo-grants-session-workflows) and the bootstrap's payment processing.
-my $SOLO_V3            = '2f570c64-dad4-c0aa-5848-3219eb752c76';    # solo-grants-session-workflows'
+# Solo v4's fixed id (retire-old-workflows) and the bootstrap's payment processing.
+my $SOLO_V4            = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
 my $PAYMENT_PROCESSING = '00000000-0000-0000-0001-000000000001';
 my $SELF_OFFER = $db->query( q{SELECT id FROM registry.offer_versions
                                 WHERE conditions @> '[{"kind": "holder_is_offerer"}]' LIMIT 1} )->array->[0];
@@ -73,7 +73,7 @@ sub user_exists ($slug) { !!Registry::DAO::User->find( $db, { username => "${slu
 # A tenant row with no platform entitlement: a holder to accept for.
 sub bare_tenant ($slug) { Registry::DAO::Tenant->create( $db, { name => "Bare $slug", slug => $slug } ) }
 
-sub solo ( $holder_id, $plan = 'revenue_share', $version = $SOLO_V3 ) {
+sub solo ( $holder_id, $plan = 'revenue_share', $version = $SOLO_V4 ) {
     return { offer_version_id => $version, payment_plan_id => $plan, holder_tenant_id => $holder_id };
 }
 
@@ -118,14 +118,14 @@ subtest 'signup with solo grants stamped entitlement' => sub {
     for my $slug_ (qw( profile users )) {
         $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $slug_ } ), {} );
     }
-    $processor->process_workflow_run_step( $run, $review, { offer_version => $SOLO_V3 } );
+    $processor->process_workflow_run_step( $run, $review, { offer_version => $SOLO_V4 } );
     $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'complete' } ), {} );
     ok $run->completed($db), 'the signup run completed';
 
     my $held = held($slug);
     is scalar @$held, 1, 'the new tenant holds one entitlement in registry';
     my $e = $held->[0] or return;
-    is $e->offer_version_id, $SOLO_V3,         'stamped with Solo v3';
+    is $e->offer_version_id, $SOLO_V4,         'stamped with Solo v4';
     is $e->payment_plan_id,  'revenue_share',  'under its percentage-of-sales plan';
     ok $e->is_in_effect($db), 'in effect now';
     is revenue_share_fraction_for_tenant( $db, $slug ), '0.025', 'its revenue share resolves to 2.5%';
@@ -133,7 +133,7 @@ subtest 'signup with solo grants stamped entitlement' => sub {
 
 subtest 'provisioning and acceptance commit together' => sub {
     my $slug = 'together_studio';
-    signup_run($slug)->process( $db, $review, { offer_version => $SOLO_V3 } );
+    signup_run($slug)->process( $db, $review, { offer_version => $SOLO_V4 } );
     my ($e) = held($slug)->@* or return fail 'no entitlement';
     my $xid = sub ( $table, $id ) { $db->query( "SELECT xmin::text FROM registry.$table WHERE id = ?", $id )->array->[0] };
     my $admin = Registry::DAO::User->find( $db, { username => "${slug}_admin" } );
@@ -146,7 +146,7 @@ subtest 'provisioning and acceptance commit together' => sub {
 subtest 're-run provisioning leaves one tenant and one entitlement' => sub {
     my $slug = 'rerun_studio';
     my $run  = signup_run($slug);
-    $run->process( $db, $review, { offer_version => $SOLO_V3 } );
+    $run->process( $db, $review, { offer_version => $SOLO_V4 } );
     my $again = eval { $review->_provision_tenant( $db, $run ) };
     is $@, '', 'provisioning the run again does not die';
     is $again && $again->{tenant}, tenant_id($slug), 'and answers with the same tenant';
@@ -209,11 +209,11 @@ subtest 'client holder version or plan fields ignored' => sub {
     my $run       = $processor->new_run( $workflow, { %{ signup_data($slug) }, %forged } );
     $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $_ } ), \%forged )
         for qw( profile users );
-    $processor->process_workflow_run_step( $run, $review, { %forged, offer_version => $SOLO_V3 } );
+    $processor->process_workflow_run_step( $run, $review, { %forged, offer_version => $SOLO_V4 } );
 
     my ($e) = held($slug)->@* or return fail 'no entitlement';
     is $e->holder_tenant_id, tenant_id($slug), 'held by the new tenant';
-    is $e->offer_version_id, $SOLO_V3,         'stamped with the version the review step validated';
+    is $e->offer_version_id, $SOLO_V4,         'stamped with the version the review step validated';
     is $e->payment_plan_id,  'revenue_share',  'under that version\'s plan';
     is scalar held('victim_studio')->@*, 0, 'the named holder got nothing';
     is revenue_share_fraction_for_tenant( $db, $slug ), '0.025', 'at 2.5%, not a submitted rate';
@@ -283,7 +283,7 @@ subtest 'failed provisioning leaves nothing behind' => sub {
     $db->query('ALTER TABLE registry.program_types ADD CONSTRAINT refuse_copy CHECK (false) NOT VALID');
     my $slug   = 'failing_studio';
     my $before = entitlement_count();
-    my $ok     = eval { signup_run($slug)->process( $db, $review, { offer_version => $SOLO_V3 } ); 1 };
+    my $ok     = eval { signup_run($slug)->process( $db, $review, { offer_version => $SOLO_V4 } ); 1 };
     $db->query('SET search_path = registry, public');
     $db->query('ALTER TABLE registry.program_types DROP CONSTRAINT refuse_copy');
     ok !$ok, 'provisioning failed';
@@ -293,14 +293,14 @@ subtest 'failed provisioning leaves nothing behind' => sub {
     is entitlement_count(), $before, 'no entitlement';
 };
 
-# Last: it supersedes Solo v3.
+# Last: it supersedes Solo v4.
 subtest 're-versioned solo refused and re-quoted with no tenant' => sub {
     my $slug   = 'reversioned_studio';
     my $run    = signup_run($slug);
     my $before = entitlement_count();
     my $adb    = Registry::DAO->new( url => $test_db->uri )->db;
     my $tx     = $adb->begin;
-    my $solo   = Registry::DAO::OfferVersion->find( $adb, { id => $SOLO_V3 } );
+    my $solo   = Registry::DAO::OfferVersion->find( $adb, { id => $SOLO_V4 } );
     my $next     = Registry::DAO::OfferVersion->draft( $adb, $solo->offer_id, offer_terms( $PAYMENT_PROCESSING,
         price_cents   => 0,
         payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => 0.03 } ],
@@ -308,7 +308,7 @@ subtest 're-versioned solo refused and re-quoted with no tenant' => sub {
 
     my ( $blocked, $child ) = while_blocked( $adb, $tx, sub ($cdb) {
         my $result = Registry::DAO::WorkflowRun->find( $cdb, { id => $run->id } )
-            ->process( $cdb, $review, { offer_version => $SOLO_V3 } );
+            ->process( $cdb, $review, { offer_version => $SOLO_V4 } );
         return join '; ', ( $result->{errors} // ['no errors'] )->@*;
     } );
     ok $blocked, 'the accept waited on the re-versioning';

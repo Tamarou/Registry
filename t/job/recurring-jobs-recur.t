@@ -28,8 +28,6 @@ my %INTERVAL = (
     send_notifications   => 300,
     instalment_reconcile => 3600,
     missed_payment_grace => 3600,
-    waitlist_expiration  => 300,
-    process_waitlist     => 600,
     waitlist_offers      => 300,
 );
 
@@ -100,15 +98,15 @@ sub with_table_gone ( $table, $code ) {
 subtest 'failed sweep schedules next run without duplicate chain' => sub {
     $minion->reset( { all => 1 } );
     $app->setup_recurring_jobs;
-    my $first = next_job('waitlist_expiration')->{id};
+    my $first = next_job('waitlist_offers')->{id};
 
-    # WaitlistExpiration catches its own error and calls $job->fail.
-    with_table_gone( tenants => sub { run_due('waitlist_expiration') } );
+    # WaitlistOffers catches its own error and calls $job->fail.
+    with_table_gone( tenants => sub { run_due('waitlist_offers') } );
     is $minion->job($first)->info->{state}, 'failed', 'the sweep failed';
-    is queued('waitlist_expiration'), 1, 'and still queued its next run';
+    is queued('waitlist_offers'), 1, 'and still queued its next run';
 
     $app->setup_recurring_jobs;
-    is queued('waitlist_expiration'), 1, 'setup_recurring_jobs again adds no second chain';
+    is queued('waitlist_offers'), 1, 'setup_recurring_jobs again adds no second chain';
 };
 
 subtest 'dying sweep leaves exactly one next run' => sub {
@@ -129,10 +127,10 @@ subtest 'dying sweep leaves exactly one next run' => sub {
 subtest 'setup during running sweep leaves one next run' => sub {
     $minion->reset( { all => 1 } );
     $app->setup_recurring_jobs;
-    $mdb->query(q{UPDATE minion_jobs SET delayed = now() WHERE task = 'process_waitlist'});
+    $mdb->query(q{UPDATE minion_jobs SET delayed = now() WHERE task = 'waitlist_offers'});
 
     my $worker = $minion->worker->register;
-    my $job    = $worker->dequeue( 0, { tasks => ['process_waitlist'] } );
+    my $job    = $worker->dequeue( 0, { tasks => ['waitlist_offers'] } );
     is $job->info->{state}, 'active', 'the sweep is running';
 
     $app->setup_recurring_jobs;    # a second app process booting mid-sweep
@@ -142,7 +140,7 @@ subtest 'setup during running sweep leaves one next run' => sub {
     $worker->unregister;
 
     is $job->info->{state}, 'finished', 'the sweep finished';
-    is queued('process_waitlist'), 1, 'exactly one next run is queued, not two chains';
+    is queued('waitlist_offers'), 1, 'exactly one next run is queued, not two chains';
 };
 
 # The production command (`./registry minion worker`), run in-process until it
@@ -168,21 +166,21 @@ subtest 'worker start seeds every chain' => sub {
 subtest 'sweep failed by repair is reseeded by the next worker start' => sub {
     $minion->reset( { all => 1 } );
     $app->setup_recurring_jobs;
-    $mdb->query(q{UPDATE minion_jobs SET delayed = now() WHERE task = 'process_waitlist'});
+    $mdb->query(q{UPDATE minion_jobs SET delayed = now() WHERE task = 'waitlist_offers'});
 
     # A worker takes the sweep, then dies without a heartbeat.
     my $dead = $minion->worker->register;
-    my $job  = $dead->dequeue( 0, { tasks => ['process_waitlist'] } );
+    my $job  = $dead->dequeue( 0, { tasks => ['waitlist_offers'] } );
     $mdb->query( q{UPDATE minion_workers SET notified = now() - interval '1 day' WHERE id = ?}, $dead->id );
     $minion->repair;
 
     my $info = $job->info;
     is $info->{state},  'failed',           'repair failed the sweep';
     is $info->{result}, 'Worker went away', 'because its worker went away';
-    is queued('process_waitlist'), 0, 'the chain has no next run';
+    is queued('waitlist_offers'), 0, 'the chain has no next run';
 
     start_worker();
-    is queued('process_waitlist'), 1, 'the worker start queued exactly one next run';
+    is queued('waitlist_offers'), 1, 'the worker start queued exactly one next run';
 };
 
 done_testing;

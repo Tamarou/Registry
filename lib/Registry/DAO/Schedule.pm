@@ -194,18 +194,6 @@ method assign_teacher ($db, $event_id, $teacher_id, $options = {}) {
     try {
         $db->update('events', { teacher_id => $teacher_id }, { id => $event_id });
         
-        # Also update session_teachers if this event belongs to a session
-        my $session_event = $db->select('session_events', ['session_id'], 
-                                       { event_id => $event_id })->hash;
-        if ($session_event) {
-            # Add teacher to session if not already assigned
-            $db->query(
-                'INSERT INTO session_teachers (session_id, teacher_id) 
-                 VALUES (?, ?) ON CONFLICT (session_id, teacher_id) DO NOTHING',
-                $session_event->{session_id}, $teacher_id
-            );
-        }
-        
         return { 
             success => 1, 
             message => "Teacher assigned successfully" 

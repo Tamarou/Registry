@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Each debt increment is refunded once, under its own stable key, and retried until settled.
-# ABOUTME: Refunding the accumulated balance under a fresh key is how one debt gets paid twice.
+# ABOUTME: Each debt increment is settled once for its own amount, and what is owed cannot be driven negative.
+# ABOUTME: Settling the accumulated balance instead of its increment is how one debt gets paid twice.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -11,6 +11,7 @@ use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Fixtures;
 use Test::Registry::Async qw( settle );
+use Test::Registry::RefundDebt qw( owe_increment );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
@@ -36,35 +37,14 @@ sub row_of ($p) {
     $db->select('payments', '*', { id => $p->id })->expand->hash;
 }
 
-subtest 'each increment gets its own row, its own key, and its own amount' => sub {
-    my $p = a_payment();
-    $p->record_capacity_obligation( $db, 5000, ['child-a'] );
-
-    my $r = row_of($p);
-    is $r->{refund_owed_cents}, 5000, 'the balance is the typed column, not jsonb';
-    is $r->{refund_seq}, 1, 'the counter advanced';
-    is scalar @{ $r->{refund_increments} }, 1, 'one increment recorded';
-    is $r->{refund_increments}[0]{cents}, 5000, 'carrying its own amount';
-    is $r->{refund_increments}[0]{settled_at}, undef, 'and unsettled';
-
-    $p->record_capacity_obligation( $db, 3000, ['child-b'] );
-
-    $r = row_of($p);
-    is $r->{refund_owed_cents}, 8000, 'the balance accumulates';
-    is scalar @{ $r->{refund_increments} }, 2, 'the second increment is its own row';
-    is $r->{refund_increments}[1]{cents}, 3000,
-        'recording the DELTA, not the running total -- sending the total under a '
-        . 'fresh key is the double refund';
-};
-
 # The defect, stated as a test. Increment 1 is sent and its response is lost, so
 # it stays unsettled. A second child is then demoted. The old code refunded the
 # whole 8000 balance under a key derived from the child set -- which had grown,
 # so Stripe saw a key it had never seen and paid again: 13000 against 8000 owed.
-subtest 'a lost response does not make the next attempt re-send the first amount' => sub {
+subtest 'each unsettled increment is due for its own amount' => sub {
     my $p = a_payment();
-    $p->record_capacity_obligation( $db, 5000, ['child-a'] );
-    $p->record_capacity_obligation( $db, 3000, ['child-b'] );
+    owe_increment( $db, $p, 5000 );
+    owe_increment( $db, $p, 3000 );
 
     my @due = @{ $p->unsettled_refund_increments($db) };
     is scalar @due, 2, 'both increments are due';
@@ -73,18 +53,12 @@ subtest 'a lost response does not make the next attempt re-send the first amount
 
     my $total = 0; $total += $_->{cents} for @due;
     is $total, 8000, 'the total that would reach Stripe equals the debt, not more';
-
-    my @keys = map { $p->capacity_refund_key( $_->{seq} ) } @due;
-    is_deeply \@keys, [ "refund:capacity:@{[ $p->id ]}:1",
-                        "refund:capacity:@{[ $p->id ]}:2" ],
-        'each carries a key naming its own increment';
-    isnt $keys[0], $keys[1], 'so Stripe can never fold one into the other';
 };
 
 subtest 'settling one increment leaves the others owed and retryable' => sub {
     my $p = a_payment();
-    $p->record_capacity_obligation( $db, 5000, ['child-a'] );
-    $p->record_capacity_obligation( $db, 3000, ['child-b'] );
+    owe_increment( $db, $p, 5000 );
+    owe_increment( $db, $p, 3000 );
 
     $p->settle_refund_increment( $db, 2, { id => 're_two' } );
 
@@ -97,13 +71,11 @@ subtest 'settling one increment leaves the others owed and retryable' => sub {
     my @due = @{ $p->unsettled_refund_increments($db) };
     is scalar @due, 1, 'the unpaid increment is still due';
     is $due[0]{seq}, 1, 'and it is the right one';
-    is $p->capacity_refund_key(1), "refund:capacity:@{[ $p->id ]}:1",
-        'retried under the SAME key it was first sent with';
 };
 
 subtest 'settling the last increment clears the debt and the status' => sub {
     my $p = a_payment();
-    $p->record_capacity_obligation( $db, 5000, ['child-a'] );
+    owe_increment( $db, $p, 5000 );
     is row_of($p)->{status}, 'refund_pending', 'a debt marks the row';
 
     $p->settle_refund_increment( $db, 1, { id => 're_one' } );
@@ -118,113 +90,13 @@ subtest 'settling the last increment clears the debt and the status' => sub {
 
 subtest 'settling an increment twice does not double-count the money returned' => sub {
     my $p = a_payment();
-    $p->record_capacity_obligation( $db, 5000, ['child-a'] );
+    owe_increment( $db, $p, 5000 );
     $p->settle_refund_increment( $db, 1, { id => 're_one' } );
     $p->settle_refund_increment( $db, 1, { id => 're_one' } );
 
     my $r = row_of($p);
     is $r->{refunded_cents}, 5000, 'counted once';
     is $r->{refund_owed_cents}, 0, 'and not driven negative past the CHECK';
-};
-
-# The increments are what actually reach Stripe, so if the balance is clamped
-# against payments_refund_owed_cents_check but the increments are not, the
-# refunds sent exceed the payment. They must clamp against the same headroom.
-subtest 'a debt larger than the cart clamps the increment, not just the balance' => sub {
-    my $p = a_payment(10000);
-    $p->record_capacity_obligation( $db, 8000, ['child-a'] );
-    $p->record_capacity_obligation( $db, 8000, ['child-b'] );
-
-    my $r = row_of($p);
-    is $r->{refund_owed_cents}, 10000, 'the balance stops at the cart total';
-
-    my $summed = 0;
-    $summed += $_->{cents} for @{ $r->{refund_increments} };
-    is $summed, $r->{refund_owed_cents},
-        'and the increments sum to it exactly -- what is sent equals what is owed';
-    cmp_ok $summed, '<=', 10000, 'never more than the payment itself';
-};
-
-# THE invariant, across settlements rather than within one. Every quantity is a
-# different number, because a fixture where two coincide cannot say which one
-# the code used -- that is how the balance-vs-increment mutant survived a full
-# pass on this branch.
-#
-# The clamp used to read amount_cents - refund_owed_cents, with no refunded_cents
-# term. Settling drives refund_owed_cents to zero, so every discharge handed the
-# whole headroom back and the increments could total more than the cart.
-subtest 'settled money is spent headroom, and never becomes refundable again' => sub {
-    my $p = a_payment(9000);
-
-    $p->record_capacity_obligation( $db, 6000, ['child-a'] );
-    $p->settle_refund_increment( $db, 1, { id => 're_one' } );
-    is row_of($p)->{refunded_cents}, 6000, '6000 of a 9000 cart has gone back';
-    is row_of($p)->{refund_owed_cents}, 0, 'and nothing is owed';
-
-    # Only 3000 of the cart is still refundable. Asking for 5000 must yield 3000.
-    $p->record_capacity_obligation( $db, 5000, ['child-b'] );
-
-    my $r = row_of($p);
-    is $r->{refund_owed_cents}, 3000,
-        'the second debt is clamped to what is left, not to the whole cart';
-
-    my $summed = 0;
-    $summed += $_->{cents} for @{ $r->{refund_increments} };
-    is $summed, $r->{refunded_cents} + $r->{refund_owed_cents},
-        'increments account for every cent, returned or owed';
-    cmp_ok $summed, '<=', 9000,
-        'and never total more than the charge -- 11000 against 9000 was the defect';
-};
-
-subtest 'a fully refunded charge cannot take on new debt' => sub {
-    my $p = a_payment(9000);
-    $p->record_capacity_obligation( $db, 9000, ['child-a'] );
-    $p->settle_refund_increment( $db, 1, { id => 're_all' } );
-    is row_of($p)->{status}, 'refunded', 'the whole cart went back';
-
-    my @warnings;
-    {
-        local $SIG{__WARN__} = sub { push @warnings, @_ };
-        $p->record_capacity_obligation( $db, 2500, ['child-b'] );
-    }
-    like "@warnings", qr/record_capacity_obligation: no headroom for 2500 cents/,
-        'the refused debt is logged';
-
-    my $r = row_of($p);
-    is $r->{refund_owed_cents}, 0, 'no further debt is recordable';
-    is $r->{status}, 'refunded',
-        'and the terminal status is not dragged back to refund_pending';
-    is $r->{refund_seq}, 1,
-        'the counter does not advance for a debt that was never recorded';
-    is scalar @{ $r->{refund_increments} }, 1,
-        'and no zero-cent increment is appended -- the caller would POST amount=0';
-    ok $r->{metadata}{refund_manual_review},
-        'the debt that could not be recorded is flagged, not dropped in silence';
-};
-
-# A negative delta subtracts. A large one violates
-# payments_refund_owed_cents_check INSIDE the settlement transaction, which
-# rolls back a charge Stripe has already captured -- the exact outcome the
-# clamp exists to prevent. Reachable through an unbounded percentage_discount
-# on a pricing plan, which yields a negative share.
-subtest 'a negative share is refused, not subtracted' => sub {
-    my $p = a_payment(9000);
-    $p->record_capacity_obligation( $db, 6000, ['child-a'] );
-
-    my @warnings;
-    my $err = do {
-        local $SIG{__WARN__} = sub { push @warnings, @_ };
-        local $@; eval { $p->record_capacity_obligation( $db, -2500, ['child-b'] ); 1 }; $@
-    };
-    is $err, '', 'it does not throw inside the settlement transaction';
-    like "@warnings", qr/record_capacity_obligation: refusing negative share -2500/,
-        'the refused share is logged';
-
-    my $r = row_of($p);
-    is $r->{refund_owed_cents}, 6000, 'and does not reduce a real debt';
-    is scalar @{ $r->{refund_increments} }, 1, 'no negative increment is recorded';
-    ok $r->{metadata}{refund_manual_review},
-        'the nonsense share is flagged for a human instead of being swallowed';
 };
 
 # _apply_refund_result owns the status and the cumulative total for a DIRECT
@@ -259,7 +131,7 @@ subtest 'a direct refund records itself, and a second one adds to the first' => 
 # the bank while the ledger denied it.
 subtest 'a direct refund on a payment that once had an increment is still recorded' => sub {
     my $p = a_payment(10000);
-    $p->record_capacity_obligation( $db, 2000, ['child-a'] );
+    owe_increment( $db, $p, 2000 );
     $p->settle_refund_increment( $db, 1, { id => 're_inc' } );
     is row_of($p)->{refunded_cents}, 2000, 'the increment is settled';
 
@@ -279,7 +151,7 @@ subtest 'a direct refund while a debt is outstanding never reaches Stripe' => su
     $db->update('payments', { stripe_payment_intent_id => 'pi_guard_' . $p->id },
         { id => $p->id });
     my $fresh = Registry::DAO::Payment->find($db, { id => $p->id });
-    $fresh->record_capacity_obligation( $db, 6600, ['child-a'] );
+    owe_increment( $db, $fresh, 6600 );
 
     my @calls;
     {
@@ -313,7 +185,7 @@ subtest 'a direct refund while a debt is outstanding never reaches Stripe' => su
 # to re-send once the 24-hour idempotency window lapses.
 subtest 'settling against a drifted balance does not throw after Stripe paid' => sub {
     my $p = a_payment(17300);
-    $p->record_capacity_obligation( $db, 4400, ['child-a'] );
+    owe_increment( $db, $p, 4400 );
 
     # Drift BOTH ways, or half the assertions below cannot fail. Zeroing the
     # balance alone tests the floor; the cap is only approached when
@@ -345,7 +217,7 @@ subtest 'settling against a drifted balance does not throw after Stripe paid' =>
 # and the alarm never sounds.
 subtest 'settling a seq that is not due reports so, and moves nothing' => sub {
     my $p = a_payment(9000);
-    $p->record_capacity_obligation( $db, 2600, ['child-a'] );
+    owe_increment( $db, $p, 2600 );
 
     my $before = row_of($p);
 
@@ -377,7 +249,7 @@ subtest 'settling a seq that is not due reports so, and moves nothing' => sub {
 # operators raw UPDATEs against this column.
 subtest 'the obligation column refuses states that would break its readers' => sub {
     my $p = a_payment(50000);
-    $p->record_capacity_obligation( $db, 4000, ['child-a'] );
+    owe_increment( $db, $p, 4000 );
 
     # jsonb_array_length and jsonb_array_elements both RAISE on a non-array, and
     # one of those runs inside the settlement transaction -- where a raise rolls

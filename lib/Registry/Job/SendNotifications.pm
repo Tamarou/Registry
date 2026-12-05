@@ -14,19 +14,12 @@ class Registry::Job::SendNotifications {
         } );
     }
 
-    # Notification->create writes a row and returns. Nothing sent it: no
-    # ->send call on the enrollment path, no sweep of sent_at IS NULL, and no
-    # task of any kind. Notification.pm says "Queue exactly one
-    # enrollment_confirmation per ENROLMENT" and Payment.pm says "the email can
-    # be retried or re-sent later", so a drainer was always the intent -- it was
-    # simply never written, and every confirmation ever queued is still sitting
-    # there unsent (#421).
-    #
-    # A job rather than an inline send, because the two things that queue these
-    # -- ensure_enrollment_confirmation and Waitlist->join_items -- are both
-    # reached from payment settlement, and a blocking network call there is
-    # #284: inside a running IOLoop it can never settle. Minion also gives the
-    # retries Payment.pm's comment assumed somebody had.
+    # Notification->create writes a row and returns; this sweep sends them.
+    # A job rather than an inline send, because what queues them -- the
+    # session checkout's confirmation and the waitlist's offers -- is reached
+    # from payment settlement, and a blocking network call there is #284:
+    # inside a running IOLoop it can never settle. Minion also gives the
+    # retries.
     sub perform ( $class, $job, $slug = undef ) {
         my $app = $job->app;
         my $log = $app->log;

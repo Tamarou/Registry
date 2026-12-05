@@ -93,16 +93,12 @@ subtest 'platform seller refund is sent on its account without fee or transfer f
     no_fee_or_transfer_flags( $calls[0], 'platform seller refund' );
 };
 
-subtest 'inert plan refund flag is not read' => sub {
-    # The seeded pricing plans still carry refund_application_fee: true, and
-    # plan rows are immutable; nothing may read it any more. The fee follows
-    # the refund policy of the platform offer version stamped on the payment.
-    ok $db->query( q{SELECT 1 FROM registry.pricing_plans WHERE plan_name = 'Solo'
-                      AND pricing_configuration->>'refund_application_fee' = 'true'} )->rows,
-        'the Solo pricing plan still says refund the fee';
+subtest 'the fee follows the stamped refund policy' => sub {
+    # The fee follows the refund policy of the platform offer version stamped
+    # on the payment, and nothing else.
     my $payment = a_payment($tenant_slug);
     is $payment->stamped_platform_terms($db)->{refund_policy}{kind}, 'keep_fee_with_admin_exception',
-        'while the stamped Solo v1 keeps it';
+        'which for the stamped Solo v1 keeps it';
     my @calls;
     {
         no warnings 'redefine';
@@ -110,7 +106,7 @@ subtest 'inert plan refund flag is not read' => sub {
         settle( $payment->refund_async($db) );
     }
     is scalar @calls, 1, 'one refund request';
-    no_fee_or_transfer_flags( $calls[0], 'plan says refund the fee' );
+    no_fee_or_transfer_flags( $calls[0], 'stamped policy keeps the fee' );
 };
 
 subtest 'partial refund keeps the fee and sends no flags' => sub {

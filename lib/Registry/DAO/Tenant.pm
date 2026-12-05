@@ -908,7 +908,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
     # Every payment with an unpaid obligation, across every tenant.
     #
-    # record_capacity_obligation's own comment said it: "the runbook clears it
+    # The increment writer's own comment said it: "the runbook clears it
     # by hand; there is no automated reader". So a family could be demoted to
     # the waitlist, be owed their money back, and be visible nowhere -- the debt
     # was recorded correctly and then read by nothing.
@@ -1097,16 +1097,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             { offer_version_id => $version_id, payment_plan_id => $plan_id, holder_tenant_id => $tenant->id } );
 
         my %workflows;
-        for my $wf ( $db->query( q{
-            SELECT w.id, w.slug FROM registry.workflows w
-             WHERE 'run:' || w.slug IN (
-                   SELECT r.name FROM registry.offer_versions v
-                     JOIN registry.resources r ON r.id = v.resource_id
-                         OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
-                                      WHERE s.offer_version_id = v.id)
-                    WHERE v.id = ?)
-             ORDER BY w.slug
-        }, $version_id )->hashes->each ) {
+        for my $wf ( $class->_granted_workflows( $db, $version_id ) ) {
             next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );    # the platform's alone, granted or not
             my $schema = $db->dbh->quote_identifier( $tenant->slug );
             my $held   = $db->query( "SELECT id FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->array;
@@ -1128,6 +1119,65 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         $tx->commit if $tx;
         return { entitlement => $entitlement, workflows => \%workflows };
+    }
+
+    # The registry workflows ({ id, slug }, by slug) whose run right offer
+    # version $version_id grants, alone or in its set.
+    sub _granted_workflows ( $class, $db, $version_id ) {
+        return $db->query( q{
+            SELECT w.id, w.slug FROM registry.workflows w
+             WHERE 'run:' || w.slug IN (
+                   SELECT r.name FROM registry.offer_versions v
+                     JOIN registry.resources r ON r.id = v.resource_id
+                         OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
+                                      WHERE s.offer_version_id = v.id)
+                    WHERE v.id = ?)
+             ORDER BY w.slug
+        }, $version_id )->hashes->each;
+    }
+
+    # Copies into every tenant's schema each registry workflow that an
+    # entitlement in effect now grants and the schema lacks: for holders a
+    # migration moved onto a new version, and for workflows imported after
+    # the grant. A copy the tenant holds is never touched (accept_platform_offer
+    # alone replaces); a tenant with no schema is skipped. Returns the number
+    # of copies made. Each tenant is its own transaction, or a savepoint in the caller's.
+    sub copy_granted_workflows ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $made = 0;
+        for my $held ( $db->query( qq{
+            SELECT DISTINCT t.slug, e.offer_version_id FROM registry.entitlements e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+             WHERE t.slug <> 'registry' AND $in_effect
+               AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = t.slug)
+             ORDER BY t.slug
+        } )->hashes->each ) {
+            my $schema = $db->dbh->quote_identifier( $held->{slug} );
+            # One transaction per tenant, the storefront fix-up included: a
+            # tenant whose copy fails is reported and left with none of it,
+            # and the others still get theirs.
+            # Inside a caller's transaction, a savepoint does the same.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            $db->query('SAVEPOINT copy_granted') unless $tx;
+            my $n = 0;
+            eval {
+                for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
+                    next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
+                    next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
+                    $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
+                    $n++;
+                }
+                $tx ? $tx->commit : $db->query('RELEASE SAVEPOINT copy_granted');
+                $made += $n;
+                1;
+            } or do {
+                my $err = $@;
+                $db->query('ROLLBACK TO SAVEPOINT copy_granted') unless $tx;
+                warn "Could not copy the granted workflows into tenant '$held->{slug}': $err";
+            };
+        }
+        return $made;
     }
 
     # Deletes workflow $workflow_id from $schema (quoted): its steps, the

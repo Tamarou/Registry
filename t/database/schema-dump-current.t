@@ -157,29 +157,32 @@ ok !defined $first_diff,
         $fresh->[$first_diff] // "(nothing -- committed dump is longer)\n",
         $have->[$first_diff]  // "(nothing -- committed dump is shorter)\n";
 
-# DDL is not the whole artefact. The seeded pricing plans live in a COPY block,
-# which ddl_only discards by design -- and the platform's revenue-share rate is
-# one of those rows. Registry's rule is that rate assertions read the DB and
-# never a literal, so t/priceops/revenue-share.t reads THIS FILE. A migration
-# that moves the launch rate without `make test-schema` therefore leaves both
-# that test and the DDL comparison above green while the deployed rate differs:
+# DDL is not the whole artefact. The seeded offers live in a COPY block, which
+# ddl_only discards by design -- and the platform's revenue-share rate is one of
+# those rows. Registry's rule is that rate assertions read the DB and never a
+# literal, so t/priceops/revenue-share.t reads THIS FILE. A migration that
+# moves the launch rate without `make test-schema` therefore leaves both that
+# test and the DDL comparison above green while the deployed rate differs:
 #
 #     migration says 0.025, committed dump says 0.02
 #     staleness detector: PASS      rate test: PASS
 #
 # Measured, in that direction. So compare the money seed too -- a narrow, stable
 # projection with no ids and no timestamps, which is exactly the subset the COPY
-# skip exists to avoid.
+# skip exists to avoid. The rates are the offers' payment plans now; the
+# pricing_plans table they once lived in is gone.
 subtest 'the seeded money configuration matches what the migrations produce' => sub {
     my $projection = q{
-        SELECT plan_scope, plan_name, plan_type, pricing_model_type, amount_cents,
-               pricing_configuration->>'description'             AS blurb,
-               metadata->>'coming_soon'                          AS coming_soon,
-               pricing_configuration->>'percentage'             AS pct,
-               pricing_configuration->>'monthly_base'           AS base,
-               pricing_configuration->>'refund_application_fee' AS refund_fee
-          FROM registry.pricing_plans
-         ORDER BY plan_scope, plan_name
+        SELECT o.name AS offer, r.name AS resource, v.version, v.price_cents, v.currency,
+               v.units_per_acceptance, v.per_booking_cap,
+               (v.published_at IS NOT NULL) AS published, (v.superseded_at IS NOT NULL) AS superseded,
+               v.policies::text AS policies, v.conditions::text AS conditions,
+               p.id AS payment_plan, p.kind, p.fraction::text AS fraction
+          FROM registry.offer_versions v
+          JOIN registry.offers o    ON o.id = v.offer_id
+          JOIN registry.resources r ON r.id = v.resource_id
+          LEFT JOIN registry.offer_version_payment_plans p ON p.offer_version_id = v.id
+         ORDER BY o.name, v.version, r.name, p.id
     };
 
     my $from_migrations =
@@ -187,10 +190,12 @@ subtest 'the seeded money configuration matches what the migrations produce' => 
     my $from_dump =
         Mojo::Pg->new( $restored->uri )->db->query($projection)->hashes->to_array;
 
-    ok scalar @$from_migrations, 'the migrations seed at least one pricing plan'
+    ok scalar @$from_migrations, 'the migrations seed at least one offer version'
         or return;
+    ok scalar( grep { defined $_->{fraction} } @$from_migrations ),
+        'and at least one of them carries a revenue-share rate';
     is_deeply $from_dump, $from_migrations,
-        'the committed dump seeds the same plans, rates and amounts as sql/deploy/'
+        'the committed dump seeds the same offers, rates and prices as sql/deploy/'
         or diag 'run `make test-schema` -- a rate assertion that reads the DB is '
               . 'reading this dump, not the migrations';
 };
@@ -250,6 +255,30 @@ subtest 'no routine references a dropped pricing table' => sub {
        [ 'registry', 'public', $new_tenant ], $DROPPED_RE )->arrays->map( sub { $_->[0] } )->to_array;
     is_deeply $stale, [], 'no function or view body names a dropped table'
         or diag "still referenced by: @$stale";
+};
+
+
+# The ten old-model tables (drop-old-after-school-tables) are gone from registry
+# and, through clone_schema, from a tenant provisioned after the drop. A
+# function left behind would name a table that is no longer there.
+subtest 'the old after-school tables are not in a tenant created after the drop' => sub {
+    my @OLD = qw(
+        drop_requests transfer_requests waitlist attendance_records payment_items
+        enrollments session_events session_teachers sessions pricing_plans
+    );
+    for my $schema ( 'registry', $new_tenant ) {
+        my @left = grep {
+            $mdb->query( 'SELECT to_regclass(?) IS NOT NULL AS present',
+                $mdb->dbh->quote_identifier($schema) . ".$_" )->hash->{present}
+        } @OLD;
+        is_deeply \@left, [], "$schema has none of the ten old tables";
+    }
+    is_deeply $mdb->query( q{SELECT n.nspname || '.' || p.proname FROM pg_proc p
+                              JOIN pg_namespace n ON n.oid = p.pronamespace
+                             WHERE p.proname IN ('get_next_waitlist_position', 'pricing_plan_family_default',
+                                                 'pricing_plan_terms_immutable')
+                             ORDER BY 1} )->arrays->flatten->to_array,
+        [], 'and no schema keeps their functions';
 };
 
 

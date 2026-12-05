@@ -18,13 +18,17 @@ It seeds:
   pyop, field-trip, birthday-party
 - Locations: the SACP studio (930 Hoffner Ave, Orlando) and
   Dr Phillips Elementary
-- Draft projects: Summer Camp 2026 and After-School at Dr Phillips,
-  Fall 2026
 
-All projects are created with `status = 'draft'` so nothing goes live
-until Victoria publishes from the admin dashboard.
+It seeds no projects. Victoria creates programs in `session-setup`, as
+PriceOps offers; the old seeded drafts (Summer Camp 2026, After-School at
+Dr Phillips) were old-model programs and are gone.
 
-The script is idempotent -- running it repeatedly leaves the same rows.
+The script is idempotent -- running it repeatedly leaves the same rows. It
+also strips the unused `enrollment_rules` and `default_price` keys from
+program type configs the program-types migration created earlier.
+
+Order: it is run by hand, never by a migration or the Makefile, and only
+after signup has created `sacp`.
 
 ### Usage
 

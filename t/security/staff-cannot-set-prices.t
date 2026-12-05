@@ -10,8 +10,9 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as join_tenant );
+use Test::Registry::Helpers qw( authenticate_as join_tenant import_all_workflows );
 use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::Resource;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -26,6 +27,7 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
 
 sub person ( $username, $role ) {
     my $user = Registry::DAO::User->create( $db, {
@@ -85,6 +87,60 @@ subtest 'a price only post changes nothing' => sub {
     as($staff)->post_ok( settings($s) => form => { price_cents => 0 } )->status_is(302);
     is_deeply [ map { $_->{price_cents} } versions($s)->@* ], [5000], 'a zero price never frees a session';
     is reload($s)->capacity, 10, 'capacity is untouched';
+};
+
+sub setup_runs () {
+    $db->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+                   WHERE w.slug = 'session-setup'} )->array->[0];
+}
+
+# session-setup is where a price is published, and it is admin-only: the run
+# a staff member cannot start is the run that would carry a price.
+subtest 'staff cannot start session-setup, where prices are published' => sub {
+    my $before = plan_count();
+    my $runs   = setup_runs();
+    as($staff)->get_ok('/session-setup')->status_is( 403, 'staff are refused' );
+    as($staff)->post_ok( '/session-setup' => form => { price_cents => 1 } )->status_is( 403, 'and a post is refused too' );
+    is setup_runs(), $runs, 'no session-setup run was created';
+    is plan_count(), $before, 'no offer version was made';
+    as($admin)->get_ok('/session-setup')->status_is( 200, 'an admin may start it' );
+};
+
+# program-setup is open to staff, and calls session-setup (where prices are
+# published) from its checklist; the call is gated like a direct start.
+subtest 'staff cannot reach an admin-only workflow by a posted callcc from program-setup' => sub {
+    my $t = as($staff);
+    $t->get_ok('/program-setup')->status_is( 200, 'staff may run program setup' );
+    my ($run_id) = $t->tx->res->body =~ m{/program-setup/([0-9a-f-]{36})/callcc/};
+    ok $run_id, 'the overview has a live run';
+
+    my $before = setup_runs();
+    $t->post_ok( "/program-setup/$run_id/callcc/session-setup" => form => {} )->status_is(403);
+    is setup_runs(), $before, 'no session-setup run was created';
+};
+
+subtest 'an admin of another tenant who is staff here is refused' => sub {
+    my %tenant;
+    for my $slug (qw( price_here price_there )) {
+        $tenant{$slug} = Registry::DAO::Tenant->provision( $db, { name => "Price \u$slug", slug => $slug, users => [] } );
+        accept_solo( $db, $tenant{$slug} );    # the run rights the gate asks for
+    }
+    my $split = Registry::DAO::User->create( $db, {
+        username => 'price_split', name => 'Price split', user_type => 'staff', email => 'price-split@staff-prices.test' } );
+    $tenant{price_here}->add_user( $db, $split, 0, 'staff' );
+    $tenant{price_there}->add_user( $db, $split, 0, 'admin' );
+    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $_, $split->id ) for qw( price_here price_there );
+
+    my $here_db = $dao->connect_schema('price_here')->db;
+    my $runs    = sub { $here_db->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+                                            WHERE w.slug = 'session-setup'} )->array->[0] };
+    my $before = $runs->();
+    my $t      = as($split);
+    $t->get_ok( '/session-setup' => { Host => 'price_here.localhost' } )->status_is(403);
+    $t->post_ok( '/session-setup' => { Host => 'price_here.localhost' } => form => {} )->status_is(403);
+    is $runs->(), $before, 'no session-setup run was created where they are staff';
+    $t->get_ok( '/session-setup' => { Host => 'price_there.localhost' } )
+      ->status_is( 200, 'while the tenant they administer still serves it' );
 };
 
 subtest 'admin cannot edit another tenants session' => sub {
@@ -151,13 +207,13 @@ sub assign_with_override ( $user, $role, $forged = {}, $finisher = undef ) {
     return $created->[0] ? $created->[0]{resource_id} : undef;
 }
 # The step makes an unpriced session resource; prices come from session-setup.
-sub plan_count () { $db->query('SELECT count(*) FROM pricing_plans')->array->[0] }
+sub plan_count () { $db->query('SELECT count(*) FROM offer_versions')->array->[0] }
 
 subtest 'a location override creates no price, from staff or an admin' => sub {
     my $before = plan_count();
     ok assign_with_override( $staff, 'staff' ), 'the staff run generated its session';
     ok assign_with_override( $admin, 'admin' ), 'the admin run generated its session';
-    is plan_count(), $before, 'and neither override created a pricing row';
+    is plan_count(), $before, 'and neither override created an offer version';
 };
 
 subtest 'forged admin user creates no override price' => sub {

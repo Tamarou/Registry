@@ -11,7 +11,6 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 
-use Registry::DAO::Attendance;
 use Registry::DAO::Event;
 use Registry::DAO::Family;
 

@@ -18,16 +18,11 @@ use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::Event;
-use Registry::DAO::Session;
-use Registry::DAO::Enrollment;
-use Registry::DAO::SessionTeacher;
 use Registry::DAO::WorkflowSteps;
 use Registry::DAO::Family;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::OutcomeDefinition;
 use Registry::DAO::CreateOutcomeDefinition;
-use Registry::DAO::TransferRequest;
-use Registry::DAO::DropRequest;
 
 class Registry::DAO {
     use Carp         qw(croak);
@@ -158,6 +153,10 @@ class Registry::DAO {
                 }
             }
         }
+
+        # A studio whose Solo version was granted without a copy (a migration
+        # moved it) or before the workflow existed gets the copy now.
+        Registry::DAO::Tenant->copy_granted_workflows( $self->db ) if $schema eq 'registry';
 
         return $output unless $verbose;
     }

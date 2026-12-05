@@ -1,5 +1,5 @@
-// ABOUTME: End-to-end browser tests for drop and transfer request workflows.
-// ABOUTME: Tests parent dashboard drop/transfer buttons and admin approval pages.
+// ABOUTME: End-to-end browser tests for dropping and changing a booking.
+// ABOUTME: Tests parent dashboard drop/change buttons and the admin approval queue and its decision.
 
 const { test, expect } = require('./fixtures/base');
 const { execSync } = require('child_process');
@@ -10,9 +10,9 @@ test.describe.configure({ mode: 'serial', timeout: 120000 });
 // ---------------------------------------------------------------------------
 // Helper: seed data
 // ---------------------------------------------------------------------------
-function seedDropData(testDB) {
+function seedDropData(testDB, ...args) {
   const output = execSync(
-    'carton exec perl t/playwright/setup_drop_test_data.pl',
+    ['carton exec perl t/playwright/setup_drop_test_data.pl', ...args].join(' '),
     {
       cwd: process.cwd(),
       env: { ...process.env, DB_URL: testDB.dbUrl },
@@ -108,10 +108,10 @@ test.describe('Drop and transfer from parent dashboard', () => {
 });
 
 // ===========================================================================
-// Admin approval pages render
+// Admin approval: one queue, one decision workflow
 // ===========================================================================
-test.describe('Admin drop approval', () => {
-  test('admin can view pending drop requests on dashboard', async ({ registryPage, testDB }) => {
+test.describe('Admin approval', () => {
+  test('admin can view the dashboard', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.admin_token);
 
@@ -125,15 +125,27 @@ test.describe('Admin drop approval', () => {
     expect(bodyText).toMatch(/dashboard|admin|overview/i);
   });
 
-  test('pending drop requests endpoint responds', async ({ registryPage, testDB }) => {
-    const data = seedDropData(testDB);
+  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }) => {
+    const data = seedDropData(testDB, 'pending-request');
     await loginWithToken(registryPage, data.admin_token);
 
-    await registryPage.goto('/admin/dashboard/pending_drop_requests');
+    await registryPage.goto('/admin/dashboard/pending_requests');
     await registryPage.waitForLoadState('networkidle');
-
-    // Should render without error (may show the pending request or empty list)
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+
+    const row = registryPage.locator(`tr[data-request-id="${data.request_id}"]`);
+    await expect(row, 'the request is queued for a decision').toBeVisible({ timeout: 10000 });
+    await expect(row).toContainText(data.child_name);
+
+    // Opening the link decides nothing; the decision workflow offers the choice.
+    await row.getByRole('link', { name: /Approve or decline/ }).click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage).toHaveURL(/\/entitlement-decision/);
+    await expect(registryPage.locator('#workflow-content'), 'the admin can approve it')
+      .toContainText(/Approve/);
+    await expect(registryPage.locator('#workflow-content'), 'or decline it')
+      .toContainText(/Decline/);
   });
 });
 
@@ -151,15 +163,5 @@ test.describe('Transfer request', () => {
     // The chooser lists the parent's own bookings.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(data.session_name);
-  });
-
-  test('pending transfer requests endpoint responds', async ({ registryPage, testDB }) => {
-    const data = seedDropData(testDB);
-    await loginWithToken(registryPage, data.admin_token);
-
-    await registryPage.goto('/admin/dashboard/pending_transfer_requests');
-    await registryPage.waitForLoadState('networkidle');
-
-    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
   });
 });

@@ -17,8 +17,6 @@ use Registry::Job::InstalmentSchedule;
 use Registry::Job::SendNotifications;
 use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
-use Registry::Job::ProcessWaitlist;
-use Registry::Job::WaitlistExpiration;
 use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
 use Registry::Command::template;
@@ -189,8 +187,6 @@ class Registry :isa(Mojolicious) {
         Registry::Job::RefundPaidInstalment->register($self);
         Registry::Job::SendNotifications->register($self);
         Registry::Job::SupersededRefund->register($self);
-        Registry::Job::ProcessWaitlist->register($self);
-        Registry::Job::WaitlistExpiration->register($self);
         Registry::Job::WaitlistOffers->register($self);
 
         # Register CSV renderer for data exports with Text::CSV_XS for proper escaping and streaming
@@ -811,12 +807,10 @@ class Registry :isa(Mojolicious) {
         # names in a different placeholder. Closed by default: a slug with no
         # row in this tenant's schema (never registry's row instead), or a row
         # with no roles and no public mark, is refused 403 for everyone.
-        # The public set stays open-ended without a list here: a project's
-        # registration_workflow metadata aims the storefront at whichever
-        # workflow the tenant chose, and that workflow is reachable because its
-        # YAML carries the public mark (summer-camp-registration does; it
-        # creates the visitor's account partway through, so even a login
-        # would be wrong). Returns true when the request may proceed.
+        # The public set stays open-ended without a list here: a workflow is
+        # reachable by anyone because its YAML carries the public mark
+        # (session-checkout does; it creates the visitor's account partway
+        # through, so even a login would be wrong). Returns true when the request may proceed.
         # Before any of that, the request's tenant must hold the run right
         # (Entitlement->tenant_may_run, registry's live rows), whoever is
         # asking: a copy without one is refused, and so is any lookup that errors.
@@ -1096,8 +1090,6 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
         $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
-        $admin->post('/dashboard/process_drop_request')->to('workflows#start_workflow' => { workflow => 'admin-drop-approval' })->name('admin_dashboard_process_drop_request');
-        $admin->post('/dashboard/process_transfer_request')->to('workflows#start_workflow' => { workflow => 'admin-transfer-approval' })->name('admin_dashboard_process_transfer_request');
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
@@ -1188,7 +1180,7 @@ class Registry :isa(Mojolicious) {
 
         # The runbook queue: #426 step 4. Payments with an unpaid obligation.
         #
-        # record_capacity_obligation said outright that "the runbook clears it
+        # The increment writer said outright that "the runbook clears it
         # by hand; there is no automated reader", so a family could be demoted
         # to the waitlist, be owed their money back, and appear nowhere. The
         # debt was recorded correctly and read by nothing.

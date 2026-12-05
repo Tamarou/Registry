@@ -207,15 +207,15 @@ subtest 'completed run is a no-op' => sub {
 };
 
 subtest 'dying step leaves run parked at last persisted step' => sub {
-    # The Payment step dies when asked to settle a run that names no payment.
+    # CreateProject dies when the run names no project.
     my $wf  = workflow( $adb, ['step-1'], ['step-2'],
-        [ 'payment', 'Registry::DAO::WorkflowSteps::Payment' ], ['step-4'] );
+        [ 'payment', 'Registry::DAO::WorkflowSteps::CreateProject' ], ['step-4'] );
     my $run = parked_run( $adb, $wf, { payment_intent_id => 'pi_cwr_none' } );
 
     my $info = run_job( { tenant => $slug_a, run_id => $run->id } );
 
     is $info->{state}, 'failed', 'job failed';
-    like $info->{result}, qr/No payment_id in workflow data/, 'with the step\'s error';
+    like $info->{result}, qr/null value in column "name"/, 'with the step\'s error' or diag explain $info->{result};
     is reload( $adb, $run )->latest_step($adb)->slug, 'step-2',
         'the run is parked at the last persisted step; step 4 never ran';
 };
