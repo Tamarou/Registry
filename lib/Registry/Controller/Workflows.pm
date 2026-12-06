@@ -51,6 +51,20 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->session->{workflow_runs} = \@runs;
     }
 
+    # Who this request's run is for the meter: the signed-in user's role in this
+    # tenant is admin or staff -> staff; no role here but an operator acting as
+    # this tenant -> operator (support work); any other signed-in user -> parent;
+    # nobody -> anonymous.
+    method _started_by () {
+        my $user = $self->stash('current_user');
+        return 'anonymous' unless ref $user;
+        my $role = $user->{role} // '';
+        return 'staff' if $role =~ /\A(?:admin|staff)\z/;
+        return 'operator' if $role eq ''
+            && Registry::DAO::Tenant->admin_of_holder( $self->dao('registry')->db, $user->{id}, 'operator' );
+        return 'parent';
+    }
+
     method new_run ( $workflow, $config //= {} ) {
         my $dao = $self->dao;
         confess "Missing workflow parameter" unless $workflow;
@@ -82,7 +96,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
         
-        my $run = $workflow->new_run( $dao->db, $config );
+        my $run = $workflow->new_run( $dao->db, { %$config, started_by => $self->_started_by } );
+        # Kept for start_workflow's repair: if the first step dies, this run
+        # and its event exist already and must not be made twice.
+        $self->stash( created_run => $run );
         # Bound before its first step runs: a signed-in starter by the `user`
         # written below, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
@@ -403,7 +420,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
             
             # Create the run manually with the step ID we found/created
-            $run = $workflow->new_run($dao->db);
+            $run = $self->stash('created_run')
+                // $workflow->new_run( $dao->db, { started_by => $self->_started_by } );
             $self->_bind_to_session($run);
             
             # Process the run with the step ID directly

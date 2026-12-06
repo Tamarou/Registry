@@ -5,6 +5,7 @@ use Object::Pad;
 
 class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Carp qw( croak );
+    use JSON::PP ();
     use Email::Simple;
     use Email::Sender::Simple qw(sendmail);
     use Email::Sender::Transport::SMTP;
@@ -25,6 +26,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     field $updated_at :param :reader;
     
     sub table { 'notifications' }
+
+    # Types an admin composes for many recipients; the bulk allowance counts these.
+    use constant BULK_TYPES => qw( message_announcement message_update );
+    sub is_bulk_type ( $class, $type ) { scalar grep { $_ eq ($type // '') } BULK_TYPES }
     
     ADJUST {
         # Validate type
@@ -299,6 +304,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     method send_email ($db) {
         return unless $channel eq 'email';
         return if $sent_at; # Already sent
+        # A caller's transaction would own the rollback of a failed send, and a
+        # SQL error in record would abort it. No caller sends inside one.
+        croak 'send_email cannot run inside a transaction' unless $db->dbh->{AutoCommit};
 
         try {
             # Get user email from profile
@@ -335,6 +343,31 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 body => $self->_build_mime_body($boundary, $rendered->{text}, $rendered->{html}),
             );
 
+            # The use and sent_at commit together, and are written BEFORE the
+            # send inside the transaction: a failed event write then stops the
+            # email going out at all (the row stays unsent and is retried), where
+            # writing after sendmail would resend it on every retry. A failed
+            # send rolls both back, so nothing is recorded for it.
+            #
+            # Known window: if COMMIT itself fails after sendmail returned, the
+            # email is out with no stamp or event, and a retry sends it again.
+            #
+            # The stamp is conditional so a sender holding a stale copy of the
+            # row (the drainer selected it while a request-path send was in SMTP)
+            # finds it already sent and sends nothing. Its UPDATE waits for the
+            # first sender's commit, then matches no row.
+            my $tx = $db->begin;
+            return 0 unless $db->update('notifications', { sent_at => \'now()' },
+                                        { id => $id, sent_at => undef })->rows;
+            require Registry::DAO::MeteringEvent;
+            Registry::DAO::MeteringEvent->record($db, {
+                meter_key   => 'email_sends',
+                resource    => 'email sending',
+                source_kind => 'notification',
+                source_id   => $id,
+                labels      => { type => $type, bulk => $self->is_bulk_type($type) ? JSON::PP::true : JSON::PP::false },
+            });
+
             # Send email. In production we route through Postmark's SMTP
             # relay; tests set EMAIL_SENDER_TRANSPORT=Test and bypass this.
             if (my $transport = _postmark_transport()) {
@@ -344,9 +377,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 sendmail($email);
             }
 
-            # Mark as sent
-            $self->update($db, { sent_at => \'now()' });
-
+            $tx->commit;
             return 1;
         }
         catch ($e) {

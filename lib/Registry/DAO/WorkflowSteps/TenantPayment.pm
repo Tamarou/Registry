@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowStep) {
     use Registry::DAO::User;
     use Registry::DAO::Tenant;
+    use Registry::DAO::MeteringEvent;
     use Registry::DAO::MagicLinkToken;
     use Registry::DAO::Notification;
     use Registry::DAO::PlatformSetting;
@@ -363,6 +364,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             undef $tx;    # rolls back the users and tenant
             return $self->_requote( $db, $run );
         }
+
+        # The signup is registry's use of its own `new studio signup`, recorded
+        # in the transaction that inserts the tenant so a rollback records
+        # nothing. Only the tenant id is kept: the address stays on the tenant.
+        # The holder is registry because Tenant->provision resets search_path.
+        Registry::DAO::MeteringEvent->record( $db, {
+            meter_key => 'tenant_signups', resource => 'new studio signup',
+            source_kind => 'tenant', source_id => $tenant->id,
+        } );
 
         # Deliberately NOT sending the invitations here.
         #
