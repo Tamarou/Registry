@@ -1184,8 +1184,32 @@ class Registry :isa(Mojolicious) {
             $c->render(
                 template => 'platform/usage',
                 usage    => Registry::DAO::MeteringEvent->usage_by_tenant( $c->dao->db ),
+                limits   => Registry::DAO::MeteringEvent->resource_limits( $c->dao->db ),
             );
         } )->name('platform_usage');
+
+        # The operator changes a resource limit's units, e.g. studios per day.
+        # A refused value answers on the page with the DAO's own message.
+        $operator->post('/usage/limits/:resource_id/:meter_key')->to( cb => sub ($c) {
+            require Registry::DAO::MeteringEvent;
+            require Registry::DAO::Resource;
+            my $db = $c->dao->db;
+            my $ok = eval {
+                Registry::DAO::Resource->set_limit_units( $db, $c->stash('resource_id'), $c->stash('meter_key'), scalar $c->param('units') );
+                1;
+            };
+            return $c->redirect_to('platform_usage') if $ok;
+            $c->render(
+                template => 'platform/usage',
+                status   => 400,
+                # Only the DAO's own messages reach the page; anything else is not ours to show.
+                error    => ( $@ =~ s/ at \S+ line \d+\.?\s*\z//sr ) =~ /\A(?:units must|no such resource|no limit on )/
+                              ? $@ =~ s/ at \S+ line \d+\.?\s*\z//sr
+                              : 'That limit could not be changed.',
+                usage    => Registry::DAO::MeteringEvent->usage_by_tenant($db),
+                limits   => Registry::DAO::MeteringEvent->resource_limits($db),
+            );
+        } )->name('platform_usage_limit');
 
         # The runbook queue: #426 step 4. Payments with an unpaid obligation.
         #

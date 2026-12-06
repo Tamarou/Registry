@@ -7,12 +7,16 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Carp qw( croak );
     use JSON::PP ();
     use Email::Simple;
+    use Encode ();
+    use MIME::QuotedPrint ();
     use Email::Sender::Simple qw(sendmail);
     use Email::Sender::Transport::SMTP;
     use Registry::Email::Template;
     
     field $id :param :reader;
-    field $user_id :param :reader;
+    field $user_id :param :reader = undef;    # none for a person with no account: see to_email
+    field $to_email :param :reader = undef;
+    field $to_name :param :reader = undef;
     field $type :param :reader;
     field $channel :param :reader;
     field $subject :param :reader;
@@ -33,7 +37,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|signup_waitlist_joined|signup_place_offered|signup_place_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -45,9 +49,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     sub create ($class, $db, $data) {
         # Validate required fields
-        for my $field (qw(user_id type channel subject message)) {
+        for my $field (qw(type channel subject message)) {
             croak "Missing required field: $field" unless $data->{$field};
         }
+        croak 'Missing required field: user_id or to_email' unless $data->{user_id} || $data->{to_email};
+        # These reach a mail header, from a public form: one plain address, a name with no control character.
+        croak "to_email is not one plain address: '$data->{to_email}'"
+            if defined $data->{to_email} && !plain_address( $data->{to_email} );
+        croak 'to_name has a control character' if defined $data->{to_name} && $data->{to_name} =~ /[[:cntrl:]]/;
         
         # Ensure metadata is a hash ref and encode as JSON
         $data->{metadata} //= {};
@@ -98,6 +107,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
         return 'waitlist_offered'        if $type eq 'waitlist_offered';
         return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
+        return 'signup_waitlist_joined'  if $type eq 'signup_waitlist_joined';
+        return 'signup_place_offered'    if $type eq 'signup_place_offered';
+        return 'signup_place_lapsed'     if $type eq 'signup_place_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
         return '';  # unknown types use fallback
@@ -208,6 +220,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 session_name => $meta->{session_name} // '',
             );
         }
+        if ( $type =~ /^signup_(?:waitlist_joined|place_offered|place_lapsed)$/ ) {
+            return (
+                name        => $name,
+                studio_name => $meta->{studio_name} // '',
+                deadline    => $meta->{deadline}    // '',
+                place_url   => $meta->{place_url}   // '',
+            );
+        }
         return (name => $name);
     }
 
@@ -270,12 +290,23 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     sub _display_phrase ($name) {
         return undef unless defined $name && length $name;
         return _encoded_header_text($name) if $name =~ /[^\x00-\x7F]/;
-        return $name unless $name =~ /["(),:;<>@\\\[\]]/;
+        # "=?" is quoted so a typed encoded-word shows as typed, not decoded by the reader.
+        return $name unless $name =~ /["(),:;<>@\\\[\]]|=\?/;
         ( my $quoted = $name ) =~ s/(["\\])/\\$1/g;
         return qq{"$quoted"};
     }
 
+    # One addr-spec with no comment, group, quoting or second address in it:
+    # what can sit inside <...> without breaking out of the header.
+    sub plain_address ($address) {
+        my $atext = q{[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]};
+        my $label = q{[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?};
+        return scalar $address =~ /\A$atext+(?:\.$atext+)*\@$label(?:\.$label)+\z/;
+    }
+
     sub _addressed ($name, $address) {
+        croak "not one plain address: '$address'" unless defined $address && plain_address($address);
+        croak 'name has a control character' if defined $name && $name =~ /[[:cntrl:]]/;
         my $phrase = _display_phrase($name);
         return defined $phrase ? sprintf( '%s <%s>', $phrase, $address ) : $address;
     }
@@ -283,6 +314,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     # Build a raw multipart/alternative MIME body string.
     # This avoids a dependency on Email::MIME which is not in cpanfile.
     method _build_mime_body ($boundary, $text_part, $html_part) {
+        # The parts say quoted-printable, so they are: a bare "=" (a link's "?place=...") would read as an escape.
+        ( $text_part, $html_part ) = map { MIME::QuotedPrint::encode_qp( Encode::encode( 'UTF-8', $_ ), "\r\n" ) } $text_part, $html_part;
         return join('',
             "--$boundary\r\n",
             "Content-Type: text/plain; charset=UTF-8\r\n",
@@ -309,9 +342,11 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         croak 'send_email cannot run inside a transaction' unless $db->dbh->{AutoCommit};
 
         try {
-            # Get user email from profile
-            my $user_profile = $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash;
-            croak "No email found for user $user_id" unless $user_profile && $user_profile->{email};
+            # Get user email from profile, or from the notification itself for a person with no account
+            my $user_profile = defined $user_id
+                ? $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash
+                : { email => $to_email, name => $to_name };
+            croak "No email found for user " . ( $user_id // $to_email ) unless $user_profile && $user_profile->{email};
 
             # Render HTML and plain-text versions via the template system
             my $tmpl_name = $self->_template_name_for_type;
@@ -334,7 +369,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                                                 $user_profile->{email} ),
                     From         => _addressed( $sender->{display_name},
                                                 $sender->{address} ),
-                    ( $sender->{reply_to}
+                    # billing_email is whatever the studio typed: used only if it is one plain address.
+                    ( defined $sender->{reply_to} && plain_address( $sender->{reply_to} )
                         ? ( 'Reply-To' => $sender->{reply_to} ) : () ),
                     Subject      => _encoded_header_text($subject),
                     'MIME-Version' => '1.0',
