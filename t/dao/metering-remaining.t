@@ -137,8 +137,10 @@ subtest 'a verified domain lifts it, and mail sent then never counts' => sub {
     record_bulk( $lapse, 150 );
     queue_bulk( $lapse, 5 );
     is remaining( $ent, 'email sending', { bulk => true } ), 45, 'before: 45';
-    my $domain = $db->insert( 'tenant_domains', { tenant_id => $lapse->{tenant}->id, domain => 'lapse.example.com', status => 'verified' }, { returning => '*' } )->hash;
+    my $domain = $db->insert( 'tenant_domains', { tenant_id => $lapse->{tenant}->id, domain => 'lapse.example.com', status => 'verified', verified_at => \'now()' }, { returning => '*' } )->hash;
     is remaining( $ent, 'email sending', { bulk => true } ), undef, 'verified: no limit';
+    is_deeply Registry::DAO::MeteringEvent->allowance( $db, $ent, 'email sending', { bulk => true }, at => '2000-01-01T00:00:00Z' ),
+        { units => 200, used => 150 + 5 }, 'judged at a time before it was verified, it is not lifted';
     my $e = record_one_bulk($lapse);
     ok !$e->{labels}{counts_toward_allowance}, 'mail sent then does not count';
     $db->update( 'tenant_domains', { status => 'pending' }, { id => $domain->{id} } );
@@ -147,9 +149,20 @@ subtest 'a verified domain lifts it, and mail sent then never counts' => sub {
     is remaining( $ent, 'email sending', { bulk => true } ), 44, 'and spends';
 };
 
+subtest 'an event with no entitlement that carries the label counts in used' => sub {
+    my $solo_used = Registry::DAO::MeteringEvent->allowance( $db, $solo, 'email sending', { bulk => true }, pending => 0 )->{used};
+    # the backfill's shape: no entitlement, the label already fixed
+    $db->insert( 'registry.metering_events', { holder_tenant_id => $studio->{tenant}->id, meter_key => 'email_sends',
+        resource_id => $db->query( q{SELECT id FROM registry.resources WHERE name = 'email sending'} )->array->[0],
+        reason => 'no_entitlement', quantity => 1, source_kind => 'notification', source_id => uuid(),
+        labels => { -json => { bulk => true, counts_toward_allowance => true } } } );
+    is Registry::DAO::MeteringEvent->allowance( $db, $solo, 'email sending', { bulk => true }, pending => 0 )->{used}, $solo_used + 1,
+        'it counts toward the holder\'s allowance';
+};
+
 subtest 'a bulk email from a studio with a verified domain is recorded not counting' => sub {
     my $v = new_studio('verifiedstudio');
-    $db->insert( 'tenant_domains', { tenant_id => $v->{tenant}->id, domain => 'verified.example.com', status => 'verified' } );
+    $db->insert( 'tenant_domains', { tenant_id => $v->{tenant}->id, domain => 'verified.example.com', status => 'verified', verified_at => \'now()' } );
     ok !( record_one_bulk($v) )->{labels}{counts_toward_allowance}, 'false';
 };
 

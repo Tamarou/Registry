@@ -119,7 +119,7 @@ subtest 'the database refuses a bad allowance too' => sub {
 };
 
 subtest 'an allowance on a resource the version does not buy is not published' => sub {
-        throws_ok { draft_with( allowances => [ { %allowance, resource => 'operator' } ] )->publish($db) }
+    throws_ok { draft_with( allowances => [ { %allowance, resource => 'operator' } ] )->publish($db) }
         qr/limits operator, which it does not buy/, 'refused';
     lives_ok { draft_with( allowances => [ \%allowance ] )->publish($db) } 'one it buys is fine';
 };
@@ -159,7 +159,7 @@ subtest 'holder_has_verified_domain' => sub {
     my $v = draft_with( conditions => [$c] );
     is_deeply $v->unmet_conditions( $db, { at => '2026-01-01T00:00:00Z', holder_tenant_id => $pending->id } ),
         ['This is for a studio with a verified domain.'], 'its sentence';
-    is_deeply $v->unmet_conditions( $db, { at => '2026-01-01T00:00:00Z', holder_tenant_id => $verified->id } ), [], 'met';
+    is_deeply $v->unmet_conditions( $db, { at => '2030-01-01T00:00:00Z', holder_tenant_id => $verified->id } ), [], 'met';
 };
 
 subtest 'a use is recorded against a version carrying its meter first' => sub {

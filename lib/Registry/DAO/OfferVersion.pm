@@ -377,8 +377,9 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         holder_is_offerer => sub { 0 },
         holder_has_verified_domain => sub ( $db, $condition, $ctx, $at ) {
             $db->query( q{SELECT EXISTS (SELECT 1 FROM registry.tenant_domains
-                                          WHERE tenant_id = ? AND status = 'verified')},
-                $ctx->{holder_tenant_id} )->array->[0];
+                                          WHERE tenant_id = ? AND status = 'verified'
+                                            AND verified_at <= ?::timestamptz)},
+                $ctx->{holder_tenant_id}, $at )->array->[0];
         },
     );
     my %UNMET = (
