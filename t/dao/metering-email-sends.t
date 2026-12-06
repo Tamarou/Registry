@@ -119,4 +119,45 @@ subtest 'a failed event write leaves the email unsent and a retry records once' 
     ok defined $fresh->( $tdb, $n1 )->sent_at, 'sent_at set';
 };
 
+subtest 'a transport refusal rolls back the stamp and the event' => sub {
+    my $n1 = $note->( $tdb );
+    my $warn = '';
+    {
+        local $ENV{EMAIL_SENDER_TRANSPORT}       = 'SMTP';
+        local $ENV{EMAIL_SENDER_TRANSPORT_host}  = '127.0.0.1';
+        local $ENV{EMAIL_SENDER_TRANSPORT_port}  = 1;
+        Email::Sender::Simple->reset_default_transport;
+        local $SIG{__WARN__} = sub { $warn .= shift };
+        ok !$n1->send_email($tdb), 'returns false';
+    }
+    Email::Sender::Simple->reset_default_transport;
+    like $warn, qr/Failed to send email notification/, 'and warns';
+    is scalar events_for( $db, source_id => $n1->id )->@*, 0, 'no event';
+    my $row = $fresh->( $tdb, $n1 );
+    ok !defined $row->sent_at, 'sent_at unset';
+    ok defined $row->failed_at, 'failed_at set';
+    ok length( $row->failure_reason // '' ), 'failure_reason kept';
+};
+
+subtest 'a second sender finds the row already sent and sends nothing' => sub {
+    my $n1    = $note->( $tdb );
+    my $stale = $fresh->( $tdb, $n1 );    # the drainer selected it before the first send finished
+    ok $n1->send_email($tdb), 'the first sender sends';
+    my $before = $deliveries->();
+    ok !$stale->send_email($tdb), 'the second returns false, as for any already-sent row';
+    is $deliveries->(), $before, 'and sends nothing';
+    is scalar events_for( $db, source_id => $n1->id )->@*, 1, 'one event';
+    ok !defined $fresh->( $tdb, $n1 )->failed_at, 'and it is not marked failed';
+};
+
+subtest 'send_email refuses to run inside a caller\'s transaction' => sub {
+    my $n1 = $note->( $tdb );
+    my $tx = $tdb->begin;
+    my $before = $deliveries->();
+    eval { $n1->send_email($tdb) };
+    like $@, qr/inside a transaction/, 'croaks';
+    undef $tx;    # a Mojo::Pg transaction rolls back when it goes
+    is $deliveries->(), $before, 'nothing sent';
+};
+
 done_testing;

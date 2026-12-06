@@ -149,7 +149,8 @@ class Registry::Job::SendNotifications {
     #
     # If this set is wrong it is wrong in the safe direction: too little capped
     # rather than somebody locked out or an emergency withheld.
-    my %CAPPED_TYPES = map { $_ => 1 } qw( message_announcement message_update );
+    require Registry::DAO::Notification;
+    my %CAPPED_TYPES = map { $_ => 1 } Registry::DAO::Notification::BULK_TYPES;
 
     # undef means "no cap": the tenant holds an in-effect uncapped
     # email-sending entitlement from the platform, or its own domain is

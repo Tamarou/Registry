@@ -304,6 +304,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     method send_email ($db) {
         return unless $channel eq 'email';
         return if $sent_at; # Already sent
+        # A caller's transaction would own the rollback of a failed send, and a
+        # SQL error in record would abort it. No caller sends inside one.
+        croak 'send_email cannot run inside a transaction' unless $db->dbh->{AutoCommit};
 
         try {
             # Get user email from profile
@@ -345,10 +348,17 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             # email going out at all (the row stays unsent and is retried), where
             # writing after sendmail would resend it on every retry. A failed
             # send rolls both back, so nothing is recorded for it.
-            # shortcut: a caller already in a transaction owns the rollback, so
-            # a failed send there leaves both written; no caller does this today.
-            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-            $self->update($db, { sent_at => \'now()' });
+            #
+            # Known window: if COMMIT itself fails after sendmail returned, the
+            # email is out with no stamp or event, and a retry sends it again.
+            #
+            # The stamp is conditional so a sender holding a stale copy of the
+            # row (the drainer selected it while a request-path send was in SMTP)
+            # finds it already sent and sends nothing. Its UPDATE waits for the
+            # first sender's commit, then matches no row.
+            my $tx = $db->begin;
+            return 0 unless $db->update('notifications', { sent_at => \'now()' },
+                                        { id => $id, sent_at => undef })->rows;
             require Registry::DAO::MeteringEvent;
             Registry::DAO::MeteringEvent->record($db, {
                 meter_key   => 'email_sends',
@@ -367,7 +377,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 sendmail($email);
             }
 
-            $tx->commit if $tx;
+            $tx->commit;
             return 1;
         }
         catch ($e) {
