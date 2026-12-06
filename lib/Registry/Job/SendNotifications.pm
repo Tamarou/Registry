@@ -120,7 +120,7 @@ class Registry::Job::SendNotifications {
         my $tenant_dao = $slug eq 'registry' ? $dao : $dao->connect_schema($slug);
         my $db         = $tenant_dao->db;
 
-        # Due scheduled messages become notification rows first, so the drain below sends them.
+        # Due scheduled messages are sent inline here, before the drain; the drain below only retries email that failed.
         my $scheduled = Registry::DAO::Message->send_due_scheduled($db);
 
         # Oldest first, so a backlog drains in the order it was promised.

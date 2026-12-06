@@ -205,6 +205,8 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
             });
         }
         catch ($e) {
+            return $self->render( json => { error => $e->message, verify_url => '/admin/domains' }, status => 422 )
+                if builtin::blessed($e) && $e isa Registry::DAO::Message::OverAllowance;
             return $self->render(json => { error => "Failed to send message: $e" }, status => 500);
         }
     }

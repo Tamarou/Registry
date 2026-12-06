@@ -1,6 +1,16 @@
 % layout 'default';
 % title 'Compose Message';
 
+% if (my $error = flash('error')) {
+<div class="alert alert-error">
+    <p><%= $error %>
+% if (my $verify = flash('verify_url')) {
+    <a href="<%= $verify %>">Verify your domain</a>
+% }
+    </p>
+</div>
+% }
+
 % if (my $queued = stash('scheduled')) {
 % if (@$queued) {
 <section class="card" id="scheduled-messages">

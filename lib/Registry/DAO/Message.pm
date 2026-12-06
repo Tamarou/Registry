@@ -44,12 +44,22 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         $class->SUPER::create($db, $data);
     }
     
-    # Send a message to specified recipients
+    # Send a message to specified recipients. A bulk message (announcement or update)
+    # that is to be sent or scheduled is refused whole, with OverAllowance, when its
+    # recipients exceed the studio's remaining bulk email allowance; the check and the
+    # writes share one transaction under the studio's sending lock.
     sub send_message ($class, $db, $message_data, $recipient_ids, %opts) {
         $db = $db->db if $db isa Registry::DAO;
+        my $made;
         try {
             my $tx = $db->begin;
-            
+            my $sending = $opts{send_now} || $message_data->{scheduled_for};
+            if ( $sending && $message_data->{message_type} ne 'emergency' ) {
+                $class->_sending_lock($db);
+                my $left = $class->_bulk_left($db);
+                _refuse( scalar @$recipient_ids, $left ) if defined $left && $left < @$recipient_ids;
+            }
+
             # Create the message
             my $message = $class->create($db, {
                 %$message_data,
@@ -64,19 +74,36 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                     recipient_type => $opts{recipient_type} || 'parent'
                 });
             }
-            
+
+            # If sending now and no scheduling, write the notification rows with the message
+            $made = $class->_send_notifications($db, $message, $recipient_ids, %opts, defer => 1)
+                if $opts{send_now} && !$message_data->{scheduled_for};
+
             $tx->commit;
-            
-            # If sending now and no scheduling, integrate with notification system
-            if ($opts{send_now} && !$message_data->{scheduled_for}) {
-                $class->_send_notifications($db, $message, $recipient_ids, %opts);
-            }
-            
+
+            # Email goes after commit; a failed send leaves its row unsent for SendNotifications to retry.
+            $_->send($db) for @{ $made // [] };
             return $message;
         }
         catch ($e) {
+            die $e if builtin::blessed($e) && $e isa Registry::DAO::Message::OverAllowance;
             croak "Failed to send message: $e";
         }
+    }
+
+    sub _refuse ($needed, $left) {
+        my $e = Registry::DAO::Message::OverAllowance->new( sprintf
+            'This message goes to %d %s and you have %d bulk %s left. Verify your domain to send without a limit.',
+            $needed, $needed == 1 ? 'family' : 'families', $left, $left == 1 ? 'email' : 'emails' );
+        die $e->needed($needed)->left($left);
+    }
+
+    # How many more bulk emails this studio may queue, queued and scheduled mail counted; undef for no limit.
+    sub _bulk_left ($class, $db) {
+        require Registry::DAO::MeteringEvent;
+        my $holder = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array // return undef;
+        my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $holder->[0], 'email sending', 'email_sends' ) // return undef;
+        return Registry::DAO::MeteringEvent->remaining( $db, $grant, 'email sending', { bulk => JSON::PP::true } );
     }
     
     # Send notifications via the notification system
@@ -303,10 +330,13 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         Registry::DAO::MeteringEvent->lock_for($db, ($holder ? $holder->[0] : 'registry') . ':email sending');
     }
 
-    # Send a scheduled message: 1 when this call sent it, 0 when it did not (already
-    # claimed, cancelled, or failed before commit). It claims the message first, in
-    # one transaction with its notification rows, so the allowance's pending count
-    # sees the recipients or the notifications, never both. Email goes after commit.
+    # Send a scheduled message: 1 when this call sent it; 0 when it is HELD (the bulk
+    # allowance is spent: it stays unsent and uncancelled, still holding its share, for a
+    # later run); undef when it was lost (already claimed, cancelled, or failed before
+    # commit). It claims the message first, in one transaction with its notification
+    # rows, so the allowance's pending count sees the recipients or the notifications,
+    # never both; the recheck after the claim therefore excludes its own recipients.
+    # Email goes after commit.
     method send_scheduled_message ($db) {
         $db = $db->db if $db isa Registry::DAO;
         my $made;
@@ -316,28 +346,37 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             my $claimed = $db->query(
                 'UPDATE messages SET sent_at = now() WHERE id = ? AND sent_at IS NULL AND cancelled_at IS NULL RETURNING id',
                 $id )->array;
-            return 0 unless $claimed;
+            return undef unless $claimed;
 
             my @recipient_ids = map { $_->[0] }
                 $db->select('message_recipients', ['recipient_id'], { message_id => $id })->arrays->each;
+            if ( $message_type ne 'emergency' ) {
+                my $left = $self->_bulk_left($db);
+                if ( defined $left && $left < @recipient_ids ) {
+                    warn "Message $id: bulk allowance reached at send; not sent\n";
+                    return 0;    # the transaction rolls back the claim
+                }
+            }
             $made = $self->_send_notifications($db, $self, \@recipient_ids, defer => 1);
             $tx->commit;
         }
         catch ($e) {
             warn "Failed to send scheduled message $id: $e";
-            return 0;
+            return undef;
         }
         # A failed send leaves the row unsent for SendNotifications to retry.
         $_->send($db) for @$made;
         return 1;
     }
 
-    # Send every message due now, oldest first. held is for Task 11's allowance refusal.
+    # Send every message due now, oldest first. One message's error is logged and the rest still go.
     sub send_due_scheduled ($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
         my %n = (sent => 0, held => 0);
         for my $message (@{ $class->get_messages_to_send($db) }) {
-            $n{sent}++ if $message->send_scheduled_message($db);
+            my $r = eval { $message->send_scheduled_message($db) };
+            if ($@) { warn "Scheduled message " . $message->id . " failed: $@"; next }
+            $r ? $n{sent}++ : defined $r ? $n{held}++ : ();
         }
         return \%n;
     }
@@ -409,3 +448,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return "Unknown scope";
     }
 }
+
+package Registry::DAO::Message::OverAllowance { use Mojo::Base 'Mojo::Exception'; __PACKAGE__->attr([qw( needed left )]) }
+
+1;

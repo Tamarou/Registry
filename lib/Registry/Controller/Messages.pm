@@ -9,6 +9,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     use Mojo::JSON qw(decode_json);
     use DateTime;
     use DateTime::Format::Pg;
+    use Registry::DAO::Message;
 
     # Show message center (inbox for parents, compose for staff)
     method index {
@@ -143,6 +144,13 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
             }
         }
         catch ($e) {
+            if ( builtin::blessed($e) && $e isa Registry::DAO::Message::OverAllowance ) {
+                if ($self->accepts('', 'html')) {
+                    $self->flash( error => $e->message, verify_url => '/admin/domains' );
+                    return $self->redirect_to('messages_index');
+                }
+                return $self->render( json => { error => $e->message, verify_url => '/admin/domains' }, status => 422 );
+            }
             if ($self->accepts('', 'html')) {
                 $self->flash(error => "Failed to send message: $e");
                 return $self->redirect_to('messages_index');
