@@ -88,98 +88,21 @@ class Registry::Job::SendNotifications {
         };
     }
 
-    # How much a tenant whose own domain is not yet verified may send in a day.
+    # How many more bulk emails tenant $slug may send, or undef for no limit
+    # (a verified domain lifts it, or its version carries no allowance).
     #
-    # The DEFAULT, not the number: `unverified_tenant_daily_mail_cap` in
-    # platform_settings overrides it, so Alex can change it without a deploy --
-    # which is perigrin's condition for keeping the figure I picked, and Pillar 5
-    # of PriceOps, the part #427 measures as absent.
-    #
-    # 200 is deliberately generous: a tenant running one programme for a few
-    # dozen families sends well under it, while a spam run finds it useless.
-    #
-    # Still read through one function, because #480 is to replace the SOURCE
-    # with a plan-declared entitlement and a meter. A platform-wide row is the
-    # right shape for "the same limit for everyone"; a per-plan entitlement is
-    # the next shape, and the baseline-plus-override pattern this follows is
-    # already described in TenantPayment's _baseline_features.
-    use constant UNVERIFIED_DAILY_CAP_DEFAULT => 200;
-
-    # NULL means not set: the default applies. 0 means hold all bulk mail from an
-    # unverified tenant, and is deliberately NOT the same thing -- collapsing
-    # them either way is a bug with teeth, as inert_after_days says at length for
-    # the same reason. Junk falls back to the default rather than to 0: a value
-    # nobody can parse must not silence a tenant's announcements.
-    sub unverified_daily_cap ( $class, $db ) {
-        require Registry::DAO::PlatformSetting;
-        my $raw = Registry::DAO::PlatformSetting->get( $db, 'unverified_tenant_daily_mail_cap' );
-
-        return UNVERIFIED_DAILY_CAP_DEFAULT unless defined $raw && $raw =~ /\S/;
-
-        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
-        return $v + 0 if $v =~ /\A[0-9]+\z/;
-
-        warn "SendNotifications: unverified_tenant_daily_mail_cap is "
-           . "'$raw', which is not a number of messages; using "
-           . UNVERIFIED_DAILY_CAP_DEFAULT . "\n";
-        return UNVERIFIED_DAILY_CAP_DEFAULT;
-    }
-
-    # WHICH mail is capped, and this is the part worth arguing about.
-    #
-    # Only the types a tenant composes freely, in bulk, to an audience it
-    # chooses: Message.pm takes a subject and body and a scope as wide as
-    # tenant-wide, and fans one out per recipient. That is the vector -- #438
-    # established that signup is scriptable, so a minted tenant could otherwise
-    # spend the platform's sending reputation on day one.
-    #
-    # Everything else is deliberately exempt, and each for its own reason:
-    #
-    #   magic_link_*, email_verification, passkey_*  how somebody signs IN.
-    #       Capping these locks a tenant out of their own account.
-    #   enrollment_confirmation, waitlist_joined,    a parent is waiting for it,
-    #   waitlist_offer, waitlist_expiration
-    #       and the volume is bounded by actual enrolments, which are bounded by
-    #       payments.
-    #   attendance_*                                 bounded by real sessions
-    #       and real children.
-    #   message_emergency                            an emergency. Suppressing
-    #       one to protect a sender score is the wrong trade at any volume.
-    #   domain_verified, domain_verification_failed  the tenant's own plumbing.
-    #
-    # If this set is wrong it is wrong in the safe direction: too little capped
-    # rather than somebody locked out or an emergency withheld.
-    require Registry::DAO::Notification;
-    my %CAPPED_TYPES = map { $_ => 1 } Registry::DAO::Notification::BULK_TYPES;
-
-    # undef means "no cap": the tenant holds an in-effect uncapped
-    # email-sending entitlement from the platform, or its own domain is
-    # verified, so it has staked its own reputation and is not throttled on ours.
+    # A BACKSTOP: compose refuses past the allowance, so this holds mail only
+    # when a race slipped past compose. A tenant with no entitlement granting
+    # `email sending` gets 0 -- absence is not zero, but it has no bulk mail
+    # to send. Sign-in links and transactional mail are not bulk and never reach it.
     sub send_allowance ( $class, $db, $slug ) {
         require Registry::DAO::Tenant;
-        # Read from registry: a tenant's cloned entitlements are its own to
-        # write, so they must not lift the platform's cap.
-        return undef if Registry::DAO::Tenant->holds_unbounded_by_slug( $db, $slug, 'email sending' );
-
-        my $verified = $db->query( <<~'SQL', $slug )->hash->{verified};
-            SELECT EXISTS (
-                SELECT 1
-                  FROM registry.tenant_domains td
-                  JOIN registry.tenants t ON t.id = td.tenant_id
-                 WHERE t.slug = ? AND td.status = 'verified'
-            ) AS verified
-            SQL
-        return undef if $verified;
-
-        my $sent = $db->query( <<~"SQL" )->hash->{n} // 0;
-            SELECT count(*) AS n FROM notifications
-             WHERE channel = 'email'
-               AND sent_at > now() - interval '1 day'
-               AND type::text IN (@{[ join ',', map { "'$_'" } sort keys %CAPPED_TYPES ]})
-            SQL
-
-        my $left = $class->unverified_daily_cap($db) - $sent;
-        return $left > 0 ? $left : 0;
+        require Registry::DAO::MeteringEvent;
+        my $tenant = Registry::DAO::Tenant->find( $db, { slug => $slug } ) // return 0;
+        my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->id, 'email sending', 'email_sends' )
+            // return 0;
+        return Registry::DAO::MeteringEvent->remaining( $db, $grant, 'email sending',
+            { bulk => JSON::PP::true }, pending => 0 );
     }
 
     sub send_for_tenant ( $class, $dao, $slug, $log ) {
@@ -214,23 +137,22 @@ class Registry::Job::SendNotifications {
              LIMIT 200
             SQL
 
-        # Read once per run, not per message: the cap is a property of the
-        # tenant, and re-counting inside the loop would let a long run drift.
+        # Read once per run, not per message, and counted down locally.
         my $allowance = $class->send_allowance( $db, $slug );
 
         my ( $sent, $failed, $held ) = ( 0, 0, 0 );
         for my $row (@$rows) {
-            # Over the cap: HELD, not dropped. The row keeps sent_at NULL and no
+            # Over the allowance: HELD, not dropped. The row keeps sent_at NULL and no
             # failed_at, so it is still queued, still findable, and goes out on a
-            # later run once the day's window has rolled. Deleting it, or
+            # later run once the allowance grows (a verified domain, a new version). Deleting it, or
             # stamping it failed, would lose a message a tenant believes it sent.
             #
             # It does eventually expire: the query above ignores anything older
-            # than three days, so a tenant that stays over the cap that long
+            # than three days, so a tenant that stays over the allowance that long
             # loses the backlog -- which is the right outcome for a
             # three-day-old announcement, and the wrong one to discover by
             # surprise. Named in the result so it is visible in Minion::Admin.
-            if ( defined $allowance && $CAPPED_TYPES{ $row->{type} // '' } ) {
+            if ( defined $allowance && Registry::DAO::Notification->is_bulk_type( $row->{type} ) ) {
                 if ( $allowance <= 0 ) {
                     $held++;
                     next;
@@ -258,8 +180,8 @@ class Registry::Job::SendNotifications {
             }
         }
 
-        $log->info( "SendNotifications: tenant $slug is over its sending cap; "
-                  . "$held bulk message(s) held for a later run" ) if $held;
+        $log->warn( "SendNotifications: tenant $slug reached its bulk allowance at send; "
+                  . "$held held (compose should have refused)" ) if $held;
 
         return { sent => $sent, failed => $failed, held => $held };
     }
