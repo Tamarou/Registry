@@ -78,9 +78,11 @@ subtest 'terms page states the final terms' => sub {
     like $text, qr/registry\@tamarou\.com/,      'it gives the contact address';
     like $text, qr/429 Hoffer Ave/,              'and the postal address';
     like $text, qr/emails sent, workflow runs and signups/, 'it says what Registry records';
-    like $text, qr/free today/,                  'it says use is free today';
+    like $text, qr/costs you nothing today/,     'it says recording uses costs nothing today';
+    like $text, qr/fees in your plan are unchanged/, 'and that plan fees are unchanged';
+    unlike $text, qr/Registry is free/,          'it does not say Registry is free';
     like $text, qr/new version of these terms/,  'it says a price would come as a new version';
-    like $text, qr/200 bulk emails/,             'it states the bulk-email allowance';
+    like $text, qr/200 bulk emails in total/,   'it states the bulk-email allowance';
     like $text, qr/verified domain/,             'and that a verified domain lifts it';
 };
 

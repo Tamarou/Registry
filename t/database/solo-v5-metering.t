@@ -133,6 +133,22 @@ subtest 'refuses when v5 differs from v4 in more than its allowances' => sub {
     undef $db;
 };
 
+subtest 'refuses when a v5 meter has a price' => sub {
+    my ( $pg, $db ) = at_parent();
+    my $v4 = solo_current($db);
+    tenant_holding( $db, $v4->{id}, 'priced_v4' );
+    # Stands in for a migration that priced a meter: holders move without agreeing again.
+    $db->query( q{CREATE FUNCTION price_meter() RETURNS trigger LANGUAGE plpgsql AS $$
+                  BEGIN NEW.unit_price_cents := 5; RETURN NEW; END $$} );
+    $db->query( q{CREATE TRIGGER price_meter BEFORE INSERT ON registry.offer_version_meters FOR EACH ROW
+                  WHEN (NEW.offer_version_id = md5('solo-v5-metering/version')::uuid)
+                  EXECUTE FUNCTION price_meter()} );
+    my $err = capture_stderr { dies_ok { deploy($pg) } 'the deploy fails' };
+    like $err, qr/Solo v5 meters must be free/, 'naming why';
+    is solo_current($db)->{id}, $v4->{id}, 'Solo v4 is still current';
+    undef $db;
+};
+
 subtest 'the daily cap setting is gone' => sub {
     my ( $pg, $db ) = at_parent();
     ok $db->query( 'SELECT 1 FROM registry.platform_settings WHERE key = ?', $CAP )->rows, 'it exists at the parent';

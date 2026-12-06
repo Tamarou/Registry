@@ -87,6 +87,10 @@ BEGIN
     THEN
         RAISE EXCEPTION 'Solo v5 must keep v4''s price, fee and policies (it adds allowances only)';
     END IF;
+    IF EXISTS (SELECT 1 FROM registry.offer_version_meters
+                WHERE offer_version_id = md5('solo-v5-metering/version')::uuid AND unit_price_cents <> 0) THEN
+        RAISE EXCEPTION 'Solo v5 meters must be free: holders move without agreeing to a price';
+    END IF;
 END $$;
 
 -- One current version per offer: v4 steps down before v5 is published.
@@ -94,8 +98,7 @@ UPDATE registry.offer_versions SET superseded_at = now() WHERE id = md5('retire-
 UPDATE registry.offer_versions SET published_at = now() WHERE id = md5('solo-v5-metering/version')::uuid;
 
 -- Each active v4 holder: v4 ends now and v5 begins at that instant on the same
--- plan, payer and terms version (one not yet begun keeps its own start and end).
--- The new terms version is the one /terms now states.
+-- plan and payer, under the terms version /terms now states (one not yet begun keeps its own start and end).
 CREATE TEMPORARY TABLE solo_v4_holders ON COMMIT DROP AS
 SELECT id, holder_tenant_id, holder_user_id, holder_family_member_id, payer_user_id, payment_plan_id,
        tstzrange(greatest(lower(in_effect), now()), upper(in_effect), '[)') AS v5_in_effect
