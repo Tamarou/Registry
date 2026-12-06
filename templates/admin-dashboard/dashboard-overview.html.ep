@@ -47,6 +47,7 @@
     </div>
 
     <div class="container">
+        %= include 'admin-dashboard/_bulk_allowance'
         %# A published, priced session the tenant cannot be paid for. The publish
         %# gate refuses this state, and the checkout refuses the charge -- but a
         %# Connect account can stop working after publication, and then the first
