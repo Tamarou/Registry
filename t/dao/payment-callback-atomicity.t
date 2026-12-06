@@ -19,6 +19,8 @@ use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
 use Mojo::Promise;
 use Mojo::Pg;
+use POSIX ();
+use Test::Registry::Fork qw( forget_inherited_handles reap );
 
 local $ENV{STRIPE_SECRET_KEY} = 'sk_test_callback_atomicity';
 
@@ -48,15 +50,32 @@ sub started_cart () {
     return ( $run, $step, Registry::DAO::Payment->find( $db, { id => $payment->id } ) );
 }
 
-# The real _apply_intent runs against this: only the network call is faked.
-sub intent_for ($payment) {
+# The real _apply_intent runs against this: only the network call is stood in for.
+sub intent_for ($payment, %over) {
     return {
         id             => 'pi_cb_' . $payment->id,
         status         => 'succeeded',
         amount         => 10000,
         payment_method => 'pm_cb_test',
         metadata       => { payment_id => $payment->id },
+        %over,
     };
+}
+
+# A guard: while it lives the database refuses any write to a payment's platform fee, and
+# dropping it (even when the settlement dies) puts the trigger back to nothing.
+sub no_fee_write ($db) {
+    $db->query( q{CREATE FUNCTION cb_no_fee() RETURNS trigger LANGUAGE plpgsql
+                  AS $$ BEGIN RAISE EXCEPTION 'probe: failed after the completed-write'; END $$} );
+    $db->query( q{CREATE TRIGGER cb_no_fee BEFORE UPDATE ON registry.payments FOR EACH ROW
+                  WHEN (NEW.platform_fee_cents IS DISTINCT FROM OLD.platform_fee_cents)
+                  EXECUTE FUNCTION cb_no_fee()} );
+    return bless { db => $db }, 'NoFeeWrite';
+}
+sub NoFeeWrite::DESTROY ($self) {
+    local ( $@, $? );
+    $self->{db}->query('DROP TRIGGER IF EXISTS cb_no_fee ON registry.payments');
+    $self->{db}->query('DROP FUNCTION IF EXISTS cb_no_fee()');
 }
 
 sub status_of ($payment) { Registry::DAO::Payment->find( $db, { id => $payment->id } )->status }
@@ -83,46 +102,63 @@ subtest 'a failure inside the settlement rolls the completed-write back' => sub 
 
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_payment_intent_async =
-        sub { Mojo::Promise->resolve( intent_for($payment) ) };
-    # Fails after mark_completed, inside the transaction it shares.
-    local *Registry::DAO::Payment::record_platform_fee =
-        sub { die "probe: failed after the completed-write\n" };
+        sub { Mojo::Promise->resolve( intent_for( $payment, application_fee_amount => 100 ) ) };
+    # The database refuses the fee write that follows mark_completed, inside the
+    # transaction they share. record_platform_fee swallows the error itself, so
+    # only the aborted transaction can keep the completed-write from committing.
+    my $no_fee = no_fee_write($db);
 
-    my $died = !eval { settle( $step->handle_payment_callback( $db, $run,
-        { payment_intent_id => 'pi_cb_' . $payment->id } ) ); 1 };
+    my @warned;
+    my $got = do {
+        local $SIG{__WARN__} = sub { push @warned, @_ };
+        settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
+    };
+    undef $no_fee;
 
-    ok $died, 'the callback surfaces the failure rather than swallowing it';
+    like "@warned", qr/probe: failed after the completed-write/, 'the failed fee write was reported';
+    like $got->{errors}[0], qr/not completed/, 'the callback refuses rather than reporting a settled payment';
     is status_of($payment), 'pending', 'the completed-write is rolled back with it';
 };
 
 subtest 'the settlement holds the payment row while it decides' => sub {
-    # Probed from inside the real settlement, at the seam right after the lock
-    # is taken and before anything writes the row: if _lock_and_refresh does
-    # its job, a second backend cannot take the row.
+    # A second backend, in its own process, holds the row's lock and settles the
+    # reprices the cart (as a refresh mid-flight does) while the callback queues
+    # behind it. A callback that took the lock compares the intent with the price
+    # as it then is, and refuses; one that read the row first would settle a
+    # $100 charge against a cart now priced at $120.
     my ( $run, $step, $payment ) = started_cart();
-    my $payment_locked;
 
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_payment_intent_async =
         sub { Mojo::Promise->resolve( intent_for($payment) ) };
 
-    my $real_lock = \&Registry::DAO::Payment::_lock_and_refresh;
-    local *Registry::DAO::Payment::_lock_and_refresh = sub ( $self, $ldb ) {
-        my $out = $real_lock->( $self, $ldb );
-        # NOWAIT turns "would block" into an immediate error, so a held row
-        # cannot hang the suite. //= : only the first look is at the clean seam.
-        $payment_locked //= !eval {
-            Mojo::Pg->new($uri)->db->query( 'SELECT id FROM registry.payments WHERE id = ? FOR UPDATE NOWAIT',
-                $payment->id );
-            1;
-        };
-        return $out;
-    };
+    pipe( my $from_child, my $child_out ) or die "pipe: $!";
+    my $pid = fork // die "fork: $!";
+    if ( !$pid ) {
+        forget_inherited_handles();
+        close $from_child;
+        my $other = Mojo::Pg->new($uri)->db;
+        my $tx    = $other->begin;
+        $other->query( 'SELECT id FROM registry.payments WHERE id = ? FOR UPDATE', $payment->id );
+        syswrite $child_out, "locked\n";
+        for ( 1 .. 200 ) {    # up to 10s for the callback to arrive and queue behind us
+            last if $other->query( q{SELECT 1 FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()} )->rows;
+            select undef, undef, undef, 0.05;
+        }
+        $other->query( q{UPDATE registry.payments SET amount_cents = 12000 WHERE id = ?},
+            $payment->id );
+        $tx->commit;
+        POSIX::_exit(0);
+    }
+    close $child_out;
+    is scalar <$from_child>, "locked\n", 'a second backend holds the payment row';
 
-    settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
+    my $got = settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
+    reap($pid);
 
-    ok $payment_locked, 'the payment row is held by the settlement, not merely read';
-    is status_of($payment), 'completed', 'and the settlement completes';
+    is status_of($payment), 'pending', 'the charge did not settle the repriced cart';
+    like $got->{errors}[0] // '', qr/does not match/, 'refused for the amount, not for something else' or diag explain $got;
 };
 
 done_testing;

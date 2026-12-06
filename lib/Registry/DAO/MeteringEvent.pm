@@ -122,9 +122,11 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
 
         # used and pending are one statement, so one snapshot: an email whose send commits
         # between two reads would be counted in neither.
-        my $pending = ( $opt{pending} // 1 ) && $resource_name eq 'email sending' ? $class->_pending_sql( $db, $holder ) : '0';
         my @version = ( $found->{idx}, $entitlement->offer_version_id );
-        my @binds = ( ( $pending eq '0' ? () : ( @version, Registry::DAO::Notification::BULK_TYPES ) ), $holder, $resource_name, @version );
+        my ( $pending, @pending_binds ) = ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
+            ? $class->_pending_sql( $db, $holder, @version )
+            : '0';
+        my @binds = ( @pending_binds, $holder, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];
             SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
               JOIN registry.resources r ON r.id = e.resource_id
@@ -137,13 +139,13 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
 
     # A scalar subquery for the bulk mail the holder has queued or scheduled but not sent, if the
     # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
-    # 3 days old), and recipients of scheduled messages not yet sent. Its placeholders are
-    # the allowance's index and version id, then BULK_TYPES; '0' when the holder has no schema.
-    sub _pending_sql ( $class, $db, $holder ) {
+    # 3 days old), and recipients of scheduled messages not yet sent. Returns ( $sql, @binds ),
+    # for the caller to put the binds where the SQL sits; just '0' when the holder has no schema.
+    sub _pending_sql ( $class, $db, $holder, $idx, $version_id ) {
         my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
         my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
-        return <<~"SQL";
+        return ( <<~"SQL", $idx, $version_id, Registry::DAO::Notification::BULK_TYPES );
             (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
                                                                      FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
                     THEN (SELECT count(*) FROM $schema.notifications
@@ -166,25 +168,36 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     sub _limit ( $class, $db, $resource_name, $at ) {
         my $row   = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
         my $limit = $class->_pick_limit( $row ? $row->{limits} : [] ) or return undef;
-        my $zone = $class->_day_zone($limit)
+        $class->_day_zone($limit)
             // croak sprintf( 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time' );
 
+        my $used = $class->_used( $db, $row->{id}, $limit, $at );
+        return { units => $limit->{units}, used => $used };
+    }
+
+    # What $limit of resource $resource_id has used in its own window at $at: the limit's day (see
+    # _limit) for a day period, every use ever for none. Only those two periods exist. Waitlist
+    # places are studio-signup places, so only the signup resource's tenant_signups limit counts them.
+    sub _used ( $class, $db, $resource_id, $limit, $at ) {
+        my $zone = $class->_day_zone($limit)
+            // return $db->query( 'SELECT coalesce(sum(quantity), 0) FROM registry.metering_events WHERE resource_id = ? AND meter_key = ?',
+                $resource_id, $limit->{meter} )->array->[0];
         my $when = $at eq 'now' ? undef : $at;
-        my $used = $db->query( <<~'SQL', $when, $zone, $row->{id}, $limit->{meter} )->array->[0];
+        return $db->query( <<~'SQL', $when, $zone, $resource_id, $limit->{meter} )->array->[0];
             WITH d AS (
                 SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE $2)::date AS day
             ), bounds AS (
                 SELECT (day::timestamp AT TIME ZONE $2) AS lo, ((day + 1)::timestamp AT TIME ZONE $2) AS hi, day FROM d
             )
             SELECT (SELECT count(*) FROM registry.waitlist_entries w, bounds
-                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day)
+                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day
+                       AND $4 = 'tenant_signups' AND (SELECT name FROM registry.resources WHERE id = $3) = 'new studio signup')
                  + (SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e, bounds
                      WHERE e.resource_id = $3 AND e.meter_key = $4
                        AND e.occurred_at >= bounds.lo AND e.occurred_at < bounds.hi
                        AND NOT EXISTS (SELECT 1 FROM registry.waitlist_entries w
                                         WHERE w.resource_id = $3 AND w.state = 'accepted' AND w.tenant_id = e.source_id))
             SQL
-        return { units => $limit->{units}, used => $used };
     }
 
     # The first of $limits that counts everyone, or undef.
@@ -222,21 +235,32 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # attempt, inside Stripe's dedupe window, so it can never be counted twice.
     sub due_for_stripe ( $class, $db, $limit = 500 ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( <<~'SQL', $limit )->hashes->to_array;
+        my $due = $class->_due_where;
+        return $db->query( <<~"SQL", $limit )->hashes->to_array;
             SELECT e.id, e.meter_key, e.quantity, extract(epoch FROM e.occurred_at)::bigint AS occurred_at_epoch,
                    t.stripe_customer_id
               FROM registry.metering_events e
               JOIN registry.entitlements en ON en.id = e.entitlement_id
               JOIN registry.tenants t       ON t.id = en.holder_tenant_id
-             WHERE NOT e.backfilled AND e.stripe_reported_at IS NULL
+             WHERE $due
+             ORDER BY e.occurred_at, e.id
+             LIMIT ?
+            SQL
+    }
+
+    # The condition for "Stripe should be told of this use now", over metering_events e, its
+    # entitlements en and the holder's tenants t. due_for_stripe sends what it holds and
+    # usage_by_tenant counts it as waiting, so the two cannot drift. A LEFT JOINed en with no
+    # row fails it.
+    sub _due_where ($class) {
+        return <<~'SQL';
+            (NOT e.backfilled AND e.stripe_reported_at IS NULL
                AND en.stripe_subscription_id IS NOT NULL AND t.stripe_customer_id IS NOT NULL
                AND EXISTS (SELECT 1 FROM registry.offer_version_meters m
                             WHERE m.offer_version_id = en.offer_version_id AND m.meter_key = e.meter_key
                               AND e.labels @> m.labels AND m.stripe_price_id IS NOT NULL)
                AND (NOT e.stripe_ambiguous OR e.stripe_first_attempt_at > now() - interval '20 hours')
-               AND e.occurred_at > now() - interval '35 days'
-             ORDER BY e.occurred_at, e.id
-             LIMIT ?
+               AND e.occurred_at > now() - interval '35 days')
             SQL
     }
 
@@ -321,18 +345,17 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # Every resource limit, for the operator: [ { resource_id, resource, meter,
-    # units, period, used } ]. `used` is today's count for a day-period limit
-    # that counts everyone, else undef.
+    # units, period, used } ]. `used` is the count in the limit's own window:
+    # today in its zone for a day period, every use for none.
     sub resource_limits ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my @rows;
         for my $r ( $db->query( 'SELECT id, name, limits FROM registry.resources WHERE jsonb_array_length(limits) > 0 ORDER BY name' )->expand->hashes->each ) {
             for my $l ( $r->{limits}->@* ) {
-                my $day = $class->_day_zone($l) && $l == $class->_pick_limit( $r->{limits} );
                 push @rows, {
                     resource_id => $r->{id}, resource => $r->{name}, meter => $l->{meter}, units => $l->{units},
                     period => $l->{period} ? $l->{period}{kind} . ( $l->{period}{zone} ? " ($l->{period}{zone})" : '' ) : 'all time',
-                    used   => $day ? $class->allowance( $db, undef, $r->{name}, {} )->{used} : undef,
+                    used   => $class->_used( $db, $r->{id}, $l, 'now' ),
                 };
             }
         }
@@ -340,20 +363,23 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
-    # total, last_30_days, unreported, parked } ] by slug then meter key. The
-    # ledger is registry's alone, so one query covers every tenant. Backfilled
-    # events are never forwarded, so they are not "unreported".
+    # total, last_30_days, waiting, parked } ] by slug then meter key. The
+    # ledger is registry's alone, so one query covers every tenant. waiting is
+    # what due_for_stripe would send now; a use it never will (backfilled,
+    # unpriced, no customer) is not waiting.
     sub usage_by_tenant ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( <<~'SQL' )->hashes->to_array;
+        my $due = $class->_due_where;
+        return $db->query( <<~"SQL" )->hashes->to_array;
             SELECT t.slug, t.name, e.meter_key,
                    count(*)::int AS total,
                    (count(*) FILTER (WHERE e.occurred_at > now() - interval '30 days'))::int AS last_30_days,
-                   (count(*) FILTER (WHERE e.stripe_reported_at IS NULL AND NOT e.backfilled))::int AS unreported,
+                   (count(*) FILTER (WHERE $due))::int AS waiting,
                    (count(*) FILTER (WHERE e.stripe_ambiguous AND e.stripe_reported_at IS NULL
                                         AND e.stripe_first_attempt_at <= now() - interval '20 hours'))::int AS parked
               FROM registry.metering_events e
               JOIN registry.tenants t ON t.id = e.holder_tenant_id
+              LEFT JOIN registry.entitlements en ON en.id = e.entitlement_id
              GROUP BY t.slug, t.name, e.meter_key
              ORDER BY t.slug, e.meter_key
             SQL

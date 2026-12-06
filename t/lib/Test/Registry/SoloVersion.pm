@@ -24,12 +24,16 @@ sub publish_solo_version ( $db, $fraction, @also ) {
     my $current = Registry::DAO::Offer->find( $db, { id => $solo } )->current_version($db);
     my $set     = $db->query( 'SELECT array_agg(resource_id) FROM registry.offer_version_resources
                                 WHERE offer_version_id = ?', $current->id )->array->[0];
-    return Registry::DAO::OfferVersion->draft( $db, $solo, {
+    my $draft = Registry::DAO::OfferVersion->draft( $db, $solo, {
         resource_ids  => [ @$set, @also ],
         ( map { $_ => $current->$_ } qw( price_cents currency units_per_acceptance per_booking_cap policies ) ),
         meters        => [ map { +{ $_->%{qw( meter_key labels unit_price_cents currency )} } } $current->meters($db)->@* ],
         payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => $fraction } ],
-    } )->publish($db);
+    } );
+    # The policies jsonb as stored, not as Perl re-encodes it.
+    $db->query( 'UPDATE registry.offer_versions SET policies = (SELECT policies FROM registry.offer_versions WHERE id = ?) WHERE id = ?',
+        $current->id, $draft->id );
+    return $draft->publish($db);
 }
 
 # solo_current_id($db) -> the id of Solo's current OfferVersion, so a test names

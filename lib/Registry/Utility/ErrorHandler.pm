@@ -4,7 +4,7 @@ use Object::Pad;
 
 class Registry::Utility::ErrorHandler {
     use Carp qw(croak);
-    use JSON qw(encode_json decode_json);
+    use Mojo::JSON qw(encode_json decode_json);
     use Scalar::Util qw(blessed);
 
     # Error type constants

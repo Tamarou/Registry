@@ -46,4 +46,14 @@ subtest 'a subscription id is stored once, and its end is stamped once' => sub {
         'the database keeps the end';
 };
 
+# $e's sub_a was ended above, and $e is still in effect: Stripe's end was not ours (a cancel in its dashboard).
+subtest 'an ended subscription of an entitlement still in effect is replaceable by a different one' => sub {
+    ok !eval { Registry::DAO::Entitlement->set_meter_subscription( $db, $e->id, 'sub_a' ); 1 }, 'the ended id again is a replay, not a new subscription';
+    is Registry::DAO::Entitlement->set_meter_subscription( $db, $e->id, 'sub_new' ), 'sub_new', 'once ended, a new one replaces it';
+    is_deeply $db->query( 'SELECT stripe_subscription_id, stripe_subscription_ended_at FROM entitlements WHERE id = ?', $e->id )->array,
+        [ 'sub_new', undef ], 'live again, with no end';
+    ok !eval { Registry::DAO::Entitlement->set_meter_subscription( $db, $e->id, 'sub_newer' ); 1 }, 'a live id is not overwritten';
+    ok !eval { $db->update( 'entitlements', { stripe_subscription_id => 'sub_sneaky' }, { id => $e->id } ); 1 }, 'nor by the database';
+};
+
 done_testing;
