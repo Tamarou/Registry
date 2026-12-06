@@ -17,6 +17,7 @@ use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Test::Registry::Async;
+use Test::Registry::MinionDown qw( minion_down );
 use Registry::DAO::Payment;
 use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
@@ -176,8 +177,7 @@ subtest 'a driver that cannot be queued is put before the admins' => sub {
         email => "return_admin_$$\@example.com", user_type => 'admin' } );
     my ( $run, $payment ) = lost_line_cart();
     {
-        no warnings qw( redefine once );
-        local *Minion::enqueue = sub { die "minion is down\n" };
+        my $down = minion_down( $t->app->minion );
         return_from_stripe( $run, $payment, sub ( $self, $p ) { Mojo::Promise->reject("Stripe api_error: try later\n") } );
     }
     my $told = $db->query( q{SELECT message FROM notifications WHERE user_id = ? AND subject LIKE 'A checkout was not carried on%'},

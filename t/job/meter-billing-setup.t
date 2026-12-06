@@ -12,7 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Registry::DAO::Offer;
 use Test::Registry::Fixtures;
-use Test::Registry::SoloVersion qw( accept_solo publish_solo_version );
+use Test::Registry::SoloVersion qw( accept_solo publish_solo_version solo_current_id );
 use Registry::DAO::Entitlement;
 use Registry::DAO::Tenant;
 use Registry::DAO::OfferVersion;
@@ -35,17 +35,21 @@ sub run_task ($task) {
 sub capture ( $into, $reply ) {
     return sub ( $self, $params ) { push @$into, {%$params}; Mojo::Promise->resolve($reply) };
 }
+my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, %existing );
+
+# The current Solo version's meters: each subtest that needs unlinked ones publishes its own version.
 sub v5_meters () {
-    return $db->query( q{SELECT m.* FROM registry.offer_version_meters m
-                           JOIN registry.offer_versions v ON v.id = m.offer_version_id
-                          WHERE v.published_at IS NOT NULL ORDER BY m.meter_key} )->hashes->to_array;
+    return $db->query( q{SELECT * FROM registry.offer_version_meters WHERE offer_version_id = ? ORDER BY meter_key},
+        solo_current_id($db) )->hashes->to_array;
 }
 
-# Test-only: the guard lets Stripe's ids be set once, so clearing them lifts it.
-sub unlink_meters () {
-    $db->query( q{ALTER TABLE registry.offer_version_meters DISABLE TRIGGER offer_version_meters_guard} );
-    $db->query( q{UPDATE registry.offer_version_meters SET stripe_meter_id = NULL, stripe_price_id = NULL} );
-    $db->query( q{ALTER TABLE registry.offer_version_meters ENABLE TRIGGER offer_version_meters_guard} );
+# A new current Solo version, so its meters start unlinked. What earlier subtests left unlinked
+# is swept first, as production would, so it cannot bleed into this one.
+sub fresh_version () {
+    %existing = ();
+    run_task('meter_billing_setup');
+    publish_solo_version( $db, 0.05 );
+    @meters = @prices = @listed = ();
 }
 
 my $n_admin = 0;
@@ -61,7 +65,6 @@ sub entitlements_of ($tenant) {
     return Registry::DAO::Entitlement->find( $db, { holder_tenant_id => $tenant->id }, { -asc => 'created_at' } );
 }
 
-my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, %existing );
 {
     no warnings 'redefine';
     my $n = 0;
@@ -104,8 +107,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'prices are found or made by lookup key; no idempotency key goes to Stripe for a meter or price' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         run_task('meter_billing_setup');
         my $version = v5_meters()->[0]{offer_version_id};
         is_deeply [ sort map { $_->{lookup_key} } @prices ],
@@ -117,8 +119,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'an existing $0 price on the lookup key for the meter is reused, with no create' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         my $version = v5_meters()->[0]{offer_version_id};
         %existing = map { ( "registry-meter:$version:$_" => { id => "price_old_$_", unit_amount => 0, recurring => { meter => "mtr_$_" } } ) }
             qw( email_sends workflow_runs );
@@ -130,8 +131,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'an existing price that is priced, or on another meter, is refused and its row not linked' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         my $version = v5_meters()->[0]{offer_version_id};
         %existing = (
             "registry-meter:$version:email_sends"    => { id => 'price_paid',  unit_amount => 5, recurring => { meter => 'mtr_email_sends' } },
@@ -148,8 +148,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'a found price with no amount, or no recurring, is refused' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         my $version = v5_meters()->[0]{offer_version_id};
         %existing = (
             "registry-meter:$version:email_sends"    => { id => 'price_noamt', unit_amount => undef, recurring => { meter => 'mtr_email_sends' } },
@@ -165,8 +164,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'a failed create that the second look does not explain surfaces its own error' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         local *Registry::Service::Stripe::create_price_async = sub { Mojo::Promise->reject('Stripe api_error: price create down') };
         my $info = run_task('meter_billing_setup');
         is $info->{result}{meters_linked}, 0, 'nothing linked';
@@ -183,8 +181,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'a create that loses the lookup-key race links the price found on the second look' => sub {
-        unlink_meters();
-        @meters = @prices = @listed = ();
+        fresh_version();
         my %made;
         local *Registry::Service::Stripe::list_prices_async = sub ( $self, $q ) {
             push @listed, {%$q};
@@ -201,8 +198,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'an existing meter is reused' => sub {
-        unlink_meters();
-        @meters = @prices = ();
+        fresh_version();
         local *Registry::Service::Stripe::list_billing_meters_async = sub {
             Mojo::Promise->resolve( { data => [
                 { id => 'mtr_old', event_name => 'email_sends', status => 'inactive' },
@@ -215,8 +211,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'an existing meter on a later page is found, and only active ones are asked for' => sub {
-        unlink_meters();
-        @meters = @prices = ();
+        fresh_version();
         my @asked;
         local *Registry::Service::Stripe::list_billing_meters_async = sub ( $self, $q ) {
             push @asked, {%$q};
@@ -231,7 +226,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'a stripe failure leaves the row unlinked and is reported, not thrown' => sub {
-        unlink_meters();
+        fresh_version();
         local *Registry::Service::Stripe::create_billing_meter_async = sub { Mojo::Promise->reject('Stripe api_error: down') };
         my $info = run_task('meter_billing_setup');
         is $info->{state}, 'finished', 'the sweep did not throw';
@@ -242,7 +237,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'draft versions are left alone' => sub {
-        unlink_meters();
+        fresh_version();
         my $current = Registry::DAO::Offer->find( $db, { id => $SOLO } )->current_version($db);
         Registry::DAO::OfferVersion->draft( $db, $SOLO, {
             resource_ids => $db->query( 'SELECT array_agg(resource_id) FROM registry.offer_version_resources
@@ -345,8 +340,8 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
     subtest 'a priced row is refused and reported, with no price call, and holds up no other row, customer or subscription' => sub {
+        fresh_version();
         my $late = new_holder('late');
-        unlink_meters();
         my $current = Registry::DAO::Offer->find( $db, { id => $SOLO } )->current_version($db);
         Registry::DAO::OfferVersion->draft( $db, $SOLO, {
             resource_ids => $db->query( 'SELECT array_agg(resource_id) FROM registry.offer_version_resources
@@ -357,7 +352,8 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
         my $stuck = new_holder('stuck');
         my ($zero_rows) = $db->query( q{SELECT count(*) FROM registry.offer_version_meters m
                                           JOIN registry.offer_versions v ON v.id = m.offer_version_id
-                                         WHERE v.published_at IS NOT NULL AND m.unit_price_cents = 0} )->array->@*;
+                                         WHERE v.published_at IS NOT NULL AND m.unit_price_cents = 0
+                                           AND m.stripe_price_id IS NULL} )->array->@*;
         @meters = @prices = @subs = @customers = ();
         my $info = run_task('meter_billing_setup');
         is $info->{state}, 'finished', 'the sweep finished' or diag explain $info;
