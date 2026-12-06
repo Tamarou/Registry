@@ -51,11 +51,33 @@ subtest 'a use is recorded once against the entitlement that grants it' => sub {
     is scalar events_for( $db, source_id => $args->{source_id} )->@*, 1, 'and writes nothing';
 };
 
+subtest 'no grant: recorded with reason no_entitlement' => sub {
+    my $e = Registry::DAO::MeteringEvent->record( $tdb, $use->( resource => 'new studio signup' ) );
+    is $e->entitlement_id, undef, 'no entitlement';
+    is $e->reason, 'no_entitlement', 'and why';
+    ok defined $e->resource_id, 'the resource is known';
+};
+
+subtest 'no such resource: recorded with reason no_resource' => sub {
+    my $e;
+    lives_ok { $e = Registry::DAO::MeteringEvent->record( $tdb, $use->( resource => 'run:no-such-workflow' ) ) } 'does not throw';
+    is $e->resource_id, undef, 'no resource';
+    is $e->entitlement_id, undef, 'no entitlement';
+    is $e->reason, 'no_resource', 'and why';
+};
+
 subtest 'in registry the holder is registry' => sub {
     my $e = Registry::DAO::MeteringEvent->record( $db, $use->( resource => 'email sending', meter_key => 'email_sends',
         source_kind => 'notification' ) );
     is $e->holder_tenant_id, $REGISTRY, 'the platform tenant';
     is $e->entitlement_id, '00000000-0000-0000-0004-000000000003', 'against Platform email sending';
+};
+
+subtest 'rows are append-only' => sub {
+    Registry::DAO::MeteringEvent->record( $db, $use->() );
+    throws_ok { $db->query('DELETE FROM registry.metering_events') } qr/append-only/, 'no delete';
+    throws_ok { $db->query('UPDATE registry.metering_events SET quantity = 2') } qr/append-only/, 'no change of quantity';
+    lives_ok  { $db->query( 'UPDATE registry.metering_events SET stripe_report_error = ?', 'x' ) } 'a stripe stamp may change';
 };
 
 subtest 'record joins the caller transaction' => sub {
@@ -71,6 +93,18 @@ subtest 'record joins the caller transaction' => sub {
 subtest 'registry holds new studio signup to itself' => sub {
     ok Registry::DAO::Tenant->holds( $db, $REGISTRY, 'new studio signup' ), 'holds it';
     ok !Registry::DAO::Tenant->holds( $db, $tenant->id, 'new studio signup' ), 'a studio does not';
+};
+
+subtest 'a quantity of zero is refused' => sub {
+    throws_ok { Registry::DAO::MeteringEvent->record( $db, $use->( quantity => 0 ) ) } qr/quantity/, 'refused';
+};
+
+subtest 'a backfilled row cannot carry a stripe report' => sub {
+    my %row = ( holder_tenant_id => $REGISTRY, meter_key => 'tenant_signups', source_kind => 'tenant',
+                reason => 'no_resource', backfilled => 1, quantity => 1 );
+    throws_ok { $db->insert( 'registry.metering_events', { %row, source_id => $uuid->(), stripe_reported_at => \'now()' } ) }
+        qr/metering_events_backfilled_unreported/, 'refused';
+    lives_ok { $db->insert( 'registry.metering_events', { %row, source_id => $uuid->() } ) } 'backfilled and unreported is fine';
 };
 
 done_testing;
