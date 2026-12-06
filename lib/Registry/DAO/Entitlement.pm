@@ -1244,10 +1244,10 @@ their failures. It keeps its units and stays in effect while past due.
                                  AND (o.created_at, o.id) < ($e.created_at, $e.id) AND $in_effect)};
     };
 
-    # SQL: the holder has an ended entitlement whose subscription is not yet cancelled. Such a holder waits,
-    # so no customer has two live items on one meter.
+    # SQL: the holder has an entitlement no longer in effect (ended, or its period lapsed) whose subscription
+    # is not yet cancelled. Such a holder waits, so no customer has two live items on one meter.
     my $sibling_live = q{EXISTS (SELECT 1 FROM entitlements x
-                                  WHERE x.holder_tenant_id = e.holder_tenant_id AND x.state <> 'active'
+                                  WHERE x.holder_tenant_id = e.holder_tenant_id AND NOT } . __PACKAGE__->in_effect_sql( 'x', q{tstzrange(now(), now(), '[]')} ) . q{
                                     AND x.stripe_subscription_id IS NOT NULL AND x.stripe_subscription_ended_at IS NULL)};
 
     # In effect now, a tenant holder with a customer, no live subscription (none yet, or Stripe's end
@@ -1322,14 +1322,17 @@ their failures. It keeps its units and stays in effect while past due.
         }, $sub->{canceled_at} // $sub->{ended_at}, $id, $sub->{id} )->rows;
     }
 
-    # Ended entitlements whose subscription Stripe may still hold live:
+    # Entitlements no longer in effect, by state or by a lapsed period (the one in_effect_sql the item
+    # ownership uses, so the two agree), whose subscription Stripe may still hold live:
     # [ { entitlement_id, stripe_subscription_id } ], oldest ending first.
     sub ended_with_meter_subscription ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{
+        my $in_effect = $class->in_effect_sql( 'entitlements', q{tstzrange(now(), now(), '[]')} );
+        return $db->query( qq{
             SELECT id AS entitlement_id, stripe_subscription_id FROM entitlements
-             WHERE state <> 'active' AND stripe_subscription_id IS NOT NULL AND stripe_subscription_ended_at IS NULL
-             ORDER BY ended_at, id
+             WHERE NOT $in_effect AND holder_tenant_id IS NOT NULL
+               AND stripe_subscription_id IS NOT NULL AND stripe_subscription_ended_at IS NULL
+             ORDER BY coalesce(ended_at, upper(in_effect)), id
         } )->hashes->to_array;
     }
 

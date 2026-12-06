@@ -553,6 +553,30 @@ $PAGE = 100;
         is_deeply [ live_items( sub_of($e3) ) ], ['workflow_runs'], 'carrying the meter it now owns';
     };
 
+    subtest 'an entitlement that lapses by period alone is cancelled first, then its item moves; one still in effect is never cancelled' => sub {
+        my $admin = Test::Registry::Fixtures::create_user( $test_db->db,
+            { username => 'lapse_admin', name => 'lapse Admin', email => 'lapse@meter.test', user_type => 'admin' } );
+        my $lapse = Registry::DAO::Tenant->provision( $db, { name => 'Studio lapse', slug => 'lapse', users => [$admin] } );
+        local $found_customers{ $lapse->id } = [ { id => 'cus_lapse' } ];
+        my $old = extra_entitlement( $lapse, qw( email_sends ) );
+        my $new = extra_entitlement( $lapse, qw( email_sends workflow_runs ) );
+        run_task('meter_billing_setup');
+        my ( $s_old, $s_new ) = ( sub_of($old), sub_of($new) );
+        is_deeply [ live_items($s_old) ], ['email_sends'], 'the oldest holds the shared meter';
+        # The period ends; the state is still 'active', so only the period says it is over.
+        $db->query( q{UPDATE entitlements SET in_effect = tstzrange(now() - interval '2 days', now() - interval '1 day') WHERE id = ?}, $old->id );
+        is +( Registry::DAO::Entitlement->find( $db, { id => $old->id } ) )->state, 'active', 'still active by state';
+        @calls = @item_calls = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        is_deeply \@calls, [ "cancel $s_old", 'create item' ], 'the lapsed subscription is cancelled, then the item moves';
+        is $item_calls[0]{subscription}, $s_new, 'to the next entitlement';
+        @calls = ();
+        run_task('meter_billing_setup');
+        ok !grep( { /^cancel/ } @calls ), 'the one still in effect is not cancelled';
+        is_deeply [ live_items($s_new) ], [qw( email_sends workflow_runs )], 'and keeps both items';
+    };
+
     subtest 'the job knows the Minion it was registered with' => sub {
         is( Registry::Job::MeterBillingSetup->minion, $app->minion, 'minion accessor' );
     };
