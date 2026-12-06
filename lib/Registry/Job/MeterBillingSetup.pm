@@ -160,7 +160,7 @@ class Registry::Job::MeterBillingSetup {
             return ( $listed->{data} // [] )->[0];
         };
         my $check = sub ($price) {
-            return $price if ( $price->{unit_amount} // -1 ) == 0 && ( $price->{recurring}{meter} // '' ) eq $meter;
+            return $price if ( $price->{unit_amount} // -1 ) == 0 && defined $meter && ( $price->{recurring}{meter} // '' ) eq $meter;
             return ( undef, "price $price->{id} with lookup key $lookup is not a \$0 price on meter $meter" );
         };
         if ( my $found = $find->() ) { return $check->($found) }
@@ -174,10 +174,14 @@ class Registry::Job::MeterBillingSetup {
                 'recurring[meter]'      => $meter,
                 'product_data[name]'    => "Registry metered use: $key",
                 lookup_key              => $lookup,
+                # An archived price keeps its key; take it over rather than stall on it.
+                transfer_lookup_key     => 'true',
             } ) );
         }
         catch ($e) {
-            my $raced = $find->() or die $e;
+            my $raced;
+            try { $raced = $find->() } catch ($again) { die "$e; and listing again failed: $again" }
+            die $e unless $raced;
             return $check->($raced);
         }
         return $made;

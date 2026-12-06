@@ -107,20 +107,19 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
         unlink_meters();
         @meters = @prices = @listed = ();
         run_task('meter_billing_setup');
-        my ($version) = $db->query( q{SELECT DISTINCT offer_version_id FROM registry.offer_version_meters m
-                                       JOIN registry.offer_versions v ON v.id = m.offer_version_id
-                                      WHERE v.published_at IS NOT NULL} )->array->@*;
+        my $version = v5_meters()->[0]{offer_version_id};
         is_deeply [ sort map { $_->{lookup_key} } @prices ],
             [ map { "registry-meter:$version:$_" } qw( email_sends workflow_runs ) ], 'the lookup key is sent on create';
         is_deeply [ sort map { $_->{'lookup_keys[]'} } @listed ], [ sort map { $_->{lookup_key} } @prices ], 'each was looked for first';
         ok !grep( { $_->{active} ne 'true' || $_->{limit} != 1 } @listed ), 'active prices only, one is enough';
         ok !grep( { exists $_->{_idempotency_key} } @meters, @prices ), 'no idempotency key on a meter or price create';
+        is_deeply [ map { $_->{transfer_lookup_key} } @prices ], [ 'true', 'true' ], 'an archived price\'s key is taken over, not stalled on';
     };
 
     subtest 'an existing $0 price on the lookup key for the meter is reused, with no create' => sub {
         unlink_meters();
         @meters = @prices = @listed = ();
-        my ($version) = $db->query( q{SELECT offer_version_id FROM registry.offer_version_meters LIMIT 1} )->array->@*;
+        my $version = v5_meters()->[0]{offer_version_id};
         %existing = map { ( "registry-meter:$version:$_" => { id => "price_old_$_", unit_amount => 0, recurring => { meter => "mtr_$_" } } ) }
             qw( email_sends workflow_runs );
         my $info = run_task('meter_billing_setup');
@@ -133,7 +132,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     subtest 'an existing price that is priced, or on another meter, is refused and its row not linked' => sub {
         unlink_meters();
         @meters = @prices = @listed = ();
-        my ($version) = $db->query( q{SELECT offer_version_id FROM registry.offer_version_meters LIMIT 1} )->array->@*;
+        my $version = v5_meters()->[0]{offer_version_id};
         %existing = (
             "registry-meter:$version:email_sends"    => { id => 'price_paid',  unit_amount => 5, recurring => { meter => 'mtr_email_sends' } },
             "registry-meter:$version:workflow_runs" => { id => 'price_other', unit_amount => 0, recurring => { meter => 'mtr_elsewhere' } },
@@ -146,6 +145,41 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
         like $err, qr/registry-meter:\Q$version\E:email_sends/, 'the priced one is named by its lookup key';
         like $err, qr/registry-meter:\Q$version\E:workflow_runs/, 'so is the one on another meter';
         %existing = ();
+    };
+
+    subtest 'a found price with no amount, or no recurring, is refused' => sub {
+        unlink_meters();
+        @meters = @prices = @listed = ();
+        my $version = v5_meters()->[0]{offer_version_id};
+        %existing = (
+            "registry-meter:$version:email_sends"    => { id => 'price_noamt', unit_amount => undef, recurring => { meter => 'mtr_email_sends' } },
+            "registry-meter:$version:workflow_runs" => { id => 'price_norec', unit_amount => 0 },
+        );
+        my $info = run_task('meter_billing_setup');
+        is scalar @prices, 0, 'nothing is created over them';
+        is $info->{result}{meters_linked}, 0, 'neither is linked';
+        my $err = join ' ', map { $_->{error} } $info->{result}{tenants_skipped}->@*;
+        like $err, qr/price_noamt/, 'the one with no amount is refused';
+        like $err, qr/price_norec/, 'the one with no recurring is refused';
+        %existing = ();
+    };
+
+    subtest 'a failed create that the second look does not explain surfaces its own error' => sub {
+        unlink_meters();
+        @meters = @prices = @listed = ();
+        local *Registry::Service::Stripe::create_price_async = sub { Mojo::Promise->reject('Stripe api_error: price create down') };
+        my $info = run_task('meter_billing_setup');
+        is $info->{result}{meters_linked}, 0, 'nothing linked';
+        like join( ' ', map { $_->{error} } $info->{result}{tenants_skipped}->@* ), qr/price create down/, 'the create\'s error is the skip reason';
+        ok !grep( { $_->{stripe_price_id} } v5_meters()->@* ), 'no row linked';
+        # And when the second look itself throws, both errors are kept.
+        local *Registry::Service::Stripe::list_prices_async = sub ( $self, $q ) {
+            state $n = 0;
+            $n++ % 2 ? Mojo::Promise->reject('Stripe api_error: list down') : Mojo::Promise->resolve( { data => [] } ) };
+        $info = run_task('meter_billing_setup');
+        my $err = join ' ', map { $_->{error} } $info->{result}{tenants_skipped}->@*;
+        like $err, qr/price create down/, 'the create error survives a failed second look';
+        like $err, qr/list down/, 'and the listing error is named too';
     };
 
     subtest 'a create that loses the lookup-key race links the price found on the second look' => sub {
