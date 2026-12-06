@@ -6,6 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use File::Spec;
 use Registry::DAO::Workflow;
 use Registry::Utility::WorkflowProcessor;
@@ -54,7 +55,7 @@ my $run        = $processor->new_run( $workflow, {
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $_ } ), {} )
     for qw( profile users );
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'review' } ),
-    { offer_version => '8f6581c5-d82a-4bc8-146f-5366c29e6a86' } );    # Solo v4
+    { offer_version => solo_current_id($db) } );
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'complete' } ), {} );
 $db->query('SET search_path = registry, public');
 

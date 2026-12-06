@@ -6,7 +6,7 @@ use warnings;
 package Test::Registry::SoloVersion;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( publish_solo_version accept_solo accept_solo_at );
+our @EXPORT_OK = qw( publish_solo_version accept_solo accept_solo_at solo_current_id );
 
 use Registry::DAO::Offer;
 use Registry::DAO::OfferVersion;
@@ -27,8 +27,17 @@ sub publish_solo_version ( $db, $fraction, @also ) {
     return Registry::DAO::OfferVersion->draft( $db, $solo, {
         resource_ids  => [ @$set, @also ],
         ( map { $_ => $current->$_ } qw( price_cents currency units_per_acceptance per_booking_cap policies ) ),
+        meters        => [ map { +{ $_->%{qw( meter_key labels unit_price_cents currency )} } } $current->meters($db)->@* ],
         payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => $fraction } ],
     } )->publish($db);
+}
+
+# solo_current_id($db) -> the id of Solo's current OfferVersion, so a test names
+# the version signup offers now and not the one a migration published once.
+sub solo_current_id ($db) {
+    $db = $db->db if $db isa Registry::DAO;
+    return Registry::DAO::Offer->find( $db, { id => $Registry::PriceOps::PlatformTerms::SOLO_OFFER_ID } )
+        ->current_version($db)->id;
 }
 
 # accept_solo($db, $tenant) -> accept_platform_offer's result: $tenant accepts

@@ -227,6 +227,8 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         # The platform's offer to itself: only the offerer may hold it, so it
         # is not offered to tenants.
         holder_is_offerer => {},
+        # The platform's allowance waiver: the holder has a verified domain.
+        holder_has_verified_domain => {},
     );
 
     # What a refund or change policy says about approval: absent is none,
@@ -246,9 +248,33 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         }
     }
 
+    # A holder allowance: { resource, labels?, units, lifted_by? }, the shape
+    # registry.metering_limits_ok checks, and its lifting conditions known.
+    sub _check_allowances ($allowances) {
+        croak 'allowances must be a list' unless ref $allowances eq 'ARRAY';
+        my %known  = map { $_ => 1 } qw( resource labels units lifted_by );
+        my $scalar = sub ($v) { defined $v && ( !ref $v || ref $v eq 'JSON::PP::Boolean' ) };
+        for my $a (@$allowances) {
+            croak 'an allowance must be an object' unless ref $a eq 'HASH';
+            croak "allowance has unknown field '$_'" for grep { !$known{$_} } sort keys %$a;
+            croak 'allowance needs a resource' unless defined $a->{resource} && !ref $a->{resource} && length $a->{resource};
+            croak "allowance for $a->{resource} needs units, a whole number"
+                unless $whole->( $a->{units} ) && length $a->{units} <= 9;
+            croak "allowance for $a->{resource} has malformed labels"
+                if exists $a->{labels} && !( ref $a->{labels} eq 'HASH' && !grep { !$scalar->($_) } values $a->{labels}->%* );
+            if ( exists $a->{lifted_by} ) {
+                _check_conditions( $a->{lifted_by} );
+                # Only a condition a holder alone can meet: the others need a cart or an instant.
+                croak "a condition of kind '$_->{kind}' cannot lift an allowance: a holder check has no such context"
+                    for grep { $_->{kind} ne 'holder_has_verified_domain' } $a->{lifted_by}->@*;
+            }
+        }
+    }
+
     sub _check_policies ($policies) {
         croak 'policies must be an object' unless ref $policies eq 'HASH';
         for my $name ( sort keys %$policies ) {
+            _check_allowances( $policies->{$name} ), next if $name eq 'allowances';
             my $kinds  = $POLICY{$name} or croak "unknown policy '$name'";
             my $policy = $policies->{$name};
             croak "$name policy must be an object" unless ref $policy eq 'HASH';
@@ -261,6 +287,8 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # A payment plan's fields; the database checks each against its kind.
     # draft writes only those a plan names; NULL is the column default.
     my @PLAN_FIELDS = qw( id kind fraction count cadence surcharge_pct );
+    # A meter's: the version and Stripe's ids are not the caller's to name.
+    my @METER_FIELDS = qw( meter_key labels unit_price_cents currency );
 
     # Appends the offer's next version number as a draft. $terms names one
     # resource_id, one class_project_id, or resource_ids: the set it buys.
@@ -290,10 +318,33 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             }
             $db->insert( 'offer_version_resources', { offer_version_id => $row->{id}, resource_id => $_ } )
                 for ( $terms->{resource_ids} // [] )->@*;
+            # The database checks each meter: its key, price and currency.
+            for my $meter ( ( $terms->{meters} // [] )->@* ) {
+                my %known = map { $_ => 1 } @METER_FIELDS;
+                croak sprintf "meter '%s' has unknown field '%s'", $meter->{meter_key} // '', $_
+                    for grep { !$known{$_} } sort keys %$meter;
+                $db->insert( 'offer_version_meters', {
+                    offer_version_id => $row->{id}, currency => $row->{currency},
+                    $meter->%{ grep { exists $meter->{$_} } @METER_FIELDS },
+                    labels => { -json => $meter->{labels} // {} },
+                } );
+            }
             $row;
         } );
         return $class->new(%$row);
     }
+
+    # Its meters, each { meter_key, labels, unit_price_cents, currency,
+    # stripe_meter_id, stripe_price_id }, by key.
+    method meters ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( 'offer_version_meters',
+            [qw( meter_key labels unit_price_cents currency stripe_meter_id stripe_price_id )],
+            { offer_version_id => $id }, { -asc => 'meter_key' } )->expand->hashes->to_array;
+    }
+
+    # Its holder allowances, from its policies.
+    method allowances { $policies->{allowances} // [] }
 
     # Whether a condition is met for $ctx at instant $at, by kind; and the
     # sentence saying it is not. Instants are compared in Postgres, never as
@@ -324,11 +375,18 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         },
         # Only the platform's offer to itself carries it; no checkout meets it.
         holder_is_offerer => sub { 0 },
+        holder_has_verified_domain => sub ( $db, $condition, $ctx, $at ) {
+            $db->query( q{SELECT EXISTS (SELECT 1 FROM registry.tenant_domains
+                                          WHERE tenant_id = ? AND status = 'verified'
+                                            AND verified_at <= ?::timestamptz)},
+                $ctx->{holder_tenant_id}, $at )->array->[0];
+        },
     );
     my %UNMET = (
         family_holds_entitlement => sub ($c) { 'This price is for a child whose brother or sister already holds a place here.' },
         before                   => sub ($c) { "This price could be chosen only until $c->{at}." },
         holder_is_offerer        => sub ($c) { 'This offer is held only by the one who offers it.' },
+        holder_has_verified_domain => sub ($c) { 'This is for a studio with a verified domain.' },
     );
 
     # $ctx->{at}, refused unless an instant with its offset: a local time
@@ -339,6 +397,14 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             unless $instant->($at);
         return $at;
     };
+
+    # Whether $condition is met for $ctx at instant $at (default now).
+    sub condition_met ( $class, $db, $condition, $ctx, $at = 'now' ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $met = $MET{ $condition->{kind} // '' }
+            or croak "unknown condition kind '" . ( $condition->{kind} // '' ) . "': it cannot be evaluated";
+        return !!$met->( $db, $condition, $ctx, $at );
+    }
 
     # A sentence for each of its conditions the child in $ctx does not meet at
     # $ctx->{at}; none when it may choose this version. $ctx names
@@ -425,6 +491,9 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             # passed draft's checks; nothing is published unchecked.
             _check_policies($policies);
             _check_conditions($conditions);
+            my %buys = map { $_->name => 1 } $self->covered_resources($db)->@*;
+            croak "offer $offer_id version $version limits $_->{resource}, which it does not buy"
+                for grep { !$buys{ $_->{resource} } } $self->allowances->@*;
 
             # Retired first, or the one-current index refuses the publish. Only
             # an older version is retired, so publishing a stale draft over a

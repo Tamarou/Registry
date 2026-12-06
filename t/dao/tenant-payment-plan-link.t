@@ -5,6 +5,7 @@ use lib qw(lib t/lib);
 use Test::More;
 
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
@@ -39,7 +40,7 @@ subtest 'a run with no choice yet quotes the preselected Solo version' => sub {
     });
 
     my $config = $step->get_subscription_config($db, $run);
-    is $config->{offer_version_id}, '8f6581c5-d82a-4bc8-146f-5366c29e6a86', 'Solo v4 is quoted';
+    is $config->{offer_version_id}, solo_current_id($db), 'Solo\'s current version is quoted';
     is $config->{plan_name}, 'Solo', 'by its offer name';
     is $config->{revenue_share_percent}, 2.5,
         'at its own rate, not the Free plan 0%';
@@ -59,7 +60,7 @@ subtest 'provisioning grants the published platform offer' => sub {
             admin_email           => "planadmin_$$\@test.example",
             admin_username        => "planadmin_$$",
             admin_user_type       => 'admin',
-            selected_offer_version => '8f6581c5-d82a-4bc8-146f-5366c29e6a86',
+            selected_offer_version => solo_current_id($db),
         },
     });
 
@@ -67,8 +68,8 @@ subtest 'provisioning grants the published platform offer' => sub {
     ok $result->{tenant}, 'tenant provisioned';
 
     my $terms = platform_entitlement_terms( $db, $slug );
-    is $terms->{id}, '8f6581c5-d82a-4bc8-146f-5366c29e6a86',
-        'tenant holds an entitlement to Solo v4, the published platform offer';
+    is $terms->{id}, solo_current_id($db),
+        'tenant holds an entitlement to the current Solo version, the published platform offer';
     cmp_ok $terms->{fraction}, '==', 0.025, 'under its 2.5% revenue share';
 };
 

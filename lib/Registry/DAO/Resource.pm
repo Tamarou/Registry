@@ -16,6 +16,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     field $capacity :param :reader = undef;
     field $event_id :param :reader = undef;    # the occurrence it is, if any
     field $waitlist :param :reader = { kind => 'none' };    # none, or a queue with offer_hold_hours
+    field $limits :param :reader = [];    # everyone-limits on metered use; see registry.metering_limits_ok
     field $created_at :param :reader;
 
     sub table { 'resources' }

@@ -1,11 +1,11 @@
 %# ABOUTME: /terms: the platform's terms of service, the same on the apex and every tenant host.
-%# ABOUTME: perigrin's text, effective 2026-11-26; Registry::Terms::VERSION names it and bookings record it.
+%# ABOUTME: perigrin's text, effective 2026-12-05; Registry::Terms::VERSION names it and bookings record it.
 % layout 'default';
 % title 'Terms of Service';
 
 <article class="card" data-terms-version="<%= $terms_version %>">
     <div class="card-body">
-        <p><strong>Effective November 26, 2026. Version <%= $terms_version %>.</strong></p>
+        <p><strong>Effective December 5, 2026. Version <%= $terms_version %>.</strong></p>
 
         <p>These terms govern your use of Registry, the booking and registration
         service operated by Tamarou LLC, a New Mexico limited liability company
@@ -71,7 +71,18 @@
             can publish offers and set prices.</li>
         </ul>
 
-        <h2>4. Using Registry</h2>
+        <h2>4. What Registry records</h2>
+        <p>Registry records each use of the service: emails sent, workflow runs and
+        signups. Recording these uses costs you nothing today, and the fees in your
+        plan are unchanged. If Tamarou ever charges for any of it,
+        the price will come as a new version of these terms and of your plan, which you
+        accept before it applies to you. Until a studio verifies its own email domain,
+        it may send 200 bulk emails in total. Bulk means announcements and updates sent
+        to many families; sign-in and account emails never count. A verified domain
+        lifts the allowance, and mail sent while it is verified never counts. If the
+        domain lapses, the allowance applies again.</p>
+
+        <h2>5. Using Registry</h2>
         <ul>
             <li>Don't misuse Registry: no attempts to reach another studio's data,
             interfere with the service, or use it for anything unlawful.</li>
@@ -81,23 +92,23 @@
             risk, and will tell you why where the law allows.</li>
         </ul>
 
-        <h2>5. Changes to these terms</h2>
+        <h2>6. Changes to these terms</h2>
         <p>We may update these terms. When we do, the version and effective date above
         change, and you are asked to agree again before your next booking. Each booking
         records the version you agreed to.</p>
 
-        <h2>6. Warranties and liability</h2>
+        <h2>7. Warranties and liability</h2>
         <p>Registry is provided "as is". To the extent the law allows, Tamarou is not
         liable for indirect or consequential losses, and its total liability to you is
         limited to the greater of the fees Tamarou received from you in the twelve months
         before the claim, or $100. Nothing in these terms limits rights you have under
         consumer law that cannot be waived.</p>
 
-        <h2>7. Governing law</h2>
+        <h2>8. Governing law</h2>
         <p>These terms are governed by the laws of the State of Florida, and disputes
         are heard in the state or federal courts located in Florida.</p>
 
-        <h2>8. Contact</h2>
+        <h2>9. Contact</h2>
         <p>Tamarou LLC · 429 Hoffer Ave., Orlando, FL 32809 ·
         <a href="mailto:registry@tamarou.com">registry@tamarou.com</a></p>
     </div>

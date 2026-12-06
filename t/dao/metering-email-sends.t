@@ -65,11 +65,14 @@ subtest 'a sign-in link counts, but is not bulk' => sub {
 };
 
 subtest 'with no grant the email is still sent and recorded once' => sub {
-    my $n1 = $note->( $tdb );
+    # Solo grants email sending, so the studio that holds no plan is the one with no grant.
+    my $bare = Registry::DAO::Tenant->provision( $db, { name => 'Bare Studio', slug => 'barestudio', users => [$admin] } );
+    my $bdb  = $dao->connect_schema('barestudio')->db;
+    my $n1 = $note->($bdb);
     my $before = $deliveries->();
-    ok $n1->send_email($tdb), 'sent';
+    ok $n1->send_email($bdb), 'sent';
     is $deliveries->(), $before + 1, 'delivered';
-    ok defined $fresh->( $tdb, $n1 )->sent_at, 'sent_at is set';
+    ok defined $fresh->( $bdb, $n1 )->sent_at, 'sent_at is set';
     my @e = events_for( $db, source_id => $n1->id )->@*;
     is scalar @e, 1, 'one event';
     is $e[0]{reason}, 'no_entitlement', 'recorded with the reason';

@@ -7,6 +7,7 @@ use Test::More import => [qw( done_testing is isnt like ok cmp_ok subtest diag )
 defer { done_testing };
 
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
@@ -29,8 +30,8 @@ ok $workflow, 'tenant-signup workflow imported';
 my $launch_fraction = platform_offered_fraction($db);
 cmp_ok $launch_fraction, '>', 0, 'the platform sells a non-zero revenue share';
 
-# Solo v4's fixed id (retire-old-workflows), the platform's offer to tenants.
-my $SOLO_V4 = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+# Solo's current version, read when the test starts, the platform's offer to tenants.
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 
 # Walk the depends_on chain, which is what the controller follows when it
 # redirects to the next step -- not creation order, which only looks right.
@@ -76,13 +77,13 @@ subtest 'a signup on the preselected Solo is granted the published platform offe
     my ($review) = $workflow->get_step( $db, { slug => 'review' } );
     ok $review, 'found the review step';
 
-    $run->process( $db, $review, { offer_version => $SOLO_V4 } );
+    $run->process( $db, $review, { offer_version => $SOLO_CURRENT } );
 
     ok $db->query( 'SELECT 1 FROM registry.tenants WHERE slug = ?', $slug )->hash,
         'the review button provisioned the tenant';
 
     my $terms = platform_entitlement_terms( $db, $slug );
-    is $terms->{id}, $SOLO_V4, 'tenant holds an entitlement to the offer the platform sells';
+    is $terms->{id}, $SOLO_CURRENT, 'tenant holds an entitlement to the offer the platform sells';
 
     # The assertion that actually costs money if it fails.
     cmp_ok $terms->{fraction}, '==', $launch_fraction,
@@ -117,7 +118,7 @@ subtest 'the subdomain the applicant is shown is the one they get' => sub {
     my $shown = $review->prepare_template_data( $db, $run )->{profile}{subdomain};
     is $shown, $previewed, 'the review page shows that same slug';
 
-    $run->process( $db, $review, { offer_version => $SOLO_V4 } );
+    $run->process( $db, $review, { offer_version => $SOLO_CURRENT } );
     is $run->data->{subdomain}, $previewed,
         'and provisioning uses it rather than deriving a different one';
 };

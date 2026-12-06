@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Metering qw( events_for );
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
@@ -24,7 +25,7 @@ my $step     = Registry::DAO::WorkflowSteps::TenantPayment->create( $db, {
     workflow_id => $workflow->id, slug => 'metering-probe', description => 'probe',
     class => 'Registry::DAO::WorkflowSteps::TenantPayment',
 } );
-my $SOLO_V4     = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 my $registry_id = $db->query(q{SELECT id FROM registry.tenants WHERE slug = 'registry'})->array->[0];
 my $signups     = sub { $db->query(q{SELECT count(*) FROM registry.metering_events WHERE meter_key = 'tenant_signups'})->array->[0] };
 
@@ -38,13 +39,13 @@ sub signup ( $slug, $offer, %extra ) {
 }
 
 subtest 'a studio provisioned through signup is one tenant_signups event' => sub {
-    my ( $run, $result ) = signup( 'claystudio', $SOLO_V4, __remote_address => '203.0.113.7' );
+    my ( $run, $result ) = signup( 'claystudio', $SOLO_CURRENT, __remote_address => '203.0.113.7' );
     ok $result->{tenant}, 'the studio is provisioned';
     my ($e) = events_for( $db, source_kind => 'tenant', source_id => $result->{tenant} )->@*;
     is $e->{meter_key},        'tenant_signups',    'of the tenant_signups meter';
     is $e->{resource_name},    'new studio signup', 'on registry\'s new studio signup';
     is $e->{holder_tenant_id}, $registry_id,        'held by registry';
-    is_deeply $e->{labels}, {}, 'with no labels';
+    is_deeply $e->{labels}, { counts_toward_allowance => JSON::PP::false }, 'with no labels';
     is $signups->(), 1, 'and it is the only one';
 };
 
@@ -71,7 +72,7 @@ subtest 'an exception after the record rolls the event back with the tenant' => 
     my $run = Registry::DAO::WorkflowRun->create( $db, { workflow_id => $workflow->id, data => {
         name => 'Gone Studio', subdomain => 'gonestudio', admin_name => 'Gone Admin', admin_email => 'gone@test.example',
         admin_username => 'gone_admin', profile => { name => 'Gone Studio', slug => 'gonestudio' },
-        selected_offer_version => $SOLO_V4 } } );
+        selected_offer_version => $SOLO_CURRENT } } );
     $db->query( 'DELETE FROM registry.workflow_runs WHERE id = ?', $run->id );   # update_data, after the record, then croaks
     ok !eval { $step->_provision_tenant( $db, $run ); 1 }, 'provisioning dies after the record';
     like $@, qr/not found during update_data/, '...in update_data';
