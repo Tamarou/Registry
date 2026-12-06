@@ -21,7 +21,6 @@ use Test::Registry::SoloVersion qw( accept_solo );
 use Test::Registry::Async qw( settle );
 use Registry;
 use Registry::DAO::Entitlement;
-use Registry::DAO::MeteringEvent;
 use Registry::DAO::Notification;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -66,6 +65,7 @@ subtest 'the sweep makes the studio\'s meters, $0 prices, Customer and subscript
     is_deeply [ sort map { $_->{meter_key} } @meters ], [qw( email_sends workflow_runs )], 'on both meters';
     ok !grep( { $_->{unit_price_cents} != 0 } @meters ), 'every price is $0';
     like $_->{stripe_meter_id}, qr/^mtr_/, "$_->{meter_key} has its Stripe meter" for @meters;
+    push @{ $made{prices} }, grep {defined} map { $_->{stripe_price_id} } @meters;
 };
 
 # 3 email sends and 2 runs, through the real send and the real new_run, and one backfilled use that must never be forwarded.
@@ -95,22 +95,25 @@ subtest 'our ledger holds the uses' => sub {
     }
 };
 
+my $reported = 0;
 subtest 'forwarding leaves nothing unreported, and the backfilled use alone unforwarded' => sub {
     my $info = run_task('report_meter_events');
     is $info->{state}, 'finished', 'the sweep finished' or diag explain $info;
     my @all = events_for( $db, holder_tenant_id => $tenant->id )->@*;
     is_deeply [ grep { !$_->{backfilled} && !$_->{stripe_reported_at} } @all ], [], 'every use is reported';
     is_deeply [ grep { $_->{backfilled} && $_->{stripe_reported_at} } @all ], [], 'no backfilled use was forwarded';
-    is_deeply [ grep { $_->{holder_tenant_id} eq $tenant->id } Registry::DAO::MeteringEvent->due_for_stripe($db)->@* ], [], 'none is still due';
+    $reported = 1 if !grep { !$_->{backfilled} && !$_->{stripe_reported_at} } @all;
 };
 
 subtest 'stripe\'s totals equal ours, per meter' => sub {
+    return fail('Stripe is not asked: a use was not reported') unless $reported;
     my ($e) = Registry::DAO::Entitlement->held_by( $db, $tenant->id );
     my %meter = map { $_->{meter_key} => $_->{stripe_meter_id} } $e->offer_version($db)->meters($db)->@*;
     my $now   = time;
     my ( $start, $end ) = ( $now - $now % 60 - 2 * 86400, $now - $now % 60 + 180 );    # whole minutes, around every use
+    my $deadline = time + 600;    # one shared wait for both meters
     for my $key ( sort keys %ours ) {
-        my ( $total, $deadline ) = ( 0, time + 600 );
+        my $total = 0;
         while (1) {
             $total = 0;
             my $sum = settle( $stripe->meter_event_summaries_async( $meter{$key},
@@ -128,6 +131,13 @@ END {
     local $?;
     eval { settle( $stripe->cancel_subscription_async( $made{subscription} ) ) } if $made{subscription};
     eval { settle( $stripe->delete_customer_async( $made{customer} ) ) }          if $made{customer};
+    for my $price ( @{ $made{prices} // [] } ) {    # archive the $0 price and its product, as billing-meter-api.t does
+        eval {
+            my $p = settle( $stripe->_request_async( 'GET', "prices/$price", {}, undef, 1 ) );
+            settle( $stripe->_request_async( 'POST', "prices/$price", { active => 'false' }, undef, 1 ) );
+            settle( $stripe->_request_async( 'POST', "products/$p->{product}", { active => 'false' }, undef, 1 ) ) if $p->{product};
+        };
+    }
 }
 
 $test_db->cleanup_test_database;

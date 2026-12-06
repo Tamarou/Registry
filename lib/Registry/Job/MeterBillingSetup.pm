@@ -158,8 +158,14 @@ class Registry::Job::MeterBillingSetup {
 
     # An active meter whose event_name is $key, else a new one.
     method meter_for ( $stripe, $key ) {
-        my $listed = $stripe->_await( $stripe->list_billing_meters_async( { limit => 100 } ) );
-        my ($found) = grep { ( $_->{event_name} // '' ) eq $key && ( $_->{status} // '' ) eq 'active' } @{ $listed->{data} // [] };
+        my ( $found, $after );
+        while (1) {
+            my $listed = $stripe->_await( $stripe->list_billing_meters_async( { limit => 100, status => 'active', ( $after ? ( starting_after => $after ) : () ) } ) );
+            my @page = @{ $listed->{data} // [] };
+            ($found) = grep { ( $_->{event_name} // '' ) eq $key && ( $_->{status} // '' ) eq 'active' } @page;
+            last if $found || !$listed->{has_more} || !@page;
+            $after = $page[-1]{id};
+        }
         return $found->{id} if $found;
         my $made = $stripe->_await( $stripe->create_billing_meter_async( {
             display_name                          => "Registry $key",

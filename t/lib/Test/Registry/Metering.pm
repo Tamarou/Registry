@@ -45,13 +45,18 @@ sub backfilled_event ( $db, $slug, $meter_key, $resource_name ) {
         RETURNING id }, $meter_key, $slug, $resource_name )->array->[0];
 }
 
-# next_day($db): it is tomorrow. Today's signups are yesterday's. The ledger is append-only, so the
-# trigger that says so is lifted for this one test-only change and restored.
+# next_day($db): it is tomorrow. Today's signups are yesterday's: one New York calendar day back (a day, not
+# 24 hours, so a clock change cannot keep them on one date). The ledger is append-only, so the trigger that
+# says so is lifted for this one test-only change, in one transaction so a failure puts it back.
 sub next_day ($db) {
     $db = $db->db if $db isa Registry::DAO;
+    my $tx = $db->begin;
     $db->query('ALTER TABLE registry.metering_events DISABLE TRIGGER metering_events_append_only');
-    $db->query( q{UPDATE registry.metering_events SET occurred_at = occurred_at - interval '1 day' WHERE meter_key = 'tenant_signups'} );
+    $db->query( q{UPDATE registry.metering_events
+                     SET occurred_at = ((occurred_at AT TIME ZONE 'America/New_York') - interval '1 day') AT TIME ZONE 'America/New_York'
+                   WHERE meter_key = 'tenant_signups'} );
     $db->query('ALTER TABLE registry.metering_events ENABLE TRIGGER metering_events_append_only');
+    $tx->commit;
 }
 
 1;
