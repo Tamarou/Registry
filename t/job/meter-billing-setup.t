@@ -111,6 +111,29 @@ my ( @meters, @prices );
         ok !grep( { $_->{event_name} eq 'tenant_signups' } @meters ), 'a draft version gets no meter';
         is scalar @meters, 2, 'the published ones do';
     };
+    subtest 'the job knows the Minion it was registered with' => sub {
+        is( Registry::Job::MeterBillingSetup->minion, $app->minion, 'minion accessor' );
+    };
+
+    subtest 'a priced row is refused and reported, with no price call, and does not hold up the others' => sub {
+        unlink_meters();
+        my $current = Registry::DAO::Offer->find( $db, { id => $SOLO } )->current_version($db);
+        Registry::DAO::OfferVersion->draft( $db, $SOLO, {
+            resource_ids => $db->query( 'SELECT array_agg(resource_id) FROM registry.offer_version_resources
+                                          WHERE offer_version_id = ?', $current->id )->array->[0],
+            ( map { $_ => $current->$_ } qw( price_cents currency units_per_acceptance per_booking_cap policies ) ),
+            payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => 0.05 } ],
+            meters => [ { meter_key => 'tenant_signups', unit_price_cents => 1 } ] } )->publish($db);
+        @meters = @prices = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'the sweep finished' or diag explain $info;
+        ok !grep( { $_->{event_name} eq 'tenant_signups' } @meters ), 'no meter for the priced row';
+        is scalar @prices, 2, 'only the $0 rows got a price';
+        ok !grep( { $_->{unit_amount} != 0 } @prices ), 'no price call carries an amount';
+        is $info->{result}{meters_linked}, 2, 'the other rows were linked';
+        like $info->{result}{tenants_skipped}[0]{error},
+            qr/meter tenant_signups of version \S+ is priced at 1: metered prices are \$0/, 'the refusal is reported, in words';
+    };
 }
 
 done_testing;

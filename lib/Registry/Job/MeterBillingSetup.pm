@@ -9,11 +9,17 @@ class Registry::Job::MeterBillingSetup {
     use Registry::DAO::Tenant;
     use Registry::Service::Stripe;
 
+    my $registered;
+
     sub register ($class, $app) {
+        $registered = $app->minion;
         Registry::Job::Recurring->add_task( $app, meter_billing_setup => sub ($job, @args) {
             $class->new->run($job);
         } );
     }
+
+    # The Minion the job was registered with; dies before any app has.
+    sub minion ($class) { $registered // die "meter_billing_setup is not registered with any app\n" }
 
     method run ($job) {
         my $app      = $job->app;
@@ -24,6 +30,7 @@ class Registry::Job::MeterBillingSetup {
         for my $slug ( map { $_->{slug} } Registry::DAO::Tenant->get_all_tenant_schemas($registry)->@* ) {
             # One broken tenant must not hold up the rest; it is reported by slug, as the other sweeps do.
             try {
+                my $ok   = 1;
                 my $db   = $app->dao($slug)->db;
                 my $rows = Registry::DAO::OfferVersion->meters_without_stripe($db);
                 if (@$rows) {
@@ -33,9 +40,16 @@ class Registry::Job::MeterBillingSetup {
                         die "tenant $slug has no Stripe account\n" unless $account{$slug};
                         $stripe = $stripe->for_account( $account{$slug} );
                     }
-                    $linked += $self->link_meters( $db, $stripe, $rows );
+                    my ( $n, $refused ) = $self->link_meters( $db, $stripe, $rows );
+                    $linked += $n;
+                    # A priced row is reported by tenant like any other failure, but never held the rest up.
+                    for my $why (@$refused) {
+                        $app->log->error("meter_billing_setup: tenant $slug: $why");
+                        push @skipped, { slug => $slug, error => $why };
+                        $ok = 0;
+                    }
                 }
-                push @covered, $slug;
+                push @covered, $slug if $ok;
             }
             catch ($e) {
                 ( my $reason = "$e" ) =~ s/\s+/ /g;
@@ -47,14 +61,17 @@ class Registry::Job::MeterBillingSetup {
     }
 
     # Each row's meter (found, else created) and $0 price; a row is stored only once both exist,
-    # so a failure leaves it for the next run. Returns the number linked.
+    # so a failure leaves it for the next run. A priced row is refused, with no Stripe call, and the
+    # rest go on. Returns the number linked and the refusals.
     method link_meters ( $db, $stripe, $rows ) {
-        my ( %meter_id, $linked );
+        my ( %meter_id, $linked, @refused );
         $linked = 0;
         for my $row (@$rows) {
             my ( $version, $key ) = $row->@{qw( offer_version_id meter_key )};
-            die "meter $key of version $version is priced at $row->{unit_price_cents}: metered prices are $0\n"
-                if $row->{unit_price_cents} != 0;
+            if ( $row->{unit_price_cents} != 0 ) {
+                push @refused, "meter $key of version $version is priced at $row->{unit_price_cents}: metered prices are \$0";
+                next;
+            }
             $meter_id{$key} //= $self->meter_for( $stripe, $key );
             my $price = $stripe->_await( $stripe->create_price_async( {
                 currency                => $row->{currency},
@@ -68,7 +85,7 @@ class Registry::Job::MeterBillingSetup {
             Registry::DAO::OfferVersion->set_meter_stripe_ids( $db, $version, $key, $meter_id{$key}, $price->{id} );
             $linked++;
         }
-        return $linked;
+        return ( $linked, \@refused );
     }
 
     # An active meter whose event_name is $key, else a new one.
