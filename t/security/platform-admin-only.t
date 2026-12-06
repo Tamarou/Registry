@@ -396,7 +396,7 @@ subtest 'the runbook queue is behind the guard, and names the family owed' => su
 };
 
 # Last, because it takes the platform row out from under everything above.
-subtest 'with no platform tenant row the guard refuses with 403' => sub {
+subtest 'with the platform tenant row renamed away the guard refuses with 403' => sub {
     # Renamed, not deleted: the ledger's rows (append-only) name the platform
     # tenant and its entitlements. Nothing is left at the slug `registry`.
     my $tx = $db->begin;
