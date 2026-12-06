@@ -52,8 +52,19 @@ subtest 'ten a day, counted in New York' => sub {
     is remaining_at('2026-12-06 05:00:00Z'),   7, 'the 6th from 00:00 ET';
     my $a = Registry::DAO::MeteringEvent->allowance( $db, undef, 'new studio signup', {}, at => '2026-12-06 12:00:00-05' );
     is_deeply $a, { units => 10, used => 3 }, 'allowance is units and used';
-    is Registry::DAO::MeteringEvent->place_day( $db, 'new studio signup' ),
-        $db->query( q{SELECT (clock_timestamp() AT TIME ZONE 'America/New_York')::date::text} )->array->[0], 'place_day is today in New York';
+    like Registry::DAO::MeteringEvent->place_day( $db, 'new studio signup' ), qr/\A\d{4}-\d\d-\d\d\z/, 'place_day with no instant is a date';
+    is Registry::DAO::MeteringEvent->place_day( $db, 'new studio signup', at => '2026-12-06 04:30:00Z' ), '2026-12-05', 'the 5th at 23:30 ET';
+    is Registry::DAO::MeteringEvent->place_day( $db, 'new studio signup', at => '2026-12-06 05:00:00Z' ), '2026-12-06', 'the 6th from 00:00 ET';
+};
+
+subtest 'an offer made at 23:59 ET holds that day\'s place' => sub {
+    my $made = '2026-12-12 23:59:00-05';
+    my $day  = Registry::DAO::MeteringEvent->place_day( $db, 'new studio signup', at => $made );
+    is $day, '2026-12-12', 'the place is the 12th\'s';
+    offered( place_day => $day );
+    is remaining_at($made), 9, 'it is taken at 23:59';
+    is remaining_at('2026-12-12 12:00:00-05'), 9, 'and all that day';
+    is remaining_at('2026-12-13 00:01:00-05'), 10, 'but not the next day';
 };
 
 subtest 'a day that is 25 hours long still ends at New York midnight' => sub {
@@ -71,8 +82,8 @@ subtest 'a place offered today counts as taken; its signup does not count twice'
     my $t = '2026-12-20 12:00:00-05';
     is remaining_at($t), 10, 'a quiet day';
     entry( state => 'waiting' );
-    entry( state => 'lapsed' );
-    entry( state => 'left' );
+    entry( state => 'lapsed', place_day => '2026-12-20' );
+    entry( state => 'left',   place_day => '2026-12-20' );
     offered( place_day => '2026-12-19' );
     is remaining_at($t), 10, 'waiting, lapsed, left and another day\'s offers take nothing';
     offered( place_day => '2026-12-20' );
@@ -91,6 +102,19 @@ subtest 'a place offered today counts as taken; its signup does not count twice'
     is remaining_at('2026-12-21 12:00:00-05'), 10, 'the next day is untouched';
 };
 
+subtest 'an offer accepted the day before, signed up the day after, counts once on the day it held' => sub {
+    my $admin  = Test::Registry::Fixtures::create_user( $dao,
+        { username => 'late_admin', name => 'Late Admin', email => 'admin@late.test', user_type => 'admin' } );
+    my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Late Studio', slug => 'latestudio', users => [$admin] } )->id;
+    my ( $d1, $d ) = ( '2026-12-27 12:00:00-05', '2026-12-28 12:00:00-05' );
+    entry( state => 'accepted', place_day => '2026-12-27', tenant_id => $tenant, offered_at => \'now()',
+        offer_expires_at => \q{now() + interval '48 hours'}, offer_token_hash => "late-$tenant" );
+    Registry::DAO::MeteringEvent->record( $db, { meter_key => 'tenant_signups', resource => 'new studio signup',
+        source_kind => 'tenant', source_id => $tenant, occurred_at => '2026-12-28 00:30:00-05' } );
+    is remaining_at($d1), 9, 'the 27th holds the place';
+    is remaining_at($d),  10, 'the 28th does not count the signup that used it';
+};
+
 subtest 'the operator can change the ten' => sub {
     Registry::DAO::Resource->set_limit_units( $db, $signup_id, 'tenant_signups', 2 );
     is remaining_at('2026-12-06 12:00:00-05'), 0, 'three used of two leaves nothing';
@@ -105,15 +129,11 @@ subtest 'the operator can change the ten' => sub {
 };
 
 subtest 'the limit is the one that counts everyone' => sub {
-    my $mine = { meter => 'tenant_signups', counts => 'holder', units => 1, when_full => 'refuse' };
+    my $mine     = { meter => 'tenant_signups', counts => 'holder', units => 1, when_full => 'refuse' };
     my ($everyone) = $resource->limits->@*;
-    $db->query('ALTER TABLE registry.resources DROP CONSTRAINT resources_limits_shape');    # the shape check forbids a holder limit
-    $db->query( q{UPDATE registry.resources SET limits = ?::jsonb WHERE id = ?}, Mojo::JSON::to_json( [ $mine, $everyone ] ), $signup_id );
-    is remaining_at('2026-12-06 12:00:00-05'), 7, 'a holder limit listed first is not the daily limit';
-    $db->query( q{UPDATE registry.resources SET limits = ?::jsonb WHERE id = ?}, Mojo::JSON::to_json( [$mine] ), $signup_id );
-    is remaining_at('2026-12-06 12:00:00-05'), undef, 'with only a holder limit there is none';
-    $db->query( q{UPDATE registry.resources SET limits = ?::jsonb WHERE id = ?}, Mojo::JSON::to_json( [$everyone] ), $signup_id );
-    $db->query(q{ALTER TABLE registry.resources ADD CONSTRAINT resources_limits_shape CHECK (registry.metering_limits_ok(limits, 'everyone'))});
+    is_deeply( Registry::DAO::MeteringEvent->_pick_limit( [ $mine, $everyone ] ), $everyone, 'a holder limit listed first is passed over' );
+    is( Registry::DAO::MeteringEvent->_pick_limit( [$mine] ), undef, 'with only a holder limit there is none' );
+    is( Registry::DAO::MeteringEvent->_pick_limit( [] ), undef, 'nor with none' );
 };
 
 subtest 'a signup entry is one kind of holder or the other' => sub {
@@ -136,6 +156,16 @@ subtest 'a notification may go to an address with no account' => sub {
     for my $type (qw( signup_place_offered signup_place_lapsed )) {
         lives_ok { Registry::DAO::Notification->create( $db, { to_email => 'a@b.test', type => $type, channel => 'email', subject => 's', message => 'm' } ) } $type;
     }
+    my %base = ( type => 'general', channel => 'email', subject => 's', message => 'm' );
+    for my $bad ( 'a@b.test>, <victim@x.test', 'a@b.test, victim@x.test', 'a@b.test victim@x.test', "a\@b.test\r\nBcc: v\@x.test",
+                  'Name <a@b.test>', '<a@b.test>', 'a@b.test;v@x.test', 'a@@b.test', 'a@', '@b.test', ' a@b.test', "a\@b.test\n", 'a@b' ) {
+        ( my $shown = $bad ) =~ s/\r/\\r/g; $shown =~ s/\n/\\n/g;
+        throws_ok { Registry::DAO::Notification->create( $db, { %base, to_email => $bad } ) } qr/to_email/, "to_email refused: $shown";
+    }
+    for my $bad ( "Eve\r\nBcc: v\@x.test", "Eve\nBcc: v\@x.test", "Eve\0", "Eve\x{7f}" ) {
+        throws_ok { Registry::DAO::Notification->create( $db, { %base, to_email => 'a@b.test', to_name => $bad } ) } qr/to_name/, 'to_name with a control character refused';
+    }
+    lives_ok { Registry::DAO::Notification->create( $db, { %base, to_email => 'o.brien+x@mail.b.test', to_name => 'Smith, "Jo" <Co>' } ) } 'an ordinary address and an awkward name are fine';
     throws_ok { Registry::DAO::Notification->create( $db, { type => 'general', channel => 'email', subject => 's', message => 'm' } ) } qr/user_id or to_email/, 'it needs someone to go to';
     throws_ok { $db->insert( 'registry.notifications', { type => 'general', channel => 'email', subject => 's', message => 'm' } ) } qr/notifications_one_recipient/, 'and the table says so';
     Email::Sender::Simple->default_transport->clear_deliveries;
@@ -143,6 +173,12 @@ subtest 'a notification may go to an address with no account' => sub {
     my @sent = Email::Sender::Simple->default_transport->deliveries;
     is scalar @sent, 1, 'one email';
     is_deeply $sent[0]{successes}, ['a@b.test'], 'to that address';
+    # a row that bypassed create still cannot put a second recipient in the header
+    my $row = $db->insert( 'registry.notifications', { %base, to_email => 'x@y.test, victim@x.test', to_name => 'N' }, { returning => '*' } )->expand->hash;
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    my $evil = Registry::DAO::Notification->new( $row->%* );
+    { local $SIG{__WARN__} = sub { }; ok !$evil->send_email($db), 'it does not send'; }
+    is scalar( Email::Sender::Simple->default_transport->deliveries ), 0, 'nothing is delivered';
 };
 
 done_testing;

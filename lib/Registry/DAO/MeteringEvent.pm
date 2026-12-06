@@ -154,16 +154,15 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # without one of those places (an accepted place's own signup is the same
     # place).
     sub _limit ( $class, $db, $resource_name, $at ) {
-        my $row = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
-        my ($limit) = grep { ( $_->{counts} // '' ) eq 'everyone' } ( $row ? $row->{limits}->@* : () );
-        $limit or return undef;
+        my $row   = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
+        my $limit = $class->_pick_limit( $row ? $row->{limits} : [] ) or return undef;
         my $zone = $class->_day_zone($limit)
             // croak sprintf( 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time' );
 
         my $when = $at eq 'now' ? undef : $at;
         my $used = $db->query( <<~'SQL', $when, $zone, $row->{id}, $limit->{meter} )->array->[0];
             WITH d AS (
-                SELECT (coalesce($1::timestamptz, clock_timestamp()) AT TIME ZONE $2)::date AS day
+                SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE $2)::date AS day
             ), bounds AS (
                 SELECT (day::timestamp AT TIME ZONE $2) AS lo, ((day + 1)::timestamp AT TIME ZONE $2) AS hi, day FROM d
             )
@@ -178,20 +177,25 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return { units => $limit->{units}, used => $used };
     }
 
+    # The first of $limits that counts everyone, or undef.
+    sub _pick_limit ( $class, $limits ) {
+        return ( grep { ( $_->{counts} // '' ) eq 'everyone' } @$limits )[0];
+    }
+
     # The zone of a day-period limit, or undef.
     sub _day_zone ( $class, $limit ) {
         my $period = $limit->{period} // {};
         return ( $period->{kind} // '' ) eq 'day' ? $period->{zone} : undef;
     }
 
-    # Today's date in the zone of the resource's daily limit, 'YYYY-MM-DD': the
-    # day a place offered now would hold.
-    sub place_day ( $class, $db, $resource_name ) {
+    # The date, 'YYYY-MM-DD', in the zone of the resource's daily limit at
+    # $opt{at} (default now): the day a place offered then would hold.
+    sub place_day ( $class, $db, $resource_name, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
         my $limits = $db->query( 'SELECT limits FROM registry.resources WHERE name = ?', $resource_name )->expand->array;
-        my ($zone) = grep {defined} map { ( $_->{counts} // '' ) eq 'everyone' ? $class->_day_zone($_) : undef } ( $limits ? $limits->[0]->@* : () );
+        my ($zone) = grep {defined} map { $class->_day_zone($_) } grep { ( $_->{counts} // '' ) eq 'everyone' } ( $limits ? $limits->[0]->@* : () );
         $zone // croak "$resource_name has no daily limit";
-        return $db->query( q{SELECT (clock_timestamp() AT TIME ZONE ?)::date::text}, $zone )->array->[0];
+        return $db->query( q{SELECT (coalesce(?::timestamptz, now()) AT TIME ZONE ?)::date::text}, $opt{at}, $zone )->array->[0];
     }
 
     # undef: no limit (none on the version, or lifted). Otherwise what is left, never below 0.
