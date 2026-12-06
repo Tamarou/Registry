@@ -255,9 +255,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # use the old rendering path (no auto-run).
         my $index_template = $workflow_slug . '/index';
         if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
+            # A first step that knows what its page says before any run exists
+            # (signup's waitlist and held place) says it.
+            my $first = $workflow->first_step($dao->db);
+            my $landing = $first && $first->can('landing_data')
+                ? $first->landing_data( $dao->db, $self->req->params->to_hash ) : {};
             return $self->render(
                 template => $index_template,
                 action   => $self->url_for('workflow_start'),
+                %$landing,
             );
         }
 
