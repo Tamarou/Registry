@@ -7,6 +7,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Carp qw( croak );
     use JSON::PP ();
     use Email::Simple;
+    use Encode ();
+    use MIME::QuotedPrint ();
     use Email::Sender::Simple qw(sendmail);
     use Email::Sender::Transport::SMTP;
     use Registry::Email::Template;
@@ -105,6 +107,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
         return 'waitlist_offered'        if $type eq 'waitlist_offered';
         return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
+        return 'signup_waitlist_joined'  if $type eq 'signup_waitlist_joined';
+        return 'signup_place_offered'    if $type eq 'signup_place_offered';
+        return 'signup_place_lapsed'     if $type eq 'signup_place_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
         return '';  # unknown types use fallback
@@ -215,6 +220,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 session_name => $meta->{session_name} // '',
             );
         }
+        if ( $type =~ /^signup_(?:waitlist_joined|place_offered|place_lapsed)$/ ) {
+            return (
+                name        => $name,
+                studio_name => $meta->{studio_name} // '',
+                deadline    => $meta->{deadline}    // '',
+                place_url   => $meta->{place_url}   // '',
+            );
+        }
         return (name => $name);
     }
 
@@ -301,6 +314,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     # Build a raw multipart/alternative MIME body string.
     # This avoids a dependency on Email::MIME which is not in cpanfile.
     method _build_mime_body ($boundary, $text_part, $html_part) {
+        # The parts say quoted-printable, so they are: a bare "=" (a link's "?place=...") would read as an escape.
+        ( $text_part, $html_part ) = map { MIME::QuotedPrint::encode_qp( Encode::encode( 'UTF-8', $_ ), "\r\n" ) } $text_part, $html_part;
         return join('',
             "--$boundary\r\n",
             "Content-Type: text/plain; charset=UTF-8\r\n",

@@ -7,6 +7,7 @@ class Registry::Job::WaitlistOffers {
     use Registry::Job::Recurring;
     use Registry::DAO::Tenant;
     use Registry::DAO::WaitlistEntry;
+    use List::Util qw( uniq );
 
     sub register ($class, $app) {
         Registry::Job::Recurring->add_task( $app, waitlist_offers => sub ($job, @args) {
@@ -18,7 +19,7 @@ class Registry::Job::WaitlistOffers {
         my $app     = $job->app;
         my $tenants = [ map { $_->{slug} } Registry::DAO::Tenant->get_all_tenant_schemas( $app->dao('registry')->db )->@* ];
         # One broken tenant must not hold up the rest; it is reported by slug, as the other sweeps do.
-        my ( @covered, @skipped, %lapsed, %offered );
+        my ( @covered, @skipped, %lapsed, %offered, %signup_lapsed, %signup_offered );
         for my $slug (@$tenants) {
             try {
                 my $db    = $app->dao($slug)->db;
@@ -33,6 +34,17 @@ class Registry::Job::WaitlistOffers {
                         push @offers, $entry->id;
                     }
                 }
+                # People waiting for a studio place are the platform's: only registry has them.
+                if ( $slug eq 'registry' ) {
+                    my $wait = 'Registry::DAO::WaitlistEntry';
+                    my ( @gone, @placed );
+                    for my $resource ( uniq sort $wait->limited_resources_waiting($db), $wait->limited_resources_offered($db) ) {
+                        push @gone,   $wait->lapse_signup_offers( $db, $resource )->@*;
+                        push @placed, $wait->offer_signup_places( $db, $resource )->@*;
+                    }
+                    $signup_lapsed{$slug}  = \@gone   if @gone;
+                    $signup_offered{$slug} = \@placed if @placed;
+                }
                 $lapsed{$slug}  = $ids    if @$ids;
                 $offered{$slug} = \@offers if @offers;
                 push @covered, $slug;
@@ -44,6 +56,7 @@ class Registry::Job::WaitlistOffers {
             }
         }
         return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped,
-            lapsed => \%lapsed, offered => \%offered } );
+            lapsed => \%lapsed, offered => \%offered,
+            signup_lapsed => \%signup_lapsed, signup_offered => \%signup_offered } );
     }
 }

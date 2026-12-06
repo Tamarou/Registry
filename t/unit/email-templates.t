@@ -201,3 +201,19 @@ subtest 'an empty or relative pay link shows no button' => sub {
     my $ok = Registry::Email::Template->render( message_notification => name => 'Pat', subject => 'S', body => 'B', pay_link => 'https://x.test/pay' );
     like $ok->{html}, qr/Pay here/, 'an absolute https link gets the button';
 };
+
+subtest 'the three signup waitlist templates use signup wording and escape the studio name' => sub {
+    my %v = ( name => 'Pat', studio_name => '<b>Robot</b> Studio', deadline => 'Tuesday, December 8 at 3:28 AM (New York time)',
+              place_url => 'https://registry.example.test/tenant-signup?place=abc123' );
+    for my $type (qw( signup_waitlist_joined signup_place_offered signup_place_lapsed )) {
+        my $out = Registry::Email::Template->render( $type, %v );
+        like $out->{html}, qr/Pat/, "$type greets the person";
+        like $out->{html}, qr/&lt;b&gt;Robot/, "$type escapes the studio name in html";
+        like $out->{text}, qr/<b>Robot<\/b> Studio/, "$type keeps it as typed in text";
+        unlike $out->{html} . $out->{text}, qr/child|session|payer|No content available/i, "$type has no child, session or payer";
+    }
+    my $offer = Registry::Email::Template->render( signup_place_offered => %v );
+    like $offer->{html}, qr{href="https://registry\.example\.test/tenant-signup\?place=abc123"}, 'the offer links the place';
+    like $offer->{text}, qr{tenant-signup\?place=abc123}, 'in text too';
+    like $offer->{text}, qr/December 8/, 'and names the deadline';
+};
