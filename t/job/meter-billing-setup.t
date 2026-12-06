@@ -113,6 +113,22 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts );
         ok( ( grep { $_->{'recurring[meter]'} eq 'mtr_live' } @prices ), 'its price uses it' );
     };
 
+    subtest 'an existing meter on a later page is found, and only active ones are asked for' => sub {
+        unlink_meters();
+        @meters = @prices = ();
+        my @asked;
+        local *Registry::Service::Stripe::list_billing_meters_async = sub ( $self, $q ) {
+            push @asked, {%$q};
+            return Mojo::Promise->resolve( $q->{starting_after}
+                ? { has_more => 0, data => [ { id => 'mtr_p2', event_name => 'email_sends', status => 'active' } ] }
+                : { has_more => 1, data => [ { id => 'mtr_p1', event_name => 'other', status => 'active' } ] } ) };
+        run_task('meter_billing_setup');
+        is_deeply [ map { $_->{event_name} } @meters ], ['workflow_runs'], 'email_sends is not made again';
+        is_deeply [ map { $_->{stripe_meter_id} } grep { $_->{meter_key} eq 'email_sends' } v5_meters()->@* ], ['mtr_p2'], 'the page-2 meter is linked';
+        ok( ( grep { ( $_->{starting_after} // '' ) eq 'mtr_p1' } @asked ), 'page 2 starts after the last of page 1' );
+        ok !grep( { ( $_->{status} // '' ) ne 'active' } @asked ), 'only active meters are listed';
+    };
+
     subtest 'a stripe failure leaves the row unlinked and is reported, not thrown' => sub {
         unlink_meters();
         local *Registry::Service::Stripe::create_billing_meter_async = sub { Mojo::Promise->reject('Stripe api_error: down') };
