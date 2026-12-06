@@ -65,7 +65,6 @@ subtest 'the sweep makes the studio\'s meters, $0 prices, Customer and subscript
     is_deeply [ sort map { $_->{meter_key} } @meters ], [qw( email_sends workflow_runs )], 'on both meters';
     ok !grep( { $_->{unit_price_cents} != 0 } @meters ), 'every price is $0';
     like $_->{stripe_meter_id}, qr/^mtr_/, "$_->{meter_key} has its Stripe meter" for @meters;
-    push @{ $made{prices} }, grep {defined} map { $_->{stripe_price_id} } @meters;
 };
 
 # 3 email sends and 2 runs, through the real send and the real new_run, and one backfilled use that must never be forwarded.
@@ -131,13 +130,9 @@ END {
     local $?;
     eval { settle( $stripe->cancel_subscription_async( $made{subscription} ) ) } if $made{subscription};
     eval { settle( $stripe->delete_customer_async( $made{customer} ) ) }          if $made{customer};
-    for my $price ( @{ $made{prices} // [] } ) {    # archive the $0 price and its product, as billing-meter-api.t does
-        eval {
-            my $p = settle( $stripe->_request_async( 'GET', "prices/$price", {}, undef, 1 ) );
-            settle( $stripe->_request_async( 'POST', "prices/$price", { active => 'false' }, undef, 1 ) );
-            settle( $stripe->_request_async( 'POST', "products/$p->{product}", { active => 'false' }, undef, 1 ) ) if $p->{product};
-        };
-    }
+    # The $0 price (and its product) is not archived on purpose: its idempotency key is the same every run
+    # (Solo v5's version id is fixed), so within 24 hours Stripe replays it, and an archived price would break
+    # the next run's subscription. It must stay active. At most one new $0 price a day leaks.
 }
 
 $test_db->cleanup_test_database;
