@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: /terms is served anonymously on the apex and every tenant host, and signup's link to it resolves.
-# ABOUTME: The page states perigrin's terms (Tamarou LLC, effective 2026-11-26) with their version marker, and no DRAFT banner.
+# ABOUTME: The page states perigrin's terms (Tamarou LLC, effective 2026-12-05) with their version marker, and no DRAFT banner.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -65,9 +65,9 @@ subtest 'signup review page link to terms resolves' => sub {
 };
 
 subtest 'terms page states the final terms' => sub {
-    is Registry::Terms::VERSION, '2026-11-26', 'the terms in force are the version effective 2026-11-26';
+    is Registry::Terms::VERSION, '2026-12-05', 'the terms in force are the version effective 2026-12-05';
     $t->get_ok('/terms')->status_is(200)
-      ->element_exists( q{[data-terms-version="2026-11-26"]}, 'the page carries that version marker' )
+      ->element_exists( q{[data-terms-version="2026-12-05"]}, 'the page carries that version marker' )
       ->element_exists_not( '.notification.warning', 'no DRAFT banner' );
     my $text = $t->tx->res->dom->at('article')->all_text =~ s/\s+/ /gr;
     unlike $text, qr/\bDRAFT\b/, 'the page does not call itself a draft';
@@ -77,6 +77,11 @@ subtest 'terms page states the final terms' => sub {
     like $text, qr/18 or older/,                 'it states the minimum age';
     like $text, qr/registry\@tamarou\.com/,      'it gives the contact address';
     like $text, qr/429 Hoffer Ave/,              'and the postal address';
+    like $text, qr/emails sent, workflow runs and signups/, 'it says what Registry records';
+    like $text, qr/free today/,                  'it says use is free today';
+    like $text, qr/new version of these terms/,  'it says a price would come as a new version';
+    like $text, qr/200 bulk emails/,             'it states the bulk-email allowance';
+    like $text, qr/verified domain/,             'and that a verified domain lifts it';
 };
 
 subtest 'post to terms is not a server error' => sub {

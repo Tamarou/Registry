@@ -13,6 +13,7 @@ use DateTime;
 use DateTime::Format::Pg;
 use DateTime::Format::Strptime;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant days_from_now );
@@ -59,7 +60,7 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 
-my $SOLO_V4 = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 my @SESSION_WORKFLOWS = qw( session-setup session-checkout entitlement-decision makeup-booking
     entitlement-refund entitlement-change );
 my @RETIRED = qw( admin-drop-approval admin-transfer-approval drop-request-processing parent-drop-request
@@ -114,12 +115,12 @@ sub submit ( $t, $fields ) {
     return $next;
 }
 
-subtest 'sacp signs up holding solo v4 and runs the seed' => sub {
+subtest 'sacp signs up holding the current solo and runs the seed' => sub {
     ok $sacp, 'signup created sacp';
     my @held = Registry::DAO::Entitlement->held_by( $db, $sacp->id );
     is scalar @held, 1, 'it holds one entitlement';
-    is $held[0]->offer_version_id, $SOLO_V4, "Solo's version 4";
-    is Registry::DAO::OfferVersion->find( $db, { id => $SOLO_V4 } )->version, 4, 'which is Solo v4';
+    is $held[0]->offer_version_id, $SOLO_CURRENT, "Solo's current version";
+    cmp_ok Registry::DAO::OfferVersion->find( $db, { id => $SOLO_CURRENT } )->version, '>=', 4, 'which is Solo v4 or later';
     is $held[0]->payment_plan_id, 'revenue_share', 'under its revenue-share plan';
     is Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, 'sacp' )->{fraction}, '0.025', 'at 2.5%';
     ok( Registry::DAO::Entitlement->may_run( $db, $sacp->id, $_ ), "sacp may run $_" ) for @SESSION_WORKFLOWS;

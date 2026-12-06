@@ -10,6 +10,7 @@ use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use POSIX ();
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer platform_solo_offer_version_id );
 use Registry::DAO;
@@ -578,8 +579,8 @@ subtest 'platform publishes through the same workflow' => sub {
     };
     is_deeply $classes->($rdb), $classes->($tdb), 'through the same steps and step classes as a tenant';
 
-    is platform_solo_offer_version_id($dao), '8f6581c5-d82a-4bc8-146f-5366c29e6a86',
-        'the platform\'s current Solo version is retire-old-workflows\'';
+    is platform_solo_offer_version_id($dao), solo_current_id($dao),
+        'the platform\'s current Solo version is Solo\'s current offer version';
 };
 
 subtest 'publish capacity check refuses missing units without a warning' => sub {

@@ -12,6 +12,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use experimental 'signatures';
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Tenant;
@@ -40,7 +41,7 @@ ok $step, 'the signup commit step exists' or BAIL_OUT 'no review step';
 
 # A platform offer to tenants with a monthly base. Signup collects no card, so
 # it cannot be paid for: it must be neither listed nor accepted.
-my $SOLO_V4 = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 my $priced_offer = Registry::DAO::Offer->create( $db, { name => 'Guard Test Monthly' } );
 my $priced_version_id = $priced_offer->draft( $db, offer_terms( '00000000-0000-0000-0001-000000000001',
     price_cents   => 19900,
@@ -86,7 +87,7 @@ subtest 'production without stripe keys refuses signup' => sub {
         my ($flag) = keys %$form;
         my $slug   = "guard_prod_$flag";
         my $run    = new_run_with_profile($slug);
-        my $result = $step->process( $db, { %$form, offer_version => $SOLO_V4 }, $run );
+        my $result = $step->process( $db, { %$form, offer_version => $SOLO_CURRENT }, $run );
 
         ok !$result->{tenant_created}, "$flag: no tenant is reported as created";
         ok !tenant_exists($slug), "$flag: and none exists in the database";
@@ -100,7 +101,7 @@ subtest 'without Stripe keys, development still provisions' => sub {
     delete local $ENV{STRIPE_PUBLISHABLE_KEY};
 
     my $run    = new_run_with_profile('guard_dev');
-    my $result = $step->process( $db, { offer_version => $SOLO_V4 }, $run );
+    my $result = $step->process( $db, { offer_version => $SOLO_CURRENT }, $run );
 
     ok $result->{tenant_created}, 'the development path is untouched';
     ok tenant_exists('guard_dev'), 'and the tenant is provisioned';

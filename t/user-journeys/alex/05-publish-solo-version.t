@@ -15,7 +15,7 @@ use Test::Registry::PricingProbe qw( solo_linked_tenant );
 use Registry;
 use Registry::DAO;
 use Registry::DAO::Payment;
-use Test::Registry::SoloVersion qw( publish_solo_version );
+use Test::Registry::SoloVersion qw( publish_solo_version solo_current_id );
 use Registry::PriceOps::PlatformTerms ();
 use Registry::PriceOps::RevenueShare qw( revenue_share_fraction_for_tenant );
 
@@ -29,7 +29,7 @@ import_all_workflows($dao);
 my $PAYMENT_PROCESSING = '00000000-0000-0000-0001-000000000001';
 my $SOLO               = '00000000-0000-0000-0002-000000000001';
 my $SOLO_V1            = '00000000-0000-0000-0003-000000000001';
-my $SOLO_V4            = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+my $SOLO_CURRENT       = solo_current_id($db);    # Solo's current version when this test starts
 
 my $alex = Test::Registry::Fixtures::create_user( $dao,
     { username => 'alex', name => 'Alex', email => 'alex@registry.test', user_type => 'admin' } );
@@ -89,7 +89,7 @@ subtest 'other tenant admin refused on the registry host' => sub {
 };
 
 subtest 'alex publishes a later solo version' => sub {
-    is_deeply [ map { $_->{id} } solo_current()->@* ], [$SOLO_V4], 'Solo starts at its retire-old-workflows version';
+    is_deeply [ map { $_->{id} } solo_current()->@* ], [$SOLO_CURRENT], 'Solo starts at its current version';
 
     # Solo's current version buys a set (payment processing and the workflow
     # run rights); offer-basics versions an offer only to sell the one
@@ -101,14 +101,15 @@ subtest 'alex publishes a later solo version' => sub {
         'offer-basics does not offer a new version of Solo, whose version buys a set';
 
     # A later Solo version lists its set, as solo-grants-workflow-set did.
+    my ($before_version) = $db->query( 'SELECT version FROM registry.offer_versions WHERE id = ?', $SOLO_CURRENT )->array->@*;
     publish_solo_version( $db, 0.024 );
 
     my $current = solo_current();
     is scalar @$current, 1, 'Solo has exactly one current version';
-    is $current->[0]{version}, 5, 'the new one, version 5';
+    is $current->[0]{version}, $before_version + 1, 'the new one, the next version';
     cmp_ok $current->[0]{fraction}, '==', 0.024, 'at 2.4%';
-    ok defined $db->query( 'SELECT superseded_at FROM registry.offer_versions WHERE id = ?', $SOLO_V4 )
-        ->hash->{superseded_at}, 'the retire-old-workflows version is superseded';
+    ok defined $db->query( 'SELECT superseded_at FROM registry.offer_versions WHERE id = ?', $SOLO_CURRENT )
+        ->hash->{superseded_at}, 'the version it started at is superseded';
 };
 
 subtest 'signup resolves one platform offer after alex publishes' => sub {
