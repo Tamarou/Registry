@@ -9,6 +9,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::DAO::User;
     use Registry::DAO::Tenant;
     use Registry::DAO::MeteringEvent;
+    use Registry::Job::MeterBillingSetup ();
     use Registry::DAO::MagicLinkToken;
     use Registry::DAO::Notification;
     use Registry::DAO::PlatformSetting;
@@ -399,6 +400,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
 
         $run->update_data($db, $result);
         $tx->commit;
+
+        # The new studio's Stripe Customer and $0 subscription, without waiting for the next sweep.
+        # Signup never depends on it: if the queue is down the sweep that recurs every five minutes does it.
+        try { Registry::Job::MeterBillingSetup->minion->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
+        catch ($e) { }
 
         return { next_step => 'complete', tenant_created => 1, %$result };
     }

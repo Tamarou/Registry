@@ -29,6 +29,8 @@ class Registry::DAO::Entitlement :isa(Registry::DAO::Object) {
     field $terms_version :param :reader = undef;        # the /terms version its booker agreed to, set at insert
     field $past_due_since :param :reader = undef;       # its earliest unpaid failed invoice's failure
     field $transferred_from_entitlement_id :param :reader = undef;  # its predecessor, set at insert
+    field $stripe_subscription_id :param :reader = undef;           # its $0 metered subscription, as Stripe returned it
+    field $stripe_subscription_ended_at :param :reader = undef;     # when Stripe cancelled that subscription
 
     sub table { 'entitlements' }
 
@@ -1229,6 +1231,58 @@ their failures. It keeps its units and stays in effect while past due.
     # The payment plan it was sold under: its stamped version's plan of its id.
     method payment_plan ($db) {
         return ( grep { $_->{id} eq $payment_plan_id } $self->offer_version($db)->payment_plans($db)->@* )[0];
+    }
+
+    # In effect now, a tenant holder with a customer, no subscription yet, and every meter of its
+    # version priced: [ { entitlement_id, stripe_customer_id, price_ids } ], oldest first. A holder
+    # whose earlier subscription is not yet cancelled waits, so no customer has two live items on one meter.
+    # Run on the schema $db is on; tenants are registry's.
+    sub needing_meter_subscription ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = $class->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        return $db->query( qq{
+            SELECT e.id AS entitlement_id, t.stripe_customer_id, array_agg(m.stripe_price_id ORDER BY m.meter_key) AS price_ids
+              FROM entitlements e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+              JOIN offer_version_meters m ON m.offer_version_id = e.offer_version_id
+             WHERE $in_effect AND e.stripe_subscription_id IS NULL AND t.stripe_customer_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM entitlements o
+                                WHERE o.holder_tenant_id = e.holder_tenant_id AND o.state <> 'active'
+                                  AND o.stripe_subscription_id IS NOT NULL AND o.stripe_subscription_ended_at IS NULL)
+             GROUP BY e.id, e.created_at, t.stripe_customer_id
+            HAVING bool_and(m.stripe_price_id IS NOT NULL)
+             ORDER BY e.created_at, e.id
+        } )->hashes->to_array;
+    }
+
+    # Records the subscription Stripe returned. Stripe's id is never replaced: a second, different one dies.
+    sub set_meter_subscription ( $class, $db, $id, $subscription_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        die "Stripe returned no subscription id for entitlement $id\n" unless length( $subscription_id // '' );
+        croak "entitlement $id already has a different Stripe subscription"
+            unless $db->update( 'entitlements', { stripe_subscription_id => $subscription_id },
+                { id => $id, -or => [ { stripe_subscription_id => undef }, { stripe_subscription_id => $subscription_id } ] } )->rows;
+        return $subscription_id;
+    }
+
+    # Ended entitlements whose subscription Stripe may still hold live:
+    # [ { entitlement_id, stripe_subscription_id } ], oldest ending first.
+    sub ended_with_meter_subscription ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT id AS entitlement_id, stripe_subscription_id FROM entitlements
+             WHERE state <> 'active' AND stripe_subscription_id IS NOT NULL AND stripe_subscription_ended_at IS NULL
+             ORDER BY ended_at, id
+        } )->hashes->to_array;
+    }
+
+    # Stamps the end once, at the epoch second Stripe gave for the cancel (else now).
+    sub mark_meter_subscription_ended ( $class, $db, $id, $canceled_at = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            UPDATE entitlements SET stripe_subscription_ended_at = coalesce(to_timestamp(?::double precision), now())
+             WHERE id = ? AND stripe_subscription_id IS NOT NULL AND stripe_subscription_ended_at IS NULL
+        }, $canceled_at, $id )->rows;
     }
 
     # Entitlements in effect at $t, narrowed by $filter.

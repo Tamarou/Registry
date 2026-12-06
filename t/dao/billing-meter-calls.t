@@ -66,4 +66,20 @@ for my $bad ( '', 'cus_1', 'mtr_1/../x', "mtr_1\n", undef ) {
     like $@, qr/meter id/, 'meter_event_summaries_async refuses ' . ( $bad // 'undef' ) =~ s/\n/\\n/r;
 }
 
+# The customer and subscription a metered holder gets are keyed too, on the account the client is bound to.
+for my $case (
+    [ create_customer_async     => [ { name => 'n', _idempotency_key => 'k4' } ],               POST   => 'customers',          'k4' ],
+    [ create_subscription_async => [ { customer => 'cus_1', _idempotency_key => 'k5' } ],        POST   => 'subscriptions',      'k5' ],
+    [ cancel_subscription_async => [ 'sub_1', { _idempotency_key => 'k6' } ],                    DELETE => 'subscriptions/sub_1', 'k6' ],
+) {
+    my ( $m, $args, $verb, $path, $key ) = @$case;
+    $captured = undef;
+    $svc->$m(@$args)->wait;
+    is $captured->req->method, $verb, "$m: $verb";
+    is $captured->req->url->path, "/v1/$path", "$m: $path";
+    is $captured->req->headers->header('Idempotency-Key'), $key, "$m: idempotency key is a header";
+    ok !defined $captured->req->body_params->param('_idempotency_key'), "$m: key not in the form";
+    is $captured->req->headers->header('Stripe-Account'), 'acct_bound', "$m: sent for the bound account";
+}
+
 done_testing;

@@ -22,6 +22,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     field $stripe_connect_account_id :param :reader = undef;
     field $stripe_charges_enabled    :param :reader = 0;
     field $stripe_details_submitted  :param :reader = 0;
+    field $stripe_customer_id        :param :reader = undef;    # the platform's Stripe Customer for it, as Stripe returned it
 
     # registry.tenants is the directory. clone_schema gives every tenant schema
     # an empty copy of this table, and a tenant connection searches its own
@@ -1045,6 +1046,31 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     }
 
     # Get all tenant schemas for background jobs
+    # Tenants holding in effect an entitlement whose version has a meter Stripe has priced, and that
+    # are no Customer yet, oldest first.
+    sub needing_meter_customer ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        return [ $class->find( $db, {
+            stripe_customer_id => undef,
+            id => { -in => \[ qq{
+                SELECT e.holder_tenant_id FROM registry.entitlements e
+                 WHERE e.holder_tenant_id IS NOT NULL AND $in_effect
+                   AND EXISTS (SELECT 1 FROM registry.offer_version_meters m
+                                WHERE m.offer_version_id = e.offer_version_id AND m.stripe_price_id IS NOT NULL)
+            } ] },
+        }, { -asc => 'created_at' } ) ];
+    }
+
+    # Records the Customer id Stripe returned. Stripe's id is never replaced: a second, different one dies.
+    method set_stripe_customer_id ( $db, $customer_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        die "Stripe returned no customer id for tenant $slug\n" unless length( $customer_id // '' );
+        $self->update( $db, { stripe_customer_id => $customer_id },
+            { id => $id, -or => [ { stripe_customer_id => undef }, { stripe_customer_id => $customer_id } ] } );
+        return $customer_id;
+    }
+
     sub get_all_tenant_schemas($class, $db) {
         return $db->select('registry.tenants', ['slug'])->hashes->to_array;
     }
