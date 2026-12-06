@@ -96,6 +96,7 @@ subtest '4. meter events and summaries' => sub {
     my $first = settle( $stripe->create_meter_event_async( {%ev} ) );
     is $first->{object}, 'billing.meter_event', 'first event accepted';
     is $first->{identifier}, $ev{identifier}, 'identifier echoed';
+    note 'first event response keys: ' . join( ', ', sort keys %$first );
 
     # Raw call: _request_async croaks away the status code.
     my $tx = Test::Registry::StripeConnect::_ua()->post(
@@ -106,6 +107,8 @@ subtest '4. meter events and summaries' => sub {
     my $dup = $tx->res->json // {};
     note 'duplicate identifier: HTTP ' . ( $tx->res->code // 'none' ) . ' error type '
         . ( $dup->{error}{type} // '(none)' ) . ' code ' . ( $dup->{error}{code} // '(none)' );
+    note 'duplicate identifier message: ' . ( $dup->{error}{message} // '(none)' )
+        . ' | param: ' . ( $dup->{error}{param} // '(none)' );
 
     my $start = $ts - $ts % 60 - 60;
     my $end   = $ts - $ts % 60 + 120;
