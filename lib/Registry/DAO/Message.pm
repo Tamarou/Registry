@@ -6,6 +6,7 @@ use Object::Pad;
 class Registry::DAO::Message :isa(Registry::DAO::Object) {
     use Carp qw( croak );
     use JSON qw( decode_json encode_json );
+    use JSON::PP ();    # JSON::PP::true below; JSON may load an XS backend instead
     use DateTime;
     
     field $id :param :reader;

@@ -9,6 +9,7 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Carp qw( croak );
     use Mojo::JSON qw( to_json );
+    use JSON::PP ();    # JSON::PP::true below; Mojo::JSON may use Cpanel::JSON::XS instead
     use Registry::DAO::Notification;
 
     field $id :param :reader;

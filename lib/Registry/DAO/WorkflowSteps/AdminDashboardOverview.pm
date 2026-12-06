@@ -2,6 +2,7 @@
 # ABOUTME: Loads full dashboard or individual sections based on params; stays on page.
 use 5.42.0;
 use Object::Pad;
+use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
 
 require Registry::DAO::WorkflowStep;
 
