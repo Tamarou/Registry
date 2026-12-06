@@ -44,7 +44,7 @@ subtest 'a use is recorded once against the entitlement that grants it' => sub {
     is $e1->entitlement_id, $solo->{entitlement}->id, 'the Solo entitlement the studio accepted';
     is $e1->reason, undef, 'so there is no reason';
     is $e1->quantity, 1, 'quantity defaults to 1';
-    is_deeply $e1->labels, { workflow => $slug }, 'labels are kept';
+    is_deeply $e1->labels, { workflow => $slug, counts_toward_allowance => JSON::PP::false }, 'labels are kept';
     my $e2 = Registry::DAO::MeteringEvent->record( $tdb, $args );
     is $e2->id, $e1->id, 'a replayed source returns the stored row';
     is scalar events_for( $db, source_id => $args->{source_id} )->@*, 1, 'and writes nothing';

@@ -41,7 +41,7 @@ subtest 'a run is recorded against the run right that admits it' => sub {
     is $e->{meter_key}, 'workflow_runs', 'of the workflow_runs meter';
     is $e->{holder_tenant_id}, $tenant->id, 'held by the studio';
     is $e->{entitlement_id}, $solo->{entitlement}->id, 'against the Solo entitlement';
-    is_deeply $e->{labels}, { workflow => 'session-checkout', started_by => 'parent' }, 'labelled';
+    is_deeply $e->{labels}, { workflow => 'session-checkout', started_by => 'parent', counts_toward_allowance => JSON::PP::false }, 'labelled';
     ok !exists $run->data->{started_by}, 'started_by is not stored on the run';
     is scalar $tdb->select( 'workflow_runs', 'id', { id => $run->id } )->rows, 1, 'and the run exists';
 };
@@ -52,7 +52,7 @@ subtest 'a tenant-written workflow counts under run:workflow-creation' => sub {
     my $run = $own->new_run($tdb);
     my ($e) = $events->($run)->@*;
     is $e->{resource_name}, 'run:workflow-creation', 'under the creation right';
-    is_deeply $e->{labels}, { workflow => 'my-own-flow', started_by => 'anonymous' }, 'labelled with its own slug';
+    is_deeply $e->{labels}, { workflow => 'my-own-flow', started_by => 'anonymous', counts_toward_allowance => JSON::PP::false }, 'labelled with its own slug';
     ok Registry::DAO::Entitlement->registry_has_workflow( $db, "  Session-Checkout " ), 'the registry test is trimmed and case-folded';
 };
 

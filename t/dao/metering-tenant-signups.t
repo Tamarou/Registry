@@ -44,7 +44,7 @@ subtest 'a studio provisioned through signup is one tenant_signups event' => sub
     is $e->{meter_key},        'tenant_signups',    'of the tenant_signups meter';
     is $e->{resource_name},    'new studio signup', 'on registry\'s new studio signup';
     is $e->{holder_tenant_id}, $registry_id,        'held by registry';
-    is_deeply $e->{labels}, {}, 'with no labels';
+    is_deeply $e->{labels}, { counts_toward_allowance => JSON::PP::false }, 'with no labels';
     is $signups->(), 1, 'and it is the only one';
 };
 

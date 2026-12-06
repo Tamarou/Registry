@@ -8,6 +8,8 @@ use Object::Pad;
 class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Carp qw( croak );
+    use Mojo::JSON qw( to_json );
+    use Registry::DAO::Notification;
 
     field $id :param :reader;
     field $entitlement_id :param :reader = undef;
@@ -48,12 +50,14 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         my $resource = $db->query( 'SELECT id FROM registry.resources WHERE name = ?', $a{resource} )->array;
         my $granted  = $resource && $class->entitlement_for( $db, $holder->[0], $a{resource}, $a{meter_key} );
 
+        # Fixed now, so a domain that lapses later does not respend what it lifted.
+        my $counts = $granted && $class->allowance( $db, $granted, $a{resource}, $a{labels}, pending => 0 );
         my $row = $db->insert( $class->table, {
             holder_tenant_id => $holder->[0],
             resource_id      => $resource ? $resource->[0] : undef,
             entitlement_id   => $granted  ? $granted->id   : undef,
             reason           => $granted ? undef : $resource ? 'no_entitlement' : 'no_resource',
-            labels           => { -json => $a{labels} },
+            labels           => { -json => { %{ $a{labels} }, counts_toward_allowance => $counts ? JSON::PP::true : JSON::PP::false } },
             ( map { $_ => $a{$_} } qw( meter_key quantity source_kind source_id ) ),
             ( defined $a{occurred_at} ? ( occurred_at => $a{occurred_at} ) : () ),
         }, { on_conflict => \'(source_kind, source_id) do nothing', returning => '*' } )->expand->hash;
@@ -86,6 +90,81 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
              LIMIT 1
             SQL
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
+    }
+
+    # The allowance of $entitlement's version on resource $resource_name that
+    # events labelled \%labels fall under, as { units, used }; undef when it has
+    # none or a lifting condition holds for the holder at $opt{at} (default now).
+    # used counts the holder's counting events across versions, and unless
+    # pending => 0 the bulk mail still queued or scheduled. With an undef
+    # $entitlement it is the resource's first limit.
+    sub allowance ( $class, $db, $entitlement, $resource_name, $labels, %opt ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $at = $opt{at} // 'now';
+        return $class->_limit( $db, $resource_name, $at ) unless $entitlement;
+
+        require Registry::DAO::OfferVersion;
+        my $holder  = $entitlement->holder_tenant_id // return undef;
+        # Read from registry, whichever schema $db is in: a tenant's cloned copy is its own to write.
+        my $version = Registry::DAO::OfferVersion->new(
+            $db->query( 'SELECT * FROM registry.offer_versions WHERE id = ?', $entitlement->offer_version_id )->expand->hash->%* );
+        my $json    = to_json($labels);
+        my ($allowance) = grep { $_->{resource} eq $resource_name
+                && $db->query( 'SELECT ?::jsonb @> ?::jsonb', $json, to_json( $_->{labels} // {} ) )->array->[0] } $version->allowances->@*
+            or return undef;
+        return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder }, $at ) }
+            ( $allowance->{lifted_by} // [] )->@*;
+
+        my $wanted = to_json( $allowance->{labels} // {} );
+        my $used   = $db->query( <<~'SQL', $holder, $resource_name, $wanted )->array->[0];
+            SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e
+              JOIN registry.resources r ON r.id = e.resource_id
+             WHERE e.holder_tenant_id = ? AND r.name = ? AND e.labels @> ?::jsonb
+               AND e.labels @> '{"counts_toward_allowance": true}'
+            SQL
+        $used += $class->_pending( $db, $holder, $wanted ) if ( $opt{pending} // 1 ) && $resource_name eq 'email sending';
+        return { units => $allowance->{units}, used => $used };
+    }
+
+    # Bulk mail the holder has queued or scheduled but not sent, if the allowance
+    # counts bulk mail: notifications SendNotifications still tries (unsent, under
+    # 3 days old), and recipients of scheduled messages not yet sent.
+    sub _pending ( $class, $db, $holder, $allowance_labels ) {
+        return 0 unless $db->query( q{SELECT '{"bulk": true}'::jsonb @> ?::jsonb}, $allowance_labels )->array->[0];
+        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return 0;
+        my $schema = $db->dbh->quote_identifier($slug);
+        my @types  = Registry::DAO::Notification::BULK_TYPES;
+        my $marks  = join ',', ('?') x @types;
+        # Task 10 adds AND cancelled_at IS NULL to the messages count.
+        return $db->query( <<~"SQL", @types )->array->[0];
+            SELECT (SELECT count(*) FROM $schema.notifications
+                     WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
+                       AND created_at > now() - interval '3 days')
+                 + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
+                     WHERE m.message_type IN ('announcement', 'update')
+                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL)
+            SQL
+    }
+
+    # The resource's first everyone-limit, judged at $at. None of its periods
+    # are built yet (Task 14), so one that exists croaks.
+    sub _limit ( $class, $db, $resource_name, $at ) {
+        my $limits = $db->query( 'SELECT limits FROM registry.resources WHERE name = ?', $resource_name )->expand->array;
+        my $limit  = $limits && $limits->[0][0] or return undef;
+        croak sprintf 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time';
+    }
+
+    # undef: no limit (none on the version, or lifted). Otherwise what is left, never below 0.
+    sub remaining ( $class, $db, $entitlement, $resource_name, $labels, %opt ) {
+        my $a = $class->allowance( $db, $entitlement, $resource_name, $labels, %opt ) // return undef;
+        my $left = $a->{units} - $a->{used};
+        return $left > 0 ? $left : 0;
+    }
+
+    # Serialises checks and writes against one key until the transaction ends.
+    sub lock_for ( $class, $db, $key ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('metering:' || ?, 0))}, $key );
     }
 }
 
