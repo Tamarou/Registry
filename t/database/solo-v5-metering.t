@@ -71,8 +71,11 @@ subtest 'solo v5 meters email and runs at zero and allows 200 bulk emails' => su
     is_deeply $db->query( 'SELECT meter_key, unit_price_cents, currency, labels FROM registry.offer_version_meters
                             WHERE offer_version_id = ? ORDER BY meter_key', $v5->{id} )->expand->arrays->to_array,
         [ [ 'email_sends', 0, 'usd', {} ], [ 'workflow_runs', 0, 'usd', {} ] ], 'meters email_sends and workflow_runs at 0 usd';
-    is_deeply $v5->{policies}{allowances},
-        [ { resource => 'email sending', labels => { bulk => \1 }, units => 200,
+    # The label is compared in SQL: how Perl decodes JSON true differs between Perl builds.
+    ok $db->query( q{SELECT policies->'allowances'->0->'labels' = '{"bulk": true}'::jsonb FROM registry.offer_versions WHERE id = ?}, $v5->{id} )
+        ->array->[0], 'the allowance is for bulk mail';
+    is_deeply [ map { +{ %$_, labels => {} } } $v5->{policies}{allowances}->@* ],
+        [ { resource => 'email sending', labels => {}, units => 200,
             lifted_by => [ { kind => 'holder_has_verified_domain' } ] } ],
         'with the 200 allowance a verified domain lifts';
     delete $v5->{policies}{allowances};

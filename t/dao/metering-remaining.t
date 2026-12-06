@@ -194,4 +194,21 @@ subtest 'lock_for takes a transaction lock' => sub {
     $tx->commit;
 };
 
+subtest 'a decoded JSON true that is not a JSON::PP::Boolean still matches' => sub {
+    note "JSON::PP $JSON::PP::VERSION; JSON::PP::true is ", ref(JSON::PP::true) || 'a plain scalar',
+        '; Mojo::JSON from_json true is ', ref( Mojo::JSON::from_json('[true]')->[0] ) || 'a plain scalar';
+    # Simulates a Perl whose JSON decoder hands back a plain 1 for true, as CI's does.
+    my $plain; $plain = sub ($v) {
+        ref $v eq 'HASH' ? { map { $_ => $plain->( $v->{$_} ) } keys %$v }
+      : ref $v eq 'ARRAY' ? [ map { $plain->($_) } @$v ]
+      : ref $v eq 'JSON::PP::Boolean' ? ( $v ? 1 : 0 ) : $v };
+    my $want = Registry::DAO::MeteringEvent->allowance( $db, $solo, 'email sending', { bulk => true } );
+    my $real = \&Mojo::JSON::from_json;
+    no warnings 'redefine';
+    local *Mojo::Pg::Results::from_json = sub { $plain->( $real->(@_) ) };
+    my $a = Registry::DAO::MeteringEvent->allowance( $db, $solo, 'email sending', { bulk => true } );
+    ok $want->{used} > 0, 'something is spent and queued';
+    is_deeply $a, $want, 'the same allowance, spent and queued';
+};
+
 done_testing;
