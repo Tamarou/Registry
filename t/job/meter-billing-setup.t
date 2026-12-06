@@ -655,6 +655,46 @@ $PAGE = 100;
         is_deeply [ live_items( sub_of($new) ) ], [qw( email_sends workflow_runs )], 'the item stays where it is';
     };
 
+    subtest 'a meter skipped as carried comes back when the younger subscription carrying it ends' => sub {
+        my $h   = bare_holder();
+        my $old = extra_entitlement( $h, qw( email_sends workflow_runs ) );
+        my $new = extra_entitlement( $h, qw( email_sends ) );
+        run_task('meter_billing_setup');
+        $db->query( q{UPDATE entitlements SET in_effect = tstzrange(now() + interval '1 day', now() + interval '2 days') WHERE id = ?}, $old->id );
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($new) ) ], ['email_sends'], 'while the older is away the younger carries the meter';
+        $db->query( q{UPDATE entitlements SET in_effect = tstzrange(now() - interval '1 day', NULL) WHERE id = ?}, $old->id );
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($old) ) ], ['workflow_runs'], 'back in effect, the older takes only the meter nobody carries';
+        $new->end( $db, 'expired', 'over' );
+        run_task('meter_billing_setup');
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($old) ) ], [qw( email_sends workflow_runs )], 'and the meter returns to it once the younger has ended';
+    };
+
+    subtest 'an item put back on a replaced subscription is added under that subscription\'s own key' => sub {
+        my $h  = bare_holder();
+        my $e1 = extra_entitlement( $h, qw( email_sends ) );
+        my $e2 = extra_entitlement( $h, qw( email_sends workflow_runs ) );
+        run_task('meter_billing_setup');
+        $e1->end( $db, 'expired', 'over' );
+        run_task('meter_billing_setup');
+        my $first = sub_of($e2);
+        is_deeply [ live_items($first) ], [qw( email_sends workflow_runs )], 'the item moved onto the first subscription';
+        Registry::DAO::Entitlement->record_meter_subscription_deleted( $db, { id => $first, canceled_at => 1_800_000_000, metadata => { entitlement_id => $e2->id } } );
+        run_task('meter_billing_setup');
+        my $second = sub_of($e2);
+        isnt $second, $first, 'a replacement was made';
+        # The item is taken off in Stripe's dashboard; the sweep puts it back. Stripe still has the first add's key,
+        # so a key shared with it would answer with that and add nothing.
+        $sub_items{$second} = [ grep { meter_key_of($_) ne 'email_sends' } $sub_items{$second}->@* ];
+        @item_calls = ();
+        run_task('meter_billing_setup');
+        is scalar @item_calls, 1, 'one item is added';
+        is $item_calls[0]{_idempotency_key}, "registry-meter-item:$second:$item_calls[0]{price}", 'keyed by the new subscription and the price';
+        is_deeply [ live_items($second) ], [qw( email_sends workflow_runs )], 'and it is added';
+    };
+
     subtest 'the job knows the Minion it was registered with' => sub {
         is( Registry::Job::MeterBillingSetup->minion, $app->minion, 'minion accessor' );
     };

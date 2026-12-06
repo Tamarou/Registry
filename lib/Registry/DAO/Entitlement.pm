@@ -1273,8 +1273,8 @@ their failures. It keeps its units and stays in effect while past due.
         } )->hashes->to_array;
     }
 
-    # In effect, with a live subscription, and owning a meter an older entitlement of the holder had that
-    # is no longer in effect, whether or not it ever had a subscription: the item may be missing from it.
+    # In effect, with a live subscription, and owning a meter another entitlement of the holder has that
+    # is no longer in effect (older, or a younger that held it while this one was away), whether or not it ever had a subscription: the item may be missing from it.
     # [ { entitlement_id, stripe_subscription_id, price_ids (those meters') } ], oldest first.
     sub meter_items_possibly_missing ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -1290,7 +1290,7 @@ their failures. It keeps its units and stays in effect while past due.
                AND m.stripe_price_id IS NOT NULL AND NOT $sibling_live AND $mine
                AND EXISTS (SELECT 1 FROM entitlements o
                              JOIN offer_version_meters om ON om.offer_version_id = o.offer_version_id AND om.meter_key = m.meter_key
-                            WHERE o.holder_tenant_id = e.holder_tenant_id AND (o.created_at, o.id) < (e.created_at, e.id)
+                            WHERE o.holder_tenant_id = e.holder_tenant_id AND o.id <> e.id
                               AND NOT $in_effect_o)
              GROUP BY e.id, e.created_at
              ORDER BY e.created_at, e.id

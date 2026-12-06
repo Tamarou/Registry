@@ -178,8 +178,9 @@ class Registry::Job::MeterBillingSetup {
     # When the oldest entitlement with a meter ends, the next-oldest becomes its owner (one item per meter
     # per holder). If that one already has a subscription, the item is added to it, unless Stripe shows the
     # subscription already carries the price. Stripe is read, not our memory of it.
-    # shortcut: it reads the subscription from Stripe on every sweep, for as long as an older sibling is out of effect
-    # (in practice, for good once one has ended): one call per such entitlement per sweep. Store the items if that costs.
+    # shortcut: a candidate costs 1 + N Stripe reads every sweep (its own subscription, and one for each of the
+    # holder's N other live subscriptions), and stays a candidate for as long as any sibling is out of effect,
+    # even when every meter it could gain is carried elsewhere. Store the items held if that costs.
     method add_moved_items ( $db, $client ) {
         my $rows = Registry::DAO::Entitlement->meter_items_possibly_missing($db);
         $self->_each( $rows, sub ($row) {
