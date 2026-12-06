@@ -4,6 +4,7 @@ use 5.42.0;
 use utf8;
 
 use Object::Pad;
+use JSON::PP ();
 
 class Registry::Job::SendNotifications {
     use Registry::Job::Recurring;
@@ -91,8 +92,8 @@ class Registry::Job::SendNotifications {
     # How many more bulk emails tenant $slug may send, or undef for no limit
     # (a verified domain lifts it, or its version carries no allowance).
     #
-    # A BACKSTOP: compose refuses past the allowance, so this holds mail only
-    # when a race slipped past compose. A tenant with no entitlement granting
+    # A BACKSTOP: compose will refuse past the allowance (Task 11), so once it
+    # does this holds mail only when a race slipped past compose. A tenant with no entitlement granting
     # `email sending` gets 0 -- absence is not zero, but it has no bulk mail
     # to send. Sign-in links and transactional mail are not bulk and never reach it.
     sub send_allowance ( $class, $db, $slug ) {

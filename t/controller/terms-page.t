@@ -84,6 +84,9 @@ subtest 'terms page states the final terms' => sub {
     like $text, qr/new version of these terms/,  'it says a price would come as a new version';
     like $text, qr/200 bulk emails in total/,   'it states the bulk-email allowance';
     like $text, qr/verified domain/,             'and that a verified domain lifts it';
+    like $text, qr/announcements and updates sent to many families/, 'it says what bulk means';
+    like $text, qr/sign-in and account emails never count/,          'that sign-in and account emails never count';
+    like $text, qr/If the domain lapses, the allowance applies again/, 'and that a lapsed domain restores the allowance';
 };
 
 subtest 'post to terms is not a server error' => sub {

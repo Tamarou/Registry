@@ -26,6 +26,8 @@ use Registry::DAO::User;
 use Registry::DAO::Notification;
 use Registry::Job::SendNotifications;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Offer;
+use Test::Registry::Offers qw( offer_terms );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -135,8 +137,30 @@ subtest 'no grant of email sending: bulk mail is held' => sub {
 
 subtest 'an entitlement the tenant wrote in its own schema grants nothing' => sub {
     my $s = studio( 'cap_clone', bare => 1 );
-    $s->{db}->insert( 'resources', { name => 'email sending', kind => 'unbounded' } );
-    is Registry::Job::SendNotifications->send_allowance( $s->{db}, $s->{slug} ), 0, 'still no grant';
+    my $h = $s->{db};
+    # The same grant, written in the tenant's own schema, with no allowance: its
+    # cloned tables are the tenant's to write, so they cannot speak for the platform.
+    my $resource = $h->insert( 'resources', { name => 'email sending', kind => 'unbounded' },
+        { returning => 'id' } )->hash->{id};
+    my $version = Registry::DAO::Offer->create( $h, { name => 'Our own email' } )
+        ->draft( $h, offer_terms($resource) )->publish($h);
+    $h->insert( 'tenants', { id => $s->{tenant}->id, name => 'Studio cap_clone', slug => 'cap_clone' },
+        { on_conflict => undef } );
+    Registry::DAO::Entitlement->create( $h, {
+        holder_tenant_id => $s->{tenant}->id, offer_version_id => $version->id,
+        payment_plan_id  => 'pay', starts_at => '2020-01-01T00:00:00Z' } );
+    is Registry::Job::SendNotifications->send_allowance( $h, $s->{slug} ), 0, 'still no grant';
+};
+
+subtest 'an entitlement starting tomorrow grants nothing today' => sub {
+    my $s = studio( 'cap_later', bare => 1 );
+    my ($resource) = $db->select( 'registry.resources', 'id', { name => 'email sending' } )->arrays->flatten->each;
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Email from tomorrow' } )
+        ->draft( $db, offer_terms($resource) )->publish($db);
+    Registry::DAO::Entitlement->create( $db, {
+        holder_tenant_id => $s->{tenant}->id, offer_version_id => $version->id,
+        payment_plan_id  => 'pay', starts_at => $db->query(q{SELECT now() + interval '1 day'})->array->[0] } );
+    is Registry::Job::SendNotifications->send_allowance( $s->{db}, $s->{slug} ), 0, 'no grant until it starts';
 };
 
 subtest 'the platform tenant: its own entitlement has no allowance, and ending it holds bulk mail' => sub {
