@@ -59,7 +59,8 @@ BEGIN
                  CROSS JOIN registry.tenants t
                  CROSS JOIN LATERAL (SELECT CASE WHEN EXISTS (
                          SELECT 1 FROM registry.workflows rw
-                          WHERE lower(btrim(rw.slug)) = lower(btrim(w.slug)))
+                          WHERE lower(regexp_replace(rw.slug, '^\s+|\s+$', '', 'g'))
+                                = lower(regexp_replace(w.slug, '^\s+|\s+$', '', 'g')))
                        THEN 'run:' || w.slug ELSE 'run:workflow-creation' END AS name) rn
                   LEFT JOIN registry.resources r ON r.name = rn.name
                   LEFT JOIN LATERAL (

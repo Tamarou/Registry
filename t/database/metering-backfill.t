@@ -233,4 +233,38 @@ subtest 'deploying over already recorded uses adds nothing for them' => sub {
     undef $db;
 };
 
+subtest 'a run is recorded only against an entitlement whose version grants its resource' => sub {
+    my ( $pg, $db ) = at_parent();
+    my $a = tenant( $db, 'bf_a' );
+    # In effect, but of Solo v1, which grants no run:session-checkout.
+    $db->query( q{INSERT INTO registry.entitlements (holder_tenant_id, offer_version_id, payment_plan_id, in_effect, terms_version)
+                  VALUES (?, '00000000-0000-0000-0003-000000000001', 'revenue_share',
+                          tstzrange(now() - interval '10 days', NULL, '[)'), '2026-11-01')}, $a );
+    $db->query( q{INSERT INTO registry.workflows (slug, name, first_step) VALUES ('session-checkout', 's', 'one')} );
+    my $run = run_in( $db, 'bf_a', 'session-checkout', '5 days' );
+    deploy($pg);
+    my $e = by_source( backfilled( $db, 'workflow_runs' ) )->{$run};
+    is $e->{entitlement_id}, undef, 'an entitlement that does not grant the run right is not used';
+    is $e->{reason}, 'no_entitlement', 'reason no_entitlement';
+    undef $db;
+};
+
+subtest 'an expired entitlement still matches, a refunded one does not' => sub {
+    my ( $pg, $db ) = at_parent();
+    my ( $x, $r ) = ( tenant( $db, 'bf_x' ), tenant( $db, 'bf_r' ) );
+    my $ex = hold( $db, $x, '10 days', '2 days' );
+    my $rf = hold( $db, $r, '10 days', '2 days' );
+    $db->query( q{UPDATE registry.entitlements SET state = 'expired', ended_at = upper(in_effect), ended_reason = 'ran its course' WHERE id = ?}, $ex );
+    $db->query( q{UPDATE registry.entitlements SET state = 'refunded', ended_at = upper(in_effect), ended_reason = 'refunded' WHERE id = ?}, $rf );
+    $db->query( q{INSERT INTO registry.workflows (slug, name, first_step) VALUES ('session-checkout', 's', 'one')} );
+    my $during_x = run_in( $db, 'bf_x', 'session-checkout', '5 days' );
+    my $during_r = run_in( $db, 'bf_r', 'session-checkout', '5 days' );
+    deploy($pg);
+    my $by = by_source( backfilled( $db, 'workflow_runs' ) );
+    is $by->{$during_x}{entitlement_id}, $ex, 'a run during an expired entitlement gets it';
+    is $by->{$during_r}{entitlement_id}, undef, 'a run during a refunded one gets none';
+    is $by->{$during_r}{reason}, 'no_entitlement', 'with reason no_entitlement';
+    undef $db;
+};
+
 done_testing;
