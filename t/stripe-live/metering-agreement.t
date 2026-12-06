@@ -54,7 +54,8 @@ my $tdb = $dao->connect_schema('agreement')->db;
 subtest 'the sweep makes the studio\'s meters, $0 prices, Customer and subscription in Stripe' => sub {
     my $info = run_task('meter_billing_setup');
     is $info->{state}, 'finished', 'the sweep finished' or diag explain $info;
-    is_deeply $info->{result}{tenants_skipped} // [], [], 'nothing was skipped';
+    is_deeply $info->{result}{tenants_skipped} // [], [], 'nothing was skipped'
+        or diag explain $info->{result}{tenants_skipped};
     my $customer = Registry::DAO::Tenant->find( $db, { slug => 'agreement' } )->stripe_customer_id;
     like $customer, qr/^cus_/, 'the studio has a Customer';
     $made{customer} = $customer;
