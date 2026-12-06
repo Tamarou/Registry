@@ -75,14 +75,32 @@ ok $invoice, "Stripe raised part two's invoice ($invoice->{id})" or BAIL_OUT('no
 
 # What each failed attempt reports, until Stripe stops: [ attempt_count, next_payment_attempt ].
 sub at_stripe { api( GET => "invoices/$invoice->{id}" ) }
-my @seen;
-for ( 1 .. 12 ) {
+my ( @seen, @history );
+sub look {
     my $now = at_stripe();
     push @seen, $now;
-    last unless $now->{next_payment_attempt};
-    my $count = $now->{attempt_count};
-    advance( $clock, $now->{next_payment_attempt} + 3600 );
-    for ( 1 .. 15 ) { last if at_stripe()->{attempt_count} > $count; sleep 2 }
+    # Kept for the failure diagnostic only: what Stripe said, and when, per look.
+    push @history, { look => scalar @seen, at => time, attempt_count => $now->{attempt_count},
+        next_payment_attempt => $now->{next_payment_attempt},
+        clock => api( GET => "test_helpers/test_clocks/$clock->{id}" )->{frozen_time} };
+    return $now;
+}
+
+# Walk to Stripe's documented end (no next attempt), bounded by the clock on the wall, not a
+# count of passes: Stripe's schedule may be long, and recording an attempt may lag the test clock.
+my $deadline = time + 15 * 60;
+my $now = look();
+while ( $now->{next_payment_attempt} && time < $deadline ) {
+    my ( $count, $due ) = ( $now->{attempt_count}, $now->{next_payment_attempt} );
+    # A clock already past the attempt is not advanced again: the attempt is only late.
+    advance( $clock, $due + 3600 ) if api( GET => "test_helpers/test_clocks/$clock->{id}" )->{frozen_time} < $due + 3600;
+    # Wait in place for the attempt to be recorded (or the next one rescheduled).
+    until ( time >= $deadline ) {
+        my $seen = at_stripe();
+        last if $seen->{attempt_count} > $count || ( $seen->{next_payment_attempt} // 0 ) != $due;
+        sleep 2;
+    }
+    $now = look();
 }
 
 subtest 'while Stripe still retries, the failure is not final' => sub {
@@ -96,7 +114,8 @@ subtest 'while Stripe still retries, the failure is not final' => sub {
 
 subtest "Stripe's last failed attempt reports no next attempt and leaves the invoice open" => sub {
     my $last = $seen[-1];
-    ok !$last->{next_payment_attempt}, 'next_payment_attempt is null';
+    ok !$last->{next_payment_attempt}, 'next_payment_attempt is null'
+        or diag explain { looks => scalar @seen, history => \@history };
     is $last->{status}, 'open', 'the invoice is still open';
     cmp_ok $last->{attempt_count}, '>', $seen[0]{attempt_count}, 'after more attempts than the first';
     like $last->{hosted_invoice_url}, qr{^https://}, 'and still has its pay link';
