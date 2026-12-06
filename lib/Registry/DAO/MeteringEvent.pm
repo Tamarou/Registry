@@ -224,21 +224,32 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # attempt, inside Stripe's dedupe window, so it can never be counted twice.
     sub due_for_stripe ( $class, $db, $limit = 500 ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( <<~'SQL', $limit )->hashes->to_array;
+        my $due = $class->_due_where;
+        return $db->query( <<~"SQL", $limit )->hashes->to_array;
             SELECT e.id, e.meter_key, e.quantity, extract(epoch FROM e.occurred_at)::bigint AS occurred_at_epoch,
                    t.stripe_customer_id
               FROM registry.metering_events e
               JOIN registry.entitlements en ON en.id = e.entitlement_id
               JOIN registry.tenants t       ON t.id = en.holder_tenant_id
-             WHERE NOT e.backfilled AND e.stripe_reported_at IS NULL
+             WHERE $due
+             ORDER BY e.occurred_at, e.id
+             LIMIT ?
+            SQL
+    }
+
+    # The condition for "Stripe should be told of this use now", over metering_events e, its
+    # entitlements en and the holder's tenants t. due_for_stripe sends what it holds and
+    # usage_by_tenant counts it as waiting, so the two cannot drift. A LEFT JOINed en with no
+    # row fails it.
+    sub _due_where ($class) {
+        return <<~'SQL';
+            (NOT e.backfilled AND e.stripe_reported_at IS NULL
                AND en.stripe_subscription_id IS NOT NULL AND t.stripe_customer_id IS NOT NULL
                AND EXISTS (SELECT 1 FROM registry.offer_version_meters m
                             WHERE m.offer_version_id = en.offer_version_id AND m.meter_key = e.meter_key
                               AND e.labels @> m.labels AND m.stripe_price_id IS NOT NULL)
                AND (NOT e.stripe_ambiguous OR e.stripe_first_attempt_at > now() - interval '20 hours')
-               AND e.occurred_at > now() - interval '35 days'
-             ORDER BY e.occurred_at, e.id
-             LIMIT ?
+               AND e.occurred_at > now() - interval '35 days')
             SQL
     }
 
@@ -342,20 +353,23 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
-    # total, last_30_days, unreported, parked } ] by slug then meter key. The
-    # ledger is registry's alone, so one query covers every tenant. Backfilled
-    # events are never forwarded, so they are not "unreported".
+    # total, last_30_days, waiting, parked } ] by slug then meter key. The
+    # ledger is registry's alone, so one query covers every tenant. waiting is
+    # what due_for_stripe would send now; a use it never will (backfilled,
+    # unpriced, no customer) is not waiting.
     sub usage_by_tenant ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( <<~'SQL' )->hashes->to_array;
+        my $due = $class->_due_where;
+        return $db->query( <<~"SQL" )->hashes->to_array;
             SELECT t.slug, t.name, e.meter_key,
                    count(*)::int AS total,
                    (count(*) FILTER (WHERE e.occurred_at > now() - interval '30 days'))::int AS last_30_days,
-                   (count(*) FILTER (WHERE e.stripe_reported_at IS NULL AND NOT e.backfilled))::int AS unreported,
+                   (count(*) FILTER (WHERE $due))::int AS waiting,
                    (count(*) FILTER (WHERE e.stripe_ambiguous AND e.stripe_reported_at IS NULL
                                         AND e.stripe_first_attempt_at <= now() - interval '20 hours'))::int AS parked
               FROM registry.metering_events e
               JOIN registry.tenants t ON t.id = e.holder_tenant_id
+              LEFT JOIN registry.entitlements en ON en.id = e.entitlement_id
              GROUP BY t.slug, t.name, e.meter_key
              ORDER BY t.slug, e.meter_key
             SQL

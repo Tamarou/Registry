@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: The operator's usage view counts each tenant's metered uses per meter, with what is unreported and parked with Stripe.
+# ABOUTME: The operator's usage view counts each tenant's metered uses per meter, with what waits to be sent to Stripe and what is parked.
 # ABOUTME: Served only to an admin of the operator tenant, and carries the platform nav.
 use 5.42.0;
 use warnings;
@@ -10,15 +10,19 @@ use Mojo::JSON qw( true );
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Mojo;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::MeteringEvent;
 use Test::Registry::Metering qw( backfilled_event );
 use Registry::DAO::Resource;
+use Registry::DAO::Entitlement;
+use Registry::DAO::OfferVersion;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+import_all_workflows($dao);
 my $db      = $dao->db;
 
 my $alex  = Registry::DAO::Tenant->platform($db)->primary_user($db);
@@ -59,12 +63,48 @@ subtest 'usage_by_tenant: one row per tenant per meter, by slug then meter key' 
     is $a->{name}, 'Studio pu_alpha';
     is $a->{total}, 4, 'every event';
     is $a->{last_30_days}, 3, 'the 40-day-old one is outside';
-    is $a->{unreported}, 3, 'all but the one Stripe has';
+    is $a->{waiting}, 0, 'none is waiting: this tenant has no customer or priced meter to send against';
     is $a->{parked}, 1, 'ambiguous for over 20 hours';
     my $b = $by{'pu_beta/email_sends'};
     is $b->{total}, 4, 'tenants are counted separately';
-    is $b->{unreported}, 2, 'a backfilled event is not unreported, nor is one Stripe has';
     is $b->{parked}, 0, 'ambiguous under 20 hours, or already reported, is not parked';
+};
+
+subtest 'waiting is what due_for_stripe would send' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $dao,
+        { username => 'pu_gamma_admin', name => 'PU Gamma', email => 'gamma@pu.test', user_type => 'admin' } );
+    my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Studio pu_gamma', slug => 'pu_gamma', users => [$admin] } );
+    accept_solo( $db, $tenant );
+    my $ent = ( Registry::DAO::Entitlement->find( $db, { holder_tenant_id => $tenant->id } ) )[0];
+    my $ver = Registry::DAO::OfferVersion->find( $db, { id => $ent->offer_version_id } );
+    my ($runs) = grep { $_->{meter_key} eq 'workflow_runs' } $ver->meters($db)->@*;
+    my $gamma = $dao->connect_schema('pu_gamma')->db;
+    my $run   = sub (%o) {
+        Registry::DAO::MeteringEvent->record( $gamma, { meter_key => 'workflow_runs', resource => 'run:session-checkout',
+            source_kind => 'workflow_run', source_id => $db->query('SELECT gen_random_uuid()')->array->[0],
+            labels => $runs->{labels}, %o } ) };
+    my $waiting = sub ( $meter = 'workflow_runs' ) { ( grep { $_->{slug} eq 'pu_gamma' && $_->{meter_key} eq $meter } Registry::DAO::MeteringEvent->usage_by_tenant($db)->@* )[0]{waiting} };
+
+    $run->();
+    is $waiting->(), 0, 'no customer, subscription or priced meter yet: nothing waits';
+    $tenant->set_stripe_customer_id( $db, 'cus_pu_gamma' );
+    Registry::DAO::Entitlement->set_meter_subscription( $db, $ent->id, 'sub_pu_gamma' );
+    is $waiting->(), 0, 'a customer and subscription, but the meter has no price: nothing waits';
+    Registry::DAO::OfferVersion->set_meter_stripe_ids( $db, $ver->id, 'workflow_runs', 'mtr_pu_gamma', 'price_pu_gamma' );
+    is $waiting->(), 1, 'priced: the use waits';
+
+    $db->insert( 'registry.metering_events', {
+        entitlement_id => $ent->id, holder_tenant_id => $tenant->id,
+        resource_id => $db->query( q{SELECT id FROM registry.resources WHERE name = 'run:session-checkout'} )->array->[0],
+        meter_key => 'workflow_runs', quantity => 1, labels => { -json => $runs->{labels} }, source_kind => 'workflow_run',
+        source_id => $db->query('SELECT gen_random_uuid()')->array->[0], backfilled => 1 } );
+    is $waiting->(), 1, 'a backfilled use is not waiting';
+    $run->( meter_key => 'tenant_signups', resource => 'new studio signup', source_kind => 'tenant', labels => {} );
+    is $waiting->(), 1, 'a use of a meter the version does not price is not waiting';
+    is $waiting->('tenant_signups'), 0, 'whichever row it is on';
+    $run->();
+    is $waiting->(), 2, 'another eligible use is';
+    is scalar Registry::DAO::MeteringEvent->due_for_stripe($db)->@*, 2, 'and due_for_stripe would send those same two';
 };
 
 subtest 'the page' => sub {
@@ -74,7 +114,9 @@ subtest 'the page' => sub {
     $t->get_ok('/platform/usage')->status_is(200)->element_exists('#platform-nav')
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .total', qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^4$/ )
-      ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ );
+      ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ )
+      ->text_like( 'tr[data-slug="pu_gamma"][data-meter="workflow_runs"] .waiting', qr/^2$/ )
+      ->content_like(qr/<th>Waiting to send<\/th>/);
 };
 
 subtest 'a user without the operator right gets 403' => sub {
