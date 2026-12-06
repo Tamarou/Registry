@@ -262,7 +262,12 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
                 unless $whole->( $a->{units} ) && length $a->{units} <= 9;
             croak "allowance for $a->{resource} has malformed labels"
                 if exists $a->{labels} && !( ref $a->{labels} eq 'HASH' && !grep { !$scalar->($_) } values $a->{labels}->%* );
-            _check_conditions( $a->{lifted_by} ) if exists $a->{lifted_by};
+            if ( exists $a->{lifted_by} ) {
+                _check_conditions( $a->{lifted_by} );
+                # Only a condition a holder alone can meet: the others need a cart or an instant.
+                croak "a condition of kind '$_->{kind}' cannot lift an allowance: a holder check has no such context"
+                    for grep { $_->{kind} ne 'holder_has_verified_domain' } $a->{lifted_by}->@*;
+            }
         }
     }
 

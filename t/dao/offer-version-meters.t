@@ -107,6 +107,9 @@ subtest 'shapes are refused' => sub {
     throws_ok { draft_with( allowances => [ { %allowance, extra => 1 } ] ) } qr/allowance/, 'unknown key';
     throws_ok { draft_with( allowances => { %allowance } ) } qr/allowance/, 'a list, not an object';
     lives_ok  { draft_with( allowances => [ { resource => 'email sending', units => 0 } ] ) } 'labels and lifted_by are optional';
+    my %judged = ( before => { at => '2030-01-01T00:00:00Z' }, family_holds_entitlement => {}, holder_is_offerer => {} );
+    throws_ok { draft_with( allowances => [ { %allowance, lifted_by => [ { kind => $_, %{ $judged{$_} } } ] } ] ) } qr/cannot lift an allowance/,
+        "'$_' needs context a holder check has" for sort keys %judged;
 };
 
 subtest 'the database refuses a bad allowance too' => sub {
@@ -116,7 +119,7 @@ subtest 'the database refuses a bad allowance too' => sub {
 };
 
 subtest 'an allowance on a resource the version does not buy is not published' => sub {
-    throws_ok { draft_with( allowances => [ { %allowance, resource => 'operator' } ] )->publish($db) }
+        throws_ok { draft_with( allowances => [ { %allowance, resource => 'operator' } ] )->publish($db) }
         qr/limits operator, which it does not buy/, 'refused';
     lives_ok { draft_with( allowances => [ \%allowance ] )->publish($db) } 'one it buys is fine';
 };
