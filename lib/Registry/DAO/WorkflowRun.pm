@@ -21,13 +21,14 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     sub table { 'workflow_runs' }
 
     # Every run is a metered use (ADR step 9): recorded against the run right
-    # that admits its workflow, with who started it. started_by is not a column;
+    # that admits its workflow, with who started it (staff, parent, operator or
+    # anonymous). started_by is not a column;
     # runs no request starts (jobs, webhooks) are anonymous.
     sub create ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
         my $started_by = delete $data->{started_by} // 'anonymous';
-        croak "started_by must be staff, parent or anonymous, not '$started_by'"
-            unless grep { $_ eq $started_by } qw( staff parent anonymous );
+        croak "started_by must be staff, parent, operator or anonymous, not '$started_by'"
+            unless grep { $_ eq $started_by } qw( staff parent operator anonymous );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
         # Handle JSON fields like data
@@ -40,14 +41,23 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         my $slug = $db->select( 'workflows', 'slug', { id => $run->workflow_id } )->array->[0];
         Registry::DAO::MeteringEvent->record( $db, {
             meter_key   => 'workflow_runs',
-            resource    => Registry::DAO::Entitlement->registry_has_workflow( $db, $slug )
-                               ? "run:$slug" : 'run:workflow-creation',
+            resource    => $class->_run_right( $db, $slug ),
             source_kind => 'workflow_run',
             source_id   => $run->id,
             labels      => { workflow => $slug, started_by => $started_by },
         } );
         $tx->commit if $tx;
         return $run;
+    }
+
+    # The gate's order (tenant_may_run): the right to run $slug when this
+    # tenant holds it, else registry's own workflow's right, else the right to
+    # create workflows.
+    sub _run_right ( $class, $db, $slug ) {
+        my $tenant = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array;
+        return "run:$slug" if ( $tenant && Registry::DAO::Entitlement->may_run( $db, $tenant->[0], $slug ) )
+            || Registry::DAO::Entitlement->registry_has_workflow( $db, $slug );
+        return 'run:workflow-creation';
     }
 
     method id()   { $id }

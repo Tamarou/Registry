@@ -12,6 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Metering qw( events_for );
+use Test::Registry::OperatorRight qw( grant_in_schema );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
@@ -78,6 +79,20 @@ subtest 'a workflow with no run resource records no_resource and still runs' => 
     my ($e) = $events->($run)->@*;
     is $e->{reason}, 'no_resource', 'recorded with no_resource';
     is $e->{entitlement_id}, undef, 'against nothing';
+};
+
+subtest 'a run right the studio holds is used even when registry has no such workflow' => sub {
+    grant_in_schema( $dao, 'registry', $tenant->id, 'run:held-retired' );
+    ok !Registry::DAO::Entitlement->registry_has_workflow( $db, 'held-retired' ), 'registry has no such workflow';
+    my $own = Registry::DAO::Workflow->create( $tdb, { slug => 'held-retired', name => 'Held', description => 'x' } );
+    my ($e) = $events->( $own->new_run($tdb) )->@*;
+    is $e->{resource_name}, 'run:held-retired', 'the held right, not workflow-creation';
+    ok $e->{entitlement_id}, 'granted by it';
+};
+
+subtest 'an operator started run is labelled operator' => sub {
+    my $run = $checkout->new_run( $tdb, { started_by => 'operator' } );
+    is $events->($run)->[0]{labels}{started_by}, 'operator', 'the vocabulary has operator';
 };
 
 done_testing;

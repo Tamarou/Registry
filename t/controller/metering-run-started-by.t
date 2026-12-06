@@ -12,6 +12,9 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::Metering qw( events_for );
+use Test::Registry::SoloVersion qw( accept_solo );
+use Registry::DAO::Tenant;
+use Registry::DAO::Workflow;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -43,6 +46,50 @@ subtest 'an admin, a parent and a visitor start runs as staff, parent and anonym
     is started_by( $user{admin} ),  'staff',     'an admin';
     is started_by( $user{parent} ), 'parent',    'a parent';
     is started_by(),                'anonymous', 'a visitor';
+};
+
+# A studio with Solo, and in it two workflows of its own anyone may walk into:
+# one that runs, one whose first step dies.
+my $studio = Registry::DAO::Tenant->provision( $db, { name => 'SB Studio', slug => 'sbstudio', users => [ $user{admin} ] } );
+accept_solo( $dao, $studio );
+join_tenant( $dao, $user{parent}, 'parent', 'sbstudio' );
+my $tdb = $dao->connect_schema('sbstudio')->db;
+for my $w ( [ 'sb-open', 'Registry::DAO::WorkflowStep' ], [ 'sb-dies', 'Registry::DAO::WorkflowSteps::CreateWorkflow' ] ) {
+    my $wf = Registry::DAO::Workflow->create( $tdb, { slug => $w->[0], name => $w->[0], description => 'x', first_step => 'go', public => 1 } );
+    $wf->add_step( $tdb, { slug => 'go', description => 'go', class => $w->[1] } );
+}
+
+# The events of workflow $wf in the studio, recorded by a request as $user with %headers.
+sub studio_events ( $wf, $user, $method = 'post_ok', $form = {} ) {
+    my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $user ) if $user;
+    my %seen = map { $_->{id} => 1 } events_for( $db, meter_key => 'workflow_runs' )->@*;
+    $t->$method( "/$wf" => { 'X-As-Tenant' => 'sbstudio' } => form => $form );
+    return [ grep { !$seen{ $_->{id} } && $_->{labels}{workflow} eq $wf } events_for( $db, meter_key => 'workflow_runs' )->@* ];
+}
+
+subtest 'an operator acting as a studio starts runs as operator' => sub {
+    my $operator = Test::Registry::Fixtures::create_user( $dao,
+        { username => 'sb_operator', name => 'SB Op', email => 'op@startedby.test', user_type => 'admin' } );
+    join_tenant( $dao, $operator, 'admin' );    # admin of registry, which holds operator
+    my $events = studio_events( 'sb-open', $operator );
+    is scalar @$events, 1, 'one event';
+    is $events->[0]{labels}{started_by}, 'operator', 'labelled operator, not parent';
+    is $events->[0]{holder_tenant_id}, $studio->id, 'in the studio they acted as';
+    is studio_events( 'sb-open', $user{admin} )->[0]{labels}{started_by}, 'staff', 'the studio\'s own admin is still staff';
+};
+
+subtest 'a client cannot choose its own started_by' => sub {
+    is studio_events( 'sb-open', $user{parent}, 'post_ok', { started_by => 'staff' } )->[0]{labels}{started_by}, 'parent', 'started_by=staff';
+    is studio_events( 'sb-open', $user{parent}, 'post_ok', { 'started_by[x]' => 'staff' } )->[0]{labels}{started_by}, 'parent', 'started_by[x]=staff';
+};
+
+subtest 'a run whose first step dies is one run and one event' => sub {
+    my $runs = sub { $tdb->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id WHERE w.slug = 'sb-dies'} )->array->[0] };
+    my $before = $runs->();
+    my $events = studio_events( 'sb-dies', $user{parent} );
+    is $runs->() - $before, 1, 'one run';
+    is scalar @$events, 1, 'one event';
 };
 
 done_testing;
