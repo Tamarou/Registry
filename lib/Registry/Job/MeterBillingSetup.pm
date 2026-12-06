@@ -1,0 +1,175 @@
+# ABOUTME: Recurring Minion sweep that gives each published version's meters a Stripe Billing Meter and a $0 metered price.
+# ABOUTME: Finds or creates the meter by its key, creates the price keyed by version and meter, and stores what Stripe returns.
+use 5.42.0;
+use Object::Pad;
+
+class Registry::Job::MeterBillingSetup {
+    use Registry::Job::Recurring;
+    use Registry::DAO::OfferVersion;
+    use Registry::DAO::Entitlement;
+    use Registry::DAO::Tenant;
+    use Registry::Service::Stripe;
+
+    my $registered;
+
+    sub register ($class, $app) {
+        $registered = $app->minion;
+        Registry::Job::Recurring->add_task( $app, meter_billing_setup => sub ($job, @args) {
+            $class->new->run($job);
+        } );
+    }
+
+    # The Minion the job was registered with; dies before any app has.
+    sub minion ($class) { $registered // die "meter_billing_setup is not registered with any app\n" }
+
+    # Per tenant schema, each unit of work on its own: an ended entitlement's subscription is cancelled,
+    # meters and $0 prices are made, Customers are made, then subscriptions. A unit that fails is
+    # reported by tenant and step and never holds up the others; what it left undone is found again.
+    method run ($job) {
+        my $app      = $job->app;
+        my $registry = $app->dao('registry')->db;
+        my %account  = map { $_->{slug} => $_->{account} } Registry::DAO::Tenant->with_connect_account($registry)->@*;
+        my ( @covered, @skipped, $linked );
+        $linked = 0;
+        for my $slug ( map { $_->{slug} } Registry::DAO::Tenant->get_all_tenant_schemas($registry)->@* ) {
+            my ( $ok, $db, $stripe ) = (1);
+            # The platform's own meters and subscriptions are the platform account's; a tenant's, its connected account's.
+            my $client = sub {
+                return $stripe //= do {
+                    my $c = Registry::Service::Stripe->from_env;
+                    if ( $slug ne 'registry' ) {
+                        die "tenant $slug has no Stripe account\n" unless $account{$slug};
+                        $c = $c->for_account( $account{$slug} );
+                    }
+                    $c;
+                };
+            };
+            my $unit = sub ( $step, $code ) {
+                try { $code->() }
+                catch ($e) { $ok = 0; $self->_report( $app, \@skipped, $slug, $step, "$e" ) }
+            };
+            $unit->( connect => sub { $db = $app->dao($slug)->db } );
+            if ($db) {
+                $unit->( 'ended subscriptions', sub { $self->cancel_ended( $db, $client ) } );
+                $unit->( meters => sub {
+                    my $rows = Registry::DAO::OfferVersion->meters_without_stripe($db);
+                    return unless @$rows;
+                    my ( $n, $refused ) = $self->link_meters( $db, $client->(), $rows );
+                    $linked += $n;
+                    # A priced row is reported like any failure, but held the rest up not at all.
+                    $ok = 0, $self->_report( $app, \@skipped, $slug, meters => $_ ) for @$refused;
+                } );
+                # Customers are registry's: the platform's, for the tenants that hold its offers.
+                $unit->( customers => sub { $self->make_customers( $db, $client ) } ) if $slug eq 'registry';
+                $unit->( subscriptions => sub { $self->make_subscriptions( $db, $client ) } );
+            }
+            push @covered, $slug if $ok;
+        }
+        return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped, meters_linked => $linked } );
+    }
+
+    method _report ( $app, $skipped, $slug, $step, $error ) {
+        ( my $reason = $error ) =~ s/\s+/ /g;
+        $app->log->error("meter_billing_setup: tenant $slug, $step: $reason");
+        push @$skipped, { slug => $slug, step => $step, error => $reason };
+    }
+
+    # Runs $code on each of $rows, every one even when another failed; dies with all the failures.
+    method _each ( $rows, $code ) {
+        my @failed;
+        for my $row (@$rows) {
+            try { $code->($row) } catch ($e) { push @failed, "$e" =~ s/\s+\z//r }
+        }
+        die join( '; ', @failed ) . "\n" if @failed;
+    }
+
+    # Cancels each ended entitlement's subscription (an ended entitlement has no use to meter),
+    # stamping the end Stripe reports.
+    method cancel_ended ( $db, $client ) {
+        my $ended = Registry::DAO::Entitlement->ended_with_meter_subscription($db);
+        $self->_each( $ended, sub ($row) {
+            my ( $id, $sub ) = $row->@{qw( entitlement_id stripe_subscription_id )};
+            my $stripe   = $client->();
+            my $canceled = $stripe->_await( $stripe->cancel_subscription_async( $sub,
+                { _idempotency_key => "registry-meter-subscription-cancel:$id" } ) );
+            Registry::DAO::Entitlement->mark_meter_subscription_ended( $db, $id, $canceled->{canceled_at} );
+        } );
+    }
+
+    method make_customers ( $db, $client ) {
+        my $tenants = Registry::DAO::Tenant->needing_meter_customer($db);
+        $self->_each( $tenants, sub ($tenant) {
+            my $stripe   = $client->();
+            my $customer = $stripe->_await( $stripe->create_customer_async( {
+                name                  => $tenant->name,
+                'metadata[tenant_id]' => $tenant->id,
+                'metadata[slug]'      => $tenant->slug,
+                _idempotency_key      => 'registry-meter-customer:' . $tenant->id,
+            } ) );
+            $tenant->set_stripe_customer_id( $db, $customer->{id} );
+        } );
+    }
+
+    # One $0 subscription per entitlement, an item for each of its version's metered prices.
+    # No payment method: at $0 Stripe makes it active without one.
+    method make_subscriptions ( $db, $client ) {
+        my $due = Registry::DAO::Entitlement->needing_meter_subscription($db);
+        $self->_each( $due, sub ($row) {
+            my $id     = $row->{entitlement_id};
+            my $stripe = $client->();
+            my $i      = 0;
+            my $sub    = $stripe->_await( $stripe->create_subscription_async( {
+                customer                   => $row->{stripe_customer_id},
+                ( map { ( 'items[' . $i++ . '][price]' => $_ ) } $row->{price_ids}->@* ),
+                'metadata[entitlement_id]' => $id,
+                _idempotency_key           => "registry-meter-subscription:$id",
+            } ) );
+            Registry::DAO::Entitlement->set_meter_subscription( $db, $id, $sub->{id} );
+        } );
+    }
+
+    # Each row's meter (found, else created) and $0 price; a row is stored only once both exist,
+    # so a failure leaves it for the next run. A priced row is refused, with no Stripe call, and the
+    # rest go on. Returns the number linked and the refusals.
+    method link_meters ( $db, $stripe, $rows ) {
+        my ( %meter_id, $linked, @refused );
+        $linked = 0;
+        for my $row (@$rows) {
+            my ( $version, $key ) = $row->@{qw( offer_version_id meter_key )};
+            if ( $row->{unit_price_cents} != 0 ) {
+                push @refused, "meter $key of version $version is priced at $row->{unit_price_cents}: metered prices are \$0";
+                next;
+            }
+            $meter_id{$key} //= $self->meter_for( $stripe, $key );
+            my $price = $stripe->_await( $stripe->create_price_async( {
+                currency                => $row->{currency},
+                unit_amount             => 0,
+                'recurring[interval]'   => 'month',
+                'recurring[usage_type]' => 'metered',
+                'recurring[meter]'      => $meter_id{$key},
+                'product_data[name]'    => "Registry metered use: $key",
+                _idempotency_key        => "registry-meter-price:$version:$key",
+            } ) );
+            Registry::DAO::OfferVersion->set_meter_stripe_ids( $db, $version, $key, $meter_id{$key}, $price->{id} );
+            $linked++;
+        }
+        return ( $linked, \@refused );
+    }
+
+    # An active meter whose event_name is $key, else a new one.
+    method meter_for ( $stripe, $key ) {
+        my $listed = $stripe->_await( $stripe->list_billing_meters_async( { limit => 100 } ) );
+        my ($found) = grep { ( $_->{event_name} // '' ) eq $key && ( $_->{status} // '' ) eq 'active' } @{ $listed->{data} // [] };
+        return $found->{id} if $found;
+        my $made = $stripe->_await( $stripe->create_billing_meter_async( {
+            display_name                          => "Registry $key",
+            event_name                            => $key,
+            'default_aggregation[formula]'        => 'sum',
+            'customer_mapping[type]'              => 'by_id',
+            'customer_mapping[event_payload_key]' => 'stripe_customer_id',
+            'value_settings[event_payload_key]'   => 'value',
+            _idempotency_key                      => "registry-meter:$key",
+        } ) );
+        return $made->{id};
+    }
+}

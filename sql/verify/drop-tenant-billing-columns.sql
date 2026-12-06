@@ -12,7 +12,9 @@ BEGIN
     SELECT string_agg(table_schema || '.' || column_name, ', ') INTO found
       FROM information_schema.columns
      WHERE table_name = 'tenants'
-       AND column_name IN ('stripe_customer_id', 'stripe_subscription_id', 'billing_status',
+       -- not stripe_customer_id: metering-stripe-customers gives registry.tenants one back, for a
+       -- different purpose (the platform's Customer for a metered holder), and clones copy it.
+       AND column_name IN ('stripe_subscription_id', 'billing_status',
                            'trial_ends_at', 'subscription_started_at');
     IF found IS NOT NULL THEN
         RAISE EXCEPTION 'tenant billing columns remain: %', found;

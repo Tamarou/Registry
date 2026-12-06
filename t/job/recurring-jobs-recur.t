@@ -29,6 +29,8 @@ my %INTERVAL = (
     instalment_reconcile => 3600,
     missed_payment_grace => 3600,
     waitlist_offers      => 300,
+    meter_billing_setup  => 300,
+    report_meter_events  => 300,
 );
 
 sub jobs_of ( $task, @states ) {

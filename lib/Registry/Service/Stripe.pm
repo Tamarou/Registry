@@ -205,7 +205,9 @@ class Registry::Service::Stripe {
     
     # Subscriptions API
     method create_subscription_async($params) {
-        return $self->_request_async('POST', 'subscriptions', $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'subscriptions', \%p, $ik);
     }
     
     method retrieve_subscription_async($subscription_id, $params = {}) {
@@ -316,7 +318,9 @@ class Registry::Service::Stripe {
     
     # Prices API (for subscriptions)
     method create_price_async($params) {
-        return $self->_request_async('POST', 'prices', $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'prices', \%p, $ik);
     }
     
     method retrieve_price_async($price_id) {
@@ -338,6 +342,30 @@ class Registry::Service::Stripe {
         return $self->_request_async('GET', "products/$product_id");
     }
     
+    # Billing Meters API: objects only the platform's own account holds, so
+    # these are for the unbound client and never send Stripe-Account.
+    method create_billing_meter_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'billing/meters', \%p, $ik, 1);
+    }
+
+    method list_billing_meters_async($params = {}) {
+        return $self->_request_async('GET', 'billing/meters', $params, undef, 1);
+    }
+
+    method create_meter_event_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'billing/meter_events', \%p, $ik, 1);
+    }
+
+    method meter_event_summaries_async($meter_id, $params = {}) {
+        croak "Stripe meter id must look like mtr_<alnum>"
+            unless defined $meter_id && $meter_id =~ /^mtr_\w+\z/;
+        return $self->_request_async('GET', "billing/meters/$meter_id/event_summaries", $params, undef, 1);
+    }
+
     # Webhook signature verification
     method verify_webhook_signature($payload, $signature_header) {
         croak "Webhook secret not configured" unless $webhook_secret;

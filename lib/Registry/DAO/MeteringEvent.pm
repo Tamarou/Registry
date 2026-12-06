@@ -215,6 +215,105 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return $left > 0 ? $left : 0;
     }
 
+    # Uses Stripe should be told of, oldest first: [ { id, meter_key, quantity, occurred_at_epoch,
+    # stripe_customer_id } ]. Never a backfilled use (history is not billed), a reported one, one past
+    # Stripe's 35 days, one whose version has no priced meter for it, or one whose holder has no
+    # customer or subscription yet. An ambiguous failure is retried only for 20 hours after its first
+    # attempt, inside Stripe's dedupe window, so it can never be counted twice.
+    sub due_for_stripe ( $class, $db, $limit = 500 ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL', $limit )->hashes->to_array;
+            SELECT e.id, e.meter_key, e.quantity, extract(epoch FROM e.occurred_at)::bigint AS occurred_at_epoch,
+                   t.stripe_customer_id
+              FROM registry.metering_events e
+              JOIN registry.entitlements en ON en.id = e.entitlement_id
+              JOIN registry.tenants t       ON t.id = en.holder_tenant_id
+             WHERE NOT e.backfilled AND e.stripe_reported_at IS NULL
+               AND en.stripe_subscription_id IS NOT NULL AND t.stripe_customer_id IS NOT NULL
+               AND EXISTS (SELECT 1 FROM registry.offer_version_meters m
+                            WHERE m.offer_version_id = en.offer_version_id AND m.meter_key = e.meter_key
+                              AND e.labels @> m.labels AND m.stripe_price_id IS NOT NULL)
+               AND (NOT e.stripe_ambiguous OR e.stripe_first_attempt_at > now() - interval '20 hours')
+               AND e.occurred_at > now() - interval '35 days'
+             ORDER BY e.occurred_at, e.id
+             LIMIT ?
+            SQL
+    }
+
+    # Claims a use for one post, right before it: false when it is reported already, or an earlier attempt
+    # may have landed and is past 20 hours (Stripe's dedupe window). Otherwise the use is marked ambiguous
+    # until Stripe answers, so a post whose outcome is never stamped (a crash) stays capped too, and
+    # its first attempt is stamped once. Returns { was_ambiguous, token }: what the use was before, and a token
+    # for this claim (the row's xmin, which every later claim changes), which a clear refusal hands back.
+    sub mark_attempted ( $class, $db, $id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( <<~'SQL', $id )->hash or return undef;
+            WITH o AS (SELECT id, stripe_ambiguous AS was FROM registry.metering_events WHERE id = ? FOR UPDATE)
+            UPDATE registry.metering_events e
+               SET stripe_ambiguous = true, stripe_first_attempt_at = coalesce(e.stripe_first_attempt_at, now())
+              FROM o
+             WHERE e.id = o.id AND e.stripe_reported_at IS NULL
+               AND (NOT e.stripe_ambiguous OR e.stripe_first_attempt_at > now() - interval '20 hours')
+            RETURNING o.was, e.xmin::text AS token
+            SQL
+        return { was_ambiguous => $row->{was} ? 1 : 0, token => $row->{token} };
+    }
+
+    sub mark_reported ( $class, $db, $id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->update( $class->table, { stripe_reported_at => \'now()', stripe_report_error => undef },
+            { id => $id, stripe_reported_at => undef } );
+    }
+
+    # A clear refusal means this attempt did not land, so the claim's ambiguity is lifted (back to what the
+    # claim found) and the use is retried without the 20-hour cap. Only while $claim is still the latest
+    # claim: if another has been made since, its post may have landed, and the ambiguity stays.
+    sub mark_refused ( $class, $db, $id, $error, $claim = { was_ambiguous => 0, token => '' } ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( <<~'SQL', $error, $claim->{token}, $claim->{was_ambiguous} ? 1 : 0, $id );
+            UPDATE registry.metering_events
+               SET stripe_report_error = ?,
+                   stripe_ambiguous = CASE WHEN xmin::text = ?::text THEN ?::boolean ELSE stripe_ambiguous END
+             WHERE id = ? AND stripe_reported_at IS NULL
+            SQL
+    }
+
+    sub mark_ambiguous ( $class, $db, $id, $error ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->update( $class->table, { stripe_ambiguous => 1, stripe_report_error => $error },
+            { id => $id, stripe_reported_at => undef } );
+    }
+
+    # Uses nobody has been told about that Stripe will not now hear of, or soon will not: parked after an
+    # ambiguous failure, or billable but unreported for 30 days (Stripe takes none past 35).
+    # [ { id, holder_slug, meter_key, occurred_at, why } ], oldest first. Backfilled history is never one.
+    sub needing_alert ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL' )->hashes->to_array;
+            SELECT a.id, a.holder_slug, a.meter_key, a.occurred_at::text AS occurred_at, a.why FROM (
+              SELECT e.id, t.slug AS holder_slug, e.meter_key, e.occurred_at,
+                     CASE WHEN e.stripe_ambiguous AND e.stripe_first_attempt_at <= now() - interval '20 hours'
+                          THEN 'parked after an ambiguous failure' ELSE 'unreported for 30 days' END AS why
+                FROM registry.metering_events e
+                JOIN registry.tenants t ON t.id = e.holder_tenant_id
+               WHERE NOT e.backfilled AND e.stripe_reported_at IS NULL AND e.stripe_alerted_at IS NULL
+            ) a
+             WHERE a.why = 'parked after an ambiguous failure' OR (
+                   a.occurred_at <= now() - interval '30 days' AND EXISTS (
+                     SELECT 1 FROM registry.metering_events e
+                       JOIN registry.entitlements en ON en.id = e.entitlement_id
+                       JOIN registry.offer_version_meters m ON m.offer_version_id = en.offer_version_id
+                        AND m.meter_key = e.meter_key AND e.labels @> m.labels
+                      WHERE e.id = a.id))
+             ORDER BY a.occurred_at, a.id
+            SQL
+    }
+
+    sub mark_alerted ( $class, $db, $ids ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->update( $class->table, { stripe_alerted_at => \'now()' }, { id => { -in => $ids }, stripe_alerted_at => undef } ) if @$ids;
+    }
+
     # Serialises checks and writes against one key until the transaction ends.
     sub lock_for ( $class, $db, $key ) {
         $db = $db->db if $db isa Registry::DAO;
