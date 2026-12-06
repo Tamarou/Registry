@@ -28,6 +28,9 @@ requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';
 requires 'JSON';
+# Mojo::JSON encodes through Cpanel::JSON::XS whenever one is installed, and setup-perl's
+# Perl ships 4.37, which writes a core boolean (`true` under `use 5.42.0`) as 1. 4.38 writes true.
+requires 'Cpanel::JSON::XS', '4.38';
 requires 'Text::Unidecode';
 requires 'Text::CSV_XS';
 requires 'IO::Socket::SSL';
