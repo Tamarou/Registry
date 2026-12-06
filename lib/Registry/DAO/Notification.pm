@@ -277,7 +277,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     sub _display_phrase ($name) {
         return undef unless defined $name && length $name;
         return _encoded_header_text($name) if $name =~ /[^\x00-\x7F]/;
-        return $name unless $name =~ /["(),:;<>@\\\[\]]/;
+        # "=?" is quoted so a typed encoded-word shows as typed, not decoded by the reader.
+        return $name unless $name =~ /["(),:;<>@\\\[\]]|=\?/;
         ( my $quoted = $name ) =~ s/(["\\])/\\$1/g;
         return qq{"$quoted"};
     }
@@ -353,7 +354,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                                                 $user_profile->{email} ),
                     From         => _addressed( $sender->{display_name},
                                                 $sender->{address} ),
-                    ( $sender->{reply_to}
+                    # billing_email is whatever the studio typed: used only if it is one plain address.
+                    ( defined $sender->{reply_to} && _plain_address( $sender->{reply_to} )
                         ? ( 'Reply-To' => $sender->{reply_to} ) : () ),
                     Subject      => _encoded_header_text($subject),
                     'MIME-Version' => '1.0',

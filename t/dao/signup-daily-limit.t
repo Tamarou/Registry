@@ -12,6 +12,8 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Metering qw( signups_at );
 use Email::Sender::Simple;
+use MIME::Base64 ();
+use Encode ();
 use Registry::DAO;
 use Registry::DAO::MeteringEvent;
 use Registry::DAO::Notification;
@@ -179,6 +181,52 @@ subtest 'a notification may go to an address with no account' => sub {
     my $evil = Registry::DAO::Notification->new( $row->%* );
     { local $SIG{__WARN__} = sub { }; ok !$evil->send_email($db), 'it does not send'; }
     is scalar( Email::Sender::Simple->default_transport->deliveries ), 0, 'nothing is delivered';
+};
+
+sub sent_to ( $notify_db, %o ) {
+    Email::Sender::Simple->default_transport->clear_deliveries;
+    my $n = Registry::DAO::Notification->create( $notify_db, { to_email => 'a@b.test', type => 'general', channel => 'email',
+        subject => 's', message => 'm', %o } );
+    ok $n->send_email($notify_db), 'sent';
+    my @d = Email::Sender::Simple->default_transport->deliveries;
+    is scalar @d, 1, 'exactly one email';
+    my $email = $d[0]{email};
+    return $email->can('header') ? $email : $email->cast('Email::Simple');
+}
+
+subtest 'the To header is what we built, whatever the name' => sub {
+    my %want = (
+        'Smith, "Jo" <Co>'               => '"Smith, \\"Jo\\" <Co>" <a@b.test>',
+        '=?UTF-8?B?VmljdGltIDx2QHgudGVzdD4=?=' => '"=?UTF-8?B?VmljdGltIDx2QHgudGVzdD4=?=" <a@b.test>',
+        'Eve =?x?q?y?='                  => '"Eve =?x?q?y?=" <a@b.test>',
+        'Plain Name'                     => 'Plain Name <a@b.test>',
+        "Zo\x{eb} \x{c9}t\x{e9}"          => '=?UTF-8?B?' . MIME::Base64::encode_base64( Encode::encode( 'UTF-8', "Zo\x{eb} \x{c9}t\x{e9}" ), '' ) . '?= <a@b.test>',
+    );
+    for my $name ( sort keys %want ) {
+        my $to = sent_to( $db, to_name => $name )->header('To');
+        is $to, $want{$name}, "To for " . ( $name =~ /[^\x00-\x7f]/ ? 'an accented name' : $name );
+            }
+};
+
+subtest 'a Reply-To the studio typed is used only if it is one plain address' => sub {
+    my $tenant = Registry::DAO::Tenant->create( $db, { name => 'Reply Studio', slug => 'replystudio' } );
+    $db->query( 'SELECT clone_schema(?)', 'replystudio' );
+    my $profile = sub ($addr) {
+        $db->query( 'DELETE FROM registry.tenant_profiles WHERE tenant_id = ?', $tenant->id );
+        $db->query( 'INSERT INTO registry.tenant_profiles (tenant_id, billing_email) VALUES (?, ?)', $tenant->id, $addr );
+    };
+    my $tdb = $dao->connect_schema('replystudio')->db;
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    $profile->('office@reply.test');
+    is sent_to($tdb)->header('Reply-To'), 'office@reply.test', 'a plain address is the Reply-To';
+    for my $bad ( "office\@reply.test\r\nBcc: v\@x.test", 'a@b.test, v@x.test', 'Office <o@reply.test>' ) {
+        $profile->($bad);
+        my $email = sent_to($tdb);
+        is $email->header('Reply-To'), undef, 'no Reply-To for ' . ( $bad =~ s/\r\n/ CRLF /gr );
+        is $email->header('Bcc'), undef, 'and no Bcc';
+    }
+    is_deeply \@warnings, [], 'and no warning: the mail goes out';
 };
 
 done_testing;
