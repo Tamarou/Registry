@@ -165,6 +165,26 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('metering:' || ?, 0))}, $key );
     }
+
+    # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
+    # total, last_30_days, unreported, parked } ] by slug then meter key. The
+    # ledger is registry's alone, so one query covers every tenant. Backfilled
+    # events are never forwarded, so they are not "unreported".
+    sub usage_by_tenant ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL' )->hashes->to_array;
+            SELECT t.slug, t.name, e.meter_key,
+                   count(*)::int AS total,
+                   (count(*) FILTER (WHERE e.occurred_at > now() - interval '30 days'))::int AS last_30_days,
+                   (count(*) FILTER (WHERE e.stripe_reported_at IS NULL AND NOT e.backfilled))::int AS unreported,
+                   (count(*) FILTER (WHERE e.stripe_ambiguous AND e.stripe_reported_at IS NULL
+                                        AND e.stripe_first_attempt_at <= now() - interval '20 hours'))::int AS parked
+              FROM registry.metering_events e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+             GROUP BY t.slug, t.name, e.meter_key
+             ORDER BY t.slug, e.meter_key
+            SQL
+    }
 }
 
 1;
