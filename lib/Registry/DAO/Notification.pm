@@ -5,6 +5,7 @@ use Object::Pad;
 
 class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Carp qw( croak );
+    use JSON::PP ();
     use Email::Simple;
     use Email::Sender::Simple qw(sendmail);
     use Email::Sender::Transport::SMTP;
@@ -25,6 +26,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     field $updated_at :param :reader;
     
     sub table { 'notifications' }
+
+    # Types an admin composes for many recipients; the bulk allowance counts these.
+    use constant BULK_TYPES => qw( message_announcement message_update );
+    sub is_bulk_type ( $class, $type ) { scalar grep { $_ eq ($type // '') } BULK_TYPES }
     
     ADJUST {
         # Validate type
@@ -335,6 +340,24 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 body => $self->_build_mime_body($boundary, $rendered->{text}, $rendered->{html}),
             );
 
+            # The use and sent_at commit together, and are written BEFORE the
+            # send inside the transaction: a failed event write then stops the
+            # email going out at all (the row stays unsent and is retried), where
+            # writing after sendmail would resend it on every retry. A failed
+            # send rolls both back, so nothing is recorded for it.
+            # shortcut: a caller already in a transaction owns the rollback, so
+            # a failed send there leaves both written; no caller does this today.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            $self->update($db, { sent_at => \'now()' });
+            require Registry::DAO::MeteringEvent;
+            Registry::DAO::MeteringEvent->record($db, {
+                meter_key   => 'email_sends',
+                resource    => 'email sending',
+                source_kind => 'notification',
+                source_id   => $id,
+                labels      => { type => $type, bulk => $self->is_bulk_type($type) ? JSON::PP::true : JSON::PP::false },
+            });
+
             # Send email. In production we route through Postmark's SMTP
             # relay; tests set EMAIL_SENDER_TRANSPORT=Test and bypass this.
             if (my $transport = _postmark_transport()) {
@@ -344,9 +367,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 sendmail($email);
             }
 
-            # Mark as sent
-            $self->update($db, { sent_at => \'now()' });
-
+            $tx->commit if $tx;
             return 1;
         }
         catch ($e) {
