@@ -22,6 +22,7 @@ sub minion_down ($minion) {
 package Test::Registry::MinionDown::Guard;
 
 sub DESTROY ($self) {
+    local ( $@, $? );
     my $db = $self->{minion}->backend->pg->db;
     $db->query('DROP TRIGGER IF EXISTS test_minion_down ON minion_jobs');
     $db->query('DROP FUNCTION IF EXISTS test_minion_down()');

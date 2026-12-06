@@ -62,6 +62,22 @@ sub intent_for ($payment, %over) {
     };
 }
 
+# A guard: while it lives the database refuses any write to a payment's platform fee, and
+# dropping it (even when the settlement dies) puts the trigger back to nothing.
+sub no_fee_write ($db) {
+    $db->query( q{CREATE FUNCTION cb_no_fee() RETURNS trigger LANGUAGE plpgsql
+                  AS $$ BEGIN RAISE EXCEPTION 'probe: failed after the completed-write'; END $$} );
+    $db->query( q{CREATE TRIGGER cb_no_fee BEFORE UPDATE ON registry.payments FOR EACH ROW
+                  WHEN (NEW.platform_fee_cents IS DISTINCT FROM OLD.platform_fee_cents)
+                  EXECUTE FUNCTION cb_no_fee()} );
+    return bless { db => $db }, 'NoFeeWrite';
+}
+sub NoFeeWrite::DESTROY ($self) {
+    local ( $@, $? );
+    $self->{db}->query('DROP TRIGGER IF EXISTS cb_no_fee ON registry.payments');
+    $self->{db}->query('DROP FUNCTION IF EXISTS cb_no_fee()');
+}
+
 sub status_of ($payment) { Registry::DAO::Payment->find( $db, { id => $payment->id } )->status }
 
 subtest 'a clean return completes the payment and hands the run on' => sub {
@@ -90,20 +106,14 @@ subtest 'a failure inside the settlement rolls the completed-write back' => sub 
     # The database refuses the fee write that follows mark_completed, inside the
     # transaction they share. record_platform_fee swallows the error itself, so
     # only the aborted transaction can keep the completed-write from committing.
-    $db->query( q{CREATE FUNCTION cb_no_fee() RETURNS trigger LANGUAGE plpgsql
-                  AS $$ BEGIN RAISE EXCEPTION 'probe: failed after the completed-write'; END $$} );
-    $db->query( q{CREATE TRIGGER cb_no_fee BEFORE UPDATE ON registry.payments FOR EACH ROW
-                  WHEN (NEW.platform_fee_cents IS DISTINCT FROM OLD.platform_fee_cents)
-                  EXECUTE FUNCTION cb_no_fee()} );
+    my $no_fee = no_fee_write($db);
 
     my @warned;
     my $got = do {
         local $SIG{__WARN__} = sub { push @warned, @_ };
         settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
     };
-    { local $SIG{__WARN__} = sub { };
-      $db->query('DROP TRIGGER cb_no_fee ON registry.payments');
-      $db->query('DROP FUNCTION cb_no_fee()'); }
+    undef $no_fee;
 
     like "@warned", qr/probe: failed after the completed-write/, 'the failed fee write was reported';
     like $got->{errors}[0], qr/not completed/, 'the callback refuses rather than reporting a settled payment';
@@ -148,7 +158,7 @@ subtest 'the settlement holds the payment row while it decides' => sub {
     reap($pid);
 
     is status_of($payment), 'pending', 'the charge did not settle the repriced cart';
-    ok $got->{errors}, 'the callback refused it' or diag explain $got;
+    like $got->{errors}[0] // '', qr/does not match/, 'refused for the amount, not for something else' or diag explain $got;
 };
 
 done_testing;
