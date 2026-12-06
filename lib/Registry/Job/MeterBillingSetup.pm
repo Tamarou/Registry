@@ -23,7 +23,7 @@ class Registry::Job::MeterBillingSetup {
     sub minion ($class) { $registered // die "meter_billing_setup is not registered with any app\n" }
 
     # Per tenant schema, each unit of work on its own: an ended entitlement's subscription is cancelled,
-    # meters and $0 prices are made, Customers are made, then subscriptions. A unit that fails is
+    # meters and $0 prices are made, Customers are made, then subscriptions, then items moved to a new owner. A unit that fails is
     # reported by tenant and step and never holds up the others; what it left undone is found again.
     method run ($job) {
         my $app      = $job->app;
@@ -62,6 +62,7 @@ class Registry::Job::MeterBillingSetup {
                 # Customers are registry's: the platform's, for the tenants that hold its offers.
                 $unit->( customers => sub { $self->make_customers( $db, $client ) } ) if $slug eq 'registry';
                 $unit->( subscriptions => sub { $self->make_subscriptions( $db, $client ) } );
+                $unit->( 'subscription items' => sub { $self->add_moved_items( $db, $client ) } );
             }
             push @covered, $slug if $ok;
         }
@@ -132,7 +133,9 @@ class Registry::Job::MeterBillingSetup {
         return @found;
     }
 
-    # One $0 subscription per entitlement, an item for each of its version's metered prices.
+    # One $0 subscription per entitlement, an item for each metered price it owns: a holder has one item
+    # per meter key, on its oldest in-effect entitlement with it (Stripe totals a meter per customer), and
+    # Stripe refuses a subscription with no items, so an entitlement that owns none gets none.
     # No payment method: at $0 Stripe makes it active without one. As for customers, the one Stripe
     # already holds for the entitlement (metadata, not canceled or expired) is stored instead of a new one;
     # two are refused.
@@ -153,6 +156,24 @@ class Registry::Job::MeterBillingSetup {
                 _idempotency_key           => "registry-meter-subscription:$id",
             } ) );
             Registry::DAO::Entitlement->set_meter_subscription( $db, $id, $sub->{id} );
+        } );
+    }
+
+    # When the oldest entitlement with a meter ends, the next-oldest becomes its owner (one item per meter
+    # per holder). If that one already has a subscription, the item is added to it, unless Stripe shows the
+    # subscription already carries the price. Stripe is read, not our memory of it.
+    # shortcut: one subscription read per candidate per sweep, while an older sibling stays cancelled; store items if that costs.
+    method add_moved_items ( $db, $client ) {
+        my $rows = Registry::DAO::Entitlement->meter_items_possibly_missing($db);
+        $self->_each( $rows, sub ($row) {
+            my ( $id, $sub ) = $row->@{qw( entitlement_id stripe_subscription_id )};
+            my $stripe = $client->();
+            my $held   = $stripe->_await( $stripe->retrieve_subscription_async($sub) );
+            my %has    = map { ( $_->{price}{id} // '' ) => 1 } @{ $held->{items}{data} // [] };
+            for my $price ( grep { !$has{$_} } $row->{price_ids}->@* ) {
+                $stripe->_await( $stripe->create_subscription_item_async( {
+                    subscription => $sub, price => $price, _idempotency_key => "registry-meter-item:$id:$price" } ) );
+            }
         } );
     }
 

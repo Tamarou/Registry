@@ -18,6 +18,7 @@ use Registry::DAO::Tenant;
 use Registry::DAO::OfferVersion;
 use Registry::PriceOps::PlatformTerms;
 use Registry::Service::Stripe;
+use Test::Registry::Offers qw( offer_terms );
 
 my $test_db = Test::Registry::DB->new;
 my $db      = $test_db->db->db;
@@ -63,7 +64,7 @@ sub entitlements_of ($tenant) {
 
 my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, %existing );
 # What Stripe already holds: customers by tenant id, subscriptions by customer id; listed $PAGE at a time.
-my ( %found_customers, %found_subs, @searches, @sublists, $PAGE);
+my ( %found_customers, %found_subs, @searches, @sublists, $PAGE, %sub_items, @item_calls, @retrieves );
 $PAGE = 100;
 {
     no warnings 'redefine';
@@ -93,7 +94,15 @@ $PAGE = 100;
         push @customers, {%$p}; Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
     local *Registry::Service::Stripe::create_subscription_async = sub ( $self, $p ) {
         push @calls, 'create subscription'; push @accounts, $self->stripe_account // 'platform';
-        push @subs, {%$p}; Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
+        push @subs, {%$p}; $sub_items{ 'sub_' . ( $sn + 1 ) } = [ map { $p->{$_} } grep { /^items/ } sort keys %$p ];
+        Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
+    # What Stripe holds on a subscription: its prices, as the creates and item adds left them.
+    local *Registry::Service::Stripe::retrieve_subscription_async = sub ( $self, $id, $q = {} ) {
+        push @retrieves, $id;
+        Mojo::Promise->resolve( { id => $id, items => { data => [ map { { price => { id => $_ } } } ( $sub_items{$id} // [] )->@* ] } } ) };
+    local *Registry::Service::Stripe::create_subscription_item_async = sub ( $self, $p ) {
+        push @calls, 'create item'; push @item_calls, {%$p}; push @{ $sub_items{ $p->{subscription} } }, $p->{price};
+        Mojo::Promise->resolve( { id => 'si_' . @item_calls } ) };
     local *Registry::Service::Stripe::cancel_subscription_async = sub ( $self, $id, $p = {} ) {
         push @calls, "cancel $id"; push @accounts, $self->stripe_account // 'platform';
         push @cancels, { id => $id, %$p }; Mojo::Promise->resolve( { id => $id, status => 'canceled', canceled_at => 1_800_000_000 } ) };
@@ -477,6 +486,71 @@ $PAGE = 100;
         ok !grep( { $_->{customer} eq 'cus_gone' } @subs ), 'none is made';
         ok !grep( { /^cancel/ } @calls ), 'and nothing is cancelled again';
         is( ( entitlements_of($h) )[0]->stripe_subscription_id, $first, 'the ended one stays as it was' );
+    };
+
+    # One subscription item per meter key per holder, on its oldest in-effect entitlement with that meter.
+    my $n_extra = 0;
+    sub extra_entitlement ( $holder, @keys ) {
+        my $version = Registry::DAO::Offer->create( $db, { name => 'Extra ' . ++$n_extra } )->draft( $db, offer_terms(
+            '00000000-0000-0000-0001-000000000002', payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => 0.05 } ], meters => [ map { +{ meter_key => $_, unit_price_cents => 0 } } @keys ] ) )->publish($db);
+        return Registry::DAO::Entitlement->accept( $db,
+            { offer_version_id => $version->id, payment_plan_id => 'revenue_share', holder_tenant_id => $holder->id } );
+    }
+    sub meter_key_of ($price) { $db->query( 'SELECT meter_key FROM registry.offer_version_meters WHERE stripe_price_id = ?', $price )->array->[0] }
+    # The meter keys of every item held on $holder's customer's subscriptions, per Stripe's stand-in.
+    sub live_items ( @sub_ids ) { sort map { meter_key_of($_) } map { ( $sub_items{$_} // [] )->@* } @sub_ids }
+    sub sub_of ($e) { Registry::DAO::Entitlement->find( $db, { id => $e->id } )->stripe_subscription_id }
+
+    my ( $shared, $other, $e1, $e2, $e3, $o1 );
+    subtest 'entitlements sharing a meter key give one item for it, and a holder with nothing left gets no subscription' => sub {
+        my $admin = Test::Registry::Fixtures::create_user( $test_db->db,
+            { username => 'shared_admin', name => 'shared Admin', email => 'shared@meter.test', user_type => 'admin' } );
+        $shared = Registry::DAO::Tenant->provision( $db, { name => 'Studio shared', slug => 'shared', users => [$admin] } );
+        $other  = new_holder('sharedother');
+        local $found_customers{ $shared->id } = [ { id => 'cus_sh' } ];
+        local $found_customers{ $other->id }  = [ { id => 'cus_sho' } ];
+        $e1 = extra_entitlement( $shared, qw( email_sends ) );
+        $e2 = extra_entitlement( $shared, qw( email_sends workflow_runs ) );
+        $e3 = extra_entitlement( $shared, qw( workflow_runs ) );
+        ($o1) = entitlements_of($other);
+        @subs = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        is_deeply [ live_items( sub_of($e1) ) ], ['email_sends'], 'the oldest has its meter';
+        is_deeply [ live_items( sub_of($e2) ) ], ['workflow_runs'], 'the next has only the meter the oldest lacks';
+        is sub_of($e3), undef, 'one whose meters are all covered has no subscription';
+        ok !grep( { !grep { /^items/ } keys %$_ } @subs ), 'no subscription is made without items';
+        is_deeply [ live_items( sub_of($o1) ) ], [qw( email_sends workflow_runs )], 'another holder\'s items are its own';
+    };
+
+    subtest 'when the oldest ends, the item moves to the next-oldest in effect' => sub {
+        my $s2 = sub_of($e2);
+        $e1->end( $db, 'expired', 'moved on' );
+        @calls = @item_calls = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        like $calls[0], qr/^cancel /, 'the old subscription is cancelled first';
+        is_deeply [ map { meter_key_of( $_->{price} ) } @item_calls ], ['email_sends'], 'one item added';
+        is $item_calls[0]{subscription}, $s2, 'to the next-oldest\'s subscription';
+        is_deeply [ live_items($s2) ], [qw( email_sends workflow_runs )], 'which now has both its meters';
+        is sub_of($e3), undef, 'the third still has none, its meters being covered';
+        @item_calls = ();
+        run_task('meter_billing_setup');
+        is scalar @item_calls, 0, 'a second run adds nothing';
+        is_deeply [ live_items( sub_of($o1) ) ], [qw( email_sends workflow_runs )], 'the other holder is untouched';
+    };
+
+    subtest 'a failed cancel holds the next back, so no meter has two live items' => sub {
+        $e2->end( $db, 'expired', 'moved on again' );
+        @item_calls = @subs = ();
+        {
+            local *Registry::Service::Stripe::cancel_subscription_async = sub { Mojo::Promise->reject('Stripe api_error: down') };
+            run_task('meter_billing_setup');
+            is scalar @subs, 0, 'nothing new is made while the old subscription lives';
+        }
+        run_task('meter_billing_setup');
+        like sub_of($e3), qr/^sub_/, 'once cancelled, the last entitlement gets a subscription';
+        is_deeply [ live_items( sub_of($e3) ) ], ['workflow_runs'], 'carrying the meter it now owns';
     };
 
     subtest 'the job knows the Minion it was registered with' => sub {

@@ -1233,24 +1233,64 @@ their failures. It keeps its units and stays in effect while past due.
         return ( grep { $_->{id} eq $payment_plan_id } $self->offer_version($db)->payment_plans($db)->@* )[0];
     }
 
-    # In effect now, a tenant holder with a customer, no subscription yet, and every meter of its
-    # version priced: [ { entitlement_id, stripe_customer_id, price_ids } ], oldest first. A holder
-    # whose earlier subscription is not yet cancelled waits, so no customer has two live items on one meter.
+    # A holder gets one subscription item per meter key, on its oldest in-effect entitlement with that meter
+    # (Stripe totals a meter per customer, so two items on it would bill each use twice). SQL: the
+    # meter row $m of entitlement $e is "owned" when no older in-effect entitlement of the holder has the key.
+    my $owned = sub ( $e = 'e', $m = 'm' ) {
+        my $in_effect = __PACKAGE__->in_effect_sql( 'o', q{tstzrange(now(), now(), '[]')} );
+        return qq{NOT EXISTS (SELECT 1 FROM entitlements o
+                                JOIN offer_version_meters om ON om.offer_version_id = o.offer_version_id AND om.meter_key = $m.meter_key
+                               WHERE o.holder_tenant_id = $e.holder_tenant_id AND o.id <> $e.id
+                                 AND (o.created_at, o.id) < ($e.created_at, $e.id) AND $in_effect)};
+    };
+
+    # SQL: the holder has an ended entitlement whose subscription is not yet cancelled. Such a holder waits,
+    # so no customer has two live items on one meter.
+    my $sibling_live = q{EXISTS (SELECT 1 FROM entitlements x
+                                  WHERE x.holder_tenant_id = e.holder_tenant_id AND x.state <> 'active'
+                                    AND x.stripe_subscription_id IS NOT NULL AND x.stripe_subscription_ended_at IS NULL)};
+
+    # In effect now, a tenant holder with a customer, no live subscription (none yet, or Stripe's end
+    # recorded), every meter of its version priced, and at least one meter it owns:
+    # [ { entitlement_id, stripe_customer_id, price_ids (the owned meters' only) } ], oldest first.
     # Run on the schema $db is on; tenants are registry's.
     sub needing_meter_subscription ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = $class->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $mine      = $owned->();
         return $db->query( qq{
-            SELECT e.id AS entitlement_id, t.stripe_customer_id, array_agg(m.stripe_price_id ORDER BY m.meter_key) AS price_ids
+            SELECT e.id AS entitlement_id, t.stripe_customer_id,
+                   array_agg(m.stripe_price_id ORDER BY m.meter_key) FILTER (WHERE $mine) AS price_ids
               FROM entitlements e
               JOIN registry.tenants t ON t.id = e.holder_tenant_id
               JOIN offer_version_meters m ON m.offer_version_id = e.offer_version_id
-             WHERE $in_effect AND ( e.stripe_subscription_id IS NULL OR e.stripe_subscription_ended_at IS NOT NULL ) AND t.stripe_customer_id IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM entitlements o
-                                WHERE o.holder_tenant_id = e.holder_tenant_id AND o.state <> 'active'
-                                  AND o.stripe_subscription_id IS NOT NULL AND o.stripe_subscription_ended_at IS NULL)
+             WHERE $in_effect AND ( e.stripe_subscription_id IS NULL OR e.stripe_subscription_ended_at IS NOT NULL )
+               AND t.stripe_customer_id IS NOT NULL AND NOT $sibling_live
              GROUP BY e.id, e.created_at, t.stripe_customer_id
-            HAVING bool_and(m.stripe_price_id IS NOT NULL)
+            HAVING bool_and(m.stripe_price_id IS NOT NULL) AND count(*) FILTER (WHERE $mine) > 0
+             ORDER BY e.created_at, e.id
+        } )->hashes->to_array;
+    }
+
+    # In effect, with a live subscription, and owning a meter an older entitlement of the holder had
+    # (its subscription now cancelled): the item may be missing from the subscription.
+    # [ { entitlement_id, stripe_subscription_id, price_ids (those meters') } ], oldest first.
+    sub meter_items_possibly_missing ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = $class->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $mine      = $owned->();
+        return $db->query( qq{
+            SELECT e.id AS entitlement_id, e.stripe_subscription_id, array_agg(m.stripe_price_id ORDER BY m.meter_key) AS price_ids
+              FROM entitlements e
+              JOIN offer_version_meters m ON m.offer_version_id = e.offer_version_id
+             WHERE $in_effect AND e.holder_tenant_id IS NOT NULL
+               AND e.stripe_subscription_id IS NOT NULL AND e.stripe_subscription_ended_at IS NULL
+               AND m.stripe_price_id IS NOT NULL AND NOT $sibling_live AND $mine
+               AND EXISTS (SELECT 1 FROM entitlements o
+                             JOIN offer_version_meters om ON om.offer_version_id = o.offer_version_id AND om.meter_key = m.meter_key
+                            WHERE o.holder_tenant_id = e.holder_tenant_id AND (o.created_at, o.id) < (e.created_at, e.id)
+                              AND o.stripe_subscription_ended_at IS NOT NULL)
+             GROUP BY e.id, e.created_at
              ORDER BY e.created_at, e.id
         } )->hashes->to_array;
     }

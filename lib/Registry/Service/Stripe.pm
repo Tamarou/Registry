@@ -219,6 +219,12 @@ class Registry::Service::Stripe {
         return $self->_request_async('GET', 'subscriptions', $params);
     }
 
+    method create_subscription_item_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'subscription_items', \%p, $ik);
+    }
+
     method retrieve_subscription_async($subscription_id, $params = {}) {
         return $self->_request_async('GET', "subscriptions/$subscription_id", $params);
     }
