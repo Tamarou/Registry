@@ -220,6 +220,25 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('metering:' || ?, 0))}, $key );
     }
 
+    # Every resource limit, for the operator: [ { resource_id, resource, meter,
+    # units, period, used } ]. `used` is today's count for a day-period limit
+    # that counts everyone, else undef.
+    sub resource_limits ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my @rows;
+        for my $r ( $db->query( 'SELECT id, name, limits FROM registry.resources WHERE jsonb_array_length(limits) > 0 ORDER BY name' )->expand->hashes->each ) {
+            for my $l ( $r->{limits}->@* ) {
+                my $day = $class->_day_zone($l) && $l == $class->_pick_limit( $r->{limits} );
+                push @rows, {
+                    resource_id => $r->{id}, resource => $r->{name}, meter => $l->{meter}, units => $l->{units},
+                    period => $l->{period} ? $l->{period}{kind} . ( $l->{period}{zone} ? " ($l->{period}{zone})" : '' ) : 'all time',
+                    used   => $day ? $class->allowance( $db, undef, $r->{name}, {} )->{used} : undef,
+                };
+            }
+        }
+        return \@rows;
+    }
+
     # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
     # total, last_30_days, unreported, parked } ] by slug then meter key. The
     # ledger is registry's alone, so one query covers every tenant. Backfilled

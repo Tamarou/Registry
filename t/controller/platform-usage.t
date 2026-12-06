@@ -13,6 +13,7 @@ use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as );
 use Registry::DAO::MeteringEvent;
 use Test::Registry::Metering qw( backfilled_event );
+use Registry::DAO::Resource;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
@@ -81,6 +82,36 @@ subtest 'a user without the operator right gets 403' => sub {
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $owner );
     $t->get_ok('/platform/usage')->status_is(403);
+};
+
+subtest 'the operator changes the daily signup limit' => sub {
+    my $signup = Registry::DAO::Resource->find( $db, { name => 'new studio signup' } );
+    my $id     = $signup->id;
+    my $url    = "/platform/usage/limits/$id/tenant_signups";
+    my $t      = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    authenticate_as( $t, $alex );
+    $t->get_ok('/platform/usage')->status_is(200)
+      ->text_like( 'tr[data-limit-resource="new studio signup"][data-limit-meter="tenant_signups"] .units', qr/^10$/ )
+      ->text_like( 'tr[data-limit-resource="new studio signup"] .period', qr/day/ )
+      ->element_exists( 'tr[data-limit-resource="new studio signup"] .used' );
+    $t->post_ok( $url => form => { units => 12 } )->status_is(302);
+    $t->get_ok('/platform/usage')
+      ->text_like( 'tr[data-limit-resource="new studio signup"] .units', qr/^12$/ );
+    $t->post_ok( $url => form => { units => -1 } )->status_is(400)
+      ->content_like( qr/whole number/ )->content_unlike( qr/ at \S+ line \d+/ );
+    is Registry::DAO::Resource->find( $db, { name => 'new studio signup' } )->limit_for('tenant_signups')->{units}, 12,
+        'a refused value changes nothing';
+    $t->post_ok( "/platform/usage/limits/$id/no_such_meter" => form => { units => 3 } )->status_is(400)
+      ->content_like( qr/no limit/ );
+    $t->post_ok( $url => form => { units => 12, csrf_token => '' } )->status_is(403)->content_like(qr/CSRF/);
+
+    my $u = Test::Registry::Mojo->new('Registry');
+    $u->app->helper( dao => sub { $dao } );
+    authenticate_as( $u, $owner );
+    $u->post_ok( $url => form => { units => 99 } )->status_is(403);
+    is Registry::DAO::Resource->find( $db, { name => 'new studio signup' } )->limit_for('tenant_signups')->{units}, 12,
+        'a tenant admin changes nothing';
 };
 
 done_testing;
