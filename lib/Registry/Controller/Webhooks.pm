@@ -3,7 +3,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::Controller::Webhooks :isa(Registry::Controller) {
-    use JSON;
+    use Mojo::JSON qw(decode_json);
     use Digest::SHA qw(hmac_sha256_hex);
     use Mojo::Promise;
     use Registry::Service::Stripe;

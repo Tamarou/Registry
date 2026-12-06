@@ -8,7 +8,7 @@ use Object::Pad;
 class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     use DateTime;
     use List::Util qw(sum max);
-    use JSON qw(encode_json);
+    use Mojo::JSON qw(encode_json);
 
     # Program overview data (HTMX endpoint)
     method program_overview () {
