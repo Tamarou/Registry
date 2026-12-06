@@ -75,10 +75,14 @@ ok $invoice, "Stripe raised part two's invoice ($invoice->{id})" or BAIL_OUT('no
 
 # What each failed attempt reports, until Stripe stops: [ attempt_count, next_payment_attempt ].
 sub at_stripe { api( GET => "invoices/$invoice->{id}" ) }
-my @seen;
+my ( @seen, @history );
 for ( 1 .. 12 ) {
     my $now = at_stripe();
     push @seen, $now;
+    # Kept for the failure diagnostic only: what Stripe said, and when, per pass.
+    push @history, { pass => scalar @seen, at => time, attempt_count => $now->{attempt_count},
+        next_payment_attempt => $now->{next_payment_attempt},
+        clock => api( GET => "test_helpers/test_clocks/$clock->{id}" )->{frozen_time} };
     last unless $now->{next_payment_attempt};
     my $count = $now->{attempt_count};
     advance( $clock, $now->{next_payment_attempt} + 3600 );
@@ -96,7 +100,8 @@ subtest 'while Stripe still retries, the failure is not final' => sub {
 
 subtest "Stripe's last failed attempt reports no next attempt and leaves the invoice open" => sub {
     my $last = $seen[-1];
-    ok !$last->{next_payment_attempt}, 'next_payment_attempt is null';
+    ok !$last->{next_payment_attempt}, 'next_payment_attempt is null'
+        or diag explain { passes => scalar @seen, history => \@history };
     is $last->{status}, 'open', 'the invoice is still open';
     cmp_ok $last->{attempt_count}, '>', $seen[0]{attempt_count}, 'after more attempts than the first';
     like $last->{hosted_invoice_url}, qr{^https://}, 'and still has its pay link';
