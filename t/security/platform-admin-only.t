@@ -395,14 +395,15 @@ subtest 'the runbook queue is behind the guard, and names the family owed' => su
           'counted separately, since it cannot be ranked by amount' );
 };
 
-# Last, because it deletes the platform row out from under everything above.
+# Last, because it takes the platform row out from under everything above.
 subtest 'with no platform tenant row the guard refuses with 403' => sub {
+    # Renamed, not deleted: the ledger's rows (append-only) name the platform
+    # tenant and its entitlements. Nothing is left at the slug `registry`.
     my $tx = $db->begin;
     for my $table (qw( tenant_users tenant_profiles tenant_domains subscription_events )) {
         $db->query( "DELETE FROM registry.$table WHERE tenant_id = ?", $platform->id );
     }
-    $db->query( q{DELETE FROM registry.entitlements WHERE holder_tenant_id = ?}, $platform->id );
-    $db->query( q{DELETE FROM registry.tenants WHERE id = ?}, $platform->id );
+    $db->update( 'registry.tenants', { slug => 'former-platform' }, { id => $platform->id } );
     $tx->commit;
 
     is Registry::DAO::Tenant->platform($db), undef, 'there is no platform tenant to find';
