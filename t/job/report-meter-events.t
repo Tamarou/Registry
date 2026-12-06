@@ -183,7 +183,7 @@ my ( @posted, @accounts );
         my $info = run_task('report_meter_events');
         is_deeply $info->{result}, { reported => 1, refused => 2, ambiguous => 1, alerted => 0 }, 'one of each';
         ok row( $dup->id )->{stripe_reported_at}, 'the duplicate is reported';
-        ok !row( $dup->id )->{stripe_ambiguous} && !row( $dup->id )->{stripe_report_error}, 'and neither refused nor ambiguous';
+        ok !row( $dup->id )->{stripe_report_error}, 'with no refusal stamped on it';
         ok row( $reworded->id )->{stripe_ambiguous}, 'a reworded duplicate is ambiguous';
         ok !row( $other->id )->{stripe_ambiguous} && row( $other->id )->{stripe_report_error}, 'another 400 is a refusal';
         ok !row( $wrong_id->id )->{stripe_ambiguous} && row( $wrong_id->id )->{stripe_report_error},
@@ -238,6 +238,80 @@ my ( @posted, @accounts );
         like last_alert(), qr/unreported for 30 days/, 'saying why';
         run_task('report_meter_events');
         is platform_alerts(), $before + 1, 'never again';
+    };
+
+    subtest 'a use whose first attempt crosses 20 hours between selection and post is not posted' => sub {
+        my $first  = record( 'metered', occurred_at => ago('5 hours') );
+        my $second = record( 'metered', occurred_at => ago('4 hours') );
+        $db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '19 hours 59 minutes'
+                       WHERE id = ?}, $second->id );
+        is_deeply due_ids(), [ $first->id, $second->id ], 'both are due when the batch is picked';
+        @posted = ();
+        local *Registry::Service::Stripe::create_meter_event_async = sub ( $self, $p ) {
+            push @posted, {%$p};
+            $db->query( q{UPDATE registry.metering_events SET stripe_first_attempt_at = now() - interval '21 hours' WHERE id = ?}, $second->id );
+            Mojo::Promise->resolve( {} );
+        };
+        run_task('report_meter_events');
+        is_deeply [ map { $_->{identifier} } @posted ], [ $first->id ], 'only the first is posted: the second is claimed at its own post, and is past the cap';
+        ok !row( $second->id )->{stripe_reported_at}, 'the second is left unreported';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $second->id );
+    };
+
+    subtest 'a use claimed but never stamped (a crash) is capped at 20 hours too' => sub {
+        my $use = record('metered');
+        ok Registry::DAO::MeteringEvent->mark_attempted( $db, $use->id ), 'claimed';
+        ok row( $use->id )->{stripe_ambiguous}, 'until Stripe answers it may have landed';
+        is_deeply due_ids(), [ $use->id ], 'retried within 20 hours';
+        $db->query( q{UPDATE registry.metering_events SET stripe_first_attempt_at = now() - interval '21 hours' WHERE id = ?}, $use->id );
+        is_deeply due_ids(), [], 'and parked after';
+        ok !Registry::DAO::MeteringEvent->mark_attempted( $db, $use->id ), 'a claim past the cap gets nothing';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
+    };
+
+    subtest 'a clear refusal is not capped at 20 hours, as the plan says' => sub {
+        my $use = record('metered');
+        {
+            local *Registry::Service::Stripe::create_meter_event_async = $reject_with->('Stripe invalid_request_error: No such customer');
+            run_task('report_meter_events');
+        }
+        ok !row( $use->id )->{stripe_ambiguous}, 'a refusal proves it did not land';
+        $db->query( q{UPDATE registry.metering_events SET stripe_first_attempt_at = now() - interval '30 hours' WHERE id = ?}, $use->id );
+        is_deeply due_ids(), [ $use->id ], 'still due after 30 hours';
+        @posted = ();
+        run_task('report_meter_events');
+        is_deeply [ map { $_->{identifier} } @posted ], [ $use->id ], 'and posted';
+    };
+
+    subtest 'a database failure after a successful post is not counted ambiguous' => sub {
+        my $use = record('metered');
+        no warnings 'redefine';
+        my $real = \&Registry::DAO::MeteringEvent::mark_reported;
+        local *Registry::DAO::MeteringEvent::mark_reported = sub { die "the database went away\n" };
+        my $info = run_task('report_meter_events');
+        is $info->{state}, 'failed', 'the sweep fails loudly';
+        local *Registry::DAO::MeteringEvent::mark_reported = $real;
+        # The claim stays: Stripe may hold it, so it is capped, not forgotten.
+        ok row( $use->id )->{stripe_ambiguous}, 'left claimed';
+        is row( $use->id )->{stripe_report_error}, undef, 'with no Stripe error stamped on it';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
+    };
+
+    subtest 'a meter row with no price yet posts nothing' => sub {
+        my $use = record('metered');
+        my $saved = $db->query( q{SELECT offer_version_id, meter_key, stripe_meter_id, stripe_price_id FROM registry.offer_version_meters
+                                   WHERE stripe_price_id IS NOT NULL} )->hashes->to_array;
+        $db->query( q{ALTER TABLE registry.offer_version_meters DISABLE TRIGGER offer_version_meters_guard} );
+        $db->query( q{UPDATE registry.offer_version_meters SET stripe_price_id = NULL} );
+        is_deeply due_ids(), [], 'not due';
+        @posted = ();
+        run_task('report_meter_events');
+        is_deeply \@posted, [], 'not posted';
+        $db->query( q{UPDATE registry.offer_version_meters SET stripe_price_id = ? WHERE offer_version_id = ? AND meter_key = ?},
+            @$_{qw( stripe_price_id offer_version_id meter_key )} ) for @$saved;
+        $db->query( q{ALTER TABLE registry.offer_version_meters ENABLE TRIGGER offer_version_meters_guard} );
+        is_deeply due_ids(), [ $use->id ], 'due once priced';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
     };
 
     subtest 'a Stripe outage never stops a use being recorded, and the sweep finishes' => sub {

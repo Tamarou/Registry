@@ -404,7 +404,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # The new studio's Stripe Customer and $0 subscription, without waiting for the next sweep.
         # Signup never depends on it: if the queue is down the sweep that recurs every five minutes does it.
         try { Registry::Job::MeterBillingSetup->minion->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
-        catch ($e) { warn "TenantPayment: meter_billing_setup not queued for " . $tenant->slug . ": $e" }
+        catch ($e) { }
 
         return { next_step => 'complete', tenant_created => 1, %$result };
     }

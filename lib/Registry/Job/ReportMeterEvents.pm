@@ -24,7 +24,9 @@ class Registry::Job::ReportMeterEvents {
         my %count  = ( reported => 0, refused => 0, ambiguous => 0, alerted => 0 );
         for my $use ( Registry::DAO::MeteringEvent->due_for_stripe($db)->@* ) {
             my $id = $use->{id};
-            Registry::DAO::MeteringEvent->mark_attempted( $db, $id );
+            # Claimed per use, right before its post: a slow run cannot post one past the dedupe window.
+            my $claim = Registry::DAO::MeteringEvent->mark_attempted( $db, $id ) or next;
+            my $failed;
             try {
                 $stripe->_await( $stripe->create_meter_event_async( {
                     event_name                  => $use->{meter_key},
@@ -33,22 +35,16 @@ class Registry::Job::ReportMeterEvents {
                     'payload[stripe_customer_id]' => $use->{stripe_customer_id},
                     'payload[value]'            => $use->{quantity},
                 } ) );
-                Registry::DAO::MeteringEvent->mark_reported( $db, $id );
-                $count{reported}++;
             }
-            catch ($e) {
-                my $kind = $self->classify( $id, "$e" );
-                ( my $error = "$e" ) =~ s/\s+\z//;
-                if ( $kind eq 'reported' ) {
-                    Registry::DAO::MeteringEvent->mark_reported( $db, $id );
-                    $count{reported}++;
-                }
-                else {
-                    my $mark = "mark_$kind";
-                    Registry::DAO::MeteringEvent->$mark( $db, $id, $error );
-                    $count{$kind}++;
-                }
-            }
+            catch ($e) { $failed = "$e" }
+            my $kind = defined $failed ? $self->classify( $id, $failed ) : 'reported';
+            ( my $error = $failed // '' ) =~ s/\s+\z//;
+            # Outside the try: a database failure here is the database's, not Stripe's, and dies loudly.
+            # The claim stays, so the use is capped as if ambiguous, never forgotten.
+            if ( $kind eq 'reported' ) { Registry::DAO::MeteringEvent->mark_reported( $db, $id ) }
+            elsif ( $kind eq 'refused' ) { Registry::DAO::MeteringEvent->mark_refused( $db, $id, $error, $claim->{was_ambiguous} ) }
+            else { Registry::DAO::MeteringEvent->mark_ambiguous( $db, $id, $error ) }
+            $count{$kind}++;
         }
         $count{alerted} = $self->alert( $db );
         return $job->finish( \%count );
