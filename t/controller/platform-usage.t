@@ -12,6 +12,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as );
 use Registry::DAO::MeteringEvent;
+use Test::Registry::Metering qw( backfilled_event );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
@@ -34,14 +35,20 @@ sub use_event ( $slug, $meter, $resource, %o ) {
         meter_key => $meter, resource => $resource, source_kind => 'notification',
         source_id => $db->query('SELECT gen_random_uuid()')->array->[0], %o } );
 }
-# pu_alpha: 3 email sends (one 40 days old, one unreported-and-ambiguous for 21h, one reported), 1 workflow run.
+# pu_alpha: 3 email sends (one reported, one ambiguous for 21h), a fourth from 2020, and 1 workflow run.
 my @e = map { use_event( 'pu_alpha', 'email_sends', 'email sending', labels => { bulk => true } ) } 1 .. 3;
 $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE id = ?}, $e[0]->id );
 $db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '21 hours' WHERE id = ?}, $e[1]->id );
 use_event( 'pu_alpha', 'email_sends', 'email sending', occurred_at => '2020-01-01T00:00:00Z' );
 use_event( 'pu_alpha', 'workflow_runs', 'new studio signup' );
-# pu_beta: one email send.
+# pu_beta: one email send, one backfilled (never forwarded), one ambiguous for 1h (not parked yet),
+# and one ambiguous for 21h that Stripe has since taken (not parked).
 use_event( 'pu_beta', 'email_sends', 'email sending' );
+backfilled_event( $db, 'pu_beta', 'email_sends', 'email sending' );
+my $fresh = use_event( 'pu_beta', 'email_sends', 'email sending' );
+$db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '1 hour' WHERE id = ?}, $fresh->id );
+my $taken = use_event( 'pu_beta', 'email_sends', 'email sending' );
+$db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '21 hours', stripe_reported_at = now() WHERE id = ?}, $taken->id );
 
 subtest 'usage_by_tenant: one row per tenant per meter, by slug then meter key' => sub {
     my %by = map { ( "$_->{slug}/$_->{meter_key}" => $_ ) } Registry::DAO::MeteringEvent->usage_by_tenant($db)->@*;
@@ -53,8 +60,10 @@ subtest 'usage_by_tenant: one row per tenant per meter, by slug then meter key' 
     is $a->{last_30_days}, 3, 'the 40-day-old one is outside';
     is $a->{unreported}, 3, 'all but the one Stripe has';
     is $a->{parked}, 1, 'ambiguous for over 20 hours';
-    is $by{'pu_beta/email_sends'}{total}, 1, 'tenants are counted separately';
-    is $by{'pu_beta/email_sends'}{parked}, 0;
+    my $b = $by{'pu_beta/email_sends'};
+    is $b->{total}, 4, 'tenants are counted separately';
+    is $b->{unreported}, 2, 'a backfilled event is not unreported, nor is one Stripe has';
+    is $b->{parked}, 0, 'ambiguous under 20 hours, or already reported, is not parked';
 };
 
 subtest 'the page' => sub {
@@ -63,7 +72,7 @@ subtest 'the page' => sub {
     authenticate_as( $t, $alex );
     $t->get_ok('/platform/usage')->status_is(200)->element_exists('#platform-nav')
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .total', qr/^4$/ )
-      ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^1$/ )
+      ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ );
 };
 
