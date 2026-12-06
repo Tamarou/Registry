@@ -57,6 +57,7 @@ my $price = settle( $stripe->create_price_async( {
     'product_data[name]'        => "Registry spike $epoch",
 } ) );
 $made{product} = $price->{product};
+$made{price}   = $price->{id};
 subtest '2. metered price' => sub {
     like $price->{id}, qr/^price_/, 'price id';
     is $price->{unit_amount}, 0, '$0';
@@ -109,6 +110,14 @@ subtest '4. meter events and summaries' => sub {
         . ( $dup->{error}{type} // '(none)' ) . ' code ' . ( $dup->{error}{code} // '(none)' );
     note 'duplicate identifier message: ' . ( $dup->{error}{message} // '(none)' )
         . ' | param: ' . ( $dup->{error}{param} // '(none)' );
+    my $id = $ev{identifier};
+    is $tx->res->code, 400, 'a duplicate identifier is HTTP 400';
+    is $dup->{error}{type}, 'invalid_request_error', 'of type invalid_request_error';
+    like $dup->{error}{message}, qr/^An event already exists with identifier \Q$id\E\.$/, 'and says so';
+    # The croak format the forwarder will match.
+    eval { settle( $stripe->create_meter_event_async( {%ev} ) ) };
+    like $@, qr/^Stripe invalid_request_error: An event already exists with identifier \Q$id\E\.(?: at |$)/,
+        'create_meter_event_async croaks in the format the forwarder matches';
 
     my $start = $ts - $ts % 60 - 60;
     my $end   = $ts - $ts % 60 + 120;
@@ -137,6 +146,8 @@ END {
     eval { settle( $s->cancel_subscription_async($_) ) } for @{ $made{subscriptions} // [] };
     eval { settle( $s->delete_customer_async( $made{customer} ) ) }          if $made{customer};
     eval { settle( $s->_request_async( 'POST', "billing/meters/$made{meter}/deactivate", {}, undef, 1 ) ) } if $made{meter};
+    eval { settle( $s->_request_async( 'POST', "prices/$made{price}", { active => 'false' }, undef, 1 ) ) }     if $made{price};
+    eval { settle( $s->_request_async( 'POST', "products/$made{product}", { active => 'false' }, undef, 1 ) ) } if $made{product};
 }
 
 done_testing;

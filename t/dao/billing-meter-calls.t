@@ -53,4 +53,9 @@ for my $case (
     ok !defined $captured->{headers}{'Stripe-Account'}, "$m: platform call omits Stripe-Account";
 }
 
+for my $bad ( '', 'cus_1', 'mtr_1/../x', "mtr_1\n", undef ) {
+    eval { $svc->meter_event_summaries_async( $bad, {} ) };
+    like $@, qr/meter id/, 'meter_event_summaries_async refuses ' . ( $bad // 'undef' ) =~ s/\n/\\n/r;
+}
+
 done_testing;

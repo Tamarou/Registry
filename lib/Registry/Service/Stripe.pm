@@ -357,6 +357,8 @@ class Registry::Service::Stripe {
     }
 
     method meter_event_summaries_async($meter_id, $params = {}) {
+        croak "Stripe meter id must look like mtr_<alnum>"
+            unless defined $meter_id && $meter_id =~ /^mtr_\w+\z/;
         return $self->_request_async('GET', "billing/meters/$meter_id/event_summaries", $params, undef, 1);
     }
 
