@@ -110,6 +110,15 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         );
         return { stay => 1, errors => ['Offer at least one payment plan'] } unless @plans;
 
+        # This workflow has no screen for allowances or meters, so a new version
+        # would silently drop the current one's: refused, never dropped.
+        if ( my $offer_id = $basic->{offer_id} ) {
+            my $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id } );
+            my $latest = $offer && $offer->current_version($db);
+            return { stay => 1, errors => ['This offer carries allowances or meters that this workflow cannot edit, so it cannot publish a new version of it'] }
+                if $latest && ( $latest->allowances->@* || $latest->meters($db)->@* );
+        }
+
         # One version per run: the run's row is locked while this reads whether
         # it has published, so a repeated or concurrent submission waits and
         # then finds the first one's version instead of publishing another.
