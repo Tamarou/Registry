@@ -147,4 +147,14 @@ subtest 'one message that errors does not stop the rest' => sub {
     ok !defined $s->{db}->select( messages => ['sent_at'], { subject => 'Poison' } )->hash->{sent_at}, 'the poisoned one stays unsent';
 };
 
+subtest 'a studio with no grant of email sending can compose; compose does not refuse it' => sub {
+    my $slug   = 'ba_nogrant';
+    my $tenant = Test::Registry::Fixtures::create_tenant( $db, { name => $slug, slug => $slug } );
+    my $s = { slug => $slug, tenant => $tenant, db => $dao->connect_schema($slug)->db };
+    lives_ok { Registry::DAO::Message->send_message( $s->{db}, message(), parents( $s, 3 ), send_now => 1 ) } 'send_now is not refused';
+    lives_ok { Registry::DAO::Message->send_message( $s->{db}, message( scheduled_for => \"now() + interval '1 hour'" ), parents( $s, 3 ) ) }
+        'nor is scheduling';
+    is count( $s, 'messages' ), 2, 'both messages are created';
+};
+
 done_testing;
