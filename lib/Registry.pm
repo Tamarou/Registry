@@ -1297,6 +1297,7 @@ class Registry :isa(Mojolicious) {
         $r->get('/messages/unread_count')->to('messages#unread_count')->name('messages_unread_count');
         $r->get('/messages/:id')->to('messages#show')->name('messages_show');
         $r->post('/messages/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
+        $r->post('/messages/:id/cancel')->to('messages#cancel')->name('messages_cancel');
 
         # Waitlist routes -- must be declared before the /:workflow catch-all
         # /waitlist/status must be declared before /waitlist/:id, or the literal

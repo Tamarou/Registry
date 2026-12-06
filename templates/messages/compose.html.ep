@@ -1,6 +1,23 @@
 % layout 'default';
 % title 'Compose Message';
 
+% if (my $queued = stash('scheduled')) {
+% if (@$queued) {
+<section class="card" id="scheduled-messages">
+    <div class="card-header"><h2>Scheduled messages</h2></div>
+    <div class="card-body">
+% for my $m (@$queued) {
+        <form action="<%= url_for('messages_cancel', id => $m->id) %>" method="POST">
+            <span><%= $m->subject %></span>
+            <span class="badge"><%= $m->scheduled_for %></span>
+            <button type="submit" class="btn btn-danger btn-sm">Cancel</button>
+        </form>
+% }
+    </div>
+</section>
+% }
+% }
+
 <div class="container mx-auto px-4 py-8">
     <div class="max-w-4xl mx-auto">
         <div class="flex items-center mb-6">

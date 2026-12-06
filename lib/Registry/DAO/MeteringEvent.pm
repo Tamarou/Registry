@@ -135,14 +135,13 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         my $schema = $db->dbh->quote_identifier($slug);
         my @types  = Registry::DAO::Notification::BULK_TYPES;
         my $marks  = join ',', ('?') x @types;
-        # Task 10 adds AND cancelled_at IS NULL to the messages count.
         return $db->query( <<~"SQL", @types )->array->[0];
             SELECT (SELECT count(*) FROM $schema.notifications
                      WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
                        AND created_at > now() - interval '3 days')
                  + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
                      WHERE m.message_type IN ('announcement', 'update')
-                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL)
+                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL AND m.cancelled_at IS NULL)
             SQL
     }
 

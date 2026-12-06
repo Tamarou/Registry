@@ -17,6 +17,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
     field $scope_id :param :reader;
     field $scheduled_for :param :reader;
     field $sent_at :param :reader;
+    field $cancelled_at :param :reader = undef;
     field $created_at :param :reader;
     field $updated_at :param :reader;
     
@@ -83,13 +84,15 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Notification;
         require Registry::DAO::UserPreference;
-        
+
+        # defer => 1 leaves the email rows unsent and returns them, for the caller to send after its commit.
+        my @made;
         for my $recipient_id (@$recipient_ids) {
             # Check if user wants message notifications via email
             if (Registry::DAO::UserPreference->wants_notification(
                 $db, $recipient_id, 'message_' . $message->message_type, 'email'
             )) {
-                Registry::DAO::Notification->create($db, {
+                my $n = Registry::DAO::Notification->create($db, {
                     user_id => $recipient_id,
                     type => 'message_' . $message->message_type,
                     channel => 'email',
@@ -100,7 +103,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                         scope => $message->scope,
                         scope_id => $message->scope_id 
                     }
-                })->send($db);
+                });
+                $opts{defer} ? push @made, $n : $n->send($db);
             }
             
             # Check if user wants message notifications via in-app
@@ -127,6 +131,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                 { message_id => $message->id, recipient_id => $recipient_id }
             );
         }
+        return \@made;
     }
     
     # Get messages for a parent (includes child-specific and relevant program/session messages)
@@ -291,46 +296,85 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         $self->update($db, { scheduled_for => $send_time });
     }
     
-    # Send a scheduled message (called by background job)
+    # The key compose, send and cancel serialise on, so a message is cancelled or sent, never both.
+    sub _sending_lock ($class, $db) {
+        require Registry::DAO::MeteringEvent;
+        my $holder = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array;
+        Registry::DAO::MeteringEvent->lock_for($db, ($holder ? $holder->[0] : 'registry') . ':email sending');
+    }
+
+    # Send a scheduled message: 1 when this call sent it, 0 when it did not (already
+    # claimed, cancelled, or failed before commit). It claims the message first, in
+    # one transaction with its notification rows, so the allowance's pending count
+    # sees the recipients or the notifications, never both. Email goes after commit.
     method send_scheduled_message ($db) {
-        return if $sent_at; # Already sent
-        
+        $db = $db->db if $db isa Registry::DAO;
+        my $made;
         try {
-            # Get recipients
-            my $recipients = $db->select('message_recipients', 
-                ['recipient_id'], 
-                { message_id => $id }
-            )->arrays->to_array;
-            
-            my @recipient_ids = map { $_->[0] } @$recipients;
-            
-            # Send notifications
-            $self->_send_notifications($db, $self, \@recipient_ids);
-            
-            # Mark as sent
-            $self->update($db, { sent_at => \'now()' });
-            
-            return 1;
+            my $tx = $db->begin;
+            $self->_sending_lock($db);
+            my $claimed = $db->query(
+                'UPDATE messages SET sent_at = now() WHERE id = ? AND sent_at IS NULL AND cancelled_at IS NULL RETURNING id',
+                $id )->array;
+            return 0 unless $claimed;
+
+            my @recipient_ids = map { $_->[0] }
+                $db->select('message_recipients', ['recipient_id'], { message_id => $id })->arrays->each;
+            $made = $self->_send_notifications($db, $self, \@recipient_ids, defer => 1);
+            $tx->commit;
         }
         catch ($e) {
             warn "Failed to send scheduled message $id: $e";
             return 0;
         }
+        # A failed send leaves the row unsent for SendNotifications to retry.
+        $_->send($db) for @$made;
+        return 1;
     }
-    
+
+    # Send every message due now, oldest first. held is for Task 11's allowance refusal.
+    sub send_due_scheduled ($class, $db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my %n = (sent => 0, held => 0);
+        for my $message (@{ $class->get_messages_to_send($db) }) {
+            $n{sent}++ if $message->send_scheduled_message($db);
+        }
+        return \%n;
+    }
+
+    # Cancel a scheduled message not yet sent: 1, or 0 when it was sent or cancelled already.
+    method cancel ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->begin;
+        $self->_sending_lock($db);
+        my $row = $db->query( <<~'SQL', $id )->array;
+            UPDATE messages SET cancelled_at = now()
+             WHERE id = ? AND scheduled_for IS NOT NULL AND sent_at IS NULL AND cancelled_at IS NULL
+            RETURNING id
+            SQL
+        $tx->commit;
+        return $row ? 1 : 0;
+    }
+
+    # Scheduled messages not yet sent or cancelled, soonest first, for the staff list.
+    sub get_scheduled_unsent ($class, $db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return [ map { $class->new(%$_) } $db->query( <<~'SQL' )->hashes->each ];
+            SELECT * FROM messages
+             WHERE scheduled_for IS NOT NULL AND sent_at IS NULL AND cancelled_at IS NULL
+             ORDER BY scheduled_for
+            SQL
+    }
+
     # Get scheduled messages that are ready to send
     sub get_messages_to_send ($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
-        my $sql = q{
-            SELECT id, sender_id, subject, body, message_type, scope, scope_id, 
-                   scheduled_for, sent_at, created_at, updated_at
-            FROM messages
-            WHERE scheduled_for <= now() 
-              AND sent_at IS NULL
-            ORDER BY scheduled_for ASC
-        };
-        
-        my $results = $db->query($sql)->hashes;
+        my $results = $db->query( <<~'SQL' )->hashes;
+            SELECT * FROM messages
+             WHERE scheduled_for <= now()
+               AND sent_at IS NULL AND cancelled_at IS NULL
+             ORDER BY scheduled_for ASC
+            SQL
         return [ map { $class->new(%$_) } @$results ];
     }
     

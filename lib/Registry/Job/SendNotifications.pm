@@ -57,6 +57,7 @@ class Registry::Job::SendNotifications {
         my $sent   = 0;
         my $failed = 0;
         my $held   = 0;
+        my %scheduled = ( sent => 0, held => 0 );
         for my $tenant (@$tenants) {
             my $slug = $tenant->{slug};
 
@@ -65,6 +66,7 @@ class Registry::Job::SendNotifications {
                 $sent   += $counts->{sent};
                 $failed += $counts->{failed};
                 $held   += $counts->{held} // 0;
+                $scheduled{$_} += $counts->{"scheduled_$_"} // 0 for keys %scheduled;
                 push @covered, $slug;
             }
             catch ($e) {
@@ -86,6 +88,8 @@ class Registry::Job::SendNotifications {
             # Held rather than sent or failed: a third outcome, and one an
             # operator needs to see rather than infer from a shortfall.
             held            => $held,
+            scheduled_sent  => $scheduled{sent},
+            scheduled_held  => $scheduled{held},
         };
     }
 
@@ -108,12 +112,16 @@ class Registry::Job::SendNotifications {
 
     sub send_for_tenant ( $class, $dao, $slug, $log ) {
         require Registry::DAO::Notification;
+        require Registry::DAO::Message;
 
         # registry carries the platform's own notifications -- a tenant signing
         # up gets email verification and magic links there -- so unlike the
         # waitlist sweeps it is NOT skipped.
         my $tenant_dao = $slug eq 'registry' ? $dao : $dao->connect_schema($slug);
         my $db         = $tenant_dao->db;
+
+        # Due scheduled messages become notification rows first, so the drain below sends them.
+        my $scheduled = Registry::DAO::Message->send_due_scheduled($db);
 
         # Oldest first, so a backlog drains in the order it was promised.
         # Bounded per run: a first run against a long-accumulated queue should
@@ -184,6 +192,7 @@ class Registry::Job::SendNotifications {
         $log->warn( "SendNotifications: tenant $slug reached its bulk allowance at send; "
                   . "$held held (compose should have refused)" ) if $held;
 
-        return { sent => $sent, failed => $failed, held => $held };
+        return { sent => $sent, failed => $failed, held => $held,
+                 scheduled_sent => $scheduled->{sent}, scheduled_held => $scheduled->{held} };
     }
 }
