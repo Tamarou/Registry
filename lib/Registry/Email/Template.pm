@@ -295,6 +295,77 @@ END
         return ($html, $text);
     },
 
+    # A person with no account yet, waiting to sign a studio up.
+    signup_waitlist_joined => sub {
+        my (%v) = @_;
+        my $name   = _escape_html($v{name}        // '');
+        my $studio = _escape_html($v{studio_name} // '');
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">You Are on the Waitlist</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">We are welcoming a limited number of new studios each day. We have added <strong>$studio</strong> to the waitlist, and we will email you when a place opens. You will have 48 hours to use it.</p>
+END
+        my $text = <<"END";
+You Are on the Waitlist
+
+Hello $v{name},
+
+We are welcoming a limited number of new studios each day. We have added
+$v{studio_name} to the waitlist, and we will email you when a place opens.
+You will have 48 hours to use it.
+END
+        return ($html, $text);
+    },
+
+    signup_place_offered => sub {
+        my (%v) = @_;
+        my $name     = _escape_html($v{name}        // '');
+        my $studio   = _escape_html($v{studio_name} // '');
+        my $deadline = _escape_html($v{deadline}    // '');
+        my $url      = _escape_html($v{place_url}   // '');
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">A Place Is Open</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">A place has opened for <strong>$studio</strong>, and we are holding it for you until <strong>$deadline</strong>.</p>
+<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign up your studio</a></p>
+<p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$url</p>
+<p style="color:#333333;line-height:1.6;">If you do not use it by then, it goes to the next person waiting.</p>
+END
+        my $text = <<"END";
+A Place Is Open
+
+Hello $v{name},
+
+A place has opened for $v{studio_name}, and we are holding it for you until
+$v{deadline}:
+
+$v{place_url}
+
+If you do not use it by then, it goes to the next person waiting.
+END
+        return ($html, $text);
+    },
+
+    signup_place_lapsed => sub {
+        my (%v) = @_;
+        my $name   = _escape_html($v{name}        // '');
+        my $studio = _escape_html($v{studio_name} // '');
+        my $html = <<"END";
+<h2 style="color:#2c5f8a;margin-top:0;">Your Place Has Lapsed</h2>
+<p style="color:#333333;line-height:1.6;">Hello $name,</p>
+<p style="color:#333333;line-height:1.6;">The place held for <strong>$studio</strong> was not used in time, so it has gone to the next person waiting. You can join the waitlist again.</p>
+END
+        my $text = <<"END";
+Your Place Has Lapsed
+
+Hello $v{name},
+
+The place held for $v{studio_name} was not used in time, so it has gone to
+the next person waiting. You can join the waitlist again.
+END
+        return ($html, $text);
+    },
+
     attendance_alert => sub {
         my (%v) = @_;
         my $name       = _escape_html($v{name}       // '');

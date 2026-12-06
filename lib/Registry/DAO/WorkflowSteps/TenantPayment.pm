@@ -10,6 +10,8 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::DAO::Tenant;
     use Registry::DAO::MeteringEvent;
     use Registry::Job::MeterBillingSetup ();
+    use Registry::DAO::WaitlistEntry;
+    use Registry::DAO::WorkflowSteps::SignupPlace;
     use Registry::DAO::MagicLinkToken;
     use Registry::DAO::Notification;
     use Registry::DAO::PlatformSetting;
@@ -22,6 +24,9 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::Utility::PriceFormat qw(format_price);
     use Registry::PriceOps::PlatformTerms qw(platform_offers_to_tenants $SOLO_OFFER_ID);
     use Registry::Utility::BaseDomain ();
+
+    use constant PLACE_TAKEN =>
+        q{Today's places for new studios have just been taken. Leave your details on the first page and we'll email you when one opens.};
 
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
@@ -291,6 +296,18 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
             return { next_step => $self->id, errors => [$error] };
         }
+
+        # The day's places, under their lock to commit: a place held for this run
+        # is used up with the studio; with none, the signup needs a free place
+        # that nobody waiting is owed. The first page only looked.
+        my $place_resource = Registry::DAO::WorkflowSteps::SignupPlace->signup_resource($db);
+        my $held;
+        if ($place_resource) {
+            Registry::DAO::MeteringEvent->lock_for( $db, $place_resource->id );
+            $held = Registry::DAO::WaitlistEntry->held_signup_place( $db, $data->{waitlist_entry_id} );
+            return { next_step => $self->id, errors => [PLACE_TAKEN] }
+                if $data->{waitlist_entry_id} ? !$held : Registry::DAO::WorkflowSteps::SignupPlace->is_full( $db, $place_resource );
+        }
         my $profile = $data->{profile} || {};
 
         # Resolve user list — support both the old 'users' array format and the
@@ -374,6 +391,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             meter_key => 'tenant_signups', resource => 'new studio signup',
             source_kind => 'tenant', source_id => $tenant->id,
         } );
+        $held->accept_signup( $db, $tenant->id ) if $held;
 
         # Deliberately NOT sending the invitations here.
         #

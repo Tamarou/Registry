@@ -7,7 +7,7 @@ slug: tenant-signup
 # enforces that every workflow declares roles or this mark.
 public: true
 steps:
-- class: Registry::DAO::WorkflowStep
+- class: Registry::DAO::WorkflowSteps::SignupPlace
   description: New Tenant landing page
   slug: landing
   label: Welcome

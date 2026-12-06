@@ -9,6 +9,7 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Carp qw( croak );
     use Mojo::JSON qw( to_json );
+    use JSON::PP ();    # JSON::PP::true below; Mojo::JSON may use Cpanel::JSON::XS instead
     use Registry::DAO::Notification;
 
     field $id :param :reader;
@@ -119,45 +120,92 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder }, $at ) }
             $found->{lifted_by}->@*;
 
-        my @allowance = ( $found->{idx}, $entitlement->offer_version_id );
-        my $used = $db->query( <<~'SQL', $holder, $resource_name, @allowance )->array->[0];
-            SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e
+        # used and pending are one statement, so one snapshot: an email whose send commits
+        # between two reads would be counted in neither.
+        my $pending = ( $opt{pending} // 1 ) && $resource_name eq 'email sending' ? $class->_pending_sql( $db, $holder ) : '0';
+        my @version = ( $found->{idx}, $entitlement->offer_version_id );
+        my @binds = ( ( $pending eq '0' ? () : ( @version, Registry::DAO::Notification::BULK_TYPES ) ), $holder, $resource_name, @version );
+        my $used = $db->query( <<~"SQL", @binds )->array->[0];
+            SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
               JOIN registry.resources r ON r.id = e.resource_id
              WHERE e.holder_tenant_id = ? AND r.name = ?
                AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM registry.offer_versions v WHERE v.id = ?), '{}'::jsonb)
                AND e.labels @> '{"counts_toward_allowance": true}'
             SQL
-        $used += $class->_pending( $db, $holder, @allowance ) if ( $opt{pending} // 1 ) && $resource_name eq 'email sending';
         return { units => $found->{units}, used => $used };
     }
 
-    # Bulk mail the holder has queued or scheduled but not sent, if the allowance
-    # counts bulk mail: notifications SendNotifications still tries (unsent, under
-    # 3 days old), and recipients of scheduled messages not yet sent.
-    sub _pending ( $class, $db, $holder, $idx, $version_id ) {
-        return 0 unless $db->query( q{SELECT '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
-            FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)}, $idx, $version_id )->array->[0];
-        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return 0;
+    # A scalar subquery for the bulk mail the holder has queued or scheduled but not sent, if the
+    # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
+    # 3 days old), and recipients of scheduled messages not yet sent. Its placeholders are
+    # the allowance's index and version id, then BULK_TYPES; '0' when the holder has no schema.
+    sub _pending_sql ( $class, $db, $holder ) {
+        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
-        my @types  = Registry::DAO::Notification::BULK_TYPES;
-        my $marks  = join ',', ('?') x @types;
-        # Task 10 adds AND cancelled_at IS NULL to the messages count.
-        return $db->query( <<~"SQL", @types )->array->[0];
-            SELECT (SELECT count(*) FROM $schema.notifications
-                     WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
-                       AND created_at > now() - interval '3 days')
-                 + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
-                     WHERE m.message_type IN ('announcement', 'update')
-                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL)
+        my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
+        return <<~"SQL";
+            (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
+                                                                     FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
+                    THEN (SELECT count(*) FROM $schema.notifications
+                           WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
+                             AND created_at > now() - interval '3 days')
+                       + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
+                           WHERE m.message_type IN ('announcement', 'update')
+                             AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL AND m.cancelled_at IS NULL)
+                    ELSE 0 END)
             SQL
     }
 
-    # The resource's first everyone-limit, judged at $at. None of its periods
-    # are built yet (Task 14), so one that exists croaks.
+    # The resource's first limit that counts everyone, as { units, used } for
+    # its period at $at, or undef when it has none. Only the day period is
+    # built, so any other croaks. A day is the date in the limit's zone: its
+    # bounds, and the date of $at, are worked out in Postgres. used is the
+    # places offered or accepted for that day, plus the day's signups made
+    # without one of those places (an accepted place's own signup is the same
+    # place).
     sub _limit ( $class, $db, $resource_name, $at ) {
+        my $row   = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
+        my $limit = $class->_pick_limit( $row ? $row->{limits} : [] ) or return undef;
+        my $zone = $class->_day_zone($limit)
+            // croak sprintf( 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time' );
+
+        my $when = $at eq 'now' ? undef : $at;
+        my $used = $db->query( <<~'SQL', $when, $zone, $row->{id}, $limit->{meter} )->array->[0];
+            WITH d AS (
+                SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE $2)::date AS day
+            ), bounds AS (
+                SELECT (day::timestamp AT TIME ZONE $2) AS lo, ((day + 1)::timestamp AT TIME ZONE $2) AS hi, day FROM d
+            )
+            SELECT (SELECT count(*) FROM registry.waitlist_entries w, bounds
+                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day)
+                 + (SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e, bounds
+                     WHERE e.resource_id = $3 AND e.meter_key = $4
+                       AND e.occurred_at >= bounds.lo AND e.occurred_at < bounds.hi
+                       AND NOT EXISTS (SELECT 1 FROM registry.waitlist_entries w
+                                        WHERE w.resource_id = $3 AND w.state = 'accepted' AND w.tenant_id = e.source_id))
+            SQL
+        return { units => $limit->{units}, used => $used };
+    }
+
+    # The first of $limits that counts everyone, or undef.
+    sub _pick_limit ( $class, $limits ) {
+        return ( grep { ( $_->{counts} // '' ) eq 'everyone' } @$limits )[0];
+    }
+
+    # The zone of a day-period limit, or undef.
+    sub _day_zone ( $class, $limit ) {
+        my $period = $limit->{period} // {};
+        return ( $period->{kind} // '' ) eq 'day' ? $period->{zone} : undef;
+    }
+
+    # The date, 'YYYY-MM-DD', in the zone of the resource's daily limit at
+    # $opt{at} (default now): the day a place offered then would hold.
+    sub place_day ( $class, $db, $resource_name, %opt ) {
+        $db = $db->db if $db isa Registry::DAO;
         my $limits = $db->query( 'SELECT limits FROM registry.resources WHERE name = ?', $resource_name )->expand->array;
-        my $limit  = $limits && $limits->[0][0] or return undef;
-        croak sprintf 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time';
+        my ($zone) = grep {defined} map { $class->_day_zone($_) } grep { ( $_->{counts} // '' ) eq 'everyone' } ( $limits ? $limits->[0]->@* : () );
+        $zone // croak "$resource_name has no daily limit";
+        return $db->query( q{SELECT (coalesce(?::timestamptz, now()) AT TIME ZONE ?)::date::text}, $opt{at}, $zone )->array->[0];
     }
 
     # undef: no limit (none on the version, or lifted). Otherwise what is left, never below 0.
@@ -270,6 +318,45 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     sub lock_for ( $class, $db, $key ) {
         $db = $db->db if $db isa Registry::DAO;
         $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('metering:' || ?, 0))}, $key );
+    }
+
+    # Every resource limit, for the operator: [ { resource_id, resource, meter,
+    # units, period, used } ]. `used` is today's count for a day-period limit
+    # that counts everyone, else undef.
+    sub resource_limits ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my @rows;
+        for my $r ( $db->query( 'SELECT id, name, limits FROM registry.resources WHERE jsonb_array_length(limits) > 0 ORDER BY name' )->expand->hashes->each ) {
+            for my $l ( $r->{limits}->@* ) {
+                my $day = $class->_day_zone($l) && $l == $class->_pick_limit( $r->{limits} );
+                push @rows, {
+                    resource_id => $r->{id}, resource => $r->{name}, meter => $l->{meter}, units => $l->{units},
+                    period => $l->{period} ? $l->{period}{kind} . ( $l->{period}{zone} ? " ($l->{period}{zone})" : '' ) : 'all time',
+                    used   => $day ? $class->allowance( $db, undef, $r->{name}, {} )->{used} : undef,
+                };
+            }
+        }
+        return \@rows;
+    }
+
+    # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
+    # total, last_30_days, unreported, parked } ] by slug then meter key. The
+    # ledger is registry's alone, so one query covers every tenant. Backfilled
+    # events are never forwarded, so they are not "unreported".
+    sub usage_by_tenant ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL' )->hashes->to_array;
+            SELECT t.slug, t.name, e.meter_key,
+                   count(*)::int AS total,
+                   (count(*) FILTER (WHERE e.occurred_at > now() - interval '30 days'))::int AS last_30_days,
+                   (count(*) FILTER (WHERE e.stripe_reported_at IS NULL AND NOT e.backfilled))::int AS unreported,
+                   (count(*) FILTER (WHERE e.stripe_ambiguous AND e.stripe_reported_at IS NULL
+                                        AND e.stripe_first_attempt_at <= now() - interval '20 hours'))::int AS parked
+              FROM registry.metering_events e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+             GROUP BY t.slug, t.name, e.meter_key
+             ORDER BY t.slug, e.meter_key
+            SQL
     }
 }
 

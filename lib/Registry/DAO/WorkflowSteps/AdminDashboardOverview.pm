@@ -2,6 +2,7 @@
 # ABOUTME: Loads full dashboard or individual sections based on params; stays on page.
 use 5.42.0;
 use Object::Pad;
+use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
 
 require Registry::DAO::WorkflowStep;
 
@@ -22,11 +23,25 @@ method prepare_template_data ($db, $run, $params = {}) {
     }
 
     # Full page load: get everything
+    my $slug = ( $run->data || {} )->{__tenant_slug};
+    my $bulk = $self->_bulk_allowance( $db, $slug );
     return {
         %{ $self->_load_full_dashboard($db) },
-        payments_blocked =>
-          $self->_payments_blocked( $db, ( $run->data || {} )->{__tenant_slug} ),
+        payments_blocked => $self->_payments_blocked( $db, $slug ),
+        ( $bulk ? ( bulk_allowance => $bulk ) : () ),
     };
+}
+
+# { used, units } of the tenant's bulk-email allowance, or undef while none applies
+# (no grant that limits it, or a verified domain lifts it). Queued and scheduled
+# mail counts, as it does where compose refuses.
+method _bulk_allowance ( $db, $tenant_slug ) {
+    return undef unless defined $tenant_slug && length $tenant_slug;
+    require Registry::DAO::MeteringEvent;
+
+    my $tenant = $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $tenant_slug )->array // return undef;
+    my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->[0], 'email sending' ) // return undef;
+    return Registry::DAO::MeteringEvent->allowance( $db, $grant, 'email sending', { bulk => JSON::PP::true } );
 }
 
 # Whether this tenant has published something it cannot be paid for.

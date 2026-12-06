@@ -12,6 +12,9 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     use Registry::DAO::WorkflowRun;
     use Carp qw( croak );
     use Mojo::Promise;
+    use Digest::SHA qw( sha256_hex );
+    use Crypt::URandom qw( urandom );
+    use Registry::DAO::MeteringEvent;
 
     # A payment's own length of hold: the payment step extends a hold to twice
     # this at most, so an offer's long window is neither shortened nor stretched.
@@ -20,13 +23,21 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
 
     field $id :param :reader;
     field $resource_id :param :reader;
-    field $family_member_id :param :reader;
-    field $payer_user_id :param :reader;
+    field $family_member_id :param :reader = undef;    # none for a signup entry: it has name and email instead
+    field $payer_user_id :param :reader = undef;
     field $joined_at :param :reader;
     field $state :param :reader;    # waiting, offered, accepted, lapsed or left
     field $hold_id :param :reader = undef;
     field $workflow_run_id :param :reader = undef;
     field $offered_at :param :reader = undef;
+    # A studio signup entry's: the person waiting, known only by email.
+    field $name :param :reader = undef;
+    field $email :param :reader = undef;
+    field $studio_name :param :reader = undef;
+    field $place_day :param :reader = undef;    # the day whose place the offer holds
+    field $offer_expires_at :param :reader = undef;
+    field $offer_token_hash :param :reader = undef;
+    field $tenant_id :param :reader = undef;    # the studio it became
 
     sub table { 'waitlist_entries' }
 
@@ -104,7 +115,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     sub waiting_entries ( $class, $db, $resource_id ) {
         $db = $db->db if $db isa Registry::DAO;
         return map { $class->new(%$_) } $db->query( q{
-            SELECT * FROM waitlist_entries WHERE resource_id = ? AND state = 'waiting'
+            SELECT * FROM waitlist_entries WHERE resource_id = ? AND state = 'waiting' AND family_member_id IS NOT NULL
              ORDER BY joined_at, id FOR UPDATE
         }, $resource_id )->hashes->each;
     }
@@ -201,8 +212,172 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # The resources with a child waiting in line.
     sub resources_waiting ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{SELECT DISTINCT resource_id FROM waitlist_entries WHERE state = 'waiting' ORDER BY resource_id} )
+        return $db->query( q{SELECT DISTINCT resource_id FROM waitlist_entries WHERE state = 'waiting' AND family_member_id IS NOT NULL ORDER BY resource_id} )
             ->arrays->flatten->to_array->@*;
+    }
+
+    # ---- The studio signup waitlist: people known only by email, waiting for one of a day's places.
+
+    # The resource and its daily limit, refused unless it waits people when full.
+    sub _signup_limit ( $class, $db, $resource_id ) {
+        my $resource = Registry::DAO::Resource->find( $db, { id => $resource_id } );
+        my $limit    = $resource && $resource->limit_for('tenant_signups');
+        refuse("resource $resource_id keeps no signup waitlist") unless $limit && ( $limit->{when_full} // '' ) eq 'waitlist';
+        return ( $resource, $limit );
+    }
+
+    # Puts a person at the back of the signup line and queues the email saying
+    # so, to the bare address. undef when that email is already waiting or offered.
+    sub join_signup ( $class, $db, $data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $class->_signup_limit( $db, $data->{resource_id} );
+        # The form's whitespace is not part of a name or an address.
+        $data = { %$data, map { $_ => ( $data->{$_} // '' ) =~ s/\A\s+|\s+\z//gr } qw( name email studio_name ) };
+        refuse("$_ is needed to wait for a place") for grep { !length $data->{$_} } qw( name email studio_name );
+        require Registry::DAO::Notification;
+        refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::plain_address( $data->{email} );
+        my $tx  = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $row = $db->query( q{
+            INSERT INTO waitlist_entries (resource_id, name, email, studio_name) VALUES (?, ?, ?, ?)
+            ON CONFLICT (resource_id, lower(email)) WHERE state IN ('waiting', 'offered') AND email IS NOT NULL DO NOTHING
+            RETURNING *
+        }, @$data{qw( resource_id name email studio_name )} )->hash or return undef;
+        my $entry = $class->new(%$row);
+        require Registry::DAO::Notification;
+        Registry::DAO::Notification->create( $db, {
+            to_email => $entry->email, to_name => $entry->name, type => 'signup_waitlist_joined', channel => 'email',
+            subject  => 'You are on the waitlist for a new studio place',
+            message  => 'We have added you to the waitlist.',
+            metadata => { studio_name => $entry->studio_name },
+        } );
+        $tx->commit if $tx;
+        return $entry;
+    }
+
+    # The resources with a when_full waitlist limit and a signup entry waiting, or offered
+    # (an offer left to lapse still has to be found when nobody waits behind it).
+    sub limited_resources_waiting ( $class, $db ) { $class->_limited_resources( $db, 'waiting' ) }
+    sub limited_resources_offered ( $class, $db ) { $class->_limited_resources( $db, 'offered' ) }
+
+    sub _limited_resources ( $class, $db, $state ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT DISTINCT w.resource_id FROM waitlist_entries w JOIN resources r ON r.id = w.resource_id
+             WHERE w.state = ? AND w.family_member_id IS NULL AND r.limits @> '[{"when_full": "waitlist"}]'
+             ORDER BY w.resource_id
+        }, $state )->arrays->flatten->to_array;
+    }
+
+    # Offers the day's free places to the oldest waiting, under the metering
+    # lock, so two sweeps (or a sweep and a signup) never offer one place twice.
+    # Returns the ids offered.
+    sub offer_signup_places ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        Registry::DAO::MeteringEvent->lock_for( $db, $resource_id );
+        my ($resource) = $class->_signup_limit( $db, $resource_id );
+        my $left = Registry::DAO::MeteringEvent->remaining( $db, undef, $resource->name, {} ) // 0;
+        my $day  = Registry::DAO::MeteringEvent->place_day( $db, $resource->name );
+        my @offered;
+        while ( $left-- > 0 and my $entry = $class->next_waiting( $db, $resource_id ) ) {
+            push @offered, $class->_offer_signup( $db, $entry, $day )->id;
+        }
+        $tx->commit if $tx;
+        return \@offered;
+    }
+
+    # Entry $entry waits no more: it holds $day's place for the limit's hours,
+    # by a token only its email gets.
+    sub _offer_signup ( $class, $db, $entry, $day ) {
+        my ( $resource, $limit ) = $class->_signup_limit( $db, $entry->resource_id );
+        my $token = unpack 'H*', urandom(32);
+        my $offered = $entry->move( $db, 'offered', ['waiting'], {
+            place_day => $day, offered_at => \'now()', offer_token_hash => sha256_hex($token),
+            offer_expires_at => \[ 'now() + make_interval(hours => ?)', $limit->{offer_hold_hours} ],
+        } );
+        my ($deadline) = $db->query( q{SELECT to_char(offer_expires_at AT TIME ZONE ?, 'FMDay, FMMonth FMDD "at" FMHH12:MI AM')
+                                         FROM waitlist_entries WHERE id = ?}, $limit->{period}{zone}, $offered->id )->array->@*;
+        require Registry::DAO::Notification;
+        require Registry::Utility::BaseDomain;
+        Registry::DAO::Notification->create( $db, {
+            to_email => $offered->email, to_name => $offered->name, type => 'signup_place_offered', channel => 'email',
+            subject  => 'A place is open for ' . $offered->studio_name,
+            message  => 'A place has opened up for you.',
+            metadata => { studio_name => $offered->studio_name, deadline => "$deadline (New York time)",
+                place_url => Registry::Utility::BaseDomain::tenant_url( 'registry', "/tenant-signup?place=$token" ) },
+        } );
+        return $offered;
+    }
+
+    # $day's place, given up or lapsed, goes to the oldest waiting with a fresh
+    # hold; undef when nobody waits. The caller holds the metering lock.
+    sub _pass_place ( $class, $db, $resource_id, $day ) {
+        my $next = $class->next_waiting( $db, $resource_id ) or return undef;
+        return $class->_offer_signup( $db, $next, $day );
+    }
+
+    # Lapses the offers past their hold, telling each person and passing the
+    # place on. Returns the ids lapsed.
+    sub lapse_signup_offers ( $class, $db, $resource_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        Registry::DAO::MeteringEvent->lock_for( $db, $resource_id );
+        require Registry::DAO::Notification;
+        my @lapsed;
+        for my $row ( $db->query( q{
+                SELECT * FROM waitlist_entries WHERE resource_id = ? AND state = 'offered' AND family_member_id IS NULL
+                   AND offer_expires_at <= now() ORDER BY offered_at, id FOR UPDATE
+            }, $resource_id )->hashes->each ) {
+            my $entry = $class->new(%$row)->move( $db, 'lapsed', ['offered'] );
+            Registry::DAO::Notification->create( $db, {
+                to_email => $entry->email, to_name => $entry->name, type => 'signup_place_lapsed', channel => 'email',
+                subject  => 'Your place has lapsed', message => 'The place held for you has gone to the next person waiting.',
+                metadata => { studio_name => $entry->studio_name },
+            } );
+            $class->_pass_place( $db, $resource_id, $entry->place_day );
+            push @lapsed, $entry->id;
+        }
+        $tx->commit if $tx;
+        return \@lapsed;
+    }
+
+    # The offered, unexpired entry whose token this is; undef for anything else.
+    sub signup_place ( $class, $db, $token ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return undef unless defined $token && length $token;
+        my $row = $db->query( q{SELECT * FROM waitlist_entries WHERE offer_token_hash = ? AND state = 'offered' AND offer_expires_at > now()},
+            sha256_hex($token) )->hash;
+        return $row ? $class->new(%$row) : undef;
+    }
+
+    # The entry $id if it is still offered and unexpired, else undef: the place a run carries.
+    sub held_signup_place ( $class, $db, $id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{SELECT * FROM waitlist_entries WHERE id::text = ? AND state = 'offered' AND family_member_id IS NULL AND offer_expires_at > now()},
+            $id // '' )->hash;
+        return $row ? $class->new(%$row) : undef;
+    }
+
+    # The person gives the place up: it passes at once to the next waiting
+    # (returned, or undef).
+    method decline_signup ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        Registry::DAO::MeteringEvent->lock_for( $db, $resource_id );
+        $self->move( $db, 'left', ['offered'] );
+        my $next = blessed($self)->_pass_place( $db, $resource_id, $place_day );
+        $tx->commit if $tx;
+        return $next;
+    }
+
+    # The place is used by studio $studio_id; refused once the offer has lapsed or gone.
+    method accept_signup ( $db, $studio_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        Registry::DAO::MeteringEvent->lock_for( $db, $resource_id );
+        my $row = $self->move( $db, 'accepted', ['offered'], { tenant_id => $studio_id }, { offer_expires_at => { '>' => \'now()' } } );
+        $tx->commit if $tx;
+        return $row;
     }
 
     # Offers the next waiting child the seat a session has free, if it has one
