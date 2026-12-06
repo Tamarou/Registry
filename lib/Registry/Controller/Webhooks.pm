@@ -10,6 +10,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     use Registry::DAO::Workflow;
     use Registry::DAO::Payment;
     use Registry::DAO::Tenant;
+    use Registry::DAO::Entitlement;
     use Registry::DAO::WebhookEvent;
     use Registry::DAO::WorkflowSteps::ApplyStripeDispute;
     use Registry::DAO::WorkflowSteps::ApplyStripeRefund;
@@ -494,6 +495,12 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             if ($event->{type} eq 'payment_intent.succeeded') {
                 $self->_process_payment_intent_succeeded($db, $event,
                     \$superseded, \$continue_run);
+            }
+            elsif ($event->{type} eq 'customer.subscription.deleted') {
+                # A metered $0 subscription cancelled outside the job (the dashboard, say): record the
+                # end Stripe reports, and the next sweep makes a new one for an entitlement still in effect.
+                # Any other subscription is acknowledged, not acted on.
+                Registry::DAO::Entitlement->record_meter_subscription_deleted( $db, $event->{data}{object} // {} );
             }
             else {
                 # Revenue share bills no tenant by subscription, so tenant

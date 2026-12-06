@@ -165,6 +165,11 @@ class Registry::Service::Stripe {
         return $self->_request_async('POST', 'customers', \%p, $ik);
     }
     
+    # Search is eventually consistent; a lookup before a create, never a lock.
+    method search_customers_async($params) {
+        return $self->_request_async('GET', 'customers/search', $params);
+    }
+
     method retrieve_customer_async($customer_id) {
         return $self->_request_async('GET', "customers/$customer_id");
     }
@@ -210,6 +215,16 @@ class Registry::Service::Stripe {
         return $self->_request_async('POST', 'subscriptions', \%p, $ik);
     }
     
+    method list_subscriptions_async($params = {}) {
+        return $self->_request_async('GET', 'subscriptions', $params);
+    }
+
+    method create_subscription_item_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'subscription_items', \%p, $ik);
+    }
+
     method retrieve_subscription_async($subscription_id, $params = {}) {
         return $self->_request_async('GET', "subscriptions/$subscription_id", $params);
     }

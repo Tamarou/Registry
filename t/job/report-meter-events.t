@@ -77,6 +77,8 @@ my ( @posted, @accounts );
         Mojo::Promise->resolve( { id => 'mtr_' . $p->{event_name}, status => 'active' } ) };
     local *Registry::Service::Stripe::list_prices_async          = sub { Mojo::Promise->resolve( { data => [] } ) };    # no price holds the lookup key yet
     local *Registry::Service::Stripe::create_price_async         = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'price_' . ++$n } ) };
+    local *Registry::Service::Stripe::search_customers_async     = sub { Mojo::Promise->resolve( { data => [] } ) };    # Stripe holds no customer or subscription yet
+    local *Registry::Service::Stripe::list_subscriptions_async   = sub { Mojo::Promise->resolve( { data => [], has_more => 0 } ) };
     local *Registry::Service::Stripe::create_customer_async      = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
     local *Registry::Service::Stripe::create_subscription_async  = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
     my $post_ok = sub ( $self, $p ) { push @posted, {%$p}; push @accounts, $self->stripe_account // 'platform'; Mojo::Promise->resolve( { identifier => $p->{identifier} } ) };
