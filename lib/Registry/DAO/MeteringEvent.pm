@@ -56,11 +56,12 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
             labels           => { -json => $a{labels} },
             ( map { $_ => $a{$_} } qw( meter_key quantity source_kind source_id ) ),
             ( defined $a{occurred_at} ? ( occurred_at => $a{occurred_at} ) : () ),
-        }, { on_conflict => undef, returning => '*' } )->expand->hash;
+        }, { on_conflict => \'(source_kind, source_id) do nothing', returning => '*' } )->expand->hash;
 
         # A concurrent record of this source waits on the unique key, then does nothing.
         $row //= $db->select( $class->table, '*',
-            { source_kind => $a{source_kind}, source_id => $a{source_id} } )->expand->hash;
+            { source_kind => $a{source_kind}, source_id => $a{source_id} } )->expand->hash
+            // croak "metering event $a{source_kind}/$a{source_id} was neither inserted nor found";
         $tx->commit if $tx;
         return $class->new( $row->%* );
     }

@@ -15,6 +15,10 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'metering_events is append-only: a use is never deleted';
     END IF;
+    -- Once Stripe has the event, what Registry says it reported is fixed.
+    IF OLD.stripe_reported_at IS NOT NULL AND NEW.stripe_reported_at IS DISTINCT FROM OLD.stripe_reported_at THEN
+        RAISE EXCEPTION 'metering_events is append-only: stripe_reported_at cannot change once set';
+    END IF;
     IF (to_jsonb(NEW) - ARRAY['stripe_reported_at', 'stripe_report_error',
             'stripe_first_attempt_at', 'stripe_ambiguous', 'stripe_alerted_at'])
        IS DISTINCT FROM
@@ -24,6 +28,13 @@ BEGIN
         RAISE EXCEPTION 'metering_events is append-only: only its stripe_* columns may change';
     END IF;
     RETURN NEW;
+END;
+$t$ LANGUAGE plpgsql;
+
+-- TRUNCATE fires no row trigger, so it would empty the ledger unseen.
+CREATE FUNCTION registry.metering_events_no_truncate() RETURNS trigger AS $t$
+BEGIN
+    RAISE EXCEPTION 'metering_events is append-only: it cannot be truncated';
 END;
 $t$ LANGUAGE plpgsql;
 
@@ -80,6 +91,11 @@ BEGIN
             CREATE TRIGGER metering_events_append_only
                 BEFORE UPDATE OR DELETE ON %I.metering_events
                 FOR EACH ROW EXECUTE FUNCTION registry.metering_events_append_only()
+        $f$, s);
+        EXECUTE format($f$
+            CREATE TRIGGER metering_events_no_truncate
+                BEFORE TRUNCATE ON %I.metering_events
+                FOR EACH STATEMENT EXECUTE FUNCTION registry.metering_events_no_truncate()
         $f$, s);
     END LOOP;
 END $$;

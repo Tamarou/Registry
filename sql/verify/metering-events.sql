@@ -19,6 +19,9 @@ BEGIN
            OR NOT EXISTS (SELECT 1 FROM pg_trigger
                            WHERE tgrelid = to_regclass(format('%I.metering_events', s))
                              AND tgname = 'metering_events_append_only')
+           OR NOT EXISTS (SELECT 1 FROM pg_trigger
+                           WHERE tgrelid = to_regclass(format('%I.metering_events', s))
+                             AND tgname = 'metering_events_no_truncate')
         THEN
             RAISE EXCEPTION 'schema % lacks the metering ledger or its append-only trigger', s;
         END IF;

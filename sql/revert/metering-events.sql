@@ -26,11 +26,13 @@ BEGIN
         -- A tenant cloned since deploy carries its own copy of the function.
         IF s != 'registry' THEN
             EXECUTE format('DROP FUNCTION IF EXISTS %I.metering_events_append_only()', s);
+            EXECUTE format('DROP FUNCTION IF EXISTS %I.metering_events_no_truncate()', s);
         END IF;
     END LOOP;
 END $$;
 
 DROP FUNCTION registry.metering_events_append_only();
+DROP FUNCTION registry.metering_events_no_truncate();
 
 -- Another holder's entitlement is a sale: refuse loudly, never delete it.
 DO $$

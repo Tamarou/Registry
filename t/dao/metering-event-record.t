@@ -41,8 +41,7 @@ subtest 'a use is recorded once against the entitlement that grants it' => sub {
     my $e1   = Registry::DAO::MeteringEvent->record( $tdb, $args );
     is $e1->holder_tenant_id, $tenant->id, 'the holder is the studio the use happened in';
     like $e1->entitlement_id, qr/\A[0-9a-f-]{36}\z/, 'it has an entitlement';
-    is $e1->entitlement_id, Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->id, "run:$slug" )->id,
-        'the one that grants the resource';
+    is $e1->entitlement_id, $solo->{entitlement}->id, 'the Solo entitlement the studio accepted';
     is $e1->reason, undef, 'so there is no reason';
     is $e1->quantity, 1, 'quantity defaults to 1';
     is_deeply $e1->labels, { workflow => $slug }, 'labels are kept';
@@ -78,6 +77,17 @@ subtest 'rows are append-only' => sub {
     throws_ok { $db->query('DELETE FROM registry.metering_events') } qr/append-only/, 'no delete';
     throws_ok { $db->query('UPDATE registry.metering_events SET quantity = 2') } qr/append-only/, 'no change of quantity';
     lives_ok  { $db->query( 'UPDATE registry.metering_events SET stripe_report_error = ?', 'x' ) } 'a stripe stamp may change';
+    throws_ok { $db->query('TRUNCATE registry.metering_events') } qr/append-only/, 'no truncate';
+    my $id = $uuid->();
+    $db->insert( 'registry.metering_events', { holder_tenant_id => $REGISTRY, meter_key => 'tenant_signups',
+        source_kind => 'tenant', source_id => $id, reason => 'no_resource', quantity => 1,
+        stripe_reported_at => '2026-01-01 00:00:00+00' } );
+    throws_ok { $db->query( 'UPDATE registry.metering_events SET stripe_reported_at = now() WHERE source_id = ?', $id ) }
+        qr/stripe_reported_at/, 'a stripe report cannot change once set';
+    throws_ok { $db->query( 'UPDATE registry.metering_events SET stripe_reported_at = NULL WHERE source_id = ?', $id ) }
+        qr/stripe_reported_at/, 'nor be cleared';
+    lives_ok { $db->query( 'UPDATE registry.metering_events SET stripe_reported_at = stripe_reported_at, stripe_report_error = ? WHERE source_id = ?', 'y', $id ) }
+        'other stamps may still change beside it';
 };
 
 subtest 'record joins the caller transaction' => sub {
@@ -96,7 +106,7 @@ subtest 'registry holds new studio signup to itself' => sub {
 };
 
 subtest 'a quantity of zero is refused' => sub {
-    throws_ok { Registry::DAO::MeteringEvent->record( $db, $use->( quantity => 0 ) ) } qr/quantity/, 'refused';
+    throws_ok { Registry::DAO::MeteringEvent->record( $db, $use->( quantity => 0 ) ) } qr/metering_events_quantity_check/, 'refused';
 };
 
 subtest 'a backfilled row cannot carry a stripe report' => sub {
