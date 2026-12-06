@@ -92,7 +92,7 @@ class Registry::Job::MeterBillingSetup {
             my ( $id, $sub ) = $row->@{qw( entitlement_id stripe_subscription_id )};
             my $stripe   = $client->();
             my $canceled = $stripe->_await( $stripe->cancel_subscription_async( $sub,
-                { _idempotency_key => "registry-meter-subscription-cancel:$id" } ) );
+                { _idempotency_key => "registry-meter-subscription-cancel:$sub" } ) );
             Registry::DAO::Entitlement->mark_meter_subscription_ended( $db, $id, $canceled->{canceled_at} );
         } );
     }
@@ -148,21 +148,38 @@ class Registry::Job::MeterBillingSetup {
             die "entitlement $id has " . @found . " Stripe subscriptions on customer $row->{stripe_customer_id}: "
                 . join( ', ', map { $_->{id} } @found ) . "\n" if @found > 1;
             return Registry::DAO::Entitlement->set_meter_subscription( $db, $id, $found[0]{id} ) if @found;
+            my @prices = $self->uncarried( $db, $stripe, $id, $row->{price_ids} );
+            return unless @prices;    # every meter is carried by a sibling: Stripe refuses a subscription with no items
             my $i   = 0;
             my $sub = $stripe->_await( $stripe->create_subscription_async( {
                 customer                   => $row->{stripe_customer_id},
-                ( map { ( 'items[' . $i++ . '][price]' => $_ ) } $row->{price_ids}->@* ),
+                ( map { ( 'items[' . $i++ . '][price]' => $_ ) } @prices ),
                 'metadata[entitlement_id]' => $id,
-                _idempotency_key           => "registry-meter-subscription:$id",
+                # An ended subscription's replacement has a key of its own: Stripe keeps a key 24 hours and would replay the cancelled one.
+                _idempotency_key           => "registry-meter-subscription:$id" . ( $row->{replaces} ? ":$row->{replaces}" : '' ),
             } ) );
             Registry::DAO::Entitlement->set_meter_subscription( $db, $id, $sub->{id} );
         } );
     }
 
+    # Of $prices, those whose meter key no other live subscription of the holder carries, as Stripe shows it.
+    # Ownership goes by age, but an older entitlement can come back into effect while a newer one holds the
+    # item; this keeps a meter off two live subscriptions whatever the order.
+    method uncarried ( $db, $stripe, $id, $prices ) {
+        my @others = Registry::DAO::Entitlement->other_live_meter_subscriptions( $db, $id )->@*;
+        return @$prices unless @others;
+        my %carried = map { ( $_->{price}{id} // '' ) => 1 }
+            map { @{ $stripe->_await( $stripe->retrieve_subscription_async($_) )->{items}{data} // [] } } @others;
+        my $key     = Registry::DAO::Entitlement->meter_keys_by_price( $db, [ $prices->@*, keys %carried ] );
+        my %taken   = map { ( $key->{$_} => 1 ) } grep { $key->{$_} } keys %carried;
+        return grep { !$taken{ $key->{$_} // '' } } @$prices;
+    }
+
     # When the oldest entitlement with a meter ends, the next-oldest becomes its owner (one item per meter
     # per holder). If that one already has a subscription, the item is added to it, unless Stripe shows the
     # subscription already carries the price. Stripe is read, not our memory of it.
-    # shortcut: one subscription read per candidate per sweep, while an older sibling stays cancelled; store items if that costs.
+    # shortcut: it reads the subscription from Stripe on every sweep, for as long as an older sibling is out of effect
+    # (in practice, for good once one has ended): one call per such entitlement per sweep. Store the items if that costs.
     method add_moved_items ( $db, $client ) {
         my $rows = Registry::DAO::Entitlement->meter_items_possibly_missing($db);
         $self->_each( $rows, sub ($row) {
@@ -170,9 +187,9 @@ class Registry::Job::MeterBillingSetup {
             my $stripe = $client->();
             my $held   = $stripe->_await( $stripe->retrieve_subscription_async($sub) );
             my %has    = map { ( $_->{price}{id} // '' ) => 1 } @{ $held->{items}{data} // [] };
-            for my $price ( grep { !$has{$_} } $row->{price_ids}->@* ) {
+            for my $price ( grep { !$has{$_} } $self->uncarried( $db, $stripe, $id, $row->{price_ids} ) ) {
                 $stripe->_await( $stripe->create_subscription_item_async( {
-                    subscription => $sub, price => $price, _idempotency_key => "registry-meter-item:$id:$price" } ) );
+                    subscription => $sub, price => $price, _idempotency_key => "registry-meter-item:$sub:$price" } ) );
             }
         } );
     }

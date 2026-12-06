@@ -1252,33 +1252,35 @@ their failures. It keeps its units and stays in effect while past due.
 
     # In effect now, a tenant holder with a customer, no live subscription (none yet, or Stripe's end
     # recorded), every meter of its version priced, and at least one meter it owns:
-    # [ { entitlement_id, stripe_customer_id, price_ids (the owned meters' only) } ], oldest first.
+    # [ { entitlement_id, stripe_customer_id, replaces (the ended subscription's id, if any), price_ids (the
+    # owned meters' only) } ], oldest first.
     # Run on the schema $db is on; tenants are registry's.
     sub needing_meter_subscription ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = $class->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
         my $mine      = $owned->();
         return $db->query( qq{
-            SELECT e.id AS entitlement_id, t.stripe_customer_id,
+            SELECT e.id AS entitlement_id, t.stripe_customer_id, e.stripe_subscription_id AS replaces,
                    array_agg(m.stripe_price_id ORDER BY m.meter_key) FILTER (WHERE $mine) AS price_ids
               FROM entitlements e
               JOIN registry.tenants t ON t.id = e.holder_tenant_id
               JOIN offer_version_meters m ON m.offer_version_id = e.offer_version_id
              WHERE $in_effect AND ( e.stripe_subscription_id IS NULL OR e.stripe_subscription_ended_at IS NOT NULL )
                AND t.stripe_customer_id IS NOT NULL AND NOT $sibling_live
-             GROUP BY e.id, e.created_at, t.stripe_customer_id
+             GROUP BY e.id, e.created_at, t.stripe_customer_id, e.stripe_subscription_id
             HAVING bool_and(m.stripe_price_id IS NOT NULL) AND count(*) FILTER (WHERE $mine) > 0
              ORDER BY e.created_at, e.id
         } )->hashes->to_array;
     }
 
-    # In effect, with a live subscription, and owning a meter an older entitlement of the holder had
-    # (its subscription now cancelled): the item may be missing from the subscription.
+    # In effect, with a live subscription, and owning a meter an older entitlement of the holder had that
+    # is no longer in effect, whether or not it ever had a subscription: the item may be missing from it.
     # [ { entitlement_id, stripe_subscription_id, price_ids (those meters') } ], oldest first.
     sub meter_items_possibly_missing ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = $class->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
         my $mine      = $owned->();
+        my $in_effect_o = $class->in_effect_sql( 'o', q{tstzrange(now(), now(), '[]')} );
         return $db->query( qq{
             SELECT e.id AS entitlement_id, e.stripe_subscription_id, array_agg(m.stripe_price_id ORDER BY m.meter_key) AS price_ids
               FROM entitlements e
@@ -1289,13 +1291,14 @@ their failures. It keeps its units and stays in effect while past due.
                AND EXISTS (SELECT 1 FROM entitlements o
                              JOIN offer_version_meters om ON om.offer_version_id = o.offer_version_id AND om.meter_key = m.meter_key
                             WHERE o.holder_tenant_id = e.holder_tenant_id AND (o.created_at, o.id) < (e.created_at, e.id)
-                              AND o.stripe_subscription_ended_at IS NOT NULL)
+                              AND NOT $in_effect_o)
              GROUP BY e.id, e.created_at
              ORDER BY e.created_at, e.id
         } )->hashes->to_array;
     }
 
-    # Records the subscription Stripe returned. A live id is never replaced: a second, different one dies.
+    # Records the subscription Stripe returned. A live id is never replaced: a second, different one dies,
+    # and so does the id of the one already recorded as ended (Stripe replayed it; it is no new subscription).
     # One whose end is recorded (cancelled in Stripe, not by us) is replaced, and the end cleared.
     sub set_meter_subscription ( $class, $db, $id, $subscription_id ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -1306,8 +1309,25 @@ their failures. It keeps its units and stays in effect while past due.
         }, $subscription_id, $id, $subscription_id )->rows;
         croak "entitlement $id already has a different Stripe subscription"
             unless $db->update( 'entitlements', { stripe_subscription_id => $subscription_id },
-                { id => $id, -or => [ { stripe_subscription_id => undef }, { stripe_subscription_id => $subscription_id } ] } )->rows;
+                { id => $id, -or => [ { stripe_subscription_id => undef },
+                                      { stripe_subscription_id => $subscription_id, stripe_subscription_ended_at => undef } ] } )->rows;
         return $subscription_id;
+    }
+
+    # The ids of the live meter subscriptions the holder of entitlement $id has on its other entitlements.
+    sub other_live_meter_subscriptions ( $class, $db, $id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT x.stripe_subscription_id FROM entitlements x JOIN entitlements e ON e.holder_tenant_id = x.holder_tenant_id
+             WHERE e.id = ? AND x.id <> e.id AND x.stripe_subscription_id IS NOT NULL AND x.stripe_subscription_ended_at IS NULL
+        }, $id )->arrays->map( sub { $_->[0] } )->to_array;
+    }
+
+    # { stripe price id => meter key } for those of $prices that are a version's meter prices.
+    sub meter_keys_by_price ( $class, $db, $prices ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return {} unless @$prices;
+        return { map { @$_ } $db->query( q{SELECT DISTINCT stripe_price_id, meter_key FROM offer_version_meters WHERE stripe_price_id = ANY(?)}, $prices )->arrays->each };
     }
 
     # Stripe says subscription $sub (its object) was deleted. If its metadata names an entitlement whose stored

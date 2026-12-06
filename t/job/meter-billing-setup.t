@@ -92,20 +92,26 @@ $PAGE = 100;
     local *Registry::Service::Stripe::create_customer_async = sub ( $self, $p ) {
         push @calls, 'create customer'; push @accounts, $self->stripe_account // 'platform';
         push @customers, {%$p}; Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
+    # Stripe keeps an idempotency key 24 hours and answers a repeat of it with the first response, creating nothing.
+    my %replayed;
     local *Registry::Service::Stripe::create_subscription_async = sub ( $self, $p ) {
+        return Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} } ) if defined $p->{_idempotency_key} && $replayed{ $p->{_idempotency_key} };
         push @calls, 'create subscription'; push @accounts, $self->stripe_account // 'platform';
         push @subs, {%$p}; $sub_items{ 'sub_' . ( $sn + 1 ) } = [ map { $p->{$_} } grep { /^items/ } sort keys %$p ];
-        Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
+        Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} // '' } = { id => 'sub_' . ++$sn, status => 'active' } ) };
     # What Stripe holds on a subscription: its prices, as the creates and item adds left them.
     local *Registry::Service::Stripe::retrieve_subscription_async = sub ( $self, $id, $q = {} ) {
         push @retrieves, $id;
         Mojo::Promise->resolve( { id => $id, items => { data => [ map { { price => { id => $_ } } } ( $sub_items{$id} // [] )->@* ] } } ) };
     local *Registry::Service::Stripe::create_subscription_item_async = sub ( $self, $p ) {
+        return Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} } ) if $replayed{ $p->{_idempotency_key} };
         push @calls, 'create item'; push @item_calls, {%$p}; push @{ $sub_items{ $p->{subscription} } }, $p->{price};
-        Mojo::Promise->resolve( { id => 'si_' . @item_calls } ) };
+        Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} } = { id => 'si_' . @item_calls } ) };
     local *Registry::Service::Stripe::cancel_subscription_async = sub ( $self, $id, $p = {} ) {
+        return Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} } ) if defined $p->{_idempotency_key} && $replayed{ $p->{_idempotency_key} };
         push @calls, "cancel $id"; push @accounts, $self->stripe_account // 'platform';
-        push @cancels, { id => $id, %$p }; Mojo::Promise->resolve( { id => $id, status => 'canceled', canceled_at => 1_800_000_000 } ) };
+        push @cancels, { id => $id, %$p };
+        Mojo::Promise->resolve( $replayed{ $p->{_idempotency_key} // '' } = { id => $id, status => 'canceled', canceled_at => 1_800_000_000 } ) };
 
     subtest 'solo v5 meters get a stripe meter and a $0 metered price, once' => sub {
         my $info = run_task('meter_billing_setup');
@@ -324,7 +330,7 @@ $PAGE = 100;
         my $info = run_task('meter_billing_setup');
         is $info->{state}, 'finished', 'finished' or diag explain $info;
         is_deeply \@calls, [ 'cancel sub_1', 'create subscription' ], 'cancelled first';
-        is $cancels[0]{_idempotency_key}, 'registry-meter-subscription-cancel:' . $old->id, 'the cancel is keyed';
+        is $cancels[0]{_idempotency_key}, 'registry-meter-subscription-cancel:' . $cancels[0]{id}, 'the cancel is keyed by the subscription';
         my ( $was, $now ) = entitlements_of($holder);
         ok $db->query( 'SELECT stripe_subscription_ended_at IS NOT NULL FROM registry.entitlements WHERE id = ?', $was->id )->array->[0],
             'the end is stored';
@@ -471,6 +477,12 @@ $PAGE = 100;
         is $now->stripe_subscription_ended_at, undef, 'live, with no end';
         run_task('meter_billing_setup');
         is scalar( grep { $_->{customer} eq 'cus_ext' } @subs ), 1, 'and only the one';
+        # Stripe kept the first create's key, so a repeat of it would have answered with the cancelled one.
+        $e->end( $db, 'expired', 'over' );
+        @cancels = ();
+        run_task('meter_billing_setup');
+        is_deeply [ map { $_->{id} } @cancels ], [ $now->stripe_subscription_id ], 'the replacement is itself cancelled, not the first again';
+        ok( ( entitlements_of($h) )[0]->stripe_subscription_ended_at, 'and its end is recorded' );
     };
 
     subtest 'a subscription cancelled outside for an entitlement no longer in effect gets no new one' => sub {
@@ -575,6 +587,70 @@ $PAGE = 100;
         run_task('meter_billing_setup');
         ok !grep( { /^cancel/ } @calls ), 'the one still in effect is not cancelled';
         is_deeply [ live_items($s_new) ], [qw( email_sends workflow_runs )], 'and keeps both items';
+    };
+
+    # test-only: as if the subscription had never been made (the guard lets Stripe's id be set once, so lift it).
+    sub forget_subscription ($e) {
+        $db->query( q{ALTER TABLE registry.entitlements DISABLE TRIGGER entitlements_subscription_guard} );
+        $db->query( q{UPDATE registry.entitlements SET stripe_subscription_id = NULL WHERE id = ?}, $e->id );
+        $db->query( q{ALTER TABLE registry.entitlements ENABLE TRIGGER entitlements_subscription_guard} );
+    }
+    my $n_bare = 0;
+    sub bare_holder () {
+        my $slug  = 'bare' . ++$n_bare;
+        my $admin = Test::Registry::Fixtures::create_user( $test_db->db,
+            { username => "${slug}_admin", name => "$slug Admin", email => "$slug\@meter.test", user_type => 'admin' } );
+        my $tenant = Registry::DAO::Tenant->provision( $db, { name => "Studio $slug", slug => $slug, users => [$admin] } );
+        $found_customers{ $tenant->id } = [ { id => "cus_$slug" } ];
+        return $tenant;
+    }
+
+    subtest 'an older entitlement that never had a subscription passes its meter on when it ends' => sub {
+        my $h  = bare_holder();
+        my $e1 = extra_entitlement( $h, qw( email_sends ) );
+        my $e2 = extra_entitlement( $h, qw( email_sends workflow_runs ) );
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($e2) ) ], ['workflow_runs'], 'the next has the meter the oldest lacks';
+        forget_subscription($e1);    # the oldest's meter had no price, say, so it was never subscribed
+        $e1->end( $db, 'expired', 'over' );
+        @item_calls = ();
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($e2) ) ], [qw( email_sends workflow_runs )], 'the item moves to it all the same';
+    };
+
+    subtest 'a meter the owner of which lost nothing is not added to another subscription' => sub {
+        my $h  = bare_holder();
+        my $e1 = extra_entitlement( $h, qw( email_sends ) );
+        my $e2 = extra_entitlement( $h, qw( email_sends ) );
+        my $e3 = extra_entitlement( $h, qw( email_sends workflow_runs ) );
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($e3) ) ], ['workflow_runs'], 'the third has only what is not covered';
+        $e1->end( $db, 'expired', 'over' );
+        @item_calls = ();
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($e2) ) ], ['email_sends'], 'the next-oldest now has the meter';
+        is_deeply [ live_items( sub_of($e3) ) ], ['workflow_runs'], 'and the third, younger, does not gain it';
+        ok !grep( { $_->{subscription} eq sub_of($e3) } @item_calls ), 'no item was added to it';
+        ok !grep( { $_->{entitlement_id} eq $e3->id } Registry::DAO::Entitlement->meter_items_possibly_missing($db)->@* ),
+            'nor is it a candidate for one';
+    };
+
+    subtest 'an older entitlement that comes back into effect takes no meter a live subscription carries' => sub {
+        my $h   = bare_holder();
+        my $old = extra_entitlement( $h, qw( email_sends ) );
+        my $new = extra_entitlement( $h, qw( email_sends workflow_runs ) );
+        run_task('meter_billing_setup');
+        my $away = q{UPDATE entitlements SET in_effect = tstzrange(now() + interval '1 day', now() + interval '2 days') WHERE id = ?};
+        $db->query( $away, $old->id );
+        run_task('meter_billing_setup');
+        is_deeply [ live_items( sub_of($new) ) ], [qw( email_sends workflow_runs )], 'while it was away the meter moved to the newer';
+        $db->query( q{UPDATE entitlements SET in_effect = tstzrange(now() - interval '1 day', NULL) WHERE id = ?}, $old->id );
+        @subs = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        ok !grep( { $_->{customer} eq 'cus_' . ( $h->slug ) } @subs ), 'no subscription is made for it, its only meter being carried';
+        is_deeply [ live_items( sub_of($new) ) ], [qw( email_sends workflow_runs )], 'the item stays where it is';
+        $old->end( $db, 'expired', 'test over' );    # a later subtest re-prices every meter, which would look new to it
     };
 
     subtest 'the job knows the Minion it was registered with' => sub {
