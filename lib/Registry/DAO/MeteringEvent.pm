@@ -195,7 +195,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # Claims a use for one post, right before it: false when it is reported already, or an earlier attempt
     # may have landed and is past 20 hours (Stripe's dedupe window). Otherwise the use is marked ambiguous
     # until Stripe answers, so a post whose outcome is never stamped (a crash) stays capped too, and
-    # its first attempt is stamped once. Returns { was_ambiguous }, which a clear refusal restores.
+    # its first attempt is stamped once. Returns { was_ambiguous, token }: what the use was before, and a token
+    # for this claim (the row's xmin, which every later claim changes), which a clear refusal hands back.
     sub mark_attempted ( $class, $db, $id ) {
         $db = $db->db if $db isa Registry::DAO;
         my $row = $db->query( <<~'SQL', $id )->hash or return undef;
@@ -205,9 +206,9 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
               FROM o
              WHERE e.id = o.id AND e.stripe_reported_at IS NULL
                AND (NOT e.stripe_ambiguous OR e.stripe_first_attempt_at > now() - interval '20 hours')
-            RETURNING o.was
+            RETURNING o.was, e.xmin::text AS token
             SQL
-        return { was_ambiguous => $row->{was} ? 1 : 0 };
+        return { was_ambiguous => $row->{was} ? 1 : 0, token => $row->{token} };
     }
 
     sub mark_reported ( $class, $db, $id ) {
@@ -216,12 +217,17 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
             { id => $id, stripe_reported_at => undef } );
     }
 
-    # A clear refusal means this attempt did not land, so the claim's ambiguity is lifted (back to
-    # $was_ambiguous, what an earlier attempt left) and the use is retried without the 20-hour cap.
-    sub mark_refused ( $class, $db, $id, $error, $was_ambiguous = 0 ) {
+    # A clear refusal means this attempt did not land, so the claim's ambiguity is lifted (back to what the
+    # claim found) and the use is retried without the 20-hour cap. Only while $claim is still the latest
+    # claim: if another has been made since, its post may have landed, and the ambiguity stays.
+    sub mark_refused ( $class, $db, $id, $error, $claim = { was_ambiguous => 0, token => '' } ) {
         $db = $db->db if $db isa Registry::DAO;
-        $db->update( $class->table, { stripe_report_error => $error, stripe_ambiguous => $was_ambiguous ? 1 : 0 },
-            { id => $id, stripe_reported_at => undef } );
+        $db->query( <<~'SQL', $error, $claim->{token}, $claim->{was_ambiguous} ? 1 : 0, $id );
+            UPDATE registry.metering_events
+               SET stripe_report_error = ?,
+                   stripe_ambiguous = CASE WHEN xmin::text = ?::text THEN ?::boolean ELSE stripe_ambiguous END
+             WHERE id = ? AND stripe_reported_at IS NULL
+            SQL
     }
 
     sub mark_ambiguous ( $class, $db, $id, $error ) {

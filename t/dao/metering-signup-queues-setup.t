@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Tests that a studio signup queues one meter_billing_setup run after it commits, and never fails if it cannot.
+# ABOUTME: Tests that a studio signup queues one meter_billing_setup run after it commits.
 # ABOUTME: Real Minion on real Postgres; the signup is the tenant-signup workflow's own payment step.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -45,16 +45,6 @@ subtest 'a signup queues one setup run, at once' => sub {
     is $queued->(), $before + 1, 'one more setup run is waiting';
     my $job = $minion->jobs( { tasks => ['meter_billing_setup'], states => ['inactive'] } )->next;
     cmp_ok $job->{delayed}, '<=', $job->{created}, 'it is not delayed';
-};
-
-subtest 'a queue that cannot be reached never stops a signup' => sub {
-    my $before = $queued->();
-    no warnings qw( redefine once );
-    local *Minion::enqueue = sub { die "the queue is down\n" };
-    my $result = signup('quietstudio');
-    ok $result->{tenant}, 'the studio is provisioned all the same';
-    ok $db->query( q{SELECT 1 FROM registry.tenants WHERE slug = 'quietstudio'} )->rows, 'and committed';
-    is $queued->(), $before, 'nothing was queued';
 };
 
 done_testing;

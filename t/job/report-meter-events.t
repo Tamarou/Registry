@@ -7,15 +7,17 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use experimental 'defer';
 use Mojo::Promise;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( import_all_workflows );
-use Test::Registry::SoloVersion qw( accept_solo );
+use Test::Registry::SoloVersion qw( accept_solo publish_solo_version );
 use Registry::DAO::Offer;
 use Registry::DAO::OfferVersion;
 use Registry::DAO::MeteringEvent;
+use Registry::DAO::Entitlement;
 use Registry::DAO::Tenant;
 use Registry::PriceOps::PlatformTerms;
 
@@ -285,31 +287,66 @@ my ( @posted, @accounts );
 
     subtest 'a database failure after a successful post is not counted ambiguous' => sub {
         my $use = record('metered');
-        no warnings 'redefine';
-        my $real = \&Registry::DAO::MeteringEvent::mark_reported;
-        local *Registry::DAO::MeteringEvent::mark_reported = sub { die "the database went away\n" };
+        my $broken = 0;
+        # The database refuses to stamp a report: a real constraint, put there by the first post and always dropped.
+        defer { $db->query( q{ALTER TABLE registry.metering_events DROP CONSTRAINT IF EXISTS t_no_report} ) if $broken }
+        local *Registry::Service::Stripe::create_meter_event_async = sub ( $self, $p ) {
+            $db->query( q{ALTER TABLE registry.metering_events ADD CONSTRAINT t_no_report CHECK (stripe_reported_at IS NULL) NOT VALID} );
+            $broken = 1;
+            Mojo::Promise->resolve( {} );
+        };
         my $info = run_task('report_meter_events');
         is $info->{state}, 'failed', 'the sweep fails loudly';
-        local *Registry::DAO::MeteringEvent::mark_reported = $real;
-        # The claim stays: Stripe may hold it, so it is capped, not forgotten.
-        ok row( $use->id )->{stripe_ambiguous}, 'left claimed';
+        $db->query( q{ALTER TABLE registry.metering_events DROP CONSTRAINT t_no_report} );
+        $broken = 0;
+        ok row( $use->id )->{stripe_ambiguous}, 'left claimed, so capped as ambiguous';
         is row( $use->id )->{stripe_report_error}, undef, 'with no Stripe error stamped on it';
+        ok !row( $use->id )->{stripe_reported_at}, 'and not reported';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
+    };
+
+    subtest 'a refusal does not lift the ambiguity another claim has since made' => sub {
+        my $use = record('metered');
+        my $mine = Registry::DAO::MeteringEvent->mark_attempted( $db, $use->id );
+        ok !$mine->{was_ambiguous}, 'the first claim found it clean';
+        my $theirs = Registry::DAO::MeteringEvent->mark_attempted( $db, $use->id );
+        ok $theirs->{was_ambiguous}, 'a second claim finds the first\'s';
+        Registry::DAO::MeteringEvent->mark_refused( $db, $use->id, 'Stripe invalid_request_error: No such customer', $mine );
+        ok row( $use->id )->{stripe_ambiguous}, 'the first claim\'s refusal leaves it ambiguous: the second post may have landed';
+        like row( $use->id )->{stripe_report_error}, qr/No such customer/, 'though its error is stamped';
+        Registry::DAO::MeteringEvent->mark_refused( $db, $use->id, 'Stripe invalid_request_error: No such customer', $theirs );
+        ok row( $use->id )->{stripe_ambiguous}, 'and the latest claim restores what it found, which was ambiguous';
+        $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
+    };
+
+    subtest 'a crash, then a claim, then a refusal leaves the use ambiguous and capped' => sub {
+        my $use = record('metered');
+        Registry::DAO::MeteringEvent->mark_attempted( $db, $use->id );    # the crash: claimed, never answered
+        {
+            local *Registry::Service::Stripe::create_meter_event_async = $reject_with->('Stripe invalid_request_error: No such customer');
+            run_task('report_meter_events');
+        }
+        ok row( $use->id )->{stripe_ambiguous}, 'the refusal cannot lift what the crashed post may have done';
+        $db->query( q{UPDATE registry.metering_events SET stripe_first_attempt_at = now() - interval '21 hours' WHERE id = ?}, $use->id );
+        is_deeply due_ids(), [], 'so past 20 hours it is parked';
         $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
     };
 
     subtest 'a meter row with no price yet posts nothing' => sub {
-        my $use = record('metered');
-        my $saved = $db->query( q{SELECT offer_version_id, meter_key, stripe_meter_id, stripe_price_id FROM registry.offer_version_meters
-                                   WHERE stripe_price_id IS NOT NULL} )->hashes->to_array;
-        $db->query( q{ALTER TABLE registry.offer_version_meters DISABLE TRIGGER offer_version_meters_guard} );
-        $db->query( q{UPDATE registry.offer_version_meters SET stripe_price_id = NULL} );
+        publish_solo_version( $db, 0.03 );    # its meters have no Stripe price until the setup sweep makes them
+        my $fresh = new_holder('unpriced');
+        my $ent   = ( Registry::DAO::Entitlement->find( $db, { holder_tenant_id => $fresh->id } ) )[0];
+        # A customer and a subscription made by hand, so only the missing price keeps its use back.
+        Registry::DAO::Tenant->find( $db, { slug => 'unpriced' } )->set_stripe_customer_id( $db, 'cus_unpriced' );
+        Registry::DAO::Entitlement->set_meter_subscription( $db, $ent->id, 'sub_unpriced' );
+        my $use = record( 'unpriced', labels => { workflow => 'session-checkout', started_by => 'staff' } );    # the label the version's meter asks for
+        is $db->query( q{SELECT count(*) FROM registry.offer_version_meters WHERE offer_version_id = ? AND stripe_price_id IS NULL},
+            $ent->offer_version_id )->array->[0], 1, 'its version\'s meter has no price';
         is_deeply due_ids(), [], 'not due';
         @posted = ();
         run_task('report_meter_events');
         is_deeply \@posted, [], 'not posted';
-        $db->query( q{UPDATE registry.offer_version_meters SET stripe_price_id = ? WHERE offer_version_id = ? AND meter_key = ?},
-            @$_{qw( stripe_price_id offer_version_id meter_key )} ) for @$saved;
-        $db->query( q{ALTER TABLE registry.offer_version_meters ENABLE TRIGGER offer_version_meters_guard} );
+        run_task('meter_billing_setup');
         is_deeply due_ids(), [ $use->id ], 'due once priced';
         $db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE stripe_reported_at IS NULL AND id = ?}, $use->id );
     };

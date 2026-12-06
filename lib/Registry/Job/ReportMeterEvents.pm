@@ -42,7 +42,7 @@ class Registry::Job::ReportMeterEvents {
             # Outside the try: a database failure here is the database's, not Stripe's, and dies loudly.
             # The claim stays, so the use is capped as if ambiguous, never forgotten.
             if ( $kind eq 'reported' ) { Registry::DAO::MeteringEvent->mark_reported( $db, $id ) }
-            elsif ( $kind eq 'refused' ) { Registry::DAO::MeteringEvent->mark_refused( $db, $id, $error, $claim->{was_ambiguous} ) }
+            elsif ( $kind eq 'refused' ) { Registry::DAO::MeteringEvent->mark_refused( $db, $id, $error, $claim ) }
             else { Registry::DAO::MeteringEvent->mark_ambiguous( $db, $id, $error ) }
             $count{$kind}++;
         }
