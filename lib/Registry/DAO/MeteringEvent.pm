@@ -67,21 +67,22 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # The in-effect registry entitlement of tenant $holder_tenant_id whose
-    # version grants resource $resource_name, or undef. With several, the
-    # earliest in effect, then by id.
-    # shortcut: $meter_key is not read yet, planner's call 6 puts versions
-    # carrying that meter first; offer_version_meters arrives with Task 6.
+    # version grants resource $resource_name, or undef. With several, those
+    # whose version carries $meter_key first, then the earliest in effect, then
+    # by id.
     sub entitlement_for ( $class, $db, $holder_tenant_id, $resource_name, $meter_key = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
-        my $row = $db->query( <<~"SQL", $holder_tenant_id, $resource_name )->expand->hash;
+        my $row = $db->query( <<~"SQL", $holder_tenant_id, $resource_name, $meter_key )->expand->hash;
             SELECT e.* FROM registry.entitlements e
               JOIN registry.offer_versions v ON v.id = e.offer_version_id
               JOIN registry.resources r      ON r.id = v.resource_id
                   OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
                                WHERE s.offer_version_id = v.id)
              WHERE e.holder_tenant_id = ? AND r.name = ? AND $in_effect
-             ORDER BY lower(e.in_effect), e.id
+             ORDER BY EXISTS (SELECT 1 FROM registry.offer_version_meters m
+                               WHERE m.offer_version_id = v.id AND m.meter_key = ?) DESC,
+                      lower(e.in_effect), e.id
              LIMIT 1
             SQL
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;

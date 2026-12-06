@@ -27,6 +27,7 @@ sub publish_solo_version ( $db, $fraction, @also ) {
     return Registry::DAO::OfferVersion->draft( $db, $solo, {
         resource_ids  => [ @$set, @also ],
         ( map { $_ => $current->$_ } qw( price_cents currency units_per_acceptance per_booking_cap policies ) ),
+        meters        => [ map { +{ $_->%{qw( meter_key labels unit_price_cents currency )} } } $current->meters($db)->@* ],
         payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => $fraction } ],
     } )->publish($db);
 }
