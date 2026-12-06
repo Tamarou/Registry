@@ -9,6 +9,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     use Mojo::JSON qw(decode_json);
     use DateTime;
     use DateTime::Format::Pg;
+    use Registry::DAO::Message;
 
     # Show message center (inbox for parents, compose for staff)
     method index {
@@ -59,7 +60,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         # Programs, sessions and locations to address
         my $choices = Registry::DAO::Message->scope_choices($db);
-        $self->stash( %$choices );
+        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db) );
 
         $self->render(template => 'messages/compose');
     }
@@ -143,6 +144,13 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
             }
         }
         catch ($e) {
+            if ( builtin::blessed($e) && $e isa Registry::DAO::Message::OverAllowance ) {
+                if ($self->accepts('', 'html')) {
+                    $self->flash( error => $e->message, verify_url => '/admin/domains' );
+                    return $self->redirect_to('messages_index');
+                }
+                return $self->render( json => { error => $e->message, verify_url => '/admin/domains' }, status => 422 );
+            }
             if ($self->accepts('', 'html')) {
                 $self->flash(error => "Failed to send message: $e");
                 return $self->redirect_to('messages_index');
@@ -186,6 +194,25 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         );
 
         $self->render(template => 'messages/show');
+    }
+
+    # Cancel a scheduled message not yet sent
+    method cancel {
+        my $user = $self->stash('current_user');
+        return $self->render(status => 401, text => 'Unauthorized') unless $user;
+        return $self->render(status => 403, text => 'Forbidden')
+            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+
+        my $db = $self->dao($self->stash('tenant'))->db;
+        my $message = Registry::DAO::Message->find($db, { id => $self->param('id') });
+        return $self->render(status => 404, text => 'Message not found') unless $message;
+
+        return $self->render(status => 409, text => 'This message has already been sent or cancelled.')
+            unless $message->cancel($db);
+
+        return $self->render(json => { success => 1 }) if ($self->req->headers->accept // '') =~ m{application/json};
+        $self->flash(success => 'Scheduled message cancelled');
+        return $self->redirect_to('messages_index');
     }
 
     # Mark message as read (AJAX endpoint)
