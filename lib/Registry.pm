@@ -1202,7 +1202,10 @@ class Registry :isa(Mojolicious) {
             $c->render(
                 template => 'platform/usage',
                 status   => 400,
-                error    => $@ =~ s/ at \S+ line \d+\.?\s*\z//sr,
+                # Only the DAO's own messages reach the page; anything else is not ours to show.
+                error    => ( $@ =~ s/ at \S+ line \d+\.?\s*\z//sr ) =~ /\A(?:units must|no such resource|no limit on )/
+                              ? $@ =~ s/ at \S+ line \d+\.?\s*\z//sr
+                              : 'That limit could not be changed.',
                 usage    => Registry::DAO::MeteringEvent->usage_by_tenant($db),
                 limits   => Registry::DAO::MeteringEvent->resource_limits($db),
             );

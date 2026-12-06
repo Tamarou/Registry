@@ -104,6 +104,8 @@ subtest 'the operator changes the daily signup limit' => sub {
         'a refused value changes nothing';
     $t->post_ok( "/platform/usage/limits/$id/no_such_meter" => form => { units => 3 } )->status_is(400)
       ->content_like( qr/no limit/ );
+    $t->post_ok( "/platform/usage/limits/not-a-uuid/tenant_signups" => form => { units => 3 } )->status_is(400)
+      ->content_like( qr/no such resource/ )->content_unlike( qr/DBD::Pg|invalid input syntax/ );
     $t->post_ok( $url => form => { units => 12, csrf_token => '' } )->status_is(403)->content_like(qr/CSRF/);
 
     my $u = Test::Registry::Mojo->new('Registry');

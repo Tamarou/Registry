@@ -27,6 +27,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     # The operator's edit of how many a limit allows, in whole numbers.
     sub set_limit_units ( $class, $db, $resource_id, $meter_key, $units ) {
         $db = $db->db if $db isa Registry::DAO;
+        croak 'no such resource' unless defined $resource_id && $resource_id =~ /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i;
         croak 'units must be a whole number, 0 or more' unless defined $units && $units =~ /\A[0-9]{1,9}\z/;
         $db->query( <<~'SQL', $units, $meter_key, $resource_id )->rows or croak "no limit on $meter_key to set";
             UPDATE resources SET limits = (
