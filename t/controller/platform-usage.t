@@ -13,7 +13,7 @@ use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::MeteringEvent;
-use Test::Registry::Metering qw( backfilled_event );
+use Test::Registry::Metering qw( backfilled_event signups_at );
 use Registry::DAO::Resource;
 use Registry::DAO::Entitlement;
 use Registry::DAO::OfferVersion;
@@ -105,6 +105,42 @@ subtest 'waiting is what due_for_stripe would send' => sub {
     $run->();
     is $waiting->(), 2, 'another eligible use is';
     is scalar Registry::DAO::MeteringEvent->due_for_stripe($db)->@*, 2, 'and due_for_stripe would send those same two';
+};
+
+subtest 'a limit shows what was used in its own window' => sub {
+    my $used = sub ( $resource, $meter ) {
+        ( grep { $_->{resource} eq $resource && $_->{meter} eq $meter } Registry::DAO::MeteringEvent->resource_limits($db)->@* )[0]{used} };
+    my $set  = sub ( $resource, $limits ) { $db->update( 'registry.resources', { limits => { -json => $limits } }, { name => $resource } ) };
+    my $before_midnight = sub ($zone) {    # a minute before today began in $zone
+        $db->query( q{SELECT (((now() AT TIME ZONE ?)::date)::timestamp AT TIME ZONE ? - interval '1 minute')::text}, $zone, $zone )->array->[0] };
+    my $signup = sub ($zone) { [ { meter => 'tenant_signups', counts => 'everyone', units => 10, when_full => 'refuse',
+        period => { kind => 'day', zone => $zone } } ] };
+
+    # A day limit counts today in its own zone: yesterday's last minute is outside, whichever zone.
+    for my $zone ( 'America/New_York', 'Pacific/Kiritimati' ) {
+        $set->( 'new studio signup', $signup->($zone) );
+        my $base = $used->( 'new studio signup', 'tenant_signups' );
+        signups_at( $db, 'now', 2 );
+        signups_at( $db, $before_midnight->($zone), 3 );
+        is $used->( 'new studio signup', 'tenant_signups' ), $base + 2, "$zone: today's two, not the three from just before it began";
+    }
+
+    $studio{pu_gamma} //= $dao->connect_schema('pu_gamma')->db;
+    # No period is all time: a use from 2020 counts.
+    $set->( 'email sending', [ { meter => 'email_sends', counts => 'everyone', units => 5, when_full => 'refuse' } ] );
+    my $base = $used->( 'email sending', 'email_sends' );
+    use_event( 'pu_gamma', 'email_sends', 'email sending', occurred_at => '2020-01-01T00:00:00Z' ) for 1 .. 2;
+    is $used->( 'email sending', 'email_sends' ), $base + 2, 'all time: uses from any date count';
+
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    authenticate_as( $t, $alex );
+    $t->get_ok('/platform/usage')
+      ->text_like( 'tr[data-limit-resource="email sending"] .used', qr/^\d+$/ )
+      ->content_like(qr/<th>Used<\/th>/)->content_unlike(qr/Used today/);
+
+    $set->( 'new studio signup', $signup->('America/New_York') );
+    $set->( 'email sending', [] );
 };
 
 subtest 'the page' => sub {

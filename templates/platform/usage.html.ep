@@ -43,7 +43,7 @@
         <div class="table-scroll">
             <table class="data-table" id="resource-limits">
                 <thead>
-                    <tr><th>Resource</th><th>Meter</th><th>Units</th><th>Period</th><th>Used today</th><th>Change</th></tr>
+                    <tr><th>Resource</th><th>Meter</th><th>Units</th><th>Period</th><th>Used</th><th>Change</th></tr>
                 </thead>
                 <tbody>
                     % for my $l (@limits) {
@@ -52,7 +52,7 @@
                             <td><%= $l->{meter} %></td>
                             <td class="units"><%= $l->{units} %></td>
                             <td class="period"><%= $l->{period} %></td>
-                            <td class="used"><%= defined $l->{used} ? $l->{used} : '-' %></td>
+                            <td class="used"><%= $l->{used} %></td>
                             <td>
                                 <form method="post" action="<%= url_for('platform_usage_limit', resource_id => $l->{resource_id}, meter_key => $l->{meter}) %>">
                                     <div class="form-group">

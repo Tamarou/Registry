@@ -168,11 +168,21 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     sub _limit ( $class, $db, $resource_name, $at ) {
         my $row   = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
         my $limit = $class->_pick_limit( $row ? $row->{limits} : [] ) or return undef;
-        my $zone = $class->_day_zone($limit)
+        $class->_day_zone($limit)
             // croak sprintf( 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time' );
 
+        my $used = $class->_used( $db, $row->{id}, $limit, $at );
+        return { units => $limit->{units}, used => $used };
+    }
+
+    # What $limit of resource $resource_id has used in its own window at $at: the limit's day (see
+    # _limit) for a day period, every use ever for none. Only those two periods exist.
+    sub _used ( $class, $db, $resource_id, $limit, $at ) {
+        my $zone = $class->_day_zone($limit)
+            // return $db->query( 'SELECT coalesce(sum(quantity), 0) FROM registry.metering_events WHERE resource_id = ? AND meter_key = ?',
+                $resource_id, $limit->{meter} )->array->[0];
         my $when = $at eq 'now' ? undef : $at;
-        my $used = $db->query( <<~'SQL', $when, $zone, $row->{id}, $limit->{meter} )->array->[0];
+        return $db->query( <<~'SQL', $when, $zone, $resource_id, $limit->{meter} )->array->[0];
             WITH d AS (
                 SELECT (coalesce($1::timestamptz, now()) AT TIME ZONE $2)::date AS day
             ), bounds AS (
@@ -186,7 +196,6 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
                        AND NOT EXISTS (SELECT 1 FROM registry.waitlist_entries w
                                         WHERE w.resource_id = $3 AND w.state = 'accepted' AND w.tenant_id = e.source_id))
             SQL
-        return { units => $limit->{units}, used => $used };
     }
 
     # The first of $limits that counts everyone, or undef.
@@ -334,18 +343,17 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # Every resource limit, for the operator: [ { resource_id, resource, meter,
-    # units, period, used } ]. `used` is today's count for a day-period limit
-    # that counts everyone, else undef.
+    # units, period, used } ]. `used` is the count in the limit's own window:
+    # today in its zone for a day period, every use for none.
     sub resource_limits ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my @rows;
         for my $r ( $db->query( 'SELECT id, name, limits FROM registry.resources WHERE jsonb_array_length(limits) > 0 ORDER BY name' )->expand->hashes->each ) {
             for my $l ( $r->{limits}->@* ) {
-                my $day = $class->_day_zone($l) && $l == $class->_pick_limit( $r->{limits} );
                 push @rows, {
                     resource_id => $r->{id}, resource => $r->{name}, meter => $l->{meter}, units => $l->{units},
                     period => $l->{period} ? $l->{period}{kind} . ( $l->{period}{zone} ? " ($l->{period}{zone})" : '' ) : 'all time',
-                    used   => $day ? $class->allowance( $db, undef, $r->{name}, {} )->{used} : undef,
+                    used   => $class->_used( $db, $r->{id}, $l, 'now' ),
                 };
             }
         }
