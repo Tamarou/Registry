@@ -63,7 +63,7 @@ sub entitlements_of ($tenant) {
 
 my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, %existing );
 # What Stripe already holds: customers by tenant id, subscriptions by customer id; listed $PAGE at a time.
-my ( %found_customers, %found_subs, @searches, @sublists, $PAGE );
+my ( %found_customers, %found_subs, @searches, @sublists, $PAGE);
 $PAGE = 100;
 {
     no warnings 'redefine';
@@ -441,6 +441,42 @@ $PAGE = 100;
         is_deeply [ map { $_->{starting_after} } @sublists ], [ undef, 'sub_n2' ], 'the second page follows the first\'s last id';
         ok !grep( { $_->{customer} eq 'cus_pg' } @subs ), 'no subscription is created';
         is +( entitlements_of($h) )[0]->stripe_subscription_id, 'sub_late', 'the match on page two is stored';
+    };
+
+    # A subscription cancelled in Stripe's dashboard reaches us as customer.subscription.deleted, which the
+    # webhook records as the end (t/controller/webhook-meter-subscription-deleted.t); here, from that record on.
+    subtest 'a subscription cancelled outside is replaced on the next sweep, while the entitlement is in effect' => sub {
+        my $h = new_holder('extcancel');
+        my ($e) = entitlements_of($h);
+        local $found_customers{ $h->id } = [ { id => 'cus_ext' } ];
+        run_task('meter_billing_setup');
+        my $first = ( entitlements_of($h) )[0]->stripe_subscription_id;
+        like $first, qr/^sub_/, 'a subscription is made';
+        Registry::DAO::Entitlement->record_meter_subscription_deleted( $db, { id => $first, canceled_at => 1_800_000_000, metadata => { entitlement_id => $e->id } } );
+        @subs = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        is scalar( grep { $_->{customer} eq 'cus_ext' } @subs ), 1, 'a new one is made';
+        my $now = ( entitlements_of($h) )[0];
+        isnt $now->stripe_subscription_id, $first, 'and stored in place of the ended one';
+        is $now->stripe_subscription_ended_at, undef, 'live, with no end';
+        run_task('meter_billing_setup');
+        is scalar( grep { $_->{customer} eq 'cus_ext' } @subs ), 1, 'and only the one';
+    };
+
+    subtest 'a subscription cancelled outside for an entitlement no longer in effect gets no new one' => sub {
+        my $h = new_holder('extgone');
+        my ($e) = entitlements_of($h);
+        local $found_customers{ $h->id } = [ { id => 'cus_gone' } ];
+        run_task('meter_billing_setup');
+        my $first = ( entitlements_of($h) )[0]->stripe_subscription_id;
+        Registry::DAO::Entitlement->record_meter_subscription_deleted( $db, { id => $first, canceled_at => 1_800_000_000, metadata => { entitlement_id => $e->id } } );
+        $e->end( $db, 'expired', 'over' );
+        @subs = @calls = ();
+        run_task('meter_billing_setup');
+        ok !grep( { $_->{customer} eq 'cus_gone' } @subs ), 'none is made';
+        ok !grep( { /^cancel/ } @calls ), 'and nothing is cancelled again';
+        is( ( entitlements_of($h) )[0]->stripe_subscription_id, $first, 'the ended one stays as it was' );
     };
 
     subtest 'the job knows the Minion it was registered with' => sub {

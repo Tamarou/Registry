@@ -1245,7 +1245,7 @@ their failures. It keeps its units and stays in effect while past due.
               FROM entitlements e
               JOIN registry.tenants t ON t.id = e.holder_tenant_id
               JOIN offer_version_meters m ON m.offer_version_id = e.offer_version_id
-             WHERE $in_effect AND e.stripe_subscription_id IS NULL AND t.stripe_customer_id IS NOT NULL
+             WHERE $in_effect AND ( e.stripe_subscription_id IS NULL OR e.stripe_subscription_ended_at IS NOT NULL ) AND t.stripe_customer_id IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM entitlements o
                                 WHERE o.holder_tenant_id = e.holder_tenant_id AND o.state <> 'active'
                                   AND o.stripe_subscription_id IS NOT NULL AND o.stripe_subscription_ended_at IS NULL)
@@ -1255,14 +1255,31 @@ their failures. It keeps its units and stays in effect while past due.
         } )->hashes->to_array;
     }
 
-    # Records the subscription Stripe returned. Stripe's id is never replaced: a second, different one dies.
+    # Records the subscription Stripe returned. A live id is never replaced: a second, different one dies.
+    # One whose end is recorded (cancelled in Stripe, not by us) is replaced, and the end cleared.
     sub set_meter_subscription ( $class, $db, $id, $subscription_id ) {
         $db = $db->db if $db isa Registry::DAO;
         die "Stripe returned no subscription id for entitlement $id\n" unless length( $subscription_id // '' );
+        return $subscription_id if $db->query( q{
+            UPDATE entitlements SET stripe_subscription_id = ?, stripe_subscription_ended_at = NULL
+             WHERE id = ? AND state = 'active' AND stripe_subscription_ended_at IS NOT NULL AND stripe_subscription_id <> ?
+        }, $subscription_id, $id, $subscription_id )->rows;
         croak "entitlement $id already has a different Stripe subscription"
             unless $db->update( 'entitlements', { stripe_subscription_id => $subscription_id },
                 { id => $id, -or => [ { stripe_subscription_id => undef }, { stripe_subscription_id => $subscription_id } ] } )->rows;
         return $subscription_id;
+    }
+
+    # Stripe says subscription $sub (its object) was deleted. If its metadata names an entitlement whose stored
+    # subscription it is, the end Stripe reports is recorded; anything else is none of ours and is left alone.
+    sub record_meter_subscription_deleted ( $class, $db, $sub ) {
+        my $id = $sub->{metadata}{entitlement_id} // '';
+        return 0 unless !ref $id && $id =~ /\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i && length( $sub->{id} // '' );
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            UPDATE entitlements SET stripe_subscription_ended_at = coalesce(to_timestamp(?::double precision), now())
+             WHERE id = ? AND stripe_subscription_id = ? AND stripe_subscription_ended_at IS NULL
+        }, $sub->{canceled_at} // $sub->{ended_at}, $id, $sub->{id} )->rows;
     }
 
     # Ended entitlements whose subscription Stripe may still hold live:
