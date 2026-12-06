@@ -21,6 +21,8 @@ package Registry::Job::Recurring {
         waitlist_offers      => { delay => 300,  priority => 6 },
         # Gives each published version's meters a Stripe meter and a $0 price.
         meter_billing_setup  => { delay => 300,  priority => 5 },
+        # Tells Stripe once of each metered use, and alarms before one is too old to tell.
+        report_meter_events  => { delay => 300,  priority => 5 },
     );
 
     sub tasks ($class) { sort keys %SWEEP }
