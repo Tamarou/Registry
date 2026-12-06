@@ -238,13 +238,18 @@ their failures. It keeps its units and stays in effect while past due.
         require Registry::DAO::Tenant;
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => $tenant_slug } ) or return 0;
         return 1 if $class->may_run( $db, $tenant->id, $slug );
-        # Trimmed and case-folded, so `Program-Creation` is registry's
-        # program-creation, never the tenant's own.
-        return 0 if $db->query( q{
+        return 0 if $class->registry_has_workflow( $db, $slug );
+        return $class->may_run( $db, $tenant->id, 'workflow-creation' );
+    }
+
+    # Does registry have a workflow called $slug? Trimmed and case-folded, so
+    # `Program-Creation` is registry's program-creation, never the tenant's own.
+    sub registry_has_workflow ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
             SELECT 1 FROM registry.workflows
              WHERE lower(regexp_replace(slug, '^\s+|\s+$', '', 'g')) = lower(regexp_replace(?, '^\s+|\s+$', '', 'g'))
-        }, $slug // '' )->rows;
-        return $class->may_run( $db, $tenant->id, 'workflow-creation' );
+        }, $slug // '' )->rows ? 1 : 0;
     }
 
     # The one in-effect rule, as SQL over entitlement row $e (an alias or table

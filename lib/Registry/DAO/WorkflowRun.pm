@@ -5,6 +5,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Mojo::JSON    qw(to_json);
     use Mojo::Promise ();
     use Carp          qw( croak );
+    use Registry::DAO::Entitlement;
+    use Registry::DAO::MeteringEvent;
 
     field $id :param      = 0;
     field $user_id :param = 0;
@@ -18,14 +20,34 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     sub table { 'workflow_runs' }
 
+    # Every run is a metered use (ADR step 9): recorded against the run right
+    # that admits its workflow, with who started it. started_by is not a column;
+    # runs no request starts (jobs, webhooks) are anonymous.
     sub create ( $class, $db, $data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $started_by = delete $data->{started_by} // 'anonymous';
+        croak "started_by must be staff, parent or anonymous, not '$started_by'"
+            unless grep { $_ eq $started_by } qw( staff parent anonymous );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+
         # Handle JSON fields like data
         for my $field (qw(data)) {
             next unless exists $data->{$field};
             $data->{$field} = { -json => $data->{$field} };
         }
-        
-        $class->SUPER::create( $db, $data );
+
+        my $run  = $class->SUPER::create( $db, $data );
+        my $slug = $db->select( 'workflows', 'slug', { id => $run->workflow_id } )->array->[0];
+        Registry::DAO::MeteringEvent->record( $db, {
+            meter_key   => 'workflow_runs',
+            resource    => Registry::DAO::Entitlement->registry_has_workflow( $db, $slug )
+                               ? "run:$slug" : 'run:workflow-creation',
+            source_kind => 'workflow_run',
+            source_id   => $run->id,
+            labels      => { workflow => $slug, started_by => $started_by },
+        } );
+        $tx->commit if $tx;
+        return $run;
     }
 
     method id()   { $id }
