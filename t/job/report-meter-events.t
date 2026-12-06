@@ -75,6 +75,7 @@ my ( @posted, @accounts );
     local *Registry::Service::Stripe::list_billing_meters_async  = sub { Mojo::Promise->resolve( { data => [] } ) };
     local *Registry::Service::Stripe::create_billing_meter_async = sub ( $self, $p ) {
         Mojo::Promise->resolve( { id => 'mtr_' . $p->{event_name}, status => 'active' } ) };
+    local *Registry::Service::Stripe::list_prices_async          = sub { Mojo::Promise->resolve( { data => [] } ) };    # no price holds the lookup key yet
     local *Registry::Service::Stripe::create_price_async         = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'price_' . ++$n } ) };
     local *Registry::Service::Stripe::create_customer_async      = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
     local *Registry::Service::Stripe::create_subscription_async  = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
