@@ -368,6 +368,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # The signup is registry's use of its own `new studio signup`, recorded
         # in the transaction that inserts the tenant so a rollback records
         # nothing. Only the tenant id is kept: the address stays on the tenant.
+        # The holder is registry because Tenant->provision resets search_path.
         Registry::DAO::MeteringEvent->record( $db, {
             meter_key => 'tenant_signups', resource => 'new studio signup',
             source_kind => 'tenant', source_id => $tenant->id,
