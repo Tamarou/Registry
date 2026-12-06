@@ -78,6 +78,18 @@ subtest 'joining queues the email to the bare address, once per person' => sub {
         'a resource with no waitlist limit takes no one';
 };
 
+subtest 'a name, address and studio name lose their surrounding whitespace' => sub {
+    my $e = join_signup( { resource_id => $signup_id, name => " Tess\t", email => "  tess\@wait.test \n", studio_name => '  Tess Tiles ' } );
+    is $e->email, 'tess@wait.test', 'the address is stored trimmed';
+    is $e->name, 'Tess', 'and the name';
+    is $e->studio_name, 'Tess Tiles', 'and the studio name';
+    is join_signup( { resource_id => $signup_id, name => 'Tess', email => 'TESS@wait.test ', studio_name => 'x' } ), undef,
+        'a padded repeat is still the same person waiting';
+    throws_ok { join_signup( { resource_id => $signup_id, name => '   ', email => 'e@wait.test', studio_name => 'x' } ) } qr/is needed/,
+        'a name of only whitespace is no name';
+    $db->query( q{DELETE FROM waitlist_entries WHERE email = 'tess@wait.test'} );
+};
+
 subtest 'waiting first, oldest first' => sub {
     fill_today();
     is_deeply $WAIT->offer_signup_places( $db, $signup_id ), [], 'nothing is offered while today is full';

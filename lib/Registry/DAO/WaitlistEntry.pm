@@ -231,7 +231,11 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     sub join_signup ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
         $class->_signup_limit( $db, $data->{resource_id} );
-        refuse("$_ is needed to wait for a place") for grep { !length( $data->{$_} // '' ) } qw( name email studio_name );
+        # The form's whitespace is not part of a name or an address.
+        $data = { %$data, map { $_ => ( $data->{$_} // '' ) =~ s/\A\s+|\s+\z//gr } qw( name email studio_name ) };
+        refuse("$_ is needed to wait for a place") for grep { !length $data->{$_} } qw( name email studio_name );
+        require Registry::DAO::Notification;
+        refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::_plain_address( $data->{email} );
         my $tx  = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $row = $db->query( q{
             INSERT INTO waitlist_entries (resource_id, name, email, studio_name) VALUES (?, ?, ?, ?)
@@ -343,6 +347,14 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         return undef unless defined $token && length $token;
         my $row = $db->query( q{SELECT * FROM waitlist_entries WHERE offer_token_hash = ? AND state = 'offered' AND offer_expires_at > now()},
             sha256_hex($token) )->hash;
+        return $row ? $class->new(%$row) : undef;
+    }
+
+    # The entry $id if it is still offered and unexpired, else undef: the place a run carries.
+    sub held_signup_place ( $class, $db, $id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{SELECT * FROM waitlist_entries WHERE id::text = ? AND state = 'offered' AND family_member_id IS NULL AND offer_expires_at > now()},
+            $id // '' )->hash;
         return $row ? $class->new(%$row) : undef;
     }
 
