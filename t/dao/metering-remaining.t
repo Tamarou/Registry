@@ -194,4 +194,12 @@ subtest 'lock_for takes a transaction lock' => sub {
     $tx->commit;
 };
 
+subtest 'Mojo::JSON writes a core boolean as JSON true' => sub {
+    # `use 5.42.0` makes `true` builtin::true, not Mojo::JSON's. Mojo::JSON encodes through
+    # Cpanel::JSON::XS when one is installed, and before 4.38 that wrote a core true as 1,
+    # so labels stored {"bulk": 1} and no allowance matched them (CI's setup-perl ships 4.37).
+    note 'Mojo::JSON encodes with ', Mojo::JSON::JSON_XS() ? "Cpanel::JSON::XS $Cpanel::JSON::XS::VERSION" : "JSON::PP $JSON::PP::VERSION";
+    is Mojo::JSON::to_json( [ true, !!0 ] ), '[true,false]', 'true and false, not 1 and 0';
+};
+
 done_testing;

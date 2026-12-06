@@ -6,7 +6,7 @@ use warnings;
 package Test::Registry::Metering;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( events_for signups_at );
+our @EXPORT_OK = qw( events_for signups_at backfilled_event );
 
 # events_for($db, %filter) -> [ hashref ]: metering_events rows whose columns
 # equal %filter (all of them when empty), each with resource_name from
@@ -31,6 +31,18 @@ sub signups_at ( $db, $when, $n ) {
         Registry::DAO::MeteringEvent->record( $db, { meter_key => 'tenant_signups', resource => 'new studio signup',
             source_kind => 'tenant', source_id => $id, occurred_at => $when } );
         $id } 1 .. $n ];
+}
+
+# backfilled_event($db, $slug, $meter_key, $resource_name) -> the id of a backfilled,
+# ungranted event of tenant $slug, which record cannot make.
+sub backfilled_event ( $db, $slug, $meter_key, $resource_name ) {
+    $db = $db->db if $db isa Registry::DAO;
+    return $db->query( q{
+        INSERT INTO registry.metering_events
+            (holder_tenant_id, resource_id, reason, meter_key, quantity, source_kind, source_id, backfilled)
+        SELECT t.id, r.id, 'no_entitlement', ?, 1, 'notification', gen_random_uuid(), true
+          FROM registry.tenants t, registry.resources r WHERE t.slug = ? AND r.name = ?
+        RETURNING id }, $meter_key, $slug, $resource_name )->array->[0];
 }
 
 1;

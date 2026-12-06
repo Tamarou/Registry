@@ -104,45 +104,54 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return $class->_limit( $db, $resource_name, $at ) unless $entitlement;
 
         require Registry::DAO::OfferVersion;
-        my $holder  = $entitlement->holder_tenant_id // return undef;
+        my $holder = $entitlement->holder_tenant_id // return undef;
         # Read from registry, whichever schema $db is in: a tenant's cloned copy is its own to write.
-        my $version = Registry::DAO::OfferVersion->new(
-            $db->query( 'SELECT * FROM registry.offer_versions WHERE id = ?', $entitlement->offer_version_id )->expand->hash->%* );
-        my $json    = to_json($labels);
-        my ($allowance) = grep { $_->{resource} eq $resource_name
-                && $db->query( 'SELECT ?::jsonb @> ?::jsonb', $json, to_json( $_->{labels} // {} ) )->array->[0] } $version->allowances->@*
+        # The allowance is chosen and its labels used in SQL, from the stored jsonb, so a
+        # Perl that decodes JSON true as a plain 1 cannot change what they match.
+        my $found = $db->query( <<~'SQL', $entitlement->offer_version_id, $resource_name, to_json($labels) )->expand->hash
+            SELECT n - 1 AS idx, a->'units' AS units, coalesce(a->'lifted_by', '[]'::jsonb) AS lifted_by
+              FROM registry.offer_versions v,
+                   jsonb_array_elements(coalesce(v.policies->'allowances', '[]'::jsonb)) WITH ORDINALITY AS t(a, n)
+             WHERE v.id = ? AND a->>'resource' = ? AND ?::jsonb @> coalesce(a->'labels', '{}'::jsonb)
+             ORDER BY n LIMIT 1
+            SQL
             or return undef;
         return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder }, $at ) }
-            ( $allowance->{lifted_by} // [] )->@*;
+            $found->{lifted_by}->@*;
 
-        my $wanted = to_json( $allowance->{labels} // {} );
-        my $used   = $db->query( <<~'SQL', $holder, $resource_name, $wanted )->array->[0];
-            SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e
+        # used and pending are one statement, so one snapshot: an email whose send commits
+        # between two reads would be counted in neither.
+        my $pending = ( $opt{pending} // 1 ) && $resource_name eq 'email sending' ? $class->_pending_sql( $db, $holder ) : '0';
+        my @version = ( $found->{idx}, $entitlement->offer_version_id );
+        my @binds = ( ( $pending eq '0' ? () : ( @version, Registry::DAO::Notification::BULK_TYPES ) ), $holder, $resource_name, @version );
+        my $used = $db->query( <<~"SQL", @binds )->array->[0];
+            SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
               JOIN registry.resources r ON r.id = e.resource_id
-             WHERE e.holder_tenant_id = ? AND r.name = ? AND e.labels @> ?::jsonb
+             WHERE e.holder_tenant_id = ? AND r.name = ?
+               AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM registry.offer_versions v WHERE v.id = ?), '{}'::jsonb)
                AND e.labels @> '{"counts_toward_allowance": true}'
             SQL
-        $used += $class->_pending( $db, $holder, $wanted ) if ( $opt{pending} // 1 ) && $resource_name eq 'email sending';
-        return { units => $allowance->{units}, used => $used };
+        return { units => $found->{units}, used => $used };
     }
 
-    # Bulk mail the holder has queued or scheduled but not sent, if the allowance
-    # counts bulk mail: notifications SendNotifications still tries (unsent, under
-    # 3 days old), and recipients of scheduled messages not yet sent.
-    sub _pending ( $class, $db, $holder, $allowance_labels ) {
-        return 0 unless $db->query( q{SELECT '{"bulk": true}'::jsonb @> ?::jsonb}, $allowance_labels )->array->[0];
-        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return 0;
+    # A scalar subquery for the bulk mail the holder has queued or scheduled but not sent, if the
+    # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
+    # 3 days old), and recipients of scheduled messages not yet sent. Its placeholders are
+    # the allowance's index and version id, then BULK_TYPES; '0' when the holder has no schema.
+    sub _pending_sql ( $class, $db, $holder ) {
+        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
-        my @types  = Registry::DAO::Notification::BULK_TYPES;
-        my $marks  = join ',', ('?') x @types;
-        # Task 10 adds AND cancelled_at IS NULL to the messages count.
-        return $db->query( <<~"SQL", @types )->array->[0];
-            SELECT (SELECT count(*) FROM $schema.notifications
-                     WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
-                       AND created_at > now() - interval '3 days')
-                 + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
-                     WHERE m.message_type IN ('announcement', 'update')
-                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL)
+        my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
+        return <<~"SQL";
+            (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
+                                                                     FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
+                    THEN (SELECT count(*) FROM $schema.notifications
+                           WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
+                             AND created_at > now() - interval '3 days')
+                       + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
+                           WHERE m.message_type IN ('announcement', 'update')
+                             AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL AND m.cancelled_at IS NULL)
+                    ELSE 0 END)
             SQL
     }
 
@@ -209,6 +218,26 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     sub lock_for ( $class, $db, $key ) {
         $db = $db->db if $db isa Registry::DAO;
         $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('metering:' || ?, 0))}, $key );
+    }
+
+    # Every tenant's uses per meter, for the operator: [ { slug, name, meter_key,
+    # total, last_30_days, unreported, parked } ] by slug then meter key. The
+    # ledger is registry's alone, so one query covers every tenant. Backfilled
+    # events are never forwarded, so they are not "unreported".
+    sub usage_by_tenant ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL' )->hashes->to_array;
+            SELECT t.slug, t.name, e.meter_key,
+                   count(*)::int AS total,
+                   (count(*) FILTER (WHERE e.occurred_at > now() - interval '30 days'))::int AS last_30_days,
+                   (count(*) FILTER (WHERE e.stripe_reported_at IS NULL AND NOT e.backfilled))::int AS unreported,
+                   (count(*) FILTER (WHERE e.stripe_ambiguous AND e.stripe_reported_at IS NULL
+                                        AND e.stripe_first_attempt_at <= now() - interval '20 hours'))::int AS parked
+              FROM registry.metering_events e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+             GROUP BY t.slug, t.name, e.meter_key
+             ORDER BY t.slug, e.meter_key
+            SQL
     }
 }
 

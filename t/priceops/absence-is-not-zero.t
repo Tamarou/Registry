@@ -6,6 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::PricingProbe qw( give_tenant_terms with_tenant_plan );
@@ -151,7 +152,8 @@ subtest 'probe never edits solo v1' => sub {
                         JOIN registry.offer_version_payment_plans p ON p.offer_version_id = v.id
                        WHERE v.id = ?}, $SOLO_V1 )->hashes->to_array;
     };
-    my $before = $solo->();
+    my $before  = $solo->();
+    my $current = solo_current_id($db);
 
     my $tenant = connect_ready_tenant('probed_terms');
     hold_solo_v1($tenant);
@@ -163,7 +165,7 @@ subtest 'probe never edits solo v1' => sub {
     is_deeply $solo->(), $before, "Solo v1's terms and publication are unchanged";
     is $db->query( q{SELECT id FROM registry.offer_versions WHERE offer_id = ? AND published_at IS NOT NULL
                        AND superseded_at IS NULL}, $before->[0]{offer_id} )->array->[0],
-        '8f6581c5-d82a-4bc8-146f-5366c29e6a86', "and Solo's current version is still retire-old-workflows'";
+        $current, "and Solo's current version is unchanged";
 };
 
 subtest 'refund reads the stamped versions policy' => sub {

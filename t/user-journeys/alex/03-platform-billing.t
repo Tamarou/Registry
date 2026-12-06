@@ -23,6 +23,7 @@ defer { done_testing };
 
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 
 use Registry::DAO;
 use Registry::PriceOps::PlatformTerms qw( platform_entitlement_terms );
@@ -51,8 +52,8 @@ $dao->import_workflows(['workflows/tenant-signup.yml']);
 my ($signup_wf) = $dao->find(Workflow => { slug => 'tenant-signup' });
 ok $signup_wf, 'tenant-signup workflow present in registry schema';
 
-# retire-old-workflows publishes Solo v4, the platform's one current offer to tenants. See #268.
-my $SOLO_V4 = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+# Solo's current version is the platform's one offer to tenants. See #268.
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 
 # ---------------------------------------------------------------------------
 # App setup: pin the app dao to the registry-context DAO so the workflow
@@ -168,8 +169,8 @@ my $run_data = $run->data;
 # Assertion 1a: the run carries the preselected Solo version as the choice
 # ---------------------------------------------------------------------------
 subtest 'run data carries the chosen offer version' => sub {
-    is $run_data->{selected_offer_version}, $SOLO_V4,
-        'the preselected Solo v4 is the choice carried';
+    is $run_data->{selected_offer_version}, $SOLO_CURRENT,
+        'the preselected current Solo is the choice carried';
 };
 
 # ---------------------------------------------------------------------------
@@ -205,8 +206,8 @@ subtest '#267: tenant holds an entitlement to the published platform offer' => s
     ok $tenant_row, 'provisioned tenant row found';
 
     # The tenant holds an entitlement to the offer on sale.
-    is platform_entitlement_terms( $db, $slug )->{id}, $SOLO_V4,
-        'the tenant holds an entitlement to Solo v4, the offer on sale';
+    is platform_entitlement_terms( $db, $slug )->{id}, $SOLO_CURRENT,
+        'the tenant holds an entitlement to the current Solo version, the offer on sale';
 };
 
 # ---------------------------------------------------------------------------

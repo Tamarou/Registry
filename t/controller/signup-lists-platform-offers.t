@@ -14,6 +14,7 @@ defer { done_testing };
 
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Tenant;
 use Registry::DAO::Offer;
@@ -39,7 +40,7 @@ $dao->current_tenant('registry');
 # The bootstrap seed's fixed ids.
 my $SOLO               = '00000000-0000-0000-0002-000000000001';
 my $SOLO_V1            = '00000000-0000-0000-0003-000000000001';
-my $SOLO_V4            = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+my $SOLO_CURRENT    = solo_current_id($db);    # Solo's current version when this test starts
 my $SELF_OFFER         = '00000000-0000-0000-0003-000000000002';
 my $PAYMENT_PROCESSING = '00000000-0000-0000-0001-000000000001';
 
@@ -111,8 +112,8 @@ sub page_text () {
 
 subtest 'review page lists published offers with solo preselected' => sub {
     to_review();
-    is_deeply_list( choices(), [$SOLO_V4], 'Solo v4 is the one choice' );
-    is checked(), $SOLO_V4, 'and it is preselected';
+    is_deeply_list( choices(), [$SOLO_CURRENT], 'the current Solo is the one choice' );
+    is checked(), $SOLO_CURRENT, 'and it is preselected';
     my $text = page_text();
     like $text, qr/Solo/, 'named from the offer';
     like $text, qr/\$0 a month, 2\.5% of each payment you take/, 'with its terms from the version';

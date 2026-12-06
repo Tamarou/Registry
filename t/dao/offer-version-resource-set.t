@@ -193,14 +193,14 @@ subtest 'a set self offer is the platforms alone' => sub {
     } qr/holder_is_offerer/, 'a tenant may not hold it';
 };
 
-subtest 'email sending in a set lifts the cap' => sub {
+subtest 'a version with no allowance has no limit' => sub {
     my $tenant = new_tenant('bundled_mail');
-    ok defined Registry::Job::SendNotifications->send_allowance( $db, 'bundled_mail' ), 'capped at first';
+    is Registry::Job::SendNotifications->send_allowance( $db, 'bundled_mail' ), 0, 'no grant of email sending: nothing may go';
     my $mail = Registry::DAO::Offer->create( $db, { name => 'Mail bundle' } )
         ->draft( $db, set_terms( [ $EMAIL, unbounded()->id ], price_cents => 0 ) )->publish($db);
     Registry::DAO::Entitlement->create( $db,
         { holder_tenant_id => $tenant->id, offer_version_id => $mail->id, payment_plan_id => 'pay', starts_at => $PAST } );
-    ok !defined Registry::Job::SendNotifications->send_allowance( $db, 'bundled_mail' ), 'uncapped by the set';
+    ok !defined Registry::Job::SendNotifications->send_allowance( $db, 'bundled_mail' ), 'a set granting email sending with no allowance has no limit';
 };
 
 subtest 'truncating a published set refused' => sub {

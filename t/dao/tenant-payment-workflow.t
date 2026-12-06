@@ -5,6 +5,7 @@ use lib qw(lib t/lib);
 use Test::More;
 
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Fixtures;
 use Registry::DAO::WorkflowSteps::TenantPayment;
 use Registry::PriceOps::PlatformTerms qw( platform_offers_to_tenants );
@@ -209,7 +210,7 @@ subtest 'Subscription config follows the run in hand, not the newest run' => sub
         'get_subscription_config prices the run it is handed');
 };
 
-my $SOLO_V4 = '8f6581c5-d82a-4bc8-146f-5366c29e6a86';    # retire-old-workflows'
+my $SOLO_CURRENT = solo_current_id($db);    # Solo's current version when this test starts
 
 # A run that has reached the review page, enough for provisioning to succeed.
 sub signup_run ($slug, %extra) {
@@ -248,7 +249,7 @@ subtest 'signup provisions with no card or subscription' => sub {
     ok !$payment_step->can($_), "the step has no $_"
         for qw( create_setup_intent handle_setup_completion check_stripe_service check_session_validity );
 
-    my $result = $run->process( $db, $payment_step, { offer_version => $SOLO_V4 } );
+    my $result = $run->process( $db, $payment_step, { offer_version => $SOLO_CURRENT } );
     ok $result->{tenant}, 'the tenant is provisioned';
 
     my $data = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data;
@@ -275,7 +276,7 @@ subtest 'client card or subscription fields ignored' => sub {
     } );
 
     my $result = $run->process( $db, $payment_step, {
-        offer_version          => $SOLO_V4,
+        offer_version          => $SOLO_CURRENT,
         collect_payment_method => 1,
         setup_intent_id        => 'seti_client_chosen',
         payment_method_id      => 'pm_client_chosen',

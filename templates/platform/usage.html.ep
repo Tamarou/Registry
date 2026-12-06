@@ -1,0 +1,35 @@
+%# ABOUTME: The operator's view of metered uses: one row per tenant per meter.
+%# ABOUTME: Unreported is what Stripe has not been told; parked is what we have stopped retrying and must look at.
+% layout 'default';
+% title 'Usage';
+% my @rows = @{ stash('usage') || [] };
+
+<div class="container">
+    %= include 'platform/_nav'
+    <h1>Usage</h1>
+
+    % if (!@rows) {
+        <p>No metered uses yet.</p>
+    % } else {
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Tenant</th><th>Meter</th><th>Total</th>
+                    <th>Last 30 days</th><th>Unreported</th><th>Parked</th>
+                </tr>
+            </thead>
+            <tbody>
+                % for my $r (@rows) {
+                    <tr data-slug="<%= $r->{slug} %>" data-meter="<%= $r->{meter_key} %>">
+                        <td><strong><%= $r->{name} %></strong></td>
+                        <td><%= $r->{meter_key} %></td>
+                        <td class="total"><%= $r->{total} %></td>
+                        <td class="last-30-days"><%= $r->{last_30_days} %></td>
+                        <td class="unreported"><%= $r->{unreported} %></td>
+                        <td class="parked"><%= $r->{parked} %></td>
+                    </tr>
+                % }
+            </tbody>
+        </table>
+    % }
+</div>

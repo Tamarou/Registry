@@ -1,10 +1,10 @@
-# ABOUTME: Which version of the platform's terms /terms states, effective 2026-11-26.
+# ABOUTME: Which version of the platform's terms /terms states, effective 2026-12-05.
 # ABOUTME: A booker's agreement records VERSION on the run, and the booking is stamped from it.
 package Registry::Terms;
 use 5.42.0;
 
 # Names the text in templates/terms.html.ep: change it with that text.
-use constant VERSION => '2026-11-26';
+use constant VERSION => '2026-12-05';
 
 # record_agreement($db, $run, $form) -> refusal | undef
 #

@@ -1178,6 +1178,15 @@ class Registry :isa(Mojolicious) {
             );
         } )->name('platform_revenue');
 
+        # Metered uses per tenant and meter, with what Stripe has not been told.
+        $operator->get('/usage')->to( cb => sub ($c) {
+            require Registry::DAO::MeteringEvent;
+            $c->render(
+                template => 'platform/usage',
+                usage    => Registry::DAO::MeteringEvent->usage_by_tenant( $c->dao->db ),
+            );
+        } )->name('platform_usage');
+
         # The runbook queue: #426 step 4. Payments with an unpaid obligation.
         #
         # The increment writer said outright that "the runbook clears it
@@ -1297,6 +1306,7 @@ class Registry :isa(Mojolicious) {
         $r->get('/messages/unread_count')->to('messages#unread_count')->name('messages_unread_count');
         $r->get('/messages/:id')->to('messages#show')->name('messages_show');
         $r->post('/messages/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
+        $r->post('/messages/:id/cancel')->to('messages#cancel')->name('messages_cancel');
 
         # Waitlist routes -- must be declared before the /:workflow catch-all
         # /waitlist/status must be declared before /waitlist/:id, or the literal

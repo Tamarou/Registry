@@ -69,13 +69,14 @@ subtest 'a studio moved to v3 can run the session workflows' => sub {
     ok Registry::DAO::Entitlement->tenant_may_run( $db, 'moved_v3', $_ ), "and may run $_" for @session;
 };
 
-subtest 'a v4 holder holds exactly the workflows v4 grants and no retired one' => sub {
-    is $db->query( 'SELECT version FROM registry.offer_versions WHERE id = ?', $solo )->array->[0], 4, 'Solo is at v4';
+subtest 'a current-Solo holder holds exactly the workflows Solo grants and no retired one' => sub {
+    cmp_ok $db->query( 'SELECT version FROM registry.offer_versions WHERE id = ?', $solo )->array->[0], '>=', 4,
+        'Solo is at v4 or later';
     my $granted = $db->query( q{SELECT w.slug FROM registry.workflows w
                                  JOIN registry.resources r ON r.name = 'run:' || w.slug
                                  JOIN registry.offer_version_resources s ON s.resource_id = r.id AND s.offer_version_id = ?
                                 ORDER BY w.slug}, $solo )->arrays->flatten->to_array;
-    is_deeply copied('moved_v3'), [ grep { !Registry::WorkflowDivergence::never_copied($_) } @$granted ], 'its copies are v4\'s set';
+    is_deeply copied('moved_v3'), [ grep { !Registry::WorkflowDivergence::never_copied($_) } @$granted ], 'its copies are Solo\'s set';
     my %retired = map { $_ => 1 } qw( summer-camp-registration pricing-plan-creation session-creation parent-drop-request
         parent-transfer-request admin-drop-approval admin-transfer-approval drop-request-processing transfer-request-processing );
     is_deeply [ grep { $retired{$_} } copied('moved_v3')->@* ], [], 'none of them is retired';
