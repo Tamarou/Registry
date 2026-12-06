@@ -1,5 +1,5 @@
-# ABOUTME: Recurring Minion sweep that gives each published version's meters a Stripe Billing Meter and a $0 metered price.
-# ABOUTME: Finds or creates the meter by its key, finds or creates the price by its Stripe lookup_key, and stores what Stripe returns.
+# ABOUTME: Recurring Minion sweep that gives each published version's meters a Stripe Billing Meter and a $0 metered price, and each holder its Customer and $0 subscription.
+# ABOUTME: Stripe is the source of truth: each object is found by its key or metadata before it is created, and what Stripe holds is stored.
 use 5.42.0;
 use Object::Pad;
 
@@ -96,10 +96,18 @@ class Registry::Job::MeterBillingSetup {
         } );
     }
 
+    # The Customer Stripe holds for the tenant (by metadata), else a new one. The idempotency key covers a
+    # retry within 24 hours; the lookup covers the retry after, when a lost write-back would otherwise
+    # make a duplicate. Search lags a little, so the two together. Two matches are refused, never chosen between.
     method make_customers ( $db, $client ) {
         my $tenants = Registry::DAO::Tenant->needing_meter_customer($db);
         $self->_each( $tenants, sub ($tenant) {
-            my $stripe   = $client->();
+            my $stripe = $client->();
+            my $found  = $stripe->_await( $stripe->search_customers_async( {
+                query => "metadata['tenant_id']:'" . $tenant->id . "'", limit => 100 } ) )->{data} // [];
+            die 'tenant ' . $tenant->slug . ' has ' . @$found . ' Stripe customers with metadata tenant_id ' . $tenant->id . ': '
+                . join( ', ', map { $_->{id} } @$found ) . "\n" if @$found > 1;
+            return $tenant->set_stripe_customer_id( $db, $found->[0]{id} ) if @$found;
             my $customer = $stripe->_await( $stripe->create_customer_async( {
                 name                  => $tenant->name,
                 'metadata[tenant_id]' => $tenant->id,
@@ -110,15 +118,35 @@ class Registry::Job::MeterBillingSetup {
         } );
     }
 
+    # The subscriptions Stripe holds on the customer for this entitlement, canceled and expired ones left out.
+    method subscriptions_for ( $stripe, $customer, $id ) {
+        my ( @found, $after );
+        while (1) {
+            my $listed = $stripe->_await( $stripe->list_subscriptions_async( {
+                customer => $customer, status => 'all', limit => 100, ( $after ? ( starting_after => $after ) : () ) } ) );
+            my @page = @{ $listed->{data} // [] };
+            push @found, grep { ( $_->{metadata}{entitlement_id} // '' ) eq $id && ( $_->{status} // '' ) !~ /^(?:canceled|incomplete_expired)$/ } @page;
+            last if !$listed->{has_more} || !@page;
+            $after = $page[-1]{id};
+        }
+        return @found;
+    }
+
     # One $0 subscription per entitlement, an item for each of its version's metered prices.
-    # No payment method: at $0 Stripe makes it active without one.
+    # No payment method: at $0 Stripe makes it active without one. As for customers, the one Stripe
+    # already holds for the entitlement (metadata, not canceled or expired) is stored instead of a new one;
+    # two are refused.
     method make_subscriptions ( $db, $client ) {
         my $due = Registry::DAO::Entitlement->needing_meter_subscription($db);
         $self->_each( $due, sub ($row) {
             my $id     = $row->{entitlement_id};
             my $stripe = $client->();
-            my $i      = 0;
-            my $sub    = $stripe->_await( $stripe->create_subscription_async( {
+            my @found  = $self->subscriptions_for( $stripe, $row->{stripe_customer_id}, $id );
+            die "entitlement $id has " . @found . " Stripe subscriptions on customer $row->{stripe_customer_id}: "
+                . join( ', ', map { $_->{id} } @found ) . "\n" if @found > 1;
+            return Registry::DAO::Entitlement->set_meter_subscription( $db, $id, $found[0]{id} ) if @found;
+            my $i   = 0;
+            my $sub = $stripe->_await( $stripe->create_subscription_async( {
                 customer                   => $row->{stripe_customer_id},
                 ( map { ( 'items[' . $i++ . '][price]' => $_ ) } $row->{price_ids}->@* ),
                 'metadata[entitlement_id]' => $id,

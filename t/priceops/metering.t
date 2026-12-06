@@ -293,6 +293,8 @@ subtest 'the uses reach stripe through the stand-in' => sub {
         push @meters, {%$q}; Mojo::Promise->resolve( { id => 'mtr_' . $q->{event_name}, status => 'active' } ) };
     local *Registry::Service::Stripe::list_prices_async          = sub { Mojo::Promise->resolve( { data => [] } ) };    # no price holds the lookup key yet
     local *Registry::Service::Stripe::create_price_async         = sub ( $self, $q ) { push @prices, {%$q}; Mojo::Promise->resolve( { id => 'price_' . ++$p } ) };
+    local *Registry::Service::Stripe::search_customers_async     = sub { Mojo::Promise->resolve( { data => [] } ) };    # Stripe holds no customer or subscription yet
+    local *Registry::Service::Stripe::list_subscriptions_async   = sub { Mojo::Promise->resolve( { data => [], has_more => 0 } ) };
     local *Registry::Service::Stripe::create_customer_async      = sub ( $self, $q ) { push @customers, {%$q}; Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
     local *Registry::Service::Stripe::create_subscription_async  = sub ( $self, $q ) {
         push @subs, {%$q}; Mojo::Promise->resolve( { id => 'sub_' . ++$s, status => 'active' } ) };

@@ -62,6 +62,9 @@ sub entitlements_of ($tenant) {
 }
 
 my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, %existing );
+# What Stripe already holds: customers by tenant id, subscriptions by customer id; listed $PAGE at a time.
+my ( %found_customers, %found_subs, @searches, @sublists, $PAGE );
+$PAGE = 100;
 {
     no warnings 'redefine';
     my $n = 0;
@@ -75,6 +78,16 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     local *Registry::Service::Stripe::create_price_async         = sub ( $self, $p ) {
         push @prices, {%$p}; Mojo::Promise->resolve( { id => 'price_' . ++$n } ) };
     my ( $c, $sn ) = ( 0, 0 );
+    local *Registry::Service::Stripe::search_customers_async = sub ( $self, $q ) {
+        push @searches, {%$q};
+        my ($id) = $q->{query} =~ /^metadata\['tenant_id'\]:'([^']+)'$/ or die "unexpected customer search: $q->{query}";
+        Mojo::Promise->resolve( { data => [ ( $found_customers{$id} // [] )->@* ], has_more => 0 } ) };
+    local *Registry::Service::Stripe::list_subscriptions_async = sub ( $self, $q ) {
+        push @sublists, {%$q};
+        my @all   = ( $found_subs{ $q->{customer} } // [] )->@*;
+        my $from  = defined $q->{starting_after} ? 1 + ( grep { $all[$_]{id} eq $q->{starting_after} } 0 .. $#all )[0] : 0;
+        my @page  = splice @{ [ @all[ $from .. $#all ] ] }, 0, $PAGE;
+        Mojo::Promise->resolve( { data => \@page, has_more => $from + @page < @all ? 1 : 0 } ) };
     local *Registry::Service::Stripe::create_customer_async = sub ( $self, $p ) {
         push @calls, 'create customer'; push @accounts, $self->stripe_account // 'platform';
         push @customers, {%$p}; Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
@@ -340,6 +353,96 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
     };
 
 
+    # Stripe is the source of truth: what it already holds under our metadata is found, not made again.
+    subtest 'a customer Stripe already holds for the tenant is reused, with no create' => sub {
+        my $h = new_holder('foundcus');
+        local $found_customers{ $h->id } = [ { id => 'cus_found' } ];
+        @customers = @subs = @searches = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        is_deeply [ map { $_->{query} } @searches ], [ "metadata['tenant_id']:'" . $h->id . "'" ], 'searched by tenant id' if @searches == 1;
+        ok !grep( { $_->{'metadata[tenant_id]'} eq $h->id } @customers ), 'no customer is created';
+        is tenant_row('foundcus')->stripe_customer_id, 'cus_found', 'the found id is stored';
+        ok( ( grep { $_->{customer} eq 'cus_found' } @subs ), 'and its subscription is made on it' );
+    };
+
+    subtest 'a subscription Stripe already holds for the entitlement is reused, with no create' => sub {
+        my $h = new_holder('foundsub');
+        my ($e) = entitlements_of($h);
+        local $found_customers{ $h->id } = [ { id => 'cus_fs' } ];
+        local $found_subs{cus_fs} = [
+            { id => 'sub_other', status => 'active', metadata => { entitlement_id => 'someone-else' } },
+            { id => 'sub_found', status => 'active', metadata => { entitlement_id => $e->id } },
+        ];
+        @subs = @sublists = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'finished' or diag explain $info;
+        is_deeply [ @sublists ], [ { customer => 'cus_fs', status => 'all', limit => 100 } ], 'listed the customer\'s subscriptions, all statuses';
+        ok !grep( { $_->{customer} eq 'cus_fs' } @subs ), 'no subscription is created';
+        is +( entitlements_of($h) )[0]->stripe_subscription_id, 'sub_found', 'the found id is stored';
+    };
+
+    subtest 'two customers for one tenant are refused, the row stays unlinked, and the others go on' => sub {
+        my $dup = new_holder('dupcus');
+        my $ok  = new_holder('afterdup');
+        local $found_customers{ $dup->id } = [ { id => 'cus_a' }, { id => 'cus_b' } ];
+        local $found_customers{ $ok->id }  = [ { id => 'cus_ad' } ];
+        @customers = @subs = ();
+        my $info = run_task('meter_billing_setup');
+        is $info->{state}, 'finished', 'the sweep did not throw';
+        my ($skip) = grep { $_->{step} eq 'customers' } $info->{result}{tenants_skipped}->@*;
+        like $skip->{error}, qr/\bdupcus\b.*cus_a.*cus_b/, 'reported, naming the tenant and the ids' or diag explain $info;
+        is tenant_row('dupcus')->stripe_customer_id, undef, 'no customer is stored';
+        ok !grep( { $_->{'metadata[tenant_id]'} eq $dup->id } @customers ), 'none is created';
+        is tenant_row('afterdup')->stripe_customer_id, 'cus_ad', 'another tenant still gets its customer';
+        $_->end( $db, 'expired', 'test over' ) for entitlements_of($dup);    # so later sweeps leave it be
+    };
+
+    subtest 'two subscriptions for one entitlement are refused, the row stays unlinked, and the others go on' => sub {
+        my $dup = new_holder('dupsub');
+        my $ok  = new_holder('afterdupsub');
+        local $found_customers{ $ok->id } = [ { id => 'cus_ads' } ];
+        my ($e) = entitlements_of($dup);
+        local $found_customers{ $dup->id } = [ { id => 'cus_ds' } ];
+        local $found_subs{cus_ds} = [ map { { id => $_, status => 'active', metadata => { entitlement_id => $e->id } } } qw( sub_x sub_y ) ];
+        @subs = ();
+        my $info = run_task('meter_billing_setup');
+        my ($skip) = grep { $_->{step} eq 'subscriptions' } $info->{result}{tenants_skipped}->@*;
+        like $skip->{error}, qr/\Q@{[ ( entitlements_of($dup) )[0]->id ]}\E.*sub_x.*sub_y/, 'reported, naming the entitlement and the ids' or diag explain $info;
+        is +( entitlements_of($dup) )[0]->stripe_subscription_id, undef, 'no subscription is stored';
+        ok !grep( { $_->{customer} eq 'cus_ds' } @subs ), 'none is created';
+        like +( entitlements_of($ok) )[0]->stripe_subscription_id, qr/^sub_/, 'another entitlement still gets its subscription';
+        $_->end( $db, 'expired', 'test over' ) for entitlements_of($dup);    # so later sweeps leave it be
+    };
+
+    subtest 'a canceled or incomplete_expired match is ignored and a new subscription is created' => sub {
+        my $h = new_holder('deadsub');
+        my ($e) = entitlements_of($h);
+        local $found_customers{ $h->id } = [ { id => 'cus_dead' } ];
+        local $found_subs{cus_dead} = [ map { { id => "sub_$_", status => $_, metadata => { entitlement_id => $e->id } } } qw( canceled incomplete_expired ) ];
+        @subs = ();
+        run_task('meter_billing_setup');
+        is scalar( grep { $_->{customer} eq 'cus_dead' } @subs ), 1, 'one is created';
+        like +( entitlements_of($h) )[0]->stripe_subscription_id, qr/^sub_\d+$/, 'and stored, not a dead one';
+    };
+
+    subtest 'subscriptions are listed page by page until the match is found' => sub {
+        my $h = new_holder('pagedsub');
+        my ($e) = entitlements_of($h);
+        local $found_customers{ $h->id } = [ { id => 'cus_pg' } ];
+        local $found_subs{cus_pg} = [
+            ( map { { id => "sub_n$_", status => 'active', metadata => { entitlement_id => "other$_" } } } 1 .. 3 ),
+            { id => 'sub_late', status => 'active', metadata => { entitlement_id => $e->id } },
+        ];
+        $PAGE = 2;
+        @subs = @sublists = ();
+        run_task('meter_billing_setup');
+        $PAGE = 100;
+        is_deeply [ map { $_->{starting_after} } @sublists ], [ undef, 'sub_n2' ], 'the second page follows the first\'s last id';
+        ok !grep( { $_->{customer} eq 'cus_pg' } @subs ), 'no subscription is created';
+        is +( entitlements_of($h) )[0]->stripe_subscription_id, 'sub_late', 'the match on page two is stored';
+    };
+
     subtest 'the job knows the Minion it was registered with' => sub {
         is( Registry::Job::MeterBillingSetup->minion, $app->minion, 'minion accessor' );
     };
@@ -372,6 +475,7 @@ my ( @meters, @prices, @customers, @subs, @cancels, @calls, @accounts, @listed, 
         is tenant_row('stuck')->stripe_customer_id, undef, 'a holder of the priced version is no customer';
         is scalar( grep { ( $_->{customer} // '' ) ne 'cus_3' } @subs ), 0, 'and nothing else is subscribed: nothing charges';
     };
+
 }
 
 done_testing;
