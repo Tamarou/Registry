@@ -6,7 +6,7 @@ use warnings;
 package Test::Registry::Metering;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( events_for signups_at backfilled_event );
+our @EXPORT_OK = qw( events_for signups_at backfilled_event next_day );
 
 # events_for($db, %filter) -> [ hashref ]: metering_events rows whose columns
 # equal %filter (all of them when empty), each with resource_name from
@@ -43,6 +43,15 @@ sub backfilled_event ( $db, $slug, $meter_key, $resource_name ) {
         SELECT t.id, r.id, 'no_entitlement', ?, 1, 'notification', gen_random_uuid(), true
           FROM registry.tenants t, registry.resources r WHERE t.slug = ? AND r.name = ?
         RETURNING id }, $meter_key, $slug, $resource_name )->array->[0];
+}
+
+# next_day($db): it is tomorrow. Today's signups are yesterday's. The ledger is append-only, so the
+# trigger that says so is lifted for this one test-only change and restored.
+sub next_day ($db) {
+    $db = $db->db if $db isa Registry::DAO;
+    $db->query('ALTER TABLE registry.metering_events DISABLE TRIGGER metering_events_append_only');
+    $db->query( q{UPDATE registry.metering_events SET occurred_at = occurred_at - interval '1 day' WHERE meter_key = 'tenant_signups'} );
+    $db->query('ALTER TABLE registry.metering_events ENABLE TRIGGER metering_events_append_only');
 }
 
 1;
