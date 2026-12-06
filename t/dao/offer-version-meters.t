@@ -69,6 +69,30 @@ subtest 'a draft meter may change' => sub {
     is $v->meters($db)->[0]{currency}, 'eur', 'with its own currency';
 };
 
+subtest 'a draft names only a meter\'s own fields' => sub {
+    my $other = draft_with();
+    my $meter = { meter_key => 'email_sends', unit_price_cents => 0 };
+    throws_ok { draft_with( meters => [ { %$meter, offer_version_id => $other->id } ] ) } qr/offer_version_id/, 'not another version';
+    throws_ok { draft_with( meters => [ { %$meter, stripe_meter_id => 'mtr_x' } ] ) } qr/stripe_meter_id/, 'not a stripe id';
+    throws_ok { draft_with( meters => [ { %$meter, stripe_price_id => 'price_x' } ] ) } qr/stripe_price_id/, 'nor a price id';
+    is scalar $other->meters($db)->@*, 0, 'nothing was written onto the other version';
+};
+
+subtest 'a published version\'s meters cannot be removed, renamed, moved or unset' => sub {
+    my $v     = draft_with( meters => [ { meter_key => 'email_sends', unit_price_cents => 0 } ] );
+    my $other = draft_with();    # a draft: the move is refused for the published source alone
+    $v->publish($db);
+    set_stripe_ids( $v, 'mtr_1', 'price_1' );
+    my $where = 'WHERE offer_version_id = ?';
+    throws_ok { $db->query( "DELETE FROM offer_version_meters $where", $v->id ) } qr/published/, 'delete';
+    throws_ok { $db->query( "UPDATE offer_version_meters SET meter_key = 'workflow_runs' $where", $v->id ) } qr/published/, 'rename';
+    throws_ok { $db->query( "UPDATE offer_version_meters SET offer_version_id = ? $where", $other->id, $v->id ) }
+        qr/published/, 'move to another version';
+    throws_ok { $db->query( "UPDATE offer_version_meters SET stripe_meter_id = NULL $where", $v->id ) } qr/published/, 'unset the stripe meter id';
+    throws_ok { $db->query( "UPDATE offer_version_meters SET stripe_price_id = NULL $where", $v->id ) } qr/published/, 'unset the stripe price id';
+    is_deeply [ map { $_->{stripe_meter_id} } $v->meters($db)->@* ], ['mtr_1'], 'the meter is as it was';
+};
+
 subtest 'meters are ordered by key' => sub {
     my $v = draft_with( meters => [ map { { meter_key => $_, unit_price_cents => 0 } } qw( workflow_runs email_sends ) ] );
     is_deeply [ map { $_->{meter_key} } $v->meters($db)->@* ], [qw( email_sends workflow_runs )];

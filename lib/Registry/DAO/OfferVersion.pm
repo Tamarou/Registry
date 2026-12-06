@@ -282,6 +282,8 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # A payment plan's fields; the database checks each against its kind.
     # draft writes only those a plan names; NULL is the column default.
     my @PLAN_FIELDS = qw( id kind fraction count cadence surcharge_pct );
+    # A meter's: the version and Stripe's ids are not the caller's to name.
+    my @METER_FIELDS = qw( meter_key labels unit_price_cents currency );
 
     # Appends the offer's next version number as a draft. $terms names one
     # resource_id, one class_project_id, or resource_ids: the set it buys.
@@ -312,10 +314,16 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             $db->insert( 'offer_version_resources', { offer_version_id => $row->{id}, resource_id => $_ } )
                 for ( $terms->{resource_ids} // [] )->@*;
             # The database checks each meter: its key, price and currency.
-            $db->insert( 'offer_version_meters', {
-                offer_version_id => $row->{id}, currency => $row->{currency},
-                %$_, labels => { -json => $_->{labels} // {} },
-            } ) for ( $terms->{meters} // [] )->@*;
+            for my $meter ( ( $terms->{meters} // [] )->@* ) {
+                my %known = map { $_ => 1 } @METER_FIELDS;
+                croak sprintf "meter '%s' has unknown field '%s'", $meter->{meter_key} // '', $_
+                    for grep { !$known{$_} } sort keys %$meter;
+                $db->insert( 'offer_version_meters', {
+                    offer_version_id => $row->{id}, currency => $row->{currency},
+                    $meter->%{ grep { exists $meter->{$_} } @METER_FIELDS },
+                    labels => { -json => $meter->{labels} // {} },
+                } );
+            }
             $row;
         } );
         return $class->new(%$row);
