@@ -66,6 +66,7 @@ subtest 'without the operator right jobs and revenue are refused but tenants and
     my $t = app_as($alex);
     $t->get_ok('/platform/jobs')->status_is( 403, 'the job queue is refused' );
     $t->get_ok('/platform/revenue')->status_is( 403, 'the revenue view is refused' );
+    $t->get_ok('/platform/usage')->status_is( 403, 'the usage view is refused' );
     $t->get_ok('/platform/tenants')->status_is( 200,
         'the fleet is the platform admin screen, and is still served' );
     $t->get_ok('/platform/runbook')->status_is( 200, 'as is the runbook' );

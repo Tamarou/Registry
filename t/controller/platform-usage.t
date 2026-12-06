@@ -1,0 +1,86 @@
+#!/usr/bin/env perl
+# ABOUTME: The operator's usage view counts each tenant's metered uses per meter, with what is unreported and parked with Stripe.
+# ABOUTME: Served only to an admin of the operator tenant, and carries the platform nav.
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Mojo::JSON qw( true );
+
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Mojo;
+use Test::Registry::Helpers qw( authenticate_as );
+use Registry::DAO::MeteringEvent;
+use Test::Registry::Metering qw( backfilled_event );
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+
+my $alex  = Registry::DAO::Tenant->platform($db)->primary_user($db);
+my $owner = Test::Registry::Fixtures::create_user( $dao,
+    { username => 'pu_owner', name => 'PU Owner', email => 'owner@pu.test', user_type => 'admin' } );
+
+my %studio;
+for my $slug (qw( pu_beta pu_alpha )) {
+    Registry::DAO::Tenant->provision( $db, { name => "Studio $slug", slug => $slug, users => [$owner] } );
+    $studio{$slug} = $dao->connect_schema($slug)->db;
+}
+
+sub use_event ( $slug, $meter, $resource, %o ) {
+    Registry::DAO::MeteringEvent->record( $studio{$slug}, {
+        meter_key => $meter, resource => $resource, source_kind => 'notification',
+        source_id => $db->query('SELECT gen_random_uuid()')->array->[0], %o } );
+}
+# pu_alpha: 3 email sends (one reported, one ambiguous for 21h), a fourth from 2020, and 1 workflow run.
+my @e = map { use_event( 'pu_alpha', 'email_sends', 'email sending', labels => { bulk => true } ) } 1 .. 3;
+$db->query( q{UPDATE registry.metering_events SET stripe_reported_at = now() WHERE id = ?}, $e[0]->id );
+$db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '21 hours' WHERE id = ?}, $e[1]->id );
+use_event( 'pu_alpha', 'email_sends', 'email sending', occurred_at => '2020-01-01T00:00:00Z' );
+use_event( 'pu_alpha', 'workflow_runs', 'new studio signup' );
+# pu_beta: one email send, one backfilled (never forwarded), one ambiguous for 1h (not parked yet),
+# and one ambiguous for 21h that Stripe has since taken (not parked).
+use_event( 'pu_beta', 'email_sends', 'email sending' );
+backfilled_event( $db, 'pu_beta', 'email_sends', 'email sending' );
+my $fresh = use_event( 'pu_beta', 'email_sends', 'email sending' );
+$db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '1 hour' WHERE id = ?}, $fresh->id );
+my $taken = use_event( 'pu_beta', 'email_sends', 'email sending' );
+$db->query( q{UPDATE registry.metering_events SET stripe_ambiguous = true, stripe_first_attempt_at = now() - interval '21 hours', stripe_reported_at = now() WHERE id = ?}, $taken->id );
+
+subtest 'usage_by_tenant: one row per tenant per meter, by slug then meter key' => sub {
+    my %by = map { ( "$_->{slug}/$_->{meter_key}" => $_ ) } Registry::DAO::MeteringEvent->usage_by_tenant($db)->@*;
+    my @mine = grep { /^pu_/ } map { "$_->{slug}/$_->{meter_key}" } Registry::DAO::MeteringEvent->usage_by_tenant($db)->@*;
+    is_deeply \@mine, [ 'pu_alpha/email_sends', 'pu_alpha/workflow_runs', 'pu_beta/email_sends' ];
+    my $a = $by{'pu_alpha/email_sends'};
+    is $a->{name}, 'Studio pu_alpha';
+    is $a->{total}, 4, 'every event';
+    is $a->{last_30_days}, 3, 'the 40-day-old one is outside';
+    is $a->{unreported}, 3, 'all but the one Stripe has';
+    is $a->{parked}, 1, 'ambiguous for over 20 hours';
+    my $b = $by{'pu_beta/email_sends'};
+    is $b->{total}, 4, 'tenants are counted separately';
+    is $b->{unreported}, 2, 'a backfilled event is not unreported, nor is one Stripe has';
+    is $b->{parked}, 0, 'ambiguous under 20 hours, or already reported, is not parked';
+};
+
+subtest 'the page' => sub {
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    authenticate_as( $t, $alex );
+    $t->get_ok('/platform/usage')->status_is(200)->element_exists('#platform-nav')
+      ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .total', qr/^4$/ )
+      ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^4$/ )
+      ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ );
+};
+
+subtest 'a user without the operator right gets 403' => sub {
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    authenticate_as( $t, $owner );
+    $t->get_ok('/platform/usage')->status_is(403);
+};
+
+done_testing;

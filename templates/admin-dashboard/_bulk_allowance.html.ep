@@ -1,0 +1,8 @@
+%# ABOUTME: The dashboard's bulk-email allowance line, shown only while an allowance applies.
+%# ABOUTME: Its second sentence links to domain verification, which lifts the limit.
+% if (my $allowance = stash('bulk_allowance')) {
+    <div class="alert" id="bulk-allowance">
+        <%= $allowance->{used} %> of <%= $allowance->{units} %> bulk <%= $allowance->{units} == 1 ? 'email' : 'emails' %> used.
+        <a href="/admin/domains">Verify your domain to remove the limit.</a>
+    </div>
+% }
