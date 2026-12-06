@@ -15,6 +15,7 @@ use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::MeteringEvent;
 use Test::Registry::Metering qw( backfilled_event signups_at );
 use Registry::DAO::Resource;
+use Registry::DAO::WaitlistEntry;
 use Registry::DAO::Entitlement;
 use Registry::DAO::OfferVersion;
 use Registry::DAO::Tenant;
@@ -141,6 +142,34 @@ subtest 'a limit shows what was used in its own window' => sub {
 
     $set->( 'new studio signup', $signup->('America/New_York') );
     $set->( 'email sending', [] );
+};
+
+subtest 'a waitlist place counts toward the signup limit only' => sub {
+    my $zone = 'America/New_York';
+    my $limit = sub ($meter) { [ { meter => $meter, counts => 'everyone', units => 10, when_full => 'waitlist',
+        offer_hold_hours => 48, period => { kind => 'day', zone => $zone } } ] };
+    my $used = sub ( $resource, $meter ) {
+        ( grep { $_->{resource} eq $resource && $_->{meter} eq $meter } Registry::DAO::MeteringEvent->resource_limits($db)->@* )[0]{used} };
+    my %before;
+    for my $r ( [ 'new studio signup', 'tenant_signups' ], [ 'email sending', 'email_sends' ] ) {
+        $db->update( 'registry.resources', { limits => { -json => $limit->( $r->[1] ) } }, { name => $r->[0] } );
+        $before{ $r->[0] } = $used->(@$r);
+        my $id = Registry::DAO::Resource->find( $db, { name => $r->[0] } )->id;
+        # join_signup refuses a resource without a tenant_signups limit, so the other resource's place is written directly.
+        my $entry_id = $r->[1] eq 'tenant_signups'
+            ? Registry::DAO::WaitlistEntry->join_signup( $db, { resource_id => $id, name => 'Waiter', email => 'w@signup.test', studio_name => 'W' } )->id
+            : $db->insert( 'registry.waitlist_entries', { resource_id => $id, name => 'Waiter', email => 'w@other.test', studio_name => 'W' },
+                  { returning => 'id' } )->hash->{id};
+        $db->query( q{UPDATE waitlist_entries SET state = 'offered', offered_at = now(), offer_token_hash = ?,
+                      place_day = (now() AT TIME ZONE ?)::date, offer_expires_at = now() + interval '48 hours' WHERE id = ?},
+            "pu-$r->[1]", $zone, $entry_id );
+    }
+    is $used->( 'new studio signup', 'tenant_signups' ), $before{'new studio signup'} + 1, 'an open place counts toward the signup limit';
+    is $used->( 'email sending', 'email_sends' ), $before{'email sending'}, 'but not toward another resource\'s limit';
+
+    $db->update( 'registry.resources', { limits => { -json => [] } }, { name => 'email sending' } );
+    $db->update( 'registry.resources', { limits => { -json => [ { meter => 'tenant_signups', counts => 'everyone', units => 10,
+        when_full => 'waitlist', offer_hold_hours => 48, period => { kind => 'day', zone => $zone } } ] } }, { name => 'new studio signup' } );
 };
 
 subtest 'the page' => sub {

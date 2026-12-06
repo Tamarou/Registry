@@ -176,7 +176,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     }
 
     # What $limit of resource $resource_id has used in its own window at $at: the limit's day (see
-    # _limit) for a day period, every use ever for none. Only those two periods exist.
+    # _limit) for a day period, every use ever for none. Only those two periods exist. Waitlist
+    # places are studio-signup places, so only the signup resource's tenant_signups limit counts them.
     sub _used ( $class, $db, $resource_id, $limit, $at ) {
         my $zone = $class->_day_zone($limit)
             // return $db->query( 'SELECT coalesce(sum(quantity), 0) FROM registry.metering_events WHERE resource_id = ? AND meter_key = ?',
@@ -189,7 +190,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
                 SELECT (day::timestamp AT TIME ZONE $2) AS lo, ((day + 1)::timestamp AT TIME ZONE $2) AS hi, day FROM d
             )
             SELECT (SELECT count(*) FROM registry.waitlist_entries w, bounds
-                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day)
+                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day
+                       AND $4 = 'tenant_signups' AND (SELECT name FROM registry.resources WHERE id = $3) = 'new studio signup')
                  + (SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e, bounds
                      WHERE e.resource_id = $3 AND e.meter_key = $4
                        AND e.occurred_at >= bounds.lo AND e.occurred_at < bounds.hi
