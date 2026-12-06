@@ -166,10 +166,10 @@ subtest 'a bulk email from a studio with a verified domain is recorded not count
     ok !( record_one_bulk($v) )->{labels}{counts_toward_allowance}, 'false';
 };
 
-subtest 'no limit period yet' => sub {
+subtest 'a limit with no day period is not built' => sub {
     $db->query( q{UPDATE registry.resources SET limits = ?::jsonb WHERE name = 'new studio signup'},
-        '[{"meter":"tenant_signups","counts":"everyone","units":10,"when_full":"refuse","period":{"kind":"day","zone":"UTC"}}]' );
-    throws_ok { remaining( undef, 'new studio signup', {} ) } qr/no limit period/, 'croaks until the day period is built';
+        '[{"meter":"tenant_signups","counts":"everyone","units":10,"when_full":"refuse"}]' );
+    throws_ok { remaining( undef, 'new studio signup', {} ) } qr/no limit period/, 'croaks: only a day period is built';
     $db->query( q{UPDATE registry.resources SET limits = '[]' WHERE name = 'new studio signup'} );
     is remaining( undef, 'new studio signup', {} ), undef, 'a resource with no limit has none';
 };

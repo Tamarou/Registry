@@ -12,7 +12,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Registry::Email::Template;
     
     field $id :param :reader;
-    field $user_id :param :reader;
+    field $user_id :param :reader = undef;    # none for a person with no account: see to_email
+    field $to_email :param :reader = undef;
+    field $to_name :param :reader = undef;
     field $type :param :reader;
     field $channel :param :reader;
     field $subject :param :reader;
@@ -33,7 +35,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|signup_waitlist_joined|signup_place_offered|signup_place_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -45,9 +47,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     sub create ($class, $db, $data) {
         # Validate required fields
-        for my $field (qw(user_id type channel subject message)) {
+        for my $field (qw(type channel subject message)) {
             croak "Missing required field: $field" unless $data->{$field};
         }
+        croak 'Missing required field: user_id or to_email' unless $data->{user_id} || $data->{to_email};
         
         # Ensure metadata is a hash ref and encode as JSON
         $data->{metadata} //= {};
@@ -309,9 +312,11 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         croak 'send_email cannot run inside a transaction' unless $db->dbh->{AutoCommit};
 
         try {
-            # Get user email from profile
-            my $user_profile = $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash;
-            croak "No email found for user $user_id" unless $user_profile && $user_profile->{email};
+            # Get user email from profile, or from the notification itself for a person with no account
+            my $user_profile = defined $user_id
+                ? $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash
+                : { email => $to_email, name => $to_name };
+            croak "No email found for user " . ( $user_id // $to_email ) unless $user_profile && $user_profile->{email};
 
             # Render HTML and plain-text versions via the template system
             my $tmpl_name = $self->_template_name_for_type;

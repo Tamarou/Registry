@@ -146,12 +146,52 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
             SQL
     }
 
-    # The resource's first everyone-limit, judged at $at. None of its periods
-    # are built yet (Task 14), so one that exists croaks.
+    # The resource's first limit that counts everyone, as { units, used } for
+    # its period at $at, or undef when it has none. Only the day period is
+    # built, so any other croaks. A day is the date in the limit's zone: its
+    # bounds, and the date of $at, are worked out in Postgres. used is the
+    # places offered or accepted for that day, plus the day's signups made
+    # without one of those places (an accepted place's own signup is the same
+    # place).
     sub _limit ( $class, $db, $resource_name, $at ) {
+        my $row = $db->query( 'SELECT id, limits FROM registry.resources WHERE name = ?', $resource_name )->expand->hash;
+        my ($limit) = grep { ( $_->{counts} // '' ) eq 'everyone' } ( $row ? $row->{limits}->@* : () );
+        $limit or return undef;
+        my $zone = $class->_day_zone($limit)
+            // croak sprintf( 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time' );
+
+        my $when = $at eq 'now' ? undef : $at;
+        my $used = $db->query( <<~'SQL', $when, $zone, $row->{id}, $limit->{meter} )->array->[0];
+            WITH d AS (
+                SELECT (coalesce($1::timestamptz, clock_timestamp()) AT TIME ZONE $2)::date AS day
+            ), bounds AS (
+                SELECT (day::timestamp AT TIME ZONE $2) AS lo, ((day + 1)::timestamp AT TIME ZONE $2) AS hi, day FROM d
+            )
+            SELECT (SELECT count(*) FROM registry.waitlist_entries w, bounds
+                     WHERE w.resource_id = $3 AND w.state IN ('offered', 'accepted') AND w.place_day = bounds.day)
+                 + (SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e, bounds
+                     WHERE e.resource_id = $3 AND e.meter_key = $4
+                       AND e.occurred_at >= bounds.lo AND e.occurred_at < bounds.hi
+                       AND NOT EXISTS (SELECT 1 FROM registry.waitlist_entries w
+                                        WHERE w.resource_id = $3 AND w.state = 'accepted' AND w.tenant_id = e.source_id))
+            SQL
+        return { units => $limit->{units}, used => $used };
+    }
+
+    # The zone of a day-period limit, or undef.
+    sub _day_zone ( $class, $limit ) {
+        my $period = $limit->{period} // {};
+        return ( $period->{kind} // '' ) eq 'day' ? $period->{zone} : undef;
+    }
+
+    # Today's date in the zone of the resource's daily limit, 'YYYY-MM-DD': the
+    # day a place offered now would hold.
+    sub place_day ( $class, $db, $resource_name ) {
+        $db = $db->db if $db isa Registry::DAO;
         my $limits = $db->query( 'SELECT limits FROM registry.resources WHERE name = ?', $resource_name )->expand->array;
-        my $limit  = $limits && $limits->[0][0] or return undef;
-        croak sprintf 'no limit period %s', $limit->{period} ? to_json( $limit->{period} ) : 'all time';
+        my ($zone) = grep {defined} map { ( $_->{counts} // '' ) eq 'everyone' ? $class->_day_zone($_) : undef } ( $limits ? $limits->[0]->@* : () );
+        $zone // croak "$resource_name has no daily limit";
+        return $db->query( q{SELECT (clock_timestamp() AT TIME ZONE ?)::date::text}, $zone )->array->[0];
     }
 
     # undef: no limit (none on the version, or lifted). Otherwise what is left, never below 0.

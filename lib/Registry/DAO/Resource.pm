@@ -21,6 +21,21 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
 
     sub table { 'resources' }
 
+    # The limit on metered use of $meter_key, or undef.
+    method limit_for ($meter_key) { ( grep { $_->{meter} eq $meter_key } @$limits )[0] }
+
+    # The operator's edit of how many a limit allows, in whole numbers.
+    sub set_limit_units ( $class, $db, $resource_id, $meter_key, $units ) {
+        $db = $db->db if $db isa Registry::DAO;
+        croak 'units must be a whole number, 0 or more' unless defined $units && $units =~ /\A[0-9]{1,9}\z/;
+        $db->query( <<~'SQL', $units, $meter_key, $resource_id )->rows or croak "no limit on $meter_key to set";
+            UPDATE resources SET limits = (
+                SELECT jsonb_agg(CASE WHEN l->>'meter' = $2 THEN jsonb_set(l, '{units}', to_jsonb($1::int)) ELSE l END)
+                  FROM jsonb_array_elements(limits) l )
+             WHERE id = $3 AND limits @> jsonb_build_array(jsonb_build_object('meter', $2::text))
+            SQL
+    }
+
     # The finite resource that is occurrence $event_id, with the event's seats,
     # or its class's default seats when the event states none.
     sub for_occurrence ( $class, $db, $event_id ) {
