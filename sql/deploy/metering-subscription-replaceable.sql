@@ -35,4 +35,17 @@ BEGIN
 END;
 $t$ LANGUAGE plpgsql;
 
+-- clone_schema gave each tenant its own copy of the function, and its trigger calls that copy.
+DO $$
+DECLARE
+    s name;
+BEGIN
+    FOR s IN SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
+    LOOP
+        CONTINUE WHEN to_regprocedure(format('%I.entitlement_subscription_guard()', s)) IS NULL;
+        EXECUTE replace( pg_get_functiondef('registry.entitlement_subscription_guard()'::regprocedure),
+            'registry.entitlement_subscription_guard', format('%I.entitlement_subscription_guard', s) );
+    END LOOP;
+END $$;
+
 COMMIT;
