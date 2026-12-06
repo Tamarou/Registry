@@ -137,13 +137,14 @@ subtest 'one message that errors does not stop the rest' => sub {
     my $s = new_studio(0);
     Registry::DAO::Message->send_message( $s->{db}, message( subject => 'Poison', scheduled_for => \"now() - interval '2 minutes'" ), parents( $s, 1 ) );
     Registry::DAO::Message->send_message( $s->{db}, message( subject => 'Fine',   scheduled_for => \"now() - interval '1 minute'" ),  parents( $s, 1 ) );
-    my $orig = \&Registry::DAO::Message::send_scheduled_message;
-    no warnings 'redefine';
-    local *Registry::DAO::Message::send_scheduled_message = sub { die "boom\n" if $_[0]->subject eq 'Poison'; goto &$orig };
+    # Real bad data: a recipient who is no user, so making its notification fails.
+    $s->{db}->query( q{UPDATE message_recipients SET recipient_id = gen_random_uuid()
+                        WHERE message_id = (SELECT id FROM messages WHERE subject = 'Poison')} );
     my @warned;
     local $SIG{__WARN__} = sub { push @warned, @_ };
     is_deeply Registry::DAO::Message->send_due_scheduled( $s->{db} ), { sent => 1, held => 0 }, 'the second was sent';
-    like "@warned", qr/boom/, 'the error was logged';
+    like "@warned", qr/Failed to send scheduled message/, 'the error was logged';
+    ok !defined $s->{db}->select( messages => ['sent_at'], { subject => 'Poison' } )->hash->{sent_at}, 'the poisoned one stays unsent';
 };
 
 done_testing;

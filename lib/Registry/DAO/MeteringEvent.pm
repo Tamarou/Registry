@@ -119,35 +119,39 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder }, $at ) }
             $found->{lifted_by}->@*;
 
-        my @allowance = ( $found->{idx}, $entitlement->offer_version_id );
-        my $used = $db->query( <<~'SQL', $holder, $resource_name, @allowance )->array->[0];
-            SELECT coalesce(sum(e.quantity), 0) FROM registry.metering_events e
+        # used and pending are one statement, so one snapshot: an email whose send commits
+        # between two reads would be counted in neither.
+        my $pending = ( $opt{pending} // 1 ) && $resource_name eq 'email sending' ? $class->_pending_sql( $db, $holder ) : '0';
+        my @version = ( $found->{idx}, $entitlement->offer_version_id );
+        my @binds = ( ( $pending eq '0' ? () : ( @version, Registry::DAO::Notification::BULK_TYPES ) ), $holder, $resource_name, @version );
+        my $used = $db->query( <<~"SQL", @binds )->array->[0];
+            SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
               JOIN registry.resources r ON r.id = e.resource_id
              WHERE e.holder_tenant_id = ? AND r.name = ?
                AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM registry.offer_versions v WHERE v.id = ?), '{}'::jsonb)
                AND e.labels @> '{"counts_toward_allowance": true}'
             SQL
-        $used += $class->_pending( $db, $holder, @allowance ) if ( $opt{pending} // 1 ) && $resource_name eq 'email sending';
         return { units => $found->{units}, used => $used };
     }
 
-    # Bulk mail the holder has queued or scheduled but not sent, if the allowance
-    # counts bulk mail: notifications SendNotifications still tries (unsent, under
-    # 3 days old), and recipients of scheduled messages not yet sent.
-    sub _pending ( $class, $db, $holder, $idx, $version_id ) {
-        return 0 unless $db->query( q{SELECT '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
-            FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)}, $idx, $version_id )->array->[0];
-        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return 0;
+    # A scalar subquery for the bulk mail the holder has queued or scheduled but not sent, if the
+    # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
+    # 3 days old), and recipients of scheduled messages not yet sent. Its placeholders are
+    # the allowance's index and version id, then BULK_TYPES; '0' when the holder has no schema.
+    sub _pending_sql ( $class, $db, $holder ) {
+        my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
-        my @types  = Registry::DAO::Notification::BULK_TYPES;
-        my $marks  = join ',', ('?') x @types;
-        return $db->query( <<~"SQL", @types )->array->[0];
-            SELECT (SELECT count(*) FROM $schema.notifications
-                     WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
-                       AND created_at > now() - interval '3 days')
-                 + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
-                     WHERE m.message_type IN ('announcement', 'update')
-                       AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL AND m.cancelled_at IS NULL)
+        my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
+        return <<~"SQL";
+            (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
+                                                                     FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
+                    THEN (SELECT count(*) FROM $schema.notifications
+                           WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
+                             AND created_at > now() - interval '3 days')
+                       + (SELECT count(*) FROM $schema.message_recipients mr JOIN $schema.messages m ON m.id = mr.message_id
+                           WHERE m.message_type IN ('announcement', 'update')
+                             AND m.scheduled_for IS NOT NULL AND m.sent_at IS NULL AND m.cancelled_at IS NULL)
+                    ELSE 0 END)
             SQL
     }
 
