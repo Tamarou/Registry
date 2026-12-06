@@ -32,15 +32,15 @@ method prepare_template_data ($db, $run, $params = {}) {
 }
 
 # { used, units } of the tenant's bulk-email allowance, or undef while none applies
-# (no grant that limits it, or a verified domain lifts it). Sent mail only: queued
-# mail is not "used" yet.
+# (no grant that limits it, or a verified domain lifts it). Queued and scheduled
+# mail counts, as it does where compose refuses.
 method _bulk_allowance ( $db, $tenant_slug ) {
     return undef unless defined $tenant_slug && length $tenant_slug;
     require Registry::DAO::MeteringEvent;
 
     my $tenant = $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $tenant_slug )->array // return undef;
     my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->[0], 'email sending' ) // return undef;
-    return Registry::DAO::MeteringEvent->allowance( $db, $grant, 'email sending', { bulk => JSON::PP::true }, pending => 0 );
+    return Registry::DAO::MeteringEvent->allowance( $db, $grant, 'email sending', { bulk => JSON::PP::true } );
 }
 
 # Whether this tenant has published something it cannot be paid for.
