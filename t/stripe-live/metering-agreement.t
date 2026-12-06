@@ -131,9 +131,9 @@ END {
     local $?;
     eval { settle( $stripe->cancel_subscription_async( $made{subscription} ) ) } if $made{subscription};
     eval { settle( $stripe->delete_customer_async( $made{customer} ) ) }          if $made{customer};
-    # The $0 price (and its product) is not archived on purpose: its idempotency key is the same every run
-    # (Solo v5's version id is fixed), so within 24 hours Stripe replays it, and an archived price would break
-    # the next run's subscription. It must stay active. At most one new $0 price a day leaks.
+    # The $0 price (and its product) is not archived on purpose: it is the one shared price for its lookup key
+    # (registry-meter:$version:$meter_key), found and reused every run by every environment on this Stripe
+    # account. Archiving it would make the next run create a duplicate.
 }
 
 $test_db->cleanup_test_database;

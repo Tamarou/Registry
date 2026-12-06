@@ -1,5 +1,5 @@
 # ABOUTME: Recurring Minion sweep that gives each published version's meters a Stripe Billing Meter and a $0 metered price.
-# ABOUTME: Finds or creates the meter by its key, creates the price keyed by version and meter, and stores what Stripe returns.
+# ABOUTME: Finds or creates the meter by its key, finds or creates the price by its Stripe lookup_key, and stores what Stripe returns.
 use 5.42.0;
 use Object::Pad;
 
@@ -128,9 +128,10 @@ class Registry::Job::MeterBillingSetup {
         } );
     }
 
-    # Each row's meter (found, else created) and $0 price; a row is stored only once both exist,
-    # so a failure leaves it for the next run. A priced row is refused, with no Stripe call, and the
-    # rest go on. Returns the number linked and the refusals.
+    # Each row's meter (found, else created) and $0 price (found, else created, by lookup key); a row is
+    # stored only once both exist, so a failure leaves it for the next run. A priced row is refused, with
+    # no Stripe call, and the rest go on. Returns the number linked and the refusals. No idempotency key is
+    # sent for a meter or price: a fixed one collides across API keys on a shared Stripe account.
     method link_meters ( $db, $stripe, $rows ) {
         my ( %meter_id, $linked, @refused );
         $linked = 0;
@@ -141,22 +142,48 @@ class Registry::Job::MeterBillingSetup {
                 next;
             }
             $meter_id{$key} //= $self->meter_for( $stripe, $key );
-            my $price = $stripe->_await( $stripe->create_price_async( {
-                currency                => $row->{currency},
-                unit_amount             => 0,
-                'recurring[interval]'   => 'month',
-                'recurring[usage_type]' => 'metered',
-                'recurring[meter]'      => $meter_id{$key},
-                'product_data[name]'    => "Registry metered use: $key",
-                _idempotency_key        => "registry-meter-price:$version:$key",
-            } ) );
+            my ( $price, $refusal ) = $self->price_for( $stripe, $row, $meter_id{$key} );
+            if ($refusal) { push @refused, $refusal; next }
             Registry::DAO::OfferVersion->set_meter_stripe_ids( $db, $version, $key, $meter_id{$key}, $price->{id} );
             $linked++;
         }
         return ( $linked, \@refused );
     }
 
-    # An active meter whose event_name is $key, else a new one.
+    # The active price with lookup key registry-meter:$version:$key, else a new one. A found price is used
+    # only if it is $0 on this meter, else it returns (undef, a refusal). If the create fails, the key may have been taken meanwhile: look once more.
+    method price_for ( $stripe, $row, $meter ) {
+        my ( $version, $key ) = $row->@{qw( offer_version_id meter_key )};
+        my $lookup = "registry-meter:$version:$key";
+        my $find   = sub {
+            my $listed = $stripe->_await( $stripe->list_prices_async( { 'lookup_keys[]' => $lookup, active => 'true', limit => 1 } ) );
+            return ( $listed->{data} // [] )->[0];
+        };
+        my $check = sub ($price) {
+            return $price if ( $price->{unit_amount} // -1 ) == 0 && ( $price->{recurring}{meter} // '' ) eq $meter;
+            return ( undef, "price $price->{id} with lookup key $lookup is not a \$0 price on meter $meter" );
+        };
+        if ( my $found = $find->() ) { return $check->($found) }
+        my $made;
+        try {
+            $made = $stripe->_await( $stripe->create_price_async( {
+                currency                => $row->{currency},
+                unit_amount             => 0,
+                'recurring[interval]'   => 'month',
+                'recurring[usage_type]' => 'metered',
+                'recurring[meter]'      => $meter,
+                'product_data[name]'    => "Registry metered use: $key",
+                lookup_key              => $lookup,
+            } ) );
+        }
+        catch ($e) {
+            my $raced = $find->() or die $e;
+            return $check->($raced);
+        }
+        return $made;
+    }
+
+    # An active meter whose event_name is $key, else a new one (no idempotency key: see link_meters).
     method meter_for ( $stripe, $key ) {
         my ( $found, $after );
         while (1) {
@@ -174,7 +201,6 @@ class Registry::Job::MeterBillingSetup {
             'customer_mapping[type]'              => 'by_id',
             'customer_mapping[event_payload_key]' => 'stripe_customer_id',
             'value_settings[event_payload_key]'   => 'value',
-            _idempotency_key                      => "registry-meter:$key",
         } ) );
         return $made->{id};
     }
