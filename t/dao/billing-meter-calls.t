@@ -42,6 +42,14 @@ for my $case (
     ok !defined $captured->req->headers->header('Stripe-Account'), "$m: platform call omits Stripe-Account";
 }
 
+# A price created by a sweep is keyed, so a retry never makes a second.
+$captured = undef;
+$svc->create_price_async( { unit_amount => 0, _idempotency_key => 'k3' } )->wait;
+is $captured->req->url->path, '/v1/prices', 'create_price_async: prices';
+is $captured->req->headers->header('Idempotency-Key'), 'k3', 'create_price_async: idempotency key is a header';
+ok !defined $captured->req->body_params->param('_idempotency_key'), 'create_price_async: key not in the form';
+is $captured->req->body_params->param('unit_amount'), 0, 'create_price_async: the rest is sent';
+
 for my $case (
     [ list_billing_meters_async => [ { status => 'active' } ], 'billing/meters' ],
     [ meter_event_summaries_async => [ 'mtr_1', { customer => 'cus_1' } ], 'billing/meters/mtr_1/event_summaries' ],

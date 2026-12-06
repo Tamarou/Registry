@@ -316,7 +316,9 @@ class Registry::Service::Stripe {
     
     # Prices API (for subscriptions)
     method create_price_async($params) {
-        return $self->_request_async('POST', 'prices', $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'prices', \%p, $ik);
     }
     
     method retrieve_price_async($price_id) {

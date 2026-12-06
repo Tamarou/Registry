@@ -334,6 +334,25 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         return $class->new(%$row);
     }
 
+    # Published versions' meters Stripe does not yet hold both of, in the schema $db is on:
+    # [ { offer_version_id, meter_key, unit_price_cents, currency } ].
+    sub meters_without_stripe ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT m.offer_version_id, m.meter_key, m.unit_price_cents, m.currency
+              FROM offer_version_meters m JOIN offer_versions v ON v.id = m.offer_version_id
+             WHERE v.published_at IS NOT NULL AND (m.stripe_meter_id IS NULL OR m.stripe_price_id IS NULL)
+             ORDER BY v.created_at, m.offer_version_id, m.meter_key
+        } )->hashes->to_array;
+    }
+
+    # Records what Stripe returned for one meter row; the database lets each id be set once.
+    sub set_meter_stripe_ids ( $class, $db, $version_id, $meter_key, $meter_id, $price_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->update( 'offer_version_meters', { stripe_meter_id => $meter_id, stripe_price_id => $price_id },
+            { offer_version_id => $version_id, meter_key => $meter_key } );
+    }
+
     # Its meters, each { meter_key, labels, unit_price_cents, currency,
     # stripe_meter_id, stripe_price_id }, by key.
     method meters ($db) {
