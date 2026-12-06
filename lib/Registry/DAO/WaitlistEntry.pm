@@ -261,7 +261,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
             SELECT DISTINCT w.resource_id FROM waitlist_entries w JOIN resources r ON r.id = w.resource_id
              WHERE w.state = ? AND w.family_member_id IS NULL AND r.limits @> '[{"when_full": "waitlist"}]'
              ORDER BY w.resource_id
-        }, $state )->arrays->flatten->to_array->@*;
+        }, $state )->arrays->flatten->to_array;
     }
 
     # Offers the day's free places to the oldest waiting, under the metering

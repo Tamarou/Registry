@@ -10,12 +10,18 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Metering qw( signups_at );
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
 use Registry::DAO::MeteringEvent;
 use Registry::DAO::Resource;
 use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
-my $db      = $test_db->db->db;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
 my $t       = Test::Registry::Mojo->new('Registry');
 my $minion  = $t->app->minion;
 $t->app->log->level('fatal');
@@ -55,6 +61,32 @@ subtest 'an expired offer with nobody waiting behind it still lapses' => sub {
     my $r = sweep();
     is scalar( $r->{signup_lapsed}{registry}->@* ), 1, 'lapsed';
     ok $WAIT->join_signup( $db, person(1) ), 'and its person may wait again';
+};
+
+subtest 'a failing signup part does not hide the child offers already made in registry' => sub {
+    $dao->import_workflows( ['workflows/session-checkout.yml'] );
+    my $payer  = Test::Registry::Fixtures::create_user( $db, { username => 'jo_payer', name => 'Jo Payer', email => 'jo_payer@test.local' } );
+    my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'jo_filler', name => 'Jo Filler', email => 'jo_filler@test.local' } );
+    my $kid    = Registry::DAO::FamilyMember->create( $db, { family_id => $payer->id, child_name => 'Jo Kid', birth_date => '2015-01-01' } );
+    my $s      = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1,
+        waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my $price   = session_offer( $db, $s, price_cents => 5000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $payer->id } );
+    $booking->end( $db, 'refunded', 're_jo' );
+    $WAIT->join_signup( $db, person(7) );    # so the signup part has work to die on
+
+    my $r = do {
+        no warnings 'redefine';
+        local *Registry::DAO::WaitlistEntry::lapse_signup_offers = sub { die "signup boom\n" };
+        sweep();
+    };
+    is scalar( $r->{offered}{registry}->@* ), 1, 'the child offer is reported';
+    is_deeply $r->{tenants_skipped}, [], 'registry is not reported as skipped';
+    ok( ( grep { $_ eq 'registry' } $r->{tenants_covered}->@* ), 'it is covered' );
+    like $r->{signup_failed}{registry}, qr/signup boom/, 'the signup failure is reported on its own';
 };
 
 done_testing;

@@ -19,7 +19,7 @@ class Registry::Job::WaitlistOffers {
         my $app     = $job->app;
         my $tenants = [ map { $_->{slug} } Registry::DAO::Tenant->get_all_tenant_schemas( $app->dao('registry')->db )->@* ];
         # One broken tenant must not hold up the rest; it is reported by slug, as the other sweeps do.
-        my ( @covered, @skipped, %lapsed, %offered, %signup_lapsed, %signup_offered );
+        my ( @covered, @skipped, %lapsed, %offered, %signup_lapsed, %signup_offered, %signup_failed );
         for my $slug (@$tenants) {
             try {
                 my $db    = $app->dao($slug)->db;
@@ -34,20 +34,28 @@ class Registry::Job::WaitlistOffers {
                         push @offers, $entry->id;
                     }
                 }
-                # People waiting for a studio place are the platform's: only registry has them.
-                if ( $slug eq 'registry' ) {
+                $lapsed{$slug}  = $ids    if @$ids;
+                $offered{$slug} = \@offers if @offers;
+                push @covered, $slug;
+                # Its own failure: what registry's child sweep did above stays reported, not skipped.
+                try {
                     my $wait = 'Registry::DAO::WaitlistEntry';
+                    # People waiting for a studio place are the platform's: only registry has them.
                     my ( @gone, @placed );
-                    for my $resource ( uniq sort $wait->limited_resources_waiting($db), $wait->limited_resources_offered($db) ) {
+                    my @resources = $slug eq 'registry'
+                        ? uniq( sort( $wait->limited_resources_waiting($db)->@*, $wait->limited_resources_offered($db)->@* ) ) : ();
+                    for my $resource (@resources) {
                         push @gone,   $wait->lapse_signup_offers( $db, $resource )->@*;
                         push @placed, $wait->offer_signup_places( $db, $resource )->@*;
                     }
                     $signup_lapsed{$slug}  = \@gone   if @gone;
                     $signup_offered{$slug} = \@placed if @placed;
                 }
-                $lapsed{$slug}  = $ids    if @$ids;
-                $offered{$slug} = \@offers if @offers;
-                push @covered, $slug;
+                catch ($e) {
+                    ( my $reason = "$e" ) =~ s/\s+/ /g;
+                    $app->log->error("waitlist_offers: signup places in $slug failed: $reason");
+                    $signup_failed{$slug} = $reason;
+                }
             }
             catch ($e) {
                 ( my $reason = "$e" ) =~ s/\s+/ /g;
@@ -57,6 +65,6 @@ class Registry::Job::WaitlistOffers {
         }
         return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped,
             lapsed => \%lapsed, offered => \%offered,
-            signup_lapsed => \%signup_lapsed, signup_offered => \%signup_offered } );
+            signup_lapsed => \%signup_lapsed, signup_offered => \%signup_offered, signup_failed => \%signup_failed } );
     }
 }

@@ -166,7 +166,7 @@ subtest 'child waitlists are untouched by the signup sweep and vice versa' => su
     $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $payer->id } );
     join_signup( person(6) );
     is_deeply [ $WAIT->resources_waiting($db) ], [ $s->id ], 'the child sweep sees only the session';
-    is_deeply [ $WAIT->limited_resources_waiting($db) ], [$signup_id], 'the signup sweep sees only the limited resource';
+    is_deeply $WAIT->limited_resources_waiting($db), [$signup_id], 'the signup sweep sees only the limited resource';
     is scalar( () = $WAIT->waiting_entries( $db, $signup_id ) ), 0, 'child lines hold no signup entries';
     is $WAIT->offer_signup_places( $db, $signup_id )->@*, 1, 'the signup line offers its own';
     is state_of( $WAIT->find( $db, { family_member_id => $kid->id }, 'id' ) ), 'waiting', 'and leaves the child waiting';
@@ -209,6 +209,31 @@ subtest 'two offers at once for the last place offer it once' => sub {
     is $other, 0, 'the second found it taken and offered none';
     is $db->query( q{SELECT count(*) FROM waitlist_entries WHERE state = 'offered' AND resource_id = ?}, $signup_id )->array->[0], 1,
         'one place, one offer';
+};
+
+subtest 'lapsed, declined and accepted tokens find nothing' => sub {
+    my $tenant = $db->query( q{SELECT id FROM registry.tenants WHERE slug = 'swstudio'} )->array;
+    my $place = sub ($n) {    # a fresh offered entry, its token known
+        my $e = $WAIT->join_signup( $db, person($n) );
+        my $token = "token-$n";
+        $db->query( q{UPDATE waitlist_entries SET state = 'offered', offered_at = now(), place_day = current_date,
+                      offer_expires_at = now() + interval '48 hours', offer_token_hash = ? WHERE id = ?}, sha256_hex($token), $e->id );
+        return ( $WAIT->find( $db, { id => $e->id }, 'id' ), $token );
+    };
+    my ( $declined, $dt ) = $place->(21);
+    is $WAIT->signup_place( $db, $dt )->id, $declined->id, 'a live token finds its place';
+    $declined->decline_signup($db);
+    is $WAIT->signup_place( $db, $dt ), undef, 'declined: nothing';
+    my ( $lapsing, $lt ) = $place->(22);
+    expire_offer($lapsing);
+    $WAIT->lapse_signup_offers( $db, $signup_id );
+    is $WAIT->signup_place( $db, $lt ), undef, 'lapsed: nothing';
+    throws_ok { $lapsing->accept_signup( $db, $tenant->[0] ) } qr/cannot become/, 'and it cannot be accepted';
+    my ( $taken, $tt ) = $place->(23);
+    $taken->accept_signup( $db, $tenant->[0] );
+    is $WAIT->signup_place( $db, $tt ), undef, 'accepted: nothing';
+    throws_ok { $taken->accept_signup( $db, $tenant->[0] ) } qr/cannot become/, 'and it cannot be accepted again';
+    throws_ok { $declined->accept_signup( $db, $tenant->[0] ) } qr/cannot become/, 'a declined place cannot be accepted';
 };
 
 done_testing;
