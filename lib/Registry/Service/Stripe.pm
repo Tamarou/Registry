@@ -338,6 +338,28 @@ class Registry::Service::Stripe {
         return $self->_request_async('GET', "products/$product_id");
     }
     
+    # Billing Meters API: objects only the platform's own account holds, so
+    # these are for the unbound client and never send Stripe-Account.
+    method create_billing_meter_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'billing/meters', \%p, $ik, 1);
+    }
+
+    method list_billing_meters_async($params = {}) {
+        return $self->_request_async('GET', 'billing/meters', $params, undef, 1);
+    }
+
+    method create_meter_event_async($params) {
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'billing/meter_events', \%p, $ik, 1);
+    }
+
+    method meter_event_summaries_async($meter_id, $params = {}) {
+        return $self->_request_async('GET', "billing/meters/$meter_id/event_summaries", $params, undef, 1);
+    }
+
     # Webhook signature verification
     method verify_webhook_signature($payload, $signature_header) {
         croak "Webhook secret not configured" unless $webhook_secret;
