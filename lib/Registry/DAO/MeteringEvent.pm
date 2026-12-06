@@ -122,9 +122,11 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
 
         # used and pending are one statement, so one snapshot: an email whose send commits
         # between two reads would be counted in neither.
-        my $pending = ( $opt{pending} // 1 ) && $resource_name eq 'email sending' ? $class->_pending_sql( $db, $holder ) : '0';
         my @version = ( $found->{idx}, $entitlement->offer_version_id );
-        my @binds = ( ( $pending eq '0' ? () : ( @version, Registry::DAO::Notification::BULK_TYPES ) ), $holder, $resource_name, @version );
+        my ( $pending, @pending_binds ) = ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
+            ? $class->_pending_sql( $db, $holder, @version )
+            : '0';
+        my @binds = ( @pending_binds, $holder, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];
             SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
               JOIN registry.resources r ON r.id = e.resource_id
@@ -137,13 +139,13 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
 
     # A scalar subquery for the bulk mail the holder has queued or scheduled but not sent, if the
     # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
-    # 3 days old), and recipients of scheduled messages not yet sent. Its placeholders are
-    # the allowance's index and version id, then BULK_TYPES; '0' when the holder has no schema.
-    sub _pending_sql ( $class, $db, $holder ) {
+    # 3 days old), and recipients of scheduled messages not yet sent. Returns ( $sql, @binds ),
+    # for the caller to put the binds where the SQL sits; just '0' when the holder has no schema.
+    sub _pending_sql ( $class, $db, $holder, $idx, $version_id ) {
         my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
         my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
-        return <<~"SQL";
+        return ( <<~"SQL", $idx, $version_id, Registry::DAO::Notification::BULK_TYPES );
             (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
                                                                      FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
                     THEN (SELECT count(*) FROM $schema.notifications
