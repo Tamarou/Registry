@@ -420,9 +420,14 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         $tx->commit;
 
         # The new studio's Stripe Customer and $0 subscription, without waiting for the next sweep.
-        # Signup never depends on it: if the queue is down the sweep that recurs every five minutes does it.
-        try { Registry::Job::MeterBillingSetup->minion->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
-        catch ($e) { }
+        # Signup never depends on it: if the queue is down the sweep that recurs every five minutes does it,
+        # so a failure is logged and swallowed. With no app registered (a script, a test) there is no log to write.
+        my $minion;
+        try { ( $minion = Registry::Job::MeterBillingSetup->minion )->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
+        catch ($e) {
+            $minion && $minion->app->log->warn(
+                'TenantPayment: could not queue meter_billing_setup for the new studio; the next sweep will: ' . ( $e =~ s/\s+\z//r ) );
+        }
 
         return { next_step => 'complete', tenant_created => 1, %$result };
     }
