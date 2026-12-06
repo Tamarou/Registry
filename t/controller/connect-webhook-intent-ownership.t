@@ -16,6 +16,7 @@ use Registry::DAO::User;
 use Test::Registry::Offers qw( instalment_plan );
 use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Test::Registry::SessionCheckout qw( drive );
+use Test::Registry::MinionDown qw( minion_down );
 use Registry::DAO::Payment;
 
 local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_fake_for_intent_ownership';
@@ -313,8 +314,7 @@ subtest 'a superseded refund that fails its last attempt tells staff to refund b
 # Minion refusing the job after the settlement COMMIT. The event is already
 # claimed, so Stripe's retry would be ignored: a person has to hear of it.
 sub post_with_enqueue_dying ($intent_id, $sale) {
-    no warnings qw( redefine once );
-    local *Minion::enqueue = sub { die "minion is down\n" };
+    my $down = minion_down( $t->app->minion );
     return post_intent( $intent_id, $sale );
 }
 
