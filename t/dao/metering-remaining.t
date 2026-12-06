@@ -194,12 +194,12 @@ subtest 'lock_for takes a transaction lock' => sub {
     $tx->commit;
 };
 
-subtest 'the JSON decoder this Perl uses' => sub {
-    # CI's Perl once decoded a stored true as a plain 1; allowance now matches in SQL.
-    note "JSON::PP $JSON::PP::VERSION; JSON::PP::true is ", ref(JSON::PP::true) || 'a plain scalar',
-        '; Mojo::JSON from_json true is ', ref( Mojo::JSON::from_json('[true]')->[0] ) || 'a plain scalar';
-    my $a = Registry::DAO::MeteringEvent->allowance( $db, $solo, 'email sending', { bulk => true } );
-    ok $a->{used} > 0, 'what is spent and queued is counted';
+subtest 'Mojo::JSON writes a core boolean as JSON true' => sub {
+    # `use 5.42.0` makes `true` builtin::true, not Mojo::JSON's. Mojo::JSON encodes through
+    # Cpanel::JSON::XS when one is installed, and before 4.38 that wrote a core true as 1,
+    # so labels stored {"bulk": 1} and no allowance matched them (CI's setup-perl ships 4.37).
+    note 'Mojo::JSON encodes with ', Mojo::JSON::JSON_XS() ? "Cpanel::JSON::XS $Cpanel::JSON::XS::VERSION" : "JSON::PP $JSON::PP::VERSION";
+    is Mojo::JSON::to_json( [ true, !!0 ] ), '[true,false]', 'true and false, not 1 and 0';
 };
 
 done_testing;
