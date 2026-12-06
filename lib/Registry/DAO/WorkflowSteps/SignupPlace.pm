@@ -14,7 +14,12 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
 
     # The resource whose places these are, and whether today's are spoken for:
     # none left, or someone already waiting for the next one.
-    sub signup_resource ( $class, $db ) { Registry::DAO::Resource->find( $db, { name => RESOURCE } ) }
+    # Registry's, whichever schema $db is in: signups are recorded against registry,
+    # so a tenant's old copy of this workflow cannot skip the daily limit.
+    sub signup_resource ( $class, $db ) {
+        my $row = $db->query( 'SELECT * FROM registry.resources WHERE name = ?', RESOURCE )->expand->hash;
+        return $row && Registry::DAO::Resource->new(%$row);
+    }
 
     sub is_full ( $class, $db, $resource ) {
         return 1 if Registry::DAO::WaitlistEntry->waiting_count( $db, $resource->id );
@@ -29,7 +34,7 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         my $data = { map { $_ => $run_data->{$_} } grep { $run_data->{$_} } qw( waitlist_joined waitlist_error place_declined ) };
         my $resource = $class->signup_resource($db) or return $data;
         if ( my $place = Registry::DAO::WaitlistEntry->signup_place( $db, $params->{place} ) ) {
-            my $zone = $resource->limit_for('tenant_signups')->{period}{zone};
+            my $zone = ( $resource->limit_for('tenant_signups') // {} )->{period}{zone} // 'UTC';
             my ($expires) = $db->query( q{SELECT to_char(offer_expires_at AT TIME ZONE ?, 'FMDay, FMMonth FMDD "at" FMHH12:MI AM') || ' (New York time)'
                                             FROM waitlist_entries WHERE id = ?}, $zone, $place->id )->array->@*;
             return { %$data, place_held => 1, place => $params->{place}, expires => $expires };
@@ -63,6 +68,14 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
 
         # Today is full: the page asks for a place in the line.
         my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email studio );
+        my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', studio => "Please enter your studio's name." };
+        for my $field (qw( name email studio )) {
+            $given{$field} = ( $given{$field} // '' ) =~ s/\A\s+|\s+\z//gr;
+            return { stay => 1, waitlist_error => $ask->{$field} } unless length $given{$field};
+        }
+        require Registry::DAO::Notification;
+        return { stay => 1, waitlist_error => 'Please enter a valid email address.' }
+            unless Registry::DAO::Notification::plain_address( $given{email} );
         try {
             $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{studio} } );
         }

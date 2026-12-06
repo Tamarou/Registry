@@ -105,7 +105,17 @@ subtest 'when today is full the first page is the waitlist form' => sub {
 subtest 'a walk-in with no details is told, and goes no further' => sub {
     $t->post_ok('/tenant-signup')->status_is(302);
     like $t->tx->res->headers->location, qr{/landing\z}, 'still on the first page';
-    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/is needed to wait for a place/i );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/Please enter your name\./ );
+    is $WAIT->waiting_count( $db, $signup_id ), 1, 'nobody joined';
+};
+
+subtest 'the other fields are asked for in plain words' => sub {
+    for my $case ( [ { waitlist_name => 'Di' }, qr/Please enter your email address\./ ],
+                   [ { waitlist_name => 'Di', waitlist_email => 'di@x.test' }, qr/Please enter your studio&#39;s name\./ ],
+                   [ { waitlist_name => 'Di', waitlist_email => 'not an address', waitlist_studio => 'S' }, qr/valid email address/ ] ) {
+        $t->post_ok( '/tenant-signup' => form => $case->[0] )->status_is(302);
+        $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( $case->[1] );
+    }
     is $WAIT->waiting_count( $db, $signup_id ), 1, 'nobody joined';
 };
 
@@ -154,6 +164,58 @@ subtest 'the review refuses a walk-in who lost the race' => sub {
     $t->status_is(302)->header_like( Location => qr{/review\z} );
     $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/places for new studios have just been taken\. Leave your details on the first page/ );
     is tenant_count('Late Kiln'), 0, 'no studio was made';
+};
+
+# A person waiting, offered a place, and the run they carry to the review page.
+sub offered_run ( $n, $name ) {
+    set_free(10);
+    $WAIT->join_signup( $db, { resource_id => $signup_id, name => "Wait $n", email => "w$n\@x.test", studio_name => $name } );
+    $WAIT->offer_signup_places( $db, $signup_id );
+    my $token = place_token("w$n\@x.test");
+    my $review = walk_to_review( $name, { place => $token } );
+    like $review, qr{/review\z}, "$name reached the review with a place";
+    return ( $review, $token );
+}
+my $TAKEN_RE = qr/places for new studios have just been taken\. Leave your details on the first page/;
+
+subtest 'the review refuses a place a second run already used' => sub {
+    my ( $first, $token ) = offered_run( 1, 'Twin One' );
+    my $second = walk_to_review( 'Twin Two', { place => $token } );
+    press_review($first);
+    $t->status_is(302);
+    is tenant_count('Twin One'), 1, 'the first run made its studio';
+    press_review($second);
+    $t->status_is(302)->header_like( Location => qr{/review\z} );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like($TAKEN_RE);
+    is tenant_count('Twin Two'), 0, 'the second made none';
+};
+
+subtest 'the review refuses a place that lapsed while the run sat there' => sub {
+    my ($review) = offered_run( 2, 'Slow Glaze' );
+    $db->query( q{UPDATE waitlist_entries SET offer_expires_at = now() - interval '1 minute' WHERE email = 'w2@x.test'} );
+    press_review($review);
+    $t->status_is(302)->header_like( Location => qr{/review\z} );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like($TAKEN_RE);
+    is tenant_count('Slow Glaze'), 0, 'no studio was made';
+};
+
+subtest 'the review refuses a place given up while the run sat there' => sub {
+    my ($review) = offered_run( 3, 'Gone Glaze' );
+    $WAIT->find( $db, { email => 'w3@x.test' }, 'id' )->decline_signup($db);
+    press_review($review);
+    $t->status_is(302)->header_like( Location => qr{/review\z} );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like($TAKEN_RE);
+    is tenant_count('Gone Glaze'), 0, 'no studio was made';
+};
+
+subtest 'the signup resource is registry\'s even from another schema' => sub {
+    require Registry::DAO::WorkflowSteps::SignupPlace;
+    my $slug = $db->query( q{SELECT slug FROM registry.tenants WHERE name = 'Twin One'} )->array->[0];
+    my $path = $db->query('SHOW search_path')->array->[0];
+    $db->query( 'SET search_path TO ' . $db->dbh->quote_identifier($slug) . ', registry' );
+    my $r = Registry::DAO::WorkflowSteps::SignupPlace->signup_resource($db);
+    $db->query("SET search_path TO $path");
+    is $r && $r->id, $signup_id, 'found in registry';
 };
 
 subtest 'the per-address limit still applies to a waitlisted person' => sub {

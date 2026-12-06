@@ -235,7 +235,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         $data = { %$data, map { $_ => ( $data->{$_} // '' ) =~ s/\A\s+|\s+\z//gr } qw( name email studio_name ) };
         refuse("$_ is needed to wait for a place") for grep { !length $data->{$_} } qw( name email studio_name );
         require Registry::DAO::Notification;
-        refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::_plain_address( $data->{email} );
+        refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::plain_address( $data->{email} );
         my $tx  = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $row = $db->query( q{
             INSERT INTO waitlist_entries (resource_id, name, email, studio_name) VALUES (?, ?, ?, ?)

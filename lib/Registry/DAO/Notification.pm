@@ -55,7 +55,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         croak 'Missing required field: user_id or to_email' unless $data->{user_id} || $data->{to_email};
         # These reach a mail header, from a public form: one plain address, a name with no control character.
         croak "to_email is not one plain address: '$data->{to_email}'"
-            if defined $data->{to_email} && !_plain_address( $data->{to_email} );
+            if defined $data->{to_email} && !plain_address( $data->{to_email} );
         croak 'to_name has a control character' if defined $data->{to_name} && $data->{to_name} =~ /[[:cntrl:]]/;
         
         # Ensure metadata is a hash ref and encode as JSON
@@ -298,14 +298,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
 
     # One addr-spec with no comment, group, quoting or second address in it:
     # what can sit inside <...> without breaking out of the header.
-    sub _plain_address ($address) {
+    sub plain_address ($address) {
         my $atext = q{[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]};
         my $label = q{[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?};
         return scalar $address =~ /\A$atext+(?:\.$atext+)*\@$label(?:\.$label)+\z/;
     }
 
     sub _addressed ($name, $address) {
-        croak "not one plain address: '$address'" unless defined $address && _plain_address($address);
+        croak "not one plain address: '$address'" unless defined $address && plain_address($address);
         croak 'name has a control character' if defined $name && $name =~ /[[:cntrl:]]/;
         my $phrase = _display_phrase($name);
         return defined $phrase ? sprintf( '%s <%s>', $phrase, $address ) : $address;
@@ -370,7 +370,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                     From         => _addressed( $sender->{display_name},
                                                 $sender->{address} ),
                     # billing_email is whatever the studio typed: used only if it is one plain address.
-                    ( defined $sender->{reply_to} && _plain_address( $sender->{reply_to} )
+                    ( defined $sender->{reply_to} && plain_address( $sender->{reply_to} )
                         ? ( 'Reply-To' => $sender->{reply_to} ) : () ),
                     Subject      => _encoded_header_text($subject),
                     'MIME-Version' => '1.0',
