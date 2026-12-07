@@ -13,9 +13,20 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use Registry::DAO::Passkey;
     use Registry::Auth::WebAuthn;
     use Registry::Auth::WebAuthn::Challenge;
+    use Registry::Utility::ReturnTo;
     use MIME::Base64 qw(decode_base64url);
 
     method login {
+        # Where to come back to after signing in: a same-host path or nothing, held
+        # in this browser's session and tied to this tenant, so a link opened on
+        # another studio's host never lands here. A later visit replaces it.
+        my $return_to = Registry::Utility::ReturnTo::safe( $self->param('return_to') );
+        if ( defined $return_to ) {
+            $self->session( return_to => $return_to, return_to_tenant => $self->tenant );
+        }
+        else {
+            delete $self->session->@{qw(return_to return_to_tenant)};
+        }
         $self->render(template => 'auth/login');
     }
 
@@ -23,6 +34,14 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     # sends a magic login link. Accessible without authentication.
     method magic_link_sent {
         $self->render(template => 'auth/magic-link-sent');
+    }
+
+    # Where a completed sign-in lands: the stored return_to once, checked again
+    # because the session cookie is data the browser holds, else the home page.
+    method _landing () {
+        my ( $path, $tenant ) = delete $self->session->@{qw(return_to return_to_tenant)};
+        return '/' unless defined $tenant && $tenant eq $self->tenant;
+        return Registry::Utility::ReturnTo::safe($path) // '/';
     }
 
     # Is this account still allowed to sign in?
@@ -190,7 +209,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                 return $self->redirect_to('/auth/register-passkey');
             }
 
-            $self->redirect_to('/');
+            $self->redirect_to( $self->_landing );
         }
         catch ($e) {
             if ($e =~ /already consumed/i) {
@@ -271,7 +290,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                 return $self->redirect_to('/auth/register-passkey');
             }
 
-            $self->redirect_to('/');
+            $self->redirect_to( $self->_landing );
         }
         catch ($e) {
             if ($e =~ /already consumed/i) {
@@ -545,7 +564,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             authenticated_at => time(),
         );
 
-        $self->render(json => { ok => 1 });
+        $self->render( json => { ok => 1, redirect_to => $self->_landing } );
     }
 
     method create_api_key () {
