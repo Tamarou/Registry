@@ -11,8 +11,11 @@ use Digest::SHA qw( sha256_hex );
 use lib qw(lib t/lib);
 use Test::Registry::DB;
 use Test::Registry::Connector qw( rotated_seconds_ago );
+use Test::Registry::Fork qw( forget_inherited_handles reap );
+use POSIX ();
 use Registry::DAO::OAuthClient;
 use Registry::DAO::OAuthToken;
+use Registry::DAO;
 use Registry::DAO::User;
 
 my $t  = Test::Registry::DB->new;
@@ -156,6 +159,75 @@ subtest q{revoking a person's grant leaves other people's grants} => sub {
     ok  Token->authenticate( $db, $theirs->{access_token}, $tenant_id ), 'the other person is untouched';
     ok !( grep { $_->{grant_id} eq $grant } Token->grants_for_user( $db, $admin->id )->@* ), 'no longer listed';
     is scalar Token->grants_for_user( $db, $friend->id )->@*, 1;
+};
+
+subtest 'an access token passed to rotate is refused' => sub {
+    my $pair = new_pair();
+    refused( sub { Token->rotate( $db, $pair->{access_token}, \%who ) }, 'an access token' );
+    ok Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'nothing changed';
+};
+
+subtest 'an expired refresh token is refused and nothing changes' => sub {
+    my $pair = new_pair();
+    my $row  = Token->find( $db, { token_hash => sha256_hex( $pair->{refresh_token} ) } );
+    $row->update( $db, { expires_at => \q{now() - interval '1 second'} } );
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'an expired refresh token' );
+    ok Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'the access token is untouched';
+    my $after = Token->find( $db, { id => $row->id } );
+    ok !$after->rotated_at && !$after->revoked_at, 'and so is the refresh token';
+};
+
+subtest 'a rotated token presented by another client inside the grace is refused and the grant is kept' => sub {
+    my $pair = new_pair();
+    my $new  = Token->rotate( $db, $pair->{refresh_token}, \%who );
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, { %who, client_id => $other->id } ) }, 'another client' );
+    ok Token->authenticate( $db, $new->{access_token}, $tenant_id ), 'the grant is kept';
+    ok Token->rotate( $db, $new->{refresh_token}, \%who ), 'and still rotates';
+};
+
+subtest 'a rotated token presented after a reuse revoked the grant is refused' => sub {
+    my $pair = new_pair();
+    my $one  = Token->rotate( $db, $pair->{refresh_token}, \%who );
+    Token->rotate( $db, $one->{refresh_token}, \%who );
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'the reuse' );
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'the old token again, grant already revoked' );
+    my $live = $db->db->query( q{SELECT count(*) FROM oauth_tokens WHERE grant_id = ? AND revoked_at IS NULL},
+        Token->find( $db, { token_hash => sha256_hex( $pair->{refresh_token} ) } )->grant_id )->array->[0];
+    is $live, 0, 'nothing of the grant is live';
+};
+
+subtest 'a retry of the old token cannot slip in while its successor is being exchanged' => sub {
+    my $pair  = new_pair();
+    my $first = Token->rotate( $db, $pair->{refresh_token}, \%who );    # R0 -> A1/R1
+    my $grant = Token->find( $db, { token_hash => sha256_hex( $pair->{refresh_token} ) } )->grant_id;
+
+    # A second backend exchanges R1 and holds its transaction open until the retry of R0 is waiting.
+    pipe( my $from_child, my $child_out ) or die "pipe: $!";
+    my $pid = fork // die "fork: $!";
+    if ( !$pid ) {
+        forget_inherited_handles();
+        close $from_child;
+        my $other_dao = Registry::DAO->new( url => $t->uri );
+        my $tx        = $other_dao->begin;
+        my $second    = Token->rotate( $other_dao, $first->{refresh_token}, \%who );
+        syswrite $child_out, "locked $second->{access_token}\n";
+        for ( 1 .. 200 ) {    # up to 10s for the retry to queue behind us
+            last if $other_dao->db->query( q{SELECT 1 FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()} )->rows;
+            select undef, undef, undef, 0.05;
+        }
+        $tx->commit;
+        POSIX::_exit(0);
+    }
+    close $child_out;
+    my ($a2) = ( scalar <$from_child> // '' ) =~ /\Alocked (\S+)\n\z/;
+    ok $a2, 'a second backend is mid-exchange of the new refresh token';
+
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'the retry, now that its successor was exchanged' );
+    reap($pid);
+    ok !Token->authenticate( $db, $a2, $tenant_id ), 'the exchanged pair is revoked with the grant';
+    is $db->db->query( q{SELECT count(*) FROM oauth_tokens WHERE grant_id = ? AND revoked_at IS NULL}, $grant )->array->[0],
+        0, 'no pair is live';
 };
 
 subtest 'only hashes are stored' => sub {

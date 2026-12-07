@@ -5,6 +5,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
+    use Carp qw(croak);
     use Crypt::URandom qw(urandom);
     use MIME::Base64 qw(encode_base64url);
     use Digest::SHA qw(sha256 sha256_hex);
@@ -29,6 +30,7 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
 
     sub issue ( $class, $db, $args ) {
         $db = $db->db if $db isa Registry::DAO;
+        # A plain challenge (the verifier itself) has this shape too; redeem refuses it, as sha256(verifier) never equals it.
         refuse( invalid_request => 'code_challenge must be a base64url SHA-256 (S256).' )
             unless defined $args->{code_challenge} && $args->{code_challenge} =~ /\A[A-Za-z0-9_-]{43}\z/;
         my $plaintext = 'roc_' . encode_base64url( urandom(32) );
@@ -47,7 +49,8 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
             unless defined $verifier && !ref $verifier && $verifier =~ /\A[A-Za-z0-9\-._~]{43,128}\z/;
         refuse( invalid_grant => 'The code is not valid.' ) unless defined $plaintext && !ref $plaintext;
 
-        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        # The grant's first tokens are issued in the caller's transaction, so a replay cannot miss them.
+        croak 'redeem needs a transaction opened by its caller' if $db->dbh->{AutoCommit};
         # Every condition is in the one UPDATE, so a mismatch consumes nothing and two racing callers cannot both win.
         my $row = $db->query( q{
             UPDATE oauth_authorization_codes SET consumed_at = now()
@@ -58,7 +61,6 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
         }, sha256_hex($plaintext), ( map { $_ // '' } @$args{qw( client_id redirect_uri tenant_id )} ),
            encode_base64url( sha256($verifier) ), ( $args->{resource} ) x 2 )->hash;
         if ($row) {
-            $tx->commit if $tx;
             return { grant_id => $row->{id}, map { $_ => $row->{$_} } qw( user_id scopes resource ) };
         }
 
@@ -67,7 +69,6 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
             UPDATE oauth_tokens SET revoked_at = now() WHERE revoked_at IS NULL
                AND grant_id = (SELECT id FROM oauth_authorization_codes WHERE code_hash = ? AND consumed_at IS NOT NULL)
         }, sha256_hex($plaintext) );
-        $tx->commit if $tx;
         refuse( invalid_grant => 'The code is not valid.' );
     }
 }

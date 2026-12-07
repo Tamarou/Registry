@@ -36,6 +36,16 @@ my %bind = (
 my %match = ( client_id => $client->id, redirect_uri => $ok, tenant_id => $tenant_id, code_verifier => $verifier );
 sub fresh { Code->issue( $db, { %bind, code_challenge => s256($verifier) } ) }
 
+# redeem runs in the caller's transaction, with the tokens its grant gets next; a refusal is kept too.
+sub redeem ( $code, $args ) {
+    my $tx = $db->begin;
+    my $r  = eval { Code->redeem( $db, $code, $args ) };
+    my $e  = $@;
+    $tx->commit;
+    die $e if $e;
+    return $r;
+}
+
 sub refused ( $code, $error, $label ) {
     my $e = do { local $@; eval { $code->(); 1 } ? undef : $@ };
     isa_ok $e, 'Registry::DAO::OAuthClient::Refused', $label or return;
@@ -45,7 +55,7 @@ sub refused ( $code, $error, $label ) {
 subtest 'redeems once with the right verifier' => sub {
     my $code = fresh();
     like $code, qr/\Aroc_[A-Za-z0-9_-]{43}\z/;
-    my $r = Code->redeem( $db, $code, \%match );
+    my $r = redeem( $code, \%match );
     is $r->{user_id}, $admin->id;
     is_deeply $r->{scopes}, ['registry:read'];
     is $r->{resource}, 'https://example.com/mcp';
@@ -63,36 +73,46 @@ subtest 'refuses the wrong verifier, client, redirect uri, tenant or resource' =
     );
     for my $what ( sort keys %wrong ) {
         my $code = fresh();
-        refused( sub { Code->redeem( $db, $code, { %match, %{ $wrong{$what} } } ) }, 'invalid_grant', "wrong $what" );
-        ok Code->redeem( $db, $code, \%match ), "  and the code still redeems for the right caller";
+        refused( sub { redeem( $code, { %match, %{ $wrong{$what} } } ) }, 'invalid_grant', "wrong $what" );
+        ok redeem( $code, \%match ), "  and the code still redeems for the right caller";
     }
-    refused( sub { Code->redeem( $db, 'roc_nosuchcode', \%match ) }, 'invalid_grant', 'unknown code' );
+    refused( sub { redeem( 'roc_nosuchcode', \%match ) }, 'invalid_grant', 'unknown code' );
 };
 
 subtest 'refuses a verifier of the wrong shape and a plain challenge' => sub {
     # A plain challenge (the verifier itself) has a valid shape, so only redeeming can refuse it.
     my $plain = Code->issue( $db, { %bind, code_challenge => $verifier } );
-    refused( sub { Code->redeem( $db, $plain, \%match ) }, 'invalid_grant', 'plain challenge' );
+    refused( sub { redeem( $plain, \%match ) }, 'invalid_grant', 'plain challenge' );
     refused( sub { Code->issue( $db, { %bind, code_challenge => 'a' x 42 } ) }, 'invalid_request', 'short challenge' );
     my $code = fresh();
-    refused( sub { Code->redeem( $db, $code, { %match, code_verifier => 'short' } ) }, 'invalid_grant', 'short verifier' );
-    refused( sub { Code->redeem( $db, $code, { %match, code_verifier => ( 'v' x 42 ) . '!' } ) }, 'invalid_grant', 'verifier with a bad character' );
-    refused( sub { Code->redeem( $db, $code, { %match, code_verifier => 'v' x 129 } ) }, 'invalid_grant', 'long verifier' );
+    refused( sub { redeem( $code, { %match, code_verifier => 'short' } ) }, 'invalid_grant', 'short verifier' );
+    refused( sub { redeem( $code, { %match, code_verifier => ( 'v' x 42 ) . '!' } ) }, 'invalid_grant', 'verifier with a bad character' );
+    refused( sub { redeem( $code, { %match, code_verifier => 'v' x 129 } ) }, 'invalid_grant', 'long verifier' );
 };
 
 subtest 'an expired code is refused' => sub {
     my $code = fresh();
     my $row  = Code->find( $db, { code_hash => sha256_hex($code) } );
     $row->update( $db, { expires_at => \q{now() - interval '1 second'} } );
-    refused( sub { Code->redeem( $db, $code, \%match ) }, 'invalid_grant', 'expired code' );
+    refused( sub { redeem( $code, \%match ) }, 'invalid_grant', 'expired code' );
+};
+
+subtest 'redeem refuses to run outside a caller transaction' => sub {
+    my $code = fresh();
+    ok $db->db->dbh->{AutoCommit}, 'no transaction is open';
+    ok !eval { Code->redeem( $db, $code, \%match ); 1 }, 'redeem dies';
+    like $@, qr/transaction/;
+    ok redeem( $code, \%match ), 'and the code was not consumed';
 };
 
 subtest 'a second redeem is refused and revokes the grant it issued' => sub {
     my $code = fresh();
+    my $tx   = $db->begin;    # the redeem and the pair it buys share one transaction
     my $r    = Code->redeem( $db, $code, \%match );
     my $pair = Token->issue_pair( $db, { %$r, %bind } );
+    $tx->commit;
     ok Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'live before the replay';
-    refused( sub { Code->redeem( $db, $code, \%match ) }, 'invalid_grant', 'replayed code' );
+    refused( sub { redeem( $code, \%match ) }, 'invalid_grant', 'replayed code' );
     ok !Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'the grant is revoked';
 };
 

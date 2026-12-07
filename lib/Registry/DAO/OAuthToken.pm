@@ -70,7 +70,11 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         refuse() unless defined $plaintext && !ref $plaintext && _uuid( $who->{client_id} ) && _uuid( $who->{tenant_id} );
 
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-        # The row lock serialises two callers presenting the same token.
+        # A grant's rotations take turns: a lock on one token row would not stop a retry of R0 racing the exchange of R1.
+        # Nothing about the grant is read until the lock is held, so in_grace and exchanged below see every commit before it.
+        my $grant = $db->query( q{SELECT grant_id FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'}, sha256_hex($plaintext) )->array;
+        refuse() unless $grant;
+        $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('oauth-grant:' || ?::text, 0))}, $grant->[0] );
         my $old = $db->query( q{
             SELECT *, expires_at > now() AS live,
                    rotated_at IS NOT NULL AND now() < rotated_at + interval '30 seconds' AS in_grace,
