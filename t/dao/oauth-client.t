@@ -23,6 +23,7 @@ sub refused_with ( $error, %meta ) {
     my %full = ( client_name => 'Claude', redirect_uris => [$ok], %meta );
     my $e = do { local $@; eval { Registry::DAO::OAuthClient->register( $db, \%full ); 1 } ? undef : $@ };
     my $what = join ',', map { "$_=" . ( ref $meta{$_} ? join( '|', $meta{$_}->@* ) : $meta{$_} ) } sort keys %meta;
+    $what =~ s/([^\x20-\x7e])/sprintf '\\x{%X}', ord $1/ge;    # keep TAP output plain ASCII
     isa_ok $e, 'Registry::DAO::OAuthClient::Refused', "refused: $what" or return;
     is $e->error, $error, "  with $error";
     ok length $e->description, '  and a sentence';
