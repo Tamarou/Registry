@@ -6,6 +6,7 @@ use warnings;
 use utf8;
 
 use Test::More;
+use Test::Mojo;
 use Test::Exception;
 
 use lib qw(lib t/lib);
@@ -47,8 +48,11 @@ subtest 'registers a client with https and loopback redirect uris' => sub {
 };
 
 subtest 'loopback redirect uris are accepted in production mode too' => sub {
-    local $ENV{MOJO_MODE} = 'production';
-    my $c = Registry::DAO::OAuthClient->register( $db, {
+    local $ENV{DB_URL} = $t->uri;
+    my $app = Test::Mojo->new('Registry')->app;
+    $app->mode('production');
+    is $app->mode, 'production';
+    my $c = Registry::DAO::OAuthClient->register( $app->dao, {
         client_name => 'Claude Code', redirect_uris => [ 'http://localhost:33418/callback', 'http://127.0.0.1:8080/cb' ] } );
     ok $c->allows_redirect('http://127.0.0.1:8080/cb');
 };
@@ -56,13 +60,18 @@ subtest 'loopback redirect uris are accepted in production mode too' => sub {
 subtest 'refuses redirect uris it cannot trust' => sub {
     refused_with( 'invalid_redirect_uri', redirect_uris => [$_] ) for
         'http://claude.ai/cb', 'https://claude.ai/cb#x', 'https://u:p@claude.ai/cb',
-        'javascript:alert(1)', 'http://localhost.evil.com/cb', '';
+        'javascript:alert(1)', 'http://localhost.evil.com/cb', '', 'https:///cb',
+        'http://127.0.0.1@evil.com/', 'http://[::1]:8080/', "https://claude.ai/c\nb", "https://claude.ai/c\x00b",
+        'http://localhost:0/cb', 'http://localhost:65536/cb', 'https://claude.ai/' . ( 'a' x 2000 ), {};
+    refused_with( 'invalid_redirect_uri', redirect_uris => 'https://x' );
     refused_with( 'invalid_redirect_uri', redirect_uris => [] );
     refused_with( 'invalid_redirect_uri', redirect_uris => [ ($ok) x 11 ] );
 };
 
 subtest 'refuses names it cannot show' => sub {
     refused_with( 'invalid_client_metadata', client_name => '' );
+    refused_with( 'invalid_client_metadata', client_name => "Claude\nAllow all" );
+    refused_with( 'invalid_client_metadata', client_name => "Claude \x{202E}evil" );
     refused_with( 'invalid_client_metadata', client_name => '   ' );
     refused_with( 'invalid_client_metadata', client_name => 'x' x 201 );
     refused_with( 'invalid_client_metadata', grant_types => ['implicit'] );

@@ -22,10 +22,13 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
     # https with a host, or http on a loopback host (RFC 8252), in every mode;
     # never userinfo or a fragment.
     sub _trusted_redirect ($uri) {
-        return 0 unless defined $uri && length $uri && $uri !~ /\s/;
+        return 0 unless defined $uri && length $uri && length $uri <= 2000 && $uri !~ /[\s\x00-\x1f\x7f]/;
         my $url = Mojo::URL->new($uri);
         return 0 if defined $url->userinfo || defined $url->fragment;
-        my $host = $url->host // return 0;
+        my $port = $url->port;
+        return 0 if defined $port && ( $port < 1 || $port > 65535 );
+        my $host = $url->host;
+        return 0 unless length( $host // '' );
         return 1 if $url->protocol eq 'https';
         return $url->protocol eq 'http' && ( $host eq 'localhost' || $host eq '127.0.0.1' ) ? 1 : 0;
     }
@@ -37,8 +40,8 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         my $name = $meta->{client_name} // '';
         $name = '' if ref $name;
         $name =~ s/\A\s+|\s+\z//g;
-        refuse( invalid_client_metadata => 'client_name must be 1 to 200 characters.' )
-            if length $name < 1 || length $name > 200;
+        refuse( invalid_client_metadata => 'client_name must be 1 to 200 characters, without control characters.' )
+            if length $name < 1 || length $name > 200 || $name =~ /[\p{Cc}\p{Cf}]/;
 
         my $uris = $meta->{redirect_uris};
         refuse( invalid_redirect_uri => 'redirect_uris must list 1 to 10 URIs.' )

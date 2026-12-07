@@ -23,6 +23,8 @@ BEGIN
                 id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
                 client_name text NOT NULL CHECK (length(client_name) BETWEEN 1 AND 200),
                 redirect_uris text[] NOT NULL CHECK (cardinality(redirect_uris) BETWEEN 1 AND 10),
+                -- shortcut: a total bound (2000 a URI), not per element; the DAO checks each one
+                CHECK (char_length(array_to_string(redirect_uris, ' ')) <= 2000 * cardinality(redirect_uris) + cardinality(redirect_uris) - 1),
                 created_at timestamptz NOT NULL DEFAULT now()
             )
         $f$, s);
