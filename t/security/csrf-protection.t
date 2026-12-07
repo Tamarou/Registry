@@ -59,6 +59,25 @@ subtest 'POST with wrong CSRF token returns 403' => sub {
     })->status_is(403, 'POST with wrong CSRF token returns 403');
 };
 
+subtest 'a token from an earlier page is still accepted after a later page masks it afresh' => sub {
+    my $t = Test::Mojo->new('Registry');
+
+    $t->get_ok('/tenant-signup')->status_is(200);
+    my $first = $t->tx->res->dom->at('input[name="csrf_token"]')->attr('value');
+    $t->get_ok('/tenant-signup')->status_is(200);
+    my $second = $t->tx->res->dom->at('input[name="csrf_token"]')->attr('value');
+
+    $t->post_ok('/tenant-signup' => form => {
+        csrf_token        => $first,
+        organization_name => 'Test Organization',
+        billing_email     => 'test@example.com',
+    })->status_is(302, 'the earlier page\'s token is accepted');
+    $t->post_ok('/tenant-signup' => { 'X-CSRF-Token' => $second } => form => {
+        organization_name => 'Test Organization',
+        billing_email     => 'test@example.com',
+    })->status_isnt(403, 'the later token is accepted from the header');
+};
+
 subtest 'POST with wrong form field name returns 403' => sub {
     my $t = Test::Mojo->new('Registry');
 

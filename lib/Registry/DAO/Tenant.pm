@@ -382,6 +382,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return $local ? $local->{user_type} : undef;
     }
 
+    # May this person see the studio's money? Admins always; staff when an
+    # administrator has granted it on that studio's own users row; nobody else,
+    # whatever their flag says. Read live every time, so a revoke is the next answer.
+    sub can_see_finances ($class, $db, $slug, $user_id) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $role = $class->role_in( $db, $slug, $user_id ) // return 0;
+        return 1 if $role eq 'admin';
+        return 0 unless $role eq 'staff';
+        my $schema = $db->dbh->quote_identifier($slug);
+        my $row    = eval { $db->query( "SELECT finances FROM $schema.users WHERE id = ?", $user_id )->hash };
+        return $row && $row->{finances} ? 1 : 0;
+    }
+
     # Does tenant $tenant_id hold resource $resource?
     #
     # The one seam every caller asks, about the resource and never a plan or a

@@ -55,7 +55,9 @@
                                     (<%= $sess->{time_zone} %>)
                                     &bull; <%= $sess->{held} %>/<%= $sess->{capacity} // '∞' %> held
                                     &bull; <%= $sess->{waiting} %> waiting
-                                    &bull; <span class="session-revenue"><%= $money->($sess->{revenue}) || 'no revenue yet' %></span>
+                                    % if ($sess->{revenue}) {
+                                        &bull; <span class="session-revenue"><%= $money->($sess->{revenue}) || 'no revenue yet' %></span>
+                                    % }
                                 </div>
                             </li>
                         % }
@@ -67,7 +69,9 @@
                     <span>Held: <strong><%= $program->{active_enrollments} %>/<%= $program->{total_capacity} || '∞' %></strong></span>
                     <span>Waitlist: <strong><%= $program->{waitlist_count} %></strong></span>
                     <span>Utilization: <strong><%= $program->{utilization_rate} %>%</strong></span>
-                    <span>Revenue: <strong><%= $money->($program->{revenue}) || 'none yet' %></strong></span>
+                    % if ($program->{revenue}) {
+                        <span>Revenue: <strong><%= $money->($program->{revenue}) || 'none yet' %></strong></span>
+                    % }
                 </div>
                 % if ($program->{earliest_start} && $program->{latest_end}) {
                     <div class="text-secondary text-xs"><%= $program->{earliest_start} %> to <%= $program->{latest_end} %></div>

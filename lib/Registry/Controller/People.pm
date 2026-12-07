@@ -26,9 +26,13 @@ class Registry::Controller::People :isa(Registry::Controller) {
           sort { lc( $a->name || $a->username ) cmp lc( $b->name || $b->username ) }
           @{ Registry::DAO::User->list( $dao->db, { user_type => [ 'admin', 'staff' ] } ) };
 
+        # The role the DAO decides on, which is the membership's where there is one.
+        my %role = map { $_->id => Registry::DAO::Tenant->role_in( $dao->db, $self->tenant, $_->id ) } @people;
+
         $self->render(
             template => 'admin/people/index',
             people   => \@people,
+            roles    => \%role,
         );
     }
 
@@ -108,6 +112,34 @@ class Registry::Controller::People :isa(Registry::Controller) {
         catch ($e) {
             # Shown verbatim: each refusal the DAO raises needs a different
             # response from the operator.
+            my $why = $e;
+            $why =~ s/ at \S+ line \d+\.?\s*\z//;
+            $self->flash( error => $why );
+        }
+
+        return $self->redirect_to('admin_people');
+    }
+
+    # POST /admin/people/:id/finances
+    #
+    # An administrator lets a staff member see the studio's money, or takes it
+    # back. The route is admin-only; the DAO applies the same rule again.
+    method finances {
+        my $dao  = $self->dao;
+        my $user = Registry::DAO::User->find( $dao->db, { id => $self->param('id') } );
+
+        unless ($user) {
+            $self->flash( error => 'That account no longer exists.' );
+            return $self->redirect_to('admin_people');
+        }
+
+        my $on = ( $self->every_param('finances')->[-1] // '' ) eq '1' ? 1 : 0;   # the checkbox, after its hidden 0
+        try {
+            $user->set_finances( $dao->db, $on, $self->stash('current_user') // {} );
+            $self->flash( success => sprintf( '%s %s see finances.',
+                $user->name || $user->username, $on ? 'can now' : 'can no longer' ) );
+        }
+        catch ($e) {
             my $why = $e;
             $why =~ s/ at \S+ line \d+\.?\s*\z//;
             $self->flash( error => $why );

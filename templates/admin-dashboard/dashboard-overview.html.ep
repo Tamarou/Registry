@@ -132,7 +132,8 @@
                 </div>
             </div>
 
-            <div class="stat-card">
+            % if ($can_see_finances) {
+            <div class="stat-card" id="monthly-revenue">
                 <div class="stat-content">
                     <div class="stat-icon emerald">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -153,6 +154,7 @@
                     </div>
                 </div>
             </div>
+            % }
         </div>
 
         <!-- Approval queue: refund and change requests waiting for an admin -->

@@ -285,7 +285,7 @@ subtest 'deleting a user would take only their credentials' => sub {
     })->arrays->flatten->to_array;
 
     is_deeply $cascades,
-        [ 'api_keys', 'magic_link_tokens', 'passkeys' ],
+        [ 'api_keys', 'magic_link_tokens', 'oauth_authorization_codes', 'oauth_tokens', 'passkeys' ],
         'only credentials cascade from a user deletion, never history';
 };
 

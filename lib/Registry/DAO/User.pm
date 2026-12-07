@@ -30,6 +30,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     # wants to record when, and because "active" as a flag invites being read as
     # "logged in".
     field $deactivated_at :param :reader = undef;
+    # May this staff member see the studio's money? Read through Tenant->can_see_finances,
+    # which is the only thing that should decide; set through set_finances.
+    field $finances :param :reader = 0;
 
     sub table { 'users' }
 
@@ -345,8 +348,10 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         }
 
         my $row = $db->query(
-            'UPDATE users SET user_type = ? WHERE id = ? RETURNING *',
-            $new_type, $id )->hash or return $self;
+            # Finances is a permission for staff: leaving the role takes it along, so a
+            # later promotion back to staff does not hand the money back unasked.
+            'UPDATE users SET user_type = ?, finances = (finances AND ? = \'staff\') WHERE id = ? RETURNING *',
+            $new_type, $new_type, $id )->hash or return $self;
 
         # And the membership, which is what authority reads.
         $db->query( <<~'SQL', $new_type, $id, $tenant );
@@ -356,6 +361,25 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
              WHERE tu.tenant_id = t.id AND tu.user_id = ? AND t.slug = ?
             SQL
 
+        return __CLASS__->new(%$row);
+    }
+
+    # Lets an administrator grant or revoke a staff member's view of the money.
+    # The flag is this studio's own,
+    # so a staff member the studio created, with no membership row, can hold it.
+    # Revoking is allowed whatever the target is, so a role change away from staff
+    # can always be followed by taking the permission back.
+    method set_finances ( $db, $on, $acting_user ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $acting_id = blessed($acting_user) ? $acting_user->id : ref $acting_user ? $acting_user->{id} : $acting_user;
+
+        croak 'Only an administrator can grant or revoke finances'
+            unless ( $self->_role_of( $db, $acting_id ) // '' ) eq 'admin';
+        croak 'Finances is a permission for staff'
+            if $on && ( $self->_role_of( $db, $id ) // '' ) ne 'staff';
+
+        my $row = $db->query( 'UPDATE users SET finances = ? WHERE id = ? RETURNING *',
+            $on ? 1 : 0, $id )->hash or return $self;
         return __CLASS__->new(%$row);
     }
 
