@@ -128,8 +128,10 @@ Any of these makes the feature a failure, even if it works:
   `/auth/login`, and `complete_magic_link` and the passkey flow land on `/`.
   The authorize endpoint needs a safe return-to, so this design adds one (see
   OAuth). It must be same-origin and relative-path only.
-- **`before_dispatch` order:** auth, log context, CSRF, rate limit, then the
-  canonical-domain redirect. Each must treat the new routes correctly:
+- **Order of request checks:** the rate limit first (an `around_dispatch`
+  hook, so a limited request stops before anything below runs), then the
+  `before_dispatch` hooks: auth, log context, CSRF, then the canonical-domain
+  redirect. Each must treat the new routes correctly:
   - **Auth:** the hook already accepts `Bearer`, but it looks the token up as
     an API key and returns 401 when that fails. OAuth access tokens must also
     resolve there; see Token storage.
