@@ -21,6 +21,8 @@ our @AUTH_PATHS = qw(
     login
     password
     magic/request
+    oauth/token
+    oauth/register
 );
 
 # Route prefixes that bypass rate limiting entirely. The asset prefixes are

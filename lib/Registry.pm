@@ -103,6 +103,12 @@ class Registry :isa(Mojolicious) {
         return;
     }
 
+    # The paths the Claude connector uses: server to server, authenticated by
+    # its own tokens, and always answered at the host's own tenant.
+    my sub is_connector_path ($path) {
+        return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
+    }
+
     method startup {
         # Replace default Mojolicious logger with structured JSON logger.
         # Level defaults to the LOG_LEVEL environment variable, falling back to 'info'.
@@ -292,6 +298,23 @@ class Registry :isa(Mojolicious) {
             }
         });
 
+        # The tenant's own origin: https in production, else the request's
+        # scheme, and the request's Host port if it has one. Read from the
+        # host's tenant, so a document never names another tenant's host.
+        $self->helper(
+            connector_origin => sub ($c) {
+                require Registry::DAO::Tenant;
+                my $slug   = $c->tenant;
+                my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $slug } );
+                my $host   = $tenant && $tenant->canonical_domain
+                    || ( $slug eq 'registry' ? '' : "$slug." ) . Registry::Utility::BaseDomain::primary_base_domain();
+                my $url  = $c->req->url->to_abs;
+                my $port = $url->port;
+                my $scheme = $c->app->mode eq 'production' ? 'https' : $url->scheme;
+                return "$scheme://$host" . ( defined $port ? ":$port" : '' );
+            }
+        );
+
         $self->helper(
             tenant => sub ($c, $explicit_tenant = undef) {
                 # Determine tenant: explicit param > header/cookie (authed only) > subdomain > default
@@ -318,7 +341,10 @@ class Registry :isa(Mojolicious) {
                 # call re-enters here and never terminates. An explicit argument
                 # wins over the header regardless.
                 my $header_tenant;
+                # Never on a connector path: consent, codes and tokens bind to the
+                # host's tenant, not to whichever one an operator is acting as.
                 if ( !$explicit_tenant
+                    && !is_connector_path( $c->req->url->path->to_string )
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
                     my $cookie    = $c->req->cookie('as-tenant');
                     my $requested = $c->req->headers->header('X-As-Tenant')
@@ -867,6 +893,10 @@ class Registry :isa(Mojolicious) {
                 # Webhook endpoints use their own authentication scheme
                 return if $c->req->url->path =~ m{^/webhooks/};
 
+                # Dynamic client registration is anonymous: there is no session
+                # to hold a token. Only this exact path.
+                return if $c->req->url->path->to_string eq '/oauth/register';
+
                 # Bearer-token-authenticated requests use key-based auth, not sessions
                 my $cu = $c->stash('current_user');
                 return if $cu && $cu->{api_key};
@@ -993,6 +1023,10 @@ class Registry :isa(Mojolicious) {
 
                 # Skip webhook, health check, and static asset paths
                 return if $path =~ m{^/(webhooks|health|assets)};
+
+                # A connector client follows its metadata, which names the
+                # canonical host already, and never follows a redirect.
+                return if is_connector_path( $path->to_string );
 
                 my $host = lc($c->req->url->to_abs->host // '');
                 return unless $host;
@@ -1323,6 +1357,12 @@ class Registry :isa(Mojolicious) {
         $auth->post('/webauthn/auth/complete')->to('Auth#webauthn_auth_complete');
         $auth->post('/api-keys')->to('Auth#create_api_key');
         $auth->get('/api-keys')->to('Auth#list_api_keys');
+
+        # The Claude connector: metadata documents and dynamic registration
+        $r->get('/.well-known/oauth-protected-resource')->to('OAuth#protected_resource');
+        $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
+        $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
+        $r->post('/oauth/register')->to('OAuth#register');
 
         # Location routes
         $r->get('/locations/:slug')->to('locations#show')
