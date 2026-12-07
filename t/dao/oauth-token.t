@@ -16,6 +16,9 @@ use POSIX ();
 use Registry::DAO::OAuthClient;
 use Registry::DAO::OAuthToken;
 use Registry::DAO;
+use Registry::DAO::OAuthAuthorizationCode;
+use MIME::Base64 qw( encode_base64url );
+use Digest::SHA qw( sha256 );
 use Registry::DAO::User;
 
 my $t  = Test::Registry::DB->new;
@@ -228,6 +231,67 @@ subtest 'a retry of the old token cannot slip in while its successor is being ex
     ok !Token->authenticate( $db, $a2, $tenant_id ), 'the exchanged pair is revoked with the grant';
     is $db->db->query( q{SELECT count(*) FROM oauth_tokens WHERE grant_id = ? AND revoked_at IS NULL}, $grant )->array->[0],
         0, 'no pair is live';
+};
+
+# One backend exchanges R1 and holds its transaction open until $revoke, run here, is queued behind it.
+sub live_after_racing ( $pair, $revoke ) {
+    my $first = Token->rotate( $db, $pair->{refresh_token}, \%who );
+    my $grant = Token->find( $db, { token_hash => sha256_hex( $pair->{refresh_token} ) } )->grant_id;
+    pipe( my $from_child, my $child_out ) or die "pipe: $!";
+    my $pid = fork // die "fork: $!";
+    if ( !$pid ) {
+        forget_inherited_handles();
+        close $from_child;
+        my $other_dao = Registry::DAO->new( url => $t->uri );
+        my $tx        = $other_dao->begin;
+        Token->rotate( $other_dao, $first->{refresh_token}, \%who );
+        syswrite $child_out, "locked\n";
+        for ( 1 .. 200 ) {
+            last if $other_dao->db->query( q{SELECT 1 FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()} )->rows;
+            select undef, undef, undef, 0.05;
+        }
+        $tx->commit;
+        POSIX::_exit(0);
+    }
+    close $child_out;
+    is scalar <$from_child>, "locked\n", 'a second backend is mid-rotation';
+    $revoke->( $grant, $first );
+    reap($pid);
+    return $db->db->query( q{SELECT count(*) FROM oauth_tokens WHERE grant_id = ? AND revoked_at IS NULL}, $grant )->array->[0];
+}
+
+subtest 'a revoke queued behind a rotation leaves nothing of the grant live' => sub {
+    is live_after_racing( new_pair(), sub ( $grant, $first ) { Token->revoke_grant( $db, $grant, $admin->id ) } ),
+        0, 'revoke_grant';
+    is live_after_racing( new_pair(), sub ( $grant, $first ) { Token->revoke_presented( $db, $first->{refresh_token}, $client->id ) } ),
+        0, 'revoke_presented';
+
+    my $verifier = 'v' x 43;
+    my %bind = ( client_id => $client->id, user_id => $admin->id, tenant_id => $tenant_id, redirect_uri => $ok,
+        scopes => ['registry:read'], resource => 'https://example.com/mcp' );
+    my %match = ( client_id => $client->id, redirect_uri => $ok, tenant_id => $tenant_id, code_verifier => $verifier );
+    my $code = Registry::DAO::OAuthAuthorizationCode->issue( $db, { %bind, code_challenge => encode_base64url( sha256($verifier) ) } );
+    my $tx   = $db->begin;
+    my $r    = Registry::DAO::OAuthAuthorizationCode->redeem( $db, $code, \%match );
+    my $pair = Token->issue_pair( $db, { %bind, %$r } );
+    $tx->commit;
+    is live_after_racing( $pair, sub ( $grant, $first ) {
+            my $tx = $db->begin;
+            eval { Registry::DAO::OAuthAuthorizationCode->redeem( $db, $code, \%match ) };
+            $tx->commit;
+        } ), 0, 'a replayed code';
+};
+
+subtest 'a rotation after a revoke is refused' => sub {
+    my $pair = new_pair();
+    my $grant = Token->find( $db, { token_hash => sha256_hex( $pair->{refresh_token} ) } )->grant_id;
+    Token->revoke_grant( $db, $grant, $admin->id );
+    refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'a revoked grant' );
+    my $first = new_pair();
+    my $new   = Token->rotate( $db, $first->{refresh_token}, \%who );
+    Token->revoke_presented( $db, $new->{access_token}, $client->id );
+    refused( sub { Token->rotate( $db, $first->{refresh_token}, \%who ) }, 'a grant revoked after a rotation' );
 };
 
 subtest 'only hashes are stored' => sub {

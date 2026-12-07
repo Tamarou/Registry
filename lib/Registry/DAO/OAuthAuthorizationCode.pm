@@ -10,6 +10,7 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
     use MIME::Base64 qw(encode_base64url);
     use Digest::SHA qw(sha256 sha256_hex);
     use Registry::DAO::OAuthClient;
+    use Registry::DAO::OAuthToken;
 
     field $id :param :reader;
     field $code_hash :param :reader;
@@ -65,10 +66,12 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
         }
 
         # A consumed code presented again: whoever holds its tokens lost them.
-        $db->query( q{
-            UPDATE oauth_tokens SET revoked_at = now() WHERE revoked_at IS NULL
-               AND grant_id = (SELECT id FROM oauth_authorization_codes WHERE code_hash = ? AND consumed_at IS NOT NULL)
-        }, sha256_hex($plaintext) );
+        my $replayed = $db->query( q{SELECT id FROM oauth_authorization_codes WHERE code_hash = ? AND consumed_at IS NOT NULL},
+            sha256_hex($plaintext) )->array;
+        if ($replayed) {
+            Registry::DAO::OAuthToken->lock_grant( $db, $replayed->[0] );
+            $db->query( q{UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ? AND revoked_at IS NULL}, $replayed->[0] );
+        }
         refuse( invalid_grant => 'The code is not valid.' );
     }
 }

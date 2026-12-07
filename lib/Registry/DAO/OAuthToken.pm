@@ -61,6 +61,12 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         return $row ? $class->new( $row->%* ) : undef;
     }
 
+    # Every path that issues into or revokes a grant takes this first, so none acts on a snapshot a rival is about to outdate.
+    # It is held to the end of the transaction, so the caller must be in one.
+    sub lock_grant ( $class, $db, $grant_id ) {
+        $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('oauth-grant:' || ?::text, 0))}, $grant_id );
+    }
+
     sub _revoke_grant ( $db, $grant_id ) {
         $db->query( q{UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ? AND revoked_at IS NULL}, $grant_id )->rows;
     }
@@ -74,7 +80,7 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         # Nothing about the grant is read until the lock is held, so in_grace and exchanged below see every commit before it.
         my $grant = $db->query( q{SELECT grant_id FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'}, sha256_hex($plaintext) )->array;
         refuse() unless $grant;
-        $db->query( q{SELECT pg_advisory_xact_lock(hashtextextended('oauth-grant:' || ?::text, 0))}, $grant->[0] );
+        $class->lock_grant( $db, $grant->[0] );
         my $old = $db->query( q{
             SELECT *, expires_at > now() AS live,
                    rotated_at IS NOT NULL AND now() < rotated_at + interval '30 seconds' AS in_grace,
@@ -110,6 +116,7 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $row = $db->query( q{SELECT grant_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?},
             sha256_hex($plaintext), $client_id )->hash;
+        $class->lock_grant( $db, $row->{grant_id} ) if $row;
         _revoke_grant( $db, $row->{grant_id} ) if $row;
         $tx->commit if $tx;
         return $row ? 1 : 0;
@@ -118,8 +125,12 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
     sub revoke_grant ( $class, $db, $grant_id, $user_id ) {
         $db = $db->db if $db isa Registry::DAO;
         return 0 unless _uuid($grant_id) && _uuid($user_id);
-        return $db->query( q{UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ? AND user_id = ? AND revoked_at IS NULL},
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        $class->lock_grant( $db, $grant_id );
+        my $n = $db->query( q{UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ? AND user_id = ? AND revoked_at IS NULL},
             $grant_id, $user_id )->rows;
+        $tx->commit if $tx;
+        return $n;
     }
 
     sub grants_for_user ( $class, $db, $user_id ) {
