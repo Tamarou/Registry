@@ -890,14 +890,20 @@ class Registry :isa(Mojolicious) {
                         && ( $src->scheme // '' ) eq ( $own->scheme // '' );
                 }
 
-                my $expected = $c->csrf_token;
-
                 my $supplied =
                      $c->req->param('csrf_token')
                   || $c->req->headers->header('X-CSRF-Token')
                   || '';
 
-                unless ( $supplied eq $expected ) {
+                # Mojolicious masks each issued token afresh (BREACH), so
+                # compare through its own unmasking check, never with eq.
+                $c->csrf_token;    # ensures the session holds a token
+                my $check = $c->app->validator->validation
+                    ->csrf_token( $c->session->{csrf_token} // '' )
+                    ->input( { csrf_token => $supplied } )
+                    ->csrf_protect;
+
+                if ( $check->has_error('csrf_token') ) {
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
