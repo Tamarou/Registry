@@ -15,7 +15,8 @@ requires 'CryptX';             # Crypt::PK::ECC (ES256), Crypt::PK::RSA (RS256),
 requires 'Crypt::URandom';     # Cryptographic random bytes for challenges and tokens
 requires 'DBD::Pg';
 requires 'Mojo::Pg';
-requires 'Mojolicious';
+requires 'Mojolicious', '>= 9.41';
+requires 'MCP', '== 0.15';
 requires 'Module::Runtime';    # loads workflow step classes without a string eval
 requires 'Object::Pad';
 requires 'Sub::Identify';

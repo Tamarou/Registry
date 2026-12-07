@@ -154,21 +154,6 @@ DISTRIBUTIONS
       perl 5.006001
       strict 0
       warnings 0
-  Capture-Tiny-0.50
-    pathname: D/DA/DAGOLDEN/Capture-Tiny-0.50.tar.gz
-    provides:
-      Capture::Tiny 0.50
-    requirements:
-      Carp 0
-      Exporter 0
-      ExtUtils::MakeMaker 6.17
-      File::Spec 0
-      File::Temp 0
-      IO::Handle 0
-      Scalar::Util 0
-      perl 5.006
-      strict 0
-      warnings 0
   CBOR-XS-1.87
     pathname: M/ML/MLEHMANN/CBOR-XS-1.87.tar.gz
     provides:
@@ -201,6 +186,21 @@ DISTRIBUTIONS
       Canary::Stability 2013
     requirements:
       ExtUtils::MakeMaker 0
+  Capture-Tiny-0.50
+    pathname: D/DA/DAGOLDEN/Capture-Tiny-0.50.tar.gz
+    provides:
+      Capture::Tiny 0.50
+    requirements:
+      Carp 0
+      Exporter 0
+      ExtUtils::MakeMaker 6.17
+      File::Spec 0
+      File::Temp 0
+      IO::Handle 0
+      Scalar::Util 0
+      perl 5.006
+      strict 0
+      warnings 0
   Class-Data-Inheritable-0.10
     pathname: R/RS/RSHERER/Class-Data-Inheritable-0.10.tar.gz
     provides:
@@ -522,11 +522,11 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       Math::BigInt 0
       perl 5.006
-  DBD-Pg-3.21.2
-    pathname: T/TU/TURNSTEP/DBD-Pg-3.21.2.tar.gz
+  DBD-Pg-3.18.0
+    pathname: T/TU/TURNSTEP/DBD-Pg-3.18.0.tar.gz
     provides:
-      Bundle::DBD::Pg v3.21.2
-      DBD::Pg v3.21.2
+      Bundle::DBD::Pg v3.18.0
+      DBD::Pg v3.18.0
     requirements:
       DBI 1.614
       ExtUtils::MakeMaker 6.58
@@ -534,80 +534,35 @@ DISTRIBUTIONS
       Test::More 0.88
       Time::HiRes 0
       version 0
-  DBI-1.647
-    pathname: H/HM/HMBRAND/DBI-1.647.tgz
+  DBI-1.656
+    pathname: H/HM/HMBRAND/DBI-1.656.tgz
     provides:
       Bundle::DBI 12.008696
-      DBD::DBM 0.08
-      DBD::DBM::Statement 0.08
-      DBD::DBM::Table 0.08
-      DBD::DBM::db 0.08
-      DBD::DBM::dr 0.08
-      DBD::DBM::st 0.08
+      DBD::DBM 1.656
       DBD::ExampleP 12.014311
-      DBD::ExampleP::db 12.014311
-      DBD::ExampleP::dr 12.014311
-      DBD::ExampleP::st 12.014311
-      DBD::File 0.44
-      DBD::File::DataSource::File 0.44
-      DBD::File::DataSource::Stream 0.44
-      DBD::File::Statement 0.44
-      DBD::File::Table 0.44
-      DBD::File::TableSource::FileSystem 0.44
-      DBD::File::db 0.44
-      DBD::File::dr 0.44
-      DBD::File::st 0.44
+      DBD::File 1.656
       DBD::Gofer 0.015327
       DBD::Gofer::Policy::Base 0.010088
       DBD::Gofer::Policy::classic 0.010088
       DBD::Gofer::Policy::pedantic 0.010088
       DBD::Gofer::Policy::rush 0.010088
       DBD::Gofer::Transport::Base 0.014121
-      DBD::Gofer::Transport::corostream undef
+      DBD::Gofer::Transport::corostream 2.165300
       DBD::Gofer::Transport::null 0.010088
       DBD::Gofer::Transport::pipeone 0.010088
       DBD::Gofer::Transport::stream 0.014599
-      DBD::Gofer::db 0.015327
-      DBD::Gofer::dr 0.015327
-      DBD::Gofer::st 0.015327
       DBD::Mem 0.001
-      DBD::Mem::DataSource 0.001
-      DBD::Mem::Statement 0.001
-      DBD::Mem::Table 0.001
-      DBD::Mem::db 0.001
-      DBD::Mem::dr 0.001
-      DBD::Mem::st 0.001
       DBD::NullP 12.014715
-      DBD::NullP::db 12.014715
-      DBD::NullP::dr 12.014715
-      DBD::NullP::st 12.014715
       DBD::Proxy 0.2004
-      DBD::Proxy::RPC::PlClient 0.2004
-      DBD::Proxy::db 0.2004
-      DBD::Proxy::dr 0.2004
-      DBD::Proxy::st 0.2004
       DBD::Sponge 12.010003
-      DBD::Sponge::db 12.010003
-      DBD::Sponge::dr 12.010003
-      DBD::Sponge::st 12.010003
-      DBDI 12.015129
-      DBI 1.647
+      DBI 1.656
       DBI::Const::GetInfo::ANSI 2.008697
       DBI::Const::GetInfo::ODBC 2.011374
       DBI::Const::GetInfoReturn 2.008697
       DBI::Const::GetInfoType 2.008697
       DBI::DBD 12.015129
       DBI::DBD::Metadata 2.014214
-      DBI::DBD::SqlEngine 0.06
-      DBI::DBD::SqlEngine::DataSource 0.06
-      DBI::DBD::SqlEngine::Statement 0.06
-      DBI::DBD::SqlEngine::Table 0.06
-      DBI::DBD::SqlEngine::TableSource 0.06
-      DBI::DBD::SqlEngine::TieMeta 0.06
-      DBI::DBD::SqlEngine::TieTables 0.06
-      DBI::DBD::SqlEngine::db 0.06
-      DBI::DBD::SqlEngine::dr 0.06
-      DBI::DBD::SqlEngine::st 0.06
+      DBI::DBD::SqlEngine 1.656
       DBI::Gofer::Execute 0.014283
       DBI::Gofer::Request 0.012537
       DBI::Gofer::Response 0.011566
@@ -623,19 +578,14 @@ DISTRIBUTIONS
       DBI::ProfileDumper::Apache 2.014121
       DBI::ProfileSubs 0.009396
       DBI::ProxyServer 0.3005
-      DBI::ProxyServer::db 0.3005
-      DBI::ProxyServer::dr 0.3005
-      DBI::ProxyServer::st 0.3005
+      DBI::PurePerl 2.014286
       DBI::SQL::Nano 1.015544
-      DBI::SQL::Nano::Statement_ 1.015544
-      DBI::SQL::Nano::Table_ 1.015544
       DBI::Util::CacheMemory 0.010315
-      DBI::Util::_accessor 0.009479
-      DBI::common 1.647
     requirements:
       ExtUtils::MakeMaker 6.48
-      Test::Simple 0.90
-      perl 5.008001
+      Module::Load 0.22
+      Test::Simple 0.96
+      perl 5.012000
   Data-OptList-0.114
     pathname: R/RJ/RJBS/Data-OptList-0.114.tar.gz
     provides:
@@ -1507,6 +1457,13 @@ DISTRIBUTIONS
       perl 5.008
       strict 0
       warnings 0
+  Feature-Compat-Try-0.05
+    pathname: P/PE/PEVANS/Feature-Compat-Try-0.05.tar.gz
+    provides:
+      Feature::Compat::Try 0.05
+    requirements:
+      Module::Build 0.4004
+      perl 5.014
   File-ShareDir-1.118
     pathname: R/RE/REHSACK/File-ShareDir-1.118.tar.gz
     provides:
@@ -1552,12 +1509,12 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       base 0
       perl 5.006
-  Function-Parameters-2.002005
-    pathname: M/MA/MAUKE/Function-Parameters-2.002005.tar.gz
+  Function-Parameters-2.002006
+    pathname: M/MA/MAUKE/Function-Parameters-2.002006.tar.gz
     provides:
-      Function::Parameters 2.002005
-      Function::Parameters::Info 2.002005
-      Function::Parameters::Param 2.002005
+      Function::Parameters 2.002006
+      Function::Parameters::Info 2.002006
+      Function::Parameters::Param 2.002006
     requirements:
       Carp 0
       ExtUtils::MakeMaker 7.0
@@ -1622,6 +1579,20 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       Net::SSLeay 1.46
       Scalar::Util 0
+  IPC-Run-20260402.0
+    pathname: T/TO/TODDR/IPC-Run-20260402.0.tar.gz
+    provides:
+      IPC::Run 20260402.0
+      IPC::Run::Debug 20260402.0
+      IPC::Run::IO 20260402.0
+      IPC::Run::Timer 20260402.0
+      IPC::Run::Win32Helper 20260402.0
+      IPC::Run::Win32IO 20260402.0
+      IPC::Run::Win32Process 20260402.0
+      IPC::Run::Win32Pump 20260402.0
+    requirements:
+      ExtUtils::MakeMaker 0
+      Test::More 0.47
   IPC-Run3-0.049
     pathname: R/RJ/RJBS/IPC-Run3-0.049.tar.gz
     provides:
@@ -1654,6 +1625,21 @@ DISTRIBUTIONS
     requirements:
       ExtUtils::MakeMaker 0
       Test::More 0
+  JSON-Schema-Tiny-0.037
+    pathname: E/ET/ETHER/JSON-Schema-Tiny-0.037.tar.gz
+    provides:
+      JSON::Schema::Tiny 0.037
+    requirements:
+      Feature::Compat::Try 0
+      Math::BigFloat 0
+      Math::BigInt 1.999701
+      Module::Build::Tiny 0.034
+      Mojolicious 7.23
+      builtin::compat 0.003003
+      experimental 0.026
+      if 0
+      perl 5.020
+      stable 0.031
   Lexical-SealRequireHints-0.012
     pathname: Z/ZE/ZEFRAM/Lexical-SealRequireHints-0.012.tar.gz
     provides:
@@ -1688,6 +1674,30 @@ DISTRIBUTIONS
       IPC::Cmd 0
       XSLoader 0.22
       base 0
+  MCP-0.15
+    pathname: S/SR/SRI/MCP-0.15.tar.gz
+    provides:
+      MCP 0.15
+      MCP::Client undef
+      MCP::Constants undef
+      MCP::Primitive undef
+      MCP::Prompt undef
+      MCP::Resource undef
+      MCP::Server undef
+      MCP::Server::Context undef
+      MCP::Server::Legacy undef
+      MCP::Server::Subscription undef
+      MCP::Server::Transport undef
+      MCP::Server::Transport::HTTP undef
+      MCP::Server::Transport::Stdio undef
+      MCP::Tool undef
+    requirements:
+      CryptX 0.087
+      ExtUtils::MakeMaker 0
+      IPC::Run 20231003.0
+      JSON::Schema::Tiny 0.034
+      Mojolicious 9.41
+      perl 5.020
   MIME-Base32-1.303
     pathname: R/RE/REHSACK/MIME-Base32-1.303.tar.gz
     provides:
@@ -1846,8 +1856,8 @@ DISTRIBUTIONS
       Mojolicious 8.50
       SQL::Abstract::Pg 1.0
       perl 5.016
-  Mojolicious-9.40
-    pathname: S/SR/SRI/Mojolicious-9.40.tar.gz
+  Mojolicious-9.55
+    pathname: S/SR/SRI/Mojolicious-9.55.tar.gz
     provides:
       Mojo undef
       Mojo::Asset undef
@@ -1894,6 +1904,7 @@ DISTRIBUTIONS
       Mojo::Reactor undef
       Mojo::Reactor::EV undef
       Mojo::Reactor::Poll undef
+      Mojo::SSE undef
       Mojo::Server undef
       Mojo::Server::CGI undef
       Mojo::Server::Daemon undef
@@ -1916,7 +1927,7 @@ DISTRIBUTIONS
       Mojo::UserAgent::Transactor undef
       Mojo::Util undef
       Mojo::WebSocket undef
-      Mojolicious 9.40
+      Mojolicious 9.55
       Mojolicious::Command undef
       Mojolicious::Command::Author::cpanify undef
       Mojolicious::Command::Author::generate undef
@@ -2026,16 +2037,16 @@ DISTRIBUTIONS
       Text::Wrap 0
       constant 0
       perl 5.008001
-  Object-Pad-0.820
-    pathname: P/PE/PEVANS/Object-Pad-0.820.tar.gz
+  Object-Pad-0.825
+    pathname: P/PE/PEVANS/Object-Pad-0.825.tar.gz
     provides:
-      Object::Pad 0.820
-      Object::Pad::ExtensionBuilder 0.820
-      Object::Pad::MOP::Class 0.820
-      Object::Pad::MOP::Field 0.820
-      Object::Pad::MOP::FieldAttr 0.820
-      Object::Pad::MOP::Method 0.820
-      Object::Pad::MetaFunctions 0.820
+      Object::Pad 0.825
+      Object::Pad::ExtensionBuilder 0.825
+      Object::Pad::MOP::Class 0.825
+      Object::Pad::MOP::Field 0.825
+      Object::Pad::MOP::FieldAttr 0.825
+      Object::Pad::MOP::Method 0.825
+      Object::Pad::MetaFunctions 0.825
     requirements:
       ExtUtils::CBuilder 0
       File::ShareDir 1.00
@@ -2044,7 +2055,7 @@ DISTRIBUTIONS
       XS::Parse::Keyword::Builder 0.48
       XS::Parse::Sublike 0.35
       XS::Parse::Sublike::Builder 0.35
-      perl 5.018
+      perl 5.022
   Package-Stash-0.40
     pathname: E/ET/ETHER/Package-Stash-0.40.tar.gz
     provides:
@@ -2557,10 +2568,10 @@ DISTRIBUTIONS
       Types::Standard 0
       User::pwent 0
       perl 5.014
-  Text-CSV_XS-1.61
-    pathname: H/HM/HMBRAND/Text-CSV_XS-1.61.tgz
+  Text-CSV_XS-1.65
+    pathname: H/HM/HMBRAND/Text-CSV_XS-1.65.tgz
     provides:
-      Text::CSV_XS 1.61
+      Text::CSV_XS 1.65
     requirements:
       Config 0
       ExtUtils::MakeMaker 0
@@ -2858,13 +2869,13 @@ DISTRIBUTIONS
       base 0
       lib 0
       perl 5.008
-  XS-Parse-Keyword-0.48
-    pathname: P/PE/PEVANS/XS-Parse-Keyword-0.48.tar.gz
+  XS-Parse-Keyword-0.51
+    pathname: P/PE/PEVANS/XS-Parse-Keyword-0.51.tar.gz
     provides:
-      XS::Parse::Infix 0.48
-      XS::Parse::Infix::Builder 0.48
-      XS::Parse::Keyword 0.48
-      XS::Parse::Keyword::Builder 0.48
+      XS::Parse::Infix 0.51
+      XS::Parse::Infix::Builder 0.51
+      XS::Parse::Keyword 0.51
+      XS::Parse::Keyword::Builder 0.51
     requirements:
       ExtUtils::CBuilder 0
       ExtUtils::CChecker 0.11
@@ -2872,12 +2883,12 @@ DISTRIBUTIONS
       File::ShareDir 1.00
       Module::Build 0.4004
       perl 5.014
-  XS-Parse-Sublike-0.37
-    pathname: P/PE/PEVANS/XS-Parse-Sublike-0.37.tar.gz
+  XS-Parse-Sublike-0.42
+    pathname: P/PE/PEVANS/XS-Parse-Sublike-0.42.tar.gz
     provides:
-      Sublike::Extended 0.37
-      XS::Parse::Sublike 0.37
-      XS::Parse::Sublike::Builder 0.37
+      Sublike::Extended 0.42
+      XS::Parse::Sublike 0.42
+      XS::Parse::Sublike::Builder 0.42
     requirements:
       ExtUtils::CBuilder 0
       File::ShareDir 1.00
@@ -2890,11 +2901,12 @@ DISTRIBUTIONS
     requirements:
       ExtUtils::MakeMaker 0
       perl 5.008
-  YAML-LibYAML-v0.903.0
-    pathname: T/TI/TINITA/YAML-LibYAML-v0.903.0.tar.gz
+  YAML-LibYAML-v0.910.0
+    pathname: T/TI/TINITA/YAML-LibYAML-v0.910.0.tar.gz
     provides:
-      YAML::LibYAML v0.903.0
-      YAML::XS v0.903.0
+      YAML::LibYAML v0.910.0
+      YAML::XS v0.910.0
+      YAML::XS::LibYAML v0.910.0
     requirements:
       B::Deparse 0
       Exporter 0
@@ -2905,6 +2917,14 @@ DISTRIBUTIONS
       perl 5.008001
       strict 0
       warnings 0
+  builtin-compat-0.003003
+    pathname: H/HA/HAARG/builtin-compat-0.003003.tar.gz
+    provides:
+      builtin::compat 0.003003
+    requirements:
+      ExtUtils::MakeMaker 0
+      Scalar::Util 1.36
+      namespace::clean 0
   common-sense-3.75
     pathname: M/ML/MLEHMANN/common-sense-3.75.tar.gz
     provides:
