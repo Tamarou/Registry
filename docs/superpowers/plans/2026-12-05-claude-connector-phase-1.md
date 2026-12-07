@@ -1,6 +1,6 @@
 # Claude Connector, Phase 1 (Read-Only) Implementation Plan
 
-> **Awaiting perigrin's review.** Not yet approved. See "Questions for perigrin" at the end before approving.
+> **Approved by perigrin, 2026-12-07,** with the rulings in "Decided with perigrin (2026-12-07)" at the end; every task below agrees with them. Refreshed against `main` at 3327aaf (written against edbdcd6). Execution is subagent-driven through a git-zhi chain, one PR per plan PR (the PR steps table below). Points still open are listed under "Still open" at the end; an executor who reaches one stops and asks.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -18,7 +18,7 @@
 - No SQL outside `lib/Registry/DAO/`. Controllers, `lib/Registry.pm` and the MCP tool layer (`lib/Registry/MCP/`) call DAOs. `t/unit/no-sql-outside-dao.t`'s allowlist only shrinks; nothing in this plan adds an entry.
 - Test-only code lives in `t/lib/Test/Registry/`. No mocks: tests drive the real routes, DAOs and `MCP::Server`. Never add test infrastructure to production classes.
 - 100% pass rate with silent test output: no warnings, no `skip`/`TODO`. Each PR runs `make test` and CI green before review. New test files go in directories `make test` already sweeps (`t/unit t/dao t/database t/controller t/security t/e2e`), so the Makefile does not change.
-- Schema changes are Sqitch changes (`sql/deploy`, `sql/revert`, `sql/verify`, a line in `sql/sqitch.plan`) that change `registry` and loop over every tenant schema with `format('%I', ...)`, as `sql/deploy/passwordless-auth.sql:73-139` does. The same commit runs `make test-schema` and commits `sql/test-schema.sql`.
+- Schema changes are Sqitch changes (`sql/deploy`, `sql/revert`, `sql/verify`, a line in `sql/sqitch.plan`) that change `registry` and loop over every tenant schema with `format('%I', ...)`, as `sql/deploy/passwordless-auth.sql:73-139` does. New changes go at the end of `sql/sqitch.plan`, after `metering-subscription-replaceable` (the last change at 3327aaf), each requiring the one before it. The same commit appends the change to `@CHANGES` in `t/database/revert-round-trip.t` (in plan order, as its header says) and adds one more reserved-word slug to `@SLUGS` (both lists hold 58 today, and the test dies when changes outnumber slugs), runs `make test-schema` and commits `sql/test-schema.sql`.
 - Templates use only design-system classes and CSS custom properties (`docs/design-system.md`); no utility classes, no inline `style`.
 - "Stripe is the source of truth for billing info." Owed money is read from the `payments` rows that mirror Stripe's schedule; nothing in this plan calls Stripe.
 - Pre-alpha: no backward-compatibility shims.
@@ -34,9 +34,9 @@
 
 ## Review Focus
 
-1. **claude.ai retries a refresh after a dropped response**, so the same refresh token arrives twice. The spec makes the second a reuse that revokes the whole grant, so the studio must reconnect. A reasonable person expects that to be rare and loud, not silent: exactly one rotation wins, the loser gets `invalid_grant`, and `/admin/connections` no longer lists the grant. Pinned in Task 9 (`two concurrent refreshes: one wins, the reuse revokes the grant`); see Question 6.
+1. **claude.ai retries a refresh after a dropped response**, so the same refresh token arrives twice. perigrin's ruling 6 (call 22): within 30 seconds of the first exchange the retry gets a working pair and the studio stays connected; at 30 seconds or later it is a reuse that revokes the whole grant, as the spec says. The grace must not let one old token mint more than one live chain: each retry retires the pair the last exchange minted, so at most one pair from that token is ever live, and none is minted after 30 seconds. Pinned in Task 3 (`a rotated refresh token presented again within 30 seconds returns a new pair and retires the pair it first bought`, `reusing a rotated refresh token revokes the whole grant`) and Task 9 (`two concurrent refreshes: both are answered and exactly one pair is live`).
 2. **A studio adds a custom domain after connecting.** Her token was issued at the subdomain and must keep working at both hosts, while `/mcp` is never redirected; the same token at another tenant's host, or at an unknown host that falls back to `registry`, is refused. Pinned in Task 11 (`a token works on every host of its tenant and on no other`).
-3. **The person who approves is acting as another tenant** through the `as-tenant` cookie or `X-As-Tenant` (Alex holds the operator right, which lets him act as any tenant, `lib/Registry.pm:1381-1406`). Consent, codes and tokens must bind to the host's tenant, never the acted-as one. Pinned in Tasks 6 and 8 (`as-tenant cookie cannot move consent to another tenant`).
+3. **The person who approves is acting as another tenant** through the `as-tenant` cookie or `X-As-Tenant` (Alex holds the operator right, which lets him act as any tenant, `_acting_tenant_for`, `lib/Registry.pm:1415-1444`). Consent, codes and tokens must bind to the host's tenant, never the acted-as one. Pinned in Tasks 6 and 8 (`as-tenant cookie cannot move consent to another tenant`).
 4. **A refund or payment near midnight at month end**, in a zone behind UTC: `revenue_summary` must put it in the same local month the dashboard does. Pinned in Task 12 (`a payment at 23:30 local on the last day buckets in that month, as the dashboard does`).
 5. **A hostile registration**: a `client_name` holding markup or 10,000 characters, a `redirect_uri` with a fragment, userinfo or a look-alike host. Registration refuses what it cannot store safely, the consent screen escapes and labels the name, and the token request matches the URI exactly. Pinned in Tasks 6 and 8.
 
@@ -46,25 +46,27 @@
 
 1. **Token format.** Opaque, 32 random bytes from `Crypt::URandom`, base64url, with a kind prefix: `roa_` access token, `ror_` refresh token, `roc_` authorization code. Only `sha256_hex` of the whole string is stored, as `ApiKey` does (`lib/Registry/DAO/ApiKey.pm:29-50`). API keys keep `rk_`.
 2. **Lifetimes.** Code 60 seconds. Access token 3600 seconds. Refresh token 30 days from its own issue; each rotation issues a fresh 30-day one. No absolute grant cap in phase 1. Unused clients (no code and no token) older than 24 hours are pruned at each registration, in the same transaction: no job.
-3. **Telling OAuth tokens from API keys.** The bearer path at `lib/Registry.pm:494-538` dispatches on the prefix: `^ro[acr]_` goes to `OAuthToken->authenticate`, anything else to `ApiKey` as today. An OAuth token authenticates only `POST /mcp`; at any other path it is refused 401. On `/mcp` a token that fails leaves the request anonymous instead of rendering, so the SDK answers the 401 with `resource_metadata`. `OAuthToken->authenticate` is the one place a token is judged; the SDK `auth` callback only admits a request that path stashed as OAuth-authenticated.
-4. **Grant identity.** A grant is named by the id of the authorization-code row it came from. Every token carries that `grant_id`. Reusing a code, reusing a rotated refresh token, revoking any token, or revoking on `/admin/connections` revokes every token with that `grant_id`.
-5. **Public clients only.** Registration always answers `token_endpoint_auth_method: "none"` (RFC 7591 lets the server replace the requested value). The token and revoke endpoints authenticate the client by `client_id` alone, as the spec's table says, with PKCE proving possession. No client secrets are stored. See Question 7.
-6. **Redirect URIs.** `https` URLs, plus `http://localhost:<port>` and `http://127.0.0.1:<port>` loopback URIs (RFC 8252) so the Claude Code check in Task 19 can run. No fragment, no userinfo. Matched exactly, as strings. See Question 4.
+3. **Telling OAuth tokens from API keys.** The bearer path at `lib/Registry.pm:498-542` dispatches on the prefix: `^ro[acr]_` goes to `OAuthToken->authenticate`, anything else to `ApiKey` as today. An OAuth token authenticates only `POST /mcp`; at any other path it is refused 401. On `/mcp` a token that fails leaves the request anonymous instead of rendering, so the SDK answers the 401 with `resource_metadata`. `OAuthToken->authenticate` is the one place a token is judged; the SDK `auth` callback only admits a request that path stashed as OAuth-authenticated.
+4. **Grant identity.** A grant is named by the id of the authorization-code row it came from. Every token carries that `grant_id`. Reusing a code, reusing a rotated refresh token outside its grace (call 22), revoking any token, or revoking on `/admin/connections` revokes every token with that `grant_id`.
+5. **Public clients only.** Registration always answers `token_endpoint_auth_method: "none"` (RFC 7591 lets the server replace the requested value). The token and revoke endpoints authenticate the client by `client_id` alone, as the spec's table says, with PKCE proving possession. No client secrets are stored. Not ruled on; kept (see the end).
+6. **Redirect URIs.** `https` URLs, plus `http://localhost:<port>` and `http://127.0.0.1:<port>` loopback URIs (RFC 8252, any port) so Claude Code can connect (Task 19). Loopback URIs are accepted in every mode, production included (perigrin, ruling 4). No fragment, no userinfo. Matched exactly, as strings (see Still open 2).
 7. **Canonical host and origin.** Canonical host is `tenants.canonical_domain` when set (a verified custom domain sets it: `lib/Registry/DAO/TenantDomain.pm:51-87`), else `<slug>.<primary_base_domain>` (`lib/Registry/Utility/BaseDomain.pm:19-30`). The origin is `https` in production mode, otherwise the request's scheme, plus the request's `Host` port if it has one. Tests set `REGISTRY_BASE_DOMAINS=localhost` so `<slug>.localhost` is canonical.
 8. **Resource indicator.** The resource is `<canonical origin>/mcp`. `resource` on authorize and token requests is optional; when present it must equal that string. Tokens record it and the tenant id.
-9. **Return-to.** `GET /auth/login?return_to=...` stores the validated value in the session under `return_to`. `complete_magic_link` and `magic_link_complete_by_hash` redirect to it, and `webauthn_auth_complete` adds `redirect_to` to its JSON. Each validates it again on use and deletes it. Invite links still go to `/auth/register-passkey`. `require_auth` is not changed (the spec makes that optional).
+9. **Return-to.** `GET /auth/login?return_to=...` stores the validated value in the session under `return_to`. `complete_magic_link` and `magic_link_complete_by_hash` redirect to it, and `webauthn_auth_complete` adds `redirect_to` to its JSON, so return-after-sign-in keeps working for passkeys once they can sign in. Making passkey sign-in work in the browser (the hidden passkey section, `templates/auth/login.html.ep:19-23`) is a separate change, not this plan (perigrin, ruling 2). Each validates it again on use and deletes it. Invite links still go to `/auth/register-passkey`. `require_auth` is not changed (the spec makes that optional).
 10. **No pending-authorization state.** The consent form carries the authorize parameters as hidden fields; the POST validates them again exactly as the GET did.
 11. **The tool layer.** `lib/Registry/MCP.pm` builds one `MCP::Server` per process. It builds a fresh `MCP::Server::Transport::HTTP` per request (public constructor) so `metadata_url` names that tenant's document. `lib/Registry/MCP/Tools.pm` registers the tools. A tool runs as the person, in the tenant's schema, by reading `$tool->context->controller`: `$c->stash('current_user')` (stashed by the bearer path, role read live) and `$c->dao` (the host's schema; `X-As-Tenant` is ignored on connector paths). Every tool declares `scopes => ['registry:read']`, so the SDK marks every result `cacheScope: private`, and `annotations => { readOnlyHint => true }`. Tools return `structured_result`; refusals return `text_result($sentence, 1)`; exceptions become the SDK's `Internal error` and are logged, never shown.
-12. **Money gating.** `Registry::DAO::Tenant->can_see_finances($db, $slug, $user_id)` is the one seam: admin yes; staff only with `finances`; anyone else no. The money tools (`revenue_summary`, `booked_revenue`, `outstanding_instalments`) are removed from the list by the server's `tools` event, so calling one is "not found". Shared tools drop their money fields: `monthly_revenue` from `tenant_overview`, `revenue` from `list_programs`, and prices and potentials from `capacity_and_pricing`.
-13. **Where `finances` lives.** A `finances boolean NOT NULL DEFAULT false` column on `users` in `registry` and every tenant schema, not on `registry.tenant_users` (see Question 1). Every person the People screen lists has a row there (`lib/Registry/Controller/People.pm:26-27`; members are copied in by `copy_user`, `lib/Registry/DAO/Tenant.pm:1330-1343`).
+12. **Money gating.** `Registry::DAO::Tenant->can_see_finances($db, $slug, $user_id)` is the one seam: admin yes; staff only with `finances`; anyone else no. The money tools (`revenue_summary`, `booked_revenue`, `outstanding_instalments`) are removed from the list by the server's `tools` event, so calling one is "not found". Shared tools drop their money fields: `monthly_revenue` from `tenant_overview`, `revenue` from `list_programs`, and prices and potentials from `capacity_and_pricing`. The screens agree (perigrin, ruling 5): without finances the dashboard has no monthly revenue, no outstanding-instalments panel, no per-program or per-session revenue in the program overview, and no `paid_cents` in the enrolment export (Task 5). `program_overview`'s money is dropped in one place, `AdminDashboard->program_overview(..., finances => 0)`, which both the screen and `list_programs` call.
+13. **Where `finances` lives.** A `finances boolean NOT NULL DEFAULT false` column on `users` in `registry` and every tenant schema, not on `registry.tenant_users` (perigrin, ruling 1). Every person the People screen lists has a row there (`lib/Registry/Controller/People.pm:26-27`; members are copied in by `copy_user`, `lib/Registry/DAO/Tenant.pm:1336-1349`).
 14. **One revenue path.** `AdminDashboard->revenue_by_period` generalises the `$MONEY` ledger (`lib/Registry/DAO/AdminDashboard.pm:41-60`) by period. `monthly_revenue` becomes a per-currency sum of `net` over `revenue_by_period(period => 'month', current => 1)`, so the dashboard's month comes out of the same code. Collected is the positive movements, refunded the negative ones (refunds and lost disputes, in the period Stripe reported them), net their sum.
 15. **Owed money is one query.** `AdminDashboard->owed_instalment_totals` aggregates the rows `outstanding_instalments` reads (`payments` with `instalment_seq`, status `pending` or `failed`), with past due defined as it is there (`AdminDashboard.pm:236`). `outstanding_instalments` (the tool) groups it by due month; `booked_revenue` groups it by program and due month. No names reach either.
 16. **Ranges.** `revenue_summary` takes at most 731 days, `upcoming_events` at most 92, `capacity_and_pricing` looks ahead 90 days by default and at most 366. Over that, a tool error says so.
-17. **CORS.** Only the two metadata documents send `Access-Control-Allow-Origin: *` (they are public and carry no credentials). claude.ai calls registration, token and `/mcp` from its servers. See Question 8.
+17. **CORS.** Only the two metadata documents send `Access-Control-Allow-Origin: *` (they are public and carry no credentials). claude.ai calls registration, token and `/mcp` from its servers. Not ruled on; kept (see the end).
 18. **`origins`** (DNS-rebinding guard): `https://claude.ai`, the canonical origin, and the request's own origin. A request without `Origin` (server to server) passes, as the SDK does.
 19. **Observability.** One `info` line per MCP tool call: `mcp tool=<name> user=<id> client=<client_id> ms=<n> outcome=<ok|refused|error>`. Never arguments, never tokens.
 20. **Help text.** `/admin/connections` shows the connector URL to paste into claude.ai (`<canonical origin>/mcp`) above the list of connected apps.
-21. **Authenticated requests get a higher limit (perigrin, Question 10).** A request that authenticates a person is counted against that person (`person:<tenant slug>:<user id>`, 300 a minute), not its IP, so studios behind claude.ai's shared addresses do not share a bucket. A credential buys that tier only after it is checked: the bearer path and session auth run first, then the limit. A credential the database knows but can't use (an expired or revoked token, an expired API key) still counts against its person, so claude.ai retrying a stale token never spends the shared IP's budget. A credential the database doesn't know is counted per IP (`badcred:<ip>`, 100 a minute), and once an IP is over that, its credential-bearing requests get 429 before any lookup. Paths that issue credentials (`@AUTH_PATHS`, including `oauth/token` and `oauth/register`) stay 10 a minute per IP whatever the request carries. Anonymous requests are unchanged.
+21. **Authenticated requests get a higher limit (perigrin, 2026-12-05; confirmed as ruling 7).** A request that authenticates a person is counted against that person (`person:<tenant slug>:<user id>`, 300 a minute), not its IP, so studios behind claude.ai's shared addresses do not share a bucket. A credential buys that tier only after it is checked: the bearer path and session auth run first, then the limit. A credential the database knows but can't use (an expired or revoked token, an expired API key) still counts against its person, so claude.ai retrying a stale token never spends the shared IP's budget. A credential the database doesn't know is counted per IP (`badcred:<ip>`, 100 a minute), and once an IP is over that, its credential-bearing requests get 429 before any lookup. Paths that issue credentials (`@AUTH_PATHS`, including `oauth/token` and `oauth/register`) stay 10 a minute per IP whatever the request carries. Anonymous requests are unchanged (perigrin, ruling 7). The studio signup caps are not this limiter and do not change: one studio per address per day (`platform_settings.signups_per_ip_per_day`, #524, checked in `TenantPayment`) and the daily signup limit with its waitlist (#530, `SignupPlace`) both read the run's `__remote_address`, which is the same `$c->tx->remote_address` the limiter keys on.
+22. **Refresh-token grace (perigrin, ruling 6).** When refresh token R0 is exchanged, R0 is marked `rotated_at` and stays usable until `now() < rotated_at + interval '30 seconds'`; at 30 seconds or later it is a reuse, which revokes the whole grant. Within the grace, presenting R0 again (same client, same tenant) is answered only while R0 is its grant's most recently rotated refresh token, i.e. the refresh token R0 bought has not itself been exchanged. Then, under a row lock on R0 and in one transaction, every live token of the grant (the pair R0 bought last) is revoked and a new pair is issued; R0's `rotated_at` is not moved, so the grace still ends 30 seconds after the first exchange. So one old token has at most one live pair at any moment and mints none after its grace. R0 presented when its successor has already been exchanged is a reuse, grace or not. The response is the same shape as any rotation (`expires_in => 3600`, a fresh 30-day refresh token).
+23. **Metering.** Tool calls create no workflow run (tools call DAOs, never `WorkflowRun->create`), so they never land on the `workflow_runs` meter. The magic link a person signs in with is an email and is metered as `email_sends` already, by `Notification->send_email`. Whether a tool call is its own metered use (`connector_tool_calls`, which the metering design leaves to this plan) is open: see Still open 1. No task here adds a meter key.
 
 ---
 
@@ -83,7 +85,7 @@ New:
 - `sql/{deploy,revert,verify}/oauth-connector.sql`, `sql/{deploy,revert,verify}/users-finances.sql`.
 - `t/lib/Test/Registry/Connector.pm`: builds a tenant with an admin, a staff member, a finance staff member and a parent; walks the real OAuth endpoints to a token; makes MCP calls.
 
-Modified: `cpanfile`, `cpanfile.snapshot`, `lib/Registry.pm` (tenant helper, bearer path, CSRF, canonical redirect, routes, `connector_origin` helper), `lib/Registry/Middleware/RateLimit.pm`, `lib/Registry/Controller/Auth.pm`, `lib/Registry/Controller/People.pm`, `lib/Registry/Controller/AdminDashboard.pm`, `lib/Registry/DAO/AdminDashboard.pm`, `lib/Registry/DAO/Event.pm`, `lib/Registry/DAO/Tenant.pm`, `lib/Registry/DAO/User.pm`, `lib/Registry/DAO/WorkflowSteps/AdminDashboardOverview.pm`, `templates/admin-dashboard/dashboard-overview.html.ep`, `templates/admin/people/index.html.ep`, `sql/sqitch.plan`, `sql/test-schema.sql`.
+Modified: `cpanfile`, `cpanfile.snapshot`, `lib/Registry.pm` (tenant helper, bearer path, CSRF, canonical redirect, routes, `connector_origin` helper), `lib/Registry/Middleware/RateLimit.pm`, `lib/Registry/Controller/Auth.pm`, `lib/Registry/Controller/People.pm`, `lib/Registry/Controller/AdminDashboard.pm`, `lib/Registry/DAO/AdminDashboard.pm`, `lib/Registry/DAO/Event.pm`, `lib/Registry/DAO/Tenant.pm`, `lib/Registry/DAO/User.pm`, `lib/Registry/DAO/WorkflowSteps/AdminDashboardOverview.pm`, `templates/admin-dashboard/dashboard-overview.html.ep`, `templates/admin-dashboard/program_overview.html.ep`, `templates/admin/people/index.html.ep`, `sql/sqitch.plan`, `sql/test-schema.sql`, `t/database/revert-round-trip.t`.
 
 ## PR steps
 
@@ -129,11 +131,11 @@ subtest 'Mojolicious meets what MCP 0.15 requires' => sub {
 ### Task 2: OAuth tables in every schema, and registered clients (TIER_2)
 
 **Files:**
-- Create: `sql/deploy/oauth-connector.sql` (+revert, +verify), `lib/Registry/DAO/OAuthClient.pm`. Modify: `sql/sqitch.plan`, `sql/test-schema.sql`.
+- Create: `sql/deploy/oauth-connector.sql` (+revert, +verify), `lib/Registry/DAO/OAuthClient.pm`. Modify: `sql/sqitch.plan` (`oauth-connector [metering-subscription-replaceable]`, at the end), `sql/test-schema.sql`, `t/database/revert-round-trip.t` (`oauth-connector` appended, one slug added).
 - Test: `t/database/oauth-tables.t`, `t/dao/oauth-client.t`
 
 **Interfaces:**
-- Schema, in `registry` and every tenant schema (copied with `%I` as `passwordless-auth.sql` does; `clone_schema` then gives new tenants the tables, `lib/Registry/DAO/Tenant.pm:1291`):
+- Schema, in `registry` and every tenant schema (copied with `%I` as `passwordless-auth.sql` does; `clone_schema` then gives new tenants the tables, `lib/Registry/DAO/Tenant.pm:1297`):
   - `oauth_clients (id uuid PK DEFAULT gen_random_uuid(), client_name text NOT NULL CHECK (length(client_name) BETWEEN 1 AND 200), redirect_uris text[] NOT NULL CHECK (cardinality(redirect_uris) BETWEEN 1 AND 10), created_at timestamptz NOT NULL DEFAULT now())`
   - `oauth_authorization_codes (id uuid PK, code_hash text NOT NULL UNIQUE, client_id uuid NOT NULL REFERENCES oauth_clients ON DELETE CASCADE, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, tenant_id uuid NOT NULL, redirect_uri text NOT NULL, code_challenge text NOT NULL, scopes text[] NOT NULL, resource text NOT NULL, expires_at timestamptz NOT NULL, consumed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())`
   - `oauth_tokens (id uuid PK, token_hash text NOT NULL UNIQUE, kind text NOT NULL CHECK (kind IN ('access','refresh')), grant_id uuid NOT NULL, client_id uuid NOT NULL REFERENCES oauth_clients ON DELETE CASCADE, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, tenant_id uuid NOT NULL, scopes text[] NOT NULL, resource text NOT NULL, expires_at timestamptz NOT NULL, rotated_at timestamptz, revoked_at timestamptz, last_used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())`, indexed on `grant_id` and `user_id`. CHECK `rotated_at IS NULL OR kind = 'refresh'`.
@@ -163,6 +165,7 @@ subtest 'registers a client with https and loopback redirect uris' => sub {
     ok $c->allows_redirect('https://claude.ai/api/mcp/auth_callback');
     ok !$c->allows_redirect('https://claude.ai/api/mcp/auth_callback/');
 };
+subtest 'loopback redirect uris are accepted in production mode too' => sub { ... };   # ruling 4: $t->app->mode('production'), http://localhost:33418/callback and http://127.0.0.1:8080/cb register
 subtest 'refuses redirect uris it cannot trust' => sub {
     refused_with( 'invalid_redirect_uri', redirect_uris => [$_] ) for
         'http://claude.ai/cb', 'https://claude.ai/cb#x', 'https://u:p@claude.ai/cb', 'javascript:alert(1)', 'http://localhost.evil.com/cb', '';
@@ -180,7 +183,7 @@ subtest 'prunes unused clients older than a day, keeps used ones' => sub { ... }
 ```
 
 - [ ] **Step 2: Run them**: `carton exec prove -l t/database/oauth-tables.t t/dao/oauth-client.t`. Expected: FAIL.
-- [ ] **Step 3: Write the migration and `OAuthClient`.** Validate a redirect URI with `Mojo::URL`. Accept scheme `https` with a host, or scheme `http` with host exactly `localhost` or `127.0.0.1`. Refuse any `userinfo` or `fragment`.
+- [ ] **Step 3: Write the migration and `OAuthClient`.** Validate a redirect URI with `Mojo::URL`. Accept scheme `https` with a host, or scheme `http` with host exactly `localhost` or `127.0.0.1` and any port, in every mode. Refuse any `userinfo` or `fragment`.
 - [ ] **Step 4: Run them, then `carton exec prove -l t/database/`.** Expected: PASS.
 - [ ] **Step 5: `make test-schema`; commit** `OAuth clients, codes and tokens live in every tenant schema`.
 
@@ -197,7 +200,7 @@ subtest 'prunes unused clients older than a day, keeps used ones' => sub { ... }
   - `OAuthAuthorizationCode->redeem($db, $plaintext, { client_id, redirect_uri, code_verifier, tenant_id, resource? }) -> { grant_id, user_id, scopes, resource }`. It consumes the code atomically (`UPDATE ... WHERE consumed_at IS NULL RETURNING`). A verifier must match `\A[A-Za-z0-9\-._~]{43,128}\z` and `encode_base64url(sha256($verifier)) eq code_challenge`. `grant_id` is the code row's id (call 4). Every failure throws `Refused('invalid_grant', ...)`. A second redeem of a consumed code also revokes that grant's tokens.
   - `OAuthToken->issue_pair($db, { grant_id, client_id, user_id, tenant_id, scopes, resource }) -> { access_token, refresh_token, token_type => 'Bearer', expires_in => 3600, scope => 'registry:read' }`
   - `OAuthToken->authenticate($db, $plaintext, $tenant_id) -> OAuthToken|undef`: an access token, unrevoked, unexpired, with this `tenant_id`. It sets `last_used_at`. This is the only place a presented token is judged.
-  - `OAuthToken->rotate($db, $refresh_plaintext, { client_id, tenant_id }) -> pair` (as `issue_pair`). It marks the old refresh token `rotated_at` atomically and revokes that grant's live access tokens. A refresh token already rotated revokes the grant and throws `Refused('invalid_grant')`. Expired, revoked, another client's or another tenant's tokens throw the same.
+  - `OAuthToken->rotate($db, $refresh_plaintext, { client_id, tenant_id }) -> pair` (as `issue_pair`). It marks the old refresh token `rotated_at` atomically and revokes that grant's live access tokens. A refresh token already rotated is handled as call 22 says: within 30 seconds of its `rotated_at`, and while it is its grant's most recently rotated refresh token, it revokes the grant's live tokens and returns a new pair; otherwise it revokes the grant and throws `Refused('invalid_grant')`. Expired, revoked, another client's or another tenant's tokens throw `Refused('invalid_grant')` and change nothing.
   - `OAuthToken->revoke_presented($db, $plaintext, $client_id) -> bool`: revokes the grant when the token (either kind) belongs to that client. It answers false for an unknown token and changes nothing.
   - `OAuthToken->revoke_grant($db, $grant_id, $user_id) -> int`: only that person's grant
   - `OAuthToken->grants_for_user($db, $user_id) -> [ { grant_id, client_name, scopes, connected_at, last_used_at } ]`: grants with a live (unrevoked, unexpired) refresh token, newest first
@@ -237,9 +240,19 @@ subtest 'rotation issues a new pair and retires the old' => sub {
     ok !Token->authenticate( $db, $pair->{access_token}, $tenant_id );
     ok  Token->authenticate( $db, $new->{access_token}, $tenant_id );
 };
+subtest 'a rotated refresh token presented again within 30 seconds returns a new pair and retires the pair it first bought' => sub {
+    my $first = Token->rotate( $db, $old, \%who );
+    my $again = Token->rotate( $db, $old, \%who );              # rotated_at moved to 29 s ago through the DAO's own update
+    ok !Token->authenticate( $db, $first->{access_token}, $tenant_id );
+    ok  Token->authenticate( $db, $again->{access_token}, $tenant_id );
+    refused { Token->rotate( $db, $first->{refresh_token}, \%who ) } 'invalid_grant';   # retired, not rotated: refused, grant kept
+    ok  Token->authenticate( $db, $again->{access_token}, $tenant_id );
+};
+subtest 'the grace never leaves two live pairs from one old token' => sub { ... };   # three retries within 29 s: only the last pair authenticates; grants_for_user lists one grant
+subtest 'within the grace, an old token whose successor was already exchanged is a reuse' => sub { ... };   # rotate old, rotate new, then old within 29 s: invalid_grant, grant revoked
 subtest 'reusing a rotated refresh token revokes the whole grant' => sub {
     Token->rotate( $db, $old, \%who );
-    refused { Token->rotate( $db, $old, \%who ) } 'invalid_grant';
+    refused { Token->rotate( $db, $old, \%who ) } 'invalid_grant';   # rotated_at moved to 30 s ago: the boundary is a reuse
     ok !Token->authenticate( $db, $newest->{access_token}, $tenant_id );
     is_deeply Token->grants_for_user( $db, $admin->id ), [];
 };
@@ -252,18 +265,18 @@ subtest 'only hashes are stored' => sub {
 ```
 
 - [ ] **Step 2: Run them**: `carton exec prove -l t/dao/oauth-code.t t/dao/oauth-token.t`. Expected: FAIL.
-- [ ] **Step 3: Implement both DAOs.** Hash with `sha256_hex`, generate with `Crypt::URandom::urandom(32)` and `encode_base64url`, as `ApiKey->generate` does. Write each single-use transition as one conditional `UPDATE ... RETURNING`, so two racing callers cannot both win.
+- [ ] **Step 3: Implement both DAOs.** Hash with `sha256_hex`, generate with `Crypt::URandom::urandom(32)` and `encode_base64url`, as `ApiKey->generate` does. Write each single-use transition as one conditional `UPDATE ... RETURNING`, so two racing callers cannot both win. The grace path (call 22) takes `SELECT ... FOR UPDATE` on the old refresh row, so two retries in the grace are serialised and the second retires the first's pair. The 30 s comparison is in SQL against `now()`, never Perl's clock.
 - [ ] **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Commit** `OAuth codes redeem once with PKCE; refresh tokens rotate and a reuse ends the grant`.
+- [ ] **Step 5: Commit** `OAuth codes redeem once with PKCE; refresh tokens rotate, a retry within 30 seconds is answered, and a later reuse ends the grant`.
 
 ### Task 4: The finances permission (TIER_2)
 
 **Files:**
-- Create: `sql/deploy/users-finances.sql` (+revert, +verify), `t/lib/Test/Registry/Connector.pm`. Modify: `lib/Registry/DAO/Tenant.pm` (next to `role_in`, `:361-383`), `lib/Registry/DAO/User.pm` (field and `set_finances`, next to `change_role`, `:304-358`), `lib/Registry/Controller/People.pm`, `templates/admin/people/index.html.ep`, `lib/Registry.pm` (route in the `$admin_only` group, `:1246-1261`), `sql/sqitch.plan`, `sql/test-schema.sql`.
+- Create: `sql/deploy/users-finances.sql` (+revert, +verify), `t/lib/Test/Registry/Connector.pm`. Modify: `lib/Registry/DAO/Tenant.pm` (next to `role_in`, `:362-384`), `lib/Registry/DAO/User.pm` (field and `set_finances`, next to `change_role`, `:304-358`), `lib/Registry/Controller/People.pm`, `templates/admin/people/index.html.ep`, `lib/Registry.pm` (route in the `$admin_only` group, `:1283-1298`), `sql/sqitch.plan` (`users-finances [oauth-connector]`), `sql/test-schema.sql`, `t/database/revert-round-trip.t` (`users-finances` appended, one slug added).
 - Test: `t/dao/finances-permission.t`, `t/controller/people-finances.t`
 
 **Interfaces:**
-- Schema: `users.finances boolean NOT NULL DEFAULT false` in `registry` and every tenant schema (call 13).
+- Schema: `users.finances boolean NOT NULL DEFAULT false` in `registry` and every tenant schema (call 13; perigrin, ruling 1).
 - Produces:
   - `Registry::DAO::Tenant->can_see_finances($db, $slug, $user_id) -> 0|1`: 1 when `role_in` is `admin`, or `role_in` is `staff` and that schema's `users.finances` is true; 0 otherwise, including no role. Read live on every call; never cached.
   - `$user->set_finances($db, $bool, $acting_user) -> User`. Croaks `Only an administrator can grant or revoke finances` unless the acting user's role here is `admin`. When granting, croaks `Finances is a permission for staff` unless the target's role here is `staff`. Revoking is always allowed. It is idempotent.
@@ -301,12 +314,23 @@ subtest 'the finances control is shown to admins on staff rows only' => sub { ..
 ### Task 5: The dashboard shows money only to those who may see it (TIER_2)
 
 **Files:**
-- Modify: `lib/Registry/DAO/WorkflowSteps/AdminDashboardOverview.pm` (`prepare_template_data`, `:16-29`, and `_load_full_dashboard`, `:78-108`), `templates/admin-dashboard/dashboard-overview.html.ep` (the Monthly Revenue card, `:135-155`), `lib/Registry/Controller/AdminDashboard.pm` (`outstanding_instalments`, `:54-71`)
+- Modify:
+  - `lib/Registry/DAO/WorkflowSteps/AdminDashboardOverview.pm` (`prepare_template_data`, `:17-33`, which must decide `can_see_finances` before its `section` branch; `_load_full_dashboard`, `:93-123`; `_load_section`'s `program_overview` branch, `:126-133`);
+  - `templates/admin-dashboard/dashboard-overview.html.ep` (the Monthly Revenue card, `:135-156`);
+  - `templates/admin-dashboard/program_overview.html.ep` (session revenue `:58`, program revenue `:70`);
+  - `lib/Registry/Controller/AdminDashboard.pm` (`program_overview`, `:14-24`; `outstanding_instalments`, `:54-72`; `export_data`, `:98-153`);
+  - `lib/Registry/DAO/AdminDashboard.pm` (`program_overview`, `:186-218`; `get_export_data`, `:350-370`).
 - Test: `t/controller/dashboard-money-needs-finances.t`
 
 **Interfaces:**
-- Consumes: `Tenant->can_see_finances` (Task 4), the run's `user_id` and `__tenant_slug` (`lib/Registry/Controller/Workflows.pm:177-181`).
-- Produces: template variable `can_see_finances`. Without it the overview's `monthly_revenue` is absent from `overview_stats`, not just hidden, and the card is not rendered. `GET /admin/dashboard/outstanding_instalments` answers 403 `Forbidden` without it. The billing pages under `$admin_only` are unchanged.
+- Consumes: `Tenant->can_see_finances` (Task 4); in the workflow step, the run's `user_id` and `__tenant_slug` (stamped by `lib/Registry/Controller/Workflows.pm:185-200`); in the controller, `$self->tenant` and `current_user`.
+- Produces:
+  - Template variable `can_see_finances`. Without it the overview's `monthly_revenue` is absent from `overview_stats`, not just hidden, and the card is not rendered.
+  - `AdminDashboard->program_overview($db, $range = 'all', %opt)`: with `finances => 0` every program row and session row has no `revenue` key. Without the option it is unchanged (finances assumed), so existing callers and tests keep their figures. The program overview, from the step's full page, its `?section=program_overview` reload and `GET /admin/dashboard/program_overview`, passes `finances => $can_see_finances`; the template prints the revenue spans only when the key exists.
+  - `AdminDashboard->get_export_data($db, $type, %opt)`: with `finances => 0` the `enrollments` rows have no `paid_cents` key, so the CSV has no such column. `export_data` passes it.
+  - `GET /admin/dashboard/outstanding_instalments` answers 403 `Forbidden` without it.
+  - The billing pages under `$admin_only` are unchanged.
+  - A private controller `method _can_see_finances () -> 0|1` reads `Tenant->can_see_finances($self->dao('registry')->db, $self->tenant, $current_user->{id})` and is the controller's one call to it.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -315,17 +339,27 @@ subtest 'plain staff see no revenue card and no revenue figure' => sub {
     as( $p->{staff} )->get_ok('/admin/dashboard')->status_is(200)->element_exists_not('#monthly-revenue')->content_unlike(qr/USD \d/);
 };
 subtest 'staff with finances and admins see this month\'s revenue' => sub { ... };   # seeded with Test::Registry::AdminData::paid_booking
+subtest 'plain staff see no program or session revenue in the program overview' => sub {
+    as( $p->{staff} )->get_ok('/admin/dashboard/program_overview')->status_is(200)->element_exists_not('.session-revenue')->content_unlike(qr/Revenue:/);
+    # and the step's own reload, /admin/dashboard?section=program_overview, the same
+};
+subtest 'staff with finances see program and session revenue' => sub { ... };
+subtest 'the enrolment export has no paid_cents for plain staff' => sub {
+    as( $p->{staff} )->get_ok('/admin/dashboard/export?type=enrollments&format=json')->status_is(200);
+    ok !grep { exists $_->{paid_cents} } $t->tx->res->json->@*;   # CSV: no paid_cents header
+};
+subtest 'staff with finances and admins get paid_cents in the export' => sub { ... };
 subtest 'plain staff are refused the outstanding instalments panel' => sub {
     as( $p->{staff} )->get_ok('/admin/dashboard/outstanding_instalments')->status_is(403);
 };
 subtest 'staff with finances see the outstanding instalments panel' => sub { ... };
-subtest 'revoking finances hides both on the next request' => sub { ... };
+subtest 'revoking finances hides both on the next request' => sub { ... };   # card, panel, program revenue and export column
 ```
 
 - [ ] **Step 2: Run it**: `carton exec prove -l t/controller/dashboard-money-needs-finances.t`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Give the revenue card `id="monthly-revenue"`.
-- [ ] **Step 4: Run it, then `carton exec prove -l t/controller/admin-dashboard*.t t/controller/outstanding-instalments-screen.t t/user-journeys/jordan/`.** Expected: PASS (those tests sign in as admins; any that assert revenue for a staff member is updated to grant `finances` first, and the commit says which).
-- [ ] **Step 5: Commit** `The dashboard's revenue and owed instalments need the finances permission`.
+- [ ] **Step 4: Run it, then `carton exec prove -l t/controller/admin-dashboard*.t t/controller/outstanding-instalments-screen.t t/dao/admin-dashboard*.t t/dao/program-overview-sessions.t t/e2e/admin-program-management.t t/priceops/after-school-and-camp.t t/priceops/day-one.t t/user-journeys/jordan/`.** Expected: PASS (those tests sign in as admins; any that assert revenue or `paid_cents` for a staff member is updated to grant `finances` first, and the commit says which).
+- [ ] **Step 5: Commit** `The dashboard's revenue, program revenue, export payments and owed instalments need the finances permission`.
 
 ---
 
@@ -336,11 +370,11 @@ subtest 'revoking finances hides both on the next request' => sub { ... };
 **Files:**
 - Create: `lib/Registry/Controller/OAuth.pm` (`protected_resource`, `authorization_server`, `register`)
 - Modify: `lib/Registry.pm`:
-  - the tenant helper skips the `X-As-Tenant`/`as-tenant` branch (`:316-323`) when the path is a connector path;
-  - the CSRF hook (`:856-901`) returns early for `/mcp`, `/oauth/token`, `/oauth/register` and `/oauth/revoke`;
-  - the canonical redirect (`:980-1016`) returns early for connector paths;
+  - the tenant helper skips the `X-As-Tenant`/`as-tenant` branch (`:320-327`) when the path is a connector path;
+  - the CSRF hook (`:860-905`) returns early for `/mcp`, `/oauth/token`, `/oauth/register` and `/oauth/revoke`;
+  - the canonical redirect (`:984-1020`) returns early for connector paths;
   - new helper `connector_origin`;
-  - routes declared with the auth routes (`:1263-1281`), before the `/:workflow` catch-all (`:1315`).
+  - routes declared with the auth routes (`:1300-1317`), before the `/:workflow` catch-all (`:1353`).
 - Modify: `lib/Registry/Middleware/RateLimit.pm` (`@AUTH_PATHS`, `:20`: add `oauth/token`, `oauth/register`).
 - Test: `t/controller/oauth-metadata.t`, `t/controller/oauth-register.t`
 
@@ -424,7 +458,7 @@ subtest 'a magic link completed in the requesting browser lands on return_to' =>
     $t->post_ok("/auth/magic/poll/$hash/complete")->status_is(302)->header_is( Location => $return_to );
 };
 subtest 'a magic link completed by its own link lands on return_to in that browser' => sub { ... };
-subtest 'passkey completion returns redirect_to' => sub { ... };          # webauthn ceremony as t/controller/webauthn.t drives it
+subtest 'passkey completion returns redirect_to' => sub { ... };          # webauthn ceremony as t/controller/webauthn.t drives it; no browser button is wired (ruling 2)
 subtest 'an off-host or absolute return_to falls back to /' => sub {
     $t->get_ok('/auth/login?return_to=https%3A%2F%2Fevil.com%2F'); ... ->header_is( Location => '/' );
 };
@@ -435,7 +469,7 @@ subtest 'return_to is used once' => sub { ... };
 
 - [ ] **Step 2: Run them**: `carton exec prove -l t/unit/return-to.t t/controller/login-return-to.t`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then `carton exec prove -l t/controller/auth*.t t/controller/magic*.t t/controller/webauthn.t t/auth/`.** Expected: PASS.
+- [ ] **Step 4: Run them, then `carton exec prove -l t/controller/auth.t t/controller/register-passkey.t t/controller/webauthn.t t/integration/auth-flow.t t/auth/`.** Expected: PASS.
 - [ ] **Step 5: Commit** `Login returns to a validated same-host path instead of always to /`.
 
 ### Task 8: Authorize and the consent screen (TIER_2)
@@ -517,8 +551,9 @@ subtest 'a redirect_uri that differs by a character is invalid_grant' => sub { .
 subtest 'a code used twice is refused and the first pair stops working' => sub { ... };
 subtest 'a code presented at another tenant\'s host is refused' => sub { ... };      # invalid_client: the client is not registered there
 subtest 'refresh rotates: the new pair works, the old access token does not' => sub { ... };
-subtest 'reusing a rotated refresh token is refused and ends the connection' => sub { ... };
-subtest 'two concurrent refreshes: one wins, the reuse revokes the grant' => sub { ... };   # Test::Registry::Fork, as other race tests do
+subtest 'a retried refresh within 30 seconds gets a working pair and the connection survives' => sub { ... };   # call 22; the first answer's pair stops working
+subtest 'reusing a rotated refresh token is refused and ends the connection' => sub { ... };   # rotated_at moved to 30 s ago through the DAO's own update
+subtest 'two concurrent refreshes: both are answered and exactly one pair is live' => sub { ... };   # Test::Registry::Fork, as other race tests do; renamed for ruling 6
 subtest 'an unsupported grant type is refused' => sub { ... };                       # password, client_credentials
 subtest 'the token endpoint needs no CSRF and is limited to the login tier' => sub { ... };
 
@@ -538,7 +573,7 @@ subtest 'another client cannot revoke the token' => sub { ... };
 
 **Files:**
 - Create: `lib/Registry/Controller/Connections.pm`, `templates/admin/connections/index.html.ep`
-- Modify: `lib/Registry.pm` (in the `$admin` group, `:1080-1124`: `GET /admin/connections` → `connections#index`, name `admin_connections`; `POST /admin/connections/:grant_id/revoke` → `connections#revoke`, name `admin_connections_revoke`)
+- Modify: `lib/Registry.pm` (in the `$admin` group, `:1084-1128`: `GET /admin/connections` → `connections#index`, name `admin_connections`; `POST /admin/connections/:grant_id/revoke` → `connections#revoke`, name `admin_connections_revoke`)
 - Test: `t/controller/admin-connections.t`
 
 **Interfaces:**
@@ -575,7 +610,7 @@ subtest 'parents are refused the screen' => sub { ...->status_is(403) };
 **Files:**
 - Create: `lib/Registry/MCP.pm`, `lib/Registry/MCP/Tools.pm`
 - Modify: `lib/Registry.pm`:
-  - the bearer path (`:494-538`) per call 3; `$user_to_stash` (`:456-469`) gains `oauth_token`;
+  - the bearer path (`:498-542`) per call 3; `$user_to_stash` (`:460-473`) gains `oauth_token`;
   - route `any '/mcp'` → `Registry::MCP->action`, before the catch-all;
   - the protected-resource route now uses `Registry::MCP->server->oauth_metadata`.
 - Modify: `t/lib/Test/Registry/Connector.pm` (`mcp`).
@@ -642,7 +677,7 @@ subtest 'each call is logged without arguments or the token' => sub { ... };    
 ### Task 11b: Authenticated requests get their own, higher rate limit (TIER_2)
 
 **Files:**
-- Modify: `lib/Registry/Middleware/RateLimit.pm` (new `$AUTHENTICATED_LIMIT = 300`, `$BAD_CREDENTIAL_LIMIT = 100`; `limited` defers credential-bearing requests; new `limited_after_auth`), `lib/Registry.pm` (a `before_dispatch` registered with the limiter, `:965-975`, so it runs after the auth hook at `:482`; the bearer path and session auth stash `rate_limit.person` and `rate_limit.bad_credential`), `lib/Registry/DAO/OAuthToken.pm` (`owner_of`)
+- Modify: `lib/Registry/Middleware/RateLimit.pm` (new `$AUTHENTICATED_LIMIT = 300`, `$BAD_CREDENTIAL_LIMIT = 100`; `limited` defers credential-bearing requests; new `limited_after_auth`), `lib/Registry.pm` (a `before_dispatch` registered with the limiter, `:969-979`, so it runs after the auth hook at `:486`; the bearer path and session auth stash `rate_limit.person` and `rate_limit.bad_credential`), `lib/Registry/DAO/OAuthToken.pm` (`owner_of`)
 - Test: `t/unit/rate-limit-authenticated.t`
 
 **Interfaces:**
@@ -683,14 +718,14 @@ subtest 'anonymous requests keep the per-address limit' => sub { ... };   # $GEN
 ```
 
 - [ ] **Step 2: Run it**: `carton exec prove -l t/unit/rate-limit-authenticated.t`. Expected: FAIL.
-- [ ] **Step 3: Implement** as the Interfaces say. Update the limiter's ABOUTME and the comment at `lib/Registry.pm:965-969`: authenticated requests now pass the auth hook before they are counted.
-- [ ] **Step 4: Run it, then `carton exec prove -l t/unit/rate-limit*.t t/unit/provisioning-rate-limit.t t/controller/ t/security/`.** Expected: PASS.
+- [ ] **Step 3: Implement** as the Interfaces say. Update the limiter's ABOUTME and the comment at `lib/Registry.pm:969-973`: authenticated requests now pass the auth hook before they are counted. `_request_key` stays the one source of the address, so the limiter and the signup caps (call 21) keep keying on the same `$c->tx->remote_address`.
+- [ ] **Step 4: Run it, then `carton exec prove -l t/unit/rate-limit*.t t/security/provisioning-rate-limit.t t/dao/signup-daily-limit.t t/controller/signup-waitlist-first-page.t t/controller/ t/security/`.** Expected: PASS, with the signup caps unchanged.
 - [ ] **Step 5: Commit** `Authenticated requests are rate-limited per person, not per address`.
 
 ### Task 12: One revenue ledger by period, and revenue_summary (TIER_2)
 
 **Files:**
-- Modify: `lib/Registry/DAO/AdminDashboard.pm` (`monthly_revenue`, `:77-97`, rewritten on the new method), `lib/Registry/MCP/Tools.pm`
+- Modify: `lib/Registry/DAO/AdminDashboard.pm` (`monthly_revenue`, `:76-97`, rewritten on the new method), `lib/Registry/MCP/Tools.pm`
 - Test: `t/dao/revenue-by-period.t`, `t/controller/mcp-revenue-summary.t`
 
 **Interfaces:**
@@ -768,10 +803,10 @@ subtest 'neither tool is offered to plain staff' => sub { ... };
 
 **Interfaces:**
 - Consumes:
-  - `Resource->free_units`/`committed_units` (`lib/Registry/DAO/Resource.pm:274-298`);
-  - `Resource->on_sale` (`:229`);
-  - `OfferVersion->choosable_for($db, $resource_id, { at })` (`lib/Registry/DAO/OfferVersion.pm:371`);
-  - `$version->could_be_chosen($db, $at)` (`:360`).
+  - `Resource->free_units`/`committed_units` (`lib/Registry/DAO/Resource.pm:291-315`);
+  - `Resource->on_sale` (`:246`);
+  - `OfferVersion->choosable_for($db, $resource_id, $ctx)` with `$ctx = { at }` (`lib/Registry/DAO/OfferVersion.pm:456`);
+  - `$version->could_be_chosen($db, $at)` (`:445`).
 - Produces:
   - `AdminDashboard->capacity_and_pricing($db, through => 'YYYY-MM-DD') -> [ { program_id, program_name, resource_id, name, kind => 'session'|'class', first_day, capacity, open_seats, prices => [ { offer_name, offer_version_id, currency, price_cents, conditional => 0|1, conditions => [kinds], potential_cents } ] } ]`.
     - It covers on-sale session resources and in-studio occurrence resources whose first day falls between today and `through` (local dates).
@@ -805,11 +840,11 @@ subtest 'a through date over a year ahead is a tool error' => sub { ... };
 - Test: `t/controller/mcp-programs.t`
 
 **Interfaces:**
-- Consumes: `program_overview($db, $range)` (`:186-218`), Task 14's `_occurrences`, `WaitlistEntry->queued_count` (`lib/Registry/DAO/WaitlistEntry.pm:147`), `Offer->versions`.
+- Consumes: `program_overview($db, $range, finances => $bool)` (`:186-218`, Task 5's option), Task 14's `_occurrences`, `WaitlistEntry->queued_count` (`lib/Registry/DAO/WaitlistEntry.pm:158`), `Offer->versions`.
 - Produces:
   - `AdminDashboard->class_overview($db, $range) -> [ { program_id, program_name, program_status, occurrence_count, total_capacity, filled, waitlist_count, earliest_start, latest_start } ]`: in-studio classes, grouped by project, with the same `current|upcoming|all` meaning as `program_overview`.
   - `AdminDashboard->program_detail($db, $project_id) -> HASH|undef`: `{ program_id, name, status, sessions => [ { resource_id, name, first_day, last_day, days => ['YYYY-MM-DD'], capacity, filled, waitlist } ], occurrences => [ { resource_id, local_start, time_zone, capacity, filled, waitlist } ], offers => [ { offer_id, name, versions => [ { offer_version_id, version, currency, price_cents, conditions => [kinds] } ] } ] }`. `filled` is `committed_units`; `waitlist` is `queued_count`. Offers are published, unsuperseded versions buying any of its resources.
-  - Tool `list_programs { range?: enum[current,upcoming,all] }` (default `upcoming`) → `{ programs => [...program_overview rows minus revenue unless finances...], classes => [...class_overview...] }`. A session row's `revenue` and a program's `revenue` are money fields (call 12).
+  - Tool `list_programs { range?: enum[current,upcoming,all] }` (default `upcoming`) → `{ programs => program_overview( $db, $range, finances => $finances ), classes => [...class_overview...] }`. A session row's `revenue` and a program's `revenue` are money fields (call 12), dropped by the same option the screen uses, so the screen and the tool cannot disagree.
   - Tool `get_program { program_id: uuid }` → `program_detail`. An unknown id gives the tool error `No program with that id in this studio.`
 
 - [ ] **Step 1: Write the failing test**
@@ -836,7 +871,7 @@ subtest 'get_program with a non-uuid is refused by the schema' => sub { ... };
 
 **Interfaces:**
 - Produces:
-  - `AdminDashboard->waitlist_counts($db) -> [ { program_name, resource_id, session_name, waiting, offered, expiring_soon } ]`, every queued resource ordered by total desc. `get_waitlist_summary` becomes its first 10 rows with its existing keys (`total_waiting = waiting + offered`, `offers_pending = offered`), so both read one query.
+  - `AdminDashboard->waitlist_counts($db) -> [ { program_name, resource_id, session_name, waiting, offered, expiring_soon } ]`, every queued resource ordered by total desc. It counts children's entries only (`family_member_id IS NOT NULL`, as `WaitlistEntry->resources_waiting` does since #530): a studio-signup waitlist entry, held by a name and email with no family member, is never counted or read. `get_waitlist_summary` becomes its first 10 rows with its existing keys (`total_waiting = waiting + offered`, `offers_pending = offered`), so both read one query.
   - `Event->in_range($db, $from, $to) -> [ { event_id, local_date, local_start, local_end, time_zone, event_name, session_name, program_name, location_name, capacity, filled } ]` (inclusive local dates, each event in its own zone). `get_events_for_date($db, $date)` keeps its output and shares the SELECT, with `filled` being `$ENROLLED_COUNT` (`:108`).
   - Tool `enrollment_trends { period: enum[week,month,quarter] }` → `get_enrollment_trends` (`:315-343`) unchanged.
   - Tool `waitlists` (no arguments) → `{ waitlists => waitlist_counts }`.
@@ -847,6 +882,7 @@ subtest 'get_program with a non-uuid is refused by the schema' => sub { ... };
 ```perl
 subtest 'enrollment_trends matches the dashboard chart' => sub { ... };
 subtest 'waitlists counts waiting and offered children by session, with no names' => sub { ... };
+subtest 'studio-signup waitlist entries are not counted' => sub { ... };   # a signup entry on registry's new studio signup resource: waitlist_counts on registry's schema leaves it out
 subtest 'the dashboard waitlist summary is unchanged' => sub { ... };
 subtest 'upcoming_events lists events in range with filled seats against capacity, in local dates' => sub { ... };
 subtest 'an over-long event range is a tool error' => sub { ... };
@@ -854,7 +890,7 @@ subtest 'an over-long event range is a tool error' => sub { ... };
 
 - [ ] **Step 2: Run it**: `carton exec prove -l t/controller/mcp-activity.t`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run it, then `carton exec prove -l t/dao/admin-dashboard*.t t/controller/admin-dashboard*.t t/dao/event*.t`.** Expected: PASS.
+- [ ] **Step 4: Run it, then `carton exec prove -l t/dao/admin-dashboard*.t t/controller/admin-dashboard*.t t/priceops/after-school-and-camp.t t/dao/signup-waitlist.t`.** Expected: PASS.
 - [ ] **Step 5: Commit** `Claude reads enrolment trends, waitlist counts and upcoming events`.
 
 ### Task 17: Isolation and data minimization across every tool (TIER_2)
@@ -951,17 +987,31 @@ Not a CI test. It is the gate for telling studios about the connector. It runs a
 - **Type consistency.** `connector_origin`, `can_see_finances($db, $slug, $user_id)`, `grant_id`, `@Registry::MCP::Tools::MONEY` and the `{ currency, cents }` list are named identically in every task that uses them.
 - **Proportion.** Signatures, subtest names and pinned values only. No method bodies, except the regular expressions that decide what is accepted.
 
-## Questions for perigrin
+## Decided with perigrin (2026-12-07)
 
-1. **Where `finances` lives (spec vs code).** The spec suggests a `finances` boolean on `registry.tenant_users`. But a staff member the studio created exists only in the tenant's schema and cannot hold a `tenant_users` row (`lib/Registry/DAO/Tenant.pm:336-356`; `role_in` reads their local `user_type` instead, `:375-382`). A flag there would be impossible for most studio staff. The plan puts it on `users` in every tenant schema, where every person on the People screen has a row (call 13). Is that acceptable?
-2. **Passkey login has no browser path today (spec vs code).** The login page's passkey section is hidden and no script calls `/auth/webauthn/auth/begin` or `/complete` (`templates/auth/login.html.ep:19-23`). So "sign in with her usual passkey" is magic link only in practice. Task 7 makes the passkey completion return `redirect_to`, but wiring the button is not in this plan. Add it here, or leave it for its own change?
-3. **`before_dispatch` order (spec vs code).** The rate limiter is an `around_dispatch` hook, so it runs before auth, CSRF and the redirect (`lib/Registry.pm:965-975`), not fourth. The plan relies on the code's order. It changes nothing in the design, but the spec's list is wrong.
-4. **https-only redirect URIs vs the Claude Code check.** Claude Code registers a loopback `http://localhost:<port>/callback`, which the spec's https rule would refuse, so Task 19 could not run. The plan also allows `http://localhost` and `http://127.0.0.1` loopback URIs (RFC 8252, call 6). Keep that, or limit loopback to non-production modes?
-5. **Money on other staff surfaces.** The spec moves this month's revenue and the outstanding-instalments panel behind `finances`. Staff still see per-program and per-session revenue in the dashboard's program overview (`templates/admin-dashboard/program_overview.html.ep:58,70`), and `paid_cents` in the enrolment export (`lib/Registry/DAO/AdminDashboard.pm:364-368`). The connector drops `list_programs`' revenue for plain staff, so the screens and the connector disagree there until those are gated too. Gate both in Task 5?
-6. **Refresh reuse vs claude.ai retries.** Reuse revokes the whole grant, as the spec requires. A retry after a lost response disconnects the studio. Keep strict, or allow a short grace (for example, the immediately previous refresh token stays usable for 30 seconds)?
-7. **Public clients only.** The plan answers every registration as `token_endpoint_auth_method: none`, as the spec's table implies, and stores no client secrets. If the release gate shows claude.ai insists on a secret, that is a follow-up task.
-8. **CORS.** Only the metadata documents send `Access-Control-Allow-Origin`. The spec's end-to-end check mentions proving CORS; the plan assumes claude.ai calls registration, token and `/mcp` server-side.
+1. **`finances` lives on each studio's `users` table**, in `registry` and every tenant schema, not on `registry.tenant_users`. A staff member the studio created exists only in the tenant's schema and has no `tenant_users` row (`lib/Registry/DAO/Tenant.pm:337-357`; `role_in` reads their local `user_type`, `:376-383`). Call 13, Task 4.
+2. **Passkey sign-in in the browser is a separate change.** The login page's passkey section is hidden and no script calls `/auth/webauthn/auth/begin` or `/complete` (`templates/auth/login.html.ep:19-23`), so sign-in is by magic link in practice. This plan only keeps return-after-sign-in working for passkeys: `webauthn_auth_complete` returns `redirect_to`. Call 9, Task 7.
+3. **The spec's order of request checks is corrected** (separate commit on the spec, design unchanged): the rate limit runs first, as an `around_dispatch` hook (`lib/Registry.pm:969-979`), then the `before_dispatch` hooks in order: auth (`:486`), log context (`:577`), CSRF (`:861`), canonical-domain redirect (`:985`). Task 11b adds the per-person count after auth.
+4. **Loopback redirect URIs are allowed, in production too:** `http://localhost:<port>` and `http://127.0.0.1:<port>` (RFC 8252, any port), next to `https`. Call 6, Task 2.
+5. **Task 5 also hides per-program and per-session revenue on the dashboard** (`templates/admin-dashboard/program_overview.html.ep:58,70`) **and `paid_cents` in the enrolment export** (`lib/Registry/DAO/AdminDashboard.pm:364-368`) from staff without finances, so the screens and `list_programs` agree. Call 12, Tasks 5 and 15.
+6. **Refresh-token reuse has a 30-second grace.** The previous refresh token stays valid for 30 seconds after it is exchanged, so a retry after a lost response gets tokens rather than a revoked grant; reuse at 30 seconds or later cancels the whole connection, as the spec says. A retry within the grace retires the pair the last exchange minted, so one old token never has more than one live pair, and none is minted after the grace. Call 22, Tasks 3 and 9, which pin both sides of the boundary (29 s and 30 s).
+7. **Rate limits are as Task 11b says:** per person, 300 a minute, after the credential is verified; unknown credentials per IP, 100 a minute, with 429 before any lookup once an IP is over; sign-in and token endpoints 10 a minute per IP. Call 21.
+8. **MCP is pinned at exactly 0.15** (`requires 'MCP', '== 0.15';`). Task 1.
 9. **The SDK's protocol path.** MCP 0.15 speaks revision 2026-07-28 and answers older clients' `initialize` through `MCP::Server::Legacy`, which its own docs say "will be removed in a future release". claude.ai uses that path today. The README also calls dynamic client registration deprecated in that revision, in favour of Client ID Metadata Documents. The exact pin (Task 1) holds 0.15; upgrading is a deliberate change.
 10. **Decided (perigrin, 2026-12-05): authenticated requests get a higher limit.** See call 21 and Task 11b. `/oauth/token` and `/oauth/register` still get the login tier (10 a minute per IP): at one refresh an hour per studio, that holds about 600 studios per claude.ai address.
-11. **The spec's "public price from `free_for_public`".** `free_for_public` returns seats, not a price (`lib/Registry/DAO/Resource.pm:302-307`). Task 14 takes prices from `OfferVersion->choosable_for` and open seats from `capacity - committed_units`, as the spec's Revenue section says. It also uses no `free_for_public`, because that method returns 0 whenever a child waits.
+11. **The spec's "public price from `free_for_public`".** `free_for_public` returns seats, not a price (`lib/Registry/DAO/Resource.pm:319-324`). Task 14 takes prices from `OfferVersion->choosable_for` and open seats from `capacity - committed_units`, as the spec's Revenue section says. It also uses no `free_for_public`, because that method returns 0 whenever a child waits.
 12. **What "upcoming" means for `booked_revenue`.** Owed instalments belong to bookings that may have started already (a term in progress still owes). The plan counts every pending or failed instalment row, grouped by program, rather than only programs not yet begun.
+
+Not ruled on, and kept as the planner's calls (Task 20 is where either would be revisited):
+
+- **Public clients only.** The plan answers every registration as `token_endpoint_auth_method: none`, as the spec's table implies, and stores no client secrets. If the release gate shows claude.ai insists on a secret, that is a follow-up task.
+- **CORS.** Only the metadata documents send `Access-Control-Allow-Origin`. The spec's end-to-end check mentions proving CORS; the plan assumes claude.ai calls registration, token and `/mcp` server-side.
+
+Questions 9 to 12 stand as written. Execution is subagent-driven through a git-zhi chain, one PR per plan PR.
+
+## Still open (2026-12-07)
+
+An executor who reaches one of these stops and asks; the plan does not decide them.
+
+1. **Is an MCP tool call a metered use?** The metering design (`docs/superpowers/specs/2026-12-05-metering-design.md`, "What is metered") lists a later `connector_tool_calls` meter "added by the connector plan"; neither the connector spec nor this plan adds one. Tool calls are not workflow runs (call 23). Adding the meter means a migration extending `metering_events`' `meter_key` and `source_kind` CHECK lists, a resource to record against, and a `source_id` per call.
+2. **"Any port" for loopback.** RFC 8252 7.3 asks the server to accept any port at request time for a registered loopback URI; this plan matches redirect URIs exactly as strings (call 6, the spec's rule), so a client must register the port it uses.
