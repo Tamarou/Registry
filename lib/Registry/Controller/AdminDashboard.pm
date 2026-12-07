@@ -10,13 +10,19 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     use List::Util qw(sum max);
     use Mojo::JSON qw(encode_json);
 
+    # Whether the signed-in member may see money: an admin, or staff granted finances.
+    method _can_see_finances () {
+        require Registry::DAO::Tenant;
+        return Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $self->stash('current_user')->{id} ) ? 1 : 0;
+    }
+
     # Program overview data (HTMX endpoint)
     method program_overview () {
         my $dao = $self->dao($self->stash('tenant'));
         my $time_range = $self->param('range') || 'current'; # current, upcoming, all
 
         require Registry::DAO::AdminDashboard;
-        my $programs = Registry::DAO::AdminDashboard->program_overview($dao->db, $time_range);
+        my $programs = Registry::DAO::AdminDashboard->program_overview($dao->db, $time_range, finances => $self->_can_see_finances);
 
         $self->stash(programs => $programs, time_range => $time_range);
         $self->render(template => 'admin-dashboard/program_overview', layout => undef);
@@ -52,6 +58,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     # their place, so the debt has to be somewhere she will see it. Without this
     # the policy is just "do nothing", and the money quietly goes uncollected.
     method outstanding_instalments () {
+        return $self->render( text => 'Forbidden', status => 403 ) unless $self->_can_see_finances;
         my $dao = $self->dao($self->stash('tenant'));
 
         require Registry::DAO::AdminDashboard;
@@ -116,7 +123,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
 
         try {
             require Registry::DAO::AdminDashboard;
-            my $data = Registry::DAO::AdminDashboard->get_export_data($dao->db, $export_type);
+            my $data = Registry::DAO::AdminDashboard->get_export_data($dao->db, $export_type, finances => $self->_can_see_finances);
 
             # Determine if we should use streaming based on data size
             my $record_count = @$data;

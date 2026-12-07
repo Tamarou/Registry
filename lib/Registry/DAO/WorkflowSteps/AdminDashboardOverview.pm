@@ -16,17 +16,24 @@ method process ($db, $data, $run = undef) {
 
 method prepare_template_data ($db, $run, $params = {}) {
     my $section = $params->{section};
+    my $data    = $run->data || {};
+    my $slug    = $data->{__tenant_slug};
+    my $user_id = $data->{user_id} // ( $data->{user} || {} )->{id};
+
+    # Decided before the section branch, so a reload cannot skip it.
+    require Registry::DAO::Tenant;
+    my $finances = defined $slug && defined $user_id && Registry::DAO::Tenant->can_see_finances( $db, $slug, $user_id ) ? 1 : 0;
 
     # If a specific section is requested, load only that section's data
     if ($section) {
-        return $self->_load_section($db, $section, $params);
+        return $self->_load_section($db, $section, $params, $finances);
     }
 
     # Full page load: get everything
-    my $slug = ( $run->data || {} )->{__tenant_slug};
     my $bulk = $self->_bulk_allowance( $db, $slug );
     return {
-        %{ $self->_load_full_dashboard($db) },
+        %{ $self->_load_full_dashboard($db, $finances) },
+        can_see_finances => $finances,
         payments_blocked => $self->_payments_blocked( $db, $slug ),
         ( $bulk ? ( bulk_allowance => $bulk ) : () ),
     };
@@ -90,14 +97,15 @@ method _payments_blocked ( $db, $tenant_slug ) {
     };
 }
 
-method _load_full_dashboard ($db) {
+method _load_full_dashboard ($db, $finances) {
     require Registry::DAO::AdminDashboard;
 
     # Load overview stats directly (simple aggregate queries, unlikely to fail)
     my $overview_stats = eval { Registry::DAO::AdminDashboard->get_overview_stats($db) } || {};
+    delete $overview_stats->{monthly_revenue} unless $finances;
 
     # Load each section independently so one failure doesn't block the page
-    my $programs      = eval { $self->_load_section($db, 'program_overview', {})->{programs} } || [];
+    my $programs      = eval { $self->_load_section($db, 'program_overview', {}, $finances)->{programs} } || [];
     my $events        = eval { $self->_load_section($db, 'todays_events', {})->{events} } || [];
     my $waitlist_data = eval { $self->_load_section($db, 'waitlist_management', {})->{waitlist_data} } || [];
     my $pending_requests = eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [];
@@ -122,12 +130,12 @@ method _load_full_dashboard ($db) {
     };
 }
 
-method _load_section ($db, $section, $params) {
+method _load_section ($db, $section, $params, $finances = 0) {
     if ($section eq 'program_overview') {
         require Registry::DAO::AdminDashboard;
         my $range = $params->{range} || 'current';
         return {
-            programs   => eval { Registry::DAO::AdminDashboard->program_overview($db, $range) } || [],
+            programs   => eval { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } || [],
             time_range => $range,
             _section   => 'program_overview',
         };

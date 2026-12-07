@@ -182,15 +182,16 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # The programs and their sessions for the program overview: per session its capacity, seats held, children
     # waiting, revenue per currency and its days as local dates; per program the same totals. $range is
     # 'current' (a day today at the session's location), 'upcoming' (not yet begun) or 'all', which also lists
-    # programs with no session.
-    sub program_overview ( $class, $db, $range = 'all' ) {
+    # programs with no session. With finances => 0 no row carries a revenue key.
+    sub program_overview ( $class, $db, $range = 'all', %opt ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $revenue = $class->_session_revenue($db);
+        my $finances = $opt{finances} // 1;
+        my $revenue  = $finances ? $class->_session_revenue($db) : {};
         my %program;
         for my $s ( $class->_sessions($db)->@* ) {
             next if $range eq 'current'  && !( $s->{first_day} le $s->{today} && $s->{last_day} ge $s->{today} );
             next if $range eq 'upcoming' && !( $s->{first_day} gt $s->{today} );
-            $s->{revenue} = $revenue->{ $s->{id} } // [];
+            $s->{revenue} = $revenue->{ $s->{id} } // [] if $finances;
             push @{ $program{ $s->{program_id} } }, $s;
         }
 
@@ -203,14 +204,14 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         for my $p (@programs) {
             my @sessions = $p->{sessions}->@*;
             my %money;
-            for my $s (@sessions) { $money{ $_->{currency} } += $_->{cents} for $s->{revenue}->@* }
+            for my $s (@sessions) { $money{ $_->{currency} } += $_->{cents} for ( $s->{revenue} // [] )->@* }
             $p->{session_count}      = scalar @sessions;
             $p->{active_enrollments} = sum0 map { $_->{held} } @sessions;
             $p->{total_capacity}     = sum0 map { $_->{capacity} // 0 } @sessions;
             $p->{waitlist_count}     = sum0 map { $_->{waiting} } @sessions;
             $p->{earliest_start}     = ( sort map { $_->{first_day} } @sessions )[0];
             $p->{latest_end}         = ( sort map { $_->{last_day} } @sessions )[-1];
-            $p->{revenue}            = [ map { { currency => $_, cents => $money{$_} } } sort keys %money ];
+            $p->{revenue}            = [ map { { currency => $_, cents => $money{$_} } } sort keys %money ] if $finances;
             $p->{utilization_rate}   = $p->{total_capacity}
                 ? sprintf( '%.0f', $p->{active_enrollments} / $p->{total_capacity} * 100 ) : 0;
         }
@@ -347,7 +348,8 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # is listed as the one it became.
     # LEFT JOIN to user_profiles throughout, not JOIN: an export that silently omits rows is worse than one
     # with a blank name in it.
-    sub get_export_data($class, $db, $export_type) {
+    # With finances => 0 the enrollments carry no paid_cents.
+    sub get_export_data($class, $db, $export_type, %opt) {
         $db = $db->db if $db isa Registry::DAO;
         if ($export_type eq 'enrollments') {
             my $rows = $db->query( q{
@@ -362,6 +364,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                  ORDER BY e.created_at DESC, e.id
             } )->hashes->to_array;
             # shortcut: one paid_cents query per booking; fold into the SQL above if exports grow past a few thousand rows.
+            return $rows unless $opt{finances} // 1;
             for my $row (@$rows) {
                 my $e = Registry::DAO::Entitlement->find( $db, { id => delete $row->{id} } );
                 $row->{paid_cents} = $e->paid_cents($db);
