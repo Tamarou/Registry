@@ -141,6 +141,8 @@ Any of these makes the feature a failure, even if it works:
     CSRF.
   - **Rate limit:** `/oauth/token` and `/oauth/register` get the stricter
     login-tier limit.
+    Signed-in requests are counted against their person once the credential
+    is verified, not against their IP (plan Task 11b).
   - **Canonical redirect:** must not redirect `/mcp`, `/oauth/*` or
     `/.well-known/oauth-*`. A redirect breaks a registered connector URL and
     the POST body.
