@@ -1,5 +1,5 @@
 # ABOUTME: The OAuth endpoints a tenant offers to the Claude connector: its two metadata documents and dynamic client registration.
-# ABOUTME: Every document names the tenant's own canonical origin, never one taken from the request or an as-tenant switch.
+# ABOUTME: Every document names the origin it was fetched from (RFC 8414, RFC 9728), and an as-tenant switch cannot move it.
 use 5.42.0;
 use utf8;
 use Object::Pad;
@@ -42,9 +42,16 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         } );
     }
 
+    method _refuse ($sentence) {
+        $self->render( status => 400, json => { error => 'invalid_client_metadata', error_description => $sentence } );
+    }
+
     # RFC 7591: 201 with the client, or 400 with an error code and a sentence.
     method register {
-        my $meta = eval { decode_json( $self->req->body ) };
+        my $body = $self->req->body;
+        return $self->_refuse( 'The body must be at most 64 KiB.' ) if length $body > 65_536;
+        my $meta = eval { decode_json($body) };
+        return $self->_refuse('The body must be a JSON object.') unless ref $meta eq 'HASH';
         my $client = eval { Registry::DAO::OAuthClient->register( $self->dao->db, $meta ) };
         if ( my $e = $@ ) {
             die $e unless ref $e && $e isa Registry::DAO::OAuthClient::Refused;

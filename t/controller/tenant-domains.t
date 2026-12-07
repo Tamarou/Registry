@@ -263,6 +263,20 @@ subtest 'pressing Verify while DNS is propagating does not mark it failed' => su
 # Set primary domain tests
 # ---------------------------------------------------------------------------
 
+subtest 'A domain that is not verified cannot be made primary' => sub {
+    local $active_user = $admin_user;
+    $dao->db->update( 'tenants', { canonical_domain => undef }, { id => $tenant->id } );
+    $dao->db->insert( 'tenant_domains', { tenant_id => $tenant->id, domain => 'not-yet.example.com', status => 'pending' } );
+    my $td = Registry::DAO::TenantDomain->find_by_domain( $dao->db, 'not-yet.example.com' );
+
+    $t->post_ok( "/admin/domains/@{[$td->id]}/primary" => $host_header )->status_is( 422, 'refused' );
+
+    is( Registry::DAO::TenantDomain->find_by_domain( $dao->db, 'not-yet.example.com' )->is_primary, 0, 'not primary' );
+    is( Registry::DAO::Tenant->find( $dao->db, { id => $tenant->id } )->canonical_domain, undef,
+        'the tenant still has no canonical domain' );
+    $dao->db->delete( 'tenant_domains', { id => $td->id } );
+};
+
 subtest 'Set primary domain' => sub {
     local $active_user = $admin_user;
 

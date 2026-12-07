@@ -9,6 +9,7 @@ use Test::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as );
 use Test::Registry::Connector qw( connector_tenant );
+use Registry;
 use Registry::DAO::TenantDomain;
 
 local $ENV{REGISTRY_BASE_DOMAINS} = 'localhost';
@@ -62,22 +63,51 @@ subtest 'a verified custom domain is the canonical host' => sub {
       ->json_is( '/authorization_servers/0' => 'http://studio.example' );
 };
 
-subtest 'metadata on a non-canonical host names the canonical one and is not redirected' => sub {
+# RFC 8414 3.3 and RFC 9728 3.3: the issuer and resource are the URL the document was fetched from.
+subtest 'metadata on a non-canonical host names the host it was fetched from and is not redirected' => sub {
     $t->get_ok( '/.well-known/oauth-authorization-server' => $host )->status_is(200)
-      ->json_is( '/issuer' => 'http://studio.example' );
+      ->json_is( '/issuer' => 'http://sacp.localhost' )
+      ->json_is( '/token_endpoint' => 'http://sacp.localhost/oauth/token' );
     $t->get_ok( '/.well-known/oauth-protected-resource' => $host )->status_is(200)
-      ->json_is( '/resource' => 'http://studio.example/mcp' );
+      ->json_is( '/resource' => 'http://sacp.localhost/mcp' )
+      ->json_is( '/authorization_servers/0' => 'http://sacp.localhost' );
+};
+
+subtest 'production mode names an https origin' => sub {
+    local $ENV{MOJO_SECRET} = 'a' x 32;    # production refuses to start without one
+    my $prod = Test::Mojo->new( Registry->new( mode => 'production' ) );
+    $prod->get_ok( '/.well-known/oauth-authorization-server' => $host )->status_is(200)
+      ->json_is( '/issuer' => 'https://sacp.localhost' )
+      ->json_is( '/registration_endpoint' => 'https://sacp.localhost/oauth/register' );
+};
+
+# The router matches the decoded path, so every guard must too.
+my @encoded = ( '/%6Dcp', '/.well-known/%6Fauth-authorization-server', '/oauth/%72egister', '/%6Fauth/token' );
+
+subtest 'as-tenant cannot move a connector path, however it is spelled' => sub {
+    my $user = $other->{admin};
+    my $tenant_at = sub ( $path, %opt ) {
+        my $c = $t->app->build_controller;
+        $c->req->url->parse($path);
+        $c->req->headers->host('sacp.localhost');
+        $c->req->headers->header( 'X-As-Tenant' => 'othertenant' );
+        $c->session( user_id => $user->id );
+        return $c->tenant;
+    };
+    is $tenant_at->('/admin/dashboard'), 'othertenant', 'positive control: a member acts as the other tenant elsewhere';
+    is $tenant_at->($_), 'sacp', "stays at the host's tenant: $_" for '/mcp', '/oauth/register', '/.well-known/oauth-authorization-server', @encoded;
 };
 
 subtest 'as-tenant cookie cannot move the metadata to another tenant' => sub {
-    # The other studio's own admin is a member there, so acting as it is permitted elsewhere.
     my $as = Test::Mojo->new('Registry');
     $as->ua->max_redirects(0);
     authenticate_as( $as, $other->{admin} );
-    $as->get_ok( '/.well-known/oauth-authorization-server' => { %$host, Cookie => 'as-tenant=othertenant' } )
-      ->status_is(200)->json_is( '/issuer' => 'http://studio.example' );
+    for my $path ( '/.well-known/oauth-authorization-server', '/.well-known/%6Fauth-authorization-server' ) {
+        $as->get_ok( $path => { %$host, Cookie => 'as-tenant=othertenant' } )->status_is(200)
+          ->json_is( '/issuer' => 'http://sacp.localhost' );
+    }
     $as->get_ok( '/.well-known/oauth-protected-resource' => { %$host, 'X-As-Tenant' => 'othertenant' } )
-      ->status_is(200)->json_is( '/resource' => 'http://studio.example/mcp' );
+      ->status_is(200)->json_is( '/resource' => 'http://sacp.localhost/mcp' );
 };
 
 done_testing;

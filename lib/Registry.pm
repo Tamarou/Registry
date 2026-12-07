@@ -298,20 +298,17 @@ class Registry :isa(Mojolicious) {
             }
         });
 
-        # The tenant's own origin: https in production, else the request's
-        # scheme, and the request's Host port if it has one. Read from the
-        # host's tenant, so a document never names another tenant's host.
+        # The origin this request was made to: https in production, else the
+        # request's scheme, with its Host and port. RFC 8414 and RFC 9728 want
+        # the issuer and resource to be the URL the document was fetched from,
+        # so no canonical_domain is substituted. The host already selected the
+        # tenant (as-tenant is ignored on connector paths), and tokens bind to
+        # the tenant, not to the host.
         $self->helper(
             connector_origin => sub ($c) {
-                require Registry::DAO::Tenant;
-                my $slug   = $c->tenant;
-                my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $slug } );
-                my $host   = $tenant && $tenant->canonical_domain
-                    || ( $slug eq 'registry' ? '' : "$slug." ) . Registry::Utility::BaseDomain::primary_base_domain();
-                my $url  = $c->req->url->to_abs;
-                my $port = $url->port;
+                my $url    = $c->req->url->to_abs;
                 my $scheme = $c->app->mode eq 'production' ? 'https' : $url->scheme;
-                return "$scheme://$host" . ( defined $port ? ":$port" : '' );
+                return "$scheme://" . $url->host_port;
             }
         );
 
@@ -344,7 +341,7 @@ class Registry :isa(Mojolicious) {
                 # Never on a connector path: consent, codes and tokens bind to the
                 # host's tenant, not to whichever one an operator is acting as.
                 if ( !$explicit_tenant
-                    && !is_connector_path( $c->req->url->path->to_string )
+                    && !is_connector_path( $c->req->url->path->to_route )  # the decoded path, as the router matches
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
                     my $cookie    = $c->req->cookie('as-tenant');
                     my $requested = $c->req->headers->header('X-As-Tenant')
@@ -1026,7 +1023,7 @@ class Registry :isa(Mojolicious) {
 
                 # A connector client follows its metadata, which names the
                 # canonical host already, and never follows a redirect.
-                return if is_connector_path( $path->to_string );
+                return if is_connector_path( $path->to_route );
 
                 my $host = lc($c->req->url->to_abs->host // '');
                 return unless $host;

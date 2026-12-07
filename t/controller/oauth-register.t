@@ -50,7 +50,8 @@ subtest 'registration needs no CSRF token' => sub {
 subtest 'other POSTs still need a CSRF token' => sub {
     my $plain = Test::Mojo->new('Registry');
     $plain->post_ok( '/auth/logout' => $h )->status_is(403);
-    $plain->post_ok( '/oauth/register/' => $h => form => { x => 1 } )->status_is(403);
+    $plain->post_ok( $_ => $h => json => { client_name => 'Claude', redirect_uris => [$cb] } )->status_is( 403, "refused: $_" )
+        for '/OAuth/register', '/oauth/%72egister', '/oauth/register/';
 };
 
 subtest 'invalid redirect uris are refused with invalid_redirect_uri' => sub {
@@ -80,10 +81,26 @@ subtest 'a client registered at one tenant does not exist at another' => sub {
 subtest 'registration is limited to the login tier' => sub {
     local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
     my $limited = Test::Mojo->new('Registry');
-    my $go = sub { $limited->post_ok( '/oauth/register' => { %$h, 'X-Forwarded-For' => '10.9.9.9' } =>
+    my $go = sub { $limited->post_ok( '/oauth/register' => $h =>
           json => { client_name => 'Claude', redirect_uris => [$cb] } ) };
     $go->()->status_is(201) for 1 .. 10;
     $go->()->status_is(429);
+};
+
+subtest 'an encoded spelling of a limited path is limited too' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    my $limited = Test::Mojo->new('Registry');
+    $limited->post_ok( '/oauth/%72egister' => $h => json => {} ) for 1 .. 10;    # refused by CSRF, still counted
+    $limited->post_ok( '/oauth/%72egister' => $h => json => {} )->status_is(429);
+};
+
+subtest 'a body over 64 KiB is refused before it is parsed' => sub {
+    register( { client_name => 'Claude', pad => 'x' x 70_000 } )->status_is(400)
+      ->json_is( '/error' => 'invalid_client_metadata' );
+    $t->post_ok( '/oauth/register' => $h => json => [1] )->status_is(400)
+      ->json_is( '/error_description' => 'The body must be a JSON object.' );
+    $t->post_ok( '/oauth/register' => { %$h, 'Content-Type' => 'application/json' } => '{not json' )->status_is(400)
+      ->json_is( '/error_description' => 'The body must be a JSON object.' );
 };
 
 done_testing;
