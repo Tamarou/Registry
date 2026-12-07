@@ -174,3 +174,4 @@ metering-stripe-customers [tenant-signup-checks-place] 2026-12-06T09:00:00Z Chri
 metering-subscription-replaceable [metering-stripe-customers] 2026-12-06T10:00:00Z Chris Prather <chris.prather@tamarou.com> # An entitlement's Stripe subscription, once recorded as ended, may be replaced by a new one; a live id is still never overwritten
 oauth-connector [metering-subscription-replaceable] 2026-12-07T00:00:00Z Chris Prather <chris.prather@tamarou.com> # OAuth clients, authorization codes and tokens for the Claude connector, in registry and every tenant schema
 users-finances [oauth-connector] 2026-12-07T01:00:00Z Chris Prather <chris.prather@tamarou.com> # A studio's users carry a finances flag, so an administrator can let a staff member see the money
+copy-user-resets-finances [users-finances] 2026-12-07T02:00:00Z Chris Prather <chris.prather@tamarou.com> # copy_user never carries a finances grant from one studio's users row into another's

@@ -89,7 +89,7 @@
                                     <button type="submit" class="btn btn-secondary">Change role</button>
                                 </form>
 
-                                % if (($me->{role} // '') eq 'admin' && $person->user_type eq 'staff') {
+                                % if (($me->{role} // '') eq 'admin' && (stash('roles')->{$person->id} // '') eq 'staff') {
                                     <form method="POST"
                                           action="<%= url_for('admin_people_finances', id => $person->id) %>">
                                         <input type="hidden" name="finances" value="0">

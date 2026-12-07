@@ -10,6 +10,7 @@ use Test::Registry::DB;
 use Test::Registry::Connector qw( connector_tenant );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
+use Test::Registry::Helpers qw( join_tenant );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -65,6 +66,46 @@ subtest 'a staff member local to the tenant schema can hold it' => sub {
     ok !$Tenant->can_see_finances( $db, $slug, $local->id );
     $local->set_finances( $tdb, 1, $p->{admin} );
     ok $Tenant->can_see_finances( $db, $slug, $local->id );
+};
+
+subtest 'a demotion takes the permission with it' => sub {
+    my $u = $p->{finance_staff};
+    $u->change_role( $tdb, 'parent', $p->{admin} );
+    $u->change_role( $tdb, 'staff', $p->{staff} );    # plain staff promote them back
+    ok !$Tenant->can_see_finances( $db, $slug, $u->id ), 'no re-grant, no money';
+    is $db->query( "SELECT finances FROM $slug.users WHERE id = ?", $u->id )->array->[0], 0, 'the flag is cleared';
+    $u->set_finances( $tdb, 1, $p->{admin} );    # restore for later subtests
+};
+
+subtest 'a copy into another tenant never inherits the flag' => sub {
+    my $u = $p->{finance_staff};
+    $db->query( 'UPDATE registry.users SET finances = true WHERE id = ?', $u->id );
+    my $other = 'fin_copy';
+    Registry::DAO::Tenant->provision( $db, { name => 'Copy', slug => $other, users => [ $u ] } );
+    is $db->query( "SELECT finances FROM $other.users WHERE id = ?", $u->id )->array->[0], 0, 'provision';
+    $db->query( "DELETE FROM $other.user_profiles WHERE user_id = ?", $u->id );
+    $db->query( "DELETE FROM $other.users WHERE id = ?", $u->id );
+    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $other, $u->id );
+    is $db->query( "SELECT finances FROM $other.users WHERE id = ?", $u->id )->array->[0], 0, 'copy_user';
+    $db->query( 'UPDATE registry.users SET finances = false WHERE id = ?', $u->id );
+};
+
+subtest 'a flag in one tenant grants nothing in another' => sub {
+    my $b = connector_tenant( $dao, 'fin_b' );
+    my $u = $p->{finance_staff};
+    join_tenant( $db, $u, 'staff', 'fin_b' );
+    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'fin_b', $u->id );
+    ok  $Tenant->can_see_finances( $db, $slug,  $u->id ), 'here';
+    ok !$Tenant->can_see_finances( $db, 'fin_b', $u->id ), 'not there';
+    ok  $Tenant->can_see_finances( $db, 'fin_b', $b->{finance_staff}->id ), 'their own finance staff still do';
+};
+
+subtest 'connector_tenant takes a Registry::DAO or a database handle' => sub {
+    for my $arg ( [ $dao, 'fin_arg_dao' ], [ $db, 'fin_arg_db' ] ) {
+        my $m = connector_tenant( @$arg );
+        ok $Tenant->can_see_finances( $db, $arg->[1], $m->{finance_staff}->id ), ref $arg->[0];
+        ok !$Tenant->can_see_finances( $db, $arg->[1], $m->{staff}->id );
+    }
 };
 
 done_testing;

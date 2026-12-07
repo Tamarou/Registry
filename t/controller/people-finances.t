@@ -10,6 +10,7 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as );
 use Test::Registry::Connector qw( connector_tenant );
 use Registry::DAO::Tenant;
+use Registry::DAO::User;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -17,6 +18,9 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 my $slug = 'finctl';
 my $p    = connector_tenant( $dao, $slug );
+my $op = Registry::DAO::User->create( $db, { username => 'finctl_op', name => 'Op', user_type => 'admin', email => 'op@connector.test' } );
+Test::Registry::Helpers::join_tenant( $db, $op, 'admin', 'registry' );
+$p->{platform_admin} = $op;
 my $host = { Host => "$slug.localhost" };
 
 sub app_as ($user) {
@@ -38,6 +42,8 @@ subtest 'an admin grants and revokes finances on the people screen' => sub {
     my $pid = $p->{parent}->id;
     $t->post_ok( "/admin/people/$pid/finances" => $host => form => { finances => 1 } )->status_is(302);
     is sees( $p->{parent} ), 0, 'a parent cannot be granted it';
+    is $db->query( "SELECT finances FROM $slug.users WHERE id = ?", $pid )->array->[0], 0, 'the column stayed false';
+    $t->get_ok( '/admin/people' => $host )->content_like( qr/Finances is a permission for staff/, 'and the refusal was flashed' );
 };
 
 subtest 'staff are refused the finances route' => sub {
@@ -57,6 +63,32 @@ subtest 'the finances control is shown to admins on staff rows only' => sub {
 
     app_as( $p->{staff} )->get_ok( '/admin/people' => $host )->status_is(200)
       ->element_exists_not( 'form[action$="/finances"]', 'staff are not shown it' );
+};
+
+subtest 'finance staff cannot grant or revoke' => sub {
+    my $t = app_as( $p->{finance_staff} );
+    for my $v ( 0, 1 ) {
+        $t->post_ok( "/admin/people/@{[ $p->{staff}->id ]}/finances" => $host => form => { finances => $v } )->status_is(403);
+    }
+    is sees( $p->{staff} ), 0, 'nobody was granted';
+    $t->post_ok( "/admin/people/@{[ $p->{finance_staff}->id ]}/finances" => $host => form => { finances => 0 } )->status_is(403);
+    is sees( $p->{finance_staff} ), 1, 'nor revoked';
+};
+
+subtest 'an admin of another tenant is refused here' => sub {
+    my $other = connector_tenant( $dao, 'finctl_b' );
+    my $t = app_as( $other->{admin} );
+    $t->post_ok( "/admin/people/@{[ $p->{staff}->id ]}/finances" => $host => form => { finances => 1 } )->status_is(403);
+    is sees( $p->{staff} ), 0, 'nothing changed';
+};
+
+subtest 'an operator acting as the tenant is refused' => sub {
+    # An operator is an admin of the platform tenant. Acting as a studio through
+    # X-As-Tenant gives them no role in it, so the admin-only route refuses them.
+    my $t = app_as( $p->{platform_admin} );
+    $t->post_ok( "/admin/people/@{[ $p->{staff}->id ]}/finances" => { 'X-As-Tenant' => $slug } => form => { finances => 1 } )
+      ->status_is(403);
+    is sees( $p->{staff} ), 0, 'nothing changed';
 };
 
 done_testing;

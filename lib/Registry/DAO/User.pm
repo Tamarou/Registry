@@ -348,8 +348,10 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         }
 
         my $row = $db->query(
-            'UPDATE users SET user_type = ? WHERE id = ? RETURNING *',
-            $new_type, $id )->hash or return $self;
+            # Finances is a permission for staff: leaving the role takes it along, so a
+            # later promotion back to staff does not hand the money back unasked.
+            'UPDATE users SET user_type = ?, finances = (finances AND ? = \'staff\') WHERE id = ? RETURNING *',
+            $new_type, $new_type, $id )->hash or return $self;
 
         # And the membership, which is what authority reads.
         $db->query( <<~'SQL', $new_type, $id, $tenant );

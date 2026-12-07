@@ -26,9 +26,13 @@ class Registry::Controller::People :isa(Registry::Controller) {
           sort { lc( $a->name || $a->username ) cmp lc( $b->name || $b->username ) }
           @{ Registry::DAO::User->list( $dao->db, { user_type => [ 'admin', 'staff' ] } ) };
 
+        # The role the DAO decides on, which is the membership's where there is one.
+        my %role = map { $_->id => Registry::DAO::Tenant->role_in( $dao->db, $self->tenant, $_->id ) } @people;
+
         $self->render(
             template => 'admin/people/index',
             people   => \@people,
+            roles    => \%role,
         );
     }
 
@@ -129,7 +133,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
             return $self->redirect_to('admin_people');
         }
 
-        my $on = ( $self->every_param('finances')->[-1] // 0 ) ? 1 : 0;   # the checkbox, after its hidden 0
+        my $on = ( $self->every_param('finances')->[-1] // '' ) eq '1' ? 1 : 0;   # the checkbox, after its hidden 0
         try {
             $user->set_finances( $dao->db, $on, $self->stash('current_user') // {} );
             $self->flash( success => sprintf( '%s %s see finances.',
