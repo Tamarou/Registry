@@ -1297,6 +1297,8 @@ class Registry :isa(Mojolicious) {
         $admin_only->get('/billing/refresh')->to('StripeConnect#refresh')->name('admin_billing_refresh');
         $admin_only->get('/billing/return')->to('StripeConnect#finish')->name('admin_billing_return');
 
+        $admin_only->post('/people/:id/finances')->to('People#finances')->name('admin_people_finances');
+
         $admin_only->get('/domains')->to('TenantDomains#index')->name('admin_domains');
         $admin_only->post('/domains')->to('TenantDomains#add')->name('admin_domains_add');
         $admin_only->post('/domains/:id/verify')->to('TenantDomains#verify')->name('admin_domains_verify');

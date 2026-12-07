@@ -116,6 +116,34 @@ class Registry::Controller::People :isa(Registry::Controller) {
         return $self->redirect_to('admin_people');
     }
 
+    # POST /admin/people/:id/finances
+    #
+    # An administrator lets a staff member see the studio's money, or takes it
+    # back. The route is admin-only; the DAO applies the same rule again.
+    method finances {
+        my $dao  = $self->dao;
+        my $user = Registry::DAO::User->find( $dao->db, { id => $self->param('id') } );
+
+        unless ($user) {
+            $self->flash( error => 'That account no longer exists.' );
+            return $self->redirect_to('admin_people');
+        }
+
+        my $on = ( $self->every_param('finances')->[-1] // 0 ) ? 1 : 0;   # the checkbox, after its hidden 0
+        try {
+            $user->set_finances( $dao->db, $on, $self->stash('current_user') // {} );
+            $self->flash( success => sprintf( '%s %s see finances.',
+                $user->name || $user->username, $on ? 'can now' : 'can no longer' ) );
+        }
+        catch ($e) {
+            my $why = $e;
+            $why =~ s/ at \S+ line \d+\.?\s*\z//;
+            $self->flash( error => $why );
+        }
+
+        return $self->redirect_to('admin_people');
+    }
+
     method deactivate {
         my $dao  = $self->dao;
         my $user = Registry::DAO::User->find( $dao->db, { id => $self->param('id') } );
