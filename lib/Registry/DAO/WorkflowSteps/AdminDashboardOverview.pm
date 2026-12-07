@@ -177,7 +177,7 @@ method _load_section ($db, $section, $params, $finances = 0) {
     }
 
     # Unknown section -- return full dashboard
-    return $self->_load_full_dashboard($db);
+    return { %{ $self->_load_full_dashboard($db, $finances) }, can_see_finances => $finances };
 }
 
 }

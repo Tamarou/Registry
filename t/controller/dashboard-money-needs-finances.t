@@ -48,12 +48,12 @@ sub as ($user) {
 my $overview = '/admin/dashboard/program_overview?range=all';
 
 # The step's own reload: the section HTMX asks of the run its page started.
-sub reload ($t) {
+sub reload ( $t, $section = 'program_overview' ) {
     $t->get_ok( '/admin/dashboard' => $host )->status_is(200);
     my ($workflow) = $tdao->find( Workflow => { slug => 'admin-dashboard' } );
     my $run  = $workflow->latest_run( $tdb );
     my $step = $run->latest_step( $tdb ) || $workflow->first_step( $tdb );
-    return "/admin-dashboard/${\$run->id}/${\$step->slug}?section=program_overview&range=all";
+    return "/admin-dashboard/${\$run->id}/${\$step->slug}?section=$section&range=all";
 }
 
 subtest 'plain staff see no revenue card and no revenue figure' => sub {
@@ -74,6 +74,12 @@ subtest 'plain staff see no program or session revenue in the program overview' 
         $t->get_ok( $path => { %$host, 'HX-Request' => 'true' } )->status_is(200)->content_like( qr/Sessions:/, "$path lists the program" )
           ->element_exists_not('.session-revenue')->content_unlike(qr/Revenue:/)->content_unlike(qr/USD \d/);
     }
+};
+
+subtest 'an unknown section answers 200 with no money for plain staff' => sub {
+    my $t = as( $p->{staff} );
+    $t->get_ok( reload( $t, 'no_such_section' ) => { %$host, 'HX-Request' => 'true' } )->status_is(200)
+      ->element_exists_not('#monthly-revenue')->content_unlike(qr/USD \d|Revenue:/);
 };
 
 subtest 'staff with finances see program and session revenue' => sub {
@@ -122,7 +128,7 @@ subtest 'a parent reaches none of it' => sub {
         '/admin/dashboard/outstanding_instalments' )
     {
         $t->get_ok( $path => { %$host, 'HX-Request' => 'true' } );
-        isnt $t->tx->res->code, 200, "$path refused";
+        ok scalar( grep { $_ == $t->tx->res->code } 302, 403 ), "$path refused with 302 or 403";
         $t->content_unlike(qr/USD \d|paid_cents|45\.00/);
     }
 };
@@ -130,10 +136,14 @@ subtest 'a parent reaches none of it' => sub {
 subtest 'revoking finances hides both on the next request' => sub {
     $p->{finance_staff}->set_finances( $tdb, 0, $p->{admin} );
     my $t = as( $p->{finance_staff} );
-    $t->get_ok( '/admin/dashboard' => $host )->element_exists_not('#monthly-revenue');
-    $t->get_ok( $overview => $host )->element_exists_not('.session-revenue')->content_unlike(qr/Revenue:/);
+    $t->get_ok( '/admin/dashboard' => $host )->status_is(200)->element_exists_not('#monthly-revenue');
+    for my $path ( $overview, reload($t) ) {
+        $t->get_ok( $path => { %$host, 'HX-Request' => 'true' } )->status_is(200)->content_like( qr/Sessions:/, 'the program is listed' )
+          ->element_exists_not('.session-revenue')->content_unlike(qr/Revenue:/);
+    }
     $t->get_ok( '/admin/dashboard/outstanding_instalments' => $host )->status_is(403);
-    $t->get_ok( '/admin/dashboard/export?type=enrollments&format=json' => $host );
+    $t->get_ok( '/admin/dashboard/export?type=enrollments&format=json' => $host )->status_is(200);
+    ok scalar $t->tx->res->json->@*, 'there are rows';
     ok !( grep { exists $_->{paid_cents} } $t->tx->res->json->@* ), 'and the export column';
 };
 
