@@ -65,6 +65,8 @@ class Registry::DAO::OAuthAuthorizationCode :isa(Registry::DAO::Object) {
             return { grant_id => $row->{id}, map { $_ => $row->{$_} } qw( user_id scopes resource ) };
         }
 
+        # A replay with wrong parameters made while the first exchange is still uncommitted finds no consumed row, so it
+        # revokes nothing. That is acceptable: such a caller does not hold the parameters, so it cannot redeem either.
         # A consumed code presented again: whoever holds its tokens lost them.
         my $replayed = $db->query( q{SELECT id FROM oauth_authorization_codes WHERE code_hash = ? AND consumed_at IS NOT NULL},
             sha256_hex($plaintext) )->array;

@@ -17,6 +17,7 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
 my $p = connector_tenant( $dao, 'sacp' );
+connector_tenant( $dao, 'othertenant' );
 my $db  = $dao->connect_schema('sacp')->db;
 my $tid = $p->{tenant}->id;
 my $h   = { Host => 'sacp.localhost' };
@@ -33,7 +34,7 @@ sub refresh_status ($c) {
 
 subtest 'revoking the refresh token ends the grant' => sub {
     my $c = connect_one();
-    revoke( $c->{refresh_token}, $c->{client_id} )->status_is(200)->content_is('')->header_is( 'Cache-Control' => 'no-store' );
+    revoke( $c->{refresh_token}, $c->{client_id} )->status_is(200)->content_is('')->header_is( 'Cache-Control' => 'no-store' )->header_is( Pragma => 'no-cache' );
     ok !works( $c->{access_token} ), 'the access token is dead too';
     is refresh_status($c), 400, 'and the refresh token no longer rotates';
 };
@@ -62,6 +63,13 @@ subtest 'another client cannot revoke the token' => sub {
     revoke( $c->{access_token}, $other->{client_id} )->status_is(200)->content_is('');
     ok works( $c->{access_token} ), 'the token still works';
     is refresh_status($c), 200, 'and still rotates';
+};
+
+subtest 'a revoke at another tenant\'s host changes nothing' => sub {
+    my $c = connect_one();
+    $anon->post_ok( '/oauth/revoke' => { Host => 'othertenant.localhost' } => form => { token => $c->{access_token}, client_id => $c->{client_id} } )
+      ->status_is(401)->json_is( '/error' => 'invalid_client' );
+    ok works( $c->{access_token} ), 'the token is still live';
 };
 
 subtest 'the revoke endpoint needs no CSRF, but only at its exact path' => sub {

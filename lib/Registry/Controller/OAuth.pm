@@ -163,6 +163,12 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return Registry::DAO::OAuthClient->find_client( $self->dao->db, $p->param('client_id') );
     }
 
+    # RFC 6749 5.2: a 401 for a request that tried HTTP authentication names the scheme it refused.
+    method _invalid_client ($sentence) {
+        $self->res->headers->www_authenticate('Basic realm="oauth"') if $self->req->headers->authorization;
+        $self->_token_response( 401, { error => 'invalid_client', error_description => $sentence } );
+    }
+
     method _refused ($e) {
         die $e unless ref $e && $e isa Registry::DAO::OAuthClient::Refused;
         $self->_token_response( 400, { error => $e->error, error_description => $e->description } );
@@ -174,9 +180,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return $self->_token_response( 400, { error => 'unsupported_grant_type', error_description => 'Use authorization_code or refresh_token.' } )
             unless $grant eq 'authorization_code' || $grant eq 'refresh_token';
         my $client = $self->_public_client($p)
-            or return $self->_token_response( 401, { error => 'invalid_client', error_description => 'This app is not registered here, or sent a credential it does not have.' } );
+            or return $self->_invalid_client('This app is not registered here, or sent a credential it does not have.');
         my $db     = $self->dao->db;
-        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } );
+        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
+            or return $self->_token_response( 400, { error => 'invalid_request', error_description => 'This studio cannot be found.' } );
         my %who    = ( client_id => $client->id, tenant_id => $tenant->id );
 
         if ( $grant eq 'refresh_token' ) {
@@ -195,7 +202,8 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             Registry::DAO::OAuthToken->issue_pair( $db, { %who, %$code } );
         };
         my $err = $@;
-        $tx->commit if $pair || ref $err;
+        # Only a refusal commits (a replay's revocation must stick); any other failure rolls the redemption back so the client can retry.
+        $tx->commit if $pair || $err isa Registry::DAO::OAuthClient::Refused;
         return $pair ? $self->_token_response( 200, $pair ) : $self->_refused($err);
     }
 
@@ -203,9 +211,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     method revoke {
         my $p      = $self->req->body_params;
         my $client = $self->_public_client($p)
-            or return $self->_token_response( 401, { error => 'invalid_client', error_description => 'This app is not registered here.' } );
+            or return $self->_invalid_client('This app is not registered here.');
         Registry::DAO::OAuthToken->revoke_presented( $self->dao->db, $p->param('token'), $client->id );
         $self->res->headers->cache_control('no-store');
+        $self->res->headers->header( Pragma => 'no-cache' );
         $self->render( text => '', status => 200 );
     }
 }

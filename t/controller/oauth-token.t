@@ -186,7 +186,7 @@ subtest 'public clients: unknown id, a secret and Basic auth are invalid_client'
     token( { %form, client_id => 'not-a-uuid' } )->status_is(401)->json_is( '/error' => 'invalid_client' );
     token( { %form, client_secret => 'x' } )->status_is(401)->json_is( '/error' => 'invalid_client' );
     token( \%form, { %$h, Authorization => 'Basic ' . Mojo::Util::b64_encode( "$c->{client_id}:x", '' ) } )
-      ->status_is(401)->json_is( '/error' => 'invalid_client' );
+      ->status_is(401)->json_is( '/error' => 'invalid_client' )->header_is( 'WWW-Authenticate' => 'Basic realm="oauth"' );
     ok works( $c->{access_token} ), 'none of these changed anything';
 };
 
@@ -199,6 +199,53 @@ subtest 'the token endpoint needs no CSRF and is limited to the login tier' => s
     my $limited = Test::Mojo->new('Registry');
     $limited->post_ok( '/oauth/token' => $h => form => { grant_type => 'password' } )->status_is(400) for 1 .. 10;
     $limited->post_ok( '/oauth/token' => $h => form => { grant_type => 'password' } )->status_is(429);
+};
+
+subtest 'a failure after the code is redeemed rolls the redemption back, so the client can retry' => sub {
+    my $c    = connect_one();
+    my $code = fresh_code($c);
+    my $log  = $anon->app->log;
+    my $was  = $log->level;
+    $log->level('fatal');    # the injected 500 is expected, not noise
+    {
+        no warnings 'redefine';
+        local *Registry::DAO::OAuthToken::issue_pair = sub { die Mojo::Exception->new('injected failure') };
+        exchange( $c, $code )->status_is(500);
+    }
+    $log->level($was);
+    is $db->query( 'SELECT count(*) FROM oauth_authorization_codes WHERE consumed_at IS NULL AND code_hash = ?', sha256_hex($code) )->array->[0],
+      1, 'the code is still unconsumed';
+    exchange( $c, $code )->status_is( 200, 'and the retry succeeds' );
+};
+
+subtest 'refresh negatives at the endpoint' => sub {
+    my ( $c, $other ) = ( connect_one(), connect_one() );
+    refresh( $c, $c->{refresh_token} )->status_is(200);    # c's token is rotated; use a fresh one below
+    my $d = connect_one();
+    token( { grant_type => 'refresh_token', refresh_token => $d->{refresh_token}, client_id => $other->{client_id} } )
+      ->status_is(400)->json_is( '/error' => 'invalid_grant' );
+    ok works( $d->{access_token} ), 'another client\'s id changed nothing';
+    token( { grant_type => 'refresh_token', refresh_token => $d->{refresh_token}, client_id => $d->{client_id} }, { Host => 'othertenant.localhost' } )
+      ->status_is(401)->json_is( '/error' => 'invalid_client' );
+    ok works( $d->{access_token} ), 'nor did another tenant\'s host';
+};
+
+subtest 'a predecessor presented after its successor was exchanged is a reuse, grace or not' => sub {
+    my $c = connect_one();
+    refresh($c)->status_is(200);
+    my $r1 = $anon->tx->res->json('/refresh_token');
+    refresh( $c, $r1 )->status_is(200);
+    my %p2 = map { $_ => $anon->tx->res->json("/$_") } qw( access_token refresh_token );
+    refresh($c)->status_is(400)->json_is( '/error' => 'invalid_grant' );
+    ok !works( $p2{access_token} ), 'the grant is revoked';
+    is live_in( grant_of( $c->{refresh_token} ) ), 0, 'nothing in it is live';
+};
+
+subtest 'a mismatched resource and a missing verifier are invalid_grant' => sub {
+    my $c = connect_one();
+    exchange( $c, fresh_code($c), resource => 'http://sacp.localhost/other' )->status_is(400)->json_is( '/error' => 'invalid_grant' );
+    token( { grant_type => 'authorization_code', code => fresh_code($c), redirect_uri => $c->{redirect_uri}, client_id => $c->{client_id} } )
+      ->status_is(400)->json_is( '/error' => 'invalid_grant' );
 };
 
 done_testing;
