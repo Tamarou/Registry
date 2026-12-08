@@ -8,6 +8,7 @@ package Registry::MCP::Tools;
 
 use Mojo::JSON qw( true false );
 use Time::HiRes qw( time );
+use Time::Piece ();
 use Crypt::URandom qw( urandom );
 use Registry::DAO::MeteringEvent;
 use Registry::DAO::AdminDashboard;
@@ -17,7 +18,8 @@ our @MONEY = qw( revenue_summary booked_revenue outstanding_instalments );
 
 my %READ_ONLY = ( readOnlyHint => true, destructiveHint => false, idempotentHint => true, openWorldHint => false );
 
-# $def{code}->( $args, { c, db, user, finances } ) returns the structured result. One info line per call, never the
+# $def{code}->( $args, { c, db, user, finances, tool } ) returns the structured result, or a refusal built with
+# $x->{tool}->text_result( $sentence, 1 ), which is passed on as it is and is not a metered use. One info line per call, never the
 # arguments or the token; a die is logged here, without its text, and replaced by a fixed one for the SDK to answer 'Internal error'.
 sub tool ( $server, %def ) {
     my $code = delete $def{code};
@@ -41,7 +43,8 @@ sub tool ( $server, %def ) {
             $c->stash( 'mcp.call_id' => $call_id );
             # The use is recorded after the tool answers, so a refusal or a failure is never one; a record that dies fails the call like any tool.
             my $data = eval {
-                my $data = $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances') } );
+                my $data = $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances'), tool => $tool } );
+                return $data if ref $data eq 'HASH' && $data->{isError};
                 Registry::DAO::MeteringEvent->record( $c->dao->db, {
                     meter_key => 'connector_tool_calls', resource => 'claude connector', source_kind => 'mcp_tool_call',
                     source_id => $call_id, labels => { tool => $def{name} } } );
@@ -49,6 +52,7 @@ sub tool ( $server, %def ) {
             };
             # The error text can echo argument values, so it is not logged here nor passed on.
             if ( my $e = $@ ) { $log->('error'); die "tool failed\n" }
+            return ( $log->('refused'), $data )[1] if ref $data eq 'HASH' && $data->{isError};
             $log->('ok');
             return $tool->structured_result($data);
         },
@@ -62,6 +66,8 @@ sub _uuid4 () {
     return join '-', unpack 'H8 H4 H4 H4 H12', $b;
 }
 
+my $DATE = '^\\d{4}-\\d{2}-\\d{2}$';
+
 sub register ( $class, $server ) {
     tool(
         $server,
@@ -71,6 +77,30 @@ sub register ( $class, $server ) {
             my $stats = Registry::DAO::AdminDashboard->get_overview_stats( $x->{db} );
             delete $stats->{monthly_revenue} unless $x->{finances};
             return $stats;
+        },
+    );
+    tool(
+        $server,
+        name         => 'revenue_summary',
+        description  => 'Money collected and refunded, and the net, by day, week (from Monday) or month between two dates, a figure for each currency. This is money already received or paid back, in the period it settled or was recorded: not money still owed and not potential revenue. A refund is negative and counts in the period it was recorded.',
+        input_schema => {
+            type       => 'object',
+            properties => {
+                period => { type => 'string', enum => [qw( day week month )] },
+                from   => { type => 'string', pattern => $DATE, description => 'First local date, YYYY-MM-DD, inclusive.' },
+                to     => { type => 'string', pattern => $DATE, description => 'Last local date, YYYY-MM-DD, inclusive.' },
+            },
+            required => [qw( period from to )],
+        },
+        code => sub ( $args, $x ) {
+            my ( $from, $to ) = map { my $t = eval { Time::Piece->strptime( $args->{$_}, '%Y-%m-%d' ) }; $t && $t->ymd eq $args->{$_} ? $t : undef } qw( from to );
+            return $x->{tool}->text_result( 'from and to must be real dates, YYYY-MM-DD.', 1 ) unless $from && $to;
+            return $x->{tool}->text_result( 'from must not be after to.', 1 ) if $from > $to;
+            return $x->{tool}->text_result( 'The range may cover at most 731 days.', 1 ) if ( $to - $from )->days > 730;
+            return {
+                period => $args->{period}, from => $args->{from}, to => $args->{to},
+                periods => Registry::DAO::AdminDashboard->revenue_by_period( $x->{db}, map { $_ => $args->{$_} } qw( period from to ) ),
+            };
         },
     );
 }

@@ -74,26 +74,49 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
 
     my sub cents_list ($rows) { [ map { { currency => $_->{currency}, cents => 0 + $_->{cents} } } @$rows ] }
 
-    # This month's revenue, a figure for each currency (never added across them): the cents kept of payments settled
-    # in the calendar month the booking's own studio is in now, with that studio's time zone deciding where the
-    # month starts. A payment's cents are what its bookings were paid, less a change fee Stripe took back; every
-    # refund and lost dispute recorded against them lowers the month it was recorded in, which is when Stripe reported
-    # it, whatever month the payment settled in. A change fee that stands is revenue.
-    # It counts payments tied to a booking only, so a payment with no booking (the tenant's own platform
-    # charges, say) is not the studio's revenue.
-    sub monthly_revenue ( $class, $db ) {
+    # Money collected, refunded and kept (net) in each day, week (from Monday) or month, a figure for each currency
+    # (never added across them), as [ { period_start => 'YYYY-MM-DD', collected, refunded, net } ] in date order. The
+    # ledger is $MONEY: each movement belongs to the period its settled_at falls in, read in its booking's own studio
+    # zone. Collected is the positive movements, refunded the negative ones (refunds and lost disputes, in the period
+    # they were recorded, so a figure here is negative), net their sum. Give from and to (inclusive local dates), or
+    # current => 1 for the period containing now. A period with no movement is absent.
+    sub revenue_by_period ( $class, $db, %o ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $period = $o{period} // '';
+        die "Unknown period '$period'\n" unless $period =~ /\A(?:day|week|month)\z/;    # interpolated below
+        my $local = q{money.settled_at AT TIME ZONE z.time_zone};
+        my ( $where, @bind ) = $o{current}
+            ? ( "date_trunc('$period', $local) = date_trunc('$period', now() AT TIME ZONE z.time_zone)" )
+            : ( "($local)::date BETWEEN ?::date AND ?::date", @o{qw( from to )} );
         my $settled = Registry::DAO::Payment->_settled_statuses;
         my $rows = $db->query( qq{
             WITH $MONEY
-            SELECT money.currency, sum(money.cents)::bigint AS cents
-              FROM money } . first_event('money.entitlement_id') . q{
-             WHERE date_trunc('month', money.settled_at AT TIME ZONE z.time_zone)
-                 = date_trunc('month', now() AT TIME ZONE z.time_zone)
-             GROUP BY money.currency
-             ORDER BY money.currency
-        }, $settled, $settled )->hashes->to_array;
-        return cents_list($rows);
+            SELECT date_trunc('$period', $local)::date::text AS period_start, money.currency,
+                   coalesce(sum(money.cents) FILTER (WHERE money.cents > 0), 0)::bigint AS collected,
+                   coalesce(sum(money.cents) FILTER (WHERE money.cents < 0), 0)::bigint AS refunded,
+                   sum(money.cents)::bigint AS net
+              FROM money } . first_event('money.entitlement_id') . qq{
+             WHERE $where
+             GROUP BY 1, 2
+             ORDER BY 1, 2
+        }, $settled, $settled, @bind )->hashes->to_array;
+        my ( @periods, %at );
+        for my $r (@$rows) {
+            my $p = $at{ $r->{period_start} } //= do { push @periods, { period_start => $r->{period_start}, collected => [], refunded => [], net => [] }; $periods[-1] };
+            push $p->{$_}->@*, { currency => $r->{currency}, cents => 0 + $r->{$_} } for qw( collected refunded net );
+        }
+        return \@periods;
+    }
+
+    # This month's revenue, a figure for each currency (never added across them): the net of the current month of
+    # revenue_by_period, which holds the rules for what counts: a payment's cents (less a change fee Stripe took back),
+    # refunds and lost disputes in the month they were recorded, and payments tied to a booking only, so the tenant's
+    # own platform charges are not the studio's revenue. The studio's own time zone decides where the month starts.
+    sub monthly_revenue ( $class, $db ) {
+        # Studios in different zones can be in different months for a few hours, so more than one period may come back.
+        my %net;
+        $net{ $_->{currency} } += $_->{cents} for map { $_->{net}->@* } $class->revenue_by_period( $db, period => 'month', current => 1 )->@*;
+        return [ map { { currency => $_, cents => $net{$_} } } sort keys %net ];
     }
 
     # Get overview statistics for admin dashboard
