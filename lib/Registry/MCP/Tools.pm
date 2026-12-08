@@ -8,6 +8,8 @@ package Registry::MCP::Tools;
 
 use Mojo::JSON qw( true false );
 use Time::HiRes qw( time );
+use Crypt::URandom qw( urandom );
+use Registry::DAO::MeteringEvent;
 use Registry::DAO::AdminDashboard;
 
 # Withheld from anyone who may not see the studio's money.
@@ -35,13 +37,29 @@ sub tool ( $server, %def ) {
                 $log->('refused');
                 return $tool->text_result( 'This tool is not available to you.', 1 );
             }
-            my $data = eval { $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances') } ) };
+            my $call_id = _uuid4();
+            $c->stash( 'mcp.call_id' => $call_id );
+            # The use is recorded after the tool answers, so a refusal or a failure is never one; a record that dies fails the call like any tool.
+            my $data = eval {
+                my $data = $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances') } );
+                Registry::DAO::MeteringEvent->record( $c->dao->db, {
+                    meter_key => 'connector_tool_calls', resource => 'claude connector', source_kind => 'mcp_tool_call',
+                    source_id => $call_id, labels => { tool => $def{name} } } );
+                $data;
+            };
             # The error text can echo argument values, so it is not logged here nor passed on.
             if ( my $e = $@ ) { $log->('error'); die "tool failed\n" }
             $log->('ok');
             return $tool->structured_result($data);
         },
     );
+}
+
+sub _uuid4 () {
+    my $b = urandom(16);
+    substr( $b, 6, 1 ) = chr( ord( substr $b, 6, 1 ) & 0x0f | 0x40 );
+    substr( $b, 8, 1 ) = chr( ord( substr $b, 8, 1 ) & 0x3f | 0x80 );
+    return join '-', unpack 'H8 H4 H4 H4 H12', $b;
 }
 
 sub register ( $class, $server ) {
