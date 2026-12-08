@@ -68,7 +68,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         my ( %total, $failed );
         for my $g ( Registry::DAO::AdminDashboard->owed_instalment_totals( $dao->db )->@* ) {
             $total{ $g->{currency} } += $g->{cents};
-            $failed += $g->{past_due_count};    # failed or overdue: what needs attention
+            $failed += $g->{failed_count};
         }
 
         $self->stash(

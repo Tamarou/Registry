@@ -100,8 +100,11 @@ subtest 'the total is every instalment owed, not only the rows listed' => sub {
       ->content_like( qr/USD 54\.00 outstanding/, 'and the panel totals them all' );
 };
 
-subtest 'the count needing attention is every past due instalment, not only the rows listed' => sub {
-    $db->update( 'payments', { due_date => '2020-01-01' }, { instalment_seq => { '>', 0 } } );
+subtest 'the count needing attention is every failed instalment, not only the rows listed; overdue ones are not failed' => sub {
+    $db->update( 'payments', { status => 'failed' }, { instalment_seq => { '>', 0 } } );
+    my ( $lp, $lc ) = family_with_child($db);
+    my ($late) = paid_booking( $db, $session, $version, $lp, $lc, 10000, plan => 'pay' );
+    instalment_row( $db, $late, $lp, $_, 'pending', cents => 100, due => '2020-01-01' ) for 1 .. 3;    # overdue, not failed
     $t->get_ok('/admin/dashboard/outstanding_instalments')->status_is(200)
       ->content_like( qr/<strong>54 need attention<\/strong>/, 'all fifty-four, not the fifty listed' );
 };

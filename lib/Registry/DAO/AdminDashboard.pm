@@ -270,7 +270,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     }
 
     # What is still owed, totalled by program, due month and currency: [ { program_id, program_name, due_month
-    # => 'YYYY-MM', currency, cents, count, past_due_cents, past_due_count } ]. The rows and the past due test are
+    # => 'YYYY-MM', currency, cents, count, past_due_cents, past_due_count, failed_count } ]. The rows and the past due test are
     # outstanding_instalments'. The program is the project of the booking's first event; a booking with no event is
     # under program_id undef, 'Unscheduled'. No payer or child column is read.
     sub owed_instalment_totals ( $class, $db ) {
@@ -279,11 +279,12 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
             SELECT o.program_id, o.program_name, o.due_month, o.currency,
                    sum(o.amount_cents)::bigint AS cents, count(*)::int AS count,
                    coalesce(sum(o.amount_cents) FILTER (WHERE o.past_due), 0)::bigint AS past_due_cents,
-                   (count(*) FILTER (WHERE o.past_due))::int AS past_due_count
+                   (count(*) FILTER (WHERE o.past_due))::int AS past_due_count,
+                   (count(*) FILTER (WHERE o.status = 'failed'))::int AS failed_count
               FROM (
                 SELECT z.project_id AS program_id, coalesce(pr.name, 'Unscheduled') AS program_name,
                        to_char(p.due_date, 'YYYY-MM') AS due_month, coalesce(upper(p.currency), 'USD') AS currency,
-                       p.amount_cents,
+                       p.amount_cents, p.status,
                        coalesce(p.status = 'failed' OR p.due_date < (now() AT TIME ZONE z.time_zone)::date, false) AS past_due
                   FROM payments p
                   JOIN entitlements e ON e.id = p.entitlement_id
