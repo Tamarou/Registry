@@ -7,6 +7,11 @@ use Object::Pad;
 class Registry::Controller::OAuth :isa(Registry::Controller) {
     use Registry::DAO::OAuthClient;
     use Mojo::JSON qw( decode_json );
+    use Mojo::URL;
+    use Registry::DAO::OAuthAuthorizationCode;
+    use Registry::DAO::Tenant;
+
+    my @FIELDS = qw( response_type client_id redirect_uri code_challenge code_challenge_method state scope resource );
 
     # shortcut: Task 11 builds these from Registry::MCP->server->oauth_metadata, and the call here goes.
     method _public ($doc) {
@@ -58,6 +63,84 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             return $self->render( status => 400, json => { error => $e->error, error_description => $e->description } );
         }
         $self->render( status => 201, json => $client->as_registration );
+    }
+
+    method _error_page ( $status, $sentence ) {
+        $self->render( template => 'oauth/error', status => $status, sentence => $sentence );
+    }
+
+    method _redirect_with ( $uri, %q ) {
+        my $url = Mojo::URL->new($uri);
+        $url->query( [ map { $_ => $q{$_} } grep { defined $q{$_} } qw( code error state ) ] );
+        $self->redirect_to( $url->to_string );
+    }
+
+    # Everything GET and POST must agree on. Returns { params, client, tenant } when the request is
+    # good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
+    # { error => $code, redirect_uri, state } when the client may be told.
+    method _authorize_request ($src) {
+        my %in = map { $_ => scalar $src->param($_) } @FIELDS;
+        $_ = ref $_ ? undef : $_ for values %in;
+        my $db     = $self->dao->db;
+        my $client = Registry::DAO::OAuthClient->find_client( $db, $in{client_id} );
+        return { page => [ 400, 'This app is not registered here.' ] } unless $client;
+        return { page => [ 400, 'This app did not register that return address.' ] } unless $client->allows_redirect( $in{redirect_uri} );
+
+        my $resource = $self->connector_origin . '/mcp';
+        my $error =
+              ( $in{response_type} // '' ) ne 'code'                                        ? 'unsupported_response_type'
+            : ( $in{code_challenge_method} // '' ) ne 'S256' || !length( $in{code_challenge} // '' ) ? 'invalid_request'
+            : ( $in{scope} // 'registry:read' ) ne 'registry:read'                           ? 'invalid_scope'
+            : defined $in{resource} && length $in{resource} && $in{resource} ne $resource    ? 'invalid_request'
+            :                                                                                  undef;
+        return { error => $error, redirect_uri => $in{redirect_uri}, state => $in{state} } if $error;
+
+        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } );
+        return { params => \%in, client => $client, tenant => $tenant, resource => $resource };
+    }
+
+    # Shared by GET and POST: a signed-in staff member or admin, else the page or redirect to send.
+    method _consenting_person {
+        my $user = $self->stash('current_user') // return undef;
+        return $user if ( $self->tenant_role // '' ) =~ /\A(?:admin|staff)\z/;
+        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } );
+        $self->_error_page( 403, 'Only staff and administrators of ' . ( $tenant ? $tenant->name : $self->tenant ) . ' can connect apps.' );
+        return 0;
+    }
+
+    method authorize {
+        my $user = $self->_consenting_person;
+        return if defined $user && !$user;
+        unless ($user) {
+            my $to = Mojo::Util::url_escape( $self->req->url->to_string );
+            return $self->redirect_to("/auth/login?return_to=$to");
+        }
+        my $r = $self->_authorize_request( $self->req->query_params );
+        return $self->_error_page( @{ $r->{page} } ) if $r->{page};
+        return $self->_redirect_with( $r->{redirect_uri}, error => $r->{error}, state => $r->{state} ) if $r->{error};
+        $self->render(
+            template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user,
+            fields => [ map { [ $_ => $r->{params}{$_} ] } grep { defined $r->{params}{$_} } @FIELDS ],
+            finances => Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ),
+        );
+    }
+
+    method decide {
+        my $user = $self->_consenting_person;
+        return if defined $user && !$user;
+        return $self->redirect_to('/auth/login') unless $user;
+        my $r = $self->_authorize_request( $self->req->body_params );
+        return $self->_error_page( @{ $r->{page} } ) if $r->{page};
+        return $self->_redirect_with( $r->{redirect_uri}, error => $r->{error}, state => $r->{state} ) if $r->{error};
+        my ( $p, $decision ) = ( $r->{params}, $self->req->body_params->param('decision') // '' );
+        return $self->_redirect_with( $p->{redirect_uri}, error => 'access_denied', state => $p->{state} ) if $decision eq 'deny';
+        return $self->_redirect_with( $p->{redirect_uri}, error => 'invalid_request', state => $p->{state} ) unless $decision eq 'approve';
+        my $code = Registry::DAO::OAuthAuthorizationCode->issue( $self->dao->db, {
+            client_id => $r->{client}->id, user_id => $user->{id}, tenant_id => $r->{tenant}->id,
+            redirect_uri => $p->{redirect_uri}, code_challenge => $p->{code_challenge},
+            scopes => ['registry:read'], resource => $r->{resource},
+        } );
+        $self->_redirect_with( $p->{redirect_uri}, code => $code, state => $p->{state} );
     }
 }
 

@@ -1,0 +1,161 @@
+#!/usr/bin/env perl
+# ABOUTME: Tests the OAuth authorize endpoint and consent screen, driven through the real routes.
+# ABOUTME: GET only renders; only a CSRF-checked POST approve issues a code, bound to the host's tenant and the person.
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Test::Mojo;
+use Mojo::URL;
+use Mojo::Util qw( url_escape );
+use Digest::SHA qw( sha256 );
+use MIME::Base64 qw( encode_base64url );
+use Test::Registry::DB;
+use Test::Registry::Mojo;
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
+use Test::Registry::Connector qw( connector_tenant );
+use Registry::DAO::OAuthClient;
+
+local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
+local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+$ENV{DB_URL} = $test_db->uri;
+my $p     = connector_tenant( $dao, 'sacp' );
+my $other = connector_tenant( $dao, 'othertenant' );
+my $db    = $dao->connect_schema('sacp')->db;
+my $h     = { Host => 'sacp.localhost' };
+my $cb    = 'https://claude.ai/api/mcp/auth_callback';
+my $client = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$cb] } );
+my $evil   = Registry::DAO::OAuthClient->register( $db, { client_name => '<script>x</script>', redirect_uris => [$cb] } );
+my $challenge = encode_base64url( sha256( 'v' x 43 ) );
+my %params = (
+    response_type => 'code', client_id => $client->id, redirect_uri => $cb, code_challenge => $challenge,
+    code_challenge_method => 'S256', state => 'xyz', resource => 'http://sacp.localhost/mcp',
+);
+sub query (%p) { join '&', map { "$_=" . url_escape( $p{$_} ) } sort keys %p }
+sub as ($user) { my $t = Test::Registry::Mojo->new('Registry'); $t->ua->max_redirects(0); authenticate_as( $t, $user ); $t }
+sub codes ($where = 'true') { $db->query("SELECT count(*) FROM oauth_authorization_codes WHERE $where")->array->[0] }
+sub redirect_is ( $t, $re, $name ) { $t->status_is(302)->header_like( Location => $re, $name ) }
+
+my $admin = as( $p->{admin} );
+my $q     = query(%params);
+
+subtest 'logged out: sent to login with return_to' => sub {
+    my $t = Test::Mojo->new('Registry');
+    $t->ua->max_redirects(0);
+    $t->get_ok( "/oauth/authorize?$q" => $h )->status_is(302)
+      ->header_like( Location => qr{^/auth/login\?return_to=%2Foauth%2Fauthorize%3F} );
+};
+
+subtest 'logged in admin: consent names the client as unverified, the tenant and the person' => sub {
+    $admin->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)
+      ->text_like( '.consent-client'  => qr/Claude \(unverified: the name this app gave itself\)/ )
+      ->text_like( '.consent-tenant'  => qr/Connector sacp/ )
+      ->content_like( qr/\Q@{[ $p->{admin}->email ]}\E/ )->content_like(qr/revenue/)
+      ->content_like(qr/It cannot change anything in Registry\./)
+      ->element_exists('form[method=POST][action="/oauth/authorize"] input[name=state][value=xyz]')
+      ->element_exists('button.btn.btn-primary')->element_exists('button.btn.btn-secondary');
+};
+
+subtest 'plain staff are told it is read-only and see no money line' => sub {
+    as( $p->{staff} )->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)->content_unlike(qr/revenue/)
+      ->content_like(qr/It cannot change anything in Registry\./);
+    as( $p->{finance_staff} )->get_ok( "/oauth/authorize?$q" => $h )->content_like(qr/revenue/);
+};
+
+subtest 'a GET for an already-approved client still renders consent and issues no code' => sub {
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(302);
+    my $before = codes();
+    $admin->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)->element_exists('.consent-client');
+    is codes(), $before, 'no code row from a GET';
+};
+
+subtest 'approve redirects with a code and the state' => sub {
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(302)
+      ->header_like( Location => qr{^\Q$cb\E\?code=roc_[A-Za-z0-9_-]{43}&state=xyz\z} );
+    my $row = $db->query('SELECT * FROM oauth_authorization_codes ORDER BY created_at DESC LIMIT 1')->hash;
+    my $tid = $p->{tenant}->id;
+    is_deeply [ @$row{qw( client_id user_id tenant_id redirect_uri code_challenge resource )} ],
+      [ $client->id, $p->{admin}->id, $tid, $cb, $challenge, 'http://sacp.localhost/mcp' ], 'bound to everything';
+};
+
+subtest 'deny redirects with access_denied' => sub {
+    my $before = codes();
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'deny' } )
+      ->status_is(302)->header_is( Location => "$cb?error=access_denied&state=xyz" );
+    is codes(), $before, 'no code';
+};
+
+subtest 'an unregistered redirect_uri is shown an error and never redirected to' => sub {
+    $admin->get_ok( '/oauth/authorize?' . query( %params, redirect_uri => 'https://evil.example/cb' ) => $h )
+      ->status_is(400)->header_is( Location => undef )->element_exists('.card');
+    $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => '00000000-0000-0000-0000-000000000000' ) => $h )
+      ->status_is(400)->header_is( Location => undef );
+};
+
+subtest 'plain and missing PKCE are refused' => sub {
+    $admin->get_ok( '/oauth/authorize?' . query( %params, code_challenge_method => 'plain' ) => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_request&state=xyz\z}, 'plain' );
+    $admin->get_ok( '/oauth/authorize?' . query( %params, code_challenge => '' ) => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_request&state=xyz\z}, 'missing challenge' );
+};
+
+subtest 'implicit grant is refused' => sub {
+    $admin->get_ok( '/oauth/authorize?' . query( %params, response_type => 'token' ) => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=unsupported_response_type&state=xyz\z}, 'token' );
+    $admin->get_ok( '/oauth/authorize?' . query( %params, scope => 'registry:write' ) => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_scope&state=xyz\z}, 'scope' );
+};
+
+subtest 'a parent cannot complete consent' => sub {
+    my $parent = as( $p->{parent} );
+    my $before = codes();
+    $parent->get_ok( "/oauth/authorize?$q" => $h )->status_is(403)->content_like(qr/Only staff and administrators of Connector sacp can connect apps\./);
+    $parent->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403);
+    is codes(), $before, 'no code';
+};
+
+subtest 'the consent POST needs CSRF' => sub {
+    my $t = Test::Mojo->new('Registry');
+    $t->ua->max_redirects(0);
+    authenticate_as( $t, $p->{admin} );
+    my $before = codes();
+    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403);
+    is codes(), $before, 'no code';
+};
+
+subtest 'tampered hidden fields are validated again on POST' => sub {
+    my $before = codes();
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, redirect_uri => 'https://evil.example/cb', decision => 'approve' } )
+      ->status_is(400)->header_is( Location => undef );
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, code_challenge_method => 'plain', decision => 'approve' } );
+    redirect_is( $admin, qr{error=invalid_request}, 'plain' );
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'maybe' } );
+    redirect_is( $admin, qr{error=invalid_request}, 'unknown decision' );
+    is codes(), $before, 'no code';
+};
+
+subtest 'as-tenant cookie cannot move consent to another tenant' => sub {
+    # An admin of registry holds the operator right, so may act as any tenant elsewhere.
+    join_tenant( $dao->db, $p->{admin}, 'admin', 'registry' );
+    my $alex = as( $p->{admin} );
+    $alex->ua->cookie_jar->add( Mojo::Cookie::Response->new( name => 'as-tenant', value => 'othertenant', domain => 'sacp.localhost', path => '/' ) );
+    $alex->post_ok( '/oauth/authorize' => { %$h, 'X-As-Tenant' => 'othertenant' } => form => { %params, decision => 'approve' } )->status_is(302);
+    is $db->query('SELECT tenant_id FROM oauth_authorization_codes ORDER BY created_at DESC LIMIT 1')->array->[0], $p->{tenant}->id,
+      'the code is bound to the host\'s tenant';
+    is $dao->db->query( 'SELECT count(*) FROM registry.tenants t JOIN registry.tenant_users u ON u.tenant_id = t.id WHERE t.slug = ? AND u.user_id = ?', 'othertenant', $p->{admin}->id )->array->[0], 0,
+      'and the person is no member of the other tenant, so only the operator right could have moved it';
+};
+
+subtest 'a client name holding markup is shown as text' => sub {
+    $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => $evil->id ) => $h )->status_is(200)
+      ->content_unlike(qr/<script>x/)->content_like(qr/&lt;script&gt;x/);
+};
+
+subtest 'a wrong resource is refused' => sub {
+    $admin->get_ok( '/oauth/authorize?' . query( %params, resource => 'https://sacp.localhost/other' ) => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_request&state=xyz\z}, 'resource' );
+};
+
+done_testing;

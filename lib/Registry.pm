@@ -1360,6 +1360,8 @@ class Registry :isa(Mojolicious) {
         $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
         $r->post('/oauth/register')->to('OAuth#register');
+        $r->get('/oauth/authorize')->to('OAuth#authorize');
+        $r->post('/oauth/authorize')->to('OAuth#decide');
 
         # Location routes
         $r->get('/locations/:slug')->to('locations#show')
