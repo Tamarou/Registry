@@ -103,6 +103,12 @@ class Registry :isa(Mojolicious) {
         return;
     }
 
+    # The paths the Claude connector uses: server to server, authenticated by
+    # its own tokens, and always answered at the host's own tenant.
+    my sub is_connector_path ($path) {
+        return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
+    }
+
     method startup {
         # Replace default Mojolicious logger with structured JSON logger.
         # Level defaults to the LOG_LEVEL environment variable, falling back to 'info'.
@@ -292,6 +298,20 @@ class Registry :isa(Mojolicious) {
             }
         });
 
+        # The origin this request was made to: https in production, else the
+        # request's scheme, with its Host and port. RFC 8414 and RFC 9728 want
+        # the issuer and resource to be the URL the document was fetched from,
+        # so no canonical_domain is substituted. The host already selected the
+        # tenant (as-tenant is ignored on connector paths), and tokens bind to
+        # the tenant, not to the host.
+        $self->helper(
+            connector_origin => sub ($c) {
+                my $url    = $c->req->url->to_abs;
+                my $scheme = $c->app->mode eq 'production' ? 'https' : $url->scheme;
+                return "$scheme://" . $url->host_port;
+            }
+        );
+
         $self->helper(
             tenant => sub ($c, $explicit_tenant = undef) {
                 # Determine tenant: explicit param > header/cookie (authed only) > subdomain > default
@@ -318,7 +338,10 @@ class Registry :isa(Mojolicious) {
                 # call re-enters here and never terminates. An explicit argument
                 # wins over the header regardless.
                 my $header_tenant;
+                # Never on a connector path: consent, codes and tokens bind to the
+                # host's tenant, not to whichever one an operator is acting as.
                 if ( !$explicit_tenant
+                    && !is_connector_path( $c->req->url->path->to_route )  # the decoded path, as the router matches
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
                     my $cookie    = $c->req->cookie('as-tenant');
                     my $requested = $c->req->headers->header('X-As-Tenant')
@@ -867,6 +890,10 @@ class Registry :isa(Mojolicious) {
                 # Webhook endpoints use their own authentication scheme
                 return if $c->req->url->path =~ m{^/webhooks/};
 
+                # Dynamic client registration is anonymous: there is no session
+                # to hold a token, and so are the token and revoke endpoints. Only these exact paths.
+                return if $c->req->url->path->to_string =~ m{\A/oauth/(?:register|token|revoke)\z};
+
                 # Bearer-token-authenticated requests use key-based auth, not sessions
                 my $cu = $c->stash('current_user');
                 return if $cu && $cu->{api_key};
@@ -994,6 +1021,10 @@ class Registry :isa(Mojolicious) {
                 # Skip webhook, health check, and static asset paths
                 return if $path =~ m{^/(webhooks|health|assets)};
 
+                # A connector client follows its metadata, which names the
+                # canonical host already, and never follows a redirect.
+                return if is_connector_path( $path->to_route );
+
                 my $host = lc($c->req->url->to_abs->host // '');
                 return unless $host;
 
@@ -1105,6 +1136,8 @@ class Registry :isa(Mojolicious) {
         # the history that points at them -- events.teacher_id and
         # entitlement_uses.recorded_by are references to their row.
         $admin->get('/people')->to('people#index')->name('admin_people');
+        $admin->get('/connections')->to('connections#index')->name('admin_connections');
+        $admin->post('/connections/:grant_id/revoke')->to('connections#revoke')->name('admin_connections_revoke');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');
         $admin->post('/people/:id/reactivate')->to('people#reactivate')->name('admin_people_reactivate');
         $admin->post('/people/:id/invite')->to('people#invite')->name('admin_people_invite');
@@ -1323,6 +1356,16 @@ class Registry :isa(Mojolicious) {
         $auth->post('/webauthn/auth/complete')->to('Auth#webauthn_auth_complete');
         $auth->post('/api-keys')->to('Auth#create_api_key');
         $auth->get('/api-keys')->to('Auth#list_api_keys');
+
+        # The Claude connector: metadata documents and dynamic registration
+        $r->get('/.well-known/oauth-protected-resource')->to('OAuth#protected_resource');
+        $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
+        $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
+        $r->post('/oauth/register')->to('OAuth#register');
+        $r->post('/oauth/token')->to('OAuth#token');
+        $r->post('/oauth/revoke')->to('OAuth#revoke');
+        $r->get('/oauth/authorize')->to('OAuth#authorize');
+        $r->post('/oauth/authorize')->to('OAuth#decide');
 
         # Location routes
         $r->get('/locations/:slug')->to('locations#show')

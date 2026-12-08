@@ -53,8 +53,8 @@ subtest 'an access token authenticates in its tenant only' => sub {
     is $pair->{token_type}, 'Bearer';
     is $pair->{expires_in}, 3600;
     is $pair->{scope}, 'registry:read';
-    like $pair->{access_token},  qr/\Arat_[A-Za-z0-9_-]{43}\z/;
-    like $pair->{refresh_token}, qr/\Arrt_[A-Za-z0-9_-]{43}\z/;
+    like $pair->{access_token},  qr/\Aroa_[A-Za-z0-9_-]{43}\z/;
+    like $pair->{refresh_token}, qr/\Aror_[A-Za-z0-9_-]{43}\z/;
     my $tok = Token->authenticate( $db, $pair->{access_token}, $tenant_id );
     ok $tok, 'authenticates';
     is $tok->user_id, $admin->id;
@@ -62,7 +62,7 @@ subtest 'an access token authenticates in its tenant only' => sub {
     ok $tok->last_used_at, 'and marks last use';
     ok !Token->authenticate( $db, $pair->{access_token}, $other_tenant_id );
     ok !Token->authenticate( $db, $pair->{refresh_token}, $tenant_id ), 'a refresh token is not an access token';
-    ok !Token->authenticate( $db, 'rat_unknown', $tenant_id );
+    ok !Token->authenticate( $db, 'roa_unknown', $tenant_id );
     ok !Token->authenticate( $db, $pair->{access_token}, 'not-a-uuid' );
 };
 
@@ -143,7 +143,7 @@ subtest 'another client cannot rotate or revoke the token' => sub {
     refused( sub { Token->rotate( $db, $pair->{refresh_token}, { %who, tenant_id => $other_tenant_id } ) }, 'another tenant' );
     ok !Token->revoke_presented( $db, $pair->{refresh_token}, $other->id ), 'revoke answers false';
     ok  Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'nothing changed';
-    ok !Token->revoke_presented( $db, 'rrt_unknown', $client->id ), 'unknown token';
+    ok !Token->revoke_presented( $db, 'ror_unknown', $client->id ), 'unknown token';
     ok  Token->revoke_presented( $db, $pair->{access_token}, $client->id ), 'its own client may';
     ok !Token->authenticate( $db, $pair->{access_token}, $tenant_id ), 'revoked';
     refused( sub { Token->rotate( $db, $pair->{refresh_token}, \%who ) }, 'its refresh token, revoked with it' );

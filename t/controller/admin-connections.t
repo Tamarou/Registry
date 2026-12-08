@@ -1,0 +1,110 @@
+#!/usr/bin/env perl
+# ABOUTME: Tests /admin/connections: a person sees and disconnects their own connected apps, and only theirs.
+# ABOUTME: Connections are made through the real OAuth endpoints; revocation is checked with OAuthToken->authenticate.
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Test::Registry::Mojo;
+use Test::Registry::DB;
+use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Connector qw( connector_tenant connected_client );
+use Registry::DAO::OAuthToken;
+
+local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
+local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+$ENV{DB_URL} = $test_db->uri;
+my $p   = connector_tenant( $dao, 'sacp' );
+my $db  = $dao->connect_schema('sacp')->db;
+my $tid = $p->{tenant}->id;
+my $h   = { Host => 'sacp.localhost' };
+
+sub as ($user) {
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->ua->max_redirects(0);
+    authenticate_as( $t, $user );
+    return $t;
+}
+sub connect_as ($user) { connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $user ) }
+sub grant_of ($c) { Registry::DAO::OAuthToken->authenticate( $db, $c->{access_token}, $tid )->grant_id }
+sub works ($c)    { Registry::DAO::OAuthToken->authenticate( $db, $c->{access_token}, $tid ) ? 1 : 0 }
+
+my $staff_conn = connect_as( $p->{staff} );
+my $admin_conn = connect_as( $p->{admin} );
+
+subtest 'staff and admins see their own connections and the connector URL' => sub {
+    for my $who (qw( staff admin )) {
+        as( $p->{$who} )->get_ok( '/admin/connections' => $h )->status_is(200)
+          ->text_is( 'code' => 'http://sacp.localhost/mcp' )
+          ->content_like(qr/To connect Claude, add a custom connector in claude\.ai with this URL:/)
+          ->text_is( 'table.admin-table td strong' => 'Claude' )->content_like(qr/unverified/i)->content_like(qr/Read-only/);
+    }
+};
+
+subtest 'another person\'s connection is not listed' => sub {
+    my $t = as( $p->{staff} );
+    $t->get_ok( '/admin/connections' => $h )->status_is(200);
+    is $t->tx->res->dom->find('form[action*="/revoke"]')->size, 1, 'one Disconnect form: staff sees only their own';
+    $t->content_like( qr{/admin/connections/@{[ grant_of($staff_conn) ]}/revoke} )
+      ->content_unlike( qr{/admin/connections/@{[ grant_of($admin_conn) ]}/revoke} );
+};
+
+subtest 'disconnect revokes the grant: its token is refused at /mcp' => sub {
+    my $c = connect_as( $p->{staff} );
+    ok works($c), 'the token works before';
+    my $t = as( $p->{staff} );
+    $t->post_ok( '/admin/connections/' . grant_of($c) . '/revoke' => $h )->status_is(302)
+      ->header_like( Location => qr{/admin/connections$} );
+    ok !works($c), 'the token is refused after';
+    $t->get_ok( '/admin/connections' => $h )->content_like(qr/Claude is disconnected\./);
+    is $t->tx->res->dom->find('form[action*="/revoke"]')->size, 1, 'and it is gone from the list';
+};
+
+subtest 'a person cannot disconnect someone else\'s grant' => sub {
+    my $t = as( $p->{staff} );
+    $t->post_ok( '/admin/connections/' . grant_of($admin_conn) . '/revoke' => $h )->status_is(302);
+    $t->get_ok( '/admin/connections' => $h )->content_like(qr/That connection was not found\./);
+    ok works($admin_conn), 'the admin\'s token still works';
+    $t->post_ok( '/admin/connections/not-a-uuid/revoke' => $h )->status_is(302);
+    $t->get_ok( '/admin/connections' => $h )->status_is(200)->content_like(qr/That connection was not found\./);
+    $t->post_ok( '/admin/connections/00000000-0000-0000-0000-000000000000/revoke' => $h )->status_is(302);
+    $t->get_ok( '/admin/connections' => $h )->content_like(qr/That connection was not found\./);
+};
+
+subtest 'a client name containing HTML is escaped' => sub {
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->post_ok( '/oauth/register' => $h => json => { client_name => '<script>alert(1)</script>', redirect_uris => ['https://claude.ai/api/mcp/auth_callback'] } )
+      ->status_is(201);
+    my $client_id = $t->tx->res->json('/client_id');
+    authenticate_as( $t, $p->{admin} );
+    my $code = Test::Registry::Connector::authorize_code( $t, 'sacp.localhost', $client_id, 'https://claude.ai/api/mcp/auth_callback', 'v' x 43 );
+    $t->post_ok( '/oauth/token' => $h => form => { grant_type => 'authorization_code', code => $code,
+        redirect_uri => 'https://claude.ai/api/mcp/auth_callback', client_id => $client_id, code_verifier => 'v' x 43 } )->status_is(200);
+    as( $p->{admin} )->get_ok( '/admin/connections' => $h )->status_is(200)
+      ->content_unlike(qr{<script>alert\(1\)</script>})->content_like(qr{&lt;script&gt;alert\(1\)&lt;/script&gt;});
+};
+
+subtest 'a grant at another tenant is neither listed nor revocable here' => sub {
+    my $other = connector_tenant( $dao, 'othertenant' );
+    my $who   = $p->{staff};
+    Test::Registry::Helpers::join_tenant( $dao->db, $who, 'staff', 'othertenant' );
+    $dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'othertenant', $who->id );
+    my $odb = $dao->connect_schema('othertenant')->db;
+    my $oc  = connected_client( Test::Registry::Mojo->new('Registry'), 'othertenant.localhost', $who );
+    my $og  = Registry::DAO::OAuthToken->authenticate( $odb, $oc->{access_token}, $other->{tenant}->id )->grant_id;
+    my $t   = as($who);
+    $t->get_ok( '/admin/connections' => $h )->status_is(200)->content_unlike(qr/\Q$og\E/);
+    $t->post_ok( "/admin/connections/$og/revoke" => $h )->status_is(302);
+    $t->get_ok( '/admin/connections' => $h )->content_like(qr/That connection was not found\./);
+    ok Registry::DAO::OAuthToken->authenticate( $odb, $oc->{access_token}, $other->{tenant}->id ), 'the other tenant\'s token still works';
+};
+
+subtest 'parents are refused the screen' => sub {
+    as( $p->{parent} )->get_ok( '/admin/connections' => $h )->status_is(403);
+    as( $p->{parent} )->post_ok( '/admin/connections/' . grant_of($staff_conn) . '/revoke' => $h )->status_is(403);
+    ok works($staff_conn), 'and nothing was revoked';
+};
+
+done_testing;

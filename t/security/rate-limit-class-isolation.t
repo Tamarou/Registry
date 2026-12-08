@@ -16,6 +16,7 @@ use Registry::Middleware::RateLimit;
 package Fake::Path;
 sub new { my ($class, $path) = @_; bless { path => $path }, $class }
 sub to_string { $_[0]->{path} }
+sub to_route  { $_[0]->{path} }
 
 package Fake::Url;
 sub new { my ($class, $path) = @_; bless { path => Fake::Path->new($path) }, $class }

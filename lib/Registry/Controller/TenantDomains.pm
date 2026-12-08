@@ -164,6 +164,9 @@ class Registry::Controller::TenantDomains :isa(Registry::Controller) {
         my ($td, $db) = $self->_find_owned_domain;
         return unless $td;
 
+        return $self->render( text => 'Only a verified domain can be primary', status => 422 )
+            unless $td->status eq 'verified';
+
         $td->set_primary($db);
         $self->redirect_to('/admin/domains');
     }

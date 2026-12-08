@@ -5,16 +5,18 @@ use warnings;
 
 package Test::Registry::Connector;
 
-use Digest::SHA qw( sha256_hex );
+use Digest::SHA qw( sha256 sha256_hex );
+use MIME::Base64 qw( encode_base64url );
+use Mojo::URL;
 use Exporter 'import';
 use Mojo::Pg;
 use Registry::DAO;
 use Registry::DAO::OAuthToken;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
-use Test::Registry::Helpers qw( join_tenant );
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
 
-our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant );
+our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant connected_client authorize_code s256 );
 
 # Sets the refresh token's rotated_at to now() - $seconds, in the caller's transaction,
 # so the DAO's own now() comparison sees exactly that age.
@@ -56,6 +58,32 @@ sub connector_tenant ( $dao, $slug ) {
     $tenant_db //= $dao->connect_schema($slug)->db;
     $member{finance_staff}->set_finances( $tenant_db, 1, $member{admin} );
     return { tenant => Registry::DAO::Tenant->find( $db, { slug => $slug } ), %member };
+}
+
+sub s256 ($verifier) { encode_base64url( sha256($verifier) ) }
+
+# Approves a connection on the consent screen as the person $t is signed in as; returns the code from the redirect.
+sub authorize_code ( $t, $host, $client_id, $redirect_uri, $verifier ) {
+    $t->ua->max_redirects(0);
+    $t->post_ok( '/oauth/authorize' => { Host => $host } => form => {
+        response_type => 'code', client_id => $client_id, redirect_uri => $redirect_uri,
+        code_challenge => s256($verifier), code_challenge_method => 'S256', decision => 'approve',
+    } )->status_is(302);
+    return Mojo::URL->new( $t->tx->res->headers->location )->query->param('code');
+}
+
+# Registers a client at $host, signs $user in on $t, approves and exchanges, all through the real endpoints.
+sub connected_client ( $t, $host, $user ) {
+    my $cb = 'https://claude.ai/api/mcp/auth_callback';
+    $t->post_ok( '/oauth/register' => { Host => $host } => json => { client_name => 'Claude', redirect_uris => [$cb] } )->status_is(201);
+    my $client_id = $t->tx->res->json('/client_id');
+    authenticate_as( $t, $user );
+    my $verifier = 'v' x 43;
+    my $code     = authorize_code( $t, $host, $client_id, $cb, $verifier );
+    $t->post_ok( '/oauth/token' => { Host => $host } => form => {
+        grant_type => 'authorization_code', code => $code, redirect_uri => $cb, client_id => $client_id, code_verifier => $verifier,
+    } )->status_is(200);
+    return { client_id => $client_id, redirect_uri => $cb, map { $_ => $t->tx->res->json("/$_") } qw( access_token refresh_token ) };
 }
 
 1;

@@ -21,6 +21,8 @@ our @AUTH_PATHS = qw(
     login
     password
     magic/request
+    oauth/token
+    oauth/register
 );
 
 # Route prefixes that bypass rate limiting entirely. The asset prefixes are
@@ -146,7 +148,8 @@ sub limited ($class_or_self, $c) {
     return 0 if $class_or_self->_is_excluded($path);
 
     my $key   = $class_or_self->_request_key($c);
-    my $limit = $class_or_self->_limit_for_path($path);
+    # the decoded path, as the router matches it, so %-spelling cannot pick the looser tier
+    my $limit = $class_or_self->_limit_for_path( $c->req->url->path->to_route );
 
     # Scope the counter by limit class so ordinary browsing (general limit)
     # does not consume the much smaller auth budget.  With a single shared

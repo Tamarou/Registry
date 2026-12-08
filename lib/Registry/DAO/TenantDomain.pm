@@ -50,6 +50,7 @@ class Registry::DAO::TenantDomain :isa(Registry::DAO::Object) {
     # and updates tenants.canonical_domain to this domain's name.
     method set_primary ($db) {
         $db = $db->db if $db isa Registry::DAO;
+        croak 'Only a verified domain can be primary' unless $status eq 'verified';
 
         $db->update('tenant_domains',
             { is_primary => 0 },
