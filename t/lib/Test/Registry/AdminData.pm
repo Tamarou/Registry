@@ -19,15 +19,15 @@ use Registry::DAO::Workflow;
 my $made = $$ * 1000;
 
 # family_with_child($db, %o): a parent with a name and an email, and one child; returns
-# ( $parent_user, $child ). %o may give child_name and parent_name.
+# ( $parent_user, $child ). %o may give child_name, parent_name, parent_email, birth_date and child_extra (more family_members columns).
 sub family_with_child ( $db, %o ) {
     my $n      = ++$made;
     my $parent = Test::Registry::Fixtures::create_user( $db, {
         username => "dash-parent-$n", user_type => 'parent',
-        name     => $o{parent_name} // "Dash Parent $n", email => "dash-parent-$n\@test.example",
+        name     => $o{parent_name} // "Dash Parent $n", email => $o{parent_email} // "dash-parent-$n\@test.example",
     } );
     my $child = Registry::DAO::Family->add_child( $db, $parent->id,
-        { child_name => $o{child_name} // "Dash Child $n", birth_date => '2018-01-01', grade => '3' } );
+        { child_name => $o{child_name} // "Dash Child $n", birth_date => $o{birth_date} // '2018-01-01', grade => '3', %{ $o{child_extra} // {} } } );
     return ( $parent, $child );
 }
 

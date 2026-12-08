@@ -8,15 +8,23 @@ package Test::Registry::Connector;
 use Digest::SHA qw( sha256 sha256_hex );
 use MIME::Base64 qw( encode_base64url );
 use Mojo::URL;
+use DateTime;
+use Registry::MCP;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::AdminData qw( family_with_child paid_booking instalment_row );
+use Registry::DAO::WaitlistEntry;
+use Test::Registry::Fixtures;
 use Exporter 'import';
 use Mojo::Pg;
+use MCP::Constants qw( PROTOCOL_VERSION META_PROTOCOL_VERSION META_CLIENT_CAPABILITIES );
 use Registry::DAO;
 use Registry::DAO::OAuthToken;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 
-our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant connected_client authorize_code s256 );
+our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant connected_client authorize_code s256 mcp
+    call_with_valid_args tool_names family_seed money_keys );
 
 # Sets the refresh token's rotated_at to now() - $seconds, in the caller's transaction,
 # so the DAO's own now() comparison sees exactly that age.
@@ -84,6 +92,74 @@ sub connected_client ( $t, $host, $user ) {
         grant_type => 'authorization_code', code => $code, redirect_uri => $cb, client_id => $client_id, code_verifier => $verifier,
     } )->status_is(200);
     return { client_id => $client_id, redirect_uri => $cb, map { $_ => $t->tx->res->json("/$_") } qw( access_token refresh_token ) };
+}
+
+# One current-revision JSON-RPC request to /mcp on $host with $token, as the SDK's routing headers and _meta require.
+# Returns the decoded body whatever the status; the caller reads $t->tx->res->code.
+sub mcp ( $t, $host, $token, $method, $params = {}, $extra = {} ) {
+    my %headers = (
+        Host => $host, 'MCP-Protocol-Version' => PROTOCOL_VERSION, 'Mcp-Method' => $method,
+        ( defined $token ? ( Authorization => "Bearer $token" ) : () ),
+        ( $params->{name} ? ( 'Mcp-Name' => $params->{name} ) : () ), %$extra,
+    );
+    my $body = {
+        jsonrpc => '2.0', id => 1, method => $method,
+        params => { %$params, _meta => { META_PROTOCOL_VERSION() => PROTOCOL_VERSION, META_CLIENT_CAPABILITIES() => {} } },
+    };
+    $t->post_ok( '/mcp' => \%headers => json => $body );
+    return $t->tx->res->json;
+}
+
+# The name of every tool the server offers, so a tool added later is covered by the tests that loop over this.
+sub tool_names () { [ map { $_->name } Registry::MCP->server->tools->@* ] }
+
+# Calls $tool at $host with $token and arguments built from its input schema alone: every property, an enum's first value,
+# dates around today, a UUID from %ids{property}. Returns the whole JSON-RPC response.
+sub call_with_valid_args ( $t, $host, $token, $tool, %ids ) {
+    my ($def) = grep { $_->name eq $tool } Registry::MCP->server->tools->@*;
+    my $schema = $def->input_schema // {};
+    my $day = sub ($n) { DateTime->now( time_zone => 'America/New_York' )->add( days => $n )->ymd };
+    my %arg;
+    for my $name ( sort keys %{ $schema->{properties} // {} } ) {
+        my $p = $schema->{properties}{$name};
+        $arg{$name} = $p->{enum} ? $p->{enum}[0]
+            : ( $p->{pattern} // '' ) =~ /\^\\d\{4\}/ ? $day->( $name eq 'from' ? -30 : 30 )
+            : exists $ids{$name} ? $ids{$name}
+            : die "call_with_valid_args: no value for $tool.$name";
+    }
+    return mcp( $t, $host, $token, 'tools/call', { name => $tool, arguments => \%arg } );
+}
+
+# Keys the money pattern catches that are not money: seat counts, not dollars.
+my %NOT_MONEY = map { $_ => 1 } qw( total_capacity );
+
+# Every key at every depth of $data that names money.
+sub money_keys ($data) {
+    return () unless ref $data eq 'HASH' || ref $data eq 'ARRAY';
+    return map { ( ( /revenue|cents|price|potential|currency|amount|total|fee|owed|net|collected|paid|balance/i && !$NOT_MONEY{$_} ? $_ : () ), money_keys( $data->{$_} ) ) } sort keys %$data if ref $data eq 'HASH';
+    return map { money_keys($_) } @$data;
+}
+
+# Seeds $db with the family a connector tool must never reveal: a child Zephyrine Quillfeather, a parent, an emergency contact and a
+# medical note, with the child enrolled in a program named $program with events ahead, waiting for a full class, and owing an instalment.
+# Returns { program_id, medical_note }.
+sub family_seed ( $db, $program = 'Only In A' ) {
+    my $day = sub ($n) { DateTime->now( time_zone => 'America/New_York' )->add( days => $n )->ymd };
+    my $note = 'Carries an epinephrine pen for peanuts';
+    my ( $parent, $child ) = family_with_child( $db,
+        parent_name => 'Quill Parent', parent_email => 'quill.parent@example.test', child_name => 'Zephyrine Quillfeather', birth_date => '2018-03-14',
+        child_extra => { medical_info => { -json => { notes => $note } }, emergency_contact => { -json => { name => 'Ottoline Brack', phone => '555-0142' } } } );
+    my $project = Test::Registry::Fixtures::create_project( $db, { name => $program, slug => 'only-in-' . lc( $program =~ s/\W+/-/gr ) } );
+    my $s = make_session( $db, project_id => $project->id, days => [ $day->(0), $day->(3), $day->(4) ], capacity => 3, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    my ($e) = paid_booking( $db, $s, session_offer( $db, $s, price_cents => 30000 ), $parent, $child, 12345, ends_at => '2099-01-01T00:00:00Z' );
+    instalment_row( $db, $e, $parent, 1, 'pending', due => $day->(20), cents => 10000 );
+    instalment_row( $db, $e, $parent, 2, 'failed', due => $day->(-5), cents => 10000 );
+    my $full = make_session( $db, name => "$program Full", capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 }, days => [ $day->(5) ] );
+    my $v = session_offer( $db, $full );
+    my ( $op, $oc ) = family_with_child($db);
+    book_child( $db, $full, $v, $op->id, $oc->id );
+    Registry::DAO::WaitlistEntry->join( $db, { resource_id => $full->id, family_member_id => $child->id, payer_user_id => $parent->id } );
+    return { program_id => $project->id, medical_note => $note };
 }
 
 1;

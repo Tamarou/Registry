@@ -11,10 +11,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     use Registry::DAO::OAuthAuthorizationCode;
     use Registry::DAO::OAuthToken;
     use Registry::DAO::Tenant;
+    use Registry::MCP;
 
     my @FIELDS = qw( response_type client_id redirect_uri code_challenge code_challenge_method state scope resource );
 
-    # shortcut: Task 11 builds these from Registry::MCP->server->oauth_metadata, and the call here goes.
     method _public ($doc) {
         $self->res->headers->access_control_allow_origin('*');
         $self->res->headers->cache_control('no-store');
@@ -23,12 +23,11 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
 
     method protected_resource {
         my $origin = $self->connector_origin;
-        $self->_public( {
+        $self->_public( Registry::MCP->server->oauth_metadata(
             resource                 => "$origin/mcp",
             authorization_servers    => [$origin],
-            scopes_supported         => ['registry:read'],
             bearer_methods_supported => ['header'],
-        } );
+        ) );
     }
 
     method authorization_server {

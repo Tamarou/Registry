@@ -17,6 +17,7 @@ use Test::Registry::Mojo;
 use Test::Registry::Helpers qw(authenticate_as);
 use Test::Registry::Helpers qw(join_tenant);
 use Registry::DAO::Payment;
+use Registry::DAO::AdminDashboard;
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::AdminData qw( family_with_child paid_booking instalment_row );
 
@@ -82,6 +83,30 @@ subtest 'a failure says the child is still enrolled' => sub {
       # The sentence that stops a panicked phone call or a double-booked seat.
       ->content_like( qr/Still enrolled/i,
           'and it says the child kept their place' );
+};
+
+subtest 'the total is every instalment owed, not only the rows listed' => sub {
+    $db->delete( 'payments', { entitlement_id => $booking->id, instalment_seq => { '>', 0 } } );
+    my $big = make_session( $db, capacity => 30 );
+    my $bigv = session_offer( $db, $big );
+    for my $n ( 1 .. 18 ) {    # 54 instalments of 1.00, past the 50 the table lists
+        my ( $p, $c ) = family_with_child($db);
+        my ($e) = paid_booking( $db, $big, $bigv, $p, $c, 10000, plan => 'pay' );
+        instalment_row( $db, $e, $p, $_, 'pending', cents => 100, due => '2098-05-01' ) for 1 .. 3;
+    }
+    my $uncapped = Registry::DAO::AdminDashboard->outstanding_instalments( $db, limit => 1e6 );
+    is scalar @$uncapped, 54, 'fifty-four are owed';
+    $t->get_ok('/admin/dashboard/outstanding_instalments')->status_is(200)
+      ->content_like( qr/USD 54\.00 outstanding/, 'and the panel totals them all' );
+};
+
+subtest 'the count needing attention is every failed instalment, not only the rows listed; overdue ones are not failed' => sub {
+    $db->update( 'payments', { status => 'failed' }, { instalment_seq => { '>', 0 } } );
+    my ( $lp, $lc ) = family_with_child($db);
+    my ($late) = paid_booking( $db, $session, $version, $lp, $lc, 10000, plan => 'pay' );
+    instalment_row( $db, $late, $lp, $_, 'pending', cents => 100, due => '2020-01-01' ) for 1 .. 3;    # overdue, not failed
+    $t->get_ok('/admin/dashboard/outstanding_instalments')->status_is(200)
+      ->content_like( qr/<strong>54 need attention<\/strong>/, 'all fifty-four, not the fifty listed' );
 };
 
 $t_db->cleanup_test_database;

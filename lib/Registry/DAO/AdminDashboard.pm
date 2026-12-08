@@ -8,7 +8,10 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     use List::Util qw( sum0 );
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
+    use Registry::DAO::Offer;
+    use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
+    use Registry::DAO::Resource;
     use Registry::DAO::WaitlistEntry;
 
     sub table { 'admin_dashboard' } # This DAO doesn't map to a single table
@@ -18,7 +21,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     my sub first_event ($e) {
         return qq{
             JOIN LATERAL (
-                SELECT l.time_zone, r.name AS session_name
+                SELECT l.time_zone, r.name AS session_name, ev.project_id
                   FROM entitlement_units u
                   JOIN resources r ON r.id = u.resource_id
                   JOIN events ev ON ev.id = r.event_id OR ev.session_resource_id = r.id
@@ -74,26 +77,49 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
 
     my sub cents_list ($rows) { [ map { { currency => $_->{currency}, cents => 0 + $_->{cents} } } @$rows ] }
 
-    # This month's revenue, a figure for each currency (never added across them): the cents kept of payments settled
-    # in the calendar month the booking's own studio is in now, with that studio's time zone deciding where the
-    # month starts. A payment's cents are what its bookings were paid, less a change fee Stripe took back; every
-    # refund and lost dispute recorded against them lowers the month it was recorded in, which is when Stripe reported
-    # it, whatever month the payment settled in. A change fee that stands is revenue.
-    # It counts payments tied to a booking only, so a payment with no booking (the tenant's own platform
-    # charges, say) is not the studio's revenue.
-    sub monthly_revenue ( $class, $db ) {
+    # Money collected, refunded and kept (net) in each day, week (from Monday) or month, a figure for each currency
+    # (never added across them), as [ { period_start => 'YYYY-MM-DD', collected, refunded, net } ] in date order. The
+    # ledger is $MONEY: each movement belongs to the period its settled_at falls in, read in its booking's own studio
+    # zone. Collected is the positive movements, refunded the negative ones (refunds and lost disputes, in the period
+    # they were recorded, so a figure here is negative), net their sum. Give from and to (inclusive local dates), or
+    # current => 1 for the period containing now. A period with no movement is absent.
+    sub revenue_by_period ( $class, $db, %o ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $period = $o{period} // '';
+        die "Unknown period '$period'\n" unless $period =~ /\A(?:day|week|month)\z/;    # interpolated below
+        my $local = q{money.settled_at AT TIME ZONE z.time_zone};
+        my ( $where, @bind ) = $o{current}
+            ? ( "date_trunc('$period', $local) = date_trunc('$period', now() AT TIME ZONE z.time_zone)" )
+            : ( "($local)::date BETWEEN ?::date AND ?::date", @o{qw( from to )} );
         my $settled = Registry::DAO::Payment->_settled_statuses;
         my $rows = $db->query( qq{
             WITH $MONEY
-            SELECT money.currency, sum(money.cents)::bigint AS cents
-              FROM money } . first_event('money.entitlement_id') . q{
-             WHERE date_trunc('month', money.settled_at AT TIME ZONE z.time_zone)
-                 = date_trunc('month', now() AT TIME ZONE z.time_zone)
-             GROUP BY money.currency
-             ORDER BY money.currency
-        }, $settled, $settled )->hashes->to_array;
-        return cents_list($rows);
+            SELECT date_trunc('$period', $local)::date::text AS period_start, money.currency,
+                   coalesce(sum(money.cents) FILTER (WHERE money.cents > 0), 0)::bigint AS collected,
+                   coalesce(sum(money.cents) FILTER (WHERE money.cents < 0), 0)::bigint AS refunded,
+                   sum(money.cents)::bigint AS net
+              FROM money } . first_event('money.entitlement_id') . qq{
+             WHERE $where
+             GROUP BY 1, 2
+             ORDER BY 1, 2
+        }, $settled, $settled, @bind )->hashes->to_array;
+        my ( @periods, %at );
+        for my $r (@$rows) {
+            my $p = $at{ $r->{period_start} } //= do { push @periods, { period_start => $r->{period_start}, collected => [], refunded => [], net => [] }; $periods[-1] };
+            push $p->{$_}->@*, { currency => $r->{currency}, cents => 0 + $r->{$_} } for qw( collected refunded net );
+        }
+        return \@periods;
+    }
+
+    # This month's revenue, a figure for each currency (never added across them): the net of the current month of
+    # revenue_by_period, which holds the rules for what counts: a payment's cents (less a change fee Stripe took back),
+    # refunds and lost disputes in the month they were recorded, and payments tied to a booking only, so the tenant's
+    # own platform charges are not the studio's revenue. The studio's own time zone decides where the month starts.
+    sub monthly_revenue ( $class, $db ) {
+        # Studios in different zones can be in different months for a few hours, so more than one period may come back.
+        my %net;
+        $net{ $_->{currency} } += $_->{cents} for map { $_->{net}->@* } $class->revenue_by_period( $db, period => 'month', current => 1 )->@*;
+        return [ map { { currency => $_, cents => $net{$_} } } sort keys %net ];
     }
 
     # Get overview statistics for admin dashboard
@@ -133,7 +159,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # Every session (a resource whose days are events) with what the screens read of it: its program, the
     # location and zone of its first day, its first and last day as local dates (each day in its own zone), today's
     # local date there, its status from its days, the seats held now and the children still in its line.
-    sub _sessions ( $class, $db ) {
+    sub _sessions ( $class, $db, $project_id = undef ) {
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return $db->query( qq{
             SELECT r.id, r.name, r.capacity, d.project_id AS program_id, p.name AS program_name, p.status AS program_status,
@@ -156,8 +182,145 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                    WHERE ev.session_resource_id = r.id
               ) d ON d.first_day IS NOT NULL
               JOIN projects p ON p.id = d.project_id
+             WHERE ?::uuid IS NULL OR d.project_id = ?
              ORDER BY d.first_day, r.name, r.id
-        } )->hashes->to_array;
+        }, ( $project_id ) x 2 )->hashes->to_array;
+    }
+
+    # Every in-studio occurrence (a resource that is one event) with its program, its local date (first_day,
+    # in its location's zone) and today's local date there.
+    sub _occurrences ( $class, $db, $project_id = undef ) {
+        return $db->query( q{
+            SELECT r.id, r.name, r.capacity, ev.project_id AS program_id, p.name AS program_name, p.status AS program_status,
+                   l.time_zone, to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD"T"HH24:MI') AS local_start,
+                   to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS first_day,
+                   to_char(now() AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS today
+              FROM resources r
+              JOIN events ev ON ev.id = r.event_id
+              JOIN locations l ON l.id = ev.location_id
+              JOIN projects p ON p.id = ev.project_id
+             WHERE ?::uuid IS NULL OR ev.project_id = ?
+             ORDER BY ev.time, r.name, r.id
+        }, ( $project_id ) x 2 )->hashes->to_array;
+    }
+
+    # Today's local date at the studio's locations, the earliest and the latest: ( $min, $max ) as 'YYYY-MM-DD'. With
+    # no location both are the database's current date.
+    sub local_today_range ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT coalesce(min((now() AT TIME ZONE time_zone)::date), current_date)::text,
+                   coalesce(max((now() AT TIME ZONE time_zone)::date), current_date)::text
+              FROM locations
+        } )->array->@*;
+    }
+
+    # The in-studio classes by program: [ { program_id, program_name, program_status, occurrence_count, total_capacity,
+    # filled, waitlist_count, earliest_start, latest_start } ], the starts as local dates. $range is as for
+    # program_overview: 'current' is an occurrence today at its location, 'upcoming' one not yet begun, 'all' every one.
+    # filled is seats committed (booked, held or offered), waitlist_count the children in line or offered.
+    sub class_overview ( $class, $db, $range = 'all' ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ( %program, @order );
+        for my $o ( $class->_occurrences($db)->@* ) {
+            next if $range eq 'current'  && $o->{first_day} ne $o->{today};
+            next if $range eq 'upcoming' && $o->{first_day} le $o->{today};
+            push @order, $o->{program_id} unless $program{ $o->{program_id} };
+            push @{ $program{ $o->{program_id} } }, $o;
+        }
+        my @ids    = map { $_->{id} } map { @$_ } values %program;
+        my $filled = Registry::DAO::Resource->committed_units_for( $db, \@ids );
+        my $queued = Registry::DAO::WaitlistEntry->queued_counts( $db, \@ids );
+        return [ map {
+            my @occ = $program{$_}->@*;
+            +{ program_id => $_, program_name => $occ[0]{program_name}, program_status => $occ[0]{program_status} // 'draft',
+               occurrence_count => scalar @occ, total_capacity => sum0( map { $_->{capacity} // 0 } @occ ),
+               filled => sum0( map { $filled->{ $_->{id} } } @occ ),
+               waitlist_count => sum0( map { $queued->{ $_->{id} } } @occ ),
+               earliest_start => ( sort map { $_->{first_day} } @occ )[0], latest_start => ( sort map { $_->{first_day} } @occ )[-1] }
+        } sort { $program{$a}[0]{program_name} cmp $program{$b}[0]{program_name} || $a cmp $b } @order ];
+    }
+
+    # One program: its sessions (with their days as local dates) and its in-studio occurrences, each with capacity,
+    # seats filled (committed_units) and children waiting, and its offers: the published, unsuperseded versions buying any
+    # of its resources, by offer name. Without finances => 1 (it fails closed) a version has no currency or price_cents.
+    # undef when this studio has no such program.
+    sub program_detail ( $class, $db, $project_id, %o ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $finances = $o{finances} // 0;
+        my $p = $db->select( 'projects', [qw( id name status )], { id => $project_id } )->hash or return undef;
+        my @sessions    = $class->_sessions( $db, $p->{id} )->@*;
+        my @occurrences = $class->_occurrences( $db, $p->{id} )->@*;
+        my @ids         = map { $_->{id} } @sessions, @occurrences;
+        my $filled      = Registry::DAO::Resource->committed_units_for( $db, \@ids );
+        my $queued      = Registry::DAO::WaitlistEntry->queued_counts( $db, \@ids );
+        my $seats       = sub ($r) { ( filled => $filled->{ $r->{id} }, waitlist => $queued->{ $r->{id} } ) };
+        my %days;
+        push $days{ $_->[0] }->@*, $_->[1] for $db->query( q{
+            SELECT ev.session_resource_id, to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') FROM events ev
+              JOIN locations l ON l.id = ev.location_id WHERE ev.session_resource_id = ANY(?::uuid[]) ORDER BY ev.time, ev.id
+        }, [ map { $_->{id} } @sessions ] )->arrays->each;
+        my %offer_name;
+        my $at = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
+        my %version;
+        for my $r ( @sessions, @occurrences ) {
+            $version{ $_->{version}->id } //= $_->{version} for Registry::DAO::OfferVersion->choosable_for( $db, $r->{id}, { at => $at } )->@*;
+        }
+        my %offer;
+        push $offer{ $_->offer_id }->@*, $_ for sort { $a->version <=> $b->version } values %version;
+        my @offers = sort { $a->{name} cmp $b->{name} || $a->{offer_id} cmp $b->{offer_id} } map {
+            +{ offer_id => $_, name => $offer_name{$_} //= Registry::DAO::Offer->find( $db, { id => $_ } )->name,
+               versions => [ map { +{ offer_version_id => $_->id, version => $_->version,
+                                      ( $finances ? ( currency => uc $_->currency, price_cents => $_->price_cents ) : () ),
+                                      conditions => [ map { $_->{kind} } $_->conditions->@* ] } } $offer{$_}->@* ] }
+        } keys %offer;
+        return {
+            program_id => $p->{id}, name => $p->{name}, status => $p->{status} // 'draft', offers => \@offers,
+            sessions => [ map {
+                my $r = $_;
+                +{ resource_id => $r->{id}, name => $r->{name}, first_day => $r->{first_day}, last_day => $r->{last_day},
+                   days => $days{ $r->{id} } // [],
+                   capacity => $r->{capacity}, $seats->($r) }
+            } @sessions ],
+            occurrences => [ map {
+                +{ resource_id => $_->{id}, local_start => $_->{local_start}, time_zone => $_->{time_zone}, capacity => $_->{capacity}, $seats->($_) }
+            } @occurrences ],
+        };
+    }
+
+    # The seats and prices of what is on sale, its first day (a local date) from today to $o{through}, by first day:
+    # [ { program_id, program_name, resource_id, name, kind => 'session'|'class', first_day, capacity, open_seats,
+    # prices => [ { offer_name, offer_version_id, currency, price_cents, conditional, conditions, potential_cents } ] } ].
+    # open_seats is capacity less committed_units, so a seat owed to an offered child is taken. A price is a current
+    # version someone could still choose (not a closed early bird); conditional is 1 when it has any condition, which
+    # only some buyers meet. potential_cents is open_seats times the price: what could come in, never summed across
+    # currencies. Without finances => 1 no row carries prices.
+    sub capacity_and_pricing ( $class, $db, %o ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $finances = $o{finances} // 0;    # fails closed: money only when asked for
+        my %offer_name;
+        my $at       = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
+        my @rows;
+        for my $r ( ( map { +{ %$_, kind => 'session' } } $class->_sessions($db)->@* ),
+                    ( map { +{ %$_, kind => 'class' } } $class->_occurrences($db)->@* ) ) {
+            next unless $r->{first_day} ge $r->{today} && $r->{first_day} le $o{through};
+            my $resource = Registry::DAO::Resource->find( $db, { id => $r->{id} } );
+            next unless $resource->on_sale($db);
+            my $open = $resource->capacity - $resource->committed_units($db);
+            my $row  = { program_id => $r->{program_id}, program_name => $r->{program_name}, resource_id => $r->{id}, name => $r->{name},
+                         kind => $r->{kind}, first_day => $r->{first_day}, capacity => $r->{capacity}, open_seats => $open };
+            if ($finances) {
+                $row->{prices} = [ map {
+                    my $v = $_;
+                    +{ offer_name => $offer_name{ $v->offer_id } //= Registry::DAO::Offer->find( $db, { id => $v->offer_id } )->name, offer_version_id => $v->id,
+                       currency => uc $v->currency, price_cents => $v->price_cents, conditional => $v->conditions->@* ? 1 : 0,
+                       conditions => [ map { $_->{kind} } $v->conditions->@* ], potential_cents => $open * $v->price_cents }
+                } grep { $_->could_be_chosen( $db, $at ) }
+                  map { $_->{version} } Registry::DAO::OfferVersion->choosable_for( $db, $r->{id}, { at => $at } )->@* ];
+            }
+            push @rows, $row;
+        }
+        return [ sort { $a->{first_day} cmp $b->{first_day} || $a->{name} cmp $b->{name} || $a->{resource_id} cmp $b->{resource_id} } @rows ];
     }
 
     # What each session has paid, by session id and then currency: a list for each, the money of the bookings
@@ -246,6 +409,34 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         }, $opt{limit} // 50 )->hashes->to_array;
     }
 
+    # What is still owed, totalled by program, due month and currency: [ { program_id, program_name, due_month
+    # => 'YYYY-MM', currency, cents, count, past_due_cents, past_due_count, failed_count } ]. The rows and the past due test are
+    # outstanding_instalments'. The program is the project of the booking's first event; a booking with no event is
+    # under program_id undef, 'Unscheduled'. No payer or child column is read.
+    sub owed_instalment_totals ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT o.program_id, o.program_name, o.due_month, o.currency,
+                   sum(o.amount_cents)::bigint AS cents, count(*)::int AS count,
+                   coalesce(sum(o.amount_cents) FILTER (WHERE o.past_due), 0)::bigint AS past_due_cents,
+                   (count(*) FILTER (WHERE o.past_due))::int AS past_due_count,
+                   (count(*) FILTER (WHERE o.status = 'failed'))::int AS failed_count
+              FROM (
+                SELECT z.project_id AS program_id, coalesce(pr.name, 'Unscheduled') AS program_name,
+                       to_char(p.due_date, 'YYYY-MM') AS due_month, coalesce(upper(p.currency), 'USD') AS currency,
+                       p.amount_cents, p.status,
+                       coalesce(p.status = 'failed' OR p.due_date < (now() AT TIME ZONE z.time_zone)::date, false) AS past_due
+                  FROM payments p
+                  JOIN entitlements e ON e.id = p.entitlement_id
+        } . first_event_if_any('e.id') . q{
+                  LEFT JOIN projects pr ON pr.id = z.project_id
+                 WHERE p.instalment_seq IS NOT NULL AND p.status IN ('pending', 'failed')
+              ) o
+             GROUP BY 1, 2, 3, 4
+             ORDER BY 2, 3, 4, 1
+        } )->hashes->map( sub { +{ %$_, cents => 0 + $_->{cents}, past_due_cents => 0 + $_->{past_due_cents} } } )->to_array;
+    }
+
     # The children waiting or offered a seat, by session and then place in line: each with who to contact, where
     # they stand and (when offered) when the offer ends, in the session's own zone. $state is all, waiting,
     # offered or urgent (an offer ending within a day).
@@ -293,22 +484,34 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         return [ @full[ 0 .. ( $#full < 4 ? $#full : 4 ) ] ];
     }
 
-    # Get waitlist summary for admin dashboard
-    sub get_waitlist_summary($class, $db) {
+    # The children in line for each resource that has any: [ { program_name, resource_id, session_name, waiting,
+    # offered, expiring_soon } ], the longest line first. Children's entries only (as WaitlistEntry->resources_waiting):
+    # a studio-signup entry is held by a name and email, with no family member, and is never counted or read.
+    # expiring_soon is an offer whose hold ends within a day.
+    sub waitlist_counts($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
         return $db->query( q{
-            SELECT r.name AS session_name,
-                   count(*) AS total_waiting,
-                   count(*) FILTER (WHERE w.state = 'offered') AS offers_pending,
+            SELECT p.name AS program_name, r.id AS resource_id, r.name AS session_name,
+                   count(*) FILTER (WHERE w.state = 'waiting') AS waiting,
+                   count(*) FILTER (WHERE w.state = 'offered') AS offered,
                    count(*) FILTER (WHERE w.state = 'offered' AND h.expires_at < now() + interval '1 day') AS expiring_soon
               FROM waitlist_entries w
               JOIN resources r ON r.id = w.resource_id
               LEFT JOIN holds h ON h.id = w.hold_id
-             WHERE w.state IN ('waiting', 'offered')
-             GROUP BY r.id, r.name
-             ORDER BY total_waiting DESC, r.name
-             LIMIT 10
+              LEFT JOIN projects p ON p.id = (SELECT ev.project_id FROM events ev
+                                               WHERE ev.session_resource_id = r.id OR ev.id = r.event_id
+                                               ORDER BY ev.time, ev.id LIMIT 1)
+             WHERE w.state IN ('waiting', 'offered') AND w.family_member_id IS NOT NULL
+             GROUP BY r.id, r.name, p.name
+             ORDER BY count(*) DESC, r.name, r.id
         } )->hashes->to_array;
+    }
+
+    # Get waitlist summary for admin dashboard: the ten longest lines of waitlist_counts.
+    sub get_waitlist_summary($class, $db) {
+        my @top = $class->waitlist_counts($db)->@*;
+        return [ map { +{ session_name => $_->{session_name}, total_waiting => $_->{waiting} + $_->{offered},
+                          offers_pending => $_->{offered}, expiring_soon => $_->{expiring_soon} } } @top[ 0 .. ( $#top < 9 ? $#top : 9 ) ] ];
     }
 
     # Get enrollment trends for charts: the bookings made for children, counted by the day each was made at its
