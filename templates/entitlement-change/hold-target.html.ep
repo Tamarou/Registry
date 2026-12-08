@@ -1,0 +1,16 @@
+%# ABOUTME: entitlement-change step: confirms the place chosen; continuing holds its seats while the person pays.
+%# ABOUTME: Shows the run's change_destination_id among the listed change_targets; nothing is posted but the continue.
+% extends 'layouts/workflow';
+% title 'Hold your new place';
+% stash description => 'The seats are held for you while you finish.';
+% my ($chosen) = grep { $_->{id} eq (stash('change_destination_id') // '') } @{ stash('change_targets') // [] };
+%= include 'entitlement-change/_errors'
+
+<form method="POST" action="<%= $action %>">
+  % if ($chosen) {
+  <p>Move to <strong><%= $chosen->{name} %></strong>.</p>
+  % }
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Hold these seats</button>
+  </div>
+</form>

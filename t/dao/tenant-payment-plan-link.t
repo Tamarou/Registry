@@ -1,15 +1,16 @@
-# ABOUTME: Verifies TenantPayment persists the tenant -> platform plan link at signup
-# ABOUTME: including when nobody chose a plan, which is now every signup.
+# ABOUTME: Verifies TenantPayment quotes the preselected Solo version before any choice is carried,
+# ABOUTME: and grants the platform offer the run carries at signup.
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 
 use Test::Registry::DB;
+use Test::Registry::SoloVersion qw( solo_current_id );
 use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowSteps::TenantPayment;
-use Registry::PriceOps::RevenueShare ();
+use Registry::PriceOps::PlatformTerms qw( platform_entitlement_terms );
 use Registry::DAO::User;
 
 my $test_db = Test::Registry::DB->new;
@@ -30,19 +31,7 @@ my $step = Registry::DAO::WorkflowSteps::TenantPayment->create($db, {
     description => 'Payment step',
 });
 
-# Resolve the seeded 2% revenue-share plan to select during signup.
-my $selected_plan = $db->query(q{
-    SELECT id, plan_name, amount_cents, currency, pricing_configuration
-      FROM registry.pricing_plans
-     WHERE plan_scope = 'tenant'
-       AND pricing_model_type = 'percentage'
-       AND metadata->>'default' IS DISTINCT FROM 'true'
-     ORDER BY created_at
-     LIMIT 1
-})->hash;
-ok $selected_plan, 'seeded 2% revenue-share plan found';
-
-subtest 'a run with no plan selection resolves the launch plan' => sub {
+subtest 'a run with no choice yet quotes the preselected Solo version' => sub {
     plan tests => 3;
 
     my $run = Registry::DAO::WorkflowRun->create($db, {
@@ -50,19 +39,15 @@ subtest 'a run with no plan selection resolves the launch plan' => sub {
         data        => { profile => { organization_name => 'NoPlan Org' } },
     });
 
-    my $plan = $step->resolve_selected_plan($db, $run);
-    ok $plan, 'a plan resolves even though nothing was selected';
-    is $plan->id, Registry::PriceOps::RevenueShare::platform_launch_plan_id($db),
-        'and it is the plan the platform sells';
-
     my $config = $step->get_subscription_config($db, $run);
-    is $config->{revenue_share_percent},
-        Registry::PriceOps::RevenueShare::platform_launch_fraction($db) * 100,
-        'the quoted rate is that plan rate, not the Free plan 0%';
+    is $config->{offer_version_id}, solo_current_id($db), 'Solo\'s current version is quoted';
+    is $config->{plan_name}, 'Solo', 'by its offer name';
+    is $config->{revenue_share_percent}, 2.5,
+        'at its own rate, not the Free plan 0%';
 };
 
-subtest 'provisioning persists the selected plan link' => sub {
-    plan tests => 2;
+subtest 'provisioning grants the published platform offer' => sub {
+    plan tests => 3;
 
     my $slug = "planlink_tenant_$$";
     my $run = Registry::DAO::WorkflowRun->create($db, {
@@ -75,29 +60,17 @@ subtest 'provisioning persists the selected plan link' => sub {
             admin_email           => "planadmin_$$\@test.example",
             admin_username        => "planadmin_$$",
             admin_user_type       => 'admin',
-            subscription          => {
-                stripe_subscription_id => 'sub_test_' . time(),
-                trial_ends_at          => time() + (30 * 24 * 60 * 60),
-                status                 => 'trialing',
-            },
-            selected_pricing_plan => {
-                id            => $selected_plan->{id},
-                plan_name     => $selected_plan->{plan_name},
-                amount_cents  => $selected_plan->{amount_cents},
-                currency      => $selected_plan->{currency},
-            },
+            selected_offer_version => solo_current_id($db),
         },
     });
 
     my $result = $step->_provision_tenant($db, $run);
     ok $result->{tenant}, 'tenant provisioned';
 
-    my $row = $db->query(
-        'SELECT platform_pricing_plan_id FROM registry.tenants WHERE slug = ?',
-        $slug,
-    )->hash;
-    is $row->{platform_pricing_plan_id}, $selected_plan->{id},
-        'tenant row links to the selected platform pricing plan';
+    my $terms = platform_entitlement_terms( $db, $slug );
+    is $terms->{id}, solo_current_id($db),
+        'tenant holds an entitlement to the current Solo version, the published platform offer';
+    cmp_ok $terms->{fraction}, '==', 0.025, 'under its 2.5% revenue share';
 };
 
 $test_db->cleanup_test_database;

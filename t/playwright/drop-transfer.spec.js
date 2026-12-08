@@ -1,5 +1,5 @@
-// ABOUTME: End-to-end browser tests for drop and transfer request workflows.
-// ABOUTME: Tests parent dashboard drop/transfer buttons and admin approval pages.
+// ABOUTME: End-to-end browser tests for dropping and changing a booking.
+// ABOUTME: Tests parent dashboard drop/change buttons and the admin approval queue and its decision.
 
 const { test, expect } = require('./fixtures/base');
 const { execSync } = require('child_process');
@@ -10,9 +10,9 @@ test.describe.configure({ mode: 'serial', timeout: 120000 });
 // ---------------------------------------------------------------------------
 // Helper: seed data
 // ---------------------------------------------------------------------------
-function seedDropData(testDB) {
+function seedDropData(testDB, ...args) {
   const output = execSync(
-    'carton exec perl t/playwright/setup_drop_test_data.pl',
+    ['carton exec perl t/playwright/setup_drop_test_data.pl', ...args].join(' '),
     {
       cwd: process.cwd(),
       env: { ...process.env, DB_URL: testDB.dbUrl },
@@ -41,7 +41,7 @@ async function loginWithToken(page, token) {
 // Parent dashboard has drop/transfer actions
 // ===========================================================================
 test.describe('Drop and transfer from parent dashboard', () => {
-  test('parent dashboard shows enrolled child with action options', async ({ registryPage, testDB }) => {
+  test('parent dashboard shows the booked child with action options', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -49,17 +49,15 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-
-    // Should show the enrolled child
-    await expect(registryPage.locator('body')).toContainText('Drop Test Kid');
+    await expect(registryPage.locator('body')).toContainText(data.child_name);
+    await expect(registryPage.locator('body')).toContainText(data.session_name);
   });
 
   // Pressed from the dashboard, which is the only way in that exists: the Drop
-  // link carries the enrollment_id, and the step skips its selection screen when
-  // it has one. The test this replaces navigated to /parent-drop-request bare and
-  // then asserted `bodyText.length > 100` -- through a JavaScript label, so not
-  // even that was checked. The 500 page is longer than 100 characters.
-  test('parent presses Drop and reaches the reason screen', async ({ registryPage, testDB }) => {
+  // link carries the booking's entitlement_id, and the choosing step completes
+  // on arrival, leaving the parent at the refund terms. The offer's policy is
+  // "no refunds", so asking ends at the done page saying so.
+  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -67,37 +65,53 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     const drop = registryPage.locator(
-      `a[href="/parent-drop-request?enrollment_id=${data.enrollment_id}"]`
+      `a[href="/entitlement-refund?entitlement_id=${data.entitlement_id}"]`
     );
-    await expect(drop, 'the dashboard offers Drop for the enrolment').toBeVisible({ timeout: 10000 });
+    await expect(drop, 'the dashboard offers Drop for the booking').toBeVisible({ timeout: 10000 });
     await drop.click();
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body'), "the offer's refund terms are shown")
+      .toContainText(/all sales are final/i);
 
-    // The link carries the enrolment, so the selection step completes on arrival
-    // and the parent lands on the reason screen. The control has to be there --
-    // a screen of prose with nothing to fill in is the dead end worth catching.
-    const reason = registryPage.locator('textarea[name="reason"]');
-    await expect(reason, 'the reason control is on the screen').toBeVisible({ timeout: 10000 });
-
-    await reason.fill('Moving out of the area');
-    await registryPage.locator('form button[type="submit"]').first().click();
+    const ask = registryPage.locator('#workflow-content form button[type="submit"]').first();
+    await expect(ask, 'the terms offer a way to ask').toBeVisible({ timeout: 10000 });
+    await ask.click();
     await registryPage.waitForLoadState('networkidle');
 
-    // And the reason has to reach the next screen. A review step that shows none
-    // of what was just typed is not a review.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body'), 'the review screen carries the reason back')
-      .toContainText('Moving out of the area');
+    await expect(registryPage.locator('body'), 'and the answer is the policy\'s')
+      .toContainText(/all sales are final: it gives no refunds/i);
+  });
+
+  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }) => {
+    const data = seedDropData(testDB);
+    await loginWithToken(registryPage, data.parent_token);
+
+    await registryPage.goto('/parent/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+
+    const transfer = registryPage.locator(
+      `a[href="/entitlement-change?entitlement_id=${data.entitlement_id}"]`
+    );
+    await expect(transfer, 'the dashboard offers Transfer for the booking').toBeVisible({ timeout: 10000 });
+    await transfer.click();
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage, 'the change workflow was started for that booking')
+      .toHaveURL(new RegExp(`/entitlement-change\\?entitlement_id=${data.entitlement_id}`));
+    await expect(registryPage.locator('#workflow-content'), 'and it is at the choose-a-place step')
+      .toContainText(/Move to|There is no other place with room for this booking/);
   });
 });
 
 // ===========================================================================
-// Admin approval pages render
+// Admin approval: one queue, one decision workflow
 // ===========================================================================
-test.describe('Admin drop approval', () => {
-  test('admin can view pending drop requests on dashboard', async ({ registryPage, testDB }) => {
+test.describe('Admin approval', () => {
+  test('admin can view the dashboard', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.admin_token);
 
@@ -111,15 +125,27 @@ test.describe('Admin drop approval', () => {
     expect(bodyText).toMatch(/dashboard|admin|overview/i);
   });
 
-  test('pending drop requests endpoint responds', async ({ registryPage, testDB }) => {
-    const data = seedDropData(testDB);
+  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }) => {
+    const data = seedDropData(testDB, 'pending-request');
     await loginWithToken(registryPage, data.admin_token);
 
-    await registryPage.goto('/admin/dashboard/pending_drop_requests');
+    await registryPage.goto('/admin/dashboard/pending_requests');
     await registryPage.waitForLoadState('networkidle');
-
-    // Should render without error (may show the pending request or empty list)
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+
+    const row = registryPage.locator(`tr[data-request-id="${data.request_id}"]`);
+    await expect(row, 'the request is queued for a decision').toBeVisible({ timeout: 10000 });
+    await expect(row).toContainText(data.child_name);
+
+    // Opening the link decides nothing; the decision workflow offers the choice.
+    await row.getByRole('link', { name: /Approve or decline/ }).click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage).toHaveURL(/\/entitlement-decision/);
+    await expect(registryPage.locator('#workflow-content'), 'the admin can approve it')
+      .toContainText(/Approve/);
+    await expect(registryPage.locator('#workflow-content'), 'or decline it')
+      .toContainText(/Decline/);
   });
 });
 
@@ -127,26 +153,15 @@ test.describe('Admin drop approval', () => {
 // Transfer workflow pages
 // ===========================================================================
 test.describe('Transfer request', () => {
-  test('transfer request workflow page renders', async ({ registryPage, testDB }) => {
+  test('change workflow page lists the parent\'s booking', async ({ registryPage, testDB }) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
-    await registryPage.goto('/parent-transfer-request');
+    await registryPage.goto('/entitlement-change');
     await registryPage.waitForLoadState('networkidle');
 
-    // Page should render (may error on first step due to missing user in run)
-    // but should not be a browser crash
-    const bodyText = await registryPage.locator('body').textContent();
-    expect(bodyText.length).toBeGreaterThan(50);
-  });
-
-  test('pending transfer requests endpoint responds', async ({ registryPage, testDB }) => {
-    const data = seedDropData(testDB);
-    await loginWithToken(registryPage, data.admin_token);
-
-    await registryPage.goto('/admin/dashboard/pending_transfer_requests');
-    await registryPage.waitForLoadState('networkidle');
-
+    // The chooser lists the parent's own bookings.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await expect(registryPage.locator('body')).toContainText(data.session_name);
   });
 });

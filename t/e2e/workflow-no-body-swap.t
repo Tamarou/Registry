@@ -13,10 +13,9 @@ my @checked_files;
 
 my @template_dirs = map { $root->child($_) } qw(
     templates/tenant-signup
-    templates/summer-camp-registration
     templates/program-creation
     templates/program-creation-enhanced
-    templates/pricing-plan-creation
+    templates/offer-publishing
 );
 
 for my $dir (@template_dirs) {

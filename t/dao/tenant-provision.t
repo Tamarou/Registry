@@ -1,5 +1,5 @@
 # ABOUTME: Tests for Registry::DAO::Tenant->provision class method.
-# ABOUTME: Verifies tenant creation copies all workflows (except tenant-signup) and users.
+# ABOUTME: Verifies a tenant that accepts Solo, as signup does, holds Solo's workflows (never tenant-signup) and its users.
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer keyword_any);
@@ -13,6 +13,7 @@ use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
+use Test::Registry::SoloVersion qw(accept_solo);
 
 my $t_db = Test::Registry::DB->new;
 my $dao  = $t_db->db;            # keep $dao alive
@@ -32,17 +33,25 @@ my $tenant = Registry::DAO::Tenant->provision($db, {
     users => [ $admin ],
 });
 ok $tenant, 'provision returned a tenant';
+accept_solo( $db, $tenant );    # its workflows come from Solo's run rights
 is $tenant->slug, 'provision1', 'tenant slug as requested';
 
 my $tenant_dao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $tenant->slug);
 my @slugs = map { $_->{slug} } $tenant_dao->db->select('workflows', ['slug'])->hashes->each;
-for my $need (qw(program-creation program-location-assignment tenant-storefront session-creation event-creation user-creation)) {
+for my $need (qw(program-creation program-location-assignment tenant-storefront session-setup event-creation user-creation)) {
     ok( (any { $_ eq $need } @slugs), "tenant has '$need' workflow" );
 }
 ok( !(any { $_ eq 'tenant-signup' } @slugs), 'tenant does NOT have tenant-signup' );
 
 my $copied = $tenant_dao->find(User => { username => 'prov_admin' });
 ok $copied, 'admin user copied into tenant schema';
+
+# The founder's membership records their role (ruling 4). Left to the column
+# default it would say 'parent', and an admin check reading the membership
+# would refuse the studio's own founder.
+is $db->select('registry.tenant_users', ['role'],
+    { tenant_id => $tenant->id, user_id => $admin->id })->hash->{role},
+    'admin', "the founder's membership carries their admin role";
 
 # Regression pin for the outcome-definition FK ordering bug fixed in 3652f34.
 #
@@ -60,8 +69,9 @@ ok $copied, 'admin user copied into tenant schema';
 #
 # This subtest mirrors the production boot order (schemas before workflows,
 # via the shared helper), provisions a tenant, and verifies that:
-#   1. summer-camp-registration (the canonical workflow with a linked outcome
-#      definition on its camper-info step) was copied into the tenant schema.
+#   1. program-creation, given a step linked to an outcome definition, was
+#      copied into the tenant schema. No shipped workflow links one any more, so
+#      the test links one in registry before provisioning.
 #   2. No step in the tenant schema has a dangling outcome_definition_id FK
 #      (join count of unresolvable IDs == 0).
 #   3. At least one step has a non-NULL outcome_definition_id so the pin
@@ -77,6 +87,11 @@ subtest 'provision copies outcome definitions before workflows (FK ordering pin)
     # Sharing the helper keeps this pin on the exact code path every other
     # provisioning test uses.
     import_all_workflows($pin_dao);
+    my ($definition) = $pin_db->query('SELECT id FROM outcome_definitions ORDER BY name LIMIT 1')->array->@*;
+    ok $definition, 'registry has an outcome definition to link';
+    $pin_db->query( q{UPDATE workflow_steps SET outcome_definition_id = ?
+                       WHERE id = (SELECT s.id FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+                                    WHERE w.slug = 'program-creation' ORDER BY s.slug LIMIT 1)}, $definition );
 
     my $pin_admin = Registry::DAO::User->create($pin_db, {
         username => 'pin_admin', user_type => 'admin',
@@ -89,15 +104,16 @@ subtest 'provision copies outcome definitions before workflows (FK ordering pin)
         users => [ $pin_admin ],
     });
     ok $pin_tenant, 'provision succeeded with outcome definitions pre-loaded';
+    accept_solo( $pin_db, $pin_tenant );    # which copies each workflow after its outcome definitions
 
     my $pin_tdao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $pin_tenant->slug);
     my $pin_tdb  = $pin_tdao->db;
 
-    # Assert summer-camp-registration was copied into the tenant schema.
+    # Assert program-creation was copied into the tenant schema.
     my @tenant_wf_slugs =
       map { $_->{slug} } $pin_tdb->select('workflows', ['slug'])->hashes->each;
-    ok( (any { $_ eq 'summer-camp-registration' } @tenant_wf_slugs),
-        'tenant schema contains summer-camp-registration workflow' );
+    ok( (any { $_ eq 'program-creation' } @tenant_wf_slugs),
+        'tenant schema contains program-creation workflow' );
 
     # Assert no dangling outcome_definition_id FK in the tenant schema.
     # A dangling FK would mean copy_workflow ran before outcome defs existed

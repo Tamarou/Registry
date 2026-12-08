@@ -1,0 +1,11 @@
+%# ABOUTME: entitlement-decision's last screen: the request is decided, the family and the admins are told, and the parked run goes on.
+%# ABOUTME: The note is the admin's own words and is escaped.
+% extends 'layouts/workflow';
+% title 'Decided';
+% my $data = $run ? $run->data : {};
+
+<section class="card">
+  <h2>Request <%= ( $data->{decision_state} // '' ) eq 'declined' ? 'declined' : 'approved' %></h2>
+  <p>The family has been told. What the request was waiting on goes on by itself; there is nothing more to do.</p>
+  <p><a class="btn btn-secondary" href="<%= url_for('workflow_index', workflow => 'entitlement-decision') %>">Back to the queue</a></p>
+</section>

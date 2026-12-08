@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Smoke test for admin program setup workflows.
-# ABOUTME: Exercises each workflow step's process() method end-to-end to find breakage.
+# ABOUTME: Smoke test for admin program setup workflows and the dashboard's view of a new session.
+# ABOUTME: Exercises each program-setup step's process() method end-to-end to find breakage.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -13,8 +13,8 @@ use Registry::DAO::User;
 use Registry::DAO::Project;
 use Registry::DAO::ProgramType;
 use Registry::DAO::Location;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
+use Registry::DAO::AdminDashboard;
+use Test::Registry::Sessions ();
 use Mojo::JSON qw(encode_json decode_json);
 
 my $test_db = Test::Registry::DB->new;
@@ -51,7 +51,7 @@ my $program_type = Registry::DAO::ProgramType->create($db, {
     }),
 });
 
-my $location = Registry::DAO::Location->create($db, {
+my $location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
     name         => 'Dr Phillips Elementary',
     address_info => {
         street_address => '123 School Rd',
@@ -387,14 +387,14 @@ subtest 'Location Assignment: GenerateEvents step' => sub {
     elsif ($result && $result->{next_step} && $result->{next_step} ne $step->id) {
         is($result->{next_step}, 'complete', 'advances to complete');
 
-        # Verify DB side effects: a session and four weekly events (two days
+        # Verify DB side effects: a session resource and its days (two days
         # per week for four weeks = 8 events) actually got written with the
         # correct shape.
         my $session_count = $db->query(
-            'SELECT COUNT(*) FROM sessions WHERE name LIKE ?',
+            'SELECT COUNT(*) FROM resources WHERE name LIKE ?',
             '%Dr Phillips Elementary%'
         )->array->[0];
-        is($session_count, 1, 'session row written');
+        is($session_count, 1, 'session resource written');
 
         my $event_count = $db->query(
             'SELECT COUNT(*) FROM events WHERE location_id = ? AND teacher_id = ?',
@@ -417,116 +417,18 @@ subtest 'Location Assignment: GenerateEvents step' => sub {
     }
 };
 
-# -- 3. Pricing Plan Creation Workflow ----------------------------------------
+# -- 3. What the dashboard reads from a session set up on the new model ------
 
-subtest 'Pricing: PricingPlanBasics step' => sub {
-    require Registry::DAO::WorkflowSteps::PricingPlanBasics;
-    require Registry::DAO::PricingPlan;
-
-    my $workflow = Registry::DAO::Workflow->create($db, {
-        name        => 'Pricing Smoke',
-        slug        => 'pricing_smoke',
-        description => 'Smoke test',
-        first_step  => 'plan-basics',
-    });
-
-    $workflow->add_step($db, { slug => 'plan-basics', description => 'Plan basics',
-        class => 'Registry::DAO::WorkflowSteps::PricingPlanBasics' });
-    $workflow->add_step($db, { slug => 'pricing-model', description => 'Pricing model',
-        class => 'Registry::DAO::WorkflowStep' });
-    $workflow->add_step($db, { slug => 'resource-allocation', description => 'Resources',
-        class => 'Registry::DAO::WorkflowStep' });
-    $workflow->add_step($db, { slug => 'requirements-rules', description => 'Rules',
-        class => 'Registry::DAO::WorkflowStep' });
-    $workflow->add_step($db, { slug => 'review-activate', description => 'Review',
-        class => 'Registry::DAO::WorkflowStep' });
-
-    my $run  = $workflow->new_run($db);
-    my $step = Registry::DAO::WorkflowSteps::PricingPlanBasics->find($db, {
-        workflow_id => $workflow->id,
-        slug        => 'plan-basics',
-    });
-    ok($step, 'PricingPlanBasics step found');
-
-    # Test prepare_template_data
-    my $template_data = eval { $step->prepare_template_data($db, $run) };
-    ok(!$@, 'prepare_template_data does not crash') or diag("Error: $@");
-    ok($template_data->{plan_types}, 'returns plan_types');
-
-    # Test validation - missing required fields
-    my $result = eval { $step->process($db, {}, $run) };
-    ok(!$@, 'process with empty data does not crash') or diag("Error: $@");
-    ok($result->{stay}, 'stays on step with missing fields');
-    ok($result->{errors}, 'returns validation errors');
-
-    # Test with valid data
-    $result = eval {
-        $step->process($db, {
-            plan_name        => 'After School Standard',
-            plan_description => 'Standard pricing for after school programs',
-            plan_type        => 'one_time',
-            plan_scope       => 'customer',
-        }, $run);
-    };
-    ok(!$@, 'process with valid data does not crash') or diag("Error: $@");
-
-    if ($result && !$result->{stay}) {
-        ok($result->{next_step}, 'advances to next step');
-    }
-    else {
-        diag('PricingPlanBasics did not advance: ' . explain($result));
-    }
-};
-
-# -- 4. Session Creation Workflow (old-style) ---------------------------------
-
-subtest 'Session Creation: CreateSession step' => sub {
-    require Registry::DAO::WorkflowSteps::CreateSession;
-
-    ok(Registry::DAO::WorkflowSteps::CreateSession->isa('Registry::DAO::WorkflowStep'),
-       'CreateSession inherits from WorkflowStep');
-    can_ok('Registry::DAO::WorkflowSteps::CreateSession', 'process');
-};
-
-# -- 5. Event Creation Workflow (old-style) -----------------------------------
-
-subtest 'Event Creation: CreateEvent step' => sub {
-    require Registry::DAO::WorkflowSteps::CreateEvent;
-
-    ok(Registry::DAO::WorkflowSteps::CreateEvent->isa('Registry::DAO::WorkflowStep'),
-       'CreateEvent inherits from WorkflowStep');
-    can_ok('Registry::DAO::WorkflowSteps::CreateEvent', 'process');
-};
-
-# -- 6. Method existence checks -----------------------------------------------
-
-subtest 'DAO method existence checks' => sub {
-    # Methods called by workflow steps that may not exist
-    ok(Registry::DAO::Project->can('find'),   'Project->find exists');
-    ok(Registry::DAO::Location->can('find'),  'Location->find exists');
-
-    # These are called by workflow steps but may not exist on base Object
-    my $has_project_list  = Registry::DAO::Project->can('list');
-    my $has_location_list = Registry::DAO::Location->can('list');
-
-    ok($has_project_list,  'Project->list exists')
-        or diag('MISSING: SelectProgram calls Project->list() but it does not exist');
-    ok($has_location_list, 'Location->list exists')
-        or diag('MISSING: ChooseLocations calls Location->list() but it does not exist');
-
-    # SelectProgram stores $project->description but Project has no description method
-    my $has_project_desc = Registry::DAO::Project->can('description');
-    ok($has_project_desc, 'Project->description exists')
-        or diag('MISSING: SelectProgram stores $project->description but Project has notes, not description');
-
-    # GenerateEvents calls $session->project_id but Session has no project_id accessor
-    my $has_session_project_id = Registry::DAO::Session->can('project_id');
-    ok($has_session_project_id, 'Session->project_id exists')
-        or diag('MISSING: GenerateEvents line 131 calls $session->project_id but Session has no such accessor');
-
-    # PricingPlan needs to be findable by plan_name
-    require Registry::DAO::PricingPlan;
-    ok(Registry::DAO::PricingPlan->can('find'), 'PricingPlan->find exists');
+subtest 'A session made on the resource model shows on the dashboard' => sub {
+    my $made    = Test::Registry::Fixtures::create_project( $db, { name => 'Smoke Session Program', slug => 'smoke-session-program' } );
+    my $session = Test::Registry::Sessions::make_session( $db, project_id => $made->id, days => [qw( 2027-06-07 2027-06-08 )] );
+    my $program = Registry::DAO::AdminDashboard->program_overview( $db, 'all' );
+    my ($found) = map { $_->{sessions}->@* } grep { $_->{program_id} eq $made->id } @$program;
+    ok $found, 'the program lists the session';
+    is $found->{name},      $session->name, 'by name';
+    is $found->{first_day}, '2027-06-07',   'from its first day';
+    is $found->{last_day},  '2027-06-08',   'to its last';
+    is $found->{held},      0,              'with no seat held yet';
 };
 
 done_testing();

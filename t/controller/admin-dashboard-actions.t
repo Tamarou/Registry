@@ -9,6 +9,7 @@ use Test::Registry::Mojo;
 use Registry;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(authenticate_as);
+use Test::Registry::Helpers qw(join_tenant);
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -17,12 +18,13 @@ $ENV{DB_URL} = $test_db->uri;
 my $t = Test::Registry::Mojo->new('Registry');
 
 my $admin = $dao->create(User => {
-    username  => 'dashboard_admin',
+    username  => 'dashboard_actions_admin_' . $$,
     name      => 'Dashboard Admin',
-    email     => 'dashboard_admin@test.local',
+    email     => "dashboard_actions_admin_$$\@test.local",
     user_type => 'admin',
     password  => 'x',
 });
+join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
 
 # These actions were declared `method foo ($c)`, which dies under Mojolicious
@@ -33,11 +35,9 @@ authenticate_as($t, $admin);
 # successful render, and send_bulk_message reaches its input validation. Both
 # returned 500 (arity death) before the fix.
 #
-# Note: program_overview, todays_events, waitlist_management,
-# recent_notifications, enrollment_trends, and the pending_*_requests endpoints
-# are now dispatchable too, but each has its own separate, pre-existing bug
-# (SQL/schema mismatches and a template date bug, e.g. #174/#169/#157) that
-# 500s independently of #178. Those are tracked and tested separately.
+# Every dashboard section is dispatchable too, and each answers on an empty database: no
+# program, booking, request or child waiting. A section that dies on nothing to show is a
+# dashboard that is dead for a new tenant.
 
 subtest 'export action dispatches and renders' => sub {
     $t->get_ok('/admin/dashboard/export?type=enrollments&_format=json')
@@ -47,6 +47,14 @@ subtest 'export action dispatches and renders' => sub {
 subtest 'send_bulk_message dispatches and validates input' => sub {
     $t->post_ok('/admin/dashboard/send_bulk_message' => form => {})
       ->status_is(400, 'missing fields returns 400 (was 500 arity death before #178 fix)');
+};
+
+subtest 'every section answers on an empty database' => sub {
+    for my $section (qw( program_overview todays_events waitlist_management recent_notifications
+                         pending_requests outstanding_instalments )) {
+        $t->get_ok("/admin/dashboard/$section")->status_is(200, "$section answers");
+    }
+    $t->get_ok('/admin/dashboard/enrollment_trends')->status_is(200)->content_type_like(qr{json});
 };
 
 done_testing();

@@ -11,6 +11,8 @@ use Registry;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw(authenticate_as);
+use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Sessions qw( make_session );
 use Registry::DAO qw(Workflow);
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -37,6 +39,7 @@ my $admin = $dao->create(User => {
     user_type => 'admin',
     password  => 'x',
 });
+join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
 
 subtest 'overview page renders the checklist' => sub {
@@ -47,21 +50,22 @@ subtest 'overview page renders the checklist' => sub {
       ->content_like(qr/Locations/,           'locations item')
       ->content_like(qr/Programs/,            'programs item')
       ->content_like(qr/Sessions/,            'sessions item')
-      ->content_like(qr/Pricing/,             'pricing item');
+      ->content_unlike(qr/Pricing Plans?\b/, 'no pricing-plan item: a price is an offer, set with the sessions');
 };
 
-subtest 'checklist items post to callcc URLs' => sub {
+subtest 'the checklist links session-setup' => sub {
     my $body = $t->get_ok('/program-setup')->tx->res->body;
     for my $target (qw(
         program-type-management
         location-management
         program-creation
-        program-location-assignment
-        pricing-plan-creation
+        session-setup
     )) {
         like($body, qr{callcc/\Q$target\E},
              "$target appears as a callcc target");
     }
+    unlike($body, qr{callcc/\Q$_\E}, "$_ is no longer linked")
+        for qw( session-creation pricing-plan-creation program-location-assignment );
 };
 
 subtest 'callcc into program-type-management suspends orchestrator' => sub {
@@ -108,6 +112,54 @@ subtest 'counts update when admin returns to overview after setup' => sub {
       ->status_is(200)
       ->content_like(qr/Program Types.*\(\Q$end_count\E\)/s,
                      'overview shows updated program type count');
+};
+
+# Staff run a tenant's programs but do not publish its prices, so the overview
+# shows them where pricing stands without offering a button that would 403.
+my $staff = $dao->create(User => {
+    username  => 'setup_staff',
+    name      => 'Staff',
+    email     => 'setup-staff@test.local',
+    user_type => 'staff',
+    password  => 'x',
+});
+join_tenant( $dao, $staff, 'staff' );
+my $staff_t = Test::Registry::Mojo->new('Registry');
+$staff_t->ua->max_redirects(5);
+authenticate_as($staff_t, $staff);
+
+my $SESSION_CALLCC = 'form[action*="callcc/session-setup"]';
+
+subtest 'staff overview has no session-setup callcc' => sub {
+    make_session( $dao->db );
+    my $session_count = $dao->db->query('SELECT COUNT(DISTINCT session_resource_id) FROM events')->array->[0];
+    ok $session_count > 0, 'there are sessions to count';
+
+    $staff_t->get_ok('/program-setup')
+      ->status_is(200)
+      ->text_like('li[data-key="sessions"] h3', qr/Sessions/, 'the sessions item is shown')
+      ->text_like('li[data-key="sessions"] h3 small', qr/\(\Q$session_count\E\)/, 'with the count of session resources')
+      ->element_exists_not($SESSION_CALLCC, 'but no session-setup callcc form')
+      ->element_exists('form[action*="callcc/program-type-management"]',
+                       'while what staff may run is still offered');
+
+    $t->get_ok('/program-setup')
+      ->element_exists($SESSION_CALLCC, 'the admin is still offered session setup');
+};
+
+subtest 'forged admin fields give staff no session-setup callcc' => sub {
+    my %forged = ( user => 'admin', role => 'admin', user_type => 'admin', 'user[role]' => 'admin' );
+
+    $staff_t->get_ok('/program-setup' => form => \%forged)
+      ->status_is(200)
+      ->element_exists_not($SESSION_CALLCC, 'query fields claiming admin change nothing');
+
+    my ($action) = $staff_t->tx->res->body =~ m{(/program-setup/[0-9a-f-]{36})/callcc/};
+    ok $action, 'found the overview run';
+    $staff_t->post_ok("$action/overview" => form => {%forged})
+      ->status_is(200)
+      ->text_like('li[data-key="sessions"] h3', qr/Sessions/, 'the overview is re-rendered')
+      ->element_exists_not($SESSION_CALLCC, 'posted fields claiming admin change nothing');
 };
 
 done_testing();

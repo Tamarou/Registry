@@ -47,6 +47,7 @@
     </div>
 
     <div class="container">
+        %= include 'admin-dashboard/_bulk_allowance'
         %# A published, priced session the tenant cannot be paid for. The publish
         %# gate refuses this state, and the checkout refuses the charge -- but a
         %# Connect account can stop working after publication, and then the first
@@ -131,7 +132,8 @@
                 </div>
             </div>
 
-            <div class="stat-card">
+            % if ($can_see_finances) {
+            <div class="stat-card" id="monthly-revenue">
                 <div class="stat-content">
                     <div class="stat-icon emerald">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -140,63 +142,40 @@
                     </div>
                     <div class="stat-details">
                         <h3>Monthly Revenue</h3>
-                        <p class="stat-value">$<%= $overview_stats->{monthly_revenue} %></p>
+                        %# One figure per currency, never added together. Payments kept this month at
+                        %# the studio's own local date, less refunds and lost disputes.
+                        % if (@{ $overview_stats->{monthly_revenue} }) {
+                            % for my $money (@{ $overview_stats->{monthly_revenue} }) {
+                                <p class="stat-value"><%= $money->{currency} %> <%= sprintf '%.2f', $money->{cents} / 100 %></p>
+                            % }
+                        % } else {
+                            <p class="stat-value">None yet</p>
+                        % }
                     </div>
                 </div>
             </div>
+            % }
         </div>
 
-        <!-- Pending Requests Section -->
-        % if (($overview_stats->{pending_drop_requests} && $overview_stats->{pending_drop_requests} > 0) || ($overview_stats->{pending_transfer_requests} && $overview_stats->{pending_transfer_requests} > 0)) {
-            <div class="mb-8">
-                <h3 class="text-lg font-semibold text-gray-900 mb-4">⚠️ Pending Requests Requiring Admin Attention</h3>
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    % if ($overview_stats->{pending_drop_requests} && $overview_stats->{pending_drop_requests} > 0) {
-                        <div class="dashboard-card">
-                            <div class="dashboard-card-header">
-                                <h3>Drop Requests</h3>
-                                <span class="badge badge-red"><%= $overview_stats->{pending_drop_requests} %> pending</span>
-                            </div>
-                            <div class="dashboard-card-content">
-                                <div hx-get="<%= $step_url %>?section=pending_drop_requests&status=pending"
-                                     hx-target="this"
-                                     hx-trigger="load"
-                                     class="h-64 overflow-y-auto">
-                                    <p class="text-gray-500">Loading drop requests...</p>
-                                </div>
-                            </div>
-                            <div class="dashboard-card-footer">
-                                <a href="<%= $step_url %>?section=pending_drop_requests&status=all" class="text-blue-600 hover:text-blue-800 text-sm font-medium">
-                                    View All Drop Requests &rarr;
-                                </a>
-                            </div>
-                        </div>
-                    % }
-
-                    % if ($overview_stats->{pending_transfer_requests} && $overview_stats->{pending_transfer_requests} > 0) {
-                        <div class="dashboard-card">
-                            <div class="dashboard-card-header">
-                                <h3>Transfer Requests</h3>
-                                <span class="badge badge-blue"><%= $overview_stats->{pending_transfer_requests} %> pending</span>
-                            </div>
-                            <div class="dashboard-card-content">
-                                <div hx-get="<%= $step_url %>?section=pending_transfer_requests&status=pending"
-                                     hx-target="this"
-                                     hx-trigger="load"
-                                     class="h-64 overflow-y-auto">
-                                    <p class="text-gray-500">Loading transfer requests...</p>
-                                </div>
-                            </div>
-                            <div class="dashboard-card-footer">
-                                <a href="<%= $step_url %>?section=pending_transfer_requests&status=all" class="text-blue-600 hover:text-blue-800 text-sm font-medium">
-                                    View All Transfer Requests &rarr;
-                                </a>
-                            </div>
-                        </div>
-                    % }
+        <!-- Approval queue: refund and change requests waiting for an admin -->
+        <div class="mb-8" id="approval-queue">
+            <div class="dashboard-card">
+                <div class="dashboard-card-header">
+                    <h3>Requests Waiting for You</h3>
+                    <span class="badge <%= $overview_stats->{pending_requests} ? 'badge-red' : 'badge-gray' %>"><%= $overview_stats->{pending_requests} %> pending</span>
                 </div>
+                <div class="dashboard-card-content">
+                    <div id="pending-requests-content">
+                        %= include 'admin-dashboard/pending_requests'
+                    </div>
+                </div>
+                % if ( ( ( stash('current_user') || {} )->{role} // '' ) eq 'admin' ) {
+                    <div class="dashboard-card-footer">
+                        <a href="/entitlement-decision">Open the approval queue &rarr;</a>
+                    </div>
+                % }
             </div>
-        % }
+        </div>
 
         <!-- Main Content Grid -->
         <div class="dashboard-grid">
@@ -328,7 +307,7 @@
                                     <%= sprintf("%.0f", $alert->{utilization_rate}) %>% full
                                 </span>
                                 <div class="alert-count">
-                                    <%= $alert->{enrolled_count} %>/<%= $alert->{capacity} %> enrolled
+                                    <%= $alert->{enrolled_count} %>/<%= $alert->{capacity} %> held
                                 </div>
                             </div>
                         </div>
@@ -397,7 +376,7 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="<%= static_url %>/js/vendor/chart.umd.min.js"></script>
 <script>
 // Chart initialization
 let enrollmentChart;

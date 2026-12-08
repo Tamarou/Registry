@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Anonymous signup must not be an unbounded schema-clone and subdomain-claim machine.
-# ABOUTME: The card was the only thing bounding it (#362); dropping it (#365) left nothing (#438).
+# ABOUTME: One studio per IP per rolling 24 hours, a settable row; production only (#438).
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -30,8 +30,10 @@ defer { done_testing };
 
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::Helpers;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowSteps::TenantPayment;
+use Registry::DAO::PlatformSetting;
 
 my $t_db = Test::Registry::DB->new;
 my $dao  = $t_db->db;
@@ -42,42 +44,136 @@ $dao->import_workflows(['workflows/tenant-signup.yml']);
 
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper( dao => sub { $dao } );
+# Production marks the session cookie Secure, which the jar sends only over https.
+$t->ua->server->url('https');
 $dao->current_tenant('registry');
 
-my $LIMIT = Registry::DAO::WorkflowSteps::TenantPayment->PROVISIONINGS_PER_HOUR;
-cmp_ok $LIMIT, '>', 0, "there is an hourly provisioning limit ($LIMIT)";
+my $PER_IP_MSG = 'A studio has already been created from this connection today. '
+    . 'Please try again tomorrow, or contact support if you need more than one set up.';
+
+my $step = Registry::DAO::WorkflowSteps::TenantPayment->new(
+    id => 1, slug => 'review', workflow_id => 1, description => 'probe',
+    class => 'Registry::DAO::WorkflowSteps::TenantPayment',
+);
+my $probe_run = Registry::DAO::Workflow->create( $db, {
+    name => 'Limit Probe', slug => "limit-probe-$$",
+    description => 'Holds a run whose address the probes change',
+} )->new_run($db);
+
+# What the step says to a signup from $ip right now, or undef.
+sub verdict ($ip) {
+    $probe_run->update_data( $db, { __remote_address => $ip } );
+    return $step->_provisioning_rate_limited( $db, $probe_run );
+}
+
+# Standing in for earlier signups, which is legitimate: created_from_ip and
+# created_at are written by shipped code (the subtests below prove it).
+my $filler = 0;
+sub seed ( $ip, $hours_ago = 0 ) {
+    $filler++;
+    $db->query(
+        q{INSERT INTO registry.tenants (name, slug, created_from_ip, created_at)
+          VALUES (?, ?, ?, now() - ? * interval '1 hour')},
+        "Filler $filler", "filler_$filler", $ip, $hours_ago );
+}
+
+# A new day: every earlier signup is old news, and the setting is unset.
+sub new_day {
+    $db->query( q{UPDATE registry.tenants SET created_at = now() - interval '3 days'
+                   } );
+    $db->query( q{UPDATE registry.platform_settings SET value = NULL
+                   WHERE key = 'signups_per_ip_per_day'} );
+}
+
+sub warnings_from ($code) {
+    my @w;
+    local $SIG{__WARN__} = sub { push @w, @_ };
+    $code->();
+    return @w;
+}
 
 # The guard has to be off outside production, or the e2e suite cannot run -- and
 # a guard that is off everywhere it is tested is not tested at all. Both halves
 # are asserted: this file forces production mode above, and the check below
 # proves that is what makes the difference.
 subtest 'the limit applies in production and nowhere else' => sub {
-    my $step = Registry::DAO::WorkflowSteps::TenantPayment->new(
-        id => 1, slug => 'review', workflow_id => 1, description => 'probe',
-        class => 'Registry::DAO::WorkflowSteps::TenantPayment',
-    );
+    new_day();
+    seed('198.51.100.7');
 
-    my $workflow = Registry::DAO::Workflow->create( $db, {
-        name => 'Limit Mode Probe', slug => "limit-mode-$$",
-        description => 'Holds a run with a full window',
-    } );
-    my $run = $workflow->new_run($db);
-    $run->update_data( $db, { __remote_address => '198.51.100.7' } );
-
-    for my $i ( 1 .. $LIMIT ) {
-        $db->query(
-            'INSERT INTO registry.tenants (name, slug, created_from_ip) VALUES (?, ?, ?)',
-            "Mode Filler $i", "mode_filler_$i", '198.51.100.7' );
-    }
-
-    ok $step->_provisioning_rate_limited( $db, $run ),
-        'a full window is refused in production';
+    is verdict('198.51.100.7'), $PER_IP_MSG, 'a used-up address is refused in production';
 
     {
         local $ENV{MOJO_MODE} = 'development';
-        ok !$step->_provisioning_rate_limited( $db, $run ),
+        ok !verdict('198.51.100.7'),
             'and not refused in development, where bursts are legitimate';
     }
+};
+
+subtest 'one studio per address per day; another address is unaffected' => sub {
+    new_day();
+    ok !verdict('198.51.100.1'), 'the first signup from an address is allowed';
+    seed('198.51.100.1');
+    is verdict('198.51.100.1'), $PER_IP_MSG, 'the second from the same address is refused';
+    ok !verdict('198.51.100.2'), 'a different address is allowed';
+};
+
+subtest 'a studio created more than 24 hours ago does not count' => sub {
+    new_day();
+    seed( '198.51.100.3', 25 );
+    ok !verdict('198.51.100.3'), 'an address that signed up 25 hours ago may sign up again';
+
+    seed( '198.51.100.4', 23 );
+    is verdict('198.51.100.4'), $PER_IP_MSG, 'but one that signed up 23 hours ago may not';
+};
+
+subtest 'the setting changes the number' => sub {
+    new_day();
+    Registry::DAO::PlatformSetting->set( $db, 'signups_per_ip_per_day', '2' );
+    seed('192.0.2.9');
+    ok !verdict('192.0.2.9'), 'a second from one address is allowed when the limit is 2';
+    seed('192.0.2.9');
+    is verdict('192.0.2.9'), $PER_IP_MSG, 'and the third is refused';
+
+    new_day();
+    Registry::DAO::PlatformSetting->set( $db, 'signups_per_ip_per_day', '0' );
+    is verdict('192.0.2.50'), $PER_IP_MSG, '0 means no signups at all, not "not set"';
+};
+
+subtest 'a setting that is not a number warns and falls back to the default' => sub {
+    new_day();
+    Registry::DAO::PlatformSetting->set( $db, 'signups_per_ip_per_day', '1 or so' );
+
+    my $got;
+    my @w = warnings_from( sub { $got = verdict('203.0.113.1') } );
+    ok !$got, 'it does not close signup: an address with no studio today is let through';
+    is scalar @w, 1, 'with one warning' or diag @w;
+    like $w[0], qr/signups_per_ip_per_day is '1 or so', which is not a number of studios; using 1/,
+        'that names the key, the value and the default';
+
+    seed('203.0.113.1');
+    @w = warnings_from( sub { $got = verdict('203.0.113.1') } );
+    is $got, $PER_IP_MSG, 'and the default of 1 applies to an address that has one';
+    is scalar @w, 1, 'warning again' or diag @w;
+    new_day();
+};
+
+# Two signups from one address racing for its one place must not both count
+# before either has inserted: inside a transaction the check holds an advisory lock until commit,
+# so a second connection cannot take it (and so cannot count) until then.
+subtest 'inside a transaction the check serializes signups' => sub {
+    require Mojo::Pg;
+    new_day();
+    my $other = Mojo::Pg->new( $t_db->uri )->db;
+    my $try   = q{SELECT pg_try_advisory_xact_lock(hashtext('registry.signup-limit:198.51.100.60')) AS got};
+
+    my $tx = $db->begin;
+    verdict('198.51.100.60');
+    my $got = do { my $o = $other->begin; $other->query($try)->hash->{got} };
+    ok !$got, 'another connection cannot take the signup lock while a check is in a transaction';
+    undef $tx;    # leaving scope rolls back
+
+    $got = do { my $o = $other->begin; $other->query($try)->hash->{got} };
+    ok $got, 'and can once that transaction ends';
 };
 
 # Walks the whole funnel over HTTP and returns the review URL.
@@ -109,7 +205,7 @@ sub sign_up ( $name, %extra ) {
     my $review = $t->tx->res->headers->location;
     $t->get_ok($review)->status_is(200);
 
-    $t->post_ok( $review => form => { terms_accepted => 1 } );
+    $t->post_ok( $review => form => { terms_accepted => 1, offer_version => platform_solo_offer_version_id($db) } );
     return $review;
 }
 
@@ -127,6 +223,7 @@ sub tenant_row ($name) {
 my $REAL_IP = '127.0.0.1';
 
 subtest 'a provisioned tenant records the address it came from' => sub {
+    new_day();
     sign_up('Rate Recorded Studio');
 
     my $row = tenant_row('Rate Recorded Studio');
@@ -138,6 +235,7 @@ subtest 'a provisioned tenant records the address it came from' => sub {
 # The whole mechanism turns on the address being the server's, not the caller's.
 subtest 'the address cannot be chosen by the client' => sub {
     my $planted = '203.0.113.9';
+    new_day();
 
     # Both spellings: the flat key, and the bracketed form that used to survive
     # _apply_server_owned_data and get rebuilt downstream by expand_form_params.
@@ -152,36 +250,19 @@ subtest 'the address cannot be chosen by the client' => sub {
         'the connection address is recorded, not the one the client named';
 };
 
-subtest 'provisioning is refused past the hourly limit' => sub {
-    # Test::Mojo connects from the loopback address, which is what the earlier
-    # subtests recorded, so fill the window on that one.
-    my $ip = tenant_row('Rate Recorded Studio')->{ip};
-    ok $ip, "filling the window for $ip";
-
-    my $already = $db->query(
-        q{SELECT count(*) AS n FROM registry.tenants
-           WHERE created_from_ip = ? AND created_at > now() - interval '1 hour'},
-        $ip )->hash->{n};
-
-    # Seeded directly, which is legitimate here: created_from_ip is written by
-    # shipped code -- the subtest above proves it -- so this is standing in for
-    # earlier signups, not for a state the product cannot reach.
-    for my $i ( $already .. $LIMIT ) {
-        $db->query(
-            'INSERT INTO registry.tenants (name, slug, created_from_ip) VALUES (?, ?, ?)',
-            "Filler $i", "filler_$i", $ip );
-    }
+subtest 'a second signup from one address is refused at the commit' => sub {
+    new_day();
+    sign_up('Rate First Studio');
+    ok tenant_row('Rate First Studio'), 'the first studio is created';
 
     my $review = sign_up('Rate Refused Studio');
-
-    ok !tenant_row('Rate Refused Studio'),
-        'no tenant is created once the window is full';
+    ok !tenant_row('Rate Refused Studio'), 'no second tenant is created';
 
     # A refused step flashes its errors and redirects back, so the message is on
     # the page the applicant lands on rather than in the POST response.
     $t->status_is(302);
     $t->get_ok($review)->status_is(200)
-      ->content_like( qr/Too many organizations/i,
+      ->content_like( qr/A studio has already been created from this connection today/,
           'and the applicant is told why, rather than seeing a dead button' );
 };
 

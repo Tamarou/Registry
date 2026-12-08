@@ -30,6 +30,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     # wants to record when, and because "active" as a flag invites being read as
     # "logged in".
     field $deactivated_at :param :reader = undef;
+    # May this staff member see the studio's money? Read through Tenant->can_see_finances,
+    # which is the only thing that should decide; set through set_finances.
+    field $finances :param :reader = 0;
 
     sub table { 'users' }
 
@@ -201,8 +204,8 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                 croak "Username is too long (maximum 255 characters)";
             }
             
-            # Start transaction for atomic insert
-            my $tx = $db->begin;
+            # Atomic insert, joining the caller's transaction (signup's) if any
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
             
             # Insert into users table (potentially schema-qualified)
             my $result = $db->insert( $users_table, \%user_data, { returning => '*' } );
@@ -216,7 +219,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                 $profile = $db->insert( $profiles_table, \%profile_data, { returning => '*' } )->hash;
             }
             
-            $tx->commit;
+            $tx->commit if $tx;
             
             # Combine the data for the object
             my %combined_data = ( $user->%*, $profile->%* );
@@ -238,9 +241,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     method is_active { !defined $deactivated_at }
 
     # Revoke every way in. Deactivation rather than deletion, and not by choice:
-    # events.teacher_id and attendance_records.marked_by are NOT NULL references
-    # to this row, so the register that says who marked it is what holds a departed
-    # teacher's account in place. Deleting would either be refused or destroy the
+    # events.teacher_id is a NOT NULL reference and entitlement_uses.recorded_by
+    # a reference to this row, so the register that says who marked it is what holds
+    # a departed teacher's account in place. Deleting would either be refused or destroy the
     # audit trail, and the trail is the more important of the two.
     #
     # Refuses two cases that would lock a tenant out of itself, because both are
@@ -283,7 +286,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     # user_type could be set when an account was created and never again: no
     # screen, no route, no DAO path (#424). Promoting a teacher to administrator,
     # or de-privileging someone who has left without deleting the account and
-    # orphaning events.teacher_id and attendance_records.marked_by, both needed
+    # orphaning events.teacher_id and entitlement_uses.recorded_by, both needed
     # database access.
     #
     # The guards mirror deactivate's, because the failure modes are the same
@@ -314,9 +317,14 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         croak 'You cannot change your own role'
             if defined $acting_id && $acting_id eq $id;
 
+        # The role that decides anything here is this tenant's: the membership
+        # role where the account has one (ADR 005, ruling 4), the local
+        # user_type for an account that lives only in this tenant.
+        my $current = $self->_role_of( $db, $id ) // $user_type;
+
         # Idempotent, and checked before the privilege gate: re-asserting the
         # role an account already has is not a grant.
-        return $self if $new_type eq $user_type;
+        return $self if $new_type eq $current;
 
         if ( $new_type eq 'admin' ) {
             my $acting_type = $self->_role_of( $db, $acting_id );
@@ -324,30 +332,67 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                 unless ( $acting_type // '' ) eq 'admin';
         }
 
-        if ( $user_type eq 'admin' && $self->is_active ) {
-            my $other_admins = $db->query(
-                q{SELECT COUNT(*) FROM users
-                   WHERE user_type = 'admin' AND deactivated_at IS NULL AND id <> ?},
-                $id )->array->[0];
+        my $tenant = $db->query('SELECT current_schema()')->array->[0];
+
+        # Counted by the same rule: another active account whose role in this
+        # tenant is admin. A copy whose user_type says admin is not one unless
+        # its role here is.
+        if ( $current eq 'admin' && $self->is_active ) {
+            require Registry::DAO::Tenant;
+            my $other_admins = grep {
+                ( Registry::DAO::Tenant->role_in( $db, $tenant, $_ ) // '' ) eq 'admin'
+            } $db->query( q{SELECT id FROM users WHERE deactivated_at IS NULL AND id <> ?}, $id )
+                ->arrays->map( sub { $_->[0] } )->@*;
             croak 'Cannot demote the last active administrator'
                 unless $other_admins;
         }
 
         my $row = $db->query(
-            'UPDATE users SET user_type = ? WHERE id = ? RETURNING *',
-            $new_type, $id )->hash or return $self;
+            # Finances is a permission for staff: leaving the role takes it along, so a
+            # later promotion back to staff does not hand the money back unasked.
+            'UPDATE users SET user_type = ?, finances = (finances AND ? = \'staff\') WHERE id = ? RETURNING *',
+            $new_type, $new_type, $id )->hash or return $self;
+
+        # And the membership, which is what authority reads.
+        $db->query( <<~'SQL', $new_type, $id, $tenant );
+            UPDATE registry.tenant_users tu
+               SET role = ?
+              FROM registry.tenants t
+             WHERE tu.tenant_id = t.id AND tu.user_id = ? AND t.slug = ?
+            SQL
 
         return __CLASS__->new(%$row);
     }
 
-    # The acting user's role read from the row, not from the session. A session
+    # Lets an administrator grant or revoke a staff member's view of the money.
+    # The flag is this studio's own,
+    # so a staff member the studio created, with no membership row, can hold it.
+    # Revoking is allowed whatever the target is, so a role change away from staff
+    # can always be followed by taking the permission back.
+    method set_finances ( $db, $on, $acting_user ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $acting_id = blessed($acting_user) ? $acting_user->id : ref $acting_user ? $acting_user->{id} : $acting_user;
+
+        croak 'Only an administrator can grant or revoke finances'
+            unless ( $self->_role_of( $db, $acting_id ) // '' ) eq 'admin';
+        croak 'Finances is a permission for staff'
+            if $on && ( $self->_role_of( $db, $id ) // '' ) ne 'staff';
+
+        my $row = $db->query( 'UPDATE users SET finances = ? WHERE id = ? RETURNING *',
+            $on ? 1 : 0, $id )->hash or return $self;
+        return __CLASS__->new(%$row);
+    }
+
+    # The acting user's role read from the data, not from the session. A session
     # carries whatever it was given; the privilege gate has to turn on what the
-    # database says the caller is.
+    # database says the caller is -- in the tenant this handle is scoped to,
+    # which is their membership's role there (ADR 005, ruling 4), not their
+    # global user_type.
     method _role_of ( $db, $acting_id ) {
         return undef unless defined $acting_id;
-        my $row = $db->query(
-            'SELECT user_type FROM users WHERE id = ?', $acting_id )->hash;
-        return $row && $row->{user_type};
+        require Registry::DAO::Tenant;
+        my $tenant = $db->query('SELECT current_schema()')->array->[0];
+        return Registry::DAO::Tenant->role_in( $db, $tenant, $acting_id );
     }
 
     # Clears the invite_pending flag, once an invitation has actually been sent.

@@ -1,4 +1,4 @@
--- ABOUTME: Verify payments and payment_items carry integer cents, in every schema.
+-- ABOUTME: Verify payments carries integer cents, in every schema.
 -- ABOUTME: A tenant left on the dollars column would charge in the wrong units.
 
 -- Verify registry:payments-amount-cents on pg
@@ -10,7 +10,8 @@ DECLARE
     s name;
     t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['payments', 'payment_items'] LOOP
+    -- payment_items is gone (drop-old-after-school-tables); payments is what is left to check.
+    FOREACH t IN ARRAY ARRAY['payments'] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM information_schema.columns
              WHERE table_schema = 'registry' AND table_name = t
@@ -33,7 +34,7 @@ BEGIN
             SELECT 1 FROM information_schema.schemata WHERE schema_name = s
         );
 
-        FOREACH t IN ARRAY ARRAY['payments', 'payment_items'] LOOP
+        FOREACH t IN ARRAY ARRAY['payments'] LOOP
             IF NOT EXISTS (
                 SELECT 1 FROM information_schema.columns
                  WHERE table_schema = s AND table_name = t

@@ -42,14 +42,14 @@ For organizations that prefer a managed solution:
 
 **Benefits:**
 - **Worry-Free**: Fully managed hosting, maintenance, and updates
-- **Quick Setup**: Get started in minutes with 30-day free trial
+- **Quick Setup**: Get started in minutes, with no card required
 - **24/7 Support**: Email support and 99.9% uptime SLA
 - **Automatic Backups**: Daily backups and disaster recovery
 - **SSL & Security**: Enterprise-grade security included
 
-**Pricing:** $200/month with 30-day free trial
+**Pricing:** Solo -- $0 a month plus 2.5% of each sale
 
-[Start Free Trial](https://registry-demo.onrender.com) • [View Documentation](DEPLOYMENT.md)
+[Get Started](https://registry-demo.onrender.com) • [View Documentation](DEPLOYMENT.md)
 
 ### Understanding Registry
 
@@ -120,7 +120,20 @@ Registry is production-ready with the following features implemented:
 - **User Journey Tests**: Complete user story validation from registration to completion
 
 #### Production Checklist
-- [ ] Set environment variables: `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`
+- [ ] Set environment variables: `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`,
+      `STRIPE_CONNECT_WEBHOOK_SECRET` (the Connect webhook endpoint's own
+      signing secret),
+      and the platform's own Stripe account: `PLATFORM_STRIPE_ACCOUNT_ID`
+      (`acct_...`) and `PLATFORM_STRIPE_READY` (`true`/`false`), and
+      `PLATFORM_ADMIN_EMAIL`, the address of the platform tenant's first
+      admin, who signs in by magic link to it. The entrypoint's
+      `./registry platform bootstrap` writes these onto the `registry`
+      tenant and its admin and refuses a production boot without them (see
+      DEPLOYMENT.md).
+      `STRIPE_SECRET_KEY` is required to take any priced payment: without
+      it, or when the selling tenant's Stripe account is not ready, a priced
+      cart is refused with a message to the user and nothing is enrolled;
+      only a $0 cart completes without Stripe.
 - [ ] Configure email delivery: set `POSTMARK_SERVER_TOKEN` in the
       Render dashboard (sync: false in render.yaml). Notifications route
       through Postmark's SMTP relay when this is present; the address in

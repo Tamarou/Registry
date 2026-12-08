@@ -19,14 +19,15 @@ $ENV{DB_URL} = $test_db->uri;
 my $t = Test::Registry::Mojo->new('Registry');
 
 subtest "AdminDashboard controller has only data retrieval methods" => sub {
-    plan tests => 4;
+    plan tests => 5;
 
-    # Verify data retrieval methods exist
-    ok(Registry::Controller::AdminDashboard->can('pending_drop_requests'), 'AdminDashboard has pending_drop_requests method');
-    ok(Registry::Controller::AdminDashboard->can('pending_transfer_requests'), 'AdminDashboard has pending_transfer_requests method');
+    # One queue of requests waiting for a decision; the drop and transfer queues are gone.
+    ok(Registry::Controller::AdminDashboard->can('pending_requests'), 'AdminDashboard has pending_requests method');
+    ok(!Registry::Controller::AdminDashboard->can('pending_drop_requests'), 'the drop request queue is removed');
+    ok(!Registry::Controller::AdminDashboard->can('pending_transfer_requests'), 'the transfer request queue is removed');
 
     # Verify action methods were removed (delegated to workflows)
-    ok(!Registry::Controller::AdminDashboard->can('process_drop_request'), 'AdminDashboard process_drop_request method removed (delegated to workflow)');
+    ok(!Registry::Controller::AdminDashboard->can('process_drop_request'), 'AdminDashboard process_drop_request method removed (decisions are the entitlement-decision workflow)');
 
     # index rendered admin_dashboard/index and had no route at all. Asserting it
     # existed is what kept it, and the whole template tree it pointed at, alive:
@@ -40,26 +41,17 @@ subtest "Admin dashboard routes redirect to workflows" => sub {
     # Test that admin dashboard route redirects to admin-dashboard workflow
     $t->get_ok('/admin/dashboard');
 
-    # Test that admin action routes redirect to admin approval workflows
-    $t->post_ok('/admin/dashboard/process_drop_request', form => {
-        drop_request_id => 'test-123',
-        action => 'approve',
-        admin_notes => 'Test approval'
-    });
-
-    $t->post_ok('/admin/dashboard/process_transfer_request', form => {
-        transfer_request_id => 'test-456',
-        action => 'deny',
-        admin_notes => 'Test denial'
-    });
+    # Decisions are the entitlement-decision workflow's; the old per-kind action routes are gone.
+    $t->post_ok('/admin/dashboard/process_drop_request', form => { action => 'approve' })->status_is(404);
 };
 
 
 subtest "Admin workflow architecture validation" => sub {
-    plan tests => 3;
+    plan tests => 4;
 
-    # Verify admin workflow files exist
+    # Verify admin workflow files exist, and the retired approval workflows do not
     ok(-f 'workflows/admin-dashboard.yml', 'Admin dashboard workflow exists');
-    ok(-f 'workflows/admin-drop-approval.yml', 'Admin drop approval workflow exists');
-    ok(-f 'workflows/admin-transfer-approval.yml', 'Admin transfer approval workflow exists');
+    ok(-f 'workflows/entitlement-decision.yml', 'Entitlement decision workflow exists');
+    ok(!-e 'workflows/admin-drop-approval.yml', 'Admin drop approval workflow is retired');
+    ok(!-e 'workflows/admin-transfer-approval.yml', 'Admin transfer approval workflow is retired');
 };

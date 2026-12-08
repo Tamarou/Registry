@@ -1,4 +1,4 @@
-// ABOUTME: Playwright smoke test for the Stripe payment happy path in a tenant registration workflow.
+// ABOUTME: Playwright smoke test for the Stripe payment happy path in a tenant's session-checkout workflow.
 // ABOUTME: Self-skips without STRIPE_SECRET_KEY; live run requires pk_test_ STRIPE_PUBLISHABLE_KEY.
 
 const { test, expect } = require('./fixtures/base');
@@ -23,7 +23,7 @@ function seedPaymentData(testDB) {
         REGISTRY_STRIPE_KEEP_ACCOUNTS: '1',
       },
       encoding: 'utf8',
-      timeout: 150000,   // ready_account() polls Stripe for up to 90 s
+      timeout: 240000,   // ready_account() polls Stripe for up to 180 s
     }
   ).trim();
 
@@ -65,9 +65,11 @@ test.describe('Payment happy path', () => {
   });
 
   // Run serially -- the single test is inherently sequential.
-  test.describe.configure({ mode: 'serial', timeout: 180000 });
+  // Seeding may wait up to 240 s for Stripe to enable charges, and the
+  // browser leg's own waits add about 150 s more.
+  test.describe.configure({ mode: 'serial', timeout: 420000 });
 
-  test('card payment charges Stripe and creates an enrollment in the tenant schema',
+  test('card payment charges Stripe and books the child in the tenant schema',
     async ({ registryPage, testDB }) => {
       // Self-skip unless BOTH keys are test keys -- the same predicate
       // global-setup.js uses to decide what the server may see.
@@ -89,11 +91,27 @@ test.describe('Payment happy path', () => {
 
       // -----------------------------------------------------------------------
       // 1. Provision test data (Connect-ready tenant, $150 session, parent/child,
-      //    pre-seeded workflow run already at the session-selection step so
-      //    next_step() returns payment).
+      //    session-checkout run with the child's seat held, so next_step()
+      //    returns payment).
       // -----------------------------------------------------------------------
+      // What the browser saw, for the step-6 failure message: the card form
+      // has failed to mount in CI with no other sign, and a Content-Security-
+      // Policy refusal or a Stripe.js error shows only in the browser.
+      // Redacted: Stripe's request URLs carry the PaymentIntent client_secret.
+      const redact = (s) => String(s)
+        .replace(/(client_secret|payment_intent_client_secret)=[^&\s"']+/g, '$1=[redacted]')
+        .replace(/\b(pi_[A-Za-z0-9]+)_secret_[A-Za-z0-9]+/g, '$1_secret_[redacted]')
+        .replace(/\b(pk|sk|rk)_(test|live)_[A-Za-z0-9]+/g, '$1_$2_[redacted]');
+      const browserLog = [];
+      registryPage.on('console', (m) => {
+        if (['error', 'warning'].includes(m.type())) browserLog.push(`console.${m.type()}: ${redact(m.text())}`);
+      });
+      registryPage.on('pageerror', (e) => browserLog.push(`pageerror: ${redact(e.message)}`));
+      registryPage.on('requestfailed', (r) =>
+        browserLog.push(`requestfailed: ${redact(r.url())} (${r.failure() && r.failure().errorText})`));
+
       const data = seedPaymentData(testDB);
-      const { tenant_slug, run_id, session_id, child_id, parent } = data;
+      const { tenant_slug, run_id, child_id, parent } = data;
       seededConnectAccount = data.connect_account;
 
       // -----------------------------------------------------------------------
@@ -116,29 +134,23 @@ test.describe('Payment happy path', () => {
 
       // -----------------------------------------------------------------------
       // 4. Navigate directly to the pre-seeded run's payment step.
-      //    The run already has user_id, children, session_selections, and
-      //    enrollment_items populated, and latest_step_id = session-selection,
+      //    The run already holds the child's seat and owes the cart's charge,
       //    so next_step() returns payment.
       // -----------------------------------------------------------------------
-      await registryPage.goto(`/summer-camp-registration/${run_id}/payment`);
+      await registryPage.goto(`/session-checkout/${run_id}/payment`);
       await registryPage.waitForLoadState('networkidle');
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-      // Page should show the Registration Summary with the $150 total.
+      // Page should show the cart's one charge, $150.
       await expect(registryPage.locator('body')).toContainText(/150/);
 
       // -----------------------------------------------------------------------
-      // 5. Submit the agreeTerms form to trigger Stripe intent creation.
+      // 5. Submit the pay form to trigger Stripe intent creation.
       //    The server responds inline (stay path) with the Stripe Payment Element.
       // -----------------------------------------------------------------------
-      const agreeCheckbox = registryPage.locator('input[name="agreeTerms"]');
-      await expect(agreeCheckbox).toBeVisible({ timeout: 10000 });
-      await agreeCheckbox.check();
-
-      // The submit button is enabled by JS only after the checkbox is checked.
-      const submitBtn = registryPage.locator('#agreement-submit');
-      await expect(submitBtn).toBeEnabled({ timeout: 5000 });
-      await submitBtn.click();
+      const payBtn = registryPage.locator('#workflow-content form button[type="submit"]').first();
+      await expect(payBtn).toBeVisible({ timeout: 10000 });
+      await payBtn.click();
       await registryPage.waitForLoadState('networkidle', { timeout: 20000 });
 
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
@@ -147,7 +159,36 @@ test.describe('Payment happy path', () => {
       // 6. Wait for the Stripe Payment Element iframe to mount inside #payment-element.
       //    Stripe.js loads asynchronously; allow up to 30 s.
       // -----------------------------------------------------------------------
-      await registryPage.waitForSelector('#payment-element iframe', { timeout: 30000 });
+      try {
+        await registryPage.waitForSelector('#payment-element iframe', { timeout: 30000 });
+      } catch (err) {
+        const page = await registryPage.evaluate(() => ({
+          stripeLoaded: typeof window.Stripe,
+          paymentElement: (document.querySelector('#payment-element') || {}).outerHTML || '(no #payment-element)',
+          url: location.pathname,
+          // The step answers a refusal or a failed intent with an error and
+          // no card form; the page's own words say which.
+          text: (document.querySelector('main') || document.body).innerText.replace(/\s+/g, ' ').trim(),
+        }));
+        const csp = await registryPage.evaluate(async () =>
+          (await fetch(location.href, { method: 'HEAD' })).headers.get('content-security-policy'));
+        console.log([
+          'Payment Element did not mount. What the browser saw:',
+          `  typeof window.Stripe: ${page.stripeLoaded}`,
+          `  #payment-element: ${redact(page.paymentElement).slice(0, 500)}`,
+          `  Content-Security-Policy: ${csp}`,
+          `  page: ${page.url}`,
+          `  page text: ${redact(page.text).slice(0, 1200)}`,
+          ...(browserLog.length ? browserLog.map((l) => `  ${l}`) : ['  (no console errors, page errors or failed requests)']),
+        ].join('\n'));
+        throw err;
+      }
+
+      // The intent is a direct charge on the tenant's account, so Stripe.js
+      // must be initialised on that account or it cannot confirm the intent.
+      expect(await registryPage.content(),
+        'Stripe.js is initialised on the seeded connected account'
+      ).toContain(`{ stripeAccount: "${seededConnectAccount}" }`);
 
       // -----------------------------------------------------------------------
       // 7. Fill the Stripe test card (4242... instant approval, no 3DS) inside
@@ -168,8 +209,12 @@ test.describe('Payment happy path', () => {
       // The postal code renders once the card number is recognised, so it needs
       // a wait rather than a visibility probe. Required, not optional: treating
       // it as optional is what let an unfilled field reach Stripe unnoticed.
+      // The Element guesses the country from the browser's location, so a
+      // runner it places in Canada asked for a Canadian postal code and
+      // reformatted '10001' as '100 01'. Choose the country the ZIP belongs to.
       const postalCode = stripeFrame.locator('input[name="postalCode"]');
       await expect(postalCode).toBeVisible({ timeout: 15000 });
+      await stripeFrame.locator('select[name="country"]').selectOption('US');
       await postalCode.fill('10001');
       await expect(postalCode).toHaveValue('10001');
 
@@ -180,68 +225,43 @@ test.describe('Payment happy path', () => {
       //    which triggers handle_payment_callback and advances the run to
       //    'complete'.
       // -----------------------------------------------------------------------
-      await registryPage.locator('#submit').click();
+      await registryPage.locator('#payment-form button[type="submit"]').click();
 
-      // The confirm ends in one of two places: the completion page, or the
-      // payment page with #payment-error shown. Wait for whichever arrives.
-      // networkidle cannot tell them apart and timed out on its own when the
-      // card was refused, since a refusal never navigates.
-      // Matched on the completion page's OWN container, not on body text. The
+      // The confirm ends on the booked page. Wait for it by its own heading:
+      // networkidle cannot tell a booking from a refused card, which never
+      // navigates.
+      // Matched on the booked page's OWN heading, not on body text. The
       // workflow progress indicator renders every step's name into its shadow
-      // DOM, and Playwright's text engine pierces shadow DOM -- so
-      // body:has-text("Registration Complete") matches the PAYMENT page, whose
-      // indicator names summer-camp's `complete` step. The wait then resolved
-      // before Stripe had redirected anywhere.
+      // DOM, and Playwright's text engine pierces shadow DOM -- so a bare
+      // "Booked" matches the PAYMENT page too.
       await expect(
-        registryPage.locator('#payment-error:visible, .success-message')
-      ).toBeVisible({ timeout: 30000 });
+        registryPage.locator('#workflow-content h2:has-text("You are booked")')
+      ).toBeVisible({ timeout: 45000 });
 
       // -----------------------------------------------------------------------
-      // 9. Assert the workflow reached the completion page.
+      // 9. Assert the workflow reached the booked page.
       // -----------------------------------------------------------------------
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
-      // Stripe reports a refused card on the payment page itself. Say so here
-      // rather than letting it surface as a missing enrollment twenty lines on.
-      // Asserted on the element's visibility: the error box is always in the
-      // DOM, so body text contains "Payment Error" whether or not it is shown.
-      await expect(registryPage.locator('#payment-error')).toBeHidden();
-
-      // Name the completion page, and name it by something only that page can
-      // produce. Two false positives of the same shape have now been fixed
-      // here: a bare "complete", which the payment page's own copy contains
-      // ("redirected to a secure payment form to complete your registration"),
-      // and body text matching "Registration Complete", which the progress
-      // indicator supplies on every workflow page from the step list.
-      //
-      // .success-message is the completion template's own container, and that
-      // page renders on layouts/default, so it carries no indicator at all. The
-      // heading distinguishes a seat from a waitlist place, which a parent who
-      // has just paid very much cares about.
-      await expect(registryPage.locator('.success-message h2')).toHaveText(
-        /Registration Complete/i,
-        { timeout: 15000 }
-      );
-
       // -----------------------------------------------------------------------
-      // 10. Assert via psql that an active enrollment row exists in the TENANT
-      //     schema (mirrors the DB assertion pattern in tenant-signup.spec.js).
+      // 10. Assert via psql that an active booking (entitlement) exists in the
+      //     TENANT schema for the child (mirrors the DB assertion pattern in
+      //     tenant-signup.spec.js).
       // -----------------------------------------------------------------------
       const dbUrl = testDB.dbUrl;
 
-      const enrollmentCheck = spawnSync('psql', [
+      const bookingCheck = spawnSync('psql', [
         dbUrl, '-t', '-A',
         '-c',
-        `SELECT COUNT(*) FROM "${tenant_slug}".enrollments`
-        + ` WHERE family_member_id = '${child_id}'`
-        + `   AND session_id = '${session_id}'`
-        + `   AND status = 'active'`,
+        `SELECT COUNT(*) FROM "${tenant_slug}".entitlements`
+        + ` WHERE holder_family_member_id = '${child_id}'`
+        + `   AND state = 'active'`,
       ], { cwd: process.cwd(), encoding: 'utf8' });
 
-      const enrollmentCount = parseInt(enrollmentCheck.stdout.trim(), 10);
+      const bookingCount = parseInt(bookingCheck.stdout.trim(), 10);
       expect(
-        enrollmentCount,
-        'active enrollment exists in tenant schema after payment'
+        bookingCount,
+        'active booking exists in tenant schema after payment'
       ).toBeGreaterThan(0);
     }
   );

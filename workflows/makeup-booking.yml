@@ -1,0 +1,26 @@
+# ABOUTME: Staff book a child's make-up class: find the child's credit, choose an occurrence it buys, book it.
+# ABOUTME: Parents call ahead and staff do the booking; the booking takes a seat like any other.
+
+name: Make-up Booking
+description: Book a child's make-up credit into a class occurrence
+slug: makeup-booking
+roles: [admin, staff]
+
+steps:
+  - slug: credit
+    label: Credit
+    description: Find a child and choose the make-up credit to spend
+    template: makeup-booking/credit
+    class: Registry::DAO::WorkflowSteps::ChooseMakeupCredit
+
+  - slug: occurrence
+    label: Class
+    description: Choose a class the credit buys, starting before the credit ends
+    template: makeup-booking/occurrence
+    class: Registry::DAO::WorkflowSteps::BookMakeup
+
+  - slug: done
+    label: Booked
+    description: The make-up class is booked
+    template: makeup-booking/done
+    class: Registry::DAO::WorkflowStep

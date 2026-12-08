@@ -5,13 +5,18 @@ use Object::Pad;
 
 class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Carp qw( croak );
+    use JSON::PP ();
     use Email::Simple;
+    use Encode ();
+    use MIME::QuotedPrint ();
     use Email::Sender::Simple qw(sendmail);
     use Email::Sender::Transport::SMTP;
     use Registry::Email::Template;
     
     field $id :param :reader;
-    field $user_id :param :reader;
+    field $user_id :param :reader = undef;    # none for a person with no account: see to_email
+    field $to_email :param :reader = undef;
+    field $to_name :param :reader = undef;
     field $type :param :reader;
     field $channel :param :reader;
     field $subject :param :reader;
@@ -25,10 +30,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     field $updated_at :param :reader;
     
     sub table { 'notifications' }
+
+    # Types an admin composes for many recipients; the bulk allowance counts these.
+    use constant BULK_TYPES => qw( message_announcement message_update );
+    sub is_bulk_type ( $class, $type ) { scalar grep { $_ eq ($type // '') } BULK_TYPES }
     
     ADJUST {
         # Validate type
-        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|domain_verified|domain_verification_failed)$/) {
+        unless ($type && $type =~ /^(attendance_missing|attendance_reminder|general|message_announcement|message_update|message_emergency|magic_link_login|magic_link_invite|email_verification|passkey_registered|passkey_removed|enrollment_confirmation|waitlist_joined|waitlist_offer|waitlist_expiration|waitlist_offered|waitlist_lapsed|signup_waitlist_joined|signup_place_offered|signup_place_lapsed|domain_verified|domain_verification_failed)$/) {
             croak "Invalid notification type: '$type' is not a recognized notification type";
         }
         
@@ -40,9 +49,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     
     sub create ($class, $db, $data) {
         # Validate required fields
-        for my $field (qw(user_id type channel subject message)) {
+        for my $field (qw(type channel subject message)) {
             croak "Missing required field: $field" unless $data->{$field};
         }
+        croak 'Missing required field: user_id or to_email' unless $data->{user_id} || $data->{to_email};
+        # These reach a mail header, from a public form: one plain address, a name with no control character.
+        croak "to_email is not one plain address: '$data->{to_email}'"
+            if defined $data->{to_email} && !plain_address( $data->{to_email} );
+        croak 'to_name has a control character' if defined $data->{to_name} && $data->{to_name} =~ /[[:cntrl:]]/;
         
         # Ensure metadata is a hash ref and encode as JSON
         $data->{metadata} //= {};
@@ -53,10 +67,34 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         $class->SUPER::create($db, $data);
     }
     
+    # Every active admin of the schema $db is bound to, told by email (the
+    # send_notifications drainer delivers it).
+    sub alert_admins ($class, $db, $subject, $message, $metadata = {}) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $admins = $db->query(
+            q{SELECT id FROM users WHERE user_type = 'admin' AND deactivated_at IS NULL})->hashes;
+        $class->create( $db, {
+            user_id => $_->{id}, type => 'general', channel => 'email',
+            subject => $subject, message => $message, metadata => {%$metadata},
+        } ) for @$admins;
+    }
+
+    # The platform's own admins, in registry, from whichever schema $db is
+    # bound to; told by email as alert_admins tells a tenant's.
+    sub alert_platform ($class, $db, $subject, $message, $metadata = {}) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( q{
+            INSERT INTO registry.notifications (user_id, type, channel, subject, message, metadata)
+            SELECT id, 'general', 'email', ?, ?, ?::jsonb FROM registry.users
+             WHERE user_type = 'admin' AND deactivated_at IS NULL
+        }, $subject, $message, { json => $metadata } );
+    }
+
     # Map notification type to email template name
     method _template_name_for_type {
         return 'attendance_alert'     if $type eq 'attendance_missing';
         return 'attendance_alert'     if $type eq 'attendance_reminder';
+        return 'message_notification' if $type eq 'general';
         return 'message_notification' if $type eq 'message_announcement';
         return 'message_notification' if $type eq 'message_update';
         return 'message_notification' if $type eq 'message_emergency';
@@ -67,9 +105,14 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 'passkey_removed'     if $type eq 'passkey_removed';
         return 'enrollment_confirmation' if $type eq 'enrollment_confirmation';
         return 'waitlist_joined'         if $type eq 'waitlist_joined';
+        return 'waitlist_offered'        if $type eq 'waitlist_offered';
+        return 'waitlist_lapsed'         if $type eq 'waitlist_lapsed';
+        return 'signup_waitlist_joined'  if $type eq 'signup_waitlist_joined';
+        return 'signup_place_offered'    if $type eq 'signup_place_offered';
+        return 'signup_place_lapsed'     if $type eq 'signup_place_lapsed';
         return 'domain_verified'            if $type eq 'domain_verified';
         return 'domain_verification_failed' if $type eq 'domain_verification_failed';
-        return '';  # general and unknown types use fallback
+        return '';  # unknown types use fallback
     }
 
     # Build template variables from notification data and user profile
@@ -85,11 +128,15 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 location   => $meta->{location_name}  || $meta->{location} || '',
             );
         }
-        if ($type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
+        # general: a subject and a message, which used to render as "No content available."
+        if ($type eq 'general' || $type eq 'message_announcement' || $type eq 'message_update' || $type eq 'message_emergency') {
             return (
                 name    => $name,
                 subject => $subject,
                 body    => $message,
+                # A payment or booking message can carry the link to act on it.
+                pay_link => $meta->{pay_link} // '',
+                run_url  => $meta->{run_url}  // '',
             );
         }
         if ($type eq 'magic_link_login' || $type eq 'magic_link_invite') {
@@ -120,10 +167,15 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'enrollment_confirmation') {
             return (
-                name       => $name,
-                event      => $meta->{event_name}    // '',
-                start_date => $meta->{start_date}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                first_day    => $meta->{first_day}     // '',
+                last_day     => $meta->{last_day}      // '',
+                amount       => $meta->{amount}        // '',
+                location     => $meta->{location_name} // '',
+                # A session cart's: each child's booking, in words.
+                lines      => ref $meta->{lines} eq 'ARRAY' ? $meta->{lines} : [],
             );
         }
         if ( $type eq 'domain_verified' || $type eq 'domain_verification_failed' ) {
@@ -140,15 +192,40 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         }
         if ($type eq 'waitlist_joined') {
             return (
-                name       => $name,
-                child_name => $meta->{child_name}    // '',
-                event      => $meta->{event_name}    // '',
-                location   => $meta->{location_name} // '',
+                name         => $name,
+                child_name   => $meta->{child_name}    // '',
+                session_name => $meta->{session_name}  // '',
+                location     => $meta->{location_name} // '',
                 # Only asserted where it is true. The same queueing point also
                 # serves a child demoted from a paid seat, whose parent WAS
                 # charged and is being refunded -- telling them nothing had been
                 # charged would be a lie in the one message they receive.
                 nothing_charged => $meta->{nothing_charged} ? 1 : 0,
+                position        => $meta->{position},
+            );
+        }
+        if ($type eq 'waitlist_offered') {
+            return (
+                name       => $name,
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
+                deadline     => $meta->{deadline}     // '',
+                run_url      => $meta->{run_url}      // '',
+            );
+        }
+        if ($type eq 'waitlist_lapsed') {
+            return (
+                name       => $name,
+                child_name   => $meta->{child_name}   // '',
+                session_name => $meta->{session_name} // '',
+            );
+        }
+        if ( $type =~ /^signup_(?:waitlist_joined|place_offered|place_lapsed)$/ ) {
+            return (
+                name        => $name,
+                studio_name => $meta->{studio_name} // '',
+                deadline    => $meta->{deadline}    // '',
+                place_url   => $meta->{place_url}   // '',
             );
         }
         return (name => $name);
@@ -213,12 +290,23 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     sub _display_phrase ($name) {
         return undef unless defined $name && length $name;
         return _encoded_header_text($name) if $name =~ /[^\x00-\x7F]/;
-        return $name unless $name =~ /["(),:;<>@\\\[\]]/;
+        # "=?" is quoted so a typed encoded-word shows as typed, not decoded by the reader.
+        return $name unless $name =~ /["(),:;<>@\\\[\]]|=\?/;
         ( my $quoted = $name ) =~ s/(["\\])/\\$1/g;
         return qq{"$quoted"};
     }
 
+    # One addr-spec with no comment, group, quoting or second address in it:
+    # what can sit inside <...> without breaking out of the header.
+    sub plain_address ($address) {
+        my $atext = q{[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]};
+        my $label = q{[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?};
+        return scalar $address =~ /\A$atext+(?:\.$atext+)*\@$label(?:\.$label)+\z/;
+    }
+
     sub _addressed ($name, $address) {
+        croak "not one plain address: '$address'" unless defined $address && plain_address($address);
+        croak 'name has a control character' if defined $name && $name =~ /[[:cntrl:]]/;
         my $phrase = _display_phrase($name);
         return defined $phrase ? sprintf( '%s <%s>', $phrase, $address ) : $address;
     }
@@ -226,6 +314,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     # Build a raw multipart/alternative MIME body string.
     # This avoids a dependency on Email::MIME which is not in cpanfile.
     method _build_mime_body ($boundary, $text_part, $html_part) {
+        # The parts say quoted-printable, so they are: a bare "=" (a link's "?place=...") would read as an escape.
+        ( $text_part, $html_part ) = map { MIME::QuotedPrint::encode_qp( Encode::encode( 'UTF-8', $_ ), "\r\n" ) } $text_part, $html_part;
         return join('',
             "--$boundary\r\n",
             "Content-Type: text/plain; charset=UTF-8\r\n",
@@ -247,11 +337,16 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     method send_email ($db) {
         return unless $channel eq 'email';
         return if $sent_at; # Already sent
+        # A caller's transaction would own the rollback of a failed send, and a
+        # SQL error in record would abort it. No caller sends inside one.
+        croak 'send_email cannot run inside a transaction' unless $db->dbh->{AutoCommit};
 
         try {
-            # Get user email from profile
-            my $user_profile = $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash;
-            croak "No email found for user $user_id" unless $user_profile && $user_profile->{email};
+            # Get user email from profile, or from the notification itself for a person with no account
+            my $user_profile = defined $user_id
+                ? $db->select('user_profiles', ['email', 'name'], { user_id => $user_id })->hash
+                : { email => $to_email, name => $to_name };
+            croak "No email found for user " . ( $user_id // $to_email ) unless $user_profile && $user_profile->{email};
 
             # Render HTML and plain-text versions via the template system
             my $tmpl_name = $self->_template_name_for_type;
@@ -274,7 +369,8 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                                                 $user_profile->{email} ),
                     From         => _addressed( $sender->{display_name},
                                                 $sender->{address} ),
-                    ( $sender->{reply_to}
+                    # billing_email is whatever the studio typed: used only if it is one plain address.
+                    ( defined $sender->{reply_to} && plain_address( $sender->{reply_to} )
                         ? ( 'Reply-To' => $sender->{reply_to} ) : () ),
                     Subject      => _encoded_header_text($subject),
                     'MIME-Version' => '1.0',
@@ -282,6 +378,31 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 ],
                 body => $self->_build_mime_body($boundary, $rendered->{text}, $rendered->{html}),
             );
+
+            # The use and sent_at commit together, and are written BEFORE the
+            # send inside the transaction: a failed event write then stops the
+            # email going out at all (the row stays unsent and is retried), where
+            # writing after sendmail would resend it on every retry. A failed
+            # send rolls both back, so nothing is recorded for it.
+            #
+            # Known window: if COMMIT itself fails after sendmail returned, the
+            # email is out with no stamp or event, and a retry sends it again.
+            #
+            # The stamp is conditional so a sender holding a stale copy of the
+            # row (the drainer selected it while a request-path send was in SMTP)
+            # finds it already sent and sends nothing. Its UPDATE waits for the
+            # first sender's commit, then matches no row.
+            my $tx = $db->begin;
+            return 0 unless $db->update('notifications', { sent_at => \'now()' },
+                                        { id => $id, sent_at => undef })->rows;
+            require Registry::DAO::MeteringEvent;
+            Registry::DAO::MeteringEvent->record($db, {
+                meter_key   => 'email_sends',
+                resource    => 'email sending',
+                source_kind => 'notification',
+                source_id   => $id,
+                labels      => { type => $type, bulk => $self->is_bulk_type($type) ? JSON::PP::true : JSON::PP::false },
+            });
 
             # Send email. In production we route through Postmark's SMTP
             # relay; tests set EMAIL_SENDER_TRANSPORT=Test and bypass this.
@@ -292,9 +413,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 sendmail($email);
             }
 
-            # Mark as sent
-            $self->update($db, { sent_at => \'now()' });
-
+            $tx->commit;
             return 1;
         }
         catch ($e) {
@@ -540,24 +659,6 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         });
     }
 
-    # Queue exactly one enrollment_confirmation notification per ENROLMENT.
-    # Idempotent across deliveries: the parent-return callback and the
-    # payment_intent.succeeded webhook both call this for the same enrolment and
-    # must produce one email between them.
-    #
-    # Keyed on enrollment_id, not on (user, session, child). That tuple was
-    # unique for as long as a child could hold only one enrollment row per
-    # session ever -- and it stopped being unique when re-enrolling after a drop
-    # became supported. Nothing deletes the notification when an enrolment is
-    # dropped, so the stale row silenced the confirmation for the enrolment the
-    # family had just paid for. The confirmation is about an enrolment, so the
-    # enrolment is what it is keyed on.
-    #
-    # Rows queued before this re-key carry no enrollment_id, so they no longer
-    # silence anything and are not backfilled. Reaching that would need a
-    # redelivery for a child who is already seated, and finalize_enrollment
-    # skips those before it ever gets here -- and after a drop and re-enrol a
-    # second confirmation is the correct outcome anyway.
     # Tell a tenant how domain verification turned out.
     #
     # The templates for both outcomes have existed in full since custom domains
@@ -604,118 +705,6 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 retry_url   => $args->{retry_url},
             },
         } );
-    }
-
-    # Queue exactly one waitlist_joined notification per (user, session, child).
-    #
-    # #421: joining a waitlist sent nothing, so the confirmation page was the
-    # only record and it closed with the tab. Idempotent for the same reason its
-    # sibling is -- settlement can run twice, and a redelivered webhook must not
-    # mean a second email.
-    #
-    # Position is deliberately NOT included. It moves as people ahead accept or
-    # decline, and a parent told "you are 4th" reads any later movement as a
-    # broken promise.
-    sub ensure_waitlist_joined ( $class, $db, $args ) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        my ( $user_id, $session_id, $child_id ) =
-            @{$args}{qw( user_id session_id child_id )};
-        return unless $user_id && $session_id;
-
-        my $exists = $db->query(
-            q{SELECT 1 FROM notifications
-               WHERE user_id = ? AND type = 'waitlist_joined'
-                 AND metadata->>'session_id' = ?
-                 AND metadata->>'child_id' IS NOT DISTINCT FROM ?
-               LIMIT 1},
-            $user_id, $session_id, $child_id
-        )->rows;
-        return if $exists;
-
-        require Registry::DAO::Session;
-        my $session = Registry::DAO::Session->find( $db, { id => $session_id } )
-            or return;
-
-        my $location_name;
-        my ($event) = $session->events($db);
-        if ( $event && ( my $location_id = $event->location_id ) ) {
-            require Registry::DAO::Location;
-            if ( my $location = Registry::DAO::Location->find( $db, { id => $location_id } ) ) {
-                $location_name = $location->name;
-            }
-        }
-
-        my $child_name;
-        if ($child_id) {
-            my $row = $db->query(
-                'SELECT child_name FROM family_members WHERE id = ?', $child_id )->hash;
-            $child_name = $row && $row->{child_name};
-        }
-
-        $class->create( $db, {
-            user_id  => $user_id,
-            type     => 'waitlist_joined',
-            channel  => 'email',
-            subject  => 'You are on the waitlist: ' . $session->name,
-            message  => 'We have added you to the waitlist.',
-            metadata => {
-                session_id      => $session_id,
-                event_name      => $session->name,
-                location_name   => $location_name,
-                child_id        => $child_id,
-                child_name      => $child_name,
-                nothing_charged => $args->{nothing_charged} ? 1 : 0,
-            },
-        } );
-    }
-
-    sub ensure_enrollment_confirmation ( $class, $db, $args ) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        my ( $user_id, $session_id, $child_id, $enrollment_id ) =
-            @{$args}{qw( user_id session_id child_id enrollment_id )};
-        return unless $user_id && $session_id;
-
-        my $exists = $db->query(
-            q{SELECT 1 FROM notifications
-               WHERE user_id = ? AND type = 'enrollment_confirmation'
-                 AND metadata->>'session_id' = ?
-                 AND metadata->>'child_id' IS NOT DISTINCT FROM ?
-                 AND metadata->>'enrollment_id' IS NOT DISTINCT FROM ?
-               LIMIT 1},
-            $user_id, $session_id, $child_id, $enrollment_id
-        )->rows;
-        return if $exists;
-
-        require Registry::DAO::Session;
-        my $session = Registry::DAO::Session->find( $db, { id => $session_id } )
-            or return;
-
-        my ($event) = $session->events($db);
-        my $location_name;
-        if ( $event && ( my $location_id = $event->location_id ) ) {
-            require Registry::DAO::Location;
-            if ( my $location = Registry::DAO::Location->find( $db, { id => $location_id } ) ) {
-                $location_name = $location->name;
-            }
-        }
-
-        $class->create( $db, {
-            user_id  => $user_id,
-            type     => 'enrollment_confirmation',
-            channel  => 'email',
-            subject  => 'Enrollment confirmed: ' . $session->name,
-            message  => 'Your enrollment has been confirmed.',
-            metadata => {
-                session_id    => $session_id,
-                event_name    => $session->name,
-                start_date    => $session->start_date,
-                location_name => $location_name,
-                child_id      => $child_id,
-                enrollment_id => $enrollment_id,
-            },
-        });
     }
 
 }

@@ -7,6 +7,10 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::DAO::Workflow;
     use Registry::DAO::OutcomeDefinition;
     use Registry::DAO;
+    use Registry::DAO::Payment;
+    use Registry::DAO::Entitlement;
+    use Registry::PriceOps::PlatformTerms ();
+    use Registry::WorkflowDivergence ();
     field $id :param :reader = undef;
     field $name :param :reader;
     field $slug :param :reader //= __PACKAGE__->slug_for_name($name);
@@ -18,8 +22,12 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     field $stripe_connect_account_id :param :reader = undef;
     field $stripe_charges_enabled    :param :reader = 0;
     field $stripe_details_submitted  :param :reader = 0;
+    field $stripe_customer_id        :param :reader = undef;    # the platform's Stripe Customer for it, as Stripe returned it
 
-    sub table { 'tenants' }
+    # registry.tenants is the directory. clone_schema gives every tenant schema
+    # an empty copy of this table, and a tenant connection searches its own
+    # schema first, so an unqualified name read and wrote that copy instead.
+    sub table { 'registry.tenants' }
 
     # A slug is a PostgreSQL schema name, a DNS label, and a routing key, and
     # all three want the same shape.
@@ -57,10 +65,15 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # This is a squatting fix (#443) but it is also a routing one: the first two
     # are hazards today, not merely inconveniences later.
+    #
+    # registry-platform is the platform's retired second row (collapse-platform-
+    # tenant). Held in both spellings, since provision turns the hyphen into an
+    # underscore, so nothing that still remembers the name can find a studio.
     my %RESERVED_SLUGS = map { $_ => 1 } qw(
         www registry public admin api app assets billing blog cdn dashboard dev
         docs ftp help imap mail mx ns ns1 ns2 platform pop pop3 smtp staging
         static status support test webmail
+        registry-platform registry_platform
     );
 
     sub slug_is_reserved ( $class, $slug ) {
@@ -152,50 +165,284 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
     # Which tenant is the platform itself.
     #
-    # One owner for the question, because "is this Alex" is about to be asked
-    # from more than one place and #294 wants to collapse `registry-platform`
-    # into `registry` -- when that happens, this method changes and nothing else
-    # does.
+    # One owner for the question, because "is this Alex" is asked from more
+    # than one place.
     #
-    # The notion is not new: create-default-pricing-relationships.sql has
-    # treated the all-zeros tenant as the platform since it was written, and
-    # production carries it as slug `registry-platform` with exactly one primary
-    # user. Resolved by slug rather than by that literal uuid, because a slug is
-    # what the rest of the system routes and reasons about.
+    # The platform tenant is `registry`: the all-zeros row that
+    # create-default-pricing-relationships.sql has treated as the platform since
+    # it was written, which collapse-platform-tenant.sql renamed from
+    # `registry-platform` when it folded the old `registry` row into it. It owns
+    # the `registry` schema and has exactly one primary user. Resolved by slug
+    # rather than by that literal uuid, because a slug is what the rest of the
+    # system routes and reasons about.
     sub platform ($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
-        return $class->find( $db, { slug => 'registry-platform' } );
+        return $class->find( $db, { slug => 'registry' } );
     }
 
-    # Is this user the platform's owner?
+    # Write Tamarou's Stripe account and readiness onto the platform row, and
+    # the address of its first admin onto that admin's profile, from
+    # deployment configuration, the way STRIPE_SECRET_KEY reaches the app.
     #
-    # Platform-ness is being the PRIMARY user of the platform tenant, not a
-    # user_type: `check_user_type` caps that column at parent/student/staff/admin,
-    # and Morgan running a studio is every bit as much an 'admin' as Alex. The
-    # distinction the product needs is which tenant you are primary of.
+    # The migrations create the row and an admin whose address nobody
+    # receives; a migration runs once and cannot read the container's
+    # environment, so `registry platform bootstrap` calls this on every start
+    # (ADR 005, ruling 5). $config is keyed by the variable names so whatever
+    # is wrong with it can be reported by the name an operator sets.
+    #
+    # Dies, writing nothing, when a value is missing or malformed, when the
+    # admin address already belongs to anyone but the platform's admin, or
+    # when there is no platform row: everything is checked before anything is
+    # written. Returns the platform tenant, and in list context a second
+    # value: why the row was kept, when it already names a different account.
+    # That account is one an admin has chosen since, and the ruling is that
+    # bootstrap never overwrites it.
+    my %READY_VALUE = (
+        ( map { $_ => 1 } qw( 1 true yes on ) ),
+        ( map { $_ => 0 } qw( 0 false no off ) ),
+    );
+
+    my $UNCHANGED = " -- the platform tenant and its admin were left as they are\n";
+
+    # The values bootstrap_platform is given, judged on their own: the checks
+    # that need no database. Dies naming the first problem; returns the
+    # account id, readiness (1 or 0) and admin email. The entrypoint runs it,
+    # through `registry platform check`, before migrating, so a configuration
+    # bootstrap would refuse stops the boot while the schema still matches the
+    # code already serving.
+    sub check_platform_config ( $class, $config ) {
+        my @missing = grep { !defined $config->{$_} }
+            qw( PLATFORM_STRIPE_ACCOUNT_ID PLATFORM_STRIPE_READY PLATFORM_ADMIN_EMAIL );
+        die 'Not set: ' . join( ', ', @missing ) . $UNCHANGED
+          if @missing;
+
+        my $account = $config->{PLATFORM_STRIPE_ACCOUNT_ID};
+        die "PLATFORM_STRIPE_ACCOUNT_ID '$account' is not a Stripe account id (acct_...)"
+          . $UNCHANGED
+          unless $account =~ /\Aacct_\w+\z/a;
+
+        my $ready = $READY_VALUE{ lc $config->{PLATFORM_STRIPE_READY} };
+        die "PLATFORM_STRIPE_READY '$config->{PLATFORM_STRIPE_READY}' is not true or false"
+          . $UNCHANGED
+          unless defined $ready;
+
+        # One address and nothing else: no whitespace or control characters,
+        # so a value carrying a newline cannot smuggle a header (Bcc: ...)
+        # into the mail sent to it.
+        my $email = $config->{PLATFORM_ADMIN_EMAIL};
+        unless ( length $email <= 255
+            && $email =~ /\A[^\s\@[:cntrl:]]+\@[^\s\@[:cntrl:]]+\z/ )
+        {
+            ( my $shown = $email ) =~ s/([[:cntrl:]])/sprintf '\\x%02x', ord $1/ge;
+            die "PLATFORM_ADMIN_EMAIL '$shown' is not a single email address" . $UNCHANGED;
+        }
+
+        return ( $account, $ready, $email );
+    }
+
+    sub bootstrap_platform ( $class, $db, $config ) {
+        $db = $db->db if $db isa Registry::DAO;
+
+        my ( $account, $ready, $email ) = $class->check_platform_config($config);
+
+        my $platform = $class->platform($db)
+            or die "There is no platform tenant (slug 'registry') to bootstrap;"
+                 . " deploy the schema first. No tenant was created.\n";
+
+        # The platform's primary admin. A primary member who is not admin-role
+        # is not it, and is never promoted: with no admin-role member at all a
+        # new admin is created. An admin-role member who is not primary still
+        # counts, so a second admin is never made beside one.
+        my $admin = $db->query( q{
+            SELECT tu.user_id, up.email
+              FROM registry.tenant_users tu
+              LEFT JOIN registry.user_profiles up ON up.user_id = tu.user_id
+             WHERE tu.tenant_id = ? AND tu.role = 'admin'
+             ORDER BY tu.is_primary DESC, tu.created_at, tu.user_id
+             LIMIT 1
+        }, $platform->id )->hash;
+
+        # An address someone else signs in with -- a studio's user, say -- is
+        # not taken over: that would hand them the platform, or the platform
+        # their account. Compared without case, as mail delivery does.
+        die "PLATFORM_ADMIN_EMAIL '$email' is already in use by another user" . $UNCHANGED
+          if $db->query( q{
+                SELECT 1 FROM registry.user_profiles
+                 WHERE lower(email) = lower(?) AND user_id IS DISTINCT FROM ?
+            }, $email, $admin && $admin->{user_id} )->rows;
+
+        if ( !$admin ) {
+            my $user = Registry::DAO::User->create( $db, {
+                username  => $email,
+                user_type => 'admin',
+                email     => $email,
+                name      => 'Platform Admin',
+            } );
+            $platform->add_user( $db, $user, 1, 'admin' );
+        }
+        elsif ( ( $admin->{email} // '' ) ne $email ) {
+            $db->insert( 'registry.user_profiles',
+                { user_id => $admin->{user_id}, email => $email, name => 'Platform Admin' },
+                { on_conflict => [ user_id => { email => $email } ] } );
+        }
+
+        my $recorded = $platform->stripe_connect_account_id;
+        if ( defined $recorded && $recorded ne $account ) {
+            return wantarray
+              ? ( $platform, "The platform tenant already records Stripe account $recorded;"
+                  . " PLATFORM_STRIPE_ACCOUNT_ID is $account. Kept $recorded and its readiness as they were." )
+              : $platform;
+        }
+
+        # Runs on every start, so a row already saying this is left untouched
+        # rather than rewritten with the same values.
+        return $platform
+          if ( $platform->stripe_connect_account_id // '' ) eq $account
+          && !!$platform->stripe_charges_enabled   == !!$ready
+          && !!$platform->stripe_details_submitted == !!$ready;
+
+        return $platform->update( $db, {
+            stripe_connect_account_id => $account,
+            stripe_charges_enabled    => $ready,
+            stripe_details_submitted  => $ready,
+        } );
+    }
+
+    # Is this user an admin of the platform?
+    #
+    # Platform-ness is a membership of the platform tenant whose role is
+    # 'admin', primary or not. Not a user_type: `check_user_type` caps that
+    # column at parent/student/staff/admin, and Morgan running a studio is every
+    # bit as much an 'admin' as Alex. The distinction the product needs is which
+    # tenant you are an admin member of.
     sub is_platform_admin ($class, $db, $user_id) {
         $db = $db->db if $db isa Registry::DAO;
         return 0 unless defined $user_id && !ref $user_id && length $user_id;
 
         my $platform = $class->platform($db) or return 0;
 
-        # Asked of the join table rather than through primary_user, which
-        # returns the first of however many rows carry is_primary -- add_user
-        # does not enforce one. An auth decision should not depend on which row
-        # a LIMIT-less query happened to return first, and "is A primary of the
-        # platform" is the question anyway.
+        # The membership's role, not users.user_type: that column is global,
+        # so a studio's admin added to the platform as support would otherwise
+        # be a platform admin (ADR 005, ruling 4).
         return $db->select( 'registry.tenant_users', 'COUNT(*)', {
-            tenant_id  => $platform->id,
-            user_id    => $user_id,
-            is_primary => 1,
+            tenant_id => $platform->id,
+            user_id   => $user_id,
+            role      => 'admin',
         } )->array->[0] ? 1 : 0;
+    }
+
+    # What role does $user_id have in the tenant whose slug is $slug?
+    #
+    # The membership's role for that tenant (ADR 005, ruling 4), never the
+    # global users.user_type: an admin of one tenant is whatever their
+    # membership says in another, and nothing at all where they have none.
+    #
+    # One exception, because it cannot hold a membership: an account that
+    # exists only in the tenant's own schema -- a parent who registered at the
+    # tenant's storefront, staff the tenant created -- has no registry.users row
+    # for tenant_users.user_id to reference. That row is the tenant's own record
+    # of them, per tenant by construction, so its user_type is their role there
+    # and nowhere else.
+    # A workflow just created $user in the tenant whose schema is $slug (the
+    # handle's current schema by default). Authority there is the membership
+    # role, so a registry account is made a member in its own role. An account
+    # local to a studio's schema cannot hold a membership (tenant_users.user_id
+    # references registry.users) and keeps its local role; nothing to do.
+    sub admit_new_account ($class, $db, $user, $slug = undef) {
+        $db = $db->db if $db isa Registry::DAO;
+        $slug //= $db->query('SELECT current_schema()')->array->[0];
+        return unless $db->select( 'registry.users', 'COUNT(*)', { id => $user->id } )->array->[0];
+        my $tenant = $class->find( $db, { slug => $slug } ) or return;
+        return if $db->select( 'registry.tenant_users', 'COUNT(*)',
+            { tenant_id => $tenant->id, user_id => $user->id } )->array->[0];
+        $tenant->add_user( $db, $user, 0, $user->user_type );
+        return;
+    }
+
+    sub role_in ($class, $db, $slug, $user_id) {
+        $db = $db->db if $db isa Registry::DAO;
+        return undef unless defined $user_id && !ref $user_id && length $user_id;
+        return undef unless defined $slug && $slug =~ /\A[a-z][a-z0-9_]{0,62}\z/;
+
+        my $membership = $db->query( <<~'SQL', $slug, $user_id )->hash;
+            SELECT tu.role
+              FROM registry.tenant_users tu
+              JOIN registry.tenants t ON t.id = tu.tenant_id
+             WHERE t.slug = ? AND tu.user_id = ?
+            SQL
+        return $membership->{role} if $membership;
+
+        return undef if $db->select( 'registry.users', 'COUNT(*)', { id => $user_id } )
+                           ->array->[0];
+
+        my $schema = $db->dbh->quote_identifier($slug);
+        my $local  = eval {
+            $db->query( "SELECT user_type FROM $schema.users WHERE id = ?", $user_id )->hash;
+        };
+        return $local ? $local->{user_type} : undef;
+    }
+
+    # May this person see the studio's money? Admins always; staff when an
+    # administrator has granted it on that studio's own users row; nobody else,
+    # whatever their flag says. Read live every time, so a revoke is the next answer.
+    sub can_see_finances ($class, $db, $slug, $user_id) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $role = $class->role_in( $db, $slug, $user_id ) // return 0;
+        return 1 if $role eq 'admin';
+        return 0 unless $role eq 'staff';
+        my $schema = $db->dbh->quote_identifier($slug);
+        my $row    = eval { $db->query( "SELECT finances FROM $schema.users WHERE id = ?", $user_id )->hash };
+        return $row && $row->{finances} ? 1 : 0;
+    }
+
+    # Does tenant $tenant_id hold resource $resource?
+    #
+    # The one seam every caller asks, about the resource and never a plan or a
+    # slug: the operator right is held by whichever tenant the data says holds
+    # it, as an entitlement to the resource of that name in effect now.
+    #
+    # Qualified with registry: clone_schema gives every tenant schema its own
+    # copy of the PriceOps tables, and an entitlement a tenant records in its
+    # own copy grants nothing.
+    sub holds ($class, $db, $tenant_id, $resource) {
+        $db = $db->db if $db isa Registry::DAO;
+        return 0 unless defined $tenant_id && length $tenant_id
+                     && defined $resource  && length $resource;
+
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        return $db->query( qq{
+            SELECT EXISTS (
+                SELECT 1 FROM registry.entitlements e
+                  JOIN registry.offer_versions v ON v.id = e.offer_version_id
+                  JOIN registry.resources r      ON r.id = v.resource_id
+                      OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
+                                  WHERE s.offer_version_id = v.id)
+                 WHERE e.holder_tenant_id = ? AND r.name = ? AND $in_effect)
+        }, $tenant_id, $resource )->array->[0] ? 1 : 0;
+    }
+
+    # Is $user_id an admin of some tenant that holds $resource?
+    #
+    # A right a tenant holds is usable by that tenant's admins: a membership
+    # whose role is admin (ADR 005, ruling 4), never users.user_type. Whether
+    # the tenant holds it is asked of holds, the one seam.
+    sub admin_of_holder ($class, $db, $user_id, $resource) {
+        $db = $db->db if $db isa Registry::DAO;
+        return 0 unless defined $user_id && !ref $user_id && length $user_id;
+
+        my $tenant_ids = $db->select( 'registry.tenant_users', 'tenant_id', {
+            user_id => $user_id,
+            role    => 'admin',
+        } )->arrays->map( sub { $_->[0] } );
+
+        return ( grep { $class->holds( $db, $_, $resource ) } @$tenant_ids ) ? 1 : 0;
     }
 
     method primary_user ($db) {
         my $sql = <<~'SQL';
             SELECT u.*
-            FROM users u
-            INNER JOIN tenant_users tu ON u.id = tu.user_id
+            FROM registry.users u
+            INNER JOIN registry.tenant_users tu ON u.id = tu.user_id
             WHERE tu.tenant_id = ? AND tu.is_primary is true
             SQL
         my $user_data = $db->query( $sql, $id )->expand->hash;
@@ -203,12 +450,15 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return Registry::DAO::User->new( $user_data->%* );
     }
 
+    # Memberships and the users they name live in registry, so these are
+    # qualified: a tenant-scoped handle searches only its own schema and
+    # public, where tenant_users and users are the tenant's clones.
     method users ($db) {
-
-        # TODO: this should be a join
-        $db->select( 'tenant_users', '*', { tenant_id => $id } )
-          ->hashes->map(
-            sub { Registry::DAO::User->find( $db, { id => $_->{user_id} } ) } )
+        $db->query(
+            'SELECT u.* FROM registry.users u
+               JOIN registry.tenant_users tu ON u.id = tu.user_id
+              WHERE tu.tenant_id = ?', $id )
+          ->expand->hashes->map( sub { Registry::DAO::User->new( $_->%* ) } )
           ->to_array->@*;
     }
 
@@ -348,20 +598,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # magic_link_tokens table holds no consumed row has never been entered.
     # Registering a passkey needs an authenticated session, so it cannot be the
     # first way in and cannot hide a login from this.
-    # The platform's own rows. They are not tenants anybody can reclaim, bill or
-    # chase, and there are TWO of them: `registry`, which has a schema, and
-    # `registry-platform`, the zero-uuid row with none. That is the shape #294
-    # collapses, and where #265's repeating sweep errors come from.
-    #
-    # Every per-tenant reader has to exclude both. Excluding only `registry` is
-    # how the platform's own row turned up in an operator's reclaim report as an
-    # abandoned tenant -- it surfaced when a regenerated sql/test-schema.sql
-    # aged past the ten-day window the test uses, eleven days after the dump was
-    # taken, so it had been wrong for as long as the second row has existed.
-    #
-    # A slug list is the identity-check shape #427 is about, and it stays only
-    # until #294 makes the root tenant one row.
-    sub platform_slugs { return [ 'registry', 'registry-platform' ] }
+    # The platform tenant is judged by the same rule: it is one row now, slug
+    # registry, and an exemption by slug is the identity check #427 removes.
 
     sub inert ( $class, $db, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -380,10 +618,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         for my $row ( $db->query( q{
             SELECT id, name, slug, created_at
               FROM registry.tenants
-             WHERE NOT ( slug = ANY($2) )
-               AND created_at < now() - ($1 || ' days')::interval
+             WHERE created_at < now() - ($1 || ' days')::interval
              ORDER BY created_at
-        }, $days, $class->platform_slugs )->hashes->each )
+        }, $days )->hashes->each )
         {
             # A schema that is not there cannot be entered either, and a
             # half-provisioned one is its own problem (#330) rather than this
@@ -409,13 +646,16 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             "$schema.$table" )->hash->{ok} ? 1 : 0;
     }
 
+    # A new membership takes the user's user_type as its role, as add_user's
+    # does; an existing one keeps the role it has.
     method set_primary_user ( $db, $user ) {
         $db->insert(
-            'tenant_users',
+            'registry.tenant_users',
             {
                 tenant_id  => $id,
                 user_id    => $user->id,
-                is_primary => 1
+                is_primary => 1,
+                role       => $user->user_type,
             },
             {
                 on_conflict => [
@@ -425,15 +665,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         );
     }
 
-    method add_user ( $db, $user, $is_primary = 0 ) {
+    # The membership role is this tenant's view of the user (ruling 4). It
+    # defaults to the user's user_type, which is what every membership meant
+    # before memberships had roles.
+    method add_user ( $db, $user, $is_primary = 0, $role = undef ) {
         Carp::croak 'user must be a Registry::DAO::User'
           unless $user isa Registry::DAO::User;
         $db->insert(
-            'tenant_users',
+            'registry.tenant_users',
             {
                 tenant_id  => $id,
                 user_id    => $user->id,
-                is_primary => $is_primary ? 1 : 0
+                is_primary => $is_primary ? 1 : 0,
+                role       => $role // $user->user_type,
             },
             { returning => '*' }
         );
@@ -473,23 +717,28 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         my $rows = $db->query( <<~'SQL' )->hashes->to_array;
             SELECT t.id, t.slug, t.name, t.created_at, t.canonical_domain,
-                   t.billing_status, t.trial_ends_at,
                    t.stripe_connect_account_id,
                    t.stripe_charges_enabled,
                    t.stripe_details_submitted,
-                   p.plan_name,
                    EXISTS (
                        SELECT 1 FROM information_schema.schemata s
                         WHERE s.schema_name = t.slug
                    ) AS schema_present
               FROM registry.tenants t
-              LEFT JOIN registry.pricing_plans p
-                     ON p.id = t.platform_pricing_plan_id
              ORDER BY t.created_at
             SQL
 
         for my $row (@$rows) {
             my @problems;
+
+            # shortcut: one resolver call per tenant, fine for a handful of tenants; batch it when the fleet grows.
+            $row->{plan_name} = eval {
+                Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, $row->{slug} )->{name};
+            };
+            if ( my $err = $@ ) {
+                $err =~ s/\s+/ /g;
+                push @problems, "platform terms are unreadable: $err";
+            }
 
             unless ( $row->{schema_present} ) {
                 push @problems, 'schema was never created';
@@ -563,27 +812,17 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # no reference to registry.payments at all. So this cannot be one join;
         # it is one query per tenant, the same shape as fleet() above.
         #
-        # registry.payments is not a fallback to also check. It holds the
-        # platform's OWN rows -- Registry's subscription charges to its tenants
-        # -- so counting it here would add Registry's income from a tenant to
-        # Registry's income from that tenant's customers. Two different
-        # businesses, one column.
-        my $tenants = $db->query( <<~'SQL', $class->platform_slugs )->hashes->to_array;
+        # The platform tenant is one of them: registry.payments is its own
+        # schema's table, holding its own sales, and its row shows the fees
+        # recorded on them like any tenant's.
+        my $tenants = $db->query( <<~'SQL' )->hashes->to_array;
             SELECT t.slug,
                    t.name,
-                   t.billing_status,
-                   t.stripe_subscription_id,
-                   p.plan_name,
-                   (p.pricing_configuration->>'percentage')::numeric * 100
-                       AS rate_pct,
                    EXISTS (
                        SELECT 1 FROM information_schema.schemata s
                         WHERE s.schema_name = t.slug
                    ) AS schema_present
               FROM registry.tenants t
-              LEFT JOIN registry.pricing_plans p
-                     ON p.id = t.platform_pricing_plan_id
-             WHERE NOT ( t.slug = ANY($1) )
              ORDER BY t.name
             SQL
 
@@ -591,6 +830,14 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         for my $row (@$tenants) {
             @{$row}{qw( charges fees_cents unrecorded )} = ( 0, 0, 0 );
+
+            # shortcut: one resolver call per tenant, fine for a handful of tenants; batch it when the fleet grows.
+            # Terms that will not resolve leave the plan blank rather than take the page down.
+            if ( my $terms = eval {
+                Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, $row->{slug} ) } )
+            {
+                @{$row}{qw( plan_name rate_pct )} = ( $terms->{name}, $terms->{fraction} * 100 );
+            }
 
             # A tenant with no schema has no payments table to read. That is a
             # provisioning fault, and fleet() is the screen that reports it; here
@@ -602,14 +849,22 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             # every writer of a slug keeps agreeing.
             my $schema = $db->dbh->quote_identifier( $row->{slug} );
 
+            # Every status in which money moved, refunds included: the platform
+            # keeps its fee on a refund unless Stripe reports it returned, and
+            # refund_pending is a captured charge whose fee is still held.
             my $c = eval {
-                $db->query( <<~"SQL" )->hash;
+                $db->query( <<~"SQL", Registry::DAO::Payment->_settled_statuses )->hash;
                     SELECT COUNT(*)                                  AS charges,
-                           COALESCE(SUM(platform_fee_cents), 0)      AS fees_cents,
+                           -- What the platform kept: each fee less what
+                           -- Stripe reports returned (NULL is none), and
+                           -- never below nothing.
+                           COALESCE(SUM(GREATEST(platform_fee_cents
+                               - COALESCE(platform_fee_refunded_cents, 0), 0)), 0)
+                                                                     AS fees_cents,
                            COUNT(*) FILTER (
                                WHERE platform_fee_cents IS NULL )    AS unrecorded
                       FROM $schema.payments
-                     WHERE status = 'completed'
+                     WHERE status = ANY(?)
                     SQL
             };
 
@@ -642,18 +897,12 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             fees_cents => $total,
             unrecorded => $unrecorded,
             unreadable => \@unreadable,
-
-            # #426: a billing_status of past_due or incomplete with nothing
-            # surfacing it. Surfaced here.
-            arrears => [ grep {
-                ( $_->{billing_status} // '' ) =~ /^(past_due|incomplete)$/
-            } @sorted ],
         };
     }
 
     # Every payment with an unpaid obligation, across every tenant.
     #
-    # record_capacity_obligation's own comment said it: "the runbook clears it
+    # The increment writer's own comment said it: "the runbook clears it
     # by hand; there is no automated reader". So a family could be demoted to
     # the waitlist, be owed their money back, and be visible nowhere -- the debt
     # was recorded correctly and then read by nothing.
@@ -679,14 +928,13 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         # Payments live in the tenant's schema, so this is one query per tenant
         # rather than a join -- see platform_revenue above for why.
-        my $tenants = $db->query( <<~'SQL', $class->platform_slugs )->hashes->to_array;
+        my $tenants = $db->query( <<~'SQL' )->hashes->to_array;
             SELECT t.slug, t.name,
                    EXISTS (
                        SELECT 1 FROM information_schema.schemata s
                         WHERE s.schema_name = t.slug
                    ) AS schema_present
               FROM registry.tenants t
-             WHERE NOT ( t.slug = ANY($1) )
              ORDER BY t.name
             SQL
 
@@ -763,21 +1011,265 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         };
     }
 
+    # Every tenant but registry, by slug, as rows of slug and whether its
+    # schema exists (present).
+    sub slugs_with_schema_presence ( $class, $db ) {
+        return $db->query(q{
+            SELECT t.slug,
+                   EXISTS ( SELECT 1 FROM pg_namespace n WHERE n.nspname = t.slug ) AS present
+              FROM registry.tenants t
+             WHERE t.slug <> 'registry'
+             ORDER BY t.slug
+        })->hashes->each;
+    }
+
+    # { id, slug } of the tenant whose Stripe Connect account is $account
+    # (an exact, bound match), or undef.
+    sub by_connect_account ( $class, $db, $account ) {
+        return $db->select( 'registry.tenants', [ 'id', 'slug' ],
+            { stripe_connect_account_id => $account } )->hash;
+    }
+
+    # Every tenant with a Stripe Connect account, as rows of slug and account.
+    sub with_connect_account ( $class, $db ) {
+        return $db->query( q{
+            SELECT slug, stripe_connect_account_id AS account FROM registry.tenants
+             WHERE stripe_connect_account_id IS NOT NULL
+        } )->hashes;
+    }
+
+    # Mirrors Stripe's charges_enabled and details_submitted for $account
+    # onto its tenant; an undef flag stays as it was. The number of rows changed.
+    sub mirror_connect_readiness ( $class, $db, $account, $charges_enabled, $details_submitted ) {
+        return $db->query(
+            q{UPDATE registry.tenants
+              SET stripe_charges_enabled   = COALESCE(?, stripe_charges_enabled),
+                  stripe_details_submitted = COALESCE(?, stripe_details_submitted)
+              WHERE stripe_connect_account_id = ?},
+            $charges_enabled, $details_submitted, $account,
+        )->rows;
+    }
+
+    # Points the search_path of $db's open transaction at schema $slug.
+    # Transaction-local, so it reverts at COMMIT and cannot ride back into the
+    # connection pool; bound, so Postgres validates the GUC rather than
+    # splicing it into SQL text.
+    sub use_schema_for_transaction ( $class, $db, $slug ) {
+        $db->query( q{SELECT set_config('search_path', ?, true)}, "$slug, public" );
+    }
+
     # Get all tenant schemas for background jobs
+    # Tenants holding in effect an entitlement whose version has a meter Stripe has priced, and that
+    # are no Customer yet, oldest first.
+    sub needing_meter_customer ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        return [ $class->find( $db, {
+            stripe_customer_id => undef,
+            id => { -in => \[ qq{
+                SELECT e.holder_tenant_id FROM registry.entitlements e
+                 WHERE e.holder_tenant_id IS NOT NULL AND $in_effect
+                   AND EXISTS (SELECT 1 FROM registry.offer_version_meters m
+                                WHERE m.offer_version_id = e.offer_version_id AND m.stripe_price_id IS NOT NULL)
+            } ] },
+        }, { -asc => 'created_at' } ) ];
+    }
+
+    # Records the Customer id Stripe returned. Stripe's id is never replaced: a second, different one dies.
+    method set_stripe_customer_id ( $db, $customer_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        die "Stripe returned no customer id for tenant $slug\n" unless length( $customer_id // '' );
+        $self->update( $db, { stripe_customer_id => $customer_id },
+            { id => $id, -or => [ { stripe_customer_id => undef }, { stripe_customer_id => $customer_id } ] } );
+        return $customer_id;
+    }
+
     sub get_all_tenant_schemas($class, $db) {
         return $db->select('registry.tenants', ['slug'])->hashes->to_array;
     }
 
+    # Accepts the platform's offer $grant ({ offer_version_id, payment_plan_id })
+    # for $tenant, and copies into $tenant's schema each registry workflow
+    # whose run right (resource run:<slug>) the version grants: accepting is
+    # what brings the copy. Only those two keys of $grant are read, so the
+    # holder and the copy's target are $tenant whatever else it names. Throws
+    # Registry::DAO::Entitlement::Refused, creating and copying nothing, as
+    # Entitlement->accept does, or when the version is not one of registry's.
+    #
+    # A copy the tenant already holds is kept when it is the same as the
+    # platform's (Registry::WorkflowDivergence). One that differs is replaced
+    # only by a `replace` ruling for this tenant and slug in $rulings
+    # (default: the recorded divergence report's); under a `merge` ruling or
+    # none it is kept, and the result says why.
+    #
+    # All or nothing; joins the caller's transaction. Returns { entitlement,
+    # workflows => { <slug> => copied | identical | replaced | kept: <why> } }.
+    # Expects $db on the registry search path: on a tenant's, the accept finds no such version and refuses.
+    sub accept_platform_offer ( $class, $db, $tenant, $grant, $rulings = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my ( $version_id, $plan_id ) = @{$grant}{qw( offer_version_id payment_plan_id )};
+
+        Registry::DAO::Entitlement::Refused->throw("Offer version @{[ $version_id // '' ]} is not the platform's offer.\n")
+            unless $db->query( 'SELECT 1 FROM registry.offer_versions WHERE id::text = ?', $version_id // '' )->rows;
+        my $entitlement = Registry::DAO::Entitlement->accept( $db,
+            { offer_version_id => $version_id, payment_plan_id => $plan_id, holder_tenant_id => $tenant->id } );
+
+        my %workflows;
+        for my $wf ( $class->_granted_workflows( $db, $version_id ) ) {
+            next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );    # the platform's alone, granted or not
+            my $schema = $db->dbh->quote_identifier( $tenant->slug );
+            my $held   = $db->query( "SELECT id FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->array;
+            if ($held) {
+                my @differs = Registry::WorkflowDivergence::differences_for( $db, $tenant->slug, $wf->{slug} );
+                if ( !@differs ) { $workflows{ $wf->{slug} } = 'identical'; next }
+                $rulings //= Registry::WorkflowDivergence::rulings();
+                my $ruling = $rulings->{ $tenant->slug . "/$wf->{slug}" } // '';
+                if ( $ruling ne 'replace' ) {
+                    $workflows{ $wf->{slug} } = join "\n", ( $ruling eq 'merge'
+                        ? 'kept: merge ruling, needs a hand merge' : 'kept: diverged, no ruling' ), @differs;
+                    next;
+                }
+                $class->_drop_workflow_copy( $db, $schema, $held->[0] );
+            }
+            $class->_copy_platform_workflow( $db, $tenant->slug, $wf );
+            $workflows{ $wf->{slug} } = $held ? 'replaced' : 'copied';
+        }
+
+        $tx->commit if $tx;
+        return { entitlement => $entitlement, workflows => \%workflows };
+    }
+
+    # The registry workflows ({ id, slug }, by slug) whose run right offer
+    # version $version_id grants, alone or in its set.
+    sub _granted_workflows ( $class, $db, $version_id ) {
+        return $db->query( q{
+            SELECT w.id, w.slug FROM registry.workflows w
+             WHERE 'run:' || w.slug IN (
+                   SELECT r.name FROM registry.offer_versions v
+                     JOIN registry.resources r ON r.id = v.resource_id
+                         OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
+                                      WHERE s.offer_version_id = v.id)
+                    WHERE v.id = ?)
+             ORDER BY w.slug
+        }, $version_id )->hashes->each;
+    }
+
+    # Copies into every tenant's schema each registry workflow that an
+    # entitlement in effect now grants and the schema lacks: for holders a
+    # migration moved onto a new version, and for workflows imported after
+    # the grant. A copy the tenant holds is never touched (accept_platform_offer
+    # alone replaces); a tenant with no schema is skipped. Returns the number
+    # of copies made. Each tenant is its own transaction, or a savepoint in the caller's.
+    sub copy_granted_workflows ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $made = 0;
+        for my $held ( $db->query( qq{
+            SELECT DISTINCT t.slug, e.offer_version_id FROM registry.entitlements e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+             WHERE t.slug <> 'registry' AND $in_effect
+               AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = t.slug)
+             ORDER BY t.slug
+        } )->hashes->each ) {
+            my $schema = $db->dbh->quote_identifier( $held->{slug} );
+            # One transaction per tenant, the storefront fix-up included: a
+            # tenant whose copy fails is reported and left with none of it,
+            # and the others still get theirs.
+            # Inside a caller's transaction, a savepoint does the same.
+            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+            $db->query('SAVEPOINT copy_granted') unless $tx;
+            my $n = 0;
+            eval {
+                for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
+                    next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
+                    next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
+                    $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
+                    $n++;
+                }
+                $tx ? $tx->commit : $db->query('RELEASE SAVEPOINT copy_granted');
+                $made += $n;
+                1;
+            } or do {
+                my $err = $@;
+                $db->query('ROLLBACK TO SAVEPOINT copy_granted') unless $tx;
+                warn "Could not copy the granted workflows into tenant '$held->{slug}': $err";
+            };
+        }
+        return $made;
+    }
+
+    # Deletes workflow $workflow_id from $schema (quoted): its steps, the
+    # templates only they used, and its row.
+    # shortcut: a copy with runs is refused by their foreign keys, rolling the
+    # accept back; keep or move the runs once a replaced copy can have some.
+    sub _drop_workflow_copy ( $class, $db, $schema, $workflow_id ) {
+        my $templates = $db->query( "SELECT array_agg(DISTINCT template_id) FROM $schema.workflow_steps
+                                      WHERE workflow_id = ?", $workflow_id )->array->[0] // [];
+        $db->query( "DELETE FROM $schema.workflow_steps WHERE workflow_id = ?", $workflow_id );
+        $db->query( "DELETE FROM $schema.templates t WHERE t.id = ANY(?::uuid[])
+                        AND NOT EXISTS (SELECT 1 FROM $schema.workflow_steps s WHERE s.template_id = t.id)",
+            [ grep { defined } @$templates ] );
+        $db->query( "DELETE FROM $schema.workflows WHERE id = ?", $workflow_id );
+    }
+
+    # Copies registry's outcome definitions that workflow $workflow_id's steps
+    # use into tenant $slug's schema; any it already holds is kept.
+    sub _copy_outcome_definitions ( $class, $db, $slug, $workflow_id ) {
+        my $schema = $db->dbh->quote_identifier($slug);
+        $db->query( qq{
+            INSERT INTO ${schema}.outcome_definitions (id, name, description, schema)
+            SELECT id, name, description, schema FROM registry.outcome_definitions
+             WHERE id IN (SELECT outcome_definition_id FROM registry.workflow_steps WHERE workflow_id = ?)
+            ON CONFLICT DO NOTHING
+        }, $workflow_id );
+    }
+
+    # Copies registry workflow $wf ({ id, slug }) into tenant $slug's schema,
+    # with its steps, templates, role data and the outcome definitions its
+    # steps use.
+    sub _copy_platform_workflow ( $class, $db, $slug, $wf ) {
+        my $schema = $db->dbh->quote_identifier($slug);
+        $class->_copy_outcome_definitions( $db, $slug, $wf->{id} );
+        $db->query( 'SELECT copy_workflow(dest_schema => ?, workflow_id => ?)', $slug, $wf->{id} );
+        return unless $wf->{slug} eq 'tenant-storefront';
+
+        # The registry schema holds a DB template named 'tenant-storefront/program-listing'
+        # containing the REGISTRY marketing page ("Your art deserves a real business").
+        # copy_workflow copied it into the tenant schema because the program-listing
+        # workflow step's template_id pointed to it.  DBTemplates resolves DB templates
+        # before the filesystem, so tenants would serve the marketing page instead of
+        # the program catalog (templates/tenant-storefront/program-listing.html.ep).
+        # Fix: NULL the step's template_id and delete the template from the tenant
+        # schema so DBTemplates falls back to the correct filesystem catalog.
+        # (refs #173 #229)
+        $db->query(qq{
+            UPDATE ${schema}.workflow_steps ws
+               SET template_id = NULL
+              FROM ${schema}.workflows wf, ${schema}.templates tpl
+             WHERE wf.slug = 'tenant-storefront'
+               AND ws.workflow_id = wf.id
+               AND ws.slug = 'program-listing'
+               AND ws.template_id = tpl.id
+               AND tpl.name = 'tenant-storefront/program-listing'
+        });
+        $db->query(qq{
+            DELETE FROM ${schema}.templates
+             WHERE name = 'tenant-storefront/program-listing'
+        });
+    }
+
     # provision: single canonical path for creating a fully-provisioned tenant.
-    # Creates the tenant row, clones the schema, copies seed data, copies all
-    # workflows from registry (except tenant-signup), copies users, and copies
-    # OutcomeDefinitions.  The entire operation runs inside a single transaction
+    # Creates the tenant row, clones the schema, copies seed data and users,
+    # and accepts the platform offer it names, which copies the workflows its
+    # entitlements grant and the outcome definitions they use.  The entire operation runs inside a single transaction
     # so a failure partway through does not leave orphaned rows or a half-cloned
     # schema.  Returns the created Tenant object.
     #
     # $data must contain: name (required), slug (optional), users (arrayref of
     # Registry::DAO::User objects or hashrefs with {id}).
     sub provision($class, $db, $data) {
+        $db = $db->db if $db isa Registry::DAO;    # its transaction check needs the database handle
         my $users    = delete $data->{users} // [];
 
         # Normalised here as well as in create, because the value is used for
@@ -800,11 +1292,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # Callers may pass a full profile hash; extra keys (billing_*, admin_*,
         # subscription, etc.) must not reach the INSERT.
         my %TENANT_COLUMNS = map { $_ => 1 } qw(
-            name slug canonical_domain stripe_subscription_id
-            billing_status trial_ends_at subscription_started_at
-            magic_link_expiry_hours
+            name slug canonical_domain magic_link_expiry_hours
             stripe_connect_account_id stripe_charges_enabled stripe_details_submitted
-            platform_pricing_plan_id created_from_ip
+            created_from_ip
         );
         my %tenant_data = map { $_ => $data->{$_} }
                           grep { exists $TENANT_COLUMNS{$_} } keys %$data;
@@ -812,9 +1302,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # Begin the transaction before any writes so that tenant row creation,
         # schema cloning, and all subsequent copies are atomic.  Postgres allows
         # CREATE SCHEMA (issued inside clone_schema) within a transaction.
-        my $tx = $db->begin;
+        # Joins the caller's, so signup writes its users in the same one.
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
         my $tenant = $class->create($db, \%tenant_data);
+
         $db->query('SELECT clone_schema(?)', $tenant->slug);
 
         # clone_schema changes the connection's search_path to the new schema
@@ -853,74 +1345,32 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             $tenant->set_primary_user($db, $primary_user) if $primary_user;
         }
 
-        # Copy each supplied user into the tenant schema
+        # Copy each supplied user into the tenant schema, and make them a
+        # member: their role in the tenant is the membership's (ruling 4), so a
+        # team member copied in without one would have none. The role is the
+        # user_type chosen for them at signup; the primary's membership is
+        # already there and is kept.
         for my $user (@$users) {
             my $user_id = ref $user eq 'HASH' ? $user->{id} : $user->id;
             $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
                 $tenant->slug, $user_id);
+            $db->query( <<~'SQL', $tenant->id, $user_id );
+                INSERT INTO registry.tenant_users (tenant_id, user_id, is_primary, role)
+                SELECT ?, u.id, false, u.user_type FROM registry.users u WHERE u.id = ?
+                ON CONFLICT (tenant_id, user_id) DO NOTHING
+                SQL
         }
 
-        # Copy OutcomeDefinitions into the tenant schema BEFORE copying workflows.
-        # copy_workflow inserts workflow_steps with outcome_definition_id FK values;
-        # the tenant schema's workflow_steps FK references the tenant's own
-        # outcome_definitions table (clone_schema strips the schema qualifier).
-        # Copying outcome definitions here ensures the FK is satisfiable when
-        # copy_workflow runs below.  We temporarily switch the search_path on $db
-        # so unqualified 'outcome_definitions' resolves to the tenant schema.
-        # After the inserts we reset to registry so later queries remain correct.
-        my @outcome_defs = Registry::DAO::OutcomeDefinition->find($db);
-        if (@outcome_defs) {
-            $db->query("SET search_path = ${schema}, public");
-            for my $def (@outcome_defs) {
-                Registry::DAO::OutcomeDefinition->create(
-                    $db,
-                    {
-                        id     => $def->id,
-                        name   => $def->name,
-                        schema => $def->schema,
-                    }
-                );
-            }
-            $db->query('SET search_path = registry, public');
+        # $data->{platform_entitlement} names { offer_version_id,
+        # payment_plan_id }: the tenant accepts it in registry from now on,
+        # which copies the workflows it grants, or the tenant is not created
+        # (a refusal throws, rolling it all back). Accepting is the only way
+        # a tenant gains a workflow: without a grant it holds none.
+        if ( my $grant = $data->{platform_entitlement} ) {
+            $class->accept_platform_offer( $db, $tenant, $grant );
         }
 
-        # Copy every workflow in registry except tenant-signup
-        my @workflows = $db->select('registry.workflows', ['id', 'slug'])->hashes->each;
-        for my $wf (@workflows) {
-            # tenant-signup onboards tenants; registry-storefront is the
-            # platform's own shop window. Handing either to a tenant is the
-            # mirror of the bug that made the apex serve a tenant's storefront.
-            next if $wf->{slug} eq 'tenant-signup';
-            next if $wf->{slug} eq 'registry-storefront';
-            $db->query('SELECT copy_workflow(dest_schema => ?, workflow_id => ?)',
-                $tenant->slug, $wf->{id});
-        }
-
-        # The registry schema holds a DB template named 'tenant-storefront/program-listing'
-        # containing the REGISTRY marketing page ("Your art deserves a real business").
-        # copy_workflow copied it into the tenant schema because the program-listing
-        # workflow step's template_id pointed to it.  DBTemplates resolves DB templates
-        # before the filesystem, so tenants would serve the marketing page instead of
-        # the program catalog (templates/tenant-storefront/program-listing.html.ep).
-        # Fix: NULL the step's template_id and delete the template from the tenant
-        # schema so DBTemplates falls back to the correct filesystem catalog.
-        # (refs #173 #229)
-        $db->query(qq{
-            UPDATE ${schema}.workflow_steps ws
-               SET template_id = NULL
-              FROM ${schema}.workflows wf, ${schema}.templates tpl
-             WHERE wf.slug = 'tenant-storefront'
-               AND ws.workflow_id = wf.id
-               AND ws.slug = 'program-listing'
-               AND ws.template_id = tpl.id
-               AND tpl.name = 'tenant-storefront/program-listing'
-        });
-        $db->query(qq{
-            DELETE FROM ${schema}.templates
-             WHERE name = 'tenant-storefront/program-listing'
-        });
-
-        $tx->commit;
+        $tx->commit if $tx;
 
         return $tenant;
     }

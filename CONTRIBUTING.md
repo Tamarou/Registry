@@ -95,6 +95,9 @@ carton exec sqitch deploy
 # Import initial data
 carton exec ./registry workflow import registry
 carton exec ./registry template import registry
+
+# Report, read-only, how each tenant's workflow copies differ from registry's
+carton exec ./registry workflow divergence registry
 ```
 
 #### 4. Environment Configuration
@@ -113,6 +116,8 @@ REGISTRY_SECRET=your-secret-key-for-development
 STRIPE_PUBLIC_KEY=pk_test_...
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
+# The Connect endpoint's own signing secret (required in production)
+STRIPE_CONNECT_WEBHOOK_SECRET=whsec_...
 
 # Email (for testing)
 EMAIL_FROM=dev@localhost
@@ -292,6 +297,10 @@ class Registry::DAO::WorkflowSteps::YourNewStep :isa(Registry::DAO::WorkflowStep
 # t/dao/workflow-steps/your-new-step.t
 ```
 
+A step class must live under `lib/Registry/DAO/WorkflowSteps/` (or be `Registry::DAO::WorkflowStep` itself): the server-side allowlist (`Registry::WorkflowStepClasses`) refuses to store any other class name, including test-only classes in `t/lib`. A test that needs a custom step builds the object directly rather than storing its class (see `t/controller/workflow-run-isolation.t`).
+
+Every new workflow YAML declares who may run it: `roles: [...]` (a non-empty list of `parent`, `student`, `staff`, `admin`), or `public: true` if anyone may walk into it, never both (see "Roles and the Public Mark" in `docs/architecture/workflows.md`). The gate reads that entry from the tenant's own row and refuses a workflow with neither: `t/security/workflow-roles-cover-every-workflow.t` fails for one. Changing an existing workflow's `roles` or `public` ships a migration that updates registry and every tenant schema, since import never updates an existing row: `t/dao/workflow-roles-data.t` fails for a YAML whose entry no migration carried.
+
 ## Testing
 
 Registry has comprehensive test coverage across multiple layers:
@@ -344,6 +353,8 @@ subtest 'Test description' => sub {
 
 done_testing;
 ```
+
+A test that charges money states its platform terms through `Test::Registry::PricingProbe` (t/lib), e.g. `give_tenant_terms($db, $slug, { rate => '0.025' })`, never by relying on a fallback plan.
 
 ## Code Style
 
@@ -473,5 +484,7 @@ Thank you for contributing to Registry! Your help makes this project better for 
 - [Decisions](docs/decisions) — architecture decision records (ADRs)
 - [Contributing guides](docs/contributing) — coding conventions and development workflow
 - [Guides](docs/guides) — how-to guides for common tasks
+- [Running in-studio bookings](docs/guides/in-studio-bookings.md) — the guide for a studio's admins and front-desk staff
+- [How tenants gain and run workflows](docs/guides/workflow-entitlements.md) — run rights, why a workflow URL answers 403, and the divergence report
 - [Architecture](docs/architecture) — system design and component descriptions
 - [Reference](docs/reference) — reference documentation

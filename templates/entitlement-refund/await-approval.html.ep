@@ -1,0 +1,16 @@
+%# ABOUTME: entitlement-refund step: the refund waits for an admin of the studio to approve or decline it.
+%# ABOUTME: Nothing is refunded and nothing is cancelled until then; the note, once decided, is the admin's own words and is escaped.
+% extends 'layouts/workflow';
+% title 'Waiting for approval';
+%= include 'entitlement-refund/_errors'
+
+<section class="card">
+  <h2>Waiting for the studio</h2>
+  <p>An admin of the studio will review your request. Nothing is refunded, and nothing you are paying for stops, until they decide.</p>
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-secondary">Check again</button>
+  </div>
+</form>

@@ -11,6 +11,7 @@ use utf8;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
+use Test::Registry::SoloVersion qw(accept_solo);
 use Test::Registry::DB;
 
 use Registry::DAO qw(Workflow);
@@ -34,11 +35,12 @@ for my $file (@files) {
 
 # A real tenant with a real schema, so `Host: guardtest.localhost` resolves to
 # it rather than degrading to registry.
-Registry::DAO::Tenant->provision($dao->db, {
+# It accepts Solo, as signup does, so it holds the run rights the gate asks for.
+accept_solo( $dao->db, Registry::DAO::Tenant->provision($dao->db, {
     name  => 'Guard Test Studio',
     slug  => 'guardtest',
     users => [],
-});
+}) );
 
 my $TENANT_HOST = 'guardtest.localhost';
 
@@ -78,7 +80,7 @@ subtest 'anonymous location-management is refused on a tenant host' => sub {
 # Direction 2: the acquisition funnels stay anonymous
 #
 # This is the half that matters. tenant-signup onboards a prospect who has no
-# account, and summer-camp-registration onboards a parent who creates one
+# account, and session-checkout onboards a parent who creates one
 # partway through; a guard broad enough to catch either has cost more than the
 # bug it fixed. Each is walked past its landing page so that a run really
 # advances, not merely renders.
@@ -100,24 +102,26 @@ subtest 'tenant-signup is anonymous on the registry host, and advances' => sub {
         'the run advanced to the profile step' );
 };
 
-subtest 'tenant-signup is not redirected to login on a tenant host' => sub {
+# tenant-signup has no row in a tenant's schema, and the gate reads only the
+# current tenant's rows, never registry's: on a tenant host it is refused, not
+# served from registry's public mark (t/security/workflow-gate-closed-by-default.t).
+subtest 'tenant-signup is refused on a tenant host, where it has no row' => sub {
     $t->get_ok( '/tenant-signup' => { Host => $TENANT_HOST } )
-      ->status_is(200, 'served to an anonymous prospect')
-      ->content_like( qr/Let's Build Your Empire/, 'the signup landing rendered' );
+      ->status_is( 403, 'refused, not sent to login' );
 };
 
-subtest 'summer-camp-registration is anonymous on a tenant host, and advances' => sub {
-    $t->get_ok( '/summer-camp-registration' => { Host => $TENANT_HOST } )
+subtest 'session-checkout is anonymous on a tenant host, and advances' => sub {
+    $t->get_ok( '/session-checkout' => { Host => $TENANT_HOST } )
       ->status_is(200, 'served to an anonymous parent')
-      ->content_like( qr/Begin Registration/,
-        'the registration landing rendered, not the login page' )
+      ->content_like( qr/Create (an )?account|Sign in/i,
+        'the account step rendered, not the login page' )
       ->content_unlike( qr/Send Magic Link/, 'not the login page' );
 
-    # Past the landing and into account-check -- the step where a parent with
-    # no account creates one. An anonymous visitor must be able to get here.
-    $t->post_ok( '/summer-camp-registration' => { Host => $TENANT_HOST } )
+    # Into the account step -- where a parent with no account creates one. An
+    # anonymous visitor must be able to get here.
+    $t->post_ok( '/session-checkout' => { Host => $TENANT_HOST } )
       ->status_is( 302, 'anonymous POST starts a run' )
-      ->header_like( Location => qr{^/summer-camp-registration/$UUID/account-check$},
+      ->header_like( Location => qr{^/session-checkout/$UUID/account$},
         'the run advanced to the account-creation step' );
 };
 
@@ -153,20 +157,60 @@ subtest 'a callcc out of a public storefront cannot start an admin run' => sub {
 
 subtest 'a callcc into the registration funnel still works anonymously' => sub {
     # The storefront's own call-to-action is a callcc; blocking it would break
-    # the funnel just as thoroughly as blocking /summer-camp-registration.
+    # the funnel just as thoroughly as blocking /session-checkout.
     my $tenant_dao =
       Registry::DAO->new( url => $test_db->uri, schema => 'guardtest' );
     my ($storefront) =
       $tenant_dao->find( Workflow => { slug => 'tenant-storefront' } );
-    my $run = $storefront->new_run( $tenant_dao->db );
+    # The visitor's own storefront run, as visiting the storefront starts it.
+    $t->get_ok( '/tenant-storefront' => { Host => $TENANT_HOST } )->status_is(200);
+    my $run = $storefront->latest_run( $tenant_dao->db );
 
     $t->post_ok(
-        "/tenant-storefront/@{[ $run->id ]}/callcc/summer-camp-registration"
+        "/tenant-storefront/@{[ $run->id ]}/callcc/session-checkout"
           => { Host => $TENANT_HOST } )
       ->status_is( 302, 'anonymous callcc into the funnel is allowed' )
       ->header_like(
-        Location => qr{^/summer-camp-registration/$UUID/account-check$},
+        Location => qr{^/session-checkout/$UUID/account$},
         'and lands on the account-creation step' );
+};
+
+# ============================================================
+# Retired workflows have no route
+#
+# The old registration, drop, transfer, pricing-plan and session-creation
+# workflows are gone from every schema; the /:workflow catch-all must not find
+# them, and nothing may be left in a tenant's schema that no file ships.
+# ============================================================
+
+my @RETIRED = qw(
+    summer-camp-registration parent-drop-request parent-transfer-request
+    admin-drop-approval admin-transfer-approval drop-request-processing
+    transfer-request-processing pricing-plan-creation session-creation
+);
+
+subtest 'only surviving workflows have routes' => sub {
+    my %shipped = map { Load( $_->slurp )->{slug} => 1 }
+      grep { !Load( $_->slurp )->{draft} } @files;
+    my $tenant_dao =
+      Registry::DAO->new( url => $test_db->uri, schema => 'guardtest' );
+    for my $schema ( [ registry => $dao ], [ guardtest => $tenant_dao ] ) {
+        my ( $name, $d ) = @$schema;
+        my @stored = map { $_->slug } Workflow->find( $d->db, {} );
+        ok @stored, "$name holds workflows";
+        is_deeply [ grep { !$shipped{$_} } @stored ], [],
+            "$name holds only workflows a file ships";
+    }
+    is_deeply [ grep { $shipped{$_} } @RETIRED ], [],
+        'no retired slug has a workflow file';
+};
+
+subtest 'a retired workflow route is not found' => sub {
+    for my $slug (@RETIRED) {
+        $t->get_ok( "/$slug" => { Host => $TENANT_HOST } )
+          ->status_is( 404, "$slug is not found on a tenant host" );
+        $t->get_ok("/$slug")->status_is( 404, "$slug is not found on the registry host" );
+    }
 };
 
 # ============================================================

@@ -1,216 +1,100 @@
 #!/usr/bin/env perl
-# ABOUTME: Accepting a waitlist offer prices the seat and sends the parent to the normal checkout.
-# ABOUTME: It used to write the enrolment itself and charge nothing, so every freed seat was given away.
+# ABOUTME: An offered seat is paid for in the normal session checkout, as a run made for the payer, and nothing is given away unpaid.
+# ABOUTME: The entry stays offered until the booking is written, then is accepted; no second payment path exists.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use experimental 'signatures';
 use Test::Registry::DB;
+use Test::Registry::Mojo;
+use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now );
-use Registry::DAO::Workflow;
-use Registry::DAO::Waitlist;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Payment;
-use Registry::DAO::PricingPlan;
-use Registry::DAO::Family;
-use Registry::DAO::Session;
-use Registry::DAO::User;
-use Mojo::Home;
-use YAML::XS qw(Load);
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::SessionCheckout qw( started_charge post_succeeded drive );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowRun;
+use Registry::Terms;
 
-local $ENV{STRIPE_SECRET_KEY} = 'sk_test_offer_to_checkout';
+local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_offer_to_checkout';
+local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_offer_to_checkout';
+local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_offer_to_checkout_connect';
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+$dao->import_workflows( ['workflows/session-checkout.yml'] );
 
-# The real registration workflow, because the point is that acceptance hands the
-# parent to it rather than to a second payment path.
-for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
-    next if Load( $file->slurp )->{draft};
-    Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
+my $seller = Test::Registry::Fixtures::platform_seller($db);
+$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE WHERE slug = ?}, $seller );
+state_platform_terms( $db, $seller, { rate => '0.025' } );
+
+my $t = Test::Registry::Mojo->new('Registry');
+$t->app->helper( dao => sub ( $c, $tenant = undef ) { $dao } );
+$t->app->log->level('fatal');
+my $minion = $t->app->minion;
+
+my $WAIT   = 'Registry::DAO::WaitlistEntry';
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'co_parent', name => 'CO Parent', email => 'co@test.local' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'co_filler' } );
+my $child  = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'CO Kid', birth_date => '2018-01-01' } );
+
+# A one-seat queue session at $cents with the child waiting, its seat freed and offered.
+sub an_offer ($cents) {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 37 ], capacity => 1,
+        waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my $price = session_offer( $db, $s, price_cents => $cents );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $child->id, payer_user_id => $parent->id } );
+    $booking->end( $db, 'refunded', 're_co_' . $s->id );
+    return ( $s, $price, $WAIT->offer_next( $db, $s->id ) );
+}
+sub bookings_of_child ($s) {
+    $db->query( q{SELECT count(*) FROM entitlements e JOIN entitlement_units u ON u.entitlement_id = e.id
+                   WHERE u.resource_id = ? AND e.holder_family_member_id = ?}, $s->id, $child->id )->array->[0];
 }
 
-my $loc = $dao->create(Location => {
-    name => 'Checkout Studio', slug => 'checkout-studio',
-    address_info => {}, metadata => {} });
-my $prog = $dao->create(Project => {
-    status => 'published', name => 'Checkout Camp',
-    program_type_slug => 'summer-camp', metadata => {} });
-my $teacher = $dao->create(User => {
-    username => 'co_teacher', name => 'T', user_type => 'staff',
-    email => 'cot@test.local' });
-my $parent = $dao->create(User => {
-    username => 'co_parent', name => 'CO Parent', user_type => 'parent',
-    email => 'co@test.local' });
-
-my $seq = 0;
-sub a_child () {
-    $seq++;
-    Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => "CO Kid $seq", birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } });
+# The offer's cart, chosen, checked out and held: ( $run, $step ).
+sub held ( $s, $price, $entry ) {
+    my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } );
+    my $step = sub ($slug) { $run->workflow($db)->get_step( $db, { slug => $slug } ) };
+    $run->process( $db, $step->('cart'), { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    $run->process( $db, $step->('hold'), {} );
+    return ( $run, $step );
 }
 
-sub a_session ( $cents ) {
-    $seq++;
-    my $s = $dao->create(Session => {
-        name => "CO Week $seq", start_date => days_from_now(30),
-        end_date => days_from_now(37), status => 'published',
-        capacity => 5, metadata => {} });
-    my $e = $dao->create(Event => {
-        time => days_from_now(30) . sprintf(' %02d:00:00', 8 + ($seq % 12)),
-        duration => 60, location_id => $loc->id, project_id => $prog->id,
-        teacher_id => $teacher->id, capacity => 5, metadata => {} });
-    $s->add_events($db, $e->id);
-    Registry::DAO::PricingPlan->create($db, {
-        session_id => $s->id, plan_name => "Plan $seq",
-        amount_cents => $cents, currency => 'USD' });
-    return $s;
-}
+subtest 'a priced seat goes to the session checkout' => sub {
+    my ( $s, $price, $entry ) = an_offer(5000);
+    my $run = Registry::DAO::WorkflowRun->find( $db, { id => $entry->workflow_run_id } );
+    is $run->workflow($db)->slug, 'session-checkout', 'the session checkout, not a second payment path';
+    is $run->data->{user_id}, $parent->id, 'the run belongs to the payer';
+    is_deeply $run->data->{selected_child_ids}, [ $child->id ], 'for the offered child';
+    is $run->data->{waitlist_entry_id}, $entry->id, 'and names the offer, so the checkout can close it';
+    is $run->latest_step($db)->slug, 'children', 'it waits at the cart';
 
-sub an_offer ( $session, $child ) {
-    my $entry = Registry::DAO::Waitlist->create($db, {
-        session_id => $session->id, location_id => $loc->id,
-        student_id => $child->id, parent_id => $parent->id,
-        status => 'waiting' });
-    $db->query(
-        q{UPDATE waitlist SET status = 'offered', offered_at = NOW(),
-                 expires_at = NOW() + INTERVAL '48 hours' WHERE id = ?},
-        $entry->id );
-    return Registry::DAO::Waitlist->find($db, { id => $entry->id });
-}
-
-subtest 'a priced seat goes to the registration checkout' => sub {
-    my $session = a_session(5000);
-    my $child   = a_child();
-    my $offer   = an_offer( $session, $child );
-
-    ok $offer->requires_payment($db), 'the offer is for a seat that costs money';
-
-    my $checkout = $offer->checkout_run( $db, 'registry' );
-    ok $checkout, 'acceptance produces a checkout to send the parent to';
-    is $checkout->{workflow}, 'summer-camp-registration',
-        'the registration workflow, not a second payment path';
-
-    my $data = $checkout->{run}->data;
-    is $data->{user_id}, $parent->id, 'the run belongs to the parent';
-    is_deeply $data->{enrollment_items},
-        [ { child_id => $child->id, session_id => $session->id } ],
-        'with the offered seat as the whole cart';
-    is_deeply $data->{session_selections}, { $child->id => $session->id },
-        'and the selection the pricing walks';
-    is $data->{children}[0]{id}, $child->id, 'the child is snapshotted for pricing';
-    is_deeply $data->{accepted_offer_ids}, [ $offer->id ],
-        'and the offer is named, so settlement can close it';
-
-    # Nothing has been given away yet: the seat is still only promised, and the
-    # enrolment is the settlement's job.
-    my $after = Registry::DAO::Waitlist->find( $db, { id => $offer->id } );
-    is $after->status, 'offered', 'the offer is still open, not accepted';
-    is $db->query(
-        'SELECT COUNT(*) FROM enrollments WHERE session_id = ? AND student_id = ?',
-        $session->id, $child->id )->array->[0], 0,
-        'and no enrolment exists before anybody has paid';
+    my ( $r, $step ) = held( $s, $price, $entry );
+    is $r->data->{owed_payment}{amount_cents}, 5000, 'the cart owes the price current now';
+    is $db->query( q{SELECT count(*) FROM payments WHERE user_id = ?}, $parent->id )->array->[0], 0, 'nothing is charged by the offer';
+    is bookings_of_child($s), 0, 'and no booking exists before anybody has paid';
+    is $WAIT->find( $db, { id => $entry->id }, 'id' )->state, 'offered', 'the offer is still open, not accepted';
 };
 
-subtest 'a free seat is still just given, as it always was' => sub {
-    my $session = a_session(0);
-    my $child   = a_child();
-    my $offer   = an_offer( $session, $child );
+subtest 'the offer closes when the checkout writes the seat' => sub {
+    my ( $s, $price, $entry ) = an_offer(5000);
+    my ( $run, $step ) = held( $s, $price, $entry );
+    my $payment = started_charge( $db, $run, $step->('payment') );
+    is $WAIT->find( $db, { id => $entry->id }, 'id' )->state, 'offered', 'a charge started does not close it';
+    post_succeeded( $t, $payment, 'acct_platform_test' )->status_is(200);
+    drive($minion);
 
-    ok !$offer->requires_payment($db), 'nothing to charge for';
-
-    $offer->accept_offer($db);
-
-    my $after = Registry::DAO::Waitlist->find( $db, { id => $offer->id } );
-    is $after->status, 'accepted', 'the offer is accepted on the spot';
-    ok $db->query(
-        q{SELECT COUNT(*) FROM enrollments
-           WHERE session_id = ? AND student_id = ? AND status IN ('active','pending')},
-        $session->id, $child->id )->array->[0],
-        'and the child is enrolled without a gateway';
-};
-
-subtest 'the offer closes when the settlement writes the seat' => sub {
-    my $session = a_session(5000);
-    my $child   = a_child();
-    my $offer   = an_offer( $session, $child );
-
-    my $checkout = $offer->checkout_run( $db, 'registry' );
-    my $run      = $checkout->{run};
-
-    # The cart the payment step would have built, settled the way the webhook
-    # settles an abandoned tab -- metadata only, no run.
-    my $payment = Registry::DAO::Payment->create( $db, {
-        user_id => $parent->id, amount_cents => 5000, status => 'completed',
-        metadata => {
-            enrollment_items   => $run->data->{enrollment_items},
-            accepted_offer_ids => $run->data->{accepted_offer_ids},
-            tenant_slug        => undef,
-        },
-    } );
-    $db->insert( 'payment_items', {
-        payment_id => $payment->id, description => 'seat', amount_cents => 5000,
-        metadata => { -json => { child_id => $child->id,
-                                 session_id => $session->id } },
-    } );
-    $payment = Registry::DAO::Payment->find( $db, { id => $payment->id } );
-
-    my $tx = $db->begin;
-    $payment->finalize_enrollment($db);
-    $tx->commit;
-
-    is $db->query(
-        q{SELECT status FROM enrollments
-           WHERE session_id = ? AND student_id = ? AND payment_id = ?},
-        $session->id, $child->id, $payment->id )->array->[0], 'active',
-        'the seat is written';
-
-    is Registry::DAO::Waitlist->find( $db, { id => $offer->id } )->status,
-        'accepted', 'and the offer is closed';
-};
-
-subtest 'an offer whose seat was lost at settlement stays open' => sub {
-    # The capacity gate takes the seat away between acceptance and capture. The
-    # offer must NOT read as accepted: this family never got the seat, and the
-    # queue has to be able to offer them one again.
-    my $session = a_session(5000);
-    my $child   = a_child();
-    my $offer   = an_offer( $session, $child );
-
-    my $checkout = $offer->checkout_run( $db, 'registry' );
-
-    # Fill it to capacity behind them.
-    Registry::DAO::Enrollment->create( $db, {
-        session_id => $session->id, family_member_id => a_child()->id,
-        parent_id => $parent->id, status => 'active' } ) for 1 .. 5;
-
-    my $payment = Registry::DAO::Payment->create( $db, {
-        user_id => $parent->id, amount_cents => 5000, status => 'completed',
-        metadata => {
-            enrollment_items   => $checkout->{run}->data->{enrollment_items},
-            accepted_offer_ids => $checkout->{run}->data->{accepted_offer_ids},
-            tenant_slug        => undef,
-        },
-    } );
-    $db->insert( 'payment_items', {
-        payment_id => $payment->id, description => 'seat', amount_cents => 5000,
-        metadata => { -json => { child_id => $child->id,
-                                 session_id => $session->id } },
-    } );
-    $payment = Registry::DAO::Payment->find( $db, { id => $payment->id } );
-
-    my $tx = $db->begin;
-    my $owed = $payment->finalize_enrollment($db);
-    $tx->commit;
-
-    is $owed, 5000, 'the money is owed back';
-    is Registry::DAO::Waitlist->find( $db, { id => $offer->id } )->status,
-        'offered', 'and the offer is still open rather than falsely accepted';
+    is bookings_of_child($s), 1, 'the seat is written';
+    is $WAIT->find( $db, { id => $entry->id }, 'id' )->state, 'accepted', 'and the offer is closed';
 };
 
 done_testing;

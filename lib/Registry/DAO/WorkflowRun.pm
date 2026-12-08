@@ -5,6 +5,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Mojo::JSON    qw(to_json);
     use Mojo::Promise ();
     use Carp          qw( croak );
+    use Registry::DAO::Entitlement;
+    use Registry::DAO::MeteringEvent;
 
     field $id :param      = 0;
     field $user_id :param = 0;
@@ -18,14 +20,44 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     sub table { 'workflow_runs' }
 
+    # Every run is a metered use (ADR step 9): recorded against the run right
+    # that admits its workflow, with who started it (staff, parent, operator or
+    # anonymous). started_by is not a column;
+    # runs no request starts (jobs, webhooks) are anonymous.
     sub create ( $class, $db, $data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $started_by = delete $data->{started_by} // 'anonymous';
+        croak "started_by must be staff, parent, operator or anonymous, not '$started_by'"
+            unless grep { $_ eq $started_by } qw( staff parent operator anonymous );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+
         # Handle JSON fields like data
         for my $field (qw(data)) {
             next unless exists $data->{$field};
             $data->{$field} = { -json => $data->{$field} };
         }
-        
-        $class->SUPER::create( $db, $data );
+
+        my $run  = $class->SUPER::create( $db, $data );
+        my $slug = $db->select( 'workflows', 'slug', { id => $run->workflow_id } )->array->[0];
+        Registry::DAO::MeteringEvent->record( $db, {
+            meter_key   => 'workflow_runs',
+            resource    => $class->_run_right( $db, $slug ),
+            source_kind => 'workflow_run',
+            source_id   => $run->id,
+            labels      => { workflow => $slug, started_by => $started_by },
+        } );
+        $tx->commit if $tx;
+        return $run;
+    }
+
+    # The gate's order (tenant_may_run): the right to run $slug when this
+    # tenant holds it, else registry's own workflow's right, else the right to
+    # create workflows.
+    sub _run_right ( $class, $db, $slug ) {
+        my $tenant = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array;
+        return "run:$slug" if ( $tenant && Registry::DAO::Entitlement->may_run( $db, $tenant->[0], $slug ) )
+            || Registry::DAO::Entitlement->registry_has_workflow( $db, $slug );
+        return 'run:workflow-creation';
     }
 
     method id()   { $id }
@@ -79,8 +111,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # run's JSONB data column to prevent transient metadata from polluting
     # the workflow state.
     my @TRANSIENT_KEYS = qw(
-        next_step errors data _validation_errors stay redirect
-        retry_count retry_delay retry_exceeded should_retry
+        next_step errors data template_data _validation_errors stay redirect
+        retry retry_count retry_delay retry_exceeded should_retry
     );
 
     method process ( $db, $step, $new_data = {} ) {
@@ -90,6 +122,20 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         $db = $db->db if $db isa Registry::DAO;
 
+        # Where the run stood when the step began: its result moves the run on
+        # only from there, so one that settles after another process (the
+        # run's driver) moved the run leaves it where that left it.
+        my $from = $db->query( 'SELECT latest_step_id FROM workflow_runs WHERE id = ?', $id )->array;
+        $from = $from ? $from->[0] : undef;
+
+        # A step that says so (a pay step's late return on a run that ended refused) may merge its data
+        # but never moves a finished run's pointer back from its last step. Other steps may: answering an
+        # earlier step again rewinds a run, as it always has.
+        if ( defined $from && $step->can('keeps_finished_run') && $step->keeps_finished_run($self) ) {
+            my $last = $self->workflow($db)->last_step($db);
+            $from = '00000000-0000-0000-0000-000000000000' if $last && $from eq $last->id && $step->id ne $from;
+        }
+
         my $step_result = $step->process( $db, $new_data, $self );
 
         # A step that performs network I/O (the payment step talking to Stripe)
@@ -97,13 +143,13 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         # daemon's event loop never settles. Persisting its outcome has to wait
         # for it; every other step is unaffected and stays synchronous.
         return $step_result->then( sub ($resolved) {
-            $self->_persist_step_result( $db, $step, $resolved );
+            $self->_persist_step_result( $db, $step, $resolved, $from );
         }) if $step_result isa Mojo::Promise;
 
-        return $self->_persist_step_result( $db, $step, $step_result );
+        return $self->_persist_step_result( $db, $step, $step_result, $from );
     }
 
-    method _persist_step_result ( $db, $step, $step_result ) {
+    method _persist_step_result ( $db, $step, $step_result, $from = undef ) {
         # Don't persist validation errors or advance the step pointer on
         # failure. The controller inspects these keys and redirects; the
         # user retries the same step.
@@ -152,11 +198,15 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         # Atomic merge of step data + advance latest_step_id in a single query.
         # Avoids the race where a crash between two separate UPDATEs could leave
-        # data updated but latest_step_id stale.
-        my $result = $db->query(
-            'UPDATE workflow_runs SET data = COALESCE(data, \'{}\'::jsonb) || ?::jsonb, latest_step_id = ? WHERE id = ? RETURNING data, latest_step_id',
-            to_json(\%to_persist), $step->id, $id
-        )->expand->hash;
+        # data updated but latest_step_id stale. The pointer moves only from
+        # where the run stood when the step began ($from); moved since by
+        # another process, it is left where that left it.
+        my $result = $db->query( q{
+            UPDATE workflow_runs SET data = COALESCE(data, '{}'::jsonb) || ?::jsonb,
+                   latest_step_id = CASE WHEN latest_step_id IS NOT DISTINCT FROM ?::uuid THEN ?::uuid
+                                         ELSE latest_step_id END
+             WHERE id = ? RETURNING data, latest_step_id
+        }, to_json(\%to_persist), $from, $step->id, $id )->expand->hash;
 
         croak "WorkflowRun id=$id not found during process" unless $result;
 
@@ -186,6 +236,18 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 depends_on  => $latest_step_id,
             }
         );
+    }
+
+    # One driver per run (Job::ContinueWorkflowRun): a session-level advisory
+    # lock keyed on the run id, waited for, and held until release_driver_lock.
+    my $DRIVER_LOCK = q{SELECT %s(hashtextextended('workflow_run:' || ?, 0))};
+
+    sub take_driver_lock ( $class, $db, $run_id ) {
+        $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_lock' ), $run_id );
+    }
+
+    sub release_driver_lock ( $class, $db, $run_id ) {
+        $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_unlock' ), $run_id );
     }
 
     method has_continuation { defined $continuation_id }

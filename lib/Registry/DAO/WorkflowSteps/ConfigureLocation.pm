@@ -40,7 +40,6 @@ method process ($db, $form_data, $run = undef) {
                 %$location,
                 capacity => int($config->{capacity}),
                 schedule => $config->{schedule} || $standard_times,
-                pricing_override => $config->{pricing_override},
                 notes => $config->{notes} || ''
             };
         }

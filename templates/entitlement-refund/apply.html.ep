@@ -1,0 +1,16 @@
+%# ABOUTME: entitlement-refund step: a refund the policy allows, and an admin approved where it asked to, is ready to be requested of Stripe.
+%# ABOUTME: ApplyRefundPolicy sends it on submit; a refusal or a decline passes through without asking.
+% extends 'layouts/workflow';
+% title 'Request the refund';
+%= include 'entitlement-refund/_errors'
+
+<section class="card">
+  <h2>Ready to request your refund</h2>
+  <p>This refund is allowed under the booking's refund terms, and the studio's approval, where it needed one, is given. Ask Stripe to return the money to the card that paid.</p>
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Request the refund</button>
+  </div>
+</form>

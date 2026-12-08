@@ -6,17 +6,20 @@ use experimental qw(defer);
 
 use Test::Registry::Mojo;
 use Mojo::Home;
-use Test::More import => [qw( done_testing is ok )];
+use Test::More import => [qw( done_testing is is_deeply ok )];
 defer { done_testing };
 
 use Registry::DAO           qw(Workflow);
 use Test::Registry::DB      ();
+use Test::Registry::Sessions qw(make_session);
+use Registry::DAO::Resource;
 use Test::Registry::Helpers qw(
   authenticate_as
   workflow_url
   workflow_run_step_url
   workflow_process_step_url
 );
+use Test::Registry::Helpers qw(join_tenant);
 use YAML::XS qw(Load);
 
 my $test_db = Test::Registry::DB->new();
@@ -46,6 +49,7 @@ my $acting_user = $dao->create(
 
 {    # Journey: Create a new educational program via the project-creation workflow
     my $t = Test::Registry::Mojo->new('Registry');
+    join_tenant( $dao, $acting_user );
     authenticate_as( $t, $acting_user );
 
     my ($workflow) =
@@ -120,55 +124,31 @@ my $acting_user = $dao->create(
     ok $teacher, 'teacher account created';
     is $teacher->user_type, 'staff', 'teacher has staff role';
 
-    my $session = $dao->create(
-        Session => {
-            name       => 'STEM Explorers - Fall',
-            project_id => $project->id,
-        }
+    my $session = make_session( $dao->db,
+        name       => 'STEM Explorers - Fall',
+        project_id => $project->id,
+        teacher_id => $teacher->id,
     );
     ok $session, 'session created for program';
 
-    require Registry::DAO::SessionTeacher;
-    my $assignment = Registry::DAO::SessionTeacher->create(
-        $dao->db,
-        {
-            session_id => $session->id,
-            teacher_id => $teacher->id,
-        }
-    );
-    ok $assignment, 'teacher assigned to session';
-    is $assignment->teacher( $dao->db )->username, 'alex.teacher',
+    my @teachers = map { $_->{teacher_id} } $dao->db->query(
+        'SELECT DISTINCT teacher_id FROM events WHERE session_resource_id = ?', $session->id )->hashes->each;
+    is_deeply \@teachers, [ $teacher->id ], 'teacher assigned to the session\'s days';
+    is $dao->find( User => { id => $teachers[0] } )->username, 'alex.teacher',
       'assigned teacher username is correct';
-    is $assignment->session( $dao->db )->name, 'STEM Explorers - Fall',
+    is $session->name, 'STEM Explorers - Fall',
       'assigned session name is correct';
 }
 
-{    # Journey: Set program schedule by updating session metadata
-    my ($session) =
-      $dao->find( Session => { name => 'STEM Explorers - Fall' } );
-    ok $session, 'session found for schedule update';
+{    # Journey: Set the session's seats and waitlist
+    my $session = Registry::DAO::Resource->find( $dao->db, { name => 'STEM Explorers - Fall' } );
+    ok $session, 'session found for settings update';
 
-    $session->update(
-        $dao->db,
-        {
-            metadata => {
-                -json => {
-                    schedule_pattern => {
-                        type                     => 'weekly',
-                        duration_weeks           => 12,
-                        sessions_per_week        => 2,
-                        session_duration_minutes => 120,
-                        default_start_time       => '15:00',
-                    }
-                }
-            }
-        }
-    );
+    $session->update_session_settings( $dao->db,
+        { capacity => 18, waitlist => { kind => 'queue', offer_hold_hours => 24 } } );
 
-    my ($updated_session) = $dao->find( Session => { id => $session->id } );
-    my $pattern = $updated_session->metadata->{schedule_pattern};
-    ok $pattern, 'schedule pattern stored in session metadata';
-    is $pattern->{duration_weeks},           12,  'schedule duration is 12 weeks';
-    is $pattern->{sessions_per_week},        2,   'schedule has 2 sessions per week';
-    is $pattern->{session_duration_minutes}, 120, 'session duration is 120 minutes';
+    my $updated = Registry::DAO::Resource->find( $dao->db, { id => $session->id } );
+    is $updated->capacity, 18, 'session capacity is 18';
+    is $updated->waitlist->{kind}, 'queue', 'session keeps a waitlist';
+    is $updated->waitlist->{offer_hold_hours}, 24, 'offers are held for 24 hours';
 }

@@ -7,11 +7,15 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw( done_testing is ok like is_deeply diag )];
+use Test::More import => [qw( done_testing is ok like is_deeply diag note )];
 defer { done_testing };
 
 use Registry::DAO;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Registry::DAO::WaitlistEntry;
+use Registry::PriceOps::Hold;
 use DateTime;
 my $test_db = Test::Registry::DB->new();
 my $dao = $test_db->db;
@@ -37,7 +41,7 @@ my $dao = $test_db->db;
     ok $morgan, 'Morgan found by email';
     
     # Create multiple locations
-    my $elementary = $dao->create( Location => {
+    my $elementary = $dao->create( Location => { time_zone => 'America/New_York',
         name => 'Riverside Elementary',
         slug => 'riverside-elementary',
         address_info => {
@@ -49,7 +53,7 @@ my $dao = $test_db->db;
         }
     });
     
-    my $middle_school = $dao->create( Location => {
+    my $middle_school = $dao->create( Location => { time_zone => 'America/New_York',
         name => 'Valley Middle School',
         slug => 'valley-middle',
         address_info => {
@@ -128,36 +132,14 @@ my $dao = $test_db->db;
     is $stem_program->name, 'STEM Explorers', 'STEM program name correct';
 }
 
+my ( %session, %version, @families, @bookings );
+
 {    # Step 5: Session Creation and Scheduling
     my $elementary = $dao->find( Location => { slug => 'riverside-elementary' });
     my $stem_program = $dao->find( Project => { name => 'STEM Explorers' });
     my $arts_program = $dao->find( Project => { name => 'Creative Arts Workshop' });
-    
-    # Create Fall sessions
-    my $stem_fall = $dao->create( Session => {
-        name => 'STEM Explorers - Fall 2024',
-        project_id => $stem_program->id,
-        location_id => $elementary->id,
-        start_date => time() + 86400 * 7, # Next week
-        end_date => time() + 86400 * (7 + 12*7), # 12 weeks later
-        capacity => 20,
-        pricing => { standard => 180.00, early_bird => 150.00 }
-    });
-    
-    my $arts_fall = $dao->create( Session => {
-        name => 'Creative Arts - Fall 2024',
-        project_id => $arts_program->id,
-        location_id => $elementary->id,
-        start_date => time() + 86400 * 7,
-        end_date => time() + 86400 * (7 + 12*7),
-        capacity => 15,
-        pricing => { standard => 160.00, early_bird => 135.00 }
-    });
-    
-    ok $stem_fall, 'STEM fall session created';
-    ok $arts_fall, 'Arts fall session created';
-    
-    # Create instructors for events
+
+    # Create instructors for the sessions' days
     my $alex = $dao->create( User => {
         username => 'alex.teacher',
         password => 'password123',
@@ -165,7 +147,7 @@ my $dao = $test_db->db;
         name => 'Alex Thompson',
         user_type => 'staff'
     });
-    
+
     my $arts_instructor = $dao->create( User => {
         username => 'sarah.artist',
         password => 'password123',
@@ -173,96 +155,57 @@ my $dao = $test_db->db;
         name => 'Sarah Martinez',
         user_type => 'staff'
     });
-    
+
     ok $alex, 'STEM instructor Alex created';
     ok $arts_instructor, 'Arts instructor Sarah created';
-    
-    # Create events for each session (12 weeks)
-    my $stem_events = 0;
-    my $arts_events = 0;
-    
-    for my $week (0..11) {
-        # STEM events - Monday and Wednesday
-        for my $day (1, 3) { # Monday = 1, Wednesday = 3
-            my $start_dt = DateTime->from_epoch(epoch => time() + 86400 * (7 + $week * 7 + $day) + 3600 * 15); # 3 PM
-            my $end_dt = $start_dt->clone->add(hours => 2); # 2 hours later
-            
-            try {
-                my $event = $dao->create( Event => {
-                    session_id => $stem_fall->id,
-                    location_id => $elementary->id,
-                    project_id => $stem_program->id,
-                    teacher_id => $alex->id,
-                    start_time => $start_dt,
-                    end_time => $end_dt,
-                    capacity => 20
-                });
-                diag "Created STEM event for week " . ($week + 1) . " day " . (($day == 1) ? "1" : "2") if $week == 0 && $day == 1; # Only log first event
-            }
-            catch ($e) {
-                diag "Error creating STEM event: $e";
-            }
-            $stem_events++;
-        }
-        
-        # Arts events - Tuesday and Thursday
-        for my $day (2, 4) { # Tuesday = 2, Thursday = 4
-            my $start_dt = DateTime->from_epoch(epoch => time() + 86400 * (7 + $week * 7 + $day) + 3600 * 15); # 3 PM
-            my $end_dt = $start_dt->clone->add(hours => 2); # 2 hours later
-            
-            $dao->create( Event => {
-                session_id => $arts_fall->id,
-                location_id => $elementary->id,
-                project_id => $arts_program->id,
-                teacher_id => $arts_instructor->id,
-                start_time => $start_dt,
-                end_time => $end_dt,
-                capacity => 15
-            });
-            $arts_events++;
-        }
-    }
-    
-    is $stem_events, 24, 'All STEM events created (12 weeks x 2 days)';
-    is $arts_events, 24, 'All Arts events created (12 weeks x 2 days)';
-    
-    # Debug: Check if events were actually persisted
-    my $db_events_after_creation = $dao->db->select('events', 'COUNT(*)')->array->[0];
-    diag "Events in database after creation step: $db_events_after_creation";
+
+    # Twelve weeks of two meetings each. STEM began three weeks ago, so its first days can be
+    # marked; Arts begins in three days, so its seats can still be offered.
+    my %first = ( stem => DateTime->now( time_zone => 'UTC' )->subtract( days => 21 ),
+                  arts => DateTime->now( time_zone => 'UTC' )->add( days => 3 ) );
+    my $days = sub ( $which, @offsets ) {
+        [ map { my $w = $_; map { $first{$which}->clone->add( weeks => $w, days => $_ )->ymd } @offsets } 0 .. 11 ];
+    };
+    my %use = ( refund => { kind => 'none' }, use => { kind => 'optional_attendance' } );
+
+    # Create Fall sessions: STEM on two days a week, Arts on two others
+    $session{stem} = make_session( $dao->db, name => 'STEM Explorers - Fall 2024',
+        project_id => $stem_program->id, location_id => $elementary->id, teacher_id => $alex->id,
+        capacity => 20, waitlist => { kind => 'queue', offer_hold_hours => 24 },
+        days => $days->( stem => 0, 2 ), start => '15:00', minutes => 120 );
+    $session{arts} = make_session( $dao->db, name => 'Creative Arts - Fall 2024',
+        project_id => $arts_program->id, location_id => $elementary->id, teacher_id => $arts_instructor->id,
+        capacity => 2, waitlist => { kind => 'queue', offer_hold_hours => 24 },
+        days => $days->( arts => 1, 3 ), start => '15:00', minutes => 120 );
+    $version{stem} = session_offer( $dao->db, $session{stem}, price_cents => 18000, policies => \%use );
+    $version{arts} = session_offer( $dao->db, $session{arts}, price_cents => 16000, policies => \%use );
+
+    ok $session{stem}, 'STEM fall session created';
+    ok $session{arts}, 'Arts fall session created';
+
+    is scalar $session{stem}->session_days($dao->db)->@*, 24, 'All STEM days created (12 weeks x 2 days)';
+    is scalar $session{arts}->session_days($dao->db)->@*, 24, 'All Arts days created (12 weeks x 2 days)';
+}
+
+# The teachers of a session are those its days are assigned.
+sub session_teachers ($session) {
+    return $dao->db->query( 'SELECT DISTINCT teacher_id FROM events WHERE session_resource_id = ?', $session->id )
+        ->arrays->map( sub { $_->[0] } )->to_array;
 }
 
 {    # Step 6: Staff Assignment
-    my $morgan = $dao->find( User => { email => 'morgan@afterschoolprograms.org' });
     my $alex = $dao->find( User => { email => 'alex.teacher@afterschool.org' });
     my $arts_instructor = $dao->find( User => { email => 'sarah.artist@afterschool.org' });
-    
+
     ok $alex, 'STEM instructor found';
     ok $arts_instructor, 'Arts instructor found';
-    
-    # Assign instructors to sessions
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    my $arts_session = $dao->find( Session => { name => 'Creative Arts - Fall 2024' });
-    
-    require Registry::DAO::SessionTeacher;
-    
-    my $stem_assignment = Registry::DAO::SessionTeacher->create($dao->db, {
-        session_id => $stem_session->id,
-        teacher_id => $alex->id
-    });
-    
-    my $arts_assignment = Registry::DAO::SessionTeacher->create($dao->db, {
-        session_id => $arts_session->id,
-        teacher_id => $arts_instructor->id
-    });
-    
-    ok $stem_assignment, 'STEM instructor assigned to session';
-    ok $arts_assignment, 'Arts instructor assigned to session';
+
+    is_deeply session_teachers( $session{stem} ), [ $alex->id ], 'STEM instructor assigned to session';
+    is_deeply session_teachers( $session{arts} ), [ $arts_instructor->id ], 'Arts instructor assigned to session';
 }
 
-{    # Step 7: Enrollment Management
-    # Create families for enrollment testing
-    my $families = [];
-    
+{    # Step 7: Booking Management
+    # Create families for booking testing
     for my $i (1..25) {
         my $parent = $dao->create( User => {
             username => "parent$i",
@@ -271,218 +214,149 @@ my $dao = $test_db->db;
             name => "Parent $i",
             user_type => 'parent'
         });
-        
+
         my $child = $dao->create( FamilyMember => {
             family_id => $parent->id,
             child_name => "Child $i",
             birth_date => '2015-03-15',
             grade => ($i % 3 == 0) ? '1st' : (($i % 3 == 1) ? '2nd' : '3rd')
         });
-        
-        push @$families, { parent => $parent, child => $child };
+
+        push @families, { parent => $parent, child => $child };
     }
-    
-    # Enroll children in sessions (some will need waitlist)
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    my $arts_session = $dao->find( Session => { name => 'Creative Arts - Fall 2024' });
-    
-    my $stem_enrollments = 0;
-    my $arts_enrollments = 0;
-    
+
     # Fill STEM session to capacity (20)
     for my $i (0..19) {
-        my $family = $families->[$i];
-        
-        try {
-            my $enrollment = $dao->create( Enrollment => {
-                session_id => $stem_session->id,
-                student_id => $family->{child}->id,  # Child family member ID is the primary student reference
-                family_member_id => $family->{child}->id,  # Child family member ID
-                parent_id => $family->{parent}->id,  # Parent user ID for payment/communication
-                status => 'active'
-            });
-            $stem_enrollments++;
-            diag "Created STEM enrollment " . $enrollment->id . " for family $i" if $i == 0; # Log first one
-        }
-        catch ($e) {
-            diag "Error creating STEM enrollment for family $i: $e";
-        }
+        my $family = $families[$i];
+        push @bookings, {
+            %$family,
+            booking => book_child( $dao->db, $session{stem}, $version{stem}, $family->{parent}->id, $family->{child}->id ),
+        };
     }
-    
-    # Fill Arts session partially (10 out of 15)
-    for my $i (0..9) {
-        my $family = $families->[$i];
-        
-        # Skip if already enrolled in STEM (simulate scheduling conflict)
-        next if $i < 20;
-        
-        $dao->create( Enrollment => {
-            session_id => $arts_session->id,
-            student_id => $family->{child}->id,  # Child family member ID is the primary student reference
-            family_member_id => $family->{child}->id,  # Child family member ID
-            parent_id => $family->{parent}->id,  # Parent user ID for payment/communication
-            status => 'active'
-        });
-        $arts_enrollments++;
-    }
-    
+
     # Add some children to STEM waitlist (session is full)
-    require Registry::DAO::Waitlist;
-    my $elementary = $dao->find( Location => { slug => 'riverside-elementary' });
-    
+    my @waiting;
     for my $i (20..22) {
-        my $family = $families->[$i];
-        
-        Registry::DAO::Waitlist->join_waitlist(
-            $dao->db, $stem_session->id, $elementary->id, 
-            $family->{child}->id, $family->{parent}->id  # Use child ID as student, parent as parent
-        );
-        
-        # Update the waitlist entry to include family_member_id
-        my $waitlist_entry = Registry::DAO::Waitlist->find($dao->db, {
-            session_id => $stem_session->id,
-            student_id => $family->{child}->id,
-        });
-        $waitlist_entry->update($dao->db, { family_member_id => $family->{child}->id });
+        my $family = $families[$i];
+        push @waiting, Registry::DAO::WaitlistEntry->join_and_tell( $dao->db, {
+            resource_id => $session{stem}->id,
+            family_member_id => $family->{child}->id,
+            payer_user_id => $family->{parent}->id,
+        } );
     }
-    
-    is $stem_enrollments, 20, 'STEM session filled to capacity';
-    
-    # Debug: Check if enrollments were actually persisted
-    my $db_enrollments = $dao->db->select('enrollments', 'COUNT(*)', { session_id => $stem_session->id })->array->[0];
-    diag "Enrollments in database for STEM session: $db_enrollments";
-    
-    # Verify waitlist positions
-    my $waitlist_entries = Registry::DAO::Waitlist->get_session_waitlist(
-        $dao->db, $stem_session->id
-    );
-    
-    is scalar(@$waitlist_entries), 3, 'Three children on STEM waitlist';
-    is $waitlist_entries->[0]->position, 1, 'First waitlist position correct';
+
+    is scalar @bookings, 20, 'STEM session filled to capacity';
+    is $session{stem}->free_units( $dao->db ), 0, 'No seat of the STEM session is free';
+
+    is Registry::DAO::WaitlistEntry->queued_count( $dao->db, $session{stem}->id ), 3, 'Three children on STEM waitlist';
+    is Registry::DAO::WaitlistEntry->position( $dao->db, $waiting[0]->id ), 1, 'First waitlist position correct';
 }
 
-{    # Step 8: Attendance Tracking and Notifications
+{    # Step 8: Waitlist Management and Progression
+    import_all_workflows($dao);    # the offer is made through a checkout run
+
+    # The Arts session has two seats: fill them, and a third child waits
+    my @arts = map { $families[$_] } 23, 24;
+    my @arts_booked = map { book_child( $dao->db, $session{arts}, $version{arts}, $_->{parent}->id, $_->{child}->id ) } @arts;
+    my $family = $families[22];
+    Registry::DAO::WaitlistEntry->join_and_tell( $dao->db, {
+        resource_id => $session{arts}->id,
+        family_member_id => $family->{child}->id,
+        payer_user_id => $family->{parent}->id,
+    } );
+
+    # Simulate a cancellation
+    $arts_booked[0]->end( $dao->db, 'refunded', 're_admin_e2e' );
+
+    # Process waitlist
+    my $offered_entry = Registry::DAO::WaitlistEntry->offer_next( $dao->db, $session{arts}->id );
+
+    ok $offered_entry, 'Waitlist entry offered when spot opened';
+    is $offered_entry->state, 'offered', 'First waitlist entry offered spot';
+    ok $dao->db->query( 'SELECT expires_at > now() FROM holds WHERE id = ?', $offered_entry->hold_id )->array->[0],
+        'Offer expiration time set in future';
+    is $session{arts}->free_units( $dao->db ), 0, 'The freed seat is held for the offer, not open to anyone';
+
+    # The family accepts and books the place: the checkout turns the held seat into the booking
+    my $accepted = $offered_entry->accept( $dao->db );
+    is $accepted->state, 'accepted', 'Waitlist offer accepted';
+
+    my $hold = Registry::PriceOps::Hold->find( $dao->db, { id => $offered_entry->hold_id }, { -asc => 'id' } );
+    my $new_booking = $hold->convert( $dao->db, {
+        holder_family_member_id => $family->{child}->id, payer_user_id => $family->{parent}->id,
+        offer_version_id => $version{arts}->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session{arts}->occurrence_window( $dao->db ) )[1],
+    } );
+    ok $new_booking, 'New booking created from waitlist acceptance';
+
+    is scalar $session{arts}->held_units( $dao->db )->@*, 2, 'Session maintains capacity after waitlist progression';
+}
+
+{    # Step 9: Attendance Tracking and Notifications
     my $alex = $dao->find( User => { email => 'alex.teacher@afterschool.org' });
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Debug: Check if session_events junction table has entries
-    my $junction_count = $dao->db->select('session_events', 'COUNT(*)', { session_id => $stem_session->id })->array->[0];
-    diag "Session events junction table entries for STEM session: $junction_count";
-    
-    # Debug: Check total events in database
-    my $total_events = $dao->db->select('events', 'COUNT(*)')->array->[0];
-    diag "Total events in database: $total_events";
-    
-    # Get first week's events via session events method
-    my $all_events = $stem_session->events($dao);
-    ok @$all_events >= 2, "STEM session has at least 2 events (got " . scalar(@$all_events) . ")";
-    
-    my $first_week_events = [@$all_events[0,1]]; # Take first 2 events
-    
-    # Convert to hash format for compatibility
-    $first_week_events = [
-        map { 
-            die "Undefined event in first_week_events" unless defined $_;
-            { id => $_->id, time => $_->time } 
-        } @$first_week_events
-    ];
-    
-    # Get enrolled students
-    my $enrolled_students = $dao->db->query(q{
-        SELECT fm.id as family_member_id, fm.child_name, e.id as enrollment_id, e.student_id, e.parent_id
-        FROM enrollments e
-        JOIN family_members fm ON e.family_member_id = fm.id
-        WHERE e.session_id = ? AND e.status = 'active'
-        LIMIT 10
-    }, $stem_session->id)->hashes->to_array;
-    
-    # Debug: Check how many students found
-    diag "Found " . scalar(@$enrolled_students) . " enrolled students for attendance";
-    
-    # Take attendance for first event
-    require Registry::DAO::Attendance;
+
+    my @days = $session{stem}->session_days( $dao->db )->@*;
+    ok @days >= 2, "STEM session has at least 2 days (got " . scalar(@days) . ")";
+
+    # Take attendance for the first day: the first ten bookings, a quarter of them absent
     my $attendance_count = 0;
-    
-    for my $student (@$enrolled_students) {
+    for my $held ( @bookings[ 0 .. 9 ] ) {
         my $status = ($attendance_count % 4 == 0) ? 'absent' : 'present'; # 25% absent rate
-        
-        try {
-            Registry::DAO::Attendance->mark_attendance(
-                $dao->db, $first_week_events->[0]{id}, $student->{parent_id}, $status, $alex->id, undef, $student->{family_member_id}
-            );
-            $attendance_count++;
-        }
-        catch ($e) {
-            diag "Error marking attendance for student " . $student->{family_member_id} . ": $e";
-        }
+        $held->{booking}->mark_day( $dao->db, $days[0]{id}, $status, $alex->id );
+        $attendance_count++;
     }
-    
-    ok $attendance_count >= 10, 'Attendance taken for first event';
-    
-    # Verify attendance records
-    my $present_count = $dao->db->select('attendance_records', 'COUNT(*)', {
-        event_id => $first_week_events->[0]{id},
-        status => 'present'
-    })->array->[0];
-    
-    my $absent_count = $dao->db->select('attendance_records', 'COUNT(*)', {
-        event_id => $first_week_events->[0]{id},
-        status => 'absent'
-    })->array->[0];
-    
-    ok $present_count >= 7, 'Multiple students marked present';
-    ok $absent_count >= 1, 'Some students marked absent for notification testing';
+
+    ok $attendance_count >= 10, 'Attendance taken for first day';
+
+    my %marked = map { $_->{mark} => $_->{n} } $dao->db->query(
+        'SELECT mark, count(*) AS n FROM entitlement_uses WHERE event_id = ? GROUP BY mark', $days[0]{id} )->hashes->each;
+
+    ok $marked{present} >= 7, 'Multiple students marked present';
+    ok $marked{absent} >= 1, 'Some students marked absent for notification testing';
 }
 
-{    # Step 9: Payment Processing and Financial Tracking
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Process payments for enrolled students
+{    # Step 10: Payment Processing and Financial Tracking
+    # Process payments for booked students
     require Registry::DAO::Payment;
     my $total_revenue = 0;
     my $payment_count = 0;
-    
-    my $enrollments = $dao->db->select('enrollments', '*', {
-        session_id => $stem_session->id,
-        status => 'active'
-    })->hashes->to_array;
-    
-    for my $enrollment (@$enrollments) {
+
+    for my $held (@bookings) {
         my $amount = ($payment_count % 3 == 0) ? 15000 : 18000; # Mix of early bird and standard
-        
+
         Registry::DAO::Payment->create($dao->db, {
-            user_id => $enrollment->{parent_id},  # Use parent_id as the paying user
+            user_id => $held->{parent}->id,  # the payer
             amount_cents => $amount,
             currency => 'USD',
             status => 'completed',
             stripe_payment_intent_id => "pi_test_$payment_count",
-            metadata => { 
-                session_id => $enrollment->{session_id},
-                enrollment_id => $enrollment->{id}
+            metadata => {
+                session_id => $session{stem}->id,
+                entitlement_id => $held->{booking}->id
             }
         });
-        
+
         $total_revenue += $amount;
         $payment_count++;
     }
-    
-    is $payment_count, 20, 'Payments processed for all enrolled students';
+
+    is $payment_count, 20, 'Payments processed for all booked students';
     ok $total_revenue >= 300000, 'Total revenue recorded (at least $3000)'; # 20 students x $150+ each
 }
 
-{    # Step 10: Program Communication
+{    # Step 11: Program Communication
     my $morgan = $dao->find( User => { email => 'morgan@afterschoolprograms.org' });
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Send welcome message to all STEM parents
+
     require Registry::DAO::Message;
-    
-    my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-        $dao->db, 'session', $stem_session->id
+    my $db = $dao->db;
+
+    # Send welcome message to all STEM parents: the families whose children hold STEM places
+    my $recipients = Registry::DAO::Message->recipients_for(
+        $db, { scope => 'session', id => $session{stem}->id }
     );
-    
+
     my @recipient_ids = map { $_->{id} } @$recipients;
-    
+
     my $welcome_message = Registry::DAO::Message->send_message($dao->db, {
         sender_id => $morgan->id,
         subject => 'Welcome to STEM Explorers Fall 2024!',
@@ -509,194 +383,138 @@ Program Director
         },
         message_type => 'announcement',
         scope => 'session',
-        scope_id => $stem_session->id
+        scope_id => $session{stem}->id
     }, \@recipient_ids, send_now => 1);
-    
+
     ok $welcome_message, 'Welcome message sent to all parents';
     ok $welcome_message->is_sent, 'Message marked as sent';
     is scalar(@recipient_ids), 20, 'Message sent to all 20 families';
 }
 
-{    # Step 11: Waitlist Management and Progression
-    my $stem_session = $dao->find( Session => { name => 'STEM Explorers - Fall 2024' });
-    
-    # Simulate a cancellation
-    my $enrollment_to_cancel = $dao->find( Enrollment => {
-        session_id => $stem_session->id,
-        status => 'active'
-    });
-    
-    $enrollment_to_cancel->update($dao->db, { status => 'cancelled' });
-    
-    # Process waitlist
-    my $offered_entry = Registry::DAO::Waitlist->process_waitlist(
-        $dao->db, $stem_session->id
-    );
-    
-    ok $offered_entry, 'Waitlist entry offered when spot opened';
-    is $offered_entry->status, 'offered', 'First waitlist entry offered spot';
-    # Convert expires_at to epoch time for comparison
-    my $expires_epoch = $dao->db->query('SELECT EXTRACT(EPOCH FROM ?::timestamp)', $offered_entry->expires_at)->array->[0];
-    ok $expires_epoch > time(), 'Offer expiration time set in future';
-    
-    # Simulate acceptance
-    try {
-        $offered_entry->accept_offer($dao->db);
-    }
-    catch ($e) {
-        diag "Error accepting waitlist offer: $e";
-    }
-    
-    # Verify new enrollment - check what student_id refers to
-    my $search_criteria = {
-        session_id => $stem_session->id,
-        status => 'pending'
-    };
-    
-    # Add the appropriate ID field based on the waitlist entry structure
-    if ($offered_entry->family_member_id) {
-        $search_criteria->{family_member_id} = $offered_entry->family_member_id;
-    } else {
-        $search_criteria->{student_id} = $offered_entry->student_id;
-    }
-    
-    my $new_enrollment = $dao->find( Enrollment => $search_criteria );
-    
-    ok $new_enrollment, 'New enrollment created from waitlist acceptance';
-    
-    # Update to active status if enrollment was created
-    if ($new_enrollment) {
-        $new_enrollment->update($dao->db, { status => 'active' });
-        
-        # Process payment for the new enrollment from waitlist
-        require Registry::DAO::Payment;
-        Registry::DAO::Payment->create($dao->db, {
-            user_id => $new_enrollment->parent_id,
-            amount_cents => 18000, # Standard rate
-            currency => 'USD',
-            status => 'completed',
-            stripe_payment_intent_id => "pi_test_waitlist_" . $new_enrollment->id,
-            metadata => { 
-                session_id => $new_enrollment->session_id,
-                enrollment_id => $new_enrollment->id,
-                from_waitlist => 1
-            }
-        });
-    }
-    
-    # Verify enrollment count maintained
-    my $active_count = $dao->db->select('enrollments', 'COUNT(*)', {
-        session_id => $stem_session->id,
-        status => 'active'
-    })->array->[0];
-    
-    is $active_count, 20, 'Session maintains capacity after waitlist progression';
-}
-
 {    # Step 12: Admin Dashboard Verification
-    my $morgan = $dao->find( User => { email => 'morgan@afterschoolprograms.org' });
-    
     # Verify admin can access comprehensive dashboard data
     my $dashboard_stats = $dao->db->query(q{
-        SELECT 
-            (SELECT COUNT(*) FROM enrollments WHERE status IN ('active', 'pending')) as active_enrollments,
+        SELECT
+            (SELECT COUNT(*) FROM entitlements WHERE state = 'active') as active_bookings,
             (SELECT COUNT(*) FROM projects) as active_programs,
-            (SELECT COUNT(*) FROM waitlist WHERE status IN ('waiting', 'offered')) as waitlist_entries,
+            (SELECT COUNT(*) FROM waitlist_entries WHERE state IN ('waiting', 'offered')) as waitlist_entries,
             (SELECT SUM(amount_cents) FROM payments WHERE status = 'completed') as total_revenue
     })->hash;
-    
+
     ok $dashboard_stats, 'Admin dashboard data retrieved';
-    ok $dashboard_stats->{active_enrollments} >= 20, 'Active enrollments tracked';
+    ok $dashboard_stats->{active_bookings} >= 20, 'Active bookings tracked';
     ok $dashboard_stats->{active_programs} >= 2, 'Active programs tracked';
     ok $dashboard_stats->{waitlist_entries} >= 2, 'Waitlist entries tracked';
     ok $dashboard_stats->{total_revenue} >= 300000, 'Revenue tracked correctly';
-    
+
     # Verify program overview data
     my $program_overview = $dao->db->query(q{
-        SELECT 
+        SELECT
             p.name as program_name,
-            COUNT(DISTINCT s.id) as session_count,
-            COUNT(DISTINCT e.id) as total_enrollments,
-            SUM(ev.capacity) as total_capacity,
+            COUNT(DISTINCT r.id) as session_count,
+            COUNT(DISTINCT en.id) FILTER (WHERE en.state = 'active') as total_bookings,
+            SUM(DISTINCT r.capacity) as total_capacity,
             COUNT(DISTINCT w.id) as waitlist_count
         FROM projects p
-        LEFT JOIN sessions s ON p.id = (s.metadata->>'project_id')::uuid
-        LEFT JOIN enrollments e ON s.id = e.session_id AND e.status = 'active'
-        LEFT JOIN session_events se ON s.id = se.session_id
-        LEFT JOIN events ev ON se.event_id = ev.id
-        LEFT JOIN waitlist w ON s.id = w.session_id AND w.status IN ('waiting', 'offered')
-        WHERE p.id IS NOT NULL
+        LEFT JOIN events ev ON ev.project_id = p.id AND ev.session_resource_id IS NOT NULL
+        LEFT JOIN resources r ON r.id = ev.session_resource_id
+        LEFT JOIN entitlement_units u ON u.resource_id = r.id
+        LEFT JOIN entitlements en ON en.id = u.entitlement_id
+        LEFT JOIN waitlist_entries w ON w.resource_id = r.id AND w.state IN ('waiting', 'offered')
         GROUP BY p.id, p.name
         ORDER BY p.name
     })->hashes->to_array;
-    
+
     ok @$program_overview >= 2, 'Program overview shows all programs';
-    
+
     my $stem_overview = (grep { $_->{program_name} eq 'STEM Explorers' } @$program_overview)[0];
     ok $stem_overview, 'STEM program in overview';
-    is $stem_overview->{total_enrollments}, 20, 'STEM enrollment count correct';
+    is $stem_overview->{total_bookings}, 20, 'STEM booking count correct';
 }
 
 {    # Step 13: End-to-End Data Integrity Verification
     # Verify complete data consistency across all systems
     my $integrity_check = $dao->db->query(q{
-        SELECT 
-            'enrollments_without_students' as check_type,
+        SELECT
+            'bookings_without_students' as check_type,
             COUNT(*) as violations
-        FROM enrollments e 
-        LEFT JOIN family_members fm ON e.family_member_id = fm.id 
-        WHERE fm.id IS NULL
-        
+        FROM entitlements en
+        LEFT JOIN family_members fm ON en.holder_family_member_id = fm.id
+        WHERE en.holder_family_member_id IS NOT NULL AND fm.id IS NULL
+
         UNION ALL
-        
+
         SELECT 'attendance_without_events', COUNT(*)
-        FROM attendance_records ar 
-        LEFT JOIN events ev ON ar.event_id = ev.id 
+        FROM entitlement_uses eu
+        LEFT JOIN events ev ON eu.event_id = ev.id
         WHERE ev.id IS NULL
-        
+
         UNION ALL
-        
+
         SELECT 'payments_without_users', COUNT(*)
-        FROM payments p 
-        LEFT JOIN users u ON p.user_id = u.id 
+        FROM payments p
+        LEFT JOIN users u ON p.user_id = u.id
         WHERE u.id IS NULL
-        
+
         UNION ALL
-        
+
         SELECT 'waitlist_without_sessions', COUNT(*)
-        FROM waitlist w 
-        LEFT JOIN sessions s ON w.session_id = s.id 
-        WHERE s.id IS NULL
-        
+        FROM waitlist_entries w
+        LEFT JOIN resources r ON w.resource_id = r.id
+        WHERE r.id IS NULL
+
         UNION ALL
-        
-        SELECT 'sessions_without_programs', COUNT(*)
-        FROM sessions s 
-        LEFT JOIN projects p ON (s.metadata->>'project_id')::uuid = p.id 
-        WHERE p.id IS NULL AND s.metadata->>'project_id' IS NOT NULL
+
+        SELECT 'session_days_without_programs', COUNT(*)
+        FROM events ev
+        LEFT JOIN projects p ON ev.project_id = p.id
+        WHERE ev.session_resource_id IS NOT NULL AND p.id IS NULL
     })->hashes->to_array;
-    
+
     for my $check (@$integrity_check) {
         if ($check->{violations} > 0) {
             diag "Data integrity violation in $check->{check_type}: $check->{violations} records";
         }
         is $check->{violations}, 0, "Data integrity check passed: $check->{check_type}";
     }
-    
+
     # Verify financial consistency
     my $financial_check = $dao->db->query(q{
-        SELECT 
-            COUNT(DISTINCT e.id) as paid_enrollments,
+        SELECT
+            COUNT(DISTINCT en.id) as paid_bookings,
             SUM(p.amount_cents) as total_payments,
             AVG(p.amount_cents) as average_payment
-        FROM enrollments e
-        JOIN payments p ON e.parent_id = p.user_id
-        WHERE e.status = 'active' AND p.status = 'completed'
+        FROM entitlements en
+        JOIN payments p ON en.payer_user_id = p.user_id
+        WHERE en.state = 'active' AND p.status = 'completed'
     })->hash;
-    
-    diag "Financial check: paid_enrollments=" . ($financial_check->{paid_enrollments} || 0) . 
+
+    note "Financial check: paid_bookings=" . ($financial_check->{paid_bookings} || 0) .
          ", total_payments=" . ($financial_check->{total_payments} || 0);
-    ok $financial_check->{paid_enrollments} >= 20, 'All active enrollments have payments';
+    ok $financial_check->{paid_bookings} >= 20, 'All active bookings have payments';
     ok $financial_check->{total_payments} >= 300000, 'Total payments match expected revenue';
     ok $financial_check->{average_payment} >= 15000, 'Average payment in expected range';
+}
+{    # Step 14: Managing a session resource: seats, waitlist, and listing it
+    require Test::Registry::Sessions;
+    my $db      = $dao->db;
+    my $stem    = $dao->find( Project => { name => 'STEM Explorers' } );
+    my $session = Test::Registry::Sessions::make_session( $db, project_id => $stem->id, name => 'STEM Explorers - Winter', capacity => 12 );
+    my $version = Test::Registry::Sessions::session_offer( $db, $session );
+    my $parent  = $dao->find( User => { email => 'parent1@families.com' } );
+    my $child   = $dao->find( FamilyMember => { family_id => $parent->id } );
+    Test::Registry::Sessions::book_child( $db, $session, $version, $parent->id, $child->id );
+
+    $session->update_session_settings( $db, { capacity => 15, waitlist => { kind => 'queue', offer_hold_hours => 24 } } );
+    my $fresh = $dao->find( Resource => { id => $session->id } );
+    is $fresh->capacity, 15, 'Morgan raised the session\'s capacity';
+    is $fresh->waitlist->{kind}, 'queue', 'and gave it a waitlist';
+
+    ok !eval { $fresh->update_session_settings( $db, { capacity => 0 } ); 1 }, 'capacity below the held seat is refused';
+    is $dao->find( Resource => { id => $session->id } )->capacity, 15, 'and nothing changed';
+
+    $session->set_session_published( $db, 0 );
+    ok !$session->on_sale($db), 'withdrawn, the session is off sale';
+    $session->set_session_published( $db, 1 );
+    ok $session->on_sale($db), 'and listed again';
 }

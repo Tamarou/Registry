@@ -10,6 +10,8 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Registry::PriceOps::PlatformTerms qw( platform_terms_for_tenant );
 use Registry::DAO::Tenant;
 use Registry::DAO::Payment;
 use Registry::DAO::User;
@@ -22,20 +24,14 @@ my $parent = $dao->create(User => {
     username => 'rv_parent', name => 'RV Parent', user_type => 'parent',
     email => 'rv@test.local' });
 
-my $solo = $db->query(
-    q{SELECT id FROM registry.pricing_plans WHERE plan_name = 'Solo' LIMIT 1} )->hash;
-
 my $studio = Test::Registry::Fixtures::create_tenant( $db, {
     name => 'Earning Studio', slug => 'earning_studio' } );
-$db->query( 'UPDATE registry.tenants SET platform_pricing_plan_id = ?,
-             billing_status = ? WHERE id = ?',
-    $solo->{id}, 'active', $studio->id );
+give_tenant_terms( $db, 'earning_studio', { rate => '0.025', name => 'Earning Terms' } );
+my $earning_terms = platform_terms_for_tenant( $db, 'earning_studio' );
 
-my $arrears = Test::Registry::Fixtures::create_tenant( $db, {
+Test::Registry::Fixtures::create_tenant( $db, {
     name => 'Owing Studio', slug => 'owing_studio' } );
-$db->query( 'UPDATE registry.tenants SET platform_pricing_plan_id = ?,
-             billing_status = ? WHERE id = ?',
-    $solo->{id}, 'past_due', $arrears->id );
+give_tenant_terms( $db, 'owing_studio', { rate => '0.025' } );
 
 # Charges: two recorded, one not. The unrecorded one is every charge made
 # before the fee column existed.
@@ -66,7 +62,7 @@ sub a_charge ( $slug, $amount, $fee ) {
     } );
     $tenant_db->update( 'payments',
         { defined $fee ? ( platform_fee_cents => $fee,
-                           platform_pricing_plan_id => $solo->{id} ) : () ,
+                           platform_offer_version_id => $earning_terms->{id} ) : () ,
           completed_at => \'NOW()' },
         { id => $p->id } );
     return $p;
@@ -106,17 +102,19 @@ subtest 'the rate each tenant is on comes from their plan row' => sub {
     my $revenue = Registry::DAO::Tenant->platform_revenue($db);
     my %by_slug = map { $_->{slug} => $_ } @{ $revenue->{tenants} };
 
-    is $by_slug{earning_studio}{plan_name}, 'Solo', 'the plan is named';
+    is $by_slug{earning_studio}{plan_name}, 'Earning Terms', 'the plan is named';
     is $by_slug{earning_studio}{rate_pct} + 0, 2.5,
         'at the rate that plan actually declares, not a constant';
 };
 
-subtest 'arrears are surfaced' => sub {
-    # #426: billing_status of past_due or incomplete with nothing surfacing it.
+subtest 'revenue view works without billing columns' => sub {
     my $revenue = Registry::DAO::Tenant->platform_revenue($db);
+    my %by_slug = map { $_->{slug} => $_ } @{ $revenue->{tenants} };
 
-    is_deeply [ map { $_->{slug} } @{ $revenue->{arrears} } ], ['owing_studio'],
-        'a past_due tenant is listed';
+    ok $by_slug{owing_studio}, 'every tenant is listed';
+    ok !exists $revenue->{arrears}, 'with no billing arrears list';
+    ok !exists $by_slug{owing_studio}{$_}, "and no $_ on a tenant"
+        for qw( billing_status stripe_subscription_id );
 };
 
 subtest 'a charge written where production writes it is counted' => sub {
@@ -126,7 +124,7 @@ subtest 'a charge written where production writes it is counted' => sub {
     # <tenant>.payments; a reader pointed at registry.payments finds nothing and
     # says zero.
     #
-    # Webhooks.pm:330 and PricingRelationships.pm:228 both already warn about
+    # Webhooks.pm:330 already warns about
     # exactly this: a registry-scoped query "would hit registry.payments, match
     # no rows, and return quietly".
     my $slug = 'earning_studio';
@@ -140,7 +138,7 @@ subtest 'a charge written where production writes it is counted' => sub {
     } );
     $tenant_db->update( 'payments',
         { platform_fee_cents       => 1000,
-          platform_pricing_plan_id => $solo->{id},
+          platform_offer_version_id => $earning_terms->{id},
           completed_at             => \'NOW()' },
         { id => $real->id } );
 
@@ -184,6 +182,47 @@ subtest 'a tenant whose schema cannot be read is named, not counted as zero' => 
     # cost the operator every other figure, which is what psql does.
     is $by_slug{earning_studio}{fees_cents}, 1750,
         'a readable tenant is still totalled';
+};
+
+# The platform's own sales land in registry.payments, its own schema, written
+# through the registry connection exactly as a tenant's go through theirs.
+sub a_platform_charge ( $amount, $fee ) {
+    my $p = Registry::DAO::Payment->create( $db, {
+        user_id => $parent->id, amount_cents => $amount, status => 'completed',
+        metadata => { tenant_slug => 'registry', enrollment_items => [] },
+    } );
+    $db->update( 'payments',
+        { platform_fee_cents => $fee, completed_at => \'NOW()' }, { id => $p->id } );
+    return $p;
+}
+
+subtest 'a recorded fee on a platform tenant payment is counted' => sub {
+    # Non-zero so the sum is visible; the view reports what was recorded.
+    a_platform_charge( 5000, 120 );
+
+    my %by_slug = map { $_->{slug} => $_ }
+        @{ Registry::DAO::Tenant->platform_revenue($db)->{tenants} };
+    ok $by_slug{registry}, 'the platform tenant is listed';
+    is $by_slug{registry}{charges}, 1, 'with its own completed sale';
+    is $by_slug{registry}{fees_cents}, 120, 'and the fee as recorded on it';
+};
+
+subtest 'the platform tenant is listed once and tenants are never mixed' => sub {
+    my $before = Registry::DAO::Tenant->platform_revenue($db);
+    my %was = map { $_->{slug} => $_ } @{ $before->{tenants} };
+
+    a_platform_charge( 7000, 70 );
+    a_charge( 'earning_studio', 9000, 90 );
+
+    my $after = Registry::DAO::Tenant->platform_revenue($db);
+    my @platform_rows = grep { $_->{slug} eq 'registry' } @{ $after->{tenants} };
+    is scalar @platform_rows, 1, 'the platform tenant appears exactly once';
+
+    my %now = map { $_->{slug} => $_ } @{ $after->{tenants} };
+    is $now{registry}{fees_cents} - $was{registry}{fees_cents}, 70,
+        "the platform's total moved by its own charge only";
+    is $now{earning_studio}{fees_cents} - $was{earning_studio}{fees_cents}, 90,
+        "the studio's total moved by its own charge only";
 };
 
 done_testing;

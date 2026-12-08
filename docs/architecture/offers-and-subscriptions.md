@@ -15,60 +15,55 @@ Jordan and Morgan define offers  ->  Nancy accepts      ->  becomes enrolled
 Nothing about either link is permanent. An offer is a thing on sale; a
 subscription is a record of who took it. Both can change.
 
+The model behind both scales (resources, offer versions, entitlements and
+payments, and the rules they follow) is described in
+[PriceOps Model](priceops-model.md). This document covers only how the two
+scales line up.
+
 ## The pattern
 
 ### At the platform scale
 
-Alex defines the platform's offers as rows in `registry.pricing_plans` --
-today Solo at $0/month plus a 2.5% revenue share, with Studio and Empire
-marked `coming_soon` and refused server-side.
-
-Jordan subscribes by completing tenant signup. Provisioning writes
-`registry.tenants.platform_pricing_plan_id`, which is the link to the offer he
-took. `Registry::PriceOps::RevenueShare::revenue_share_fraction_for_tenant`
-reads that link to compute the application fee on his parents' payments.
+Alex publishes the platform's offer to tenants as an offer version in
+`registry.offer_versions`: today Solo v2, $0 plus a 2.5% `percentage_of_sales`
+payment plan, whose resource set grants payment processing and the run right to
+every shipped workflow. Jordan subscribes by completing tenant signup, which gives his
+tenant an entitlement to that version in `registry.entitlements`. That
+entitlement is the source of his rate, and of his workflows: signup copies
+into his tenant exactly the workflows its run rights grant, and nothing else. See
+[The platform is just a tenant](priceops-model.md#the-platform-is-just-a-tenant).
 
 ### At the tenant scale
 
 Jordan and Morgan define their offers as sessions carrying pricing plans.
-Nancy accepts one by enrolling, and pays.
+Nancy accepts one by enrolling, and pays. After-school moves onto offer
+versions and entitlements in step 8 of the PriceOps order of work.
 
 ### Where the platform's money actually comes from
 
-**Nancy's acceptance, not Jordan's.** The 2.5% is an `application_fee_cents` on
-her payment, taken through Jordan's Connect account as the money passes. The
+**Nancy's acceptance, not Jordan's.** The 2.5% is an `application_fee_amount`
+on her payment, taken on Jordan's own Stripe account as the money passes. The
 platform is paid out of tenant transactions.
-
-This is why Jordan's own card is irrelevant under revenue share, and it is the
-substance of #365: the signup funnel still collects a card, because it was
-built when a monthly subscription was the revenue event. Under revenue share
-that acceptance never produces a charge.
 
 ## What the pattern explains
 
-**Why `platform_pricing_plan_id` needs a switch path (#277).** It is a
-subscription link, not a stamp. There is no path that changes it today only
-because there has never been a second buyable offer to move between -- not
-because moving is forbidden.
-
-**Why `coming_soon` is more than a marketing state.** With one buyable offer,
-nothing has ever needed to move a tenant between offers, so no code does.
-Launching Studio makes #277 a prerequisite rather than a nicety.
-
-**Why revenue reporting reads oddly (#263).** `_get_usage_data` aggregates
-`registry.payments` to compute what a tenant owes the platform. Under revenue
-share the platform is already paid at charge time, from the other scale
-entirely.
+**Why a tenant's platform entitlement needs a switch path (#277).** It is a
+subscription, not a stamp: its in-effect range can end and another can start.
+The database allows only one in effect at a time. There is no path that moves
+a tenant today only because there has never been a second buyable offer to
+move between, not because moving is forbidden.
 
 ## Vocabulary
 
-The code has three names for one idea, which is part of why the issues above
-read as unrelated:
+The code names the same ideas differently at each scale, which is part of why
+the issues above read as unrelated:
 
 | concept | in the code |
 |---|---|
-| an offer | `pricing_plans` row |
-| a tenant's subscription to a platform offer | `tenants.platform_pricing_plan_id` |
+| a platform offer | `offer_versions` row + `offer_version_payment_plans` row, in `registry` |
+| a tenant offer | `pricing_plans` row (after-school) |
+| a tenant's subscription to a platform offer | `registry.entitlements` row, in effect |
+| the platform terms a payment was charged under | `payments.platform_offer_version_id` + `platform_payment_plan_id` |
 | a parent's acceptance of a tenant offer | `enrollments` row + `payments` row |
 
 ## Where the seams are tested

@@ -9,15 +9,20 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 use experimental qw(defer signatures);
-use Test::More import => [qw( done_testing is isnt ok like unlike subtest diag )];
+use Test::More import => [qw( done_testing is isnt ok like unlike subtest diag note )];
 defer { done_testing };
 
 use Mojo::File qw( path );
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(authenticate_as);
-use Registry::DAO::PricingPlan;
+use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Sessions;
 use Registry::Service::Stripe;
+use Test::Registry::StripeWebhook;
+use Mojo::JSON;
+
+local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_connect_onboarding';
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -64,10 +69,11 @@ subtest 'the product can create a connected account at all' => sub {
     ok scalar(@writers),
         'something under lib/ writes tenants.stripe_connect_account_id'
         or diag 'nothing does -- the readiness gate can never pass';
-    diag "writers: @writers" if @writers;
+    note "writers: @writers" if @writers;
 };
 
 subtest 'a fresh tenant is offered the way to switch payments on' => sub {
+    join_tenant( $dao, $admin );
     authenticate_as( $t, $admin );
 
     $t->get_ok('/admin/billing')
@@ -85,6 +91,7 @@ subtest 'a fresh tenant is offered the way to switch payments on' => sub {
 };
 
 subtest 'the state the screen reports follows the tenant row' => sub {
+    join_tenant( $dao, $admin );
     authenticate_as( $t, $admin );
 
     # Half-onboarded: Stripe has an account but has not approved it. This is the
@@ -115,6 +122,34 @@ subtest 'the state the screen reports follows the tenant row' => sub {
          WHERE slug = ?', 'registry' );
 };
 
+# Readiness is Stripe's to give. It describes the connected account, so it
+# arrives at the Connect endpoint, and the screen follows it.
+subtest 'onboarding readiness arrives through connect endpoint' => sub {
+    join_tenant( $dao, $admin );
+    authenticate_as( $t, $admin );
+
+    $dao->db->query(
+        'UPDATE registry.tenants SET stripe_connect_account_id = ?,
+            stripe_charges_enabled = FALSE, stripe_details_submitted = FALSE
+         WHERE slug = ?', 'acct_probe_onboarded', 'registry' );
+
+    Test::Registry::StripeWebhook::post_connect( $t, {
+        type    => 'account.updated',
+        account => 'acct_probe_onboarded',
+        data    => { object => { id => 'acct_probe_onboarded',
+            charges_enabled => Mojo::JSON::true, details_submitted => Mojo::JSON::true } },
+    } )->status_is(200);
+
+    $t->get_ok('/admin/billing')
+      ->status_is(200)
+      ->content_like(qr/You can take payments/i, "Stripe's account event made the tenant ready");
+
+    $dao->db->query(
+        'UPDATE registry.tenants SET stripe_connect_account_id = NULL,
+            stripe_charges_enabled = FALSE, stripe_details_submitted = FALSE
+         WHERE slug = ?', 'registry' );
+};
+
 subtest 'starting onboarding is admin-only' => sub {
     # A SECOND Test::Mojo, deliberately. authenticate_as installs a
     # before_dispatch hook that fills the session only when it is empty, and
@@ -126,6 +161,7 @@ subtest 'starting onboarding is admin-only' => sub {
 
     my $t_staff = Test::Registry::Mojo->new('Registry');
     $t_staff->app->helper( dao => sub { $dao } );
+    join_tenant( $dao, $staff );
     authenticate_as( $t_staff, $staff );
 
     # Staff reach other /admin/* routes; this one decides where the money lands
@@ -145,34 +181,16 @@ subtest 'starting onboarding is admin-only' => sub {
 # The refusal that had nowhere to send anyone.
 # ---------------------------------------------------------------------------
 subtest 'the publish refusal names the screen that fixes it' => sub {
+    join_tenant( $dao, $admin );
     authenticate_as( $t, $admin );
 
     my $program = $dao->create( Project => {
         status => 'published', name => 'Connect Door Camp',
         program_type_slug => 'summer-camp', metadata => {},
     } );
-    my $location = $dao->create( Location => {
-        name => 'Connect Door Studio', slug => 'connect-door-studio',
-        address_info => { street => '1 Main', city => 'Orlando', state => 'FL' },
-        metadata => {},
-    } );
-    my $teacher = $dao->create( User => { username => 'door_teacher', user_type => 'staff' } );
-
-    my $session = $dao->create( Session => {
-        name => 'Priced, no Connect', start_date => '2026-01-01',
-        end_date => '2026-12-31', status => 'draft', capacity => 10, metadata => {},
-    } );
-    my $event = $dao->create( Event => {
-        time => '2026-06-15 09:00:00', duration => 60,
-        location_id => $location->id, project_id => $program->id,
-        teacher_id => $teacher->id, capacity => 10, metadata => {},
-    } );
-    $session->add_events( $dao->db, $event->id );
-
-    Registry::DAO::PricingPlan->create( $dao->db, {
-        session_id => $session->id, plan_name => 'Door Plan',
-        amount_cents => 5000, currency => 'USD',
-    } );
+    my $session = Test::Registry::Sessions::make_session( $dao->db, project_id => $program->id );
+    $session->set_session_published( $dao->db, 0 );
+    Test::Registry::Sessions::session_offer( $dao->db, $session, price_cents => 5000 );
 
     $t->post_ok( '/admin/sessions/' . $session->id . '/status' => form => { status => 'published' } )
       ->status_is(409)

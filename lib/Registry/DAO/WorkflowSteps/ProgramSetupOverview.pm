@@ -27,12 +27,9 @@ method prepare_template_data ($db, $run, $params = {}) {
         'SELECT COUNT(*) FROM projects'
     )->array->[0];
 
+    # A session is a resource whose days are events.
     my $session_count = $raw->query(
-        'SELECT COUNT(*) FROM sessions'
-    )->array->[0];
-
-    my $pricing_count = $raw->query(
-        'SELECT COUNT(*) FROM pricing_plans'
+        'SELECT COUNT(DISTINCT session_resource_id) FROM events'
     )->array->[0];
 
     # Whether this tenant can actually take money. The row lives in the registry
@@ -42,7 +39,7 @@ method prepare_template_data ($db, $run, $params = {}) {
     #
     # This belongs on the checklist because without it ready_to_publish lies:
     # it reported ready while AdminDashboard::set_session_status refused every
-    # priced session, and the tenant had no way to see why.
+    # session sold for money, and the tenant had no way to see why.
     my $connect_ready = $raw->query( q{
         SELECT stripe_connect_account_id IS NOT NULL
                AND stripe_charges_enabled
@@ -79,19 +76,11 @@ method prepare_template_data ($db, $run, $params = {}) {
         },
         {
             key            => 'sessions',
-            label          => 'Sessions & Events',
-            description    => 'Assign programs to locations and generate the session schedule.',
-            callcc_target  => 'program-location-assignment',
+            label          => 'Sessions & Pricing',
+            description    => 'Add the sessions of a program, with their days, seats and waitlist, and publish their price.',
+            callcc_target  => 'session-setup',
             count          => $session_count,
             status         => $session_count > 0 ? 'done' : 'todo',
-        },
-        {
-            key            => 'pricing',
-            label          => 'Pricing',
-            description    => 'Set up pricing plans for your sessions.',
-            callcc_target  => 'pricing-plan-creation',
-            count          => $pricing_count,
-            status         => $pricing_count > 0 ? 'done' : 'todo',
         },
         {
             key            => 'payments',

@@ -1,5 +1,5 @@
 // ABOUTME: End-to-end browser tests for the admin dashboard.
-// ABOUTME: Covers program overview, today's events, waitlist management, and enrollment trends.
+// ABOUTME: Covers the program overview with its seats and revenue, the approval queue, and the HTMX sections.
 
 const { test, expect } = require('./fixtures/base');
 const { execSync } = require('child_process');
@@ -53,6 +53,35 @@ test.describe('Admin dashboard', () => {
     // Dashboard should show some content
     const bodyText = await registryPage.locator('body').textContent();
     expect(bodyText).toMatch(/dashboard|overview|program|enrollment|admin/i);
+  });
+
+  // The numbers the dashboard exists to show, against what the seed paid and booked.
+  test('the dashboard shows the seeded session, its seat and what it took', async ({ registryPage, testDB }) => {
+    const data = seedAdminData(testDB);
+    await loginWithToken(registryPage, data.token);
+
+    await registryPage.goto('/admin/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+
+    const row = registryPage.locator(`li[data-session-id="${data.session_id}"]`);
+    await expect(row, 'the session is listed under its program').toBeVisible({ timeout: 15000 });
+    await expect(row, 'with the seat held').toContainText('1/16 held');
+    await expect(row.locator('.session-revenue'), 'and what it was paid, in its currency').toHaveText('USD 300.00');
+  });
+
+  test('a pending request is in the approval queue and links to its decision', async ({ registryPage, testDB }) => {
+    const data = seedAdminData(testDB);
+    await loginWithToken(registryPage, data.token);
+
+    await registryPage.goto('/admin/dashboard');
+    await registryPage.waitForLoadState('networkidle');
+
+    const queue = registryPage.locator('#approval-queue');
+    await expect(queue).toContainText(/pending/i);
+    await expect(queue.locator(`tr[data-request-id="${data.request_id}"]`), 'the request is queued')
+      .toContainText(data.child_name);
+    await expect(queue.locator(`a[href="/entitlement-decision?request_id=${data.request_id}"]`),
+      'with the link that opens it for a decision').toBeVisible();
   });
 
   test('HTMX program overview endpoint loads', async ({ registryPage, testDB }) => {

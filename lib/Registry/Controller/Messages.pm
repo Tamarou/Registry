@@ -9,13 +9,14 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     use Mojo::JSON qw(decode_json);
     use DateTime;
     use DateTime::Format::Pg;
+    use Registry::DAO::Message;
 
     # Show message center (inbox for parents, compose for staff)
     method index {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
 
-        if ($user->{role} eq 'parent' || $user->{user_type} eq 'parent') {
+        if ($user->{role} eq 'parent') {
             return $self->_parent_inbox($user);
         } elsif ($user->{role} =~ /^(admin|staff|instructor)$/) {
             return $self->_staff_compose($user);
@@ -57,28 +58,17 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method _staff_compose ($user) {
         my $db = $self->dao($self->stash('tenant'))->db;
 
-        # Get available programs, sessions, locations for scope selection
-        my $programs = $db->select('projects',
-            ['id', 'name'],
-            { status => 'active' }
-        )->hashes->to_array;
-
-        my $sessions = $db->select('sessions',
-            ['id', 'name'],
-            { status => 'active' }
-        )->hashes->to_array;
-
-        my $locations = $db->select('locations',
-            ['id', 'name']
-        )->hashes->to_array;
-
-        $self->stash(
-            programs => $programs,
-            sessions => $sessions,
-            locations => $locations
-        );
+        # Programs, sessions and locations to address
+        my $choices = Registry::DAO::Message->scope_choices($db);
+        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db) );
 
         $self->render(template => 'messages/compose');
+    }
+
+    # The id the compose form chose: each scope has its own field, so the others' empty ones are ignored.
+    method _scope_id ($scope) {
+        my %field = ( program => 'program_id', session => 'session_id', location => 'location_id', 'child-specific' => 'child_id' );
+        return $self->param( $field{ $scope // '' } // 'scope_id' ) // $self->param('scope_id');
     }
 
     # Send a new message
@@ -95,7 +85,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $body = $self->param('body');
         my $message_type = $self->param('message_type');
         my $scope = $self->param('scope');
-        my $scope_id = $self->param('scope_id');
+        my $scope_id = $self->_scope_id($scope);
         my $send_now = $self->param('send_now');
         my $scheduled_for = $self->param('scheduled_for');
 
@@ -107,8 +97,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         try {
             # Get recipients based on scope
-            my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-                $db, $scope, $scope_id
+            my $recipients = Registry::DAO::Message->recipients_for(
+                $db, { scope => $scope, id => $scope_id }
             );
 
             unless (@$recipients) {
@@ -154,6 +144,13 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
             }
         }
         catch ($e) {
+            if ( builtin::blessed($e) && $e isa Registry::DAO::Message::OverAllowance ) {
+                if ($self->accepts('', 'html')) {
+                    $self->flash( error => $e->message, verify_url => '/admin/domains' );
+                    return $self->redirect_to('messages_index');
+                }
+                return $self->render( json => { error => $e->message, verify_url => '/admin/domains' }, status => 422 );
+            }
             if ($self->accepts('', 'html')) {
                 $self->flash(error => "Failed to send message: $e");
                 return $self->redirect_to('messages_index');
@@ -176,14 +173,9 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
         # Check if user has access to this message
-        if ($user->{role} eq 'parent' || $user->{user_type} eq 'parent') {
+        if ($user->{role} eq 'parent') {
             # Verify parent is a recipient
-            my $recipient = $db->select('message_recipients',
-                ['*'],
-                { message_id => $message_id, recipient_id => $user->{id} }
-            )->hash;
-
-            return $self->render(status => 403, text => 'Forbidden') unless $recipient;
+            return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
@@ -204,12 +196,31 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         $self->render(template => 'messages/show');
     }
 
+    # Cancel a scheduled message not yet sent
+    method cancel {
+        my $user = $self->stash('current_user');
+        return $self->render(status => 401, text => 'Unauthorized') unless $user;
+        return $self->render(status => 403, text => 'Forbidden')
+            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+
+        my $db = $self->dao($self->stash('tenant'))->db;
+        my $message = Registry::DAO::Message->find($db, { id => $self->param('id') });
+        return $self->render(status => 404, text => 'Message not found') unless $message;
+
+        return $self->render(status => 409, text => 'This message has already been sent or cancelled.')
+            unless $message->cancel($db);
+
+        return $self->render(json => { success => 1 }) if ($self->req->headers->accept // '') =~ m{application/json};
+        $self->flash(success => 'Scheduled message cancelled');
+        return $self->redirect_to('messages_index');
+    }
+
     # Mark message as read (AJAX endpoint)
     method mark_read {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent' || $user->{user_type} eq 'parent';
+            unless $user->{role} eq 'parent';
 
         my $message_id = $self->param('id');
         my $db = $self->dao($self->stash('tenant'))->db;
@@ -218,12 +229,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
         # Verify parent is a recipient
-        my $recipient = $db->select('message_recipients',
-            ['*'],
-            { message_id => $message_id, recipient_id => $user->{id} }
-        )->hash;
-
-        return $self->render(status => 403, text => 'Forbidden') unless $recipient;
+        return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
         # Mark as read
         $message->mark_as_read($db, $user->{id});
@@ -239,11 +245,11 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
             unless $user->{role} =~ /^(admin|staff|instructor)$/;
 
         my $scope = $self->param('scope');
-        my $scope_id = $self->param('scope_id');
+        my $scope_id = $self->_scope_id($scope);
         my $db = $self->dao($self->stash('tenant'))->db;
 
-        my $recipients = Registry::DAO::Message->get_recipients_for_scope(
-            $db, $scope, $scope_id
+        my $recipients = Registry::DAO::Message->recipients_for(
+            $db, { scope => $scope, id => $scope_id }
         );
 
         $self->render(json => {
@@ -257,7 +263,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent' || $user->{user_type} eq 'parent';
+            unless $user->{role} eq 'parent';
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $count = Registry::DAO::Message->get_unread_count($db, $user->{id});

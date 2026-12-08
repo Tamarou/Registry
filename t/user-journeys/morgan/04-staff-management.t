@@ -10,6 +10,7 @@ use Test::More import => [qw( done_testing is ok )];
 defer { done_testing };
 
 use Registry::DAO           qw(Workflow);
+use Test::Registry::Sessions qw(make_session);
 use Test::Registry::DB      ();
 use Test::Registry::Helpers qw(
   authenticate_as
@@ -17,6 +18,7 @@ use Test::Registry::Helpers qw(
   workflow_run_step_url
   workflow_process_step_url
 );
+use Test::Registry::Helpers qw(join_tenant);
 use YAML::XS qw(Load);
 
 my $test_db = Test::Registry::DB->new();
@@ -32,15 +34,25 @@ for my $file (@files) {
     Workflow->from_yaml( $dao, $file->slurp );
 }
 
-# Prerequisite session to assign staff to
-my $location = $dao->create( Location => { name => 'School Gym' } );
+# Prerequisite session to assign staff to: two days, whose teacher is who is assigned to them
+my $location = $dao->create( Location => { time_zone => 'America/New_York', name => 'School Gym' } );
 my $project  = $dao->create( Project  => { name => 'Robotics Club' } );
-my $session  = $dao->create(
-    Session => {
-        name       => 'Robotics Fall 2024',
-        project_id => $project->id,
-    }
-);
+my $session  = make_session( $dao->db, name => 'Robotics Fall 2024',
+    project_id => $project->id, location_id => $location->id,
+    days => [qw( 2027-06-07 2027-06-08 )] );
+my @days     = $session->session_days( $dao->db )->@*;
+
+# Assigns $teacher to a day: the day's event names its teacher.
+sub assign_day ( $day, $teacher ) {
+    return $dao->db->update( 'events', { teacher_id => $teacher->id }, { id => $day->{id} } )->rows;
+}
+
+# The teachers of a session are those its days are assigned.
+sub session_teachers () {
+    return map { $dao->find( User => { id => $_ } ) }
+        sort map { $_->[0] } $dao->db->query(
+            'SELECT DISTINCT teacher_id FROM events WHERE session_resource_id = ?', $session->id )->arrays->each;
+}
 
 # Morgan manages staff, so she is staff herself. This journey ran with no
 # signed-in user at all.
@@ -55,6 +67,7 @@ my $acting_user = $dao->create(
 
 {    # Journey: Create a teacher account via the user-creation workflow
     my $t = Test::Registry::Mojo->new('Registry');
+    join_tenant( $dao, $acting_user );
     authenticate_as( $t, $acting_user );
 
     my ($workflow) = $dao->find( Workflow => { slug => 'user-creation' } );
@@ -115,26 +128,18 @@ my $acting_user = $dao->create(
     is $run->data->{id}, $user->id, 'run data user id matches created user';
 }
 
-{    # Journey: Assign the teacher to a session via SessionTeacher
+{    # Journey: Assign the teacher to a session via its days
     my ($user) = $dao->find( User => { username => 'alex.instructor' } );
     ok $user, 'teacher found for session assignment';
 
-    require Registry::DAO::SessionTeacher;
-    my $assignment = Registry::DAO::SessionTeacher->create(
-        $dao->db,
-        {
-            session_id => $session->id,
-            teacher_id => $user->id,
-        }
-    );
-    ok $assignment, 'teacher assigned to session';
-    is $assignment->teacher( $dao->db )->username, 'alex.instructor',
-      'assignment teacher username correct';
-    is $assignment->session( $dao->db )->name, 'Robotics Fall 2024',
-      'assignment session name correct';
+    my $assigned = 0;
+    for my $day (@days) {
+        $assigned += assign_day( $day, $user );
+    }
+    is $assigned, scalar @days, 'teacher assigned to every day of the session';
 
     # Verify the session now lists this teacher
-    my @teachers = $session->teachers( $dao->db );
+    my @teachers = session_teachers();
     is scalar @teachers, 1, 'session has one teacher';
     is $teachers[0]->username, 'alex.instructor',
       'session teacher username is correct';
@@ -159,6 +164,7 @@ my $acting_user = $dao->create(
 
 {    # Journey: Create a second teacher and verify both are assigned to sessions
     my $t = Test::Registry::Mojo->new('Registry');
+    join_tenant( $dao, $acting_user );
     authenticate_as( $t, $acting_user );
 
     my ($workflow) = $dao->find( Workflow => { slug => 'user-creation' } );
@@ -196,17 +202,10 @@ my $acting_user = $dao->create(
     is $sarah->user_type, 'staff', 'and she is staff too';
 
     # Assign the second teacher to the same session
-    require Registry::DAO::SessionTeacher;
-    Registry::DAO::SessionTeacher->create(
-        $dao->db,
-        {
-            session_id => $session->id,
-            teacher_id => $sarah->id,
-        }
-    );
+    is assign_day( $days[1], $sarah ), 1, 'second teacher takes the second day';
 
     # Verify both teachers are assigned
-    my @teachers = $session->teachers( $dao->db );
+    my @teachers = session_teachers();
     is scalar @teachers, 2, 'session now has two teachers';
 
     my %teacher_names = map { $_->username => 1 } @teachers;

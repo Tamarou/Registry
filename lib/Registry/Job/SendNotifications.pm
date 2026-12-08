@@ -4,28 +4,23 @@ use 5.42.0;
 use utf8;
 
 use Object::Pad;
+use JSON::PP ();
 
 class Registry::Job::SendNotifications {
+    use Registry::Job::Recurring;
 
     sub register ($class, $app) {
-        $app->minion->add_task( send_notifications => sub ($job, @args) {
+        Registry::Job::Recurring->add_task( $app, send_notifications => sub ($job, @args) {
             $class->perform( $job, @args );
         } );
     }
 
-    # Notification->create writes a row and returns. Nothing sent it: no
-    # ->send call on the enrollment path, no sweep of sent_at IS NULL, and no
-    # task of any kind. Notification.pm says "Queue exactly one
-    # enrollment_confirmation per ENROLMENT" and Payment.pm says "the email can
-    # be retried or re-sent later", so a drainer was always the intent -- it was
-    # simply never written, and every confirmation ever queued is still sitting
-    # there unsent (#421).
-    #
-    # A job rather than an inline send, because the two things that queue these
-    # -- ensure_enrollment_confirmation and Waitlist->join_items -- are both
-    # reached from payment settlement, and a blocking network call there is
-    # #284: inside a running IOLoop it can never settle. Minion also gives the
-    # retries Payment.pm's comment assumed somebody had.
+    # Notification->create writes a row and returns; this sweep sends them.
+    # A job rather than an inline send, because what queues them -- the
+    # session checkout's confirmation and the waitlist's offers -- is reached
+    # from payment settlement, and a blocking network call there is #284:
+    # inside a running IOLoop it can never settle. Minion also gives the
+    # retries.
     sub perform ( $class, $job, $slug = undef ) {
         my $app = $job->app;
         my $log = $app->log;
@@ -62,6 +57,7 @@ class Registry::Job::SendNotifications {
         my $sent   = 0;
         my $failed = 0;
         my $held   = 0;
+        my %scheduled = ( sent => 0, held => 0 );
         for my $tenant (@$tenants) {
             my $slug = $tenant->{slug};
 
@@ -70,6 +66,7 @@ class Registry::Job::SendNotifications {
                 $sent   += $counts->{sent};
                 $failed += $counts->{failed};
                 $held   += $counts->{held} // 0;
+                $scheduled{$_} += $counts->{"scheduled_$_"} // 0 for keys %scheduled;
                 push @covered, $slug;
             }
             catch ($e) {
@@ -91,116 +88,40 @@ class Registry::Job::SendNotifications {
             # Held rather than sent or failed: a third outcome, and one an
             # operator needs to see rather than infer from a shortfall.
             held            => $held,
+            scheduled_sent  => $scheduled{sent},
+            scheduled_held  => $scheduled{held},
         };
     }
 
-    # How much a tenant whose own domain is not yet verified may send in a day.
+    # How many more bulk emails tenant $slug may send, or undef for no limit
+    # (a verified domain lifts it, or its version carries no allowance).
     #
-    # The DEFAULT, not the number: `unverified_tenant_daily_mail_cap` in
-    # platform_settings overrides it, so Alex can change it without a deploy --
-    # which is perigrin's condition for keeping the figure I picked, and Pillar 5
-    # of PriceOps, the part #427 measures as absent.
-    #
-    # 200 is deliberately generous: a tenant running one programme for a few
-    # dozen families sends well under it, while a spam run finds it useless.
-    #
-    # Still read through one function, because #480 is to replace the SOURCE
-    # with a plan-declared entitlement and a meter. A platform-wide row is the
-    # right shape for "the same limit for everyone"; a per-plan entitlement is
-    # the next shape, and the baseline-plus-override pattern this follows is
-    # already described in TenantPayment's _baseline_features.
-    use constant UNVERIFIED_DAILY_CAP_DEFAULT => 200;
-
-    # NULL means not set: the default applies. 0 means hold all bulk mail from an
-    # unverified tenant, and is deliberately NOT the same thing -- collapsing
-    # them either way is a bug with teeth, as inert_after_days says at length for
-    # the same reason. Junk falls back to the default rather than to 0: a value
-    # nobody can parse must not silence a tenant's announcements.
-    sub unverified_daily_cap ( $class, $db ) {
-        require Registry::DAO::PlatformSetting;
-        my $raw = Registry::DAO::PlatformSetting->get( $db, 'unverified_tenant_daily_mail_cap' );
-
-        return UNVERIFIED_DAILY_CAP_DEFAULT unless defined $raw && $raw =~ /\S/;
-
-        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
-        return $v + 0 if $v =~ /\A[0-9]+\z/;
-
-        warn "SendNotifications: unverified_tenant_daily_mail_cap is "
-           . "'$raw', which is not a number of messages; using "
-           . UNVERIFIED_DAILY_CAP_DEFAULT . "\n";
-        return UNVERIFIED_DAILY_CAP_DEFAULT;
-    }
-
-    # WHICH mail is capped, and this is the part worth arguing about.
-    #
-    # Only the types a tenant composes freely, in bulk, to an audience it
-    # chooses: Message.pm takes a subject and body and a scope as wide as
-    # tenant-wide, and fans one out per recipient. That is the vector -- #438
-    # established that signup is scriptable, so a minted tenant could otherwise
-    # spend the platform's sending reputation on day one.
-    #
-    # Everything else is deliberately exempt, and each for its own reason:
-    #
-    #   magic_link_*, email_verification, passkey_*  how somebody signs IN.
-    #       Capping these locks a tenant out of their own account.
-    #   enrollment_confirmation, waitlist_joined     a parent is waiting for it,
-    #       and the volume is bounded by actual enrolments, which are bounded by
-    #       payments.
-    #   attendance_*                                 bounded by real sessions
-    #       and real children.
-    #   message_emergency                            an emergency. Suppressing
-    #       one to protect a sender score is the wrong trade at any volume.
-    #   domain_verified, domain_verification_failed  the tenant's own plumbing.
-    #
-    # If this set is wrong it is wrong in the safe direction: too little capped
-    # rather than somebody locked out or an emergency withheld.
-    my %CAPPED_TYPES = map { $_ => 1 } qw( message_announcement message_update );
-
-    # undef means "no cap". The cap asks one question -- whose reputation is
-    # this mail spending? -- and only the tenant sending as ITSELF changes the
-    # answer.
-    #
-    # This used to return undef for a tenant whose `tenant_domains.status` was
-    # 'verified', described as a tenant that "has staked its own reputation".
-    # That is routing verification: it means DNS points the domain at us and the
-    # tenant's site answers there. It says nothing about who signed the mail,
-    # and nothing signs mail as the tenant yet -- DKIM is #21's unit E and does
-    # not exist. So a tenant could set up a custom domain, which has worked
-    # since #21's first half, and stop being throttled while still sending
-    # entirely under our domain and on our reputation. The uncap was reachable
-    # and wrong.
-    #
-    # There is therefore no uncap path but the platform's own, and that is
-    # honest rather than temporary: nobody can send as themselves today. When
-    # unit F lands, the condition belongs on the DKIM state -- and must be a
-    # POSITIVE test for verified, never a negative test for unverified, because
-    # a left join is NULL-false for a tenant with no domain row at all and would
-    # uncap exactly the brand-new tenants this exists for.
+    # A BACKSTOP: compose will refuse past the allowance (Task 11), so once it
+    # does this holds mail only when a race slipped past compose. A tenant with no entitlement granting
+    # `email sending` gets 0 -- absence is not zero, but it has no bulk mail
+    # to send. Sign-in links and transactional mail are not bulk and never reach it.
     sub send_allowance ( $class, $db, $slug ) {
-        # The platform is exempt by identity here, which is the shape #427 is
-        # about: an entitlement of unlimited written as an `if`. It belongs in
-        # the root tenant's own plan once entitlements exist.
-        return undef if $slug eq 'registry';
-
-        my $sent = $db->query( <<~"SQL" )->hash->{n} // 0;
-            SELECT count(*) AS n FROM notifications
-             WHERE channel = 'email'
-               AND sent_at > now() - interval '1 day'
-               AND type::text IN (@{[ join ',', map { "'$_'" } sort keys %CAPPED_TYPES ]})
-            SQL
-
-        my $left = $class->unverified_daily_cap($db) - $sent;
-        return $left > 0 ? $left : 0;
+        require Registry::DAO::Tenant;
+        require Registry::DAO::MeteringEvent;
+        my $tenant = Registry::DAO::Tenant->find( $db, { slug => $slug } ) // return 0;
+        my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->id, 'email sending', 'email_sends' )
+            // return 0;
+        return Registry::DAO::MeteringEvent->remaining( $db, $grant, 'email sending',
+            { bulk => JSON::PP::true }, pending => 0 );
     }
 
     sub send_for_tenant ( $class, $dao, $slug, $log ) {
         require Registry::DAO::Notification;
+        require Registry::DAO::Message;
 
         # registry carries the platform's own notifications -- a tenant signing
         # up gets email verification and magic links there -- so unlike the
         # waitlist sweeps it is NOT skipped.
         my $tenant_dao = $slug eq 'registry' ? $dao : $dao->connect_schema($slug);
         my $db         = $tenant_dao->db;
+
+        # Due scheduled messages are sent inline here, before the drain; the drain below only retries email that failed.
+        my $scheduled = Registry::DAO::Message->send_due_scheduled($db);
 
         # Oldest first, so a backlog drains in the order it was promised.
         # Bounded per run: a first run against a long-accumulated queue should
@@ -225,23 +146,22 @@ class Registry::Job::SendNotifications {
              LIMIT 200
             SQL
 
-        # Read once per run, not per message: the cap is a property of the
-        # tenant, and re-counting inside the loop would let a long run drift.
+        # Read once per run, not per message, and counted down locally.
         my $allowance = $class->send_allowance( $db, $slug );
 
         my ( $sent, $failed, $held ) = ( 0, 0, 0 );
         for my $row (@$rows) {
-            # Over the cap: HELD, not dropped. The row keeps sent_at NULL and no
+            # Over the allowance: HELD, not dropped. The row keeps sent_at NULL and no
             # failed_at, so it is still queued, still findable, and goes out on a
-            # later run once the day's window has rolled. Deleting it, or
+            # later run once the allowance grows (a verified domain, a new version). Deleting it, or
             # stamping it failed, would lose a message a tenant believes it sent.
             #
             # It does eventually expire: the query above ignores anything older
-            # than three days, so a tenant that stays over the cap that long
+            # than three days, so a tenant that stays over the allowance that long
             # loses the backlog -- which is the right outcome for a
             # three-day-old announcement, and the wrong one to discover by
             # surprise. Named in the result so it is visible in Minion::Admin.
-            if ( defined $allowance && $CAPPED_TYPES{ $row->{type} // '' } ) {
+            if ( defined $allowance && Registry::DAO::Notification->is_bulk_type( $row->{type} ) ) {
                 if ( $allowance <= 0 ) {
                     $held++;
                     next;
@@ -269,9 +189,10 @@ class Registry::Job::SendNotifications {
             }
         }
 
-        $log->info( "SendNotifications: tenant $slug is over its sending cap; "
-                  . "$held bulk message(s) held for a later run" ) if $held;
+        $log->warn( "SendNotifications: tenant $slug reached its bulk allowance at send; "
+                  . "$held held (compose should have refused)" ) if $held;
 
-        return { sent => $sent, failed => $failed, held => $held };
+        return { sent => $sent, failed => $failed, held => $held,
+                 scheduled_sent => $scheduled->{sent}, scheduled_held => $scheduled->{held} };
     }
 }

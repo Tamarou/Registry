@@ -2,13 +2,6 @@
 % title 'Tiny Art Empire';
 % stash no_container => 1, enable_background_effects => 1;
 
-% # Extract data for callcc form
-% my $prog = $programs->[0] || {};
-% my $project = $prog->{project};
-% my $sess_info = ($prog->{sessions} || [])->[0] || {};
-% my $session = $sess_info->{session};
-% my $reg_workflow = ($project && $project->metadata || {})->{registration_workflow} || 'tenant-signup';
-
 <div class="landing-page">
   <nav class="landing-nav">
     <div class="landing-logo">Tiny Art Empire</div>
@@ -22,18 +15,9 @@
       -- so you can get back to making art.
     </p>
     <div class="landing-cta-container">
-      % if ($project && $session) {
-        <form method="POST"
-              action="/registry-storefront/<%= $run->id %>/callcc/<%= $reg_workflow %>">
-          <input type="hidden" name="session_id" value="<%= $session->id %>">
-          <input type="hidden" name="program_id" value="<%= $project->id %>">
-          <button type="submit" class="landing-cta-button">Get Started</button>
-        </form>
-      % } else {
-        <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">
-          Get Started
-        </a>
-      % }
+      <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">
+        Get Started
+      </a>
     </div>
   </section>
 
@@ -90,23 +74,17 @@
     <div class="landing-features-container" style="text-align: center;">
       <h2>Free to Start</h2>
       <p class="landing-hero-subtitle">
-        There are no monthly fees, no set up fees. We have a 2.5% revenue
-        share, so we only make money when you do. Our entire job is to help
-        you succeed!
+        There are no monthly fees, no set up fees.
+        % if (defined( my $rate = platform_rate_percent )) {
+        We have a <%= $rate %>% revenue share, so we only make
+        money when you do.
+        % }
+        Our entire job is to help you succeed!
       </p>
       <div class="landing-cta-container">
-        % if ($project && $session) {
-          <form method="POST"
-                action="/registry-storefront/<%= $run->id %>/callcc/<%= $reg_workflow %>">
-            <input type="hidden" name="session_id" value="<%= $session->id %>">
-            <input type="hidden" name="program_id" value="<%= $project->id %>">
-            <button type="submit" class="landing-cta-button">Get Started</button>
-          </form>
-        % } else {
-          <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">
-            Get Started
-          </a>
-        % }
+        <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button">
+          Get Started
+        </a>
       </div>
     </div>
   </section>

@@ -1,7 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Controller test for the waitlist offer page's response window display.
-# ABOUTME: Verifies that the rendered page shows the computed window hours from the backend.
-
+# ABOUTME: Controller test for the waitlist offer's response window: the offer's cart says when its held place ends.
+# ABOUTME: The window is the session's offer_hold_hours, as held; nothing in the page or the email hard-codes 48 hours.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -12,116 +11,63 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-
-use Registry::DAO;
-use Registry::DAO::User;
-use Registry::DAO::Family;
-use Registry::DAO::Waitlist;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
 
-# --- Shared fixtures ---
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'ow_parent_a', name => 'OW Parent A', email => 'ow_a@example.com' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'ow_filler' } );
+my $child  = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'OW Child A', birth_date => '2018-01-01' } );
 
-my $location = $dao->create(Location => {
-    name         => 'Offer Window Studio',
-    address_info => { street => '1 Test St', city => 'Orlando', state => 'FL' },
-    metadata     => {},
-});
-
-my $teacher = $dao->create(User => { username => 'ow_teacher', user_type => 'staff' });
-
-my $program = $dao->create(Project => {
-    status            => 'published',
-    name              => 'Offer Window Camp',
-    program_type_slug => 'summer-camp',
-    metadata          => {},
-});
-
-my $session = $dao->create(Session => {
-    name       => 'OW Week 1',
-    start_date => '2026-07-01',
-    end_date   => '2026-07-05',
-    status     => 'published',
-    capacity   => 2,
-    metadata   => {},
-});
-
-my $event = $dao->create(Event => {
-    time        => '2026-07-01 09:00:00',
-    duration    => 420,
-    location_id => $location->id,
-    project_id  => $program->id,
-    teacher_id  => $teacher->id,
-    capacity    => 2,
-    metadata    => {},
-});
-$session->add_events($dao->db, $event->id);
-
-# Helper to build an authed Test::Mojo for a given user
-sub authed_mojo ($user) {
-    my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->helper(dao => sub { $dao });
-    $t->app->hook(before_dispatch => sub ($c) {
-        $c->stash(current_user => {
-            id        => $user->id,
-            username  => $user->username,
-            name      => $user->name,
-            user_type => $user->user_type,
-        });
-    });
-    return $t;
+sub offered_for ($hours) {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1,
+        waitlist => { kind => 'queue', offer_hold_hours => $hours } );
+    my $price = session_offer( $db, $s, price_cents => 5000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    Registry::DAO::WaitlistEntry->join_and_tell( $db,
+        { resource_id => $s->id, family_member_id => $child->id, payer_user_id => $parent->id } );
+    $booking->end( $db, 'refunded', 're_offer_window' );
+    return ( $s, Registry::DAO::WaitlistEntry->offer_next( $db, $s->id ) );
 }
 
-# ============================================================
-# F-28: response_window_hours is derived from the backend,
-#       not hard-coded as "48 hours" in the template
-# ============================================================
-subtest 'offer page shows computed response window, not a hard-coded 48 hours' => sub {
-    my $parent = $dao->create(User => {
-        username  => 'ow_parent_a',
-        name      => 'OW Parent A',
-        user_type => 'parent',
-        email     => 'ow_a@example.com',
-    });
-    my $child = Registry::DAO::Family->add_child($dao->db, $parent->id, {
-        child_name        => 'OW Child A',
-        birth_date        => '2018-01-01',
-        grade             => '2',
-        medical_info      => {},
-        emergency_contact => { name => 'OW Parent A', phone => '555-9999' },
-    });
+subtest 'offer page shows the computed response window, not a hard-coded 48 hours' => sub {
+    my ( $s, $entry ) = offered_for(24);
+    is $entry->state, 'offered', 'the entry is offered';
+    ok $db->query( q{SELECT h.expires_at - h.placed_at BETWEEN interval '23 hours 59 minutes' AND interval '24 hours 1 minute'
+                       FROM holds h WHERE h.id = ?}, $entry->hold_id )->array->[0],
+        'its place is held for the 24 hours the session sets';
 
-    # Create a waitlist entry and manually set it to 'offered' with a 24-hour window
-    # (i.e. NOT 48 hours, so we can tell whether the template reads from the backend)
-    my $entry = Registry::DAO::Waitlist->create($dao->db, {
-        session_id       => $session->id,
-        location_id      => $location->id,
-        student_id       => $child->id,
-        family_member_id => $child->id,
-        parent_id        => $parent->id,
-        status           => 'waiting',
-        position         => 1,
-    });
+    my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $parent );
+    $t->get_ok( '/session-checkout/' . $entry->workflow_run_id . '/cart' )->status_is( 200, 'the offer opens' );
 
-    # Set offered_at = now, expires_at = now + 24 hours
-    $dao->db->query(
-        "UPDATE waitlist SET status = 'offered', offered_at = NOW(), expires_at = NOW() + INTERVAL '24 hours' WHERE id = ?",
-        $entry->id,
-    );
-    ($entry) = Registry::DAO::Waitlist->find($dao->db, { id => $entry->id });
-    is $entry->status, 'offered', 'Entry is in offered status';
+    my $until = $entry->facts($db)->{deadline};
+    $t->content_like( qr/OW Child A has a place held in \Q@{[ $s->name ]}\E until \Q$until\E/,
+        'the page says until when the place is held, in the location\'s zone' );
+    $t->content_like( qr/\(America\/New_York\)/, 'naming the zone' );
+    $t->content_unlike( qr/(?<!\d)48 hours/, 'and does not show a hard-coded 48 hours' );
 
-    my $t = authed_mojo($parent);
-    $t->get_ok("/waitlist/${\$entry->id}")
-      ->status_is(200, 'Offer page renders successfully');
+    my $offer = $db->query( q{SELECT metadata->>'deadline' FROM notifications WHERE type = 'waitlist_offered' AND metadata->>'resource_id' = ?},
+        $s->id )->array->[0];
+    is $offer, $until, 'the email gives the same expiry';
+};
 
-    # The page must show the computed window (24) and must NOT hard-code 48
-    $t->content_like(qr/24 hours/, 'Page shows 24-hour window derived from backend');
-    $t->content_unlike(
-        qr/(?<!\d)48 hours/,
-        'Page does not show hard-coded 48 hours when window is 24'
-    );
+subtest 'a cart that is not an offer has no held place to describe' => sub {
+    my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $parent );
+    $t->get_ok('/session-checkout')->status_is(200);
+    $t->content_unlike( qr/has a place held in/, 'no held place is claimed' );
 };
 
 done_testing;

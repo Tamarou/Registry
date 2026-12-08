@@ -13,7 +13,10 @@ use Registry::PriceOps::RevenueShare;
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers;
+use Test::Registry::Sessions qw(make_session session_offer);
+use Test::Registry::Helpers qw( join_tenant );
+use Test::Registry::SoloVersion qw( publish_solo_version );
+use Test::Registry::Fixtures;
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Template;
@@ -42,7 +45,7 @@ for my $file (@tmpl_files) {
 }
 
 # Seed registry-like data: project with registration_workflow metadata
-my $location = $dao->create(Location => {
+my $location = $dao->create(Location => { time_zone => 'America/New_York',
     name => 'Online RegLP Test', slug => 'online-reglp-test',
     address_info => { type => 'virtual' }, metadata => {},
 });
@@ -52,17 +55,10 @@ my $project = $dao->create(Project => { status => 'published',
     notes => 'Platform for art educators',
     metadata => { registration_workflow => 'tenant-signup' },
 });
-my $session = $dao->create(Session => {
-    name => 'Get Started', slug => 'get-started-reg-test',
-    start_date => days_from_now(-30), end_date => days_from_now(3650),
-    status => 'published', capacity => 999999, metadata => {},
-});
-my $event = $dao->create(Event => {
-    time => days_from_now(-30) . ' 00:00:00', duration => 0,
-    location_id => $location->id, project_id => $project->id,
-    teacher_id => $teacher->id, capacity => 999999, metadata => {},
-});
-$session->add_events($dao->db, $event->id);
+my $session = make_session($dao->db, name => 'Get Started',
+    project_id => $project->id, location_id => $location->id, teacher_id => $teacher->id,
+    capacity => 999999, days => [ map { days_from_now($_) } 30 .. 32 ]);
+session_offer($dao->db, $session, price_cents => 0);
 
 # Load the registry landing page template into the DB
 my $template_content = Mojo::File->new($template_file)->slurp;
@@ -107,12 +103,8 @@ subtest 'hero section has headline and subtitle' => sub {
 
     # CTA links to tenant-signup
     my $dom = $t->tx->res->dom;
-    my $cta = $dom->at('form[action*="callcc"]');
-    ok $cta, 'callcc form found';
-    if ($cta) {
-        like $cta->attr('action'), qr{/callcc/tenant-signup},
-            'CTA targets tenant-signup workflow';
-    }
+    my $cta = $dom->at('a[href="/tenant-signup"]');
+    ok $cta, 'Get Started link to tenant-signup found';
 };
 
 # ============================================================
@@ -142,7 +134,7 @@ subtest 'alignment section with pricing' => sub {
     # page keeps quoting it. t/priceops/tier-options.t holds the one place the
     # rate's value is written down.
     my $pct = 0 + sprintf '%g',
-        Registry::PriceOps::RevenueShare::platform_launch_fraction(
+        Registry::PriceOps::RevenueShare::platform_offered_fraction(
             $t->app->dao->db ) * 100;
 
     $t->content_like(qr/(?<![\d.])\Q$pct\E%/,
@@ -169,6 +161,52 @@ subtest 'no raw session data on landing page' => sub {
 
     $t->content_unlike(qr/999999 spots left/, 'No raw capacity shown')
       ->content_unlike(qr/2036-01-01/, 'No evergreen end date shown');
+};
+
+# The rate on both pages, as rendered text: undef when neither quotes one.
+sub quoted_rates () {
+    my %rate;
+    for my $page ( [ landing => '/' ], [ signup => '/tenant-signup' ] ) {
+        $t->get_ok( $page->[1] )->status_is(200);
+        my $text = $t->tx->res->dom->all_text;
+        $rate{ $page->[0] } = $text =~ /(?<![\d.])(\d+(?:\.\d+)?)%\s+(?:revenue|of processed revenue)/ ? $1 : undef;
+    }
+    return \%rate;
+}
+
+my $platform_admin = Test::Registry::Fixtures::create_user( $dao,
+    { username => 'reglp_admin', name => 'Platform Admin', email => 'admin@reglp.test', user_type => 'admin' } );
+join_tenant( $dao, $platform_admin, 'admin', 'registry' );
+
+subtest 'landing and signup index quote the published solo rate' => sub {
+    is_deeply quoted_rates(), { landing => '2.5', signup => '2.5' }, 'both pages quote Solo\'s 2.5%';
+
+    publish_solo_version( $dao, 0.024 );
+
+    is_deeply quoted_rates(), { landing => '2.4', signup => '2.4' }, 'both pages quote the later Solo version\'s 2.4%';
+    $t->get_ok($_)->content_unlike(qr/(?<![\d.])2\.5%/, "$_ no longer says 2.5%") for '/', '/tenant-signup';
+};
+
+subtest 'no template hard codes the rate' => sub {
+    for my $file ( map { Mojo::Home->new->child( 'templates', $_ )->list_tree->grep(qr/\.html\.ep$/)->each }
+                   qw( registry-storefront tenant-signup ) ) {
+        unlike $file->slurp, qr/(?<![\d.])2\.5%/, "$file quotes no literal 2.5%";
+    }
+};
+
+# Last: it leaves registry with no platform offer, which the database refuses
+# outside replica mode.
+subtest 'no published offer quotes no rate' => sub {
+    my $db = $dao->db;
+    $db->query('SET session_replication_role = replica');
+    $db->query(q{UPDATE registry.offer_versions SET superseded_at = now()
+                  WHERE id IN (SELECT id FROM registry.offer_versions WHERE superseded_at IS NULL)
+                    AND id IN (SELECT offer_version_id FROM registry.offer_version_payment_plans
+                                WHERE kind = 'percentage_of_sales' AND fraction > 0)});
+    $db->query('SET session_replication_role = DEFAULT');
+
+    is_deeply quoted_rates(), { landing => undef, signup => undef }, 'neither page quotes a rate';
+    $t->get_ok($_)->content_unlike(qr/(?<![\d.])(?:0|2\.5)%/, "$_ says neither 0% nor 2.5%") for '/', '/tenant-signup';
 };
 
 done_testing;

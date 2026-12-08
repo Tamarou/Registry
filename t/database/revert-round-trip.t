@@ -9,6 +9,9 @@ use App::Sqitch;
 use Test::PostgreSQL;
 use Mojo::Pg;
 use Test::Registry::DB ();
+use Test::Registry::Offers qw( published_as_migrated );
+use Registry::DAO;
+use Registry::DAO::Entitlement;
 
 # Changes graded here.  A leg that ships a migration appends its change name in
 # the same commit; that is the whole registration mechanism.  Pinning '@HEAD^'
@@ -33,9 +36,71 @@ my @CHANGES = qw(
     webhook-events-processed-at
     payments-typed-obligation
     enrollment-reenrol-after-drop
+    priceops-offer-policies
+    priceops-entitlements
+    priceops-entitlement-one-phase
+    priceops-entitlement-units
+    priceops-entitlement-lifecycle
+    bootstrap-platform-offers
+    priceops-occurrence-resources
+    operator-right-entitlement
+    self-offer-guard
+    platform-entitlement-one-in-effect
+    platform-entitlement-replaces-plan-link
+    drop-pricing-relationships
+    remove-free-platform-plan
+    entitlement-uses
+    holds-placed-at
+    entitlement-refunds-per-entitlement
+    retire-unpublished-platform-plans
+    holds-lifetime
+    retire-launch-rate-marker
+    entitlement-stripe-move-adds-dispute-step
+    drop-tenant-billing-columns
+    workflow-roles-data
+    attendance-check-drops-schedule-next
+    offer-version-resource-set
+    workflow-run-entitlements
+    location-time-zone
+    entitlement-terms-version
+    solo-grants-workflow-set
+    registry-run-right-at-import
+    template-editor-admin-only
+    solo-grants-session-workflows
+    session-resources
+    priceops-session-vocabulary
+    entitlement-past-due-and-transfer
+    entitlement-uses-per-day
+    waitlist-entries
+    instalment-payment-plans
+    entitlement-requests
+    parallel-session-days
+    offer-publishing-asks-approval
+    payments-status-adds-cancelled
+    entitlement-change-adds-destination
+    entitlement-refunds-name-their-payment
+    entitlement-change-adds-decide
+    entitlement-refund-adds-approval
+    entitlement-requests-adds-moot
+    entitlement-change-adds-approval
+    retire-old-workflows
+    drop-old-after-school-tables
+    retire-registry-storefront-session
+    metering-events
+    metering-subscription-replaceable
+    oauth-connector
+    users-finances
+    copy-user-resets-finances
+    connector-tool-calls-meter
 );
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+# One tenant schema per change piles up, and drop-old-after-school-tables drops ten
+# tables with their indexes in every one of them inside one transaction, which
+# holds about a hundred locks a schema. Postgres' default of 64 per connection
+# slot allows roughly sixty; this run has fifty-odd old tenants plus the
+# standing database, so give it headroom rather than a different migration.
+my $pgsql = Test::PostgreSQL->new( pg_config => "max_locks_per_transaction = 256\n" )
+    or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 
 my $pg_dump = Test::Registry::DB::_find_pg_tool('pg_dump');
@@ -92,7 +157,7 @@ my $sqitch = App::Sqitch->new();
 # that introduced it.  Verified against live Postgres -- clone_schema('default')
 # succeeds and pg_dump renders it "default".enrollments, so the quoted assertion
 # below matches.
-my @SLUGS = qw( order user group default table check );
+my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user );
 @CHANGES <= @SLUGS
     or die sprintf 'revert-round-trip needs one reserved-word slug per change: %d changes, %d slugs',
         scalar @CHANGES, scalar @SLUGS;
@@ -140,5 +205,142 @@ for my $change (@CHANGES) {
         # is a forward move rather than a no-op.
     };
 }
+
+# The loop above grades the revert as a whole-database diff.  This names the
+# part of drop-pricing-relationships' revert that is easiest to get half right:
+# a LIKE copy brings back the tables in a tenant schema but not their foreign
+# keys, and nothing at all of the view.  Its own database, so it holds however
+# far the loop above happens to leave its one.
+# The loop above clones its tenant before the change deploys. A tenant cloned
+# after it gets clone_schema's copies of registry's functions, which a revert
+# naming only registry's would leave behind.
+subtest 'location-time-zone revert leaves no zone guard in a tenant cloned after deploy' => sub {
+    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $to = $pg->uri;
+    my $db = Mojo::Pg->new($to)->db;
+
+    $sqitch->run( 'sqitch', 'deploy', '-t', $to, '--to', 'location-time-zone' );
+    $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', 'Post clone', 'post_clone' );
+    $db->query( 'SELECT registry.clone_schema(?)', 'post_clone' );
+    $sqitch->run( 'sqitch', 'revert', '-t', $to, '--to', 'location-time-zone^', '-y' );
+
+    is $db->query( q{
+            SELECT string_agg(n.nspname || '.' || p.proname, ', ')
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.proname IN ('is_time_zone', 'locations_time_zone_known')
+        } )->array->[0], undef, 'no zone guard function is left in any schema';
+    is $db->query( q{SELECT count(*) FROM pg_trigger WHERE tgname = 'locations_time_zone_known'} )->array->[0],
+        0, 'no zone guard trigger is left';
+};
+
+# clone_schema copies both of registry-run-right-at-import's functions into a
+# tenant cloned after deploy; the revert must drop every copy.
+subtest 'registry-run-right-at-import revert leaves no run-right function in a tenant cloned after deploy' => sub {
+    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $to = $pg->uri;
+    my $db = Mojo::Pg->new($to)->db;
+
+    $sqitch->run( 'sqitch', 'deploy', '-t', $to, '--to', 'registry-run-right-at-import' );
+    $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', 'Post clone', 'post_clone' );
+    $db->query( 'SELECT registry.clone_schema(?)', 'post_clone' );
+    $sqitch->run( 'sqitch', 'revert', '-t', $to, '--to', 'registry-run-right-at-import^', '-y' );
+
+    is $db->query( q{
+            SELECT string_agg(n.nspname || '.' || p.proname, ', ')
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.proname IN ('registry_holds_run_right', 'workflow_registry_run_right')
+        } )->array->[0], undef, 'no run-right function is left in any schema';
+    is $db->query( q{SELECT count(*) FROM pg_trigger WHERE tgname = 'workflow_registry_run_right'} )->array->[0],
+        0, 'no run-right trigger is left';
+};
+
+# The terms version guard lives in each tenant's own copy of entitlement_stamp,
+# which clone_schema makes; the revert must put every copy back, or an update
+# in a reverted tenant reads a column that is gone.
+subtest 'entitlement-terms-version revert restores the guard in tenants cloned after deploy' => sub {
+    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $to = $pg->uri;
+    my $db = Mojo::Pg->new($to)->db;
+    my @tenants = qw( xregistry kidsregistry symmetric );
+
+    $sqitch->run( 'sqitch', 'deploy', '-t', $to, '--to', 'entitlement-terms-version' );
+    for my $slug (@tenants) {
+        $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', "Terms $slug", $slug );
+        $db->query( 'SELECT registry.clone_schema(?)', $slug );
+    }
+
+    my sub has ($slug) {
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                            WHERE n.nspname = $1 AND p.proname = 'entitlement_stamp'
+                              AND p.prosrc LIKE '%terms_version%') AS guard,
+                   EXISTS (SELECT 1 FROM pg_constraint
+                            WHERE conrelid = to_regclass(quote_ident($1) || '.entitlements')
+                              AND conname = 'entitlements_terms_version_check') AS check,
+                   EXISTS (SELECT 1 FROM information_schema.columns
+                            WHERE table_schema = $1 AND table_name = 'entitlements'
+                              AND column_name = 'terms_version') AS column
+        }, $slug )->hash;
+    }
+    is_deeply has($_), { guard => 1, check => 1, column => 1 }, "$_ has the guard, the check and the column"
+        for @tenants;
+
+    # A real booking in the reserved-word tenant, made while the column exists.
+    my $tenant = Registry::DAO->new( url => $to, schema => 'symmetric' )->db;
+    my $class  = $tenant->insert( 'projects', { name => 'Class', slug => 'class' }, { returning => 'id' } )
+        ->hash->{id};
+    # Written as this partial deploy stands; OfferVersion follows the head schema.
+    my $version = published_as_migrated( $tenant, 'Wheel class', class_project_id => $class );
+    my $booking = Registry::DAO::Entitlement->create( $tenant, {
+        holder_user_id   => $tenant->insert( 'users', { username => 'booker' }, { returning => 'id' } )->hash->{id},
+        offer_version_id => $version,
+        payment_plan_id  => 'pay',
+        starts_at        => '2020-01-01T00:00:00Z',
+        terms_version    => 'draft',
+    } )->id;
+
+    $sqitch->run( 'sqitch', 'revert', '-t', $to, '--to', 'entitlement-terms-version^', '-y' );
+
+    is_deeply has($_), { guard => 0, check => 0, column => 0 }, "$_ has none of them after revert"
+        for @tenants;
+    # Through the tenant's own handle: its other entitlement triggers name
+    # tables unqualified and resolve them by the tenant's search_path.
+    is $tenant->query( "UPDATE entitlements SET in_effect = tstzrange('2020-01-01', '2099-01-01', '[)') WHERE id = ?",
+            $booking )->rows, 1, 'an entitlement in a reverted tenant still updates';
+    # Before $pg stops its server, or their cached statements warn as they die.
+    $_->disconnect for $tenant, $db;
+};
+
+subtest 'revert restores pricing relationship view and keys' => sub {
+    my $pg  = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $to  = $pg->uri;
+    my $pgh = Mojo::Pg->new($to);
+    my $db  = $pgh->db;
+
+    $sqitch->run( 'sqitch', 'deploy', '-t', $to, '--to', 'drop-pricing-relationships^' );
+    my @schemas = ( 'registry', 'returning', 'rt_pricing' );
+    for my $slug ( @schemas[ 1 .. $#schemas ] ) {
+        $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', "Pricing $slug", $slug );
+        $db->query( 'SELECT registry.clone_schema(?)', $slug );
+    }
+
+    $sqitch->run( 'sqitch', 'deploy', '-t', $to, '--to', 'drop-pricing-relationships' );
+    $sqitch->run( 'sqitch', 'revert', '-t', $to, '--to', 'drop-pricing-relationships^', '-y' );
+
+    for my $schema (@schemas) {
+        my $q = $db->query( 'SELECT quote_ident(?)', $schema )->array->[0];
+        ok $db->query( q{SELECT to_regclass(?) IS NOT NULL AS ok},
+                "$q.pricing_relationship_current_state" )->hash->{ok},
+            "$schema has the pricing_relationship_current_state view again";
+        is $db->query( q{
+                SELECT pg_get_constraintdef(c.oid) AS def
+                  FROM pg_constraint c
+                 WHERE c.conrelid = to_regclass(?)
+                   AND c.conname  = 'billing_periods_pricing_relationship_id_new_fkey'
+            }, "$q.billing_periods" )->arrays->[0][0],
+            "FOREIGN KEY (pricing_relationship_id) REFERENCES $q.pricing_relationships(id)",
+            "$schema.billing_periods keys into its own pricing_relationships again";
+    }
+};
 
 done_testing;

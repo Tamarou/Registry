@@ -38,6 +38,11 @@ my $staff_user = Registry::DAO::User->create($dao->db, {
     user_type => 'staff',
 });
 
+# Members of the tenant these requests are pinned to, each with their type as
+# their role there: authority in a tenant is the membership's role.
+$tenant->add_user( $dao->db, $admin_user, 1 );
+$tenant->add_user( $dao->db, $staff_user );
+
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper(dao => sub { $dao });
 
@@ -232,7 +237,9 @@ subtest 'pressing Verify while DNS is propagating does not mark it failed' => su
         $dao->db, 'propagating-button.example.com' );
 
     # Render saying "I do not see the record yet" -- not an error, just not done.
-    no warnings 'redefine';
+    # Installed through a string glob above, so this is the only time perl
+    # sees the name at compile time.
+    no warnings qw(redefine once);
     local *MockRenderService::verify_custom_domain = sub ( $self, $render_id ) {
         push @render_calls, { action => 'verify', render_id => $render_id };
         return { id => $render_id, verificationStatus => 'pending',
@@ -255,6 +262,20 @@ subtest 'pressing Verify while DNS is propagating does not mark it failed' => su
 # ---------------------------------------------------------------------------
 # Set primary domain tests
 # ---------------------------------------------------------------------------
+
+subtest 'A domain that is not verified cannot be made primary' => sub {
+    local $active_user = $admin_user;
+    $dao->db->update( 'tenants', { canonical_domain => undef }, { id => $tenant->id } );
+    $dao->db->insert( 'tenant_domains', { tenant_id => $tenant->id, domain => 'not-yet.example.com', status => 'pending' } );
+    my $td = Registry::DAO::TenantDomain->find_by_domain( $dao->db, 'not-yet.example.com' );
+
+    $t->post_ok( "/admin/domains/@{[$td->id]}/primary" => $host_header )->status_is( 422, 'refused' );
+
+    is( Registry::DAO::TenantDomain->find_by_domain( $dao->db, 'not-yet.example.com' )->is_primary, 0, 'not primary' );
+    is( Registry::DAO::Tenant->find( $dao->db, { id => $tenant->id } )->canonical_domain, undef,
+        'the tenant still has no canonical domain' );
+    $dao->db->delete( 'tenant_domains', { id => $td->id } );
+};
 
 subtest 'Set primary domain' => sub {
     local $active_user = $admin_user;

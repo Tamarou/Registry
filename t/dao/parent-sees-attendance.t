@@ -1,5 +1,5 @@
 # ABOUTME: Tests MVP §6 -- a parent can see how many meetings their child attended.
-# ABOUTME: The count a parent reads has to distinguish present from absent and from unmarked.
+# ABOUTME: The marks a parent reads distinguish present from absent and from unmarked, and one child's marks are not another's.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -8,113 +8,71 @@ use utf8;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
 
 my $test_db = Test::Registry::DB->new;
-my $dao     = $test_db->db;
-my $db      = $dao->db;
+my $db      = $test_db->db->db;
 
-my $loc = $dao->create(Location => {
-    name => 'Attend Studio', slug => 'attend-studio', address_info => {}, metadata => {},
-});
-my $prog = $dao->create(Project => {
-    status => 'published', name => 'Attend Camp', program_type_slug => 'summer-camp', metadata => {},
-});
-my $teacher = $dao->create(User => {
-    username => 'attend_teacher', name => 'T', user_type => 'staff', email => 'at2@test.local',
-});
-my $parent = $dao->create(User => {
-    username => 'attend_parent', name => 'Attend Parent', user_type => 'parent',
-    email => 'ap2@test.local',
-});
-my $child = Registry::DAO::Family->add_child($db, $parent->id, {
-    child_name => 'Attending Kid', birth_date => '2018-01-01', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
-});
-
-my $session = $dao->create(Session => {
-    name => 'Attend Week', start_date => '2026-01-01', end_date => '2026-12-31',
-    status => 'published', capacity => 20,
-    metadata => { project_id => $prog->id, location_id => $loc->id },
-});
+my $teacher = Test::Registry::Fixtures::create_user( $db, { username => 'attend_teacher' } );
+my $parent  = Test::Registry::Fixtures::create_user( $db, { username => 'attend_parent' } );
+my $child   = Registry::DAO::Family->add_child( $db, $parent->id, { child_name => 'Attending Kid', birth_date => '2018-01-01', grade => '3' } );
+my $sibling = Registry::DAO::Family->add_child( $db, $parent->id, { child_name => 'Other Kid', birth_date => '2017-01-01', grade => '4' } );
 
 # Three meetings, which is what makes a count meaningful: a fraction cannot be
-# checked against a session that meets once.
-my @events;
-for my $hour ( 9, 11, 13 ) {
-    my $event = $dao->create(Event => {
-        time => sprintf('2026-06-15 %02d:00:00', $hour), duration => 60,
-        location_id => $loc->id, project_id => $prog->id,
-        teacher_id => $teacher->id, capacity => 20, metadata => {},
-    });
-    $session->add_events($db, $event->id);
-    push @events, $event;
-}
+# checked against a session that meets once. Past, so absences can be marked.
+my $session = make_session( $db, name => 'Attend Week', days => [qw( 2020-06-15 2020-06-16 2020-06-17 )], teacher_id => $teacher->id );
+my $version = session_offer( $db, $session, policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
+my $mine    = book_child( $db, $session, $version, $parent->id, $child->id );
+my $theirs  = book_child( $db, $session, $version, $parent->id, $sibling->id );
+my @days    = $session->session_days($db)->@*;
 
-Registry::DAO::Enrollment->create($db, {
-    session_id => $session->id, family_member_id => $child->id,
-    student_id => $child->id, parent_id => $parent->id, status => 'active',
-});
-
-sub dashboard_row () {
-    my $rows = Registry::DAO::Enrollment->get_active_for_parent($db, $parent->id);
-    return ( grep { $_->{session_id} eq $session->id } @$rows )[0];
+sub row () {
+    my $dash = Registry::DAO::Family->dashboard( $db, $parent->id );
+    my ($kid) = grep { $_->{name} eq 'Attending Kid' } $dash->{children}->@*;
+    return ( $kid->{bookings}[0], $dash->{stats} );
 }
 
 subtest 'before any attendance is taken the parent sees none of three' => sub {
-    my $row = dashboard_row();
-    ok $row, 'the enrolment is on the parent dashboard';
-    is $row->{total_events}, 3, 'three meetings in the session';
-    is $row->{attended_events}, 0, 'none attended yet';
-    is $row->{child_name}, 'Attending Kid', 'named for the child';
-    is $row->{program_name}, 'Attend Camp', 'and the programme';
+    my ($row) = row();
+    ok $row, 'the booking is on the parent dashboard';
+    is_deeply $row->{marks}, {}, 'no day is marked';
+    is $row->{session}, 'Attend Week', 'named for the session';
+    is_deeply Registry::DAO::Family->recent_attendance( $db, $parent->id ), [], 'and there is no recent attendance';
 };
 
-subtest 'a present mark counts and an absent one does not' => sub {
-    # Present at the first, absent at the second, unmarked at the third. Two of
-    # the three are recorded, and only one of them is attendance.
-    $db->insert('attendance_records', {
-        event_id => $events[0]->id, student_id => $child->id,
-        status => 'present', marked_by => $teacher->id,
-    });
-    $db->insert('attendance_records', {
-        event_id => $events[1]->id, student_id => $child->id,
-        status => 'absent', marked_by => $teacher->id,
-    });
-
-    my $row = dashboard_row();
-    is $row->{total_events}, 3, 'still three meetings';
-    is $row->{attended_events}, 1,
-        'one attended -- an absence is a record, not an attendance';
+subtest 'a present mark and an absent one are told apart' => sub {
+    $mine->mark_day( $db, $days[0]{id}, 'present', $teacher->id );
+    $mine->mark_day( $db, $days[1]{id}, 'absent',  $teacher->id );
+    my ( $row, $stats ) = row();
+    is_deeply $row->{marks}, { '2020-06-15' => 'present', '2020-06-16' => 'absent' }, 'two of the three are recorded';
+    is $stats->{attendance_rate}, 50, 'one of the two recorded is attendance -- an absence is a record, not an attendance';
 };
 
 subtest 'attendance for another child does not count towards this one' => sub {
-    my $sibling = Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => 'Other Kid', birth_date => '2017-01-01', grade => '4',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
-    });
-    $db->insert('attendance_records', {
-        event_id => $events[2]->id, student_id => $sibling->id,
-        status => 'present', marked_by => $teacher->id,
-    });
-
-    my $row = dashboard_row();
-    is $row->{attended_events}, 1,
+    $theirs->mark_day( $db, $days[2]{id}, 'present', $teacher->id );
+    my ($row) = row();
+    is_deeply $row->{marks}, { '2020-06-15' => 'present', '2020-06-16' => 'absent' },
         'the sibling being present at the third meeting is not this child attending';
 };
 
 subtest 'a full house reads three of three' => sub {
-    $db->insert('attendance_records', {
-        event_id => $events[2]->id, student_id => $child->id,
-        status => 'present', marked_by => $teacher->id,
-    });
-    $db->update('attendance_records', { status => 'present' },
-        { event_id => $events[1]->id, student_id => $child->id });
+    $mine->mark_day( $db, $days[1]{id}, 'present', $teacher->id );
+    $mine->mark_day( $db, $days[2]{id}, 'present', $teacher->id );
+    my ( $row, $stats ) = row();
+    is scalar keys $row->{marks}->%*, 3, 'all three counted';
+    is $stats->{attendance_rate}, 100, 'every recorded day attended';
+};
 
-    my $row = dashboard_row();
-    is $row->{attended_events}, 3, 'all three now counted';
-    is $row->{total_events}, 3, 'out of three -- not multiplied by the join';
+subtest 'the recent marks name the child and the day in the location\'s zone' => sub {
+    my $recent = Registry::DAO::Family->recent_attendance( $db, $parent->id, 100 );
+    is scalar @$recent, 4, 'one for each mark taken, both children';
+    my @mine = grep { $_->{child_name} eq 'Attending Kid' } @$recent;
+    is scalar @mine, 3, 'three of them this child\'s';
+    is_deeply [ sort map { $_->{status} } @mine ], [qw( present present present )], 'present';
+    like $mine[0]{event_time}, qr/\AJun 1[567], 09:00 AM\z/, 'the day at its 09:00 in New York';
 };
 
 done_testing;

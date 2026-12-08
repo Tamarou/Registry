@@ -15,20 +15,31 @@ requires 'CryptX';             # Crypt::PK::ECC (ES256), Crypt::PK::RSA (RS256),
 requires 'Crypt::URandom';     # Cryptographic random bytes for challenges and tokens
 requires 'DBD::Pg';
 requires 'Mojo::Pg';
-requires 'Mojolicious';
+requires 'Mojolicious', '>= 9.41';
+requires 'MCP', '== 0.15';
+requires 'Module::Runtime';    # loads workflow step classes without a string eval
 requires 'Object::Pad';
 requires 'Sub::Identify';
 requires 'YAML::XS';
 requires 'Test::PostgreSQL';
 requires 'Test::MockObject';
+requires 'Capture::Tiny';    # tests capture stderr from failure paths they provoke
 requires 'Minion';
 requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';
 requires 'JSON';
+# Mojo::JSON encodes through Cpanel::JSON::XS whenever one is installed, and setup-perl's
+# Perl ships 4.37, which writes a core boolean (`true` under `use 5.42.0`) as 1. 4.38 writes true.
+requires 'Cpanel::JSON::XS', '4.38';
 requires 'Text::Unidecode';
 requires 'Text::CSV_XS';
 requires 'IO::Socket::SSL';
+# IO::Socket::SSL's Makefile.PL adds Mozilla::CA as a prerequisite at build
+# time when OpenSSL's OPENSSLDIR has no CA store, as on CI's setup-perl
+# toolchain. `carton install --deployment` refuses anything the snapshot does
+# not name, so it is pinned here rather than left to that decision.
+requires 'Mozilla::CA';
 requires 'SlapbirdAPM::Agent::Mojo';
 requires 'CBOR::XS';
 requires 'CryptX';

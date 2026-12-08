@@ -33,17 +33,17 @@ INSERT INTO sessions (name, slug, start_date, end_date, status, capacity)
 VALUES (
     'Get Started Today',
     'get-started',
-    CURRENT_DATE,
-    CURRENT_DATE + INTERVAL '10 years',
+    DATE '2026-01-01',
+    DATE '2036-01-01',
     'published',
     999999
 )
 ON CONFLICT (slug) DO NOTHING;
 
--- Event linking project, location, and teacher
+-- Event linking project, location, and teacher (a fixed time: the dump must not carry the day it was made)
 INSERT INTO events (time, duration, location_id, project_id, teacher_id, capacity, event_type, status)
 SELECT
-    NOW(), 0, l.id, p.id, u.id, 999999, 'registration', 'published'
+    TIMESTAMPTZ '2026-01-01 00:00:00+00', 0, l.id, p.id, u.id, 999999, 'registration', 'published'
 FROM projects p, locations l, users u
 WHERE p.slug = 'tiny-art-empire'
   AND l.slug = 'online'

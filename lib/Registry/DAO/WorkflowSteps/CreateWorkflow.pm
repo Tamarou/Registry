@@ -17,6 +17,19 @@ use Carp qw(croak);
         croak "Missing required field: steps"
           unless $data->{steps} && ref $data->{steps} eq 'ARRAY';
 
+        # Every submitted class is checked before anything is written, so a
+        # refused step anywhere in the list leaves no workflow and none of
+        # the steps before it.
+        Registry::DAO::WorkflowStep->refuse_unless_allowed(
+            $_->{class} // 'Registry::DAO::WorkflowStep' )
+          for $data->{steps}->@*;
+
+        # The new workflow admits exactly whoever this authoring workflow's
+        # own row admits. An inference that fails closed, not a ruling: ADR
+        # 004(b) settles the tenant's entitlement to create workflows, not
+        # per-user roles. Without an entry the gate would refuse it to all.
+        my ($authoring) = $self->workflow($db);
+
         # Create the new workflow
         my $new_workflow = Registry::DAO::Workflow->create(
             $db,
@@ -24,6 +37,7 @@ use Carp qw(croak);
                 name        => $data->{name},
                 slug        => $data->{slug},
                 description => $data->{description} // '',
+                roles       => $authoring->roles,
             }
         );
 

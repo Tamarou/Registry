@@ -1,0 +1,29 @@
+%# ABOUTME: The consent screen for connecting an app (Claude) to a studio, read-only.
+%# ABOUTME: The client name is app-supplied, so it is escaped and labelled unverified; Approve and Deny post the same hidden fields.
+% layout 'default';
+% title 'Connect an app';
+
+<div class="card">
+    <h2>Connect an app</h2>
+    <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
+       wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
+       as <%= $person->{name} %> (<%= $person->{email} %>).</p>
+    <p>It will be able to:</p>
+    <ul>
+        <li>Read your programs, classes, sessions and schedule</li>
+        <li>Read enrolment and booking counts, capacity and waitlists</li>
+        % if ($finances) {
+        <li>Read your revenue, refunds, money owed and prices</li>
+        % }
+    </ul>
+    <p>It cannot change anything in Registry.</p>
+    <form method="POST" action="/oauth/authorize">
+        % for my $f (@$fields) {
+        <input type="hidden" name="<%= $f->[0] %>" value="<%= $f->[1] %>">
+        % }
+        <div class="form-actions">
+            <button type="submit" name="decision" value="approve" class="btn btn-primary">Approve</button>
+            <button type="submit" name="decision" value="deny" class="btn btn-secondary">Deny</button>
+        </div>
+    </form>
+</div>

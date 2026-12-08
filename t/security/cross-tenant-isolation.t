@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Security tests for cross-tenant data isolation.
-# ABOUTME: Verifies that tenants cannot see each other's enrollments, users, or sessions.
+# ABOUTME: Verifies that tenants cannot see each other's bookings, users, or sessions.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -15,12 +15,12 @@ use Test::Registry::Fixtures;
 
 use Registry::DAO;
 use Registry::DAO::User;
-use Registry::DAO::Session;
+use Registry::DAO::Resource;
+use Registry::DAO::Entitlement;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Event;
 use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -50,30 +50,11 @@ my $dao_b = Registry::DAO->new(url => $test_db->uri, schema => 'tenant_beta');
 # Populate Tenant A with data
 # ============================================================
 
-my $loc_a = Registry::DAO::Location->create($dao_a->db, {
-    name => 'Alpha Studio', slug => 'alpha-studio',
-    address_info => { city => 'Orlando' }, metadata => {},
-});
-
 my $prog_a = Registry::DAO::Project->create($dao_a->db, {
     name => 'Alpha Camp', metadata => {},
 });
 
-my $teacher_a = Registry::DAO::User->create($dao_a->db, {
-    username => 'alpha_teacher', user_type => 'staff',
-});
-
-my $session_a = Registry::DAO::Session->create($dao_a->db, {
-    name => 'Alpha Week 1', start_date => '2026-06-01', end_date => '2026-06-05',
-    status => 'published', capacity => 16, metadata => {},
-});
-
-my $event_a = Registry::DAO::Event->create($dao_a->db, {
-    time => '2026-06-01 09:00:00', duration => 420,
-    location_id => $loc_a->id, project_id => $prog_a->id,
-    teacher_id => $teacher_a->id, capacity => 16, metadata => {},
-});
-$session_a->add_events($dao_a->db, $event_a->id);
+my $session_a = make_session($dao_a->db, name => 'Alpha Week 1', capacity => 16, project_id => $prog_a->id);
 
 my $parent_a = Registry::DAO::User->create($dao_a->db, {
     username => 'alpha_parent', name => 'Alpha Parent',
@@ -85,52 +66,45 @@ my $child_a = Registry::DAO::Family->add_child($dao_a->db, $parent_a->id, {
     medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
 });
 
-my $enrollment_a = Registry::DAO::Enrollment->create($dao_a->db, {
-    session_id => $session_a->id, family_member_id => $child_a->id,
-    parent_id => $parent_a->id, status => 'active',
-});
+my $version_a     = session_offer($dao_a->db, $session_a);
+my $entitlement_a = book_child($dao_a->db, $session_a, $version_a, $parent_a->id, $child_a->id);
 
 # ============================================================
 # Populate Tenant B with different data
 # ============================================================
 
-my $loc_b = Registry::DAO::Location->create($dao_b->db, {
-    name => 'Beta Studio', slug => 'beta-studio',
-    address_info => { city => 'Tampa' }, metadata => {},
-});
-
 my $prog_b = Registry::DAO::Project->create($dao_b->db, {
     name => 'Beta Camp', metadata => {},
 });
 
-my $teacher_b = Registry::DAO::User->create($dao_b->db, {
-    username => 'beta_teacher', user_type => 'staff',
-});
-
-my $session_b = Registry::DAO::Session->create($dao_b->db, {
-    name => 'Beta Week 1', start_date => '2026-07-01', end_date => '2026-07-05',
-    status => 'published', capacity => 10, metadata => {},
-});
+my $session_b = make_session($dao_b->db, name => 'Beta Week 1', capacity => 10, project_id => $prog_b->id);
 
 my $parent_b = Registry::DAO::User->create($dao_b->db, {
     username => 'beta_parent', name => 'Beta Parent',
     user_type => 'parent', email => 'beta@test.com',
 });
 
+my $child_b = Registry::DAO::Family->add_child($dao_b->db, $parent_b->id, {
+    child_name => 'Beta Kid', birth_date => '2018-02-02', grade => '3',
+    medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
+});
+
+my $entitlement_b = book_child($dao_b->db, $session_b, session_offer($dao_b->db, $session_b), $parent_b->id, $child_b->id);
+
 # ============================================================
 # Tests: Tenant A cannot see Tenant B's data
 # ============================================================
 
 subtest 'Tenant A cannot see Tenant B sessions' => sub {
-    my $found = Registry::DAO::Session->find($dao_a->db, { name => 'Beta Week 1' });
+    my $found = Registry::DAO::Resource->find($dao_a->db, { name => 'Beta Week 1' });
     ok !$found, 'Tenant A cannot find Tenant B session by name';
 
-    my $by_id = Registry::DAO::Session->find($dao_a->db, { id => $session_b->id });
+    my $by_id = Registry::DAO::Resource->find($dao_a->db, { id => $session_b->id });
     ok !$by_id, 'Tenant A cannot find Tenant B session by ID';
 };
 
 subtest 'Tenant B cannot see Tenant A sessions' => sub {
-    my $found = Registry::DAO::Session->find($dao_b->db, { name => 'Alpha Week 1' });
+    my $found = Registry::DAO::Resource->find($dao_b->db, { name => 'Alpha Week 1' });
     ok !$found, 'Tenant B cannot find Tenant A session by name';
 };
 
@@ -149,14 +123,19 @@ subtest 'Tenant A cannot see Tenant B locations' => sub {
     ok !$found, 'Tenant A cannot find Tenant B location';
 };
 
-subtest 'Tenant A cannot see Tenant B enrollments' => sub {
-    my $found = Registry::DAO::Enrollment->find($dao_a->db, { parent_id => $parent_b->id });
-    ok !$found, 'Tenant A cannot find Tenant B enrollments';
+subtest 'Tenant A cannot see Tenant B bookings' => sub {
+    ok +Registry::DAO::Entitlement->find($dao_b->db, { id => $entitlement_b->id }), 'Tenant B has the booking';
+
+    my $found = Registry::DAO::Entitlement->find($dao_a->db, { payer_user_id => $parent_b->id });
+    ok !$found, 'Tenant A cannot find Tenant B bookings by payer';
+
+    my $by_id = Registry::DAO::Entitlement->find($dao_a->db, { id => $entitlement_b->id });
+    ok !$by_id, 'Tenant A cannot find Tenant B booking by ID';
 };
 
-subtest 'Tenant B cannot see Tenant A enrollments' => sub {
-    my $found = Registry::DAO::Enrollment->find($dao_b->db, { id => $enrollment_a->id });
-    ok !$found, 'Tenant B cannot find Tenant A enrollment by ID';
+subtest 'Tenant B cannot see Tenant A bookings' => sub {
+    my $found = Registry::DAO::Entitlement->find($dao_b->db, { id => $entitlement_a->id });
+    ok !$found, 'Tenant B cannot find Tenant A booking by ID';
 };
 
 subtest 'Tenant A programs isolated from Tenant B' => sub {
@@ -164,16 +143,11 @@ subtest 'Tenant A programs isolated from Tenant B' => sub {
     ok !$found, 'Tenant A cannot find Tenant B program';
 };
 
-subtest 'Enrollment counts are tenant-scoped' => sub {
-    my $count_a = Registry::DAO::Enrollment->count_for_session(
-        $dao_a->db, $session_a->id, ['active', 'pending']
-    );
-    is $count_a, 1, 'Tenant A sees 1 enrollment in Alpha session';
+subtest 'Seats held are tenant-scoped' => sub {
+    is scalar $session_a->held_units($dao_a->db)->@*, 1, 'Tenant A sees 1 seat held in Alpha session';
 
-    my $count_b = Registry::DAO::Enrollment->count_for_session(
-        $dao_b->db, $session_a->id, ['active', 'pending']
-    );
-    is $count_b, 0, 'Tenant B sees 0 enrollments in Alpha session (different schema)';
+    my $in_b = Registry::DAO::Resource->find($dao_b->db, { id => $session_a->id });
+    ok !$in_b, 'Tenant B cannot reach the Alpha session at all (different schema)';
 };
 
 subtest 'Family members isolated between tenants' => sub {

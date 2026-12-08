@@ -1,0 +1,74 @@
+%# ABOUTME: The operator's view of metered uses: one row per tenant per meter.
+%# ABOUTME: Waiting to send is what we will tell Stripe of next; parked is what we have stopped retrying and must look at.
+% layout 'default';
+% title 'Usage';
+% my @rows = @{ stash('usage') || [] };
+% my @limits = @{ stash('limits') || [] };
+
+<div class="container">
+    %= include 'platform/_nav'
+    <h1>Usage</h1>
+
+    % if (my $error = stash('error')) {
+        <div class="alert alert-error" role="alert" id="usage-error"><%= $error %></div>
+    % }
+
+    % if (!@rows) {
+        <p>No metered uses yet.</p>
+    % } else {
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Tenant</th><th>Meter</th><th>Total</th>
+                    <th>Last 30 days</th><th>Waiting to send</th><th>Parked</th>
+                </tr>
+            </thead>
+            <tbody>
+                % for my $r (@rows) {
+                    <tr data-slug="<%= $r->{slug} %>" data-meter="<%= $r->{meter_key} %>">
+                        <td><strong><%= $r->{name} %></strong></td>
+                        <td><%= $r->{meter_key} %></td>
+                        <td class="total"><%= $r->{total} %></td>
+                        <td class="last-30-days"><%= $r->{last_30_days} %></td>
+                        <td class="waiting"><%= $r->{waiting} %></td>
+                        <td class="parked"><%= $r->{parked} %></td>
+                    </tr>
+                % }
+            </tbody>
+        </table>
+    % }
+
+    % if (@limits) {
+        <h2>Limits</h2>
+        <div class="table-scroll">
+            <table class="data-table" id="resource-limits">
+                <thead>
+                    <tr><th>Resource</th><th>Meter</th><th>Units</th><th>Period</th><th>Used</th><th>Change</th></tr>
+                </thead>
+                <tbody>
+                    % for my $l (@limits) {
+                        <tr data-limit-resource="<%= $l->{resource} %>" data-limit-meter="<%= $l->{meter} %>">
+                            <td><%= $l->{resource} %></td>
+                            <td><%= $l->{meter} %></td>
+                            <td class="units"><%= $l->{units} %></td>
+                            <td class="period"><%= $l->{period} %></td>
+                            <td class="used"><%= $l->{used} %></td>
+                            <td>
+                                <form method="post" action="<%= url_for('platform_usage_limit', resource_id => $l->{resource_id}, meter_key => $l->{meter}) %>">
+                                    <div class="form-group">
+                                        <label for="units-<%= $l->{resource_id} %>-<%= $l->{meter} %>" class="form-label">New units</label>
+                                        <input type="number" min="0" step="1" class="form-input" name="units"
+                                               id="units-<%= $l->{resource_id} %>-<%= $l->{meter} %>" required value="<%= $l->{units} %>">
+                                    </div>
+                                    <div class="form-actions">
+                                        <button type="submit" class="btn btn-primary btn-sm">Set</button>
+                                    </div>
+                                </form>
+                            </td>
+                        </tr>
+                    % }
+                </tbody>
+            </table>
+        </div>
+    % }
+</div>

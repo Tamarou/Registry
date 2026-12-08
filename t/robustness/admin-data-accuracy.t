@@ -1,7 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Tests for admin dashboard data accuracy.
-# ABOUTME: Verifies enrollment counts, waitlist counts, and payment totals match actual data.
-
+# ABOUTME: The dashboard's figures against bookings, waitlist entries and payments the test makes itself.
+# ABOUTME: Counts follow the booking's state, available seats follow the seats held, and money follows payments less refunds.
 use 5.42.0;
 use warnings;
 use utf8;
@@ -9,179 +8,59 @@ use utf8;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Fixtures;
-
-use Registry::DAO;
-use Registry::DAO::User;
-use Registry::DAO::Session;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Event;
-use Registry::DAO::Family;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Waitlist;
-use Registry::DAO::PricingPlan;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking refund_of );
+use Registry::DAO::AdminDashboard;
+use Registry::DAO::WaitlistEntry;
 
 my $test_db = Test::Registry::DB->new;
-my $dao     = $test_db->db;
+my $db      = $test_db->db->db;
+my $FAR     = '2099-01-01T00:00:00Z';
 
-# --- Setup ---
+my $session = make_session( $db, capacity => 10, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+my $version = session_offer( $db, $session );
 
-my $location = $dao->create(Location => {
-    name => 'Accuracy Studio', slug => 'accuracy-studio',
-    address_info => { city => 'Orlando' }, metadata => {},
-});
-
-my $program = $dao->create(Project => { status => 'published',
-    name => 'Accuracy Camp', program_type_slug => 'summer-camp', metadata => {},
-});
-
-my $teacher = $dao->create(User => { username => 'acc_teacher', user_type => 'staff' });
-
-my $session = $dao->create(Session => {
-    name => 'Accuracy Week 1', start_date => '2026-06-01', end_date => '2026-06-05',
-    status => 'published', capacity => 10, metadata => {},
-});
-
-my $event = $dao->create(Event => {
-    time => '2026-06-01 09:00:00', duration => 420,
-    location_id => $location->id, project_id => $program->id,
-    teacher_id => $teacher->id, capacity => 10, metadata => {},
-});
-$session->add_events($dao->db, $event->id);
-
-$dao->create(PricingPlan => {
-    session_id => $session->id, plan_name => 'Standard',
-    plan_type => 'standard', amount_cents => 30000,
-});
-
-# Create 5 enrollments (3 active, 1 pending, 1 cancelled)
-my @statuses = ('active', 'active', 'active', 'pending', 'cancelled');
-my @enrollments;
-
-for my $i (0..4) {
-    my $p = $dao->create(User => {
-        username => "acc_parent_$i", name => "Accuracy Parent $i",
-        user_type => 'parent', email => "acc_$i\@test.com",
-    });
-    my $c = Registry::DAO::Family->add_child($dao->db, $p->id, {
-        child_name => "Acc Kid $i", birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
-    });
-    my $e = Registry::DAO::Enrollment->create($dao->db, {
-        session_id => $session->id, family_member_id => $c->id,
-        parent_id => $p->id, status => $statuses[$i],
-    });
-    push @enrollments, $e;
+# Five bookings: three in effect, one ended early, one refunded in full.
+my @book;
+for my $i ( 0 .. 4 ) {
+    my ( $p, $c ) = family_with_child($db);
+    my ( $e, $pay ) = paid_booking( $db, $session, $version, $p, $c, 30000, ends_at => $FAR );
+    push @book, { e => $e, payment => $pay, child => $c };
 }
+$book[3]{e}->end( $db, 'expired', 'family left' );
+refund_of( $db, $book[4]{e}, $book[4]{payment}, 30000 );
+$book[4]{e}->end( $db, 'refunded', 'refunded in full' );
 
-# Create 2 waitlist entries (1 waiting, 1 offered)
-my $wl_parent1 = $dao->create(User => {
-    username => 'acc_wl_1', name => 'WL Parent 1',
-    user_type => 'parent', email => 'wl1@test.com',
-});
-my $wl_child1 = Registry::DAO::Family->add_child($dao->db, $wl_parent1->id, {
-    child_name => 'WL Kid 1', birth_date => '2018-01-01', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
-});
-Registry::DAO::Waitlist->create($dao->db, {
-    session_id => $session->id, location_id => $location->id,
-    student_id => $wl_child1->id, family_member_id => $wl_child1->id,
-    parent_id => $wl_parent1->id, status => 'waiting', position => 1,
-});
+my ( $wp, $wc ) = family_with_child($db);
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $wc->id, payer_user_id => $wp->id } );
 
-my $wl_parent2 = $dao->create(User => {
-    username => 'acc_wl_2', name => 'WL Parent 2',
-    user_type => 'parent', email => 'wl2@test.com',
-});
-my $wl_child2 = Registry::DAO::Family->add_child($dao->db, $wl_parent2->id, {
-    child_name => 'WL Kid 2', birth_date => '2018-01-01', grade => '3',
-    medical_info => {}, emergency_contact => { name => 'P', phone => '555' },
-});
-Registry::DAO::Waitlist->create($dao->db, {
-    session_id => $session->id, location_id => $location->id,
-    student_id => $wl_child2->id, family_member_id => $wl_child2->id,
-    parent_id => $wl_parent2->id, status => 'offered', position => 2,
-});
+sub the_session () { ( grep { $_->{id} eq $session->id } map { $_->{sessions}->@* } Registry::DAO::AdminDashboard->program_overview($db)->@* )[0] }
 
-# ============================================================
-# Test: Enrollment counts match actual records
-# ============================================================
-subtest 'enrollment counts match actual enrollments' => sub {
-    my $active_count = Registry::DAO::Enrollment->count_for_session(
-        $dao->db, $session->id, ['active', 'pending']
-    );
-    is $active_count, 4, 'Active + pending count is 4 (3 active + 1 pending)';
-
-    my $active_only = Registry::DAO::Enrollment->count_for_session(
-        $dao->db, $session->id, ['active']
-    );
-    is $active_only, 3, 'Active-only count is 3';
-
-    # Verify by direct query
-    my $direct = $dao->db->select('enrollments', 'COUNT(*)', {
-        session_id => $session->id,
-        status     => ['active', 'pending'],
-    })->array->[0];
-    is $direct, $active_count, 'DAO count matches direct SQL count';
+subtest 'seats held match the bookings in effect' => sub {
+    is the_session()->{held}, 3, 'three of five bookings hold a seat';
+    is Registry::DAO::AdminDashboard->get_overview_stats($db)->{active_enrollments}, 3, 'and the tile counts the same three';
 };
 
-# ============================================================
-# Test: Waitlist counts match actual entries
-# ============================================================
-subtest 'waitlist counts match actual entries' => sub {
-    my $waiting = $dao->db->select('waitlist', 'COUNT(*)', {
-        session_id => $session->id,
-        status     => 'waiting',
-    })->array->[0];
-    is $waiting, 1, '1 waiting entry';
-
-    my $offered = $dao->db->select('waitlist', 'COUNT(*)', {
-        session_id => $session->id,
-        status     => 'offered',
-    })->array->[0];
-    is $offered, 1, '1 offered entry';
-
-    my $total = $dao->db->select('waitlist', 'COUNT(*)', {
-        session_id => $session->id,
-        status     => ['waiting', 'offered'],
-    })->array->[0];
-    is $total, 2, 'Total active waitlist is 2';
+subtest 'waitlist counts match the entries' => sub {
+    is the_session()->{waiting}, 1, 'one child waiting';
+    is Registry::DAO::AdminDashboard->get_overview_stats($db)->{waitlist_entries}, 1, 'and the tile counts one';
+    is scalar Registry::DAO::AdminDashboard->waitlist($db)->@*, 1, 'and the register lists one';
 };
 
-# ============================================================
-# Test: Available spots calculation is correct
-# ============================================================
-subtest 'available spots = capacity - active enrollments' => sub {
-    my $capacity = $session->capacity;
-    my $enrolled = Registry::DAO::Enrollment->count_for_session(
-        $dao->db, $session->id, ['active', 'pending']
-    );
-
-    my $available = $capacity - $enrolled;
-    is $available, 6, 'Available spots = 10 - 4 = 6';
+subtest 'available seats = capacity - seats held' => sub {
+    my $s = the_session();
+    is $s->{capacity} - $s->{held}, 7, 'ten seats less three held';
 };
 
-# ============================================================
-# Test: Status changes reflected in counts
-# ============================================================
-subtest 'status changes immediately reflected in counts' => sub {
-    # Cancel one active enrollment
-    $dao->db->update('enrollments',
-        { status => 'cancelled' },
-        { id => $enrollments[0]->id },
-    );
+subtest 'status changes are reflected at once' => sub {
+    $book[0]{e}->end( $db, 'expired', 'moved away' );
+    is the_session()->{held}, 2, 'an ended booking frees its seat (3 -> 2)';
+};
 
-    my $count_after = Registry::DAO::Enrollment->count_for_session(
-        $dao->db, $session->id, ['active', 'pending']
-    );
-    is $count_after, 3, 'Count decreased after cancellation (4 -> 3)';
-
-    # Restore for other tests
-    $dao->db->update('enrollments',
-        { status => 'active' },
-        { id => $enrollments[0]->id },
-    );
+subtest 'revenue is what was paid, less what was taken back' => sub {
+    my %by = map { $_->{currency} => $_->{cents} } Registry::DAO::AdminDashboard->get_overview_stats($db)->{monthly_revenue}->@*;
+    is $by{USD}, 5 * 30000 - 30000, 'five payments of 300.00 less the one refunded in full';
+    is_deeply [ map { "$_->{currency} $_->{cents}" } the_session()->{revenue}->@* ], ['USD 120000'], 'and the session says the same';
 };
 
 done_testing;

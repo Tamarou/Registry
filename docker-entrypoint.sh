@@ -7,6 +7,20 @@ set -e
 
 # Function to deploy database schema (only for web service)
 deploy_schema() {
+    # The platform variables are checked before anything migrates. A boot
+    # refused after sqitch deploy leaves the database ahead of the code still
+    # serving, and that code cannot then restart: its sqitch finds changes its
+    # plan does not list, so the site goes down instead of staying on the old
+    # release. Only what can be judged without the database is checked here;
+    # `platform bootstrap` below still refuses an email another user holds.
+    if [ "${MOJO_MODE:-}" = "production" ]; then
+        echo "Checking the platform configuration..."
+        if ! ./registry platform check; then
+            echo "FATAL: platform configuration is incomplete -- refusing to start before migrating"
+            return 1
+        fi
+    fi
+
     echo "Deploying database schema..."
     # Use SQITCH_TARGET if set, otherwise derive from DB_URL.
     # Sqitch requires db:pg:// URIs, not postgresql:// — convert if needed.
@@ -52,6 +66,24 @@ deploy_schema() {
         return 1
     fi
     echo "Templates imported successfully"
+
+    # Tamarou's Stripe account and readiness, from PLATFORM_STRIPE_ACCOUNT_ID
+    # and PLATFORM_STRIPE_READY, onto the registry row the migrations created,
+    # and PLATFORM_ADMIN_EMAIL onto the platform's first admin. Without them
+    # the platform reads as not connected, the connect action would mint it a
+    # second Stripe account, and no one can sign in as its admin. A
+    # development stack has none of these to configure, so only production
+    # refuses to start over it.
+    echo "Bootstrapping the platform tenant..."
+    if ! ./registry platform bootstrap; then
+        if [ "${MOJO_MODE:-}" = "production" ]; then
+            echo "FATAL: platform bootstrap failed -- refusing to start"
+            return 1
+        fi
+        echo "WARNING: platform bootstrap failed -- continuing outside production"
+    else
+        echo "Platform tenant bootstrapped successfully"
+    fi
 }
 
 case "${SERVICE_TYPE:-web}" in
@@ -93,7 +125,6 @@ case "${SERVICE_TYPE:-web}" in
         ;;
     "scheduler")
         echo "Starting scheduler tasks..."
-        ./registry job attendance_check
         ./registry job waitlist_expiration
         ;;
     *)

@@ -99,7 +99,6 @@ subtest 'Teacher Assignment Integration' => sub {
     can_ok('Registry::DAO::WorkflowSteps::GenerateEvents', 'day_name_to_offset');
     can_ok('Registry::DAO::WorkflowSteps::GenerateEvents', 'prepare_data');
     can_ok('Registry::DAO::WorkflowSteps::GenerateEvents', 'create_session_for_location');
-    can_ok('Registry::DAO::WorkflowSteps::GenerateEvents', 'generate_events_for_session');
 };
 
 subtest 'Configuration Validation' => sub {

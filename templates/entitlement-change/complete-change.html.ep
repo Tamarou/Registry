@@ -1,0 +1,23 @@
+%# ABOUTME: entitlement-change step: the person confirms the move onto the held occurrence.
+%# ABOUTME: CompleteChange moves it once any fee is paid; a paid change it cannot make is explained, never an error page.
+% extends 'layouts/workflow';
+% title 'Confirm your change';
+% my $change = stash('change_hold') // {};
+%= include 'entitlement-change/_errors'
+
+<section class="card">
+  % if ($change->{charge_cents}) {
+  <p>You have paid $<%= sprintf '%.2f', $change->{charge_cents} / 100 %> for this change.</p>
+  % } else {
+  <p>There is nothing to pay for this change.</p>
+  % }
+  % if (my $back = (stash('change_outcome') // {})->{refund_cents}) {
+  <p>$<%= sprintf '%.2f', $back / 100 %> comes back to you once the move is made.</p>
+  % }
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Move my booking</button>
+  </div>
+</form>

@@ -8,6 +8,8 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::Fixtures;
 use Test::Registry::Async qw( settle );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
@@ -18,6 +20,8 @@ local $ENV{STRIPE_SECRET_KEY} = 'sk_test_write_guards';
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+my $platform = Test::Registry::Fixtures::platform_seller($db);
+state_platform_terms( $db, $platform, { rate => 0 } );
 
 my $parent = $dao->create(User => {
     username => 'wg_parent', name => 'WG Parent', user_type => 'parent',
@@ -26,7 +30,7 @@ my $parent = $dao->create(User => {
 sub a_payment ($status = 'pending') {
     my $p = Registry::DAO::Payment->create($db, {
         user_id => $parent->id, amount_cents => 10000, status => 'pending',
-        metadata => { enrollment_items => [], tenant_slug => undef } });
+        metadata => { enrollment_items => [], tenant_slug => $platform } });
     $db->update('payments',
         { status => $status, stripe_payment_intent_id => 'pi_wg_' . $p->id },
         { id => $p->id });
@@ -121,21 +125,16 @@ subtest 'the retrieval-failure branch settles inside a transaction' => sub {
     # _record_retrieval_failure returns already_completed for a settled row, and
     # _settle_callback treats that exactly like success -- so the whole
     # settlement runs on this branch. The success branch opens a transaction;
-    # this one must too, or the capacity re-check, the demotion and the debt
-    # write all happen unprotected.
+    # this one must too, or the settlement's writes happen unprotected.
     my $payment = a_payment('completed');
     my $autocommit;
 
     no warnings 'redefine';
     local *Registry::Service::Stripe::retrieve_payment_intent_async =
         sub { Mojo::Promise->reject('connection reset by peer') };
-    local *Registry::DAO::Payment::finalize_enrollment = sub ($self, $fdb) {
-        $autocommit = $fdb->dbh->{AutoCommit} ? 1 : 0;
-        return 0;
-    };
 
     settle( $payment->process_payment_async( $db, 'pi_wg_boom',
-        sub ($result) { $payment->finalize_enrollment($db); $result } ) );
+        sub ($result) { $autocommit = $db->dbh->{AutoCommit} ? 1 : 0; $result } ) );
 
     is $autocommit, 0,
         'the settlement on the failure branch runs inside a transaction';

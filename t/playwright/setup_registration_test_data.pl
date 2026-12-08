@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds camp registration test data.
-# ABOUTME: Creates tenant, location, program, sessions, events, users; outputs JSON.
+# ABOUTME: Creates tenant, location, program, session resources with offers and days, users; outputs JSON.
 
 use strict;
 use warnings;
@@ -15,14 +15,11 @@ use Registry::DAO::Tenant;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
 use Registry::DAO::ProgramType;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
-use Registry::DAO::PricingPlan;
+use Registry::DAO::Resource;
 use Registry::DAO::FamilyMember;
-use Registry::DAO::Enrollment;
 use Registry::DAO::MagicLinkToken;
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 use JSON::PP qw(encode_json);
-use DateTime;
 
 # Session dates are derived from the day the suite runs, never written down.
 # The storefront lists a session only while end_date >= CURRENT_DATE, so a
@@ -58,7 +55,7 @@ unless ($tenant) {
 # ---------------------------------------------------------------------------
 # Location
 # ---------------------------------------------------------------------------
-my $location = $dao->create( Location => {
+my $location = $dao->create( Location => { time_zone => 'America/New_York',
     name => "Super Awesome Cool Pottery Studio $ts",
     slug => "sacp-studio-$ts",
     address_info => {
@@ -98,76 +95,35 @@ my $program = $dao->create( Project => {
 });
 
 # ---------------------------------------------------------------------------
-# Teacher
-# ---------------------------------------------------------------------------
-my $teacher = $dao->create( User => {
-    username  => "camp_teacher_$ts",
-    email     => "camp_teacher_${ts}\@example.com",
-    name      => 'Camp Instructor',
-    user_type => 'staff',
-});
-
-# ---------------------------------------------------------------------------
-# Sessions and Events
+# Sessions: PriceOps session resources, each with published days and an offer
 # ---------------------------------------------------------------------------
 my @session_configs = (
-    { key => 'week1', name => 'Week 1', start => days_from_now(14), end => days_from_now(18), capacity => 16 },
-    { key => 'week2', name => 'Week 2', start => days_from_now(21), end => days_from_now(25), capacity => 16 },
-    { key => 'week3_full', name => 'Week 3', start => days_from_now(28), end => days_from_now(32), capacity => 2 },
+    # Week 1 is free: the e2e run has no Stripe keys, and only a $0 cart
+    # completes without Stripe (a priced one is refused), so Nancy's journey
+    # can reach the confirmation page.
+    { key => 'week1', name => 'Week 1', start => 14, end => 18, capacity => 16, cents => 0 },
+    { key => 'week2', name => 'Week 2', start => 21, end => 25, capacity => 16, cents => 30000 },
+    { key => 'week3_full', name => 'Week 3', start => 28, end => 32, capacity => 2, cents => 30000,
+      waitlist => { kind => 'queue', offer_hold_hours => 24 } },
 );
 
-my %sessions;
+my ( %sessions, %offers );
 for my $cfg (@session_configs) {
-    my $session = Registry::DAO::Session->create($db, {
-        name       => "$cfg->{name} ($ts)",
-        start_date => $cfg->{start},
-        end_date   => $cfg->{end},
-        status     => 'published',
-        capacity   => $cfg->{capacity},
-        metadata   => {
-            program_id => $program->id,
-            location_id => $location->id,
-        },
-    });
-
-    # Create 5 events (Mon-Fri) for each session
-    # Year taken from the session's own start date. It used to be a literal
-    # 2026, which drifts from a derived start the moment one crosses a year.
-    my $start_dt = DateTime->new(
-        year  => substr( $cfg->{start}, 0, 4 ),
-        month => substr( $cfg->{start}, 5, 2 ),
-        day   => substr( $cfg->{start}, 8, 2 ),
+    my $session = make_session( $db,
+        project_id  => $program->id,
+        location_id => $location->id,
+        name        => "$cfg->{name} ($ts)",
+        capacity    => $cfg->{capacity},
+        days        => [ map { days_from_now($_) } $cfg->{start} .. $cfg->{end} ],
+        ( $cfg->{waitlist} ? ( waitlist => $cfg->{waitlist} ) : () ),
     );
+    $offers{ $cfg->{key} } = session_offer( $db, $session, price_cents => $cfg->{cents} );
 
-
-    for my $day_offset (0..4) {
-        my $event_date = $start_dt->clone->add(days => $day_offset);
-        my $start_time = $event_date->clone->set(hour => 9, minute => 0);
-        my $end_time   = $event_date->clone->set(hour => 16, minute => 0);
-
-        my $event = $dao->create( Event => {
-            session_id  => $session->id,
-            location_id => $location->id,
-            project_id  => $program->id,
-            teacher_id  => $teacher->id,
-            start_time  => $start_time,
-            end_time    => $end_time,
-            capacity    => $cfg->{capacity},
-        });
-    }
-
-    # Create pricing plan for this session
-    Registry::DAO::PricingPlan->create($db, {
-        session_id => $session->id,
-        plan_name  => 'Standard',
-        amount_cents => 30000,
-    });
-
-    $sessions{$cfg->{key}} = {
+    $sessions{ $cfg->{key} } = {
         id    => $session->id,
-        name  => $cfg->{name},
-        start => $cfg->{start},
-        end   => $cfg->{end},
+        name  => $session->name,
+        start => days_from_now( $cfg->{start} ),
+        end   => days_from_now( $cfg->{end} ),
     };
 }
 
@@ -188,6 +144,11 @@ $db->insert('tenant_users', {
     user_id    => $returning_parent->id,
     is_primary => 0,
 });
+
+# Her family lives in the registry schema and the specs sign her in on the
+# platform host, where authority is the membership role (ADR 005, ruling 4):
+# she is a parent of the platform tenant too.
+Registry::DAO::Tenant->platform($db)->add_user( $db, $returning_parent, 0, 'parent' );
 
 my $child = Registry::DAO::FamilyMember->create($db, {
     family_id    => $returning_parent->id,
@@ -225,10 +186,12 @@ my $admin_user = $dao->create( User => {
 });
 
 # Link admin to tenant
+# The membership role is what grants admin (ruling 4), not user_type.
 $db->insert('tenant_users', {
     tenant_id  => $tenant->id,
     user_id    => $admin_user->id,
     is_primary => 1,
+    role       => 'admin',
 });
 
 my (undef, $admin_token) = Registry::DAO::MagicLinkToken->generate($db, {
@@ -238,9 +201,8 @@ my (undef, $admin_token) = Registry::DAO::MagicLinkToken->generate($db, {
 });
 
 # ---------------------------------------------------------------------------
-# Fill week3_full to capacity with 2 enrollments
+# Fill week3_full to capacity with 2 bookings
 # ---------------------------------------------------------------------------
-my $week3_id = $sessions{week3_full}{id};
 for my $i (1..2) {
     my $filler_parent = $dao->create( User => {
         username  => "filler_parent_${i}_$ts",
@@ -256,12 +218,8 @@ for my $i (1..2) {
         grade      => '3',
     });
 
-    Registry::DAO::Enrollment->create($db, {
-        session_id       => $week3_id,
-        family_member_id => $filler_child->id,
-        parent_id        => $filler_parent->id,
-        status           => 'active',
-    });
+    my $session = Registry::DAO::Resource->find( $db, { id => $sessions{week3_full}{id} } );
+    book_child( $db, $session, $offers{week3_full}, $filler_parent->id, $filler_child->id );
 }
 
 # ---------------------------------------------------------------------------

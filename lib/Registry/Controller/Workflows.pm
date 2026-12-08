@@ -13,9 +13,56 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $dao->find( Workflow => { slug => $slug } );
     }
 
+    # A run named in the URL, only if it belongs to the URL's workflow. The
+    # gate checks the slug, so a run of any other workflow -- admin-only, or one
+    # with no roles -- would otherwise be reachable through a public slug.
+    # undef either way, so callers answer 404 without confirming the run exists.
     method run ( $id = $self->param('run') ) {
-        my $dao = $self->dao;
-        ( $dao->find( WorkflowRun => { id => $id } ) )[0];
+        my $workflow = $self->workflow or return undef;
+        my ($run) = $self->dao->find( WorkflowRun => { id => $id, workflow_id => $workflow->id } );
+        return $run && $self->_may_act_on($run) ? $run : undef;
+    }
+
+    # A run answers only to whoever started it. Once it names a user -- the
+    # signed-in starter, or the account it created or was seeded for partway --
+    # only that user; before then, only the browser session that started it.
+    # Everyone else gets the same undef as an unknown run, before anything is
+    # written to it.
+    method _may_act_on ($run) {
+        my $data   = $run->data // {};
+        my @owners = grep { defined && length }
+          $data->{user_id}, ( ref $data->{user} eq 'HASH' ? $data->{user}{id} : () );
+
+        if (@owners) {
+            my $current_user = $self->stash('current_user');
+            my $me = ref $current_user ? $current_user->{id} : undef;
+            return 0 unless defined $me;
+            return !grep { $_ ne $me } @owners;
+        }
+
+        return !!grep { $_ eq $run->id } @{ $self->session->{workflow_runs} // [] };
+    }
+
+    # shortcut: the session cookie keeps only the latest 20 unowned runs; a
+    # visitor juggling more loses the oldest. Move to a server-side table if that bites.
+    method _bind_to_session ($run) {
+        my @runs = ( ( grep { $_ ne $run->id } @{ $self->session->{workflow_runs} // [] } ), $run->id );
+        splice @runs, 0, @runs - 20 if @runs > 20;
+        $self->session->{workflow_runs} = \@runs;
+    }
+
+    # Who this request's run is for the meter: the signed-in user's role in this
+    # tenant is admin or staff -> staff; no role here but an operator acting as
+    # this tenant -> operator (support work); any other signed-in user -> parent;
+    # nobody -> anonymous.
+    method _started_by () {
+        my $user = $self->stash('current_user');
+        return 'anonymous' unless ref $user;
+        my $role = $user->{role} // '';
+        return 'staff' if $role =~ /\A(?:admin|staff)\z/;
+        return 'operator' if $role eq ''
+            && Registry::DAO::Tenant->admin_of_holder( $self->dao('registry')->db, $user->{id}, 'operator' );
+        return 'parent';
     }
 
     method new_run ( $workflow, $config //= {} ) {
@@ -49,7 +96,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
         
-        my $run = $workflow->new_run( $dao->db, $config );
+        my $run = $workflow->new_run( $dao->db, { %$config, started_by => $self->_started_by } );
+        # Kept for start_workflow's repair: if the first step dies, this run
+        # and its event exist already and must not be made twice.
+        $self->stash( created_run => $run );
+        # Bound before its first step runs: a signed-in starter by the `user`
+        # written below, anyone else by this session.
+        $self->_bind_to_session($run) unless ref $self->stash('current_user');
         my $data =
           $self->_apply_server_owned_data( $self->req->params->to_hash, $run );
 
@@ -59,8 +112,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
     # Request params are merged into a run's data verbatim, on every step, so
     # any key the server owns has to be re-derived from the request rather than
-    # trusted. __tenant_slug alone selects the Stripe destination account,
-    # on_behalf_of, and the revenue-share rate; user_id decides whose enrollment
+    # trusted. __tenant_slug alone selects the seller's Stripe account the
+    # charge is made on, and the revenue-share rate; user_id decides whose enrollment
     # and whose charge this is, and user names the same person for the steps
     # that read the acting user off the run. All are dropped when there is
     # nothing to derive -- an absent session is not a licence to invent a user.
@@ -77,12 +130,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # SQL::Abstract WHERE values, where a hashref is an OPERATOR rather
         # than a value: family_id => { '!=' => $x } renders `family_id != ?`
         # and matches every other family in the tenant.
-        # selected_pricing_plan joins them: only the pricing step may write it,
-        # because it rebuilds the blob from the plan row it has just validated,
-        # and that validation is where the coming-soon refusal lives. Both
-        # consumers trust the blob verbatim -- one bills its amount_cents, the
-        # other links its id as the charge-time rate authority -- so a client
-        # -authored one is a rate and a price of the client's choosing.
+        # selected_offer_version joins them: only the signup step that lists
+        # the platform's published offers may write it, after checking the
+        # posted version is one of them. Provisioning grants the version it
+        # names, so a client-authored one is an offer of the client's choosing.
         # user is on that list for the same reason: the five parent steps take
         # $user->{id} as the family_id their ownership checks match on, so a
         # user[id]= of a client's choosing picks the family this request acts
@@ -90,10 +141,36 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # __remote_address joins the list for the same reason: the tenant-signup
         # commit counts recent provisionings from the caller's address to bound
         # the clone cost, and a client-supplied address is a rate limit the
-        # client sets for itself.
+        # client sets for itself. stripe_account_id is the seller account a
+        # payment snapshots; only the server resolves it, from the seller row.
+        # tenant is the id signup provisioning writes; a posted one would read
+        # as already provisioned and hand the run someone else's tenant.
+        # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
+        # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
+        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
+        # change_needs_admin marks a paid change an admin must settle.
+        # refund_entitlement_id is the booking a refund is asked of; only the
+        # refund chooser writes it, once the booking is the asker's. The refund's
+        # outcome, approval, decline and refusal are the refund steps' to write.
+        # owed_payment is what OneTimePayment charges -- amount, offer version
+        # and plan, written by the step before it -- and owed_payment_id the
+        # payment it started; a posted one is a price of the client's choosing.
+        # __driver is the run driver's failure record; a planted one could hide
+        # a halted run or fake one. stripe_event_id names the stored Connect
+        # event an entitlement-stripe-move run applies; only the endpoint sets it.
+        # retry is a step's signal to fail a driver attempt; planted, it halts the run.
+        # booking_hold names the hold a booking's completion converts; only HoldSeats writes it.
+        # agreed_terms_version is the /terms version a booking is stamped with;
+        # only Registry::Terms::record_agreement writes it.
+        # booking_refund names the payment CompleteBooking refunds; only it writes it.
+        # cart_lines is a session cart's children, sessions, prices and plans;
+        # only SessionCart writes it, once every line is one it would offer.
+        # cart_holds names the hold each cart line converts; only HoldSessionSeats writes it.
+        # waitlist_entry_id names the offered entry whose run may take the queue's seat; only the offer sets it.
+        # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_pricing_plan|__remote_address)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -104,8 +181,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             $data->{__remote_address} = $ip;
         }
 
+        # The platform tenant sells through the shared steps like any other, so
+        # registry is stamped too; the payment step finds the seller by it.
         my $tenant_slug = $self->tenant;
-        if ( $tenant_slug && $tenant_slug ne 'registry' ) {
+        if ($tenant_slug) {
             $data->{__tenant_slug} = $tenant_slug;
         }
         else {
@@ -133,7 +212,29 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $run->update_data( $self->dao->db, { user => $data->{user} } )
           if $run && $data->{user};
 
+        # Likewise the serving tenant: a step that reads the run's tenant (plan
+        # authorship) gets this request's, even when no earlier step echoed it.
+        $run->update_data( $self->dao->db, { __tenant_slug => $data->{__tenant_slug} } )
+          if $run && $data->{__tenant_slug};
+
         return $data;
+    }
+
+    method _record_signed_in_user ( $run, $step ) {
+        # If the authenticated user is not yet recorded in this run's data,
+        # store them now so that the account-check step can render the
+        # "already logged in" branch.
+        #
+        # This mutates run data on a GET. It is safe: idempotent (guarded by
+        # !$run->data->{user_id}), scoped to an AccountCheck step (by class, not
+        # slug: in-studio-booking's is `account`), and merely records the
+        # already-authenticated session user — no external effect.
+        return $run unless $step && $step isa Registry::DAO::WorkflowSteps::AccountCheck;
+        my $current_user = $self->stash('current_user');
+        return $run unless ref $current_user && $current_user->{id} && !$run->data->{user_id};
+        $run->update_data( $self->dao->db, { user_id => $current_user->{id},
+            user_name => $current_user->{name} || '', user_email => $current_user->{email} || '' } );
+        return $run;
     }
 
     method index() {
@@ -141,16 +242,28 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # The root route names no workflow: which storefront to serve depends on
         # who is asking. Everything else routes with an explicit slug.
         my $workflow_slug = $self->param('workflow')
-          // $self->app->storefront_workflow( $self->tenant );
+          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
+          // return $self->reply->not_found;    # fail closed: it holds no storefront right
         my $workflow = $self->workflow($workflow_slug);
+
+        # The row-based gate here as well as on /:workflow: `/` and the /admin
+        # routes name their workflow in the route, not the URL, and never pass
+        # through that guard.
+        return unless $self->require_workflow_role($workflow_slug);
 
         # Backwards compatibility: if a {workflow}/index template exists,
         # use the old rendering path (no auto-run).
         my $index_template = $workflow_slug . '/index';
         if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
+            # A first step that knows what its page says before any run exists
+            # (signup's waitlist and held place) says it.
+            my $first = $workflow->first_step($dao->db);
+            my $landing = $first && $first->can('landing_data')
+                ? $first->landing_data( $dao->db, $self->req->params->to_hash ) : {};
             return $self->render(
                 template => $index_template,
                 action   => $self->url_for('workflow_start'),
+                %$landing,
             );
         }
 
@@ -178,6 +291,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             || $workflow->first_step($dao->db);
 
         return unless $step;
+        # session-checkout starts at its account step.
+        $run = $self->_record_signed_in_user( $run, $step );
 
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($self->flash('validation_errors') || []);
@@ -191,6 +306,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # narrowed at all.
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
         $self->render(
@@ -218,7 +334,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run_id = $self->session->{$session_key};
         if ($run_id) {
             my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && !$run->completed($dao->db)) {
+            if ($run && !$run->completed($dao->db) && $self->_may_act_on($run)) {
                 return $run;
             }
         }
@@ -231,9 +347,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
     method start_workflow() {
         my $dao = $self->dao;
-        my $workflow = $self->workflow(
-            $self->param('workflow')
-              // $self->app->storefront_workflow( $self->tenant ) );
+        my $workflow_slug = $self->param('workflow')
+          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
+          // return $self->reply->not_found;    # fail closed: it holds no storefront right
+        # Same gate as index(), for the same routes.
+        return unless $self->require_workflow_role($workflow_slug);
+        my $workflow = $self->workflow($workflow_slug);
         
         # Now try to start the run with auto-repair in the new_run method
         my $run;
@@ -242,10 +361,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         eval {
             $run = $self->new_run($workflow);
         };
-        if ($@) {
+        if ( my $error = $@ ) {
+            # A step whose class the allowlist refuses is a refusal, not a
+            # lookup glitch: the repair below would build a run around the
+            # refused step, so it propagates instead.
+            die $error
+              if $error =~ /is not an allowed workflow step class|is not a workflow step/;
+
             # TODO: Replace with proper logging
             # warn "Error during new_run: $@";
-            
+
             # Manual repair approach if normal workflow fails
             my $first_step_slug = $workflow->first_step_slug($dao->db) || 'landing';
             
@@ -301,7 +426,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
             
             # Create the run manually with the step ID we found/created
-            $run = $workflow->new_run($dao->db);
+            $run = $self->stash('created_run')
+                // $workflow->new_run( $dao->db, { started_by => $self->_started_by } );
+            $self->_bind_to_session($run);
             
             # Process the run with the step ID directly
             my $data = $self->req->params->to_hash;
@@ -363,38 +490,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Gated on the step actually handling payment callbacks, so appending
         # ?payment_intent= to any other step's URL cannot advance a run on a GET.
         # Safe to repeat: the intent is checked for ownership and captured amount
-        # before anything settles, and finalize_enrollment is idempotent -- the
-        # payment_intent.succeeded webhook runs the same finalizer.
+        # before anything settles, and completing a payment is idempotent -- the
+        # payment_intent.succeeded webhook completes it the same way.
         if ( $step && $step->can('handle_payment_callback')
              && ( my $intent = $self->param('payment_intent') ) ) {
             return $self->_process_step( $run, $step,
                 { payment_intent_id => $intent } );
         }
 
-        # If the authenticated user is not yet recorded in this run's data,
-        # store them now so that the account-check step can render the
-        # "already logged in" branch.
-        #
-        # This mutates run data on a GET. It is safe: idempotent (guarded by
-        # !$run->data->{user_id}), scoped to the account-check step, and merely
-        # records the already-authenticated session user — no external effect.
-        if ($step && $step->slug eq 'account-check') {
-            my $current_user = $self->stash('current_user');
-            if ($current_user && !$run->data->{user_id}) {
-                my $uid  = ref $current_user ? $current_user->{id} : undef;
-                my $name = ref $current_user ? ($current_user->{name} || '') : '';
-                my $email = ref $current_user ? ($current_user->{email} || '') : '';
-                if ($uid) {
-                    $dao->db->query(
-                        q{UPDATE workflow_runs SET data = COALESCE(data,'{}') || ?::jsonb WHERE id = ?},
-                        Mojo::JSON::encode_json({ user_id => $uid, user_name => $name, user_email => $email }),
-                        $run->id,
-                    );
-                    # Reload run so $run->data is fresh for template rendering.
-                    ($run) = $dao->find(WorkflowRun => { id => $run->id });
-                }
-            }
-        }
+        $run = $self->_record_signed_in_user( $run, $step );
 
         # Get data for rendering.
         #
@@ -415,6 +519,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        $self->_drive_waiting($template_data);
 
         # HTMX: render fragment (no layout) for partial page updates
         if ($self->is_htmx_request) {
@@ -452,16 +557,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     method process_workflow_run_step {
         my $dao = $self->dao;
 
-        my ($run) = $dao->find(
-            WorkflowRun => {
-                id => $self->param('run'),
-            }
-        );
-
-        # Same refusal as the GET. This one resolves the run itself rather than
-        # through run(), which is why it needed its own guard -- and a POST is
-        # what a crawler replaying a form does. #431.
-        return $self->reply->not_found unless $run;
+        # Same refusal as the GET, through the same run() -- a POST is what a
+        # crawler replaying a form does (#431), and what advances a run.
+        my $run = $self->run() or return $self->reply->not_found;
 
         # if we're done, stop now
         if ( $run->completed( $dao->db ) ) {
@@ -529,8 +627,52 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->_render_step_result( $run, $step, $result );
     }
 
+    # A page that found runs whose wait is over (a request moot because its booking ended) names them;
+    # each is queued to find that out.
+    method _drive_waiting ($template_data) {
+        for my $id ( @{ $template_data->{resume_run_ids} // [] } ) {
+            my ($waiting) = $self->dao->find( WorkflowRun => { id => $id } );
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+        }
+    }
+
+    # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
+    # nobody present, with the attempts the Connect webhook gives it. A queue
+    # that refuses is logged and put before the tenant's admins.
+    method _drive_later ( $run, $what = 'checkout' ) {
+        # The tenant being served: the run is one of its own, whatever its data says.
+        my $slug = $self->tenant // 'registry';
+        try {
+            $self->app->minion->enqueue( continue_workflow_run =>
+                [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
+        }
+        catch ($e) {
+            $self->app->log->error( 'Workflow: could not queue continue_workflow_run for run '
+                  . $run->id . ': ' . ( $e =~ s/\s+\z//r ) );
+            require Registry::DAO::Notification;
+            my $detail = $what eq 'decision'
+                ? 'was waiting on an admin\'s decision, which is made'
+                : 'has Stripe work to finish (such as a refund)';
+            Registry::DAO::Notification->alert_admins( $self->dao->db,
+                "A $what was not carried on: finish it by hand",
+                sprintf( 'Workflow run %s %s but its driver could not be queued. Continue it by hand.', $run->id, $detail ),
+                { workflow_run_id => $run->id } );
+        }
+    }
+
     method _render_step_result ( $run, $step, $result ) {
         my $dao = $self->dao;
+
+        # A step that could not finish its Stripe work (a refund that failed)
+        # asks to be retried; nobody may come back, so the run's driver does.
+        $self->_drive_later($run) if $result->{retry};
+
+        # A step that settled what another run was waiting on (an admin's decision)
+        # names it; its driver queues now that the step has committed.
+        if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
+            my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
+            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+        }
 
         # Check for validation errors from workflow steps.
         # Steps may use either '_validation_errors' or 'errors' key.
@@ -603,6 +745,26 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 workflow_progress => $workflow_progress,
                 %$template_data,
             );
+        }
+
+        # A step with nothing to ask this run (a change's pay step on a zero
+        # fee) is processed rather than shown; one that refuses is shown.
+        while ( !$run->completed( $dao->db ) ) {
+            my $next = $run->next_step( $dao->db );
+            last unless $next && $next->can('nothing_to_ask') && $next->nothing_to_ask( $dao->db, $run );
+            my $passed = $run->process( $dao->db, $next, {} );
+            # Not waited on here: Stripe work in flight (a promise, such as a
+            # refund) that fails, or a step asking to be retried, is finished
+            # by the run's driver, which re-enters the step; its work is keyed.
+            # Queued only then, so a driver never races work that succeeds.
+            if ( $passed isa Mojo::Promise ) {
+                $passed->then(
+                    sub ($settled) { $self->_drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
+                    sub (@)        { $self->_drive_later($run) },
+                );
+            }
+            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->_drive_later($run) }
+            last if ref $passed ne 'HASH' || $passed->{errors} || $passed->{stay} || $passed->{redirect};
         }
 
         # if we're still not done, redirect to the next step
@@ -866,6 +1028,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # any public storefront starts an admin run that the guard only
         # notices on the redirect back, after the first step has already run.
         return unless $self->require_workflow_role( $self->param('target') );
+
+        # The source run must be the URL workflow's, as on the step routes.
+        $self->run() or return $self->reply->not_found;
 
         my $dao = $self->dao;
         my $workflow = $dao->find(

@@ -29,6 +29,14 @@ for my $kind (qw(workflow template)) {
     system( $^X, '-Ilib', './registry', $kind, 'import', 'registry' ) == 0
         or warn "$kind import failed (\$?=$?)\n";
 }
+# One database serves the whole run, and its specs sign up more than the ten studios a day the
+# platform allows: the operator's limit is raised here, as the operator would (never in the migration).
+{
+    require Registry::DAO::Resource;
+    my $dbh = $db->db->db;
+    my $signup = Registry::DAO::Resource->find( $dbh, { name => 'new studio signup' } );
+    Registry::DAO::Resource->set_limit_units( $dbh, $signup->id, 'tenant_signups', 100_000 );
+}
 open STDOUT, '>&', $orig or die $!;
 
 print JSON::PP->new->encode({ url => $db->uri, pid => $$, status => 'ready' }), "\n";

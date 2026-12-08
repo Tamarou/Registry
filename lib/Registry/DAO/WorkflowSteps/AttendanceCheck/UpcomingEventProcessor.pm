@@ -13,27 +13,38 @@ class Registry::DAO::WorkflowSteps::AttendanceCheck::UpcomingEventProcessor :isa
         my $tenant_schemas = $data->{tenant_schemas} || [];
         
         my $processed_count = 0;
+        my @skipped;
         my $notifications_sent = 0;
+
+        # The loop points the search_path at each tenant schema in turn; a
+        # tenant schema has its own workflow_runs, so restore the caller's
+        # search_path before recording the result on this run.
+        my $search_path = $db->query('SHOW search_path')->array->[0];
         
         for my $schema (@$tenant_schemas) {
             try {
                 # Set schema search path. Quote the tenant schema so names
-                # containing hyphens (e.g. "registry-platform") stay valid.
+                # containing hyphens (e.g. "my-tenant") stay valid.
                 my $quoted = $db->dbh->quote_identifier($schema);
-                $db->query("SET search_path TO $quoted, registry, public");
+                # No registry fallback: a tenant missing a table must fail, not reread registry.
+                $db->query("SET search_path TO $quoted, public");
                 
                 my $result = $self->check_tenant_upcoming_events($db, $schema);
                 $processed_count++;
                 $notifications_sent += $result->{notifications_sent} || 0;
             }
             catch ($e) {
-                warn "Error processing upcoming events for tenant $schema: $e";
+                ( my $reason = "$e" ) =~ s{\s+}{ }g;
+                push @skipped, { slug => $schema, error => $reason };
             }
         }
+
+        $db->query("SET search_path TO $search_path");
         
         $run->update_data($db, {
             upcoming_events_processed => $processed_count,
-            upcoming_events_notifications => $notifications_sent
+            upcoming_events_notifications => $notifications_sent,
+            upcoming_events_skipped => \@skipped
         });
         
         return;

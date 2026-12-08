@@ -1,150 +1,132 @@
 #!/usr/bin/env perl
-# ABOUTME: A live waitlist offer reserves the seat it was made for, and acceptance re-checks capacity.
-# ABOUTME: Neither was true: the 48-hour window reserved nothing and accept_offer never counted seats.
+# ABOUTME: A live waitlist offer holds its seat against every other cart, and a lapsed or declined one holds nothing.
+# ABOUTME: The offered family's own cart takes the held seat; nobody else's does, whoever else is waiting.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use experimental 'signatures';
 use Test::Registry::DB;
-use Registry::DAO::Enrollment;
-use Registry::DAO::Payment;
-use Registry::DAO::Waitlist;
-use Registry::DAO::Family;
-use Registry::DAO::Session;
-use Registry::DAO::User;
-
-local $ENV{STRIPE_SECRET_KEY} = 'sk_test_offer_holds_a_seat';
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Sessions qw( make_session session_offer cart_run add_cart_line );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::WorkflowRun;
+use Registry::Terms;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+$dao->import_workflows( ['workflows/session-checkout.yml'] );
 
-my $loc = $dao->create(Location => {
-    name => 'Hold Studio', slug => 'hold-studio', address_info => {}, metadata => {} });
-my $prog = $dao->create(Project => {
-    status => 'published', name => 'Hold Camp',
-    program_type_slug => 'summer-camp', metadata => {} });
-my $teacher = $dao->create(User => {
-    username => 'hold_teacher', name => 'T', user_type => 'staff',
-    email => 'holdt@test.local' });
-my $parent = $dao->create(User => {
-    username => 'hold_parent', name => 'Hold Parent', user_type => 'parent',
-    email => 'hold@test.local' });
+my $WAIT   = 'Registry::DAO::WaitlistEntry';
+my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'hold_parent', name => 'Hold Parent', email => 'hold@test.local' } );
+my $other  = Test::Registry::Fixtures::create_user( $db, { username => 'hold_other', name => 'Other Parent', email => 'other@test.local' } );
+my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'hold_filler' } );
 
 my $seq = 0;
-sub a_child () {
+sub a_child ($family) {
     $seq++;
-    Registry::DAO::Family->add_child($db, $parent->id, {
-        child_name => "Hold Kid $seq", birth_date => '2018-01-01', grade => '3',
-        medical_info => {}, emergency_contact => { name => 'x', phone => '5' } });
+    Registry::DAO::FamilyMember->create( $db, { family_id => $family->id, child_name => "Hold Kid $seq", birth_date => '2018-01-01' } );
 }
 
-sub a_session ($capacity) {
-    $seq++;
-    my $s = $dao->create(Session => {
-        name => "Hold Week $seq", start_date => '2026-01-01', end_date => '2026-12-31',
-        status => 'published', capacity => $capacity, metadata => {} });
-    my $e = $dao->create(Event => {
-        time => sprintf('2026-08-15 %02d:%02d:00', $seq % 24, $seq % 60),
-        duration => 60, location_id => $loc->id, project_id => $prog->id,
-        teacher_id => $teacher->id, capacity => $capacity, metadata => {} });
-    $s->add_events($db, $e->id);
-    return $s;
+# A one-seat queue session, its seat booked then freed, and its price.
+sub freed_session () {
+    my $s = scalar make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], capacity => 1,
+        waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my $price = session_offer( $db, $s, price_cents => 5000 );
+    my $booking = Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $filler->id, offer_version_id => $price->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
+    return ( $s, $price, $booking );
 }
 
-sub a_cart ( $session, @children ) {
-    my $p = Registry::DAO::Payment->create($db, {
-        user_id => $parent->id, amount_cents => 10000 * scalar @children,
-        status => 'completed',
-        metadata => {
-            enrollment_items => [ map { { session_id => $session->id, child_id => $_->id } }
-                                  @children ],
-            tenant_slug => undef } });
-    return Registry::DAO::Payment->find($db, { id => $p->id });
+sub waiting ( $s, $child, $payer = $parent ) {
+    $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $child->id, payer_user_id => $payer->id } );
 }
 
-sub an_offer ( $session, $child, %opts ) {
-    my $entry = Registry::DAO::Waitlist->create($db, {
-        session_id => $session->id, location_id => $loc->id,
-        student_id => $child->id, parent_id => $parent->id,
-        status => 'waiting' });
-    $db->query(
-        q{UPDATE waitlist SET status = ?, offered_at = NOW(),
-                 expires_at = NOW() + ? * INTERVAL '1 hour'
-           WHERE id = ?},
-        $opts{status} // 'offered', $opts{hours} // 48, $entry->id );
-    return Registry::DAO::Waitlist->find($db, { id => $entry->id });
+# What cart_run's cart says to $payer's child $child taking a line in $s at $price.
+sub tries ( $payer, $child, $s, $price ) {
+    my ( $run, $step ) = cart_run( $dao, $payer->id, $child->id );
+    return add_cart_line( $db, $run, $step, family_member_id => $child->id, resource_id => $s->id, choice => $price->id . '/pay' );
 }
 
 subtest 'a live offer holds the seat against another cart' => sub {
-    my $session = a_session(1);
-    an_offer( $session, a_child() );
+    my ( $s, $price, $booking ) = freed_session();
+    my ( $mine, $theirs ) = ( a_child($parent), a_child($other) );
+    waiting( $s, $mine );
+    $booking->end( $db, 'refunded', 're_hold_a' );
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    is $offered->family_member_id, $mine->id, 'the child in line is offered the seat';
+    is $s->free_units($db), 0, 'whose hold counts against the session';
 
-    # A different family arriving at checkout for the last seat. The offer is a
-    # promise of that seat for 48 hours; nothing counted it, so this cart was
-    # told there was room and the accepting family lost the seat they were
-    # offered.
-    my $other = a_cart( $session, a_child() );
-    ok !Registry::DAO::Enrollment->payment_fits_session( $db, $other, $session->id ),
-        'the seat under offer is not available to somebody else';
+    # A different family arriving for the last seat: the offer promised it for
+    # its window, and nothing but the hold stands between them and it.
+    like tries( $other, $theirs, $s, $price )->{errors}[0], qr/is full/, 'the seat under offer is not available to somebody else';
+    is $s->free_for_public($db), 0, 'to the public';
 };
 
 subtest 'an expired or declined offer holds nothing' => sub {
-    my $expired = a_session(1);
-    an_offer( $expired, a_child(), hours => -1 );
-    ok Registry::DAO::Enrollment->payment_fits_session(
-        $db, a_cart( $expired, a_child() ), $expired->id ),
-        'an offer past its expiry is not a hold';
+    my ( $s, $price, $booking ) = freed_session();
+    my ( $lapses, $declines ) = ( a_child($parent), a_child($parent) );
+    waiting( $s, $lapses );
+    $booking->end( $db, 'refunded', 're_hold_b' );
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $offered->hold_id );
+    is $s->free_units($db), 1, 'an offer past its expiry is not a hold';
+    is_deeply $WAIT->lapse_expired($db), [ $offered->id ], 'and lapses';
+    is $s->free_for_public($db), 1, 'so the public may take the seat';
 
-    my $declined = a_session(1);
-    an_offer( $declined, a_child(), status => 'declined' );
-    ok Registry::DAO::Enrollment->payment_fits_session(
-        $db, a_cart( $declined, a_child() ), $declined->id ),
-        'nor is one that was declined';
+    waiting( $s, $declines );
+    my $second = $WAIT->offer_next( $db, $s->id );
+    is $s->free_units($db), 0, 'a new offer holds it again';
+    $second->leave($db);
+    is $s->free_units($db), 1, 'and one declined holds nothing';
+    is $s->free_for_public($db), 1, 'for anyone';
+};
 
-    my $waiting = a_session(1);
-    an_offer( $waiting, a_child(), status => 'waiting' );
-    ok Registry::DAO::Enrollment->payment_fits_session(
-        $db, a_cart( $waiting, a_child() ), $waiting->id ),
-        'and queueing is not holding -- only an offer reserves';
+subtest 'queueing is not holding: only an offer reserves' => sub {
+    my ( $s, $price, $booking ) = freed_session();
+    waiting( $s, a_child($parent) );
+    is $s->free_units($db), 0, 'a booked seat is still the booking\'s';
+    $booking->end( $db, 'refunded', 're_hold_c' );
+    is $s->free_units($db), 1, 'the freed seat is free until the sweep offers it';
 };
 
 subtest "a family's own offer does not block their own seat" => sub {
-    # The whole point of holding it. The cart paying for the offered seat must
-    # not be refused by the hold that exists for it.
-    my $session = a_session(1);
-    my $child   = a_child();
-    an_offer( $session, $child );
-
-    ok Registry::DAO::Enrollment->payment_fits_session(
-        $db, a_cart( $session, $child ), $session->id ),
-        'the cart that holds the offer can take the seat';
+    my ( $s, $price, $booking ) = freed_session();
+    my $mine = a_child($parent);
+    waiting( $s, $mine );
+    $booking->end( $db, 'refunded', 're_hold_d' );
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    my ( $run, $step ) = ( Registry::DAO::WorkflowRun->find( $db, { id => $offered->workflow_run_id } ), undef );
+    $step = $run->workflow($db)->get_step( $db, { slug => 'cart' } );
+    my $out = $run->process( $db, $step, { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } );
+    ok !$out->{errors}, 'the cart that holds the offer can take the seat' or diag explain $out;
 };
 
-subtest 'accepting an offer into a session that filled is refused' => sub {
-    my $session = a_session(1);
-    my $child   = a_child();
-    my $offer   = an_offer( $session, $child );
+subtest 'a family that let its offer lapse cannot take the seat the next child was offered' => sub {
+    my ( $s, $price, $booking ) = freed_session();
+    my ( $first, $second ) = ( a_child($parent), a_child($other) );
+    waiting( $s, $first );
+    waiting( $s, $second, $other );
+    $booking->end( $db, 'refunded', 're_hold_e' );
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    my $run     = Registry::DAO::WorkflowRun->find( $db, { id => $offered->workflow_run_id } );
+    my $cart    = $run->workflow($db)->get_step( $db, { slug => 'cart' } );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $offered->hold_id );
+    $WAIT->lapse_expired($db);
+    my $next = $WAIT->offer_next( $db, $s->id );
+    is $next->family_member_id, $second->id, 'the next child is offered the seat';
 
-    # The seat went to somebody else while the offer sat in an inbox. Nothing
-    # re-checked, so acceptance enrolled them past the limit and the oversell
-    # only showed up on a roster.
-    Registry::DAO::Enrollment->create($db, {
-        session_id => $session->id, family_member_id => a_child()->id,
-        parent_id => $parent->id, status => 'active' });
-
-    my $ok = eval { $offer->accept_offer($db); 1 };
-    ok !$ok, 'acceptance is refused';
-    like $@, qr/full|capacity|no room/i, 'and says why';
-
-    my $seated = $db->query(
-        q{SELECT COUNT(*) FROM enrollments
-           WHERE session_id = ? AND status IN ('active','pending')},
-        $session->id )->array->[0];
-    is $seated, 1, 'the session is not oversold';
+    # Nothing re-checked this once: the lapsed family's old link took the seat
+    # the next child was offered, and the oversell showed up on a roster.
+    my $late = add_cart_line( $db, $run, $cart, family_member_id => $first->id, resource_id => $s->id, choice => $price->id . '/pay' );
+    like $late->{errors}[0], qr/is full/, 'the old link is refused';
+    is $s->free_units($db), 0, 'and the seat is still the next child\'s';
 };
 
 done_testing;

@@ -17,6 +17,16 @@ package Test::Registry::Fixtures {
         Registry::DAO->new( url => $pgsql->uri );
     }
     
+    # The platform tenant as a seller: its row names a Stripe account, as
+    # `registry platform bootstrap` writes in production, so a payment sold
+    # as `registry` has an account to be charged on. Returns the slug.
+    sub platform_seller ($db) {
+        my $raw = $db isa Registry::DAO ? $db->db : $db;
+        $raw->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_platform_test'
+                        WHERE slug = 'registry'} );
+        return 'registry';
+    }
+
     sub create_tenant ($db, $data) {
         require Registry::DAO::Tenant;
         my $tenant = Registry::DAO::Tenant->create($db, $data);
@@ -35,6 +45,7 @@ package Test::Registry::Fixtures {
     
     sub create_location ($db, $data) {
         require Registry::DAO::Location;
+        $data->{time_zone} //= q{America/New_York};
         Registry::DAO::Location->create($db, $data);
     }
     
@@ -47,32 +58,22 @@ package Test::Registry::Fixtures {
         Registry::DAO::Project->create($db, $data);
     }
     
-    sub create_session ($db, $data) {
-        require Registry::DAO::Session;
-        Registry::DAO::Session->create($db, $data);
-    }
-    
     sub create_event ($db, $data) {
         require Registry::DAO::Event;
         Registry::DAO::Event->create($db, $data);
     }
     
+    sub create_resource ($db, $data) {
+        require Registry::DAO::Resource;
+        Registry::DAO::Resource->create($db, $data);
+    }
+
     sub create_user ($db, $data) {
         require Registry::DAO::User;
         # Pass all provided data - User.pm will properly separate fields for users and user_profiles tables
         Registry::DAO::User->create($db, $data);
     }
     
-    sub create_pricing ($db, $data) {
-        require Registry::DAO::PricingPlan;
-        Registry::DAO::PricingPlan->create($db, $data);
-    }
-    
-    sub create_enrollment ($db, $data) {
-        require Registry::DAO::Enrollment;
-        Registry::DAO::Enrollment->create($db, $data);
-    }
-
 }
 
 1;

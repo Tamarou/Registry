@@ -1,0 +1,7 @@
+%# ABOUTME: Signup's first step as a run shows it, after a waitlist form or a place has been answered.
+%# ABOUTME: The same page as the one that starts a run; only the form's address differs.
+% layout 'workflow';
+% title 'Welcome to Tiny Art Empire';
+% stash description => "Let's set up your program management so you can get back to the studio. This quick process takes about 5 minutes.";
+
+<%= include 'tenant-signup/_landing' %>

@@ -7,6 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use experimental 'signatures';
 use Mojo::JSON qw(decode_json);
+use Capture::Tiny qw(capture_stderr);
 use Test::Registry::DB;
 use Registry;
 
@@ -33,7 +34,11 @@ sub boot_lines ( %env ) {
     my $buf = '';
     open my $fh, '>', \$buf or die "cannot open scalar handle: $!";
 
-    my $app = Registry->new( mode => 'production' );
+    # startup logs the configuration once to stderr before the handle can be
+    # redirected; the call below logs it again into $buf, which is what is
+    # checked, so the startup copy is captured and dropped.
+    my $app;
+    capture_stderr { $app = Registry->new( mode => 'production' ) };
     $app->log->handle($fh);
     $app->log->level('debug');
     $app->_log_effective_configuration;
@@ -56,6 +61,7 @@ subtest 'it states the configuration it is actually running with' => sub {
         BASE_URL              => 'https://example.test',
         STRIPE_SECRET_KEY     => 'sk_test_boot',
         STRIPE_WEBHOOK_SECRET => 'whsec_boot',
+        STRIPE_CONNECT_WEBHOOK_SECRET => 'whsec_connect_boot',
         POSTMARK_SERVER_TOKEN => 'pm-boot',
     );
 
@@ -73,6 +79,7 @@ subtest 'a secret is reported as present, never echoed' => sub {
         BASE_URL              => 'https://example.test',
         STRIPE_SECRET_KEY     => 'sk_test_do_not_echo_me',
         STRIPE_WEBHOOK_SECRET => 'whsec_boot',
+        STRIPE_CONNECT_WEBHOOK_SECRET => 'whsec_connect_boot',
         POSTMARK_SERVER_TOKEN => 'pm-boot',
     );
 
@@ -99,8 +106,8 @@ subtest 'what is missing is named, with what it costs' => sub {
     my $all = join "\n", map { $_->{message} // '' } @errors;
 
     # Each consequence is one I verified in the code rather than guessed.
-    like $all, qr/STRIPE_SECRET_KEY.*charg/is,
-        'no Stripe key means paid enrolments complete without charging';
+    like $all, qr/STRIPE_SECRET_KEY.*priced payment is refused/is,
+        'no Stripe key means every priced payment is refused';
     like $all, qr/STRIPE_WEBHOOK_SECRET.*(settle|webhook)/is,
         'no webhook secret means settlements never complete';
     like $all, qr/POSTMARK_SERVER_TOKEN.*mail|POSTMARK_SERVER_TOKEN.*email/is,
@@ -115,11 +122,43 @@ subtest 'a fully configured production says nothing is missing' => sub {
         BASE_URL              => 'https://example.test',
         STRIPE_SECRET_KEY     => 'sk_test_boot',
         STRIPE_WEBHOOK_SECRET => 'whsec_boot',
+        STRIPE_CONNECT_WEBHOOK_SECRET => 'whsec_connect_boot',
         POSTMARK_SERVER_TOKEN => 'pm-boot',
     );
 
     my @errors = grep { ( $_->{level} // '' ) eq 'error' } @$lines;
     is scalar @errors, 0, 'nothing is reported absent when nothing is';
+};
+
+subtest 'production names the connect webhook secret' => sub {
+    my $lines = boot_lines(
+        LOG_LEVEL                     => 'debug',
+        BASE_URL                      => 'https://example.test',
+        STRIPE_SECRET_KEY             => 'sk_test_boot',
+        STRIPE_WEBHOOK_SECRET         => 'whsec_boot',
+        STRIPE_CONNECT_WEBHOOK_SECRET => undef,
+        POSTMARK_SERVER_TOKEN         => 'pm-boot',
+    );
+
+    my @errors = map { $_->{message} // '' } grep { ( $_->{level} // '' ) eq 'error' } @$lines;
+    is scalar @errors, 1, 'one thing is missing';
+    like $errors[0], qr/STRIPE_CONNECT_WEBHOOK_SECRET.*(settle|webhook)/is,
+        'the connect secret, named with what it costs';
+};
+
+subtest 'production output never contains the connect secret value' => sub {
+    my $lines = boot_lines(
+        LOG_LEVEL                     => 'debug',
+        BASE_URL                      => 'https://example.test',
+        STRIPE_SECRET_KEY             => 'sk_test_boot',
+        STRIPE_WEBHOOK_SECRET         => 'whsec_boot',
+        STRIPE_CONNECT_WEBHOOK_SECRET => 'whsec_connect_do_not_echo_me',
+        POSTMARK_SERVER_TOKEN         => 'pm-boot',
+    );
+
+    my $all = join "\n", map { $_->{message} // '' } @$lines;
+    unlike $all, qr/whsec_connect_do_not_echo_me/, 'the secret itself is not in the log';
+    like $all, qr/STRIPE_CONNECT_WEBHOOK_SECRET=set/, 'only that it is set';
 };
 
 done_testing;

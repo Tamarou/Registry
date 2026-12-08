@@ -1,0 +1,129 @@
+%# ABOUTME: The body of signup's first page: the welcome, then the waitlist form, a held place, or the way in.
+%# ABOUTME: Shared by the page that starts a run (index) and the first step once a run exists (landing).
+<div class="welcome-section">
+
+    <div class="process-overview">
+        <h3>What to Expect</h3>
+        <div class="timeline-steps">
+            <div class="step">
+                <div class="step-number">1</div>
+                <div class="step-content">
+                    <h4>Welcome</h4>
+                    <p>You are here</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">2</div>
+                <div class="step-content">
+                    <h4>Your Program</h4>
+                    <p>Name, description, and where to reach you</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">3</div>
+                <div class="step-content">
+                    <h4>Your Account</h4>
+                    <p>Create your login and invite any team members</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">4</div>
+                <div class="step-content">
+                    <h4>Review &amp; Launch</h4>
+                    <p>Check the details, press the button, start enrolling students</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="trial-info">
+        <h3>What You Get</h3>
+        <div class="trial-features">
+            <div class="feature-grid">
+                <div class="feature">
+                    <span class="icon">&#x2705;</span>
+                    <strong>Full access</strong> to every feature, no limits
+                </div>
+                <div class="feature">
+                    <span class="icon">&#x1F4B0;</span>
+                    <strong>$0 monthly fee</strong> &mdash; we only earn when you do
+                </div>
+                <div class="feature">
+                    <span class="icon">&#x1F3A8;</span>
+                    <strong>Your own enrollment page</strong> for parents to find you
+                </div>
+                <div class="feature">
+                    <span class="icon">&#x1F4B3;</span>
+                    <strong>Payment processing</strong> built right in
+                </div>
+            </div>
+        </div>
+        <p class="trial-terms">
+            <small>
+                % if (defined( my $rate = platform_rate_percent )) {
+                <%= $rate %>% of processed revenue.
+                % }
+                No upfront costs, no monthly fees, no lock-in.
+            </small>
+        </p>
+    </div>
+
+    % if (stash 'place_declined') {
+    <div class="alert" role="status"><p>You've given up your place. Thank you for letting us know.</p></div>
+    % }
+    % if (stash 'waitlist') {
+    <div class="getting-started" id="signup-waitlist">
+        <h3>Join the waitlist</h3>
+        <p>We're welcoming a limited number of new studios each day. Leave your details and we'll email you when a place opens. You'll have <%= stash('hold_hours') // 48 %> hours to use it.</p>
+        % if (stash 'waitlist_joined') {
+        <div class="alert" role="status"><p>You're on the waitlist. We've emailed you to say so.</p></div>
+        % } else {
+        % if (my $error = stash 'waitlist_error') {
+        <div class="alert alert-error" role="alert"><p><%= $error %></p></div>
+        % }
+        <form method="POST" action="<%= $action %>" class="waitlist-form">
+            <div class="form-group">
+                <label class="form-label required" for="waitlist_name">Your name</label>
+                <input class="form-input" type="text" id="waitlist_name" name="waitlist_name" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label required" for="waitlist_email">Your email</label>
+                <input class="form-input" type="email" id="waitlist_email" name="waitlist_email" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label required" for="waitlist_studio">Your studio's name</label>
+                <input class="form-input" type="text" id="waitlist_studio" name="waitlist_studio" required>
+            </div>
+            <button type="submit" class="btn btn-primary btn-xl">Join the waitlist</button>
+        </form>
+        % }
+    </div>
+    % } else {
+    <div class="getting-started">
+        % if (stash 'place_held') {
+        <div id="signup-place-held">
+            <h3>Your place is held</h3>
+            <p>A place is yours until <%= stash 'expires' %>. Start your signup now to use it.</p>
+        </div>
+        % }
+        <h3>Ready to Build Your Empire?</h3>
+        <p>Tiny Art Empire handles enrollment, payments, scheduling, and attendance so you can focus on teaching art.</p>
+
+        <form method="POST" action="<%= $action %>" class="start-form">
+            % if (stash 'place_held') {
+            <input type="hidden" name="place" value="<%= stash 'place' %>">
+            % }
+            <button type="submit" class="btn btn-primary btn-xl">
+                Let's Build Your Empire &#x2192;
+            </button>
+        </form>
+        % if (stash 'place_held') {
+        <form method="POST" action="<%= $action %>" class="decline-form">
+            <input type="hidden" name="place" value="<%= stash 'place' %>">
+            <input type="hidden" name="decline" value="1">
+            <button type="submit" class="btn btn-secondary">Give up my place</button>
+        </form>
+        % }
+    </div>
+    % }
+</div>

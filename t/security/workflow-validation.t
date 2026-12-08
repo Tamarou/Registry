@@ -17,6 +17,7 @@ use Test::Registry::Helpers qw(
     workflow_url
     workflow_process_step_url
 );
+use Test::Registry::Helpers qw(join_tenant);
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::WorkflowStep;
@@ -47,10 +48,11 @@ my $acting_admin = $dao->create( User => {
     email     => 'validation_admin@test.local',
     user_type => 'admin',
 } );
+join_tenant( $dao, $acting_admin );
 authenticate_as( $t, $acting_admin );
 
-my ($workflow) = $dao->find(Workflow => { slug => 'session-creation' });
-ok $workflow, 'session-creation workflow exists';
+my ($workflow) = $dao->find(Workflow => { slug => 'location-creation' });
+ok $workflow, 'location-creation workflow exists';
 
 # ============================================================
 # Test: Submitting a step out of order
@@ -64,7 +66,7 @@ subtest 'out-of-order step submission rejected' => sub {
 
     # Try to POST to a step that's NOT the current step
     # The 'complete' step is the last step, not the current one
-    my $wrong_url = "/session-creation/${\$run->id}/complete";
+    my $wrong_url = "/location-creation/${\$run->id}/complete";
 
     # Should die or return an error (wrong step)
     my $response = $t->post_ok($wrong_url => form => {});
@@ -81,7 +83,7 @@ subtest 'POST to completed workflow returns 201' => sub {
     # Create and complete a workflow
     my $wf = Registry::DAO::Workflow->create($dao->db, {
         name => 'Completion Test', slug => 'completion-test',
-        description => 'Test', first_step => 'only',
+        description => 'Test', first_step => 'only', public => 1,
     });
 
     my $step = Registry::DAO::WorkflowStep->create($dao->db, {
@@ -103,7 +105,7 @@ subtest 'POST to completed workflow returns 201' => sub {
 # Test: GET a workflow run step with invalid run ID
 # ============================================================
 subtest 'invalid run ID handled gracefully' => sub {
-    my $response = $t->get_ok('/session-creation/00000000-0000-0000-0000-000000000000/info');
+    my $response = $t->get_ok('/location-creation/00000000-0000-0000-0000-000000000000/info');
     my $status = $response->tx->res->code;
 
     # Should be a 500 (can't find run) or 404, not a crash
@@ -125,7 +127,7 @@ subtest 'nonexistent workflow slug returns error' => sub {
 # Test: Browser back button - GET a previous step
 # ============================================================
 subtest 'GET previous step renders without corrupting state' => sub {
-    # Start session-creation and advance through first step
+    # Start location-creation and advance through first step
     $t->post_ok(workflow_url($workflow) => form => {})->status_is(302);
 
     my $run = $workflow->latest_run($dao->db);
@@ -136,7 +138,7 @@ subtest 'GET previous step renders without corrupting state' => sub {
 
     # GET the current step (this is what "back button" would do for the step before)
     my $first_step = $workflow->first_step($dao->db);
-    my $prev_url = "/session-creation/${\$run->id}/${\$first_step->slug}";
+    my $prev_url = "/location-creation/${\$run->id}/${\$first_step->slug}";
 
     # GET the previous step -- should not crash the server
     my $response = $t->get_ok($prev_url);

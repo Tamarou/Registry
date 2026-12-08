@@ -2,6 +2,7 @@
 # ABOUTME: Loads full dashboard or individual sections based on params; stays on page.
 use 5.42.0;
 use Object::Pad;
+use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
 
 require Registry::DAO::WorkflowStep;
 
@@ -9,25 +10,45 @@ class Registry::DAO::WorkflowSteps::AdminDashboardOverview :isa(Registry::DAO::W
 
 method process ($db, $data, $run = undef) {
     # Dashboard is read-only; all POSTs stay on the same page.
-    # Actual mutations (drop approval, transfer approval) happen
-    # via callcc into separate workflows.
+    # Decisions (refund and change approvals) are made in the entitlement-decision workflow.
     return { stay => 1 };
 }
 
 method prepare_template_data ($db, $run, $params = {}) {
     my $section = $params->{section};
+    my $data    = $run->data || {};
+    my $slug    = $data->{__tenant_slug};
+    my $user_id = $data->{user_id} // ( $data->{user} || {} )->{id};
+
+    # Decided before the section branch, so a reload cannot skip it.
+    require Registry::DAO::Tenant;
+    my $finances = defined $slug && defined $user_id && Registry::DAO::Tenant->can_see_finances( $db, $slug, $user_id ) ? 1 : 0;
 
     # If a specific section is requested, load only that section's data
     if ($section) {
-        return $self->_load_section($db, $section, $params);
+        return $self->_load_section($db, $section, $params, $finances);
     }
 
     # Full page load: get everything
+    my $bulk = $self->_bulk_allowance( $db, $slug );
     return {
-        %{ $self->_load_full_dashboard($db) },
-        payments_blocked =>
-          $self->_payments_blocked( $db, ( $run->data || {} )->{__tenant_slug} ),
+        %{ $self->_load_full_dashboard($db, $finances) },
+        can_see_finances => $finances,
+        payments_blocked => $self->_payments_blocked( $db, $slug ),
+        ( $bulk ? ( bulk_allowance => $bulk ) : () ),
     };
+}
+
+# { used, units } of the tenant's bulk-email allowance, or undef while none applies
+# (no grant that limits it, or a verified domain lifts it). Queued and scheduled
+# mail counts, as it does where compose refuses.
+method _bulk_allowance ( $db, $tenant_slug ) {
+    return undef unless defined $tenant_slug && length $tenant_slug;
+    require Registry::DAO::MeteringEvent;
+
+    my $tenant = $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $tenant_slug )->array // return undef;
+    my $grant  = Registry::DAO::MeteringEvent->entitlement_for( $db, $tenant->[0], 'email sending' ) // return undef;
+    return Registry::DAO::MeteringEvent->allowance( $db, $grant, 'email sending', { bulk => JSON::PP::true } );
 }
 
 # Whether this tenant has published something it cannot be paid for.
@@ -55,13 +76,16 @@ method _payments_blocked ( $db, $tenant_slug ) {
     my $tenant = $row ? Registry::DAO::Tenant->new(%$row) : undef;
     return undef if $tenant && $tenant->stripe_connect_ready;
 
+    # A published session (every day published) that a published, current offer version prices above zero.
     my $priced = $db->query( q{
-        SELECT COUNT(DISTINCT s.id)
-          FROM sessions s
-          JOIN pricing_plans p ON p.session_id = s.id
-         WHERE s.status = 'published'
-           AND p.superseded_at IS NULL
-           AND p.amount_cents > 0
+        SELECT COUNT(*)
+          FROM resources r
+         WHERE EXISTS (SELECT 1 FROM events ev WHERE ev.session_resource_id = r.id)
+           AND NOT EXISTS (SELECT 1 FROM events ev WHERE ev.session_resource_id = r.id AND ev.status <> 'published')
+           AND EXISTS (SELECT 1 FROM offer_versions v
+                        WHERE v.published_at IS NOT NULL AND v.superseded_at IS NULL AND v.price_cents > 0
+                          AND ( v.resource_id = r.id
+                                OR r.id IN (SELECT s.resource_id FROM offer_version_resources s WHERE s.offer_version_id = v.id) ))
     } )->array->[0] // 0;
 
     return undef unless $priced;
@@ -73,16 +97,18 @@ method _payments_blocked ( $db, $tenant_slug ) {
     };
 }
 
-method _load_full_dashboard ($db) {
+method _load_full_dashboard ($db, $finances) {
     require Registry::DAO::AdminDashboard;
 
     # Load overview stats directly (simple aggregate queries, unlikely to fail)
     my $overview_stats = eval { Registry::DAO::AdminDashboard->get_overview_stats($db) } || {};
+    delete $overview_stats->{monthly_revenue} unless $finances;
 
     # Load each section independently so one failure doesn't block the page
-    my $programs      = eval { $self->_load_section($db, 'program_overview', {})->{programs} } || [];
+    my $programs      = eval { $self->_load_section($db, 'program_overview', {}, $finances)->{programs} } || [];
     my $events        = eval { $self->_load_section($db, 'todays_events', {})->{events} } || [];
     my $waitlist_data = eval { $self->_load_section($db, 'waitlist_management', {})->{waitlist_data} } || [];
+    my $pending_requests = eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [];
     my $notifications = eval { $self->_load_section($db, 'recent_notifications', {})->{notifications} } || [];
     my $enrollment_alerts = eval { Registry::DAO::AdminDashboard->get_enrollment_alerts($db) } || [];
     my $waitlist_summary  = eval { Registry::DAO::AdminDashboard->get_waitlist_summary($db) } || [];
@@ -97,18 +123,19 @@ method _load_full_dashboard ($db) {
         events            => $events,
         selected_date     => DateTime->now->ymd,
         waitlist_data     => $waitlist_data,
+        pending_requests  => $pending_requests,
         status_filter     => 'all',
         notifications     => $notifications,
         type_filter       => 'all',
     };
 }
 
-method _load_section ($db, $section, $params) {
+method _load_section ($db, $section, $params, $finances = 0) {
     if ($section eq 'program_overview') {
-        require Registry::DAO::Project;
+        require Registry::DAO::AdminDashboard;
         my $range = $params->{range} || 'current';
         return {
-            programs   => eval { Registry::DAO::Project->get_program_overview($db, $range) } || [],
+            programs   => eval { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } || [],
             time_range => $range,
             _section   => 'program_overview',
         };
@@ -123,10 +150,10 @@ method _load_section ($db, $section, $params) {
         };
     }
     elsif ($section eq 'waitlist_management') {
-        require Registry::DAO::Waitlist;
+        require Registry::DAO::AdminDashboard;
         my $status = $params->{status} || 'all';
         return {
-            waitlist_data => eval { Registry::DAO::Waitlist->get_waitlist_management_data($db, $status) } || [],
+            waitlist_data => eval { Registry::DAO::AdminDashboard->waitlist($db, $status) } || [],
             status_filter => $status,
             _section      => 'waitlist_management',
         };
@@ -141,27 +168,16 @@ method _load_section ($db, $section, $params) {
             _section      => 'recent_notifications',
         };
     }
-    elsif ($section eq 'pending_drop_requests') {
-        require Registry::DAO::DropRequest;
-        my $status = $params->{status} || 'pending';
+    elsif ($section eq 'pending_requests') {
+        require Registry::DAO::AdminDashboard;
         return {
-            drop_requests => eval { Registry::DAO::DropRequest->get_detailed_requests($db, $status) } || [],
-            status_filter => $status,
-            _section      => 'pending_drop_requests',
-        };
-    }
-    elsif ($section eq 'pending_transfer_requests') {
-        require Registry::DAO::TransferRequest;
-        my $status = $params->{status} || 'pending';
-        return {
-            transfer_requests => eval { Registry::DAO::TransferRequest->get_detailed_requests($db, $status) } || [],
-            status_filter     => $status,
-            _section          => 'pending_transfer_requests',
+            pending_requests => eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [],
+            _section         => 'pending_requests',
         };
     }
 
     # Unknown section -- return full dashboard
-    return $self->_load_full_dashboard($db);
+    return { %{ $self->_load_full_dashboard($db, $finances) }, can_see_finances => $finances };
 }
 
 }

@@ -11,6 +11,8 @@ use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
 
@@ -21,11 +23,15 @@ my $db = $dao->db;
 
 my $t = Test::Registry::Mojo->new('Registry');
 
+# A member of the platform tenant, whose host these requests use, with its
+# type as its role there.
 sub make_user ( $username, $type ) {
-    return $dao->create( User => {
+    my $user = $dao->create( User => {
         username => $username, name => ucfirst $username,
         email => "$username\@test.local", user_type => $type, password => 'x',
     } );
+    join_tenant( $dao, $user );
+    return $user;
 }
 
 subtest 'a deactivated account cannot request a magic link' => sub {
@@ -115,8 +121,9 @@ subtest 'deactivation keeps the history that points at the account' => sub {
     ok defined $off->deactivated_at, 'and records when';
 
     # The row survives, which is the whole reason this is deactivation and not
-    # deletion: events.teacher_id and attendance_records.marked_by are NOT NULL
-    # references, so the register that says who marked it holds this row in place.
+    # deletion: events.teacher_id is a NOT NULL reference and
+    # entitlement_uses.recorded_by a reference, so the register that says who
+    # marked it holds this row in place.
     my $still = Registry::DAO::User->find( $db, { id => $leaver->id } );
     ok $still, 'the user row is still there';
     is $still->username, 'leaver_history', 'with its identity intact';
@@ -237,29 +244,18 @@ subtest 'deleting an assigned teacher is refused: unassign them first' => sub {
     my $teacher = make_user( 'delete_teacher', 'staff' );
     my $parent  = make_user( 'delete_parent',  'parent' );
 
-    my $loc = $dao->create( Location => {
-        name => 'Delete Studio', slug => 'delete-studio',
-        address_info => {}, metadata => {},
-    } );
-    my $prog = $dao->create( Project => {
-        status => 'published', name => 'Delete Camp',
-        program_type_slug => 'summer-camp', metadata => {},
-    } );
-    my $event = $dao->create( Event => {
-        time => '2020-06-15 09:00:00', duration => 60,   # already run
-        location_id => $loc->id, project_id => $prog->id,
-        teacher_id => $teacher->id, capacity => 10, metadata => {},
-    } );
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $event   = $session->session_days($db)->[0]{id};
+    my $version = session_offer( $db, $session,
+        policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } );
 
     require Registry::DAO::Family;
     my $child = Registry::DAO::Family->add_child( $db, $parent->id, {
         child_name => 'Delete Kid', birth_date => '2018-01-01', grade => '3',
         medical_info => {}, emergency_contact => { name => 'x', phone => '5' },
     } );
-    $db->insert( 'attendance_records', {
-        event_id => $event->id, student_id => $child->id,
-        status => 'present', marked_by => $teacher->id,
-    } );
+    my $booking = book_child( $db, $session, $version, $parent->id, $child->id );
+    $booking->mark_day( $db, $event, 'present', $teacher->id );
 
     my $deleted = eval { $db->query('DELETE FROM users WHERE id = ?', $teacher->id); 1 };
     ok !$deleted, 'the database refuses to delete a teacher who has taught';
@@ -269,9 +265,9 @@ subtest 'deleting an assigned teacher is refused: unassign them first' => sub {
         'and the account is still there to be deactivated instead';
 
     # The register still says who marked it, which is the thing being protected.
-    is $db->query('SELECT marked_by FROM attendance_records WHERE event_id = ?',
-        $event->id)->hash->{marked_by}, $teacher->id,
-        'and the attendance record still names them';
+    is $db->select( 'entitlement_uses', 'recorded_by', { entitlement_id => $booking->id, event_id => $event } )
+        ->hash->{recorded_by}, $teacher->id,
+        'and the day mark still names them';
 };
 
 subtest 'deleting a user would take only their credentials' => sub {
@@ -289,7 +285,7 @@ subtest 'deleting a user would take only their credentials' => sub {
     })->arrays->flatten->to_array;
 
     is_deeply $cascades,
-        [ 'api_keys', 'magic_link_tokens', 'passkeys' ],
+        [ 'api_keys', 'magic_link_tokens', 'oauth_authorization_codes', 'oauth_tokens', 'passkeys' ],
         'only credentials cascade from a user deletion, never history';
 };
 

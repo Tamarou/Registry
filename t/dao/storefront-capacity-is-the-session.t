@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Places left on the storefront count against the SESSION's capacity.
-# ABOUTME: A meeting's own capacity is a room limit and answers a different question.
+# ABOUTME: Places left on the storefront are the session resource's free units.
+# ABOUTME: A day's own capacity is a room limit and answers a different question.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -11,12 +11,9 @@ defer { done_testing };
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Sessions qw(make_session session_offer);
 use Registry::DAO;
-use Registry::DAO::Location;
-use Registry::DAO::Project;
-use Registry::DAO::Session;
-use Registry::DAO::Event;
-use Registry::DAO::User;
+use Registry::DAO::Entitlement;
 use Registry::DAO::WorkflowSteps::ProgramListing;
 
 my $test_db = Test::Registry::DB->new;
@@ -25,58 +22,41 @@ Test::Registry::Fixtures::create_tenant( $dao->db, { name => 'Cap Studio', slug 
 $dao->db->query( 'SELECT clone_schema(?)', 'cap_studio' );
 my $db = Registry::DAO->new( url => $test_db->uri, schema => 'cap_studio' )->db;
 
-my $teacher = Registry::DAO::User->create( $db, {
-    username => 'cap_teacher', name => 'Cap Teacher',
-    email => 'cap@test.local', user_type => 'staff',
-} );
-my $location = Registry::DAO::Location->create( $db, {
-    name => 'Cap Room', slug => 'cap-room',
-    address_info => { street_address => '1 Cap St', city => 'Orlando', state => 'FL', postal_code => '32801' },
-    metadata => {},
-} );
-my $project = Registry::DAO::Project->create( $db, {
-    name => 'Cap Programme', status => 'published', metadata => {},
-} );
+my $project = Test::Registry::Fixtures::create_project( $db, { name => 'Cap Programme' } );
 
-# A session for twenty, meeting three times -- and ONE of those meetings is in
-# a smaller room. The room limit is a fact about that meeting, not about how
-# many children may enrol in the course.
-my $session = Registry::DAO::Session->create( $db, {
-    name => 'Cap Session', slug => 'cap-session',
-    status => 'published', capacity => 20,
-    # Derived, never written down: the storefront filters on end_date >=
-    # CURRENT_DATE, so a pinned date stops testing what it says the day it
-    # passes -- which it just did (#368).
-    start_date => days_from_now(7), end_date => days_from_now(21), metadata => {},
-} );
+# A session for twenty, meeting three times -- and ONE of those days is in a
+# smaller room. The room limit is a fact about that day, not about how many
+# children may join the session.
+my $session = make_session( $db, name => 'Cap Session', project_id => $project->id, capacity => 20,
+    days => [ map { days_from_now($_) } 7, 8, 9 ] );
+$db->update( 'events', { capacity => 8 },
+    { session_resource_id => $session->id, time => { '=' => $session->session_days($db)->[1]{time} } } );
+my $version = session_offer( $db, $session, price_cents => 10000 );
 
-my $slot = 0;
-for my $room_limit ( undef, 8, undef ) {
-    my $event = Registry::DAO::Event->create( $db, {
-        time => days_from_now( 7 + $slot++ ) . ' 10:00:00',
-        duration => 60, location_id => $location->id, project_id => $project->id,
-        teacher_id => $teacher->id, metadata => {},
-        ( defined $room_limit ? ( capacity => $room_limit ) : () ),
-    } );
-    $session->add_events( $db, $event->id );
-}
-
-subtest 'the storefront counts places against the session, not a room' => sub {
+sub listed () {
     my $listing = Registry::DAO::WorkflowSteps::ProgramListing->new(
         id => 1, slug => 'listing', workflow_id => 1,
         description => 'test', class => 'Registry::DAO::WorkflowSteps::ProgramListing',
     );
     my $data = $listing->prepare_template_data( $db, undef, {} );
-
     my ($prog) = grep { $_->{project}->name eq 'Cap Programme' } ( $data->{programs} // [] )->@*;
-    ok $prog, 'the programme is listed';
-    my ($sess) = grep { $_->{session}->id eq $session->id } ( $prog->{sessions} // [] )->@*;
-    ok $sess, 'with its session';
+    return $prog ? ( grep { $_->{resource_id} eq $session->id } $prog->{sessions}->@* )[0] : undef;
+}
 
-    # 20, not 8. The smaller room bounds who can be in the room that week; it
-    # does not bound who may enrol in the course. Reading the meeting's number
-    # here answers the enrolment question with a room number.
-    is $sess->{capacity}, 20, 'capacity is the session capacity';
-    is $sess->{available_spots}, 20, 'and every place is still open';
-    ok !$sess->{is_full}, 'so it is not full';
+subtest 'the storefront counts places against the session, not a room' => sub {
+    my $listed = listed();
+    ok $listed, 'the session is listed under its programme';
+
+    # 20, not 8. The smaller room bounds who can be in the room that day; it
+    # does not bound who may join the session.
+    is $listed->{free}, 20, 'every place is still open';
+};
+
+subtest 'seats taken come off the session resource' => sub {
+    Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id   => Test::Registry::Fixtures::create_user( $db, { username => 'cap_holder' } )->id,
+        offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $session->id, units => 3,
+    } );
+    is listed()->{free}, 17, 'three of twenty taken';
 };

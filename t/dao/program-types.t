@@ -50,7 +50,7 @@ subtest 'Create program type' => sub {
     is_deeply(
         $program_type->enrollment_rules,
         { same_session_for_siblings => 1 },
-        'Enrollment rules stored correctly'
+        'The enrollment rules are stored correctly'
     );
     
     is_deeply(
