@@ -9,7 +9,6 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Connector qw( connector_tenant connected_client mcp );
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( days_from_now );
 use Test::Registry::Metering qw( events_for );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Mojo::JSON;
@@ -25,12 +24,17 @@ my $p  = connector_tenant( $dao, 'capp' );
 my $db = $dao->connect_schema('capp')->db;
 my $h  = 'capp.localhost';
 
+# The studio's zone is one whose date is not UTC's now: Honolulu (UTC-10) before 10:00 UTC, else Kiritimati (UTC+14).
+my $FAR = ( gmtime )[2] < 10 ? 'Pacific/Honolulu' : 'Pacific/Kiritimati';
+sub day ( $n ) { $db->query( q{SELECT ((now() AT TIME ZONE ?)::date + ?::int)::text}, $FAR, $n )->array->[0] }
+isnt day(0), $db->query(q{SELECT (now() AT TIME ZONE 'UTC')::date::text})->array->[0], 'the studio\'s date is not UTC\'s';
+
 # A session with a dollar price, a euro price and a sibling price, and a class occurrence.
-my $s = make_session( $db, days => [ map { days_from_now($_) } 10, 11 ], capacity => 5, name => 'Capacity Probe' );
+my $s = make_session( $db, time_zone => $FAR, days => [ map { day($_) } 10, 11 ], capacity => 5, name => 'Capacity Probe' );
 my $usd = session_offer( $db, $s, price_cents => 30000 );
 my $eur = session_offer( $db, $s, price_cents => 25000, currency => 'eur' );
 my $sib = session_offer( $db, $s, price_cents => 27000, conditions => [ { kind => 'family_holds_entitlement' } ] );
-my $late = make_session( $db, days => [ days_from_now(200) ], capacity => 5 );
+my $late = make_session( $db, time_zone => $FAR, days => [ day(200) ], capacity => 5 );
 session_offer( $db, $late );
 
 my $m = Test::Registry::Mojo->new('Registry');
@@ -49,7 +53,7 @@ subtest 'finances see seats, prices and potentials, by default 90 days ahead' =>
     my $r = tool($admin_at)->{result};
     ok !$r->{isError}, 'answered' or diag explain $r;
     my $row = mine($r);
-    is_deeply [ @$row{qw( name kind capacity open_seats first_day )} ], [ 'Capacity Probe', 'session', 5, 5, days_from_now(10) ], 'the session';
+    is_deeply [ @$row{qw( name kind capacity open_seats first_day )} ], [ 'Capacity Probe', 'session', 5, 5, day(10) ], 'the session';
     my %by = map { ( $_->{offer_version_id} => $_ ) } $row->{prices}->@*;
     is_deeply [ @{ $by{ $usd->id } }{qw( currency price_cents potential_cents conditional )} ], [ 'USD', 30000, 150000, 0 ], 'dollars';
     is_deeply [ @{ $by{ $eur->id } }{qw( currency price_cents potential_cents )} ], [ 'EUR', 25000, 125000 ], 'euros, apart';
@@ -58,11 +62,11 @@ subtest 'finances see seats, prices and potentials, by default 90 days ahead' =>
 };
 
 subtest 'through widens or narrows the window' => sub {
-    my $far = tool( $admin_at, { through => days_from_now(250) } )->{result}{structuredContent}{resources};
+    my $far = tool( $admin_at, { through => day(250) } )->{result}{structuredContent}{resources};
     ok( ( grep { $_->{resource_id} eq $late->id } @$far ), 'a session within a later through is listed' );
-    my $near = tool( $admin_at, { through => days_from_now(10) } )->{result}{structuredContent}{resources};
+    my $near = tool( $admin_at, { through => day(10) } )->{result}{structuredContent}{resources};
     ok( ( grep { $_->{resource_id} eq $s->id } @$near ), 'through itself is inside' );
-    my $short = tool( $admin_at, { through => days_from_now(9) } )->{result}{structuredContent}{resources};
+    my $short = tool( $admin_at, { through => day(9) } )->{result}{structuredContent}{resources};
     ok( !( grep { $_->{resource_id} eq $s->id } @$short ), 'a first day after through is not' );
 };
 
@@ -78,18 +82,17 @@ subtest 'plain staff get seats without prices or potentials' => sub {
 subtest 'a through date over a year ahead is a tool error' => sub {
     my $before = uses();
     $buf = '';
-    for my $bad ( [ days_from_now(-1), qr/past|before today/i ], [ days_from_now(367), qr/366/ ], [ '2031-02-30', qr/real date/ ] ) {
+    for my $bad ( [ day(-1), qr/before today/ ], [ day(367), qr/366/ ], [ '2031-02-30', qr/real date/ ] ) {
         my $r = tool( $admin_at, { through => $bad->[0] } )->{result};
         ok $r->{isError}, "$bad->[0] is an error result";
         like $r->{content}[0]{text}, $bad->[1], 'with a sentence';
         ok !$r->{structuredContent}, 'and no data';
     }
-    ok !tool( $admin_at, { through => days_from_now(366) } )->{result}{isError}, '366 days ahead is allowed';
-    ok !tool( $admin_at, { through => days_from_now(0) } )->{result}{isError}, 'and today';
+    ok !tool( $admin_at, { through => day(366) } )->{result}{isError}, '366 days ahead is allowed';
+    ok !tool( $admin_at, { through => day(0) } )->{result}{isError}, 'and the studio\'s own today, though it is not UTC\'s';
     is uses(), $before + 2, 'the refusals recorded no use';
     like $buf, qr/tool=capacity_and_pricing .*outcome=refused/, 'logged as refused';
-    my ($bad_day) = ( days_from_now(367) =~ /(\d{4}-\d\d-\d\d)/ );
-    unlike $buf, qr/\Q$bad_day\E|2031-02/, 'with no argument value in the log';
+    unlike $buf, qr/\Q$_\E/, "with $_ not in the log" for day(-1), day(367), '2031-02-30';
 };
 
 subtest 'a malformed date is refused by the schema' => sub {

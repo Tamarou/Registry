@@ -201,16 +201,28 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         } )->hashes->to_array;
     }
 
+    # Today's local date at the studio's locations, the earliest and the latest: ( $min, $max ) as 'YYYY-MM-DD'. With
+    # no location both are the database's current date.
+    sub local_today_range ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT coalesce(min((now() AT TIME ZONE time_zone)::date), current_date)::text,
+                   coalesce(max((now() AT TIME ZONE time_zone)::date), current_date)::text
+              FROM locations
+        } )->array->@*;
+    }
+
     # The seats and prices of what is on sale, its first day (a local date) from today to $o{through}, by first day:
     # [ { program_id, program_name, resource_id, name, kind => 'session'|'class', first_day, capacity, open_seats,
     # prices => [ { offer_name, offer_version_id, currency, price_cents, conditional, conditions, potential_cents } ] } ].
     # open_seats is capacity less committed_units, so a seat owed to an offered child is taken. A price is a current
     # version someone could still choose (not a closed early bird); conditional is 1 when it has any condition, which
     # only some buyers meet. potential_cents is open_seats times the price: what could come in, never summed across
-    # currencies. With finances => 0 no row carries prices.
+    # currencies. Without finances => 1 no row carries prices.
     sub capacity_and_pricing ( $class, $db, %o ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $finances = $o{finances} // 1;
+        my $finances = $o{finances} // 0;    # fails closed: money only when asked for
+        my %offer_name;
         my $at       = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
         my @rows;
         for my $r ( ( map { +{ %$_, kind => 'session' } } $class->_sessions($db)->@* ),
@@ -224,7 +236,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
             if ($finances) {
                 $row->{prices} = [ map {
                     my $v = $_;
-                    +{ offer_name => Registry::DAO::Offer->find( $db, { id => $v->offer_id } )->name, offer_version_id => $v->id,
+                    +{ offer_name => $offer_name{ $v->offer_id } //= Registry::DAO::Offer->find( $db, { id => $v->offer_id } )->name, offer_version_id => $v->id,
                        currency => uc $v->currency, price_cents => $v->price_cents, conditional => $v->conditions->@* ? 1 : 0,
                        conditions => [ map { $_->{kind} } $v->conditions->@* ], potential_cents => $open * $v->price_cents }
                 } grep { $_->could_be_chosen( $db, $at ) }

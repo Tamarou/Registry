@@ -155,12 +155,12 @@ sub register ( $class, $server ) {
             properties => { through => { type => 'string', pattern => $DATE, description => 'Last first day, local date YYYY-MM-DD, inclusive; today to 366 days ahead.' } },
         },
         code => sub ( $args, $x ) {
-            my $today   = Time::Piece::localtime();
-            my $through = defined $args->{through} ? eval { Time::Piece->strptime( $args->{through}, '%Y-%m-%d' ) } : $today + 90 * 86400;
-            return $x->{tool}->text_result( 'through must be a real date, YYYY-MM-DD.', 1 ) unless $through && $through->ymd eq ( $args->{through} // $through->ymd );
-            my $days = int( ( Time::Piece->strptime( $through->ymd, '%Y-%m-%d' ) - Time::Piece->strptime( $today->ymd, '%Y-%m-%d' ) )->days );
-            return $x->{tool}->text_result( 'through must not be before today.', 1 ) if $days < 0;
-            return $x->{tool}->text_result( 'through may be at most 366 days ahead.', 1 ) if $days > 366;
+            my ( $first, $last ) = Registry::DAO::AdminDashboard->local_today_range( $x->{db} );    # the studio's own todays, not the server's
+            my $date = sub ($d) { my $t = eval { Time::Piece->strptime( $d, '%Y-%m-%d' ) }; $t && $t->ymd eq $d ? $t : undef };
+            my $through = defined $args->{through} ? $date->( $args->{through} ) : $date->($last) + 90 * 86400;
+            return $x->{tool}->text_result( 'through must be a real date, YYYY-MM-DD.', 1 ) unless $through;
+            return $x->{tool}->text_result( 'through must not be before today.', 1 ) if $through < $date->($first);
+            return $x->{tool}->text_result( 'through may be at most 366 days ahead.', 1 ) if $through > $date->($last) + 366 * 86400;
             return { resources => Registry::DAO::AdminDashboard->capacity_and_pricing( $x->{db}, through => $through->ymd, finances => $x->{finances} ? 1 : 0 ) };
         },
     );

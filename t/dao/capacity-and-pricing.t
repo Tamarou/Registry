@@ -28,7 +28,7 @@ my $made    = 0;
 
 sub days ( $from, $count = 2 ) { [ map { days_from_now($_) } $from .. $from + $count - 1 ] }
 
-sub rows () { +{ map { ( $_->{resource_id} => $_ ) } Registry::DAO::AdminDashboard->capacity_and_pricing( $db, through => $THROUGH )->@* } }
+sub rows () { +{ map { ( $_->{resource_id} => $_ ) } Registry::DAO::AdminDashboard->capacity_and_pricing( $db, through => $THROUGH, finances => 1 )->@* } }
 
 my $filler = Test::Registry::Fixtures::create_user( $db, { username => 'cp_filler' } );
 my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'cp_parent' } );
@@ -149,7 +149,9 @@ subtest 'past and unpublished sessions are not' => sub {
     my $past = make_session( $db, days => days( -5, 2 ), capacity => 3 );
     my $far  = make_session( $db, days => days( 90, 2 ), capacity => 3 );
     my $draft = make_session( $db, days => days(25), capacity => 3, status => 'draft' );
-    my $today = make_session( $db, days => days(0), capacity => 3, start => '00:00', minutes => 1 );
+    # Its first day is today at the location and it began at 00:00 there, whatever the server's zone.
+    my $ny_today = $db->query( q{SELECT (now() AT TIME ZONE 'America/New_York')::date::text} )->array->[0];
+    my $today = make_session( $db, days => [$ny_today], capacity => 3, start => '00:00', minutes => 1 );
     session_offer( $db, $_ ) for $past, $far, $draft, $today;
     my $got = rows();
     ok !$got->{ $past->id }, 'a session whose first day is before today';
@@ -158,6 +160,14 @@ subtest 'past and unpublished sessions are not' => sub {
     ok !$got->{ $today->id }, 'one that has already begun';
     my $edge = make_session( $db, days => days(60), capacity => 3 );
     ok rows()->{ $edge->id }, 'a first day on through itself is in';
+};
+
+subtest 'money is left out unless asked for, and local today is the studio\'s' => sub {
+    my @plain = Registry::DAO::AdminDashboard->capacity_and_pricing( $db, through => $THROUGH )->@*;
+    ok @plain && !grep( { exists $_->{prices} } @plain ), 'no prices key by default';
+    my ( $min, $max ) = Registry::DAO::AdminDashboard->local_today_range($db);
+    ok $min le $max, 'an earliest and a latest local today';
+    is $min, $db->query( q{SELECT min((now() AT TIME ZONE time_zone)::date)::text FROM locations} )->array->[0], 'read from the locations\' zones';
 };
 
 done_testing;
