@@ -59,6 +59,20 @@ my @occ     = map {
 } [ 3, 4 ], [ 5, 6 ];
 my ( $pay4, $kid4 ) = family_with_child($db);
 book_child( $db, $occ[0], session_offer( $db, $occ[0] ), $pay4->id, $kid4->id );
+# One child in line for the first occurrence.
+$db->update( 'resources', { waitlist => { -json => { kind => 'queue', offer_hold_hours => 24 } } }, { id => $occ[0]->id } );
+my ( $pay5, $kid5 ) = family_with_child($db);
+Registry::DAO::WaitlistEntry->join( $db, { resource_id => $occ[0]->id, family_member_id => $kid5->id, payer_user_id => $pay5->id } );
+# An offer buying only the current session, another program's resource.
+Registry::DAO::Offer->create( $db, { name => 'Elsewhere Offer' } )->draft( $db, offer_terms( $current->id, price_cents => 4400 ) )->publish($db);
+# Auckland classes near its midnight: one at 23:50 on its date today, one at 00:10 on its tomorrow.
+my $akl = Test::Registry::Fixtures::create_location( $db, { name => 'Auckland room', slug => 'auckland-room', time_zone => 'Pacific/Auckland' } );
+for my $c ( [ 'Auckland Today', 0, '23:50' ], [ 'Auckland Tomorrow', 1, '00:10' ] ) {
+    my $proj = Test::Registry::Fixtures::create_project( $db, { name => $c->[0], slug => lc( $c->[0] =~ s/ /-/gr ) } );
+    my $ev = $db->insert( 'events', { project_id => $proj->id, teacher_id => $teacher->id, location_id => $akl->id, duration => 30, capacity => 3, status => 'published',
+        time => \[ q{(((now() AT TIME ZONE 'Pacific/Auckland')::date + ?::int + ?::time) AT TIME ZONE 'Pacific/Auckland')}, $c->[1], $c->[2] ] }, { returning => 'id' } )->hash->{id};
+    Registry::DAO::Resource->for_occurrence( $db, $ev );
+}
 
 my $m = Test::Registry::Mojo->new('Registry');
 $m->ua->max_redirects(0);
@@ -74,7 +88,7 @@ sub programs ( $at, $args = {} ) { tool( 'list_programs', $at, $args )->{result}
 sub named ( $list, $name ) { ( grep { $_->{program_name} eq $name } @$list )[0] }
 sub names ( $r ) { [ map { $_->{program_name} } $r->{structuredContent}{programs}->@* ] }
 
-subtest 'list_programs agrees with the dashboard\'s program overview' => sub {
+subtest 'staff with finances get program_overview\'s programs and revenue' => sub {
     for my $range (qw( current upcoming all )) {
         my $r = programs( $admin_at, { range => $range } );
         ok !$r->{isError}, "$range answered" or diag explain $r;
@@ -109,11 +123,20 @@ subtest 'in-studio classes are listed with their occurrences\' capacity and fill
         my $c = named( programs( $admin_at, { range => $range } )->{structuredContent}{classes}, 'Probe Class' );
         ok $c, "$range lists the class" or next;
         is_deeply [ @$c{qw( occurrence_count total_capacity filled waitlist_count earliest_start latest_start program_status )} ],
-            [ 2, 10, 1, 0, day(3), day(5), $klass->status // 'draft' ], "$range: its two occurrences, seats and dates";
+            [ 2, 10, 1, 1, day(3), day(5), $klass->status // 'draft' ], "$range: its two occurrences, seats and dates";
     }
     ok !named( programs( $admin_at, { range => 'current' } )->{structuredContent}{classes}, 'Probe Class' ), 'no occurrence today, so not current';
     is_deeply programs($admin_at)->{structuredContent}{classes}, Mojo::JSON::decode_json( Mojo::JSON::encode_json( Registry::DAO::AdminDashboard->class_overview( $db, 'upcoming' ) ) ),
         'the default is the DAO\'s upcoming';
+};
+
+subtest 'a class is current or upcoming by its own zone\'s date' => sub {
+    my $akl_today = $db->query( q{SELECT (now() AT TIME ZONE 'Pacific/Auckland')::date::text} )->array->[0];
+    my %in = map { my $r = $_; ( $r => { map { $_->{program_name} => $_ } programs( $admin_at, { range => $r } )->{structuredContent}{classes}->@* } ) } qw( current upcoming all );
+    ok $in{current}{'Auckland Today'} && !$in{current}{'Auckland Tomorrow'}, 'current is the class on Auckland\'s date today';
+    ok $in{upcoming}{'Auckland Tomorrow'} && !$in{upcoming}{'Auckland Today'}, 'upcoming is the one on Auckland\'s tomorrow';
+    ok $in{all}{'Auckland Today'} && $in{all}{'Auckland Tomorrow'}, 'all has both';
+    is $in{current}{'Auckland Today'}{earliest_start}, $akl_today, 'dated in Auckland';
 };
 
 subtest 'plain staff get no revenue fields' => sub {
@@ -139,6 +162,7 @@ subtest 'get_program returns sessions, days, capacity, filled seats, waitlist an
     is_deeply [ sort keys %v ], [ sort $two_v2->id, $version->id ], 'only the published, unsuperseded versions';
     is_deeply [ @{ $v{ $two_v2->id } }{qw( version currency price_cents conditions )} ], [ 2, 'USD', 22200, ['family_holds_entitlement'] ], 'with price and conditions';
     my $plain = tool( 'get_program', $staff_at, { program_id => $id } )->{result};
+    ok !( grep { $_->{name} eq 'Elsewhere Offer' } $d->{offers}->@* ), 'an offer buying only another program\'s session is not listed';
     my ($po) = grep { $_->{name} eq 'Revised Offer' } $plain->{structuredContent}{offers}->@*;
     is_deeply [ @{ $po->{versions}[0] }{qw( offer_version_id version conditions )} ], [ $two_v2->id, 2, ['family_holds_entitlement'] ], 'plain staff still see the offers and their conditions';
     unlike Mojo::JSON::encode_json($plain), qr/price|cents|potential|revenue|currency/i, 'plain staff see no money field in get_program';
@@ -146,7 +170,7 @@ subtest 'get_program returns sessions, days, capacity, filled seats, waitlist an
     my $cid = $klass->id;
     my $c   = tool( 'get_program', $staff_at, { program_id => $cid } )->{result}{structuredContent};
     is_deeply [ map { [ @$_{qw( local_start time_zone capacity filled waitlist )} ] } $c->{occurrences}->@* ],
-        [ [ day(3) . 'T15:00', 'America/New_York', 4, 1, 0 ], [ day(5) . 'T15:00', 'America/New_York', 6, 0, 0 ] ], 'the occurrences';
+        [ [ day(3) . 'T15:00', 'America/New_York', 4, 1, 1 ], [ day(5) . 'T15:00', 'America/New_York', 6, 0, 0 ] ], 'the occurrences';
     is_deeply $c->{sessions}, [], 'and no sessions';
 };
 

@@ -289,30 +289,42 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     # pending or processing (their checkout may yet book it). $own_run, a run
     # id, leaves out that run's own seat, for the payer asking about it.
     method free_units ( $db, $own_run = undef ) {
+        return $capacity - $self->committed_units( $db, $own_run );
+    }
+
+    # How many units are spoken for, for each of @$ids at once: { id => count }, 0 for one with nothing. The one
+    # rule committed_units and free_units use, as one query: units held by entitlements in effect now or later,
+    # live holds, and the seat of an offered child whose hold ran out while their payment is still pending.
+    sub committed_units_for ( $class, $db, $ids, $own_run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        return {} unless @$ids;
         require Registry::PriceOps::Hold;
-        my $live    = Registry::PriceOps::Hold->live_sql('holds');
-        my $on_hold = $db->query( qq{
-            SELECT coalesce(sum(units), 0) FROM holds WHERE resource_id = ? AND $live
-        }, $id )->array->[0];
-        my $dead   = Registry::PriceOps::Hold->live_sql('h');
+        require Registry::DAO::Entitlement;
         require Registry::DAO::WaitlistEntry;
-        my $mine   = Registry::PriceOps::Hold->live_sql('l');    # the offered child's own line already counts its seat
-        my $paid   = Registry::DAO::WaitlistEntry->paying_sql('w');
-        my $paying = $db->query( qq{
-            SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
-             WHERE w.resource_id = ? AND w.state = 'offered' AND NOT $dead AND h.state <> 'converted' AND w.workflow_run_id IS DISTINCT FROM ?::uuid
-               AND NOT EXISTS (SELECT 1 FROM workflow_runs rr JOIN holds l
-                                 ON l.id::text = rr.data->'cart_holds'->>(w.family_member_id::text || ':' || w.resource_id::text)
-                                WHERE rr.id = w.workflow_run_id AND ($mine OR l.state = 'converted'))
-               AND $paid
-        }, $id, $own_run )->array->[0];
-        return $capacity - $self->held_units($db)->@* - $on_hold - $paying;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
+        my $live      = Registry::PriceOps::Hold->live_sql('holds');
+        my $dead      = Registry::PriceOps::Hold->live_sql('h');
+        my $mine      = Registry::PriceOps::Hold->live_sql('l');    # the offered child's own line already counts its seat
+        my $paid      = Registry::DAO::WaitlistEntry->paying_sql('w');
+        return { map { @$_ } $db->query( qq{
+            SELECT ids.id,
+                   (SELECT count(*) FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
+                     WHERE u.resource_id = ids.id AND $in_effect)
+                 + (SELECT coalesce(sum(units), 0) FROM holds WHERE resource_id = ids.id AND $live)
+                 + (SELECT count(*) FROM waitlist_entries w JOIN holds h ON h.id = w.hold_id
+                     WHERE w.resource_id = ids.id AND w.state = 'offered' AND NOT $dead AND h.state <> 'converted'
+                       AND w.workflow_run_id IS DISTINCT FROM ?::uuid
+                       AND NOT EXISTS (SELECT 1 FROM workflow_runs rr JOIN holds l
+                                         ON l.id::text = rr.data->'cart_holds'->>(w.family_member_id::text || ':' || w.resource_id::text)
+                                        WHERE rr.id = w.workflow_run_id AND ($mine OR l.state = 'converted'))
+                       AND $paid) AS committed
+              FROM unnest(?::uuid[]) AS ids(id)
+        }, $own_run, $ids )->arrays->each };
     }
 
     # How many units are spoken for: capacity less the free ones, so booked
     # units, live holds and offered seats being paid for all count.
-    method committed_units ($db) { $capacity - $self->free_units($db) }
+    method committed_units ( $db, $own_run = undef ) { $self->committed_units_for( $db, [$id], $own_run )->{$id} }
 
     # What a public visitor may take: the free units, or none while any child
     # waits in its line, so a freed seat goes to the queue's offer first.

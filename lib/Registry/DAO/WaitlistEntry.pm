@@ -155,10 +155,17 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     }
 
     # How many children are in line or offered a seat on the resource.
-    sub queued_count ( $class, $db, $resource_id ) {
+    sub queued_count ( $class, $db, $resource_id ) { $class->queued_counts( $db, [$resource_id] )->{$resource_id} }
+
+    # queued_count for each of @$ids at once: { id => count }, 0 for a resource nobody waits for.
+    sub queued_counts ( $class, $db, $ids ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{SELECT count(*) FROM waitlist_entries WHERE resource_id = ? AND state IN ('waiting', 'offered')},
-            $resource_id )->array->[0];
+        return {} unless @$ids;
+        return { map { @$_ } $db->query( q{
+            SELECT ids.id, count(w.id) FROM unnest(?::uuid[]) AS ids(id)
+              LEFT JOIN waitlist_entries w ON w.resource_id = ids.id AND w.state IN ('waiting', 'offered')
+             GROUP BY ids.id
+        }, $ids )->arrays->each };
     }
 
     # Moves it to $to, setting %$set, only from one of @$from and where %$where

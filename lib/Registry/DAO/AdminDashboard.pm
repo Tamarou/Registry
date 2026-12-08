@@ -159,7 +159,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # Every session (a resource whose days are events) with what the screens read of it: its program, the
     # location and zone of its first day, its first and last day as local dates (each day in its own zone), today's
     # local date there, its status from its days, the seats held now and the children still in its line.
-    sub _sessions ( $class, $db ) {
+    sub _sessions ( $class, $db, $project_id = undef ) {
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return $db->query( qq{
             SELECT r.id, r.name, r.capacity, d.project_id AS program_id, p.name AS program_name, p.status AS program_status,
@@ -182,13 +182,14 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                    WHERE ev.session_resource_id = r.id
               ) d ON d.first_day IS NOT NULL
               JOIN projects p ON p.id = d.project_id
+             WHERE ?::uuid IS NULL OR d.project_id = ?
              ORDER BY d.first_day, r.name, r.id
-        } )->hashes->to_array;
+        }, ( $project_id ) x 2 )->hashes->to_array;
     }
 
     # Every in-studio occurrence (a resource that is one event) with its program, its local date (first_day,
     # in its location's zone) and today's local date there.
-    sub _occurrences ( $class, $db ) {
+    sub _occurrences ( $class, $db, $project_id = undef ) {
         return $db->query( q{
             SELECT r.id, r.name, r.capacity, ev.project_id AS program_id, p.name AS program_name, p.status AS program_status,
                    l.time_zone, to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD"T"HH24:MI') AS local_start,
@@ -198,8 +199,9 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
               JOIN events ev ON ev.id = r.event_id
               JOIN locations l ON l.id = ev.location_id
               JOIN projects p ON p.id = ev.project_id
+             WHERE ?::uuid IS NULL OR ev.project_id = ?
              ORDER BY ev.time, r.name, r.id
-        } )->hashes->to_array;
+        }, ( $project_id ) x 2 )->hashes->to_array;
     }
 
     # Today's local date at the studio's locations, the earliest and the latest: ( $min, $max ) as 'YYYY-MM-DD'. With
@@ -226,12 +228,15 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
             push @order, $o->{program_id} unless $program{ $o->{program_id} };
             push @{ $program{ $o->{program_id} } }, $o;
         }
+        my @ids    = map { $_->{id} } map { @$_ } values %program;
+        my $filled = Registry::DAO::Resource->committed_units_for( $db, \@ids );
+        my $queued = Registry::DAO::WaitlistEntry->queued_counts( $db, \@ids );
         return [ map {
             my @occ = $program{$_}->@*;
             +{ program_id => $_, program_name => $occ[0]{program_name}, program_status => $occ[0]{program_status} // 'draft',
                occurrence_count => scalar @occ, total_capacity => sum0( map { $_->{capacity} // 0 } @occ ),
-               filled => sum0( map { Registry::DAO::Resource->find( $db, { id => $_->{id} } )->committed_units($db) } @occ ),
-               waitlist_count => sum0( map { Registry::DAO::WaitlistEntry->queued_count( $db, $_->{id} ) } @occ ),
+               filled => sum0( map { $filled->{ $_->{id} } } @occ ),
+               waitlist_count => sum0( map { $queued->{ $_->{id} } } @occ ),
                earliest_start => ( sort map { $_->{first_day} } @occ )[0], latest_start => ( sort map { $_->{first_day} } @occ )[-1] }
         } sort { $program{$a}[0]{program_name} cmp $program{$b}[0]{program_name} || $a cmp $b } @order ];
     }
@@ -244,10 +249,18 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         my $finances = $o{finances} // 0;
         my $p = $db->select( 'projects', [qw( id name status )], { id => $project_id } )->hash or return undef;
-        my $seats = sub ($r) { ( filled => Registry::DAO::Resource->find( $db, { id => $r->{id} } )->committed_units($db),
-                                 waitlist => Registry::DAO::WaitlistEntry->queued_count( $db, $r->{id} ) ) };
-        my @sessions    = grep { $_->{program_id} eq $p->{id} } $class->_sessions($db)->@*;
-        my @occurrences = grep { $_->{program_id} eq $p->{id} } $class->_occurrences($db)->@*;
+        my @sessions    = $class->_sessions( $db, $p->{id} )->@*;
+        my @occurrences = $class->_occurrences( $db, $p->{id} )->@*;
+        my @ids         = map { $_->{id} } @sessions, @occurrences;
+        my $filled      = Registry::DAO::Resource->committed_units_for( $db, \@ids );
+        my $queued      = Registry::DAO::WaitlistEntry->queued_counts( $db, \@ids );
+        my $seats       = sub ($r) { ( filled => $filled->{ $r->{id} }, waitlist => $queued->{ $r->{id} } ) };
+        my %days;
+        push $days{ $_->[0] }->@*, $_->[1] for $db->query( q{
+            SELECT ev.session_resource_id, to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') FROM events ev
+              JOIN locations l ON l.id = ev.location_id WHERE ev.session_resource_id = ANY(?::uuid[]) ORDER BY ev.time, ev.id
+        }, [ map { $_->{id} } @sessions ] )->arrays->each;
+        my %offer_name;
         my $at = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
         my %version;
         for my $r ( @sessions, @occurrences ) {
@@ -256,7 +269,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         my %offer;
         push $offer{ $_->offer_id }->@*, $_ for sort { $a->version <=> $b->version } values %version;
         my @offers = sort { $a->{name} cmp $b->{name} || $a->{offer_id} cmp $b->{offer_id} } map {
-            +{ offer_id => $_, name => Registry::DAO::Offer->find( $db, { id => $_ } )->name,
+            +{ offer_id => $_, name => $offer_name{$_} //= Registry::DAO::Offer->find( $db, { id => $_ } )->name,
                versions => [ map { +{ offer_version_id => $_->id, version => $_->version,
                                       ( $finances ? ( currency => uc $_->currency, price_cents => $_->price_cents ) : () ),
                                       conditions => [ map { $_->{kind} } $_->conditions->@* ] } } $offer{$_}->@* ] }
@@ -266,10 +279,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
             sessions => [ map {
                 my $r = $_;
                 +{ resource_id => $r->{id}, name => $r->{name}, first_day => $r->{first_day}, last_day => $r->{last_day},
-                   days => $db->query( q{
-                       SELECT to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') FROM events ev
-                         JOIN locations l ON l.id = ev.location_id WHERE ev.session_resource_id = ? ORDER BY ev.time, ev.id
-                   }, $r->{id} )->arrays->map( sub { $_->[0] } )->to_array,
+                   days => $days{ $r->{id} } // [],
                    capacity => $r->{capacity}, $seats->($r) }
             } @sessions ],
             occurrences => [ map {
