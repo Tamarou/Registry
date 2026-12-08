@@ -61,6 +61,14 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         return $row ? $class->new( $row->%* ) : undef;
     }
 
+    # The person behind any token row with this plaintext, whatever its state. For counting requests only; it authenticates nothing.
+    sub owner_of ( $class, $db, $plaintext ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return undef unless defined $plaintext && !ref $plaintext;
+        my $row = $db->query( 'SELECT user_id FROM oauth_tokens WHERE token_hash = ?', sha256_hex($plaintext) )->hash;
+        return $row ? $row->{user_id} : undef;
+    }
+
     # Every path that issues into or revokes a grant takes this first, so none acts on a snapshot a rival is about to outdate.
     # It is held to the end of the transaction, so the caller must be in one.
     sub lock_grant ( $class, $db, $grant_id ) {

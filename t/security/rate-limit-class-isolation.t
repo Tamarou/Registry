@@ -51,6 +51,8 @@ sub new {
 sub req { Fake::Request->new( $_[0]->{path} ) }
 sub tx  { Fake::Tx->new( $_[0]->{ip} ) }
 sub res { Fake::Response->new }
+sub session { undef }    # nobody is signed in
+sub stash   { my ($self, $k, $v) = @_; $self->{stash}{$k} = $v if @_ > 2; $self->{stash}{$k} }
 sub render   { my ($self, %args) = @_; $self->{rendered_status} = $args{status}; }
 sub rendered { my ($self, $status) = @_; $self->{rendered_status} //= $status; }
 sub was_limited { ($_[0]->{rendered_status} // 0) == 429 }

@@ -1,4 +1,4 @@
-# ABOUTME: Rate limiting middleware for Registry, using a fixed window counter per IP/user.
+# ABOUTME: Rate limiting middleware for Registry, using a fixed window counter per IP, or per person once authenticated.
 # ABOUTME: In-memory counters reset on server restart (acceptable for MVP; use Redis for multi-process).
 
 use 5.42.0;
@@ -39,6 +39,8 @@ our @EXCLUDED_PREFIXES = qw(
 
 our $AUTH_LIMIT      = 10;   # requests per window
 our $GENERAL_LIMIT   = 100;  # requests per window
+our $AUTHENTICATED_LIMIT  = 300;  # per person per window, once the credential is verified
+our $BAD_CREDENTIAL_LIMIT = 100;  # unknown credentials per address per window
 our $WINDOW_SECONDS  = 60;   # sliding window duration
 
 # Per-instance counter store: { "$key" => { count => N, window_start => epoch } }
@@ -136,7 +138,11 @@ sub around_dispatch ($class_or_self, $next, $c) {
     return $next->() unless $class_or_self->limited($c);
 }
 
-# Renders the 429 and returns true when $c is over its limit.
+# Renders the 429 and returns true when $c is over its limit. A request that
+# carries a credential (a bearer token or a session) is not counted here: who it
+# is can only be known once the auth hook has run, so limited_after_auth counts
+# it. Here it is only refused when its address has used up the unknown-credential
+# budget, which is checked before any lookup.
 sub limited ($class_or_self, $c) {
     # Bypass entirely in E2E/test environments, where many requests share one
     # client IP against a single long-lived app instance and would otherwise trip
@@ -158,11 +164,50 @@ sub limited ($class_or_self, $c) {
     # the auth limit.
     my $class = $limit == $AUTH_LIMIT ? 'auth' : 'general';
 
-    my %result = $class_or_self->check("$class:$key", $limit);
+    if ( $class eq 'general'
+        && ( ( $c->req->headers->header('Authorization') // '' ) =~ /^Bearer\s/i || $c->session('user_id') ) )
+    {
+        my $retry = $class_or_self->_exhausted("badcred:$key", $BAD_CREDENTIAL_LIMIT);
+        return $retry ? $class_or_self->_refuse($c, $retry) : 0;
+    }
 
+    $c->stash('rate_limit.counted' => 1);
+    return $class_or_self->_count_or_refuse($c, "$class:$key", $limit);
+}
+
+# Counts a request that limited deferred, now that the auth hook has said who it
+# is: against its person, against its address's unknown-credential budget, or
+# (a session cookie naming no live user) against its address like anyone else.
+# A request already rendered, such as the bearer path's 401, is counted all the
+# same, and nothing is rendered over it.
+sub limited_after_auth ($class_or_self, $c) {
+    return 0 if $ENV{REGISTRY_RATE_LIMIT_DISABLED};
+    return 0 if $c->stash('rate_limit.counted') || $class_or_self->_is_excluded( $c->req->url->path->to_string );
+
+    my $ip = $class_or_self->_request_key($c);
+    my ( $key, $limit ) =
+          defined $c->stash('rate_limit.person')   ? ( 'person:' . $c->tenant . ':' . $c->stash('rate_limit.person'), $AUTHENTICATED_LIMIT )
+        : $c->stash('rate_limit.bad_credential')   ? ( "badcred:$ip", $BAD_CREDENTIAL_LIMIT )
+        :                                            ( "general:$ip", $GENERAL_LIMIT );
+    $c->stash('rate_limit.counted' => 1);
+    return $class_or_self->_count_or_refuse($c, $key, $limit);
+}
+
+sub _count_or_refuse ($class_or_self, $c, $key, $limit) {
+    my %result = $class_or_self->check($key, $limit);
     return 0 if $result{allowed};
+    return $class_or_self->_refuse($c, $result{retry_after});
+}
 
-    my $retry_after = $result{retry_after};
+# Seconds until the window ends when $key has used its whole budget, else 0. Counts nothing.
+sub _exhausted ($self, $key, $limit) {
+    my $entry = $self->{_counters}{$key} or return 0;
+    my $left  = $WINDOW_SECONDS - ( time() - $entry->{window_start} );
+    return $left > 0 && $entry->{count} >= $limit ? $left : 0;
+}
+
+sub _refuse ($class_or_self, $c, $retry_after) {
+    return 1 if $c->stash('mojo.finished');    # a 401 is already on its way; keep it
 
     $c->res->headers->header('Retry-After' => $retry_after);
 

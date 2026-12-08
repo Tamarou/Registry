@@ -501,7 +501,7 @@ class Registry :isa(Mojolicious) {
         # everything reading $user->{role} reads the per-tenant answer.
         # Filled after the stash is set because tenant_role asks it.
         my $stash_user = sub ($c, $stashed) {
-            $c->stash( current_user => $stashed );
+            $c->stash( current_user => $stashed, 'rate_limit.person' => $stashed->{id} );
             $stashed->{role} = $c->tenant_role // '';
             return $stashed;
         };
@@ -538,6 +538,9 @@ class Registry :isa(Mojolicious) {
                             my $tenant   = Registry::DAO::Tenant->find( $registry->db, { slug => $c->tenant } );
                             my $dao      = $c->dao;    # held: the handle dies with its DAO. Tokens live in the tenant's schema.
                             my $oauth    = $tenant && Registry::DAO::OAuthToken->authenticate( $dao->db, $token, $tenant->id );
+                            # Counted against the person behind the token, live or not; only an unknown one is the address's.
+                            my $owner = $oauth ? $oauth->user_id : Registry::DAO::OAuthToken->owner_of( $dao->db, $token );
+                            $c->stash( defined $owner ? ( 'rate_limit.person' => $owner ) : ( 'rate_limit.bad_credential' => 1 ) );
                             my $user     = $oauth  && Registry::DAO::User->find( $dao->db, { id => $oauth->user_id } );
                             my $stashed  = $user   && $user_to_stash->( $user, oauth_token => $oauth );
                             $stash_user->( $c, $stashed ) if $stashed;
@@ -546,6 +549,7 @@ class Registry :isa(Mojolicious) {
                         require Registry::DAO::ApiKey;
                         my $dao = $c->dao;
                         my $api_key = Registry::DAO::ApiKey->find_by_plaintext($dao->db, $token);
+                        $c->stash( $api_key ? ( 'rate_limit.person' => $api_key->user_id ) : ( 'rate_limit.bad_credential' => 1 ) );
 
                         if ($api_key && !$api_key->is_expired) {
                             my $user = Registry::DAO::User->find($dao->db, { id => $api_key->user_id });
@@ -1029,13 +1033,17 @@ class Registry :isa(Mojolicious) {
         # before any before_dispatch hook (auth, CSRF, redirects) or route runs.
         # Webhooks and the asset paths public/ is served at are excluded (see
         # Registry::Middleware::RateLimit). Auth endpoints (login, signup, etc.)
-        # are limited to 10 req/min per IP; all others to 100 req/min per IP.
+        # are limited to 10 req/min per IP; anonymous requests to 100 req/min per IP.
+        # A request carrying a credential is not counted up front: it passes the
+        # auth hook first, and the before_dispatch below, registered after it,
+        # counts it against its person (300 req/min), or its address if unknown.
         my $rate_limiter = Registry::Middleware::RateLimit->new;
         $self->hook(
             around_dispatch => sub ($next, $c) {
                 $rate_limiter->around_dispatch($next, $c);
             }
         );
+        $self->hook( before_dispatch => sub ($c) { $rate_limiter->limited_after_auth($c) } );
 
         # Canonical domain redirect: if the tenant has a canonical domain and the
         # request arrived on a different host, redirect with 301. The per-request
