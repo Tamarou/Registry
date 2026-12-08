@@ -41,6 +41,10 @@ our $AUTH_LIMIT      = 10;   # requests per window
 our $GENERAL_LIMIT   = 100;  # requests per window
 our $AUTHENTICATED_LIMIT  = 300;  # per person per window, once the credential is verified
 our $BAD_CREDENTIAL_LIMIT = 100;  # unknown credentials per address per window
+# Every credential-bearing request from one address, whoever it names: the ceiling a
+# flood of expired or revoked tokens meets, since those count against their owner, not the address.
+# perigrin's ruling, 2026-12-08.
+our $CREDENTIAL_IP_LIMIT  = 1000;
 our $WINDOW_SECONDS  = 60;   # sliding window duration
 
 # Per-instance counter store: { "$key" => { count => N, window_start => epoch } }
@@ -168,7 +172,8 @@ sub limited ($class_or_self, $c) {
         && ( ( $c->req->headers->header('Authorization') // '' ) =~ /^Bearer\s/i || $c->session('user_id') ) )
     {
         my $retry = $class_or_self->_exhausted("badcred:$key", $BAD_CREDENTIAL_LIMIT);
-        return $retry ? $class_or_self->_refuse($c, $retry) : 0;
+        return $class_or_self->_refuse($c, $retry) if $retry;
+        return $class_or_self->_count_or_refuse($c, "credip:$key", $CREDENTIAL_IP_LIMIT);
     }
 
     $c->stash('rate_limit.counted' => 1);

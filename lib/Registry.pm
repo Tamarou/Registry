@@ -527,7 +527,13 @@ class Registry :isa(Mojolicious) {
                         # An OAuth token authenticates /mcp and nothing else. On /mcp a token that fails
                         # leaves the request anonymous, so the SDK answers with its resource_metadata challenge.
                         # Any other bearer at /mcp is anonymous too, so it gets the same challenge.
-                        return if !( $token =~ /\Aro[acr]_/ ) && $c->req->url->path->to_route eq '/mcp';
+                        if ( !( $token =~ /\Aro[acr]_/ ) && $c->req->url->path->to_route eq '/mcp' ) {
+                            # Only counted: a key never authenticates here, but a wrong one still has an owner or has none.
+                            require Registry::DAO::ApiKey;
+                            my $key = Registry::DAO::ApiKey->find_by_plaintext( $c->dao->db, $token );
+                            $c->stash( $key ? ( 'rate_limit.person' => $key->user_id ) : ( 'rate_limit.bad_credential' => 1 ) );
+                            return;
+                        }
                         if ( $token =~ /\Aro[acr]_/ ) {
                             return $c->render(
                                 json   => { error => 'This token is only accepted at /mcp' },
@@ -1050,6 +1056,9 @@ class Registry :isa(Mojolicious) {
         # DB query is an accepted trade-off (see spec); the index keeps it fast.
         $self->hook(
             before_dispatch => sub ($c) {
+                # Something earlier has answered (a post-auth 429); a redirect must not replace it.
+                return if $c->stash('mojo.finished');
+
                 my $path = $c->req->url->path;
 
                 # Skip webhook, health check, and static asset paths

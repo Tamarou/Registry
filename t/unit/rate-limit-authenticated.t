@@ -13,6 +13,7 @@ use Digest::SHA qw( sha256_hex );
 use Registry;
 use Registry::DAO::ApiKey;
 use Registry::DAO::OAuthToken;
+use Registry::DAO::Tenant;
 use Registry::Middleware::RateLimit;
 
 local $ENV{REGISTRY_BASE_DOMAINS} = 'localhost';
@@ -88,7 +89,7 @@ subtest 'an expired or revoked token counts against its person, not the address'
     mcp_ok( $k, $tok{finance_staff} );
 };
 
-subtest 'unknown tokens are counted per address and then refused before lookup' => sub {
+subtest 'unknown tokens are counted per address, and a good token from a spent address is refused' => sub {
     local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
     my $t = fresh();
     my @bad = grep { status_of( $t, 'roa_' . 'x' x 43 ) != 401 } 1 .. $BAD;
@@ -119,6 +120,70 @@ subtest 'anonymous requests keep the per-address limit' => sub {
     my @bad = grep { code_of( $t, '/health' ) != 200 } 1 .. $GENERAL;
     is scalar @bad, 0, 'each is counted once, so all of the budget is served';
     $t->get_ok('/health')->status_is(429);
+};
+
+# Small budgets: the limiter's limits are package variables, and the counters live on each fresh app.
+sub with_limits ( %v ) {
+    no strict 'refs';
+    my @undo = map { my $n = "Registry::Middleware::RateLimit::$_"; my $old = $$n; $$n = $v{$_}; [ $n, $old ] } keys %v;
+    return Scope::Guard->new( sub { ${ $_->[0] } = $_->[1] for @undo } );
+}
+{ package Scope::Guard; sub new ($c, $cb) { bless { cb => $cb }, $c } sub DESTROY ($s) { $s->{cb}->() } }
+
+subtest 'credentialed requests have a per-address ceiling, whatever the token' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    local $ENV{MOJO_REVERSE_PROXY} = 1;    # so X-Forwarded-For names the peer, as behind Render
+    my $g = with_limits( CREDENTIAL_IP_LIMIT => 6 );
+    my $t = fresh();
+    my %ip = ( 'X-Forwarded-For' => '203.0.113.5' );
+    my @bad = grep { ( mcp( $t, $h, $tok{revoked}, 'tools/list', {}, \%ip ), $t->tx->res->code )[1] != 401 } 1 .. 6;
+    is scalar @bad, 0, 'a revoked token is refused 401 up to the ceiling';
+    mcp( $t, $h, $tok{revoked}, 'tools/list', {}, \%ip );
+    is $t->tx->res->code, 429, 'then 429 at once';
+    ok $t->tx->res->headers->header('Retry-After'), 'with Retry-After';
+    mcp( $t, $h, $tok{admin}, 'tools/list', {}, { 'X-Forwarded-For' => '203.0.113.6' } );
+    is $t->tx->res->code, 200, 'the same owner from another address is served';
+};
+
+subtest 'a non-OAuth bearer at /mcp is counted like any other credential' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    my $g = with_limits( BAD_CREDENTIAL_LIMIT => 4, AUTHENTICATED_LIMIT => 4 );
+    my $t = fresh();
+    my @bad = grep { status_of( $t, 'rk_live_' . 'z' x 43 ) != 401 } 1 .. 4;
+    is scalar @bad, 0, 'an unknown key is refused 401';
+    is status_of( $t, $tok{finance_staff} ), 429, 'and counted against the address';
+
+    my $k = fresh();
+    my @badk = grep { status_of( $k, $expired_key ) != 401 } 1 .. 4;
+    is scalar @badk, 0, 'a known key is refused 401';
+    is status_of( $k, $tok{staff} ), 429, 'and counted against its owner';
+    is status_of( $k, $tok{finance_staff} ), 200, 'not against the address';
+};
+
+subtest 'a session over its person\'s budget gets 429, and another person on the address does not' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    my $g = with_limits( AUTHENTICATED_LIMIT => 5 );
+    my $t = fresh();
+    authenticate_as( $t, $p->{admin} );
+    code_of( $t, '/admin/connections' );    # the first request is the one that signs the session in
+    my @bad = grep { code_of( $t, '/admin/connections' ) != 200 } 1 .. 5;
+    is scalar @bad, 0, 'five requests are served';
+    is code_of( $t, '/admin/connections' ), 429, 'the sixth is refused';
+    mcp_ok( $t, $tok{staff} );
+};
+
+subtest 'a post-auth 429 survives the canonical-domain redirect' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    my $g = with_limits( AUTHENTICATED_LIMIT => 2 );
+    my $c = connector_tenant( $dao, 'canonrl' );
+    Registry::DAO::Tenant->find( $dao->db, { slug => 'canonrl' } )->update_canonical_domain( $dao->db, 'canonrl.example' );
+    my ( undef, $key ) = Registry::DAO::ApiKey->generate( $dao->connect_schema('canonrl')->db, { user_id => $c->{admin}->id, name => 'k' } );
+    my $t = fresh();
+    my %h = ( Host => 'canonrl.localhost', Authorization => "Bearer $key" );
+    is $t->ua->get( '/admin/connections' => \%h )->res->code, 301, 'under the limit the redirect applies' for 1 .. 2;
+    my $res = $t->ua->get( '/admin/connections' => \%h )->res;
+    is $res->code, 429, 'over it, the 429 stands';
+    ok $res->headers->header('Retry-After'), 'with Retry-After';
 };
 
 done_testing;
