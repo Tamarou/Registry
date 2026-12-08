@@ -13,6 +13,7 @@ use Time::Piece ();
 use Crypt::URandom qw( urandom );
 use Registry::DAO::MeteringEvent;
 use Registry::DAO::AdminDashboard;
+use Registry::DAO::Event;
 
 # Withheld from anyone who may not see the studio's money.
 our @MONEY = qw( revenue_summary booked_revenue outstanding_instalments );
@@ -186,6 +187,39 @@ sub register ( $class, $server ) {
         code         => sub ( $args, $x ) {
             return Registry::DAO::AdminDashboard->program_detail( $x->{db}, $args->{program_id}, finances => $x->{finances} ? 1 : 0 )
                 // $x->{tool}->text_result( 'No program with that id in this studio.', 1 );
+        },
+    );
+    tool(
+        $server,
+        name         => 'enrollment_trends',
+        description  => 'How many bookings were made for children over the last two weeks (by day), month or quarter (by week), counted by the day each was made at its own location: the dashboard\'s enrollment chart.',
+        input_schema => { type => 'object', properties => { period => { type => 'string', enum => [qw( week month quarter )] } }, required => ['period'] },
+        code         => sub ( $args, $x ) { Registry::DAO::AdminDashboard->get_enrollment_trends( $x->{db}, $args->{period} ) },
+    );
+    tool(
+        $server,
+        name        => 'waitlists',
+        description => 'The children in line for each session or class, the longest line first: how many are waiting, how many have been offered a place, and how many offers end within a day. Counts only: no child or parent is named.',
+        code        => sub ( $args, $x ) { { waitlists => Registry::DAO::AdminDashboard->waitlist_counts( $x->{db} ) } },
+    );
+    tool(
+        $server,
+        name         => 'upcoming_events',
+        description  => 'The events on local dates from-to inclusive (at most 92 days), each dated and timed in its own location\'s zone, with its capacity and how many children are on its register.',
+        input_schema => {
+            type       => 'object',
+            properties => {
+                from => { type => 'string', pattern => $DATE, description => 'First local date, YYYY-MM-DD, inclusive.' },
+                to   => { type => 'string', pattern => $DATE, description => 'Last local date, YYYY-MM-DD, inclusive.' },
+            },
+            required => [qw( from to )],
+        },
+        code => sub ( $args, $x ) {
+            my ( $from, $to ) = map { my $t = eval { Time::Piece->strptime( $args->{$_}, '%Y-%m-%d' ) }; $t && $t->ymd eq $args->{$_} ? $t : undef } qw( from to );
+            return $x->{tool}->text_result( 'from and to must be real dates, YYYY-MM-DD.', 1 ) unless $from && $to;
+            return $x->{tool}->text_result( 'from must not be after to.', 1 ) if $from > $to;
+            return $x->{tool}->text_result( 'The range may cover at most 92 days.', 1 ) if ( $to - $from )->days > 91;
+            return { events => Registry::DAO::Event->in_range( $x->{db}, $from->ymd, $to->ymd ) };
         },
     );
 }

@@ -271,9 +271,36 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         die "not a date: $date\n" unless $date =~ /\A\d{4}-\d\d-\d\d\z/;
 
-        my $results = $db->query(qq{
+        my $results = $class->_events_between($db, $date, $date);
+        delete $_->{local_date} for @$results;
+
+        for my $event (@$results) {
+            $event->{attendance_status} =
+                  $event->{attendance_taken} > 0       ? 'completed'
+                : !$event->{has_register}              ? 'no_register'
+                : $event->{start_time} < time()        ? 'missing'
+                :                                        'pending';
+        }
+
+        return $results;
+    }
+
+    # Events on local dates $from to $to inclusive, each dated in its own location's zone:
+    # [ { event_id, local_date, local_start, local_end, time_zone, event_name, session_name, program_name,
+    # location_name, capacity, filled } ], by date and then start. filled is the children on its register (the roster's rule).
+    sub in_range($class, $db, $from, $to) {
+        $db = $db->db if $db isa Registry::DAO;
+        /\A\d{4}-\d\d-\d\d\z/ or die "not a date\n" for $from, $to;
+        return [ map { +{ $_->%{qw( event_id local_date local_start local_end time_zone event_name session_name program_name location_name capacity )},
+                          filled => $_->{enrolled_count} } } $class->_events_between($db, $from, $to)->@* ];
+    }
+
+    # The events on local dates $from to $to inclusive with what the day's list and in_range both read, by local date then start.
+    sub _events_between($class, $db, $from, $to) {
+        return $db->query(qq{
             SELECT
                 e.id AS event_id,
+                to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS local_date,
                 EXTRACT(EPOCH FROM e.time)::bigint AS start_time,
                 (EXTRACT(EPOCH FROM e.time) + e.duration * 60)::bigint AS end_time,
                 to_char(e.time AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS local_start,
@@ -294,19 +321,9 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
             JOIN projects p ON p.id = e.project_id
             LEFT JOIN resources rs ON rs.id = e.session_resource_id
             LEFT JOIN resources ro ON ro.event_id = e.id
-            WHERE (e.time AT TIME ZONE l.time_zone)::date = ?::date
-            ORDER BY e.time ASC
-        }, $date)->hashes->to_array;
-
-        for my $event (@$results) {
-            $event->{attendance_status} =
-                  $event->{attendance_taken} > 0       ? 'completed'
-                : !$event->{has_register}              ? 'no_register'
-                : $event->{start_time} < time()        ? 'missing'
-                :                                        'pending';
-        }
-
-        return $results;
+            WHERE (e.time AT TIME ZONE l.time_zone)::date BETWEEN ?::date AND ?::date
+            ORDER BY (e.time AT TIME ZONE l.time_zone)::date, e.time, e.id
+        }, $from, $to)->hashes->to_array;
     }
 
 }

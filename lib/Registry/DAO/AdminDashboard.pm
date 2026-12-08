@@ -484,22 +484,34 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
         return [ @full[ 0 .. ( $#full < 4 ? $#full : 4 ) ] ];
     }
 
-    # Get waitlist summary for admin dashboard
-    sub get_waitlist_summary($class, $db) {
+    # The children in line for each resource that has any: [ { program_name, resource_id, session_name, waiting,
+    # offered, expiring_soon } ], the longest line first. Children's entries only (as WaitlistEntry->resources_waiting):
+    # a studio-signup entry is held by a name and email, with no family member, and is never counted or read.
+    # expiring_soon is an offer whose hold ends within a day.
+    sub waitlist_counts($class, $db) {
         $db = $db->db if $db isa Registry::DAO;
         return $db->query( q{
-            SELECT r.name AS session_name,
-                   count(*) AS total_waiting,
-                   count(*) FILTER (WHERE w.state = 'offered') AS offers_pending,
+            SELECT p.name AS program_name, r.id AS resource_id, r.name AS session_name,
+                   count(*) FILTER (WHERE w.state = 'waiting') AS waiting,
+                   count(*) FILTER (WHERE w.state = 'offered') AS offered,
                    count(*) FILTER (WHERE w.state = 'offered' AND h.expires_at < now() + interval '1 day') AS expiring_soon
               FROM waitlist_entries w
               JOIN resources r ON r.id = w.resource_id
               LEFT JOIN holds h ON h.id = w.hold_id
-             WHERE w.state IN ('waiting', 'offered')
-             GROUP BY r.id, r.name
-             ORDER BY total_waiting DESC, r.name
-             LIMIT 10
+              LEFT JOIN projects p ON p.id = (SELECT ev.project_id FROM events ev
+                                               WHERE ev.session_resource_id = r.id OR ev.id = r.event_id
+                                               ORDER BY ev.time, ev.id LIMIT 1)
+             WHERE w.state IN ('waiting', 'offered') AND w.family_member_id IS NOT NULL
+             GROUP BY r.id, r.name, p.name
+             ORDER BY count(*) DESC, r.name, r.id
         } )->hashes->to_array;
+    }
+
+    # Get waitlist summary for admin dashboard: the ten longest lines of waitlist_counts.
+    sub get_waitlist_summary($class, $db) {
+        my @top = $class->waitlist_counts($db)->@*;
+        return [ map { +{ session_name => $_->{session_name}, total_waiting => $_->{waiting} + $_->{offered},
+                          offers_pending => $_->{offered}, expiring_soon => $_->{expiring_soon} } } @top[ 0 .. ( $#top < 9 ? $#top : 9 ) ] ];
     }
 
     # Get enrollment trends for charts: the bookings made for children, counted by the day each was made at its
