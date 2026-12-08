@@ -35,6 +35,13 @@ for my $spec ( [ 'America/Chicago', 4000, undef ], [ 'Pacific/Auckland', 2500, u
     push @made, [ paid_booking( $db, $s, session_offer( $db, $s ), $parent, $child, $cents, ends_at => '2099-01-01T00:00:00Z', ( $cur ? ( currency => $cur ) : () ) ) ];
 }
 refund_of( $db, $made[0][0], $made[0][1], 1000 );
+# A payment from last month, outside every range asked for below.
+{
+    my $s = make_session( $db, time_zone => 'America/Chicago', capacity => 20 );
+    my ( $parent, $child ) = family_with_child($db);
+    paid_booking( $db, $s, session_offer( $db, $s ), $parent, $child, 77700, ends_at => '2099-01-01T00:00:00Z',
+        completed_at => DateTime->now( time_zone => 'UTC' )->truncate( to => 'month' )->subtract( days => 3 )->iso8601 . 'Z' );
+}
 
 my $m = Test::Registry::Mojo->new('Registry');
 $m->ua->max_redirects(0);
@@ -59,7 +66,20 @@ subtest 'revenue_summary\'s current month agrees with the dashboard' => sub {
         Registry::DAO::AdminDashboard->get_overview_stats($db)->{monthly_revenue}, 'the same money';
     is_deeply [ @{$r->{structuredContent}}{qw( period from to )} ], [ 'month', $first, $end ], 'and it echoes the request';
     my ($usd) = grep { $_->{currency} eq 'USD' } $r->{structuredContent}{periods}[0]{collected}->@*;
-    ok $usd && $usd->{cents} >= 4000, 'collected is listed apart from refunds';
+    is $usd && $usd->{cents}, 4000 + 2500, 'collected is this month only, apart from refunds, and not last month\'s payment';
+};
+
+subtest 'a range starting mid-period returns only the money from that date on, and says so' => sub {
+    my ($tool) = grep { $_->{name} eq 'revenue_summary' } mcp( $m, $h, $admin_at, 'tools/list' )->{result}{tools}->@*;
+    like $tool->{description}, qr/first and last periods include only movements on dates inside from.to, so they may be partial/, 'the description says so';
+    my $r = tool( $admin_at, { period => 'month', from => '2031-03-10', to => '2031-03-31' } )->{result}{structuredContent};
+    is_deeply $r->{periods}, [], 'nothing in March 2031 yet';
+    my $day = DateTime->now( time_zone => 'America/Chicago' );
+    my $r2  = tool( $admin_at, { period => 'month', from => $day->ymd, to => $end } )->{result}{structuredContent};
+    my ($usd) = grep { $_->{currency} eq 'USD' } map { $_->{collected}->@* } $r2->{periods}->@*;
+    is $usd && $usd->{cents}, 4000 + 2500, 'a month from today keeps today\'s payments';
+    my $r3 = tool( $admin_at, { period => 'month', from => $day->clone->add( days => 1 )->ymd, to => $end } )->{result}{structuredContent};
+    ok !grep( { $_->{currency} eq 'USD' && $_->{cents} == 4000 } map { $_->{collected}->@* } $r3->{periods}->@* ), 'from tomorrow leaves today\'s Chicago payment out';
 };
 
 subtest 'a reversed or over-long range is a tool error with a sentence' => sub {

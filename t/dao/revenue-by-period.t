@@ -90,4 +90,29 @@ subtest 'monthly_revenue is the current month of revenue_by_period' => sub {
     is_deeply Registry::DAO::AdminDashboard->monthly_revenue($db), $net, 'the same figures';
 };
 
+subtest 'a refund near local midnight buckets by its local date' => sub {
+    my ( $e, $pay ) = booking( 5000, completed_at => '2032-02-01T15:00:00Z' );
+    refund_at( $e, $pay, 1234, '2032-03-01T05:30:00Z' );    # 23:30 CST on 29 Feb
+    my %by = map { $_->{period_start} => $_->{refunded} } ledger( period => 'day', from => '2032-02-28', to => '2032-03-02' )->@*;
+    is_deeply $by{'2032-02-29'}, [ money( USD => -1234 ) ], 'in the local day it happened';
+    ok !$by{'2032-03-01'}, 'not the UTC one';
+};
+
+subtest 'a day across a clock change is a local day' => sub {
+    # Chicago springs forward on 2031-03-09.
+    booking( 1, completed_at => '2031-03-09T06:30:00Z' );    # 00:30 CST Sun
+    booking( 2, completed_at => '2031-03-10T04:30:00Z' );    # 23:30 CDT Sun
+    booking( 4, completed_at => '2031-03-10T05:30:00Z' );    # 00:30 CDT Mon
+    my %d = map { $_->{period_start} => $_->{net}[0]{cents} } ledger( period => 'day', from => '2031-03-08', to => '2031-03-11' )->@*;
+    is_deeply \%d, { '2031-03-09' => 3, '2031-03-10' => 10004 }, 'Sunday holds 00:30 and 23:30, Monday the rest (and the 10000 of the first test)';
+};
+
+subtest 'pending and failed payments are excluded' => sub {
+    for my $status (qw( pending failed )) {
+        my ( $e, $pay ) = booking( 1000, completed_at => '2033-05-05T15:00:00Z' );
+        $db->query( q{UPDATE payments SET status = ? WHERE id = ?}, $status, $pay->id );
+    }
+    is_deeply ledger( period => 'month', from => '2033-05-01', to => '2033-05-31' ), [], 'nothing counted';
+};
+
 done_testing;

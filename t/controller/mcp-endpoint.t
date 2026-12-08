@@ -49,10 +49,7 @@ my $today  = DateTime->now( time_zone => 'America/New_York' )->ymd;
 }
 my $canon  = 'http://sacp.localhost/.well-known/oauth-protected-resource';
 
-# revenue_summary is real; this stand-in only covers it should the real one ever be absent (the real tool is what the filter is tested on).
 my $server = Registry::MCP->server;
-Registry::MCP::Tools::tool( $server, name => 'revenue_summary', description => 'test stand-in', code => sub ( $args, $x ) { { money => 1 } } )
-    unless grep { $_->name eq 'revenue_summary' } $server->tools->@*;
 
 my $m = Test::Registry::Mojo->new('Registry');
 $m->ua->max_redirects(0);
@@ -157,7 +154,8 @@ subtest 'plain staff are not offered the money tools' => sub {
     my $refused = call( $h, $staff_at, 'tools/call', { name => 'revenue_summary', arguments => {} } );
     like $refused->{error}{message}, qr/not found/, 'plain staff are refused by name';
     ok !$refused->{result}, 'with no result';
-    ok call( $h, $finance_at, 'tools/call', { name => 'revenue_summary', arguments => { period => 'day', from => '2031-01-01', to => '2031-01-02' } } )->{result}, 'staff with finances may call it';
+    my $allowed = call( $h, $finance_at, 'tools/call', { name => 'revenue_summary', arguments => { period => 'day', from => '2031-01-01', to => '2031-01-02' } } );
+    ok $allowed->{result} && !$allowed->{result}{isError}, 'staff with finances may call it';
 };
 
 subtest 'tenant_overview matches the dashboard, with money only for finances' => sub {

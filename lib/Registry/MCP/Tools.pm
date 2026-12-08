@@ -82,7 +82,7 @@ sub register ( $class, $server ) {
     tool(
         $server,
         name         => 'revenue_summary',
-        description  => 'Money collected and refunded, and the net, by day, week (from Monday) or month between two dates, a figure for each currency. This is money already received or paid back, in the period it settled or was recorded: not money still owed and not potential revenue. A refund is negative and counts in the period it was recorded.',
+        description  => 'Money collected and refunded, and the net, by day, week (from Monday) or month between two dates, a figure for each currency. This is money already received or paid back, in the period it settled or was recorded: not money still owed and not potential revenue. A refund is negative and counts in the period it was recorded. The first and last periods include only movements on dates inside from-to, so they may be partial.',
         input_schema => {
             type       => 'object',
             properties => {
