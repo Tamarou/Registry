@@ -19,7 +19,7 @@ use CBOR::XS     qw(encode_cbor);
 use Crypt::PK::ECC;
 use Digest::SHA  qw(sha256);
 use Mojo::JSON   qw(encode_json);
-use Mojo::Util   qw(url_escape);
+use Mojo::Util   qw(url_escape encode);
 use MIME::Base64 qw(encode_base64url);
 
 my $tdb = Test::Registry::DB->new;
@@ -43,6 +43,10 @@ sub browser {
         $c->session( return_to        => $h->header('X-Set-Return-To') )        if defined $h->header('X-Set-Return-To');
         $c->session( return_to_tenant => $h->header('X-Set-Return-To-Tenant') ) if defined $h->header('X-Set-Return-To-Tenant');
         $next->();
+    } );
+    # What the session holds, readable from outside as a header.
+    $b->app->hook( after_dispatch => sub ($c) {
+        $c->res->headers->header( 'X-Session-Return-To' => $c->session('return_to') // '(none)' );
     } );
     return $b;
 }
@@ -116,12 +120,13 @@ subtest 'an off-host or absolute return_to falls back to /' => sub {
     my @bad = (
         'https://evil.com/', '//evil.com/', '/\\evil.com', '\\\\evil.com', 'javascript:alert(1)',
         '/%2F%2Fevil.com', '/%2fevil.com', '/%5Cevil.com', "/x%0d%0aSet-Cookie:a", '/x%09y', '/a://evil.com',
-        '/' . ( 'a' x 2048 ),
+        '/' . ( 'a' x 2048 ), "/a\x{FF0F}b", '/' . ( "\x{FF21}" x 2046 ), '/a%80',
     );
     for my $bad (@bad) {
         my $t = browser();
         my ( $tok, $plaintext ) = token();
-        $t->get_ok( '/auth/login?return_to=' . url_escape($bad) )->status_is(200);
+        $t->get_ok( '/auth/login?return_to=' . url_escape( encode( 'UTF-8', $bad ) ) )->status_is(200)
+          ->header_is( 'X-Session-Return-To' => '(none)', 'nothing unsafe was stored' );
         $t->get_ok("/auth/magic/$plaintext")->status_is(200);
         $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)
           ->header_is( Location => '/', 'refused: ' . substr( $bad, 0, 30 ) =~ s/([^\x20-\x7e])/?/gr );
@@ -130,7 +135,8 @@ subtest 'an off-host or absolute return_to falls back to /' => sub {
     for my $bad ( "/x\r\nSet-Cookie: a", "/x\ty" ) {
         my $t = browser();
         my ( $tok, $plaintext ) = token();
-        $t->get_ok( '/auth/login?return_to=' . url_escape($bad) )->status_is(200);
+        $t->get_ok( '/auth/login?return_to=' . url_escape($bad) )->status_is(200)
+          ->header_is( 'X-Session-Return-To' => '(none)', 'nothing unsafe was stored' );
         $t->get_ok("/auth/magic/$plaintext");
         $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => '/', 'control character refused' );
     }
@@ -170,6 +176,15 @@ subtest 'an invite still goes to passkey registration' => sub {
     $t->get_ok("/auth/magic/$plaintext")->status_is(200);
     $t->post_ok("/auth/magic/$plaintext/complete")
       ->status_is(302)->header_is( Location => '/auth/register-passkey' );
+    $t->get_ok('/auth/magic-link-sent')->header_is( 'X-Session-Return-To' => '(none)', 'the unused return_to is cleared' );
+
+    $t = browser();
+    ( $tok, $plaintext ) = token('invite');
+    $t->get_ok("/auth/login?return_to=$enc");
+    $t->get_ok("/auth/magic/$plaintext");
+    $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete' )
+      ->status_is(302)->header_is( Location => '/auth/register-passkey' );
+    $t->get_ok('/auth/magic-link-sent')->header_is( 'X-Session-Return-To' => '(none)', 'cleared on the by-hash path too' );
 };
 
 subtest 'return_to is used once' => sub {

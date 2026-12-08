@@ -206,6 +206,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             );
 
             if ($token->purpose eq 'invite') {
+                $self->_landing;    # an invite lands on registration; the unused return_to goes too
                 return $self->redirect_to('/auth/register-passkey');
             }
 
@@ -287,6 +288,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             );
 
             if ($token->purpose eq 'invite') {
+                $self->_landing;    # an invite lands on registration; the unused return_to goes too
                 return $self->redirect_to('/auth/register-passkey');
             }
 

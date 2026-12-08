@@ -19,6 +19,7 @@ is Registry::Utility::ReturnTo::safe($_), undef, 'refuses ' . ( length( $_ // ""
     'https://evil.com/', '//evil.com/', '/\\evil.com', '\\\\evil.com', 'javascript:alert(1)',
     "/x\r\nSet-Cookie: a", "/x\ty", "/x\ny", 'oauth/authorize', '/' . ( 'a' x 2048 ), '', undef,
     '/a://evil.com', '/%2F%2Fevil.com', '/%2fevil.com', '/%5Cevil.com', '/%5cevil.com',
-    '/ok%0d%0aSet-Cookie:a', '/ok%09x', '/a/%5C..%5Cevil', '/ok%00', '//%2Fevil.com';
+    '/ok%0d%0aSet-Cookie:a', '/ok%09x', '/a/%5C..%5Cevil', '/ok%00', '//%2Fevil.com',
+    "/a\x{FF0F}b", '/' . ( "\x{FF21}" x 2046 ), '/a%80', '/a b', "/a\x{80}";
 
 done_testing;
