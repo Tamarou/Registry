@@ -10,7 +10,7 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant connected_client mcp );
 use Digest::SHA qw( sha256_hex );
-use Mojo::JSON qw( decode_json );
+use Mojo::JSON qw( decode_json encode_json );
 use Registry;
 use Registry::MCP;
 use Registry::DAO::AdminDashboard;
@@ -18,6 +18,11 @@ use Registry::DAO::ApiKey;
 use Registry::DAO::OAuthToken;
 use Registry::DAO::TenantDomain;
 use Registry::DAO::User;
+use Registry::DAO::WaitlistEntry;
+use Registry::MCP::Tools;
+use DateTime;
+use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::AdminData qw( family_with_child paid_booking );
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
 local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
@@ -28,16 +33,26 @@ my $p      = connector_tenant( $dao, 'sacp' );
 my $other  = connector_tenant( $dao, 'othertenant' );
 my $dom    = connector_tenant( $dao, 'domained' );
 my $db     = $dao->connect_schema('sacp')->db;
+my $odb    = $dao->connect_schema('othertenant')->db;
 my $h      = 'sacp.localhost';
+my $today  = DateTime->now( time_zone => 'America/New_York' )->ymd;
+
+# sacp holds a program, an active enrollment, a waiting child and an event today; othertenant holds other counts.
+{
+    my $session = make_session( $db, time_zone => 'America/New_York', days => [$today], capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    my $version = session_offer( $db, $session );
+    my ( $parent, $child ) = family_with_child( $db, child_name => 'Overview Kid' );
+    paid_booking( $db, $session, $version, $parent, $child, 25000, ends_at => '2099-01-01T00:00:00Z' );
+    my ( $wp, $wc ) = family_with_child( $db, child_name => 'Waiting Kid' );
+    Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $wc->id, payer_user_id => $wp->id } );
+    make_session( $odb, time_zone => 'America/New_York', days => [ $today, "2027-06-08" ] ) for 1 .. 2;
+}
 my $canon  = 'http://sacp.localhost/.well-known/oauth-protected-resource';
 
 # The money tools arrive in later tasks; the real server gets a stand-in of the same name so the filter is tested now.
 my $server = Registry::MCP->server;
-$server->tool(
-    name => 'revenue_summary', description => 'test stand-in', scopes => ['registry:read'],
-    annotations => { readOnlyHint => 1, destructiveHint => 0, idempotentHint => 1, openWorldHint => 0 },
-    code => sub ( $tool, $args ) { 'money' },
-) unless grep { $_->name eq 'revenue_summary' } $server->tools->@*;
+Registry::MCP::Tools::tool( $server, name => 'revenue_summary', description => 'test stand-in', code => sub ( $args, $x ) { { money => 1 } } )
+    unless grep { $_->name eq 'revenue_summary' } $server->tools->@*;
 
 my $m = Test::Registry::Mojo->new('Registry');
 $m->ua->max_redirects(0);
@@ -105,11 +120,24 @@ subtest 'an API key is not accepted at /mcp' => sub {
     like $plain, qr/^rk_/;
     call( $h, $plain, 'tools/list' );
     is code(), 401, 'refused';
+    like $m->tx->res->headers->www_authenticate, qr/^Bearer resource_metadata="\Q$canon\E"/, 'with the same challenge';
+    call( $h, 'rk_live_notakey', 'tools/list' );
+    is code(), 401, 'an unknown key';
+    like $m->tx->res->headers->www_authenticate, qr/^Bearer resource_metadata="\Q$canon\E"/, 'with the same challenge';
 };
 
 subtest 'an OAuth token is refused anywhere but /mcp' => sub {
     $m->get_ok( '/admin/dashboard' => { Host => $h, Authorization => "Bearer $admin_at" } )->status_is(401)
       ->json_is( '/error' => 'This token is only accepted at /mcp' );
+    my $log = capture( sub {
+        $m->post_ok( '/admin/connections/x/revoke' => { Host => $h, Authorization => "Bearer $admin_at" } => json => {} )->status_is(401)
+          ->json_is( '/error' => 'This token is only accepted at /mcp' );
+    } );
+    unlike $log, qr/already been rendered/i, 'and nothing about a second render in the log';
+    my $keylog = capture( sub {
+        $m->post_ok( '/admin/connections/x/revoke' => { Host => $h, Authorization => 'Bearer rk_live_notakey' } => json => {} )->status_is(401);
+    } );
+    unlike $keylog, qr/already been rendered/i, 'nor for an invalid API key';
 };
 
 subtest 'tools/list: every tool is read-only, scoped and private' => sub {
@@ -126,7 +154,9 @@ subtest 'plain staff are not offered the money tools' => sub {
     my @shared = grep { !$money{$_} } @$all;
     ok scalar( grep { $money{$_} } @$all ), 'an admin is offered a money tool';
     is_deeply names( call( $h, $staff_at, 'tools/list' ) ), \@shared, 'staff are offered the rest';
-    like call( $h, $staff_at, 'tools/call', { name => 'revenue_summary', arguments => {} } )->{error}{message}, qr/not found/;
+    my $refused = call( $h, $staff_at, 'tools/call', { name => 'revenue_summary', arguments => {} } );
+    like $refused->{error}{message}, qr/not found/, 'plain staff are refused by name';
+    ok !$refused->{result}, 'with no result';
     ok call( $h, $finance_at, 'tools/call', { name => 'revenue_summary', arguments => {} } )->{result}, 'staff with finances may call it';
 };
 
@@ -151,10 +181,12 @@ subtest 'a token works on every host of its tenant and on no other' => sub {
 
 subtest 'X-As-Tenant and as-tenant are ignored on /mcp' => sub {
     join_tenant( $dao, $p->{admin}, 'admin', 'othertenant' );
-    my $res = tenant_overview( $h, $admin_at );
-    ok structured($res), 'the call is served as the host\'s tenant';
-    $m->post_ok( '/mcp' => { Host => $h, Authorization => "Bearer $admin_at", 'X-As-Tenant' => 'othertenant' } => json => {} );
-    isnt code(), 401, 'the header does not move the token to another tenant';
+    my $mine = Registry::DAO::AdminDashboard->get_overview_stats($db);
+    isnt encode_json($mine), encode_json( Registry::DAO::AdminDashboard->get_overview_stats($odb) ), 'the other tenant holds different data';
+    for my $extra ( { 'X-As-Tenant' => 'othertenant' }, { Cookie => 'as-tenant=othertenant' }, { 'X-As-Tenant' => 'othertenant', Cookie => 'as-tenant=othertenant' } ) {
+        my $r = call( $h, $admin_at, 'tools/call', { name => 'tenant_overview', arguments => {} }, $extra );
+        is_deeply structured($r), $mine, 'served as the host\'s tenant despite ' . join ',', sort keys %$extra;
+    }
 };
 
 subtest 'revoking finances drops the money tools on the next call' => sub {
@@ -187,16 +219,17 @@ subtest 'a foreign Origin is refused, claude.ai is allowed' => sub {
 };
 
 subtest 'a failing tool answers Internal error and logs it, with no SQL or trace in the body' => sub {
-    $server->tool(
-        name => 'boom', description => 'dies', scopes => ['registry:read'],
-        code => sub ( $tool, $args ) { die "SELECT secret FROM keys WHERE token = 'abc' at /lib/Evil.pm line 1\n" },
-    );
+    my $sentinel = 'sentinel-7f3a9';
+    Registry::MCP::Tools::tool( $server, name => 'boom', description => 'dies',
+        code => sub ( $args, $x ) { die "SELECT secret FROM keys WHERE token = '$args->{note}' at /lib/Evil.pm line 1\n" } );
     my $r;
-    my $log = capture( sub { $r = call( $h, $admin_at, 'tools/call', { name => 'boom', arguments => {} } ) } );
+    my $log = capture( sub { $r = call( $h, $admin_at, 'tools/call', { name => 'boom', arguments => { note => $sentinel } } ) } );
     is code(), 500;
     is $r->{error}{message}, 'Internal error';
-    unlike $m->tx->res->body, qr/SELECT|Evil\.pm|line 1/, 'no SQL or trace in the body';
-    like $log, qr/MCP request failed: SELECT secret/, 'the log has the detail';
+    unlike $m->tx->res->body, qr/SELECT|Evil\.pm|line 1|\Q$sentinel\E/, 'no SQL, trace or argument in the body';
+    unlike $log, qr/\Q$sentinel\E|SELECT secret/, 'nor in the log';
+    like $log, qr/mcp tool=boom user=\S+ client=\S+ ms=\d+ outcome=error/, 'the wrapper logs the failure';
+    like $log, qr/MCP request failed: tool failed/, 'and so does the SDK, with a fixed message';
 };
 
 subtest 'each call is logged without arguments or the token' => sub {

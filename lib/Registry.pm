@@ -526,6 +526,8 @@ class Registry :isa(Mojolicious) {
                     try {
                         # An OAuth token authenticates /mcp and nothing else. On /mcp a token that fails
                         # leaves the request anonymous, so the SDK answers with its resource_metadata challenge.
+                        # Any other bearer at /mcp is anonymous too, so it gets the same challenge.
+                        return if !( $token =~ /\Aro[acr]_/ ) && $c->req->url->path->to_route eq '/mcp';
                         if ( $token =~ /\Aro[acr]_/ ) {
                             return $c->render(
                                 json   => { error => 'This token is only accepted at /mcp' },
@@ -904,6 +906,9 @@ class Registry :isa(Mojolicious) {
 
                 # Only validate state-changing HTTP methods
                 return unless $method =~ /\A(?:POST|PUT|PATCH|DELETE)\z/;
+
+                # An earlier hook (a refused bearer token) has answered already; rendering again dies.
+                return if $c->stash('mojo.finished');
 
                 # Webhook endpoints use their own authentication scheme
                 return if $c->req->url->path =~ m{^/webhooks/};

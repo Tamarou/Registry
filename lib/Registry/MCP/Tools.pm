@@ -16,7 +16,7 @@ our @MONEY = qw( revenue_summary booked_revenue outstanding_instalments );
 my %READ_ONLY = ( readOnlyHint => true, destructiveHint => false, idempotentHint => true, openWorldHint => false );
 
 # $def{code}->( $args, { c, db, user, finances } ) returns the structured result. One info line per call, never the
-# arguments or the token; a die is logged here and rethrown for the SDK to answer 'Internal error'.
+# arguments or the token; a die is logged here, without its text, and replaced by a fixed one for the SDK to answer 'Internal error'.
 sub tool ( $server, %def ) {
     my $code = delete $def{code};
     $server->tool(
@@ -36,7 +36,8 @@ sub tool ( $server, %def ) {
                 return $tool->text_result( 'This tool is not available to you.', 1 );
             }
             my $data = eval { $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances') } ) };
-            if ( my $e = $@ ) { $log->('error'); die $e }
+            # The error text can echo argument values, so it is not logged here nor passed on.
+            if ( my $e = $@ ) { $log->('error'); die "tool failed\n" }
             $log->('ok');
             return $tool->structured_result($data);
         },

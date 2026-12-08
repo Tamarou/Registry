@@ -9,6 +9,7 @@ package Registry::MCP;
 use MCP::Server;
 use MCP::Server::Transport::HTTP;
 use Mojo::URL;
+use Registry::Utility::BaseDomain qw( primary_base_domain );
 use Registry::DAO::Tenant;
 use Registry::MCP::Tools;
 
@@ -38,12 +39,12 @@ sub action ($class) {
     };
 }
 
-# The tenant's canonical host: its custom domain if it has one, else the host asked.
+# The tenant's canonical host: its custom domain if it has one, else <slug>.<primary base domain>.
 sub _canonical_origin ($c) {
     my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } );
-    my $domain = $tenant && $tenant->canonical_domain or return $c->connector_origin;
-    my $url    = Mojo::URL->new( $c->connector_origin );
-    return $url->host( lc $domain )->to_string =~ s{/\z}{}r;
+    my $host   = $tenant && $tenant->canonical_domain || $tenant && join( '.', $tenant->slug, primary_base_domain() )
+        or return $c->connector_origin;
+    return Mojo::URL->new( $c->connector_origin )->host( lc $host )->to_string =~ s{/\z}{}r;
 }
 
 # Only a request Registry::bearer path stashed as OAuth-authenticated gets in; the token was judged there.

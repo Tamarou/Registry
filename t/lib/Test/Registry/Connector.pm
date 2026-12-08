@@ -89,11 +89,11 @@ sub connected_client ( $t, $host, $user ) {
 
 # One current-revision JSON-RPC request to /mcp on $host with $token, as the SDK's routing headers and _meta require.
 # Returns the decoded body whatever the status; the caller reads $t->tx->res->code.
-sub mcp ( $t, $host, $token, $method, $params = {} ) {
+sub mcp ( $t, $host, $token, $method, $params = {}, $extra = {} ) {
     my %headers = (
         Host => $host, 'MCP-Protocol-Version' => PROTOCOL_VERSION, 'Mcp-Method' => $method,
         ( defined $token ? ( Authorization => "Bearer $token" ) : () ),
-        ( $params->{name} ? ( 'Mcp-Name' => $params->{name} ) : () ),
+        ( $params->{name} ? ( 'Mcp-Name' => $params->{name} ) : () ), %$extra,
     );
     my $body = {
         jsonrpc => '2.0', id => 1, method => $method,
