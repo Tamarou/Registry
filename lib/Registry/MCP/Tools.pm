@@ -121,7 +121,7 @@ sub register ( $class, $server ) {
             return { by_due_month => [ map {
                 my @rows = $at{$_}->@*;
                 my @late = grep { $_->{past_due_count} } @rows;
-                { due_month => $_, owed => _money( cents => @rows ), count => List::Util::sum( map { $_->{count} } @rows ),
+                { due_month => $_, owed => _money( cents => @rows ), count => List::Util::sum0( map { $_->{count} } @rows ),
                   past_due => _money( past_due_cents => @late ), past_due_count => List::Util::sum0( map { $_->{past_due_count} } @rows ) }
             } sort keys %at ] };
         },
@@ -133,7 +133,7 @@ sub register ( $class, $server ) {
         code        => sub ( $args, $x ) {
             my ( @programs, %at );
             for my $r ( Registry::DAO::AdminDashboard->owed_instalment_totals( $x->{db} )->@* ) {
-                my $p = $at{ $r->{program_name} } //= do { push @programs, { program_id => $r->{program_id}, program_name => $r->{program_name}, rows => [] }; $programs[-1] };
+                my $p = $at{ $r->{program_id} // '' } //= do { push @programs, { program_id => $r->{program_id}, program_name => $r->{program_name}, rows => [] }; $programs[-1] };
                 push $p->{rows}->@*, $r;
             }
             return { by_program => [ map {
@@ -141,7 +141,7 @@ sub register ( $class, $server ) {
                 my %m;
                 push $m{ $_->{due_month} }->@*, $_ for @rows;
                 { program_id => $_->{program_id}, program_name => $_->{program_name},
-                  by_due_month => [ map { { due_month => $_, owed => _money( cents => $m{$_}->@* ), count => List::Util::sum( map { $_->{count} } $m{$_}->@* ) } } sort keys %m ],
+                  by_due_month => [ map { { due_month => $_, owed => _money( cents => $m{$_}->@* ), count => List::Util::sum0( map { $_->{count} } $m{$_}->@* ) } } sort keys %m ],
                   owed => _money( cents => @rows ) }
             } @programs ] };
         },

@@ -24,7 +24,9 @@ sub booking ( $tz = 'America/Chicago', $cur = undef ) {
 sub owed () { Registry::DAO::AdminDashboard->owed_instalment_totals($db) }
 
 my ( $e1, $p1, $s1 ) = booking();
-my ( $e2, $p2, $s2 ) = booking('Pacific/Auckland');
+# A zone whose local date differs from the UTC date now: UTC+14 from 10:00 UTC, else UTC-12.
+my $far = ( gmtime )[2] >= 10 ? 'Pacific/Kiritimati' : 'Etc/GMT+12';
+my ( $e2, $p2, $s2 ) = booking($far);
 my ( $e3, $p3, $s3 ) = booking( 'America/Chicago', 'eur' );
 my ( $e4, $p4 )      = booking();
 $db->delete( 'entitlement_units', { entitlement_id => $e4->id } );    # a booking with no event
@@ -54,14 +56,14 @@ subtest 'past due is failed or due before today at the booking\'s location' => s
     instalment_row( $db, $e1, $p1, 3, 'pending', due => '2020-01-05', cents => 40 );
     ( $row ) = grep { $_->{due_month} eq '2020-01' } owed()->@*;
     is_deeply [ @$row{qw( cents count past_due_cents past_due_count )} ], [ 40, 1, 40, 1 ], 'a pending one due in the past is past due';
-    # Due today in Auckland (a day ahead of Chicago) is past due there only, when the dates differ.
-    my $today_akl = $db->query(q{SELECT (now() AT TIME ZONE 'Pacific/Auckland')::date::text}  )->array->[0];
-    my $today_chi = $db->query(q{SELECT (now() AT TIME ZONE 'America/Chicago')::date::text}   )->array->[0];
-    my $yest_akl  = $db->query(q{SELECT ((now() AT TIME ZONE 'Pacific/Auckland')::date - 1)::text})->array->[0];
-    instalment_row( $db, $e2, $p2, 1, 'pending', due => $today_akl, cents => 7 );
-    my ($today_row) = grep { $_->{due_month} eq substr( $today_akl, 0, 7 ) && $_->{program_name} ne ( $row->{program_name} ) && $_->{cents} == 7 } owed()->@*;
+    # Due today in its own zone is not past due; the zone's date differs from UTC's, so a UTC test would say otherwise.
+    my $today_far = $db->query( q{SELECT (now() AT TIME ZONE ?)::date::text}, $far )->array->[0];
+    my $yest_far  = $db->query( q{SELECT ((now() AT TIME ZONE ?)::date - 1)::text}, $far )->array->[0];
+    isnt $today_far, $db->query(q{SELECT (now() AT TIME ZONE 'UTC')::date::text})->array->[0], 'the far zone\'s date is not UTC\'s';
+    instalment_row( $db, $e2, $p2, 1, 'pending', due => $today_far, cents => 7 );
+    my ($today_row) = grep { $_->{due_month} eq substr( $today_far, 0, 7 ) && $_->{program_name} ne ( $row->{program_name} ) && $_->{cents} == 7 } owed()->@*;
     is $today_row->{past_due_count}, 0, 'due today in its own zone is not yet past due';
-    instalment_row( $db, $e2, $p2, 2, 'pending', due => $yest_akl, cents => 9 );
+    instalment_row( $db, $e2, $p2, 2, 'pending', due => $yest_far, cents => 9 );
     my $past = sum0 map { $_->{past_due_cents} } grep { $_->{program_name} eq $today_row->{program_name} } owed()->@*;
     is $past, 9, 'due yesterday there is past due';
 };
