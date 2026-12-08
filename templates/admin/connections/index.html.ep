@@ -1,0 +1,55 @@
+%# ABOUTME: Admin screen listing the apps the signed-in person has connected, with a Disconnect button for each.
+%# ABOUTME: Client names are self-declared at registration, so they are escaped and marked unverified.
+% layout 'dashboard';
+% title 'Connected apps';
+% stash active_nav => 'connections';
+
+% my @grants = @{ stash('grants') || [] };
+
+<div class="container">
+    <div class="admin-header">
+        <div class="admin-header-content">
+            <div class="admin-title-section">
+                <h1>Connected apps</h1>
+                <p class="text-secondary mt-1">Apps you have allowed to read this organization's data on your behalf</p>
+            </div>
+        </div>
+    </div>
+
+    % if (my $error = stash('error') // flash('error')) {
+        <div class="alert alert-error mb-4"><p><%= $error %></p></div>
+    % }
+    % if (my $success = stash('success') // flash('success')) {
+        <div class="alert alert-success mb-4"><p><%= $success %></p></div>
+    % }
+
+    <p class="mb-4">To connect Claude, add a custom connector in claude.ai with this URL: <code><%= connector_origin %>/mcp</code></p>
+
+    % if (!@grants) {
+        <p class="text-secondary">No apps are connected.</p>
+    % } else {
+        <table class="admin-table">
+            <thead>
+                <tr><th>App</th><th>Access</th><th>Connected</th><th>Last used</th><th></th></tr>
+            </thead>
+            <tbody>
+                % for my $g (@grants) {
+                    <tr>
+                        <td>
+                            <strong><%= $g->{client_name} %></strong>
+                            <div class="text-secondary text-sm">unverified name, chosen by the app</div>
+                        </td>
+                        <td>Read-only</td>
+                        <td><%= substr($g->{connected_at} // '', 0, 10) %></td>
+                        <td><%= $g->{last_used_at} ? substr($g->{last_used_at}, 0, 10) : 'Never' %></td>
+                        <td>
+                            <form method="POST" action="<%= url_for('admin_connections_revoke', grant_id => $g->{grant_id}) %>">
+                                <button type="submit" class="btn btn-secondary">Disconnect</button>
+                            </form>
+                        </td>
+                    </tr>
+                % }
+            </tbody>
+        </table>
+    % }
+</div>

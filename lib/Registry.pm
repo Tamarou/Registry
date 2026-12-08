@@ -1136,6 +1136,8 @@ class Registry :isa(Mojolicious) {
         # the history that points at them -- events.teacher_id and
         # entitlement_uses.recorded_by are references to their row.
         $admin->get('/people')->to('people#index')->name('admin_people');
+        $admin->get('/connections')->to('connections#index')->name('admin_connections');
+        $admin->post('/connections/:grant_id/revoke')->to('connections#revoke')->name('admin_connections_revoke');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');
         $admin->post('/people/:id/reactivate')->to('people#reactivate')->name('admin_people_reactivate');
         $admin->post('/people/:id/invite')->to('people#invite')->name('admin_people_invite');
