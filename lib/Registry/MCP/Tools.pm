@@ -68,6 +68,7 @@ sub _uuid4 () {
 }
 
 my $DATE = '^\\d{4}-\\d{2}-\\d{2}$';
+my $UUID = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 
 # Adds rows' cents into [ { currency, cents } ], one figure for each currency in order, never across them.
 sub _money ( $key, @rows ) {
@@ -162,6 +163,29 @@ sub register ( $class, $server ) {
             return $x->{tool}->text_result( 'through must not be before today.', 1 ) if $through < $date->($first);
             return $x->{tool}->text_result( 'through may be at most 366 days ahead.', 1 ) if $through > $date->($last) + 366 * 86400;
             return { resources => Registry::DAO::AdminDashboard->capacity_and_pricing( $x->{db}, through => $through->ymd, finances => $x->{finances} ? 1 : 0 ) };
+        },
+    );
+    tool(
+        $server,
+        name         => 'list_programs',
+        description  => 'The studio\'s programs and its in-studio classes. range is current (running today), upcoming (not yet begun, the default) or all. A program shows its sessions with capacity, seats held, children waiting and dates, and where you may see money its revenue for each currency; a class shows its occurrences\' total capacity, filled seats and waitlist count.',
+        input_schema => { type => 'object', properties => { range => { type => 'string', enum => [qw( current upcoming all )] } } },
+        code         => sub ( $args, $x ) {
+            my $range = $args->{range} // 'upcoming';
+            return {
+                programs => Registry::DAO::AdminDashboard->program_overview( $x->{db}, $range, finances => $x->{finances} ? 1 : 0 ),
+                classes  => Registry::DAO::AdminDashboard->class_overview( $x->{db}, $range ),
+            };
+        },
+    );
+    tool(
+        $server,
+        name         => 'get_program',
+        description  => 'One program or class: its sessions with their days, and its class occurrences, each with capacity, filled seats (booked, held or offered) and the number of children waiting, and its published offers with their versions and conditions, and where you may see money their prices.',
+        input_schema => { type => 'object', properties => { program_id => { type => 'string', pattern => $UUID } }, required => ['program_id'] },
+        code         => sub ( $args, $x ) {
+            return Registry::DAO::AdminDashboard->program_detail( $x->{db}, $args->{program_id}, finances => $x->{finances} ? 1 : 0 )
+                // $x->{tool}->text_result( 'No program with that id in this studio.', 1 );
         },
     );
 }

@@ -190,7 +190,8 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # in its location's zone) and today's local date there.
     sub _occurrences ( $class, $db ) {
         return $db->query( q{
-            SELECT r.id, r.name, r.capacity, ev.project_id AS program_id, p.name AS program_name,
+            SELECT r.id, r.name, r.capacity, ev.project_id AS program_id, p.name AS program_name, p.status AS program_status,
+                   l.time_zone, to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD"T"HH24:MI') AS local_start,
                    to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS first_day,
                    to_char(now() AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS today
               FROM resources r
@@ -210,6 +211,71 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                    coalesce(max((now() AT TIME ZONE time_zone)::date), current_date)::text
               FROM locations
         } )->array->@*;
+    }
+
+    # The in-studio classes by program: [ { program_id, program_name, program_status, occurrence_count, total_capacity,
+    # filled, waitlist_count, earliest_start, latest_start } ], the starts as local dates. $range is as for
+    # program_overview: 'current' is an occurrence today at its location, 'upcoming' one not yet begun, 'all' every one.
+    # filled is seats committed (booked, held or offered), waitlist_count the children in line or offered.
+    sub class_overview ( $class, $db, $range = 'all' ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ( %program, @order );
+        for my $o ( $class->_occurrences($db)->@* ) {
+            next if $range eq 'current'  && $o->{first_day} ne $o->{today};
+            next if $range eq 'upcoming' && $o->{first_day} le $o->{today};
+            push @order, $o->{program_id} unless $program{ $o->{program_id} };
+            push @{ $program{ $o->{program_id} } }, $o;
+        }
+        return [ map {
+            my @occ = $program{$_}->@*;
+            +{ program_id => $_, program_name => $occ[0]{program_name}, program_status => $occ[0]{program_status} // 'draft',
+               occurrence_count => scalar @occ, total_capacity => sum0( map { $_->{capacity} // 0 } @occ ),
+               filled => sum0( map { Registry::DAO::Resource->find( $db, { id => $_->{id} } )->committed_units($db) } @occ ),
+               waitlist_count => sum0( map { Registry::DAO::WaitlistEntry->queued_count( $db, $_->{id} ) } @occ ),
+               earliest_start => ( sort map { $_->{first_day} } @occ )[0], latest_start => ( sort map { $_->{first_day} } @occ )[-1] }
+        } sort { $program{$a}[0]{program_name} cmp $program{$b}[0]{program_name} || $a cmp $b } @order ];
+    }
+
+    # One program: its sessions (with their days as local dates) and its in-studio occurrences, each with capacity,
+    # seats filled (committed_units) and children waiting, and its offers: the published, unsuperseded versions buying any
+    # of its resources, by offer name. Without finances => 1 (it fails closed) a version has no currency or price_cents.
+    # undef when this studio has no such program.
+    sub program_detail ( $class, $db, $project_id, %o ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $finances = $o{finances} // 0;
+        my $p = $db->select( 'projects', [qw( id name status )], { id => $project_id } )->hash or return undef;
+        my $seats = sub ($r) { ( filled => Registry::DAO::Resource->find( $db, { id => $r->{id} } )->committed_units($db),
+                                 waitlist => Registry::DAO::WaitlistEntry->queued_count( $db, $r->{id} ) ) };
+        my @sessions    = grep { $_->{program_id} eq $p->{id} } $class->_sessions($db)->@*;
+        my @occurrences = grep { $_->{program_id} eq $p->{id} } $class->_occurrences($db)->@*;
+        my $at = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
+        my %version;
+        for my $r ( @sessions, @occurrences ) {
+            $version{ $_->{version}->id } //= $_->{version} for Registry::DAO::OfferVersion->choosable_for( $db, $r->{id}, { at => $at } )->@*;
+        }
+        my %offer;
+        push $offer{ $_->offer_id }->@*, $_ for sort { $a->version <=> $b->version } values %version;
+        my @offers = sort { $a->{name} cmp $b->{name} || $a->{offer_id} cmp $b->{offer_id} } map {
+            +{ offer_id => $_, name => Registry::DAO::Offer->find( $db, { id => $_ } )->name,
+               versions => [ map { +{ offer_version_id => $_->id, version => $_->version,
+                                      ( $finances ? ( currency => uc $_->currency, price_cents => $_->price_cents ) : () ),
+                                      conditions => [ map { $_->{kind} } $_->conditions->@* ] } } $offer{$_}->@* ] }
+        } keys %offer;
+        return {
+            program_id => $p->{id}, name => $p->{name}, status => $p->{status} // 'draft', offers => \@offers,
+            sessions => [ map {
+                my $r = $_;
+                +{ resource_id => $r->{id}, name => $r->{name}, first_day => $r->{first_day}, last_day => $r->{last_day},
+                   days => $db->query( q{
+                       SELECT to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') FROM events ev
+                         JOIN locations l ON l.id = ev.location_id WHERE ev.session_resource_id = ? ORDER BY ev.time, ev.id
+                   }, $r->{id} )->arrays->map( sub { $_->[0] } )->to_array,
+                   capacity => $r->{capacity}, $seats->($r) }
+            } @sessions ],
+            occurrences => [ map {
+                +{ resource_id => $_->{id}, local_start => $_->{local_start}, time_zone => $_->{time_zone}, capacity => $_->{capacity}, $seats->($_) }
+            } @occurrences ],
+        };
     }
 
     # The seats and prices of what is on sale, its first day (a local date) from today to $o{through}, by first day:
