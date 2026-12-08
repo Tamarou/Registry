@@ -10,13 +10,14 @@ use MIME::Base64 qw( encode_base64url );
 use Mojo::URL;
 use Exporter 'import';
 use Mojo::Pg;
+use MCP::Constants qw( PROTOCOL_VERSION META_PROTOCOL_VERSION META_CLIENT_CAPABILITIES );
 use Registry::DAO;
 use Registry::DAO::OAuthToken;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 
-our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant connected_client authorize_code s256 );
+our @EXPORT_OK = qw( rotated_seconds_ago connector_tenant connected_client authorize_code s256 mcp );
 
 # Sets the refresh token's rotated_at to now() - $seconds, in the caller's transaction,
 # so the DAO's own now() comparison sees exactly that age.
@@ -84,6 +85,22 @@ sub connected_client ( $t, $host, $user ) {
         grant_type => 'authorization_code', code => $code, redirect_uri => $cb, client_id => $client_id, code_verifier => $verifier,
     } )->status_is(200);
     return { client_id => $client_id, redirect_uri => $cb, map { $_ => $t->tx->res->json("/$_") } qw( access_token refresh_token ) };
+}
+
+# One current-revision JSON-RPC request to /mcp on $host with $token, as the SDK's routing headers and _meta require.
+# Returns the decoded body whatever the status; the caller reads $t->tx->res->code.
+sub mcp ( $t, $host, $token, $method, $params = {} ) {
+    my %headers = (
+        Host => $host, 'MCP-Protocol-Version' => PROTOCOL_VERSION, 'Mcp-Method' => $method,
+        ( defined $token ? ( Authorization => "Bearer $token" ) : () ),
+        ( $params->{name} ? ( 'Mcp-Name' => $params->{name} ) : () ),
+    );
+    my $body = {
+        jsonrpc => '2.0', id => 1, method => $method,
+        params => { %$params, _meta => { META_PROTOCOL_VERSION() => PROTOCOL_VERSION, META_CLIENT_CAPABILITIES() => {} } },
+    };
+    $t->post_ok( '/mcp' => \%headers => json => $body );
+    return $t->tx->res->json;
 }
 
 1;

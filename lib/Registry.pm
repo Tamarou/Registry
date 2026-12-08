@@ -6,6 +6,7 @@ use Registry::DAO;
 use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
+use Registry::MCP;
 use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
@@ -523,6 +524,23 @@ class Registry :isa(Mojolicious) {
                 if ($auth_header =~ /^Bearer\s+(.+)$/i) {
                     my $token = $1;
                     try {
+                        # An OAuth token authenticates /mcp and nothing else. On /mcp a token that fails
+                        # leaves the request anonymous, so the SDK answers with its resource_metadata challenge.
+                        if ( $token =~ /\Aro[acr]_/ ) {
+                            return $c->render(
+                                json   => { error => 'This token is only accepted at /mcp' },
+                                status => 401
+                            ) unless $c->req->url->path->to_route eq '/mcp';
+                            require Registry::DAO::OAuthToken;
+                            my $registry = $c->dao('registry');
+                            my $tenant   = Registry::DAO::Tenant->find( $registry->db, { slug => $c->tenant } );
+                            my $dao      = $c->dao;    # held: the handle dies with its DAO. Tokens live in the tenant's schema.
+                            my $oauth    = $tenant && Registry::DAO::OAuthToken->authenticate( $dao->db, $token, $tenant->id );
+                            my $user     = $oauth  && Registry::DAO::User->find( $dao->db, { id => $oauth->user_id } );
+                            my $stashed  = $user   && $user_to_stash->( $user, oauth_token => $oauth );
+                            $stash_user->( $c, $stashed ) if $stashed;
+                            return;
+                        }
                         require Registry::DAO::ApiKey;
                         my $dao = $c->dao;
                         my $api_key = Registry::DAO::ApiKey->find_by_plaintext($dao->db, $token);
@@ -893,6 +911,9 @@ class Registry :isa(Mojolicious) {
                 # Dynamic client registration is anonymous: there is no session
                 # to hold a token, and so are the token and revoke endpoints. Only these exact paths.
                 return if $c->req->url->path->to_string =~ m{\A/oauth/(?:register|token|revoke)\z};
+
+                # The MCP endpoint authenticates by bearer token alone, and refuses anything else itself.
+                return if $c->req->url->path->to_string eq '/mcp';
 
                 # Bearer-token-authenticated requests use key-based auth, not sessions
                 my $cu = $c->stash('current_user');
@@ -1361,6 +1382,7 @@ class Registry :isa(Mojolicious) {
         $r->get('/.well-known/oauth-protected-resource')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
+        $r->any('/mcp')->to( cb => Registry::MCP->action );
         $r->post('/oauth/register')->to('OAuth#register');
         $r->post('/oauth/token')->to('OAuth#token');
         $r->post('/oauth/revoke')->to('OAuth#revoke');
