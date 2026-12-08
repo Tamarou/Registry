@@ -130,10 +130,13 @@ sub call_with_valid_args ( $t, $host, $token, $tool, %ids ) {
     return mcp( $t, $host, $token, 'tools/call', { name => $tool, arguments => \%arg } );
 }
 
+# Keys the money pattern catches that are not money: seat counts, not dollars.
+my %NOT_MONEY = map { $_ => 1 } qw( total_capacity );
+
 # Every key at every depth of $data that names money.
 sub money_keys ($data) {
     return () unless ref $data eq 'HASH' || ref $data eq 'ARRAY';
-    return map { ( ( /revenue|cents|price|potential|currency/i ? $_ : () ), money_keys( $data->{$_} ) ) } sort keys %$data if ref $data eq 'HASH';
+    return map { ( ( /revenue|cents|price|potential|currency|amount|total|fee|owed|net|collected|paid|balance/i && !$NOT_MONEY{$_} ? $_ : () ), money_keys( $data->{$_} ) ) } sort keys %$data if ref $data eq 'HASH';
     return map { money_keys($_) } @$data;
 }
 
