@@ -18,7 +18,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     my sub first_event ($e) {
         return qq{
             JOIN LATERAL (
-                SELECT l.time_zone, r.name AS session_name
+                SELECT l.time_zone, r.name AS session_name, ev.project_id
                   FROM entitlement_units u
                   JOIN resources r ON r.id = u.resource_id
                   JOIN events ev ON ev.id = r.event_id OR ev.session_resource_id = r.id
@@ -267,6 +267,33 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
              ORDER BY past_due DESC, p.due_date, p.instalment_seq, p.id
              LIMIT ?
         }, $opt{limit} // 50 )->hashes->to_array;
+    }
+
+    # What is still owed, totalled by program, due month and currency: [ { program_id, program_name, due_month
+    # => 'YYYY-MM', currency, cents, count, past_due_cents, past_due_count } ]. The rows and the past due test are
+    # outstanding_instalments'. The program is the project of the booking's first event; a booking with no event is
+    # under program_id undef, 'Unscheduled'. No payer or child column is read.
+    sub owed_instalment_totals ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT o.program_id, o.program_name, o.due_month, o.currency,
+                   sum(o.amount_cents)::bigint AS cents, count(*)::int AS count,
+                   coalesce(sum(o.amount_cents) FILTER (WHERE o.past_due), 0)::bigint AS past_due_cents,
+                   (count(*) FILTER (WHERE o.past_due))::int AS past_due_count
+              FROM (
+                SELECT z.project_id AS program_id, coalesce(pr.name, 'Unscheduled') AS program_name,
+                       to_char(p.due_date, 'YYYY-MM') AS due_month, coalesce(upper(p.currency), 'USD') AS currency,
+                       p.amount_cents,
+                       coalesce(p.status = 'failed' OR p.due_date < (now() AT TIME ZONE z.time_zone)::date, false) AS past_due
+                  FROM payments p
+                  JOIN entitlements e ON e.id = p.entitlement_id
+        } . first_event_if_any('e.id') . q{
+                  LEFT JOIN projects pr ON pr.id = z.project_id
+                 WHERE p.instalment_seq IS NOT NULL AND p.status IN ('pending', 'failed')
+              ) o
+             GROUP BY 1, 2, 3, 4
+             ORDER BY 2, 3, 4, 1
+        } )->hashes->map( sub { +{ %$_, cents => 0 + $_->{cents}, past_due_cents => 0 + $_->{past_due_cents} } } )->to_array;
     }
 
     # The children waiting or offered a seat, by session and then place in line: each with who to contact, where

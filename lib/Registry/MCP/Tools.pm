@@ -7,6 +7,7 @@ use experimental qw( signatures );
 package Registry::MCP::Tools;
 
 use Mojo::JSON qw( true false );
+use List::Util ();
 use Time::HiRes qw( time );
 use Time::Piece ();
 use Crypt::URandom qw( urandom );
@@ -68,6 +69,13 @@ sub _uuid4 () {
 
 my $DATE = '^\\d{4}-\\d{2}-\\d{2}$';
 
+# Adds rows' cents into [ { currency, cents } ], one figure for each currency in order, never across them.
+sub _money ( $key, @rows ) {
+    my %sum;
+    $sum{ $_->{currency} } += $_->{$key} for @rows;
+    return [ map { { currency => $_, cents => $sum{$_} } } sort keys %sum ];
+}
+
 sub register ( $class, $server ) {
     tool(
         $server,
@@ -101,6 +109,41 @@ sub register ( $class, $server ) {
                 period => $args->{period}, from => $args->{from}, to => $args->{to},
                 periods => Registry::DAO::AdminDashboard->revenue_by_period( $x->{db}, map { $_ => $args->{$_} } qw( period from to ) ),
             };
+        },
+    );
+    tool(
+        $server,
+        name        => 'outstanding_instalments',
+        description => 'Money families still owe on instalment plans (pending or failed instalments), by the month it falls due, a figure for each currency, with how many instalments and how much of it is past due (failed, or due before today in the booking\'s own time zone). No family or child is named.',
+        code        => sub ( $args, $x ) {
+            my %at;
+            for my $r ( Registry::DAO::AdminDashboard->owed_instalment_totals( $x->{db} )->@* ) { push $at{ $r->{due_month} }->@*, $r }
+            return { by_due_month => [ map {
+                my @rows = $at{$_}->@*;
+                my @late = grep { $_->{past_due_count} } @rows;
+                { due_month => $_, owed => _money( cents => @rows ), count => List::Util::sum( map { $_->{count} } @rows ),
+                  past_due => _money( past_due_cents => @late ), past_due_count => List::Util::sum0( map { $_->{past_due_count} } @rows ) }
+            } sort keys %at ] };
+        },
+    );
+    tool(
+        $server,
+        name        => 'booked_revenue',
+        description => 'Money owed but not yet collected on instalment plans, by program and then due month, a figure for each currency; bookings with no scheduled event are under Unscheduled. This never overlaps revenue_summary, which is money already received. It is booked, not potential: the potential in capacity_and_pricing is not booked.',
+        code        => sub ( $args, $x ) {
+            my ( @programs, %at );
+            for my $r ( Registry::DAO::AdminDashboard->owed_instalment_totals( $x->{db} )->@* ) {
+                my $p = $at{ $r->{program_name} } //= do { push @programs, { program_id => $r->{program_id}, program_name => $r->{program_name}, rows => [] }; $programs[-1] };
+                push $p->{rows}->@*, $r;
+            }
+            return { by_program => [ map {
+                my @rows = $_->{rows}->@*;
+                my %m;
+                push $m{ $_->{due_month} }->@*, $_ for @rows;
+                { program_id => $_->{program_id}, program_name => $_->{program_name},
+                  by_due_month => [ map { { due_month => $_, owed => _money( cents => $m{$_}->@* ), count => List::Util::sum( map { $_->{count} } $m{$_}->@* ) } } sort keys %m ],
+                  owed => _money( cents => @rows ) }
+            } @programs ] };
         },
     );
 }
