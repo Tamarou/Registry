@@ -64,10 +64,12 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         require Registry::DAO::AdminDashboard;
         my $owed = Registry::DAO::AdminDashboard->outstanding_instalments( $dao->db );
 
-        my $failed = scalar grep { $_->{status} eq 'failed' } @$owed;
         # A total for each currency, of everything owed and not only the rows listed: cents of different currencies are never added.
-        my %total;
-        $total{ $_->{currency} } += $_->{cents} for Registry::DAO::AdminDashboard->owed_instalment_totals( $dao->db )->@*;
+        my ( %total, $failed );
+        for my $g ( Registry::DAO::AdminDashboard->owed_instalment_totals( $dao->db )->@* ) {
+            $total{ $g->{currency} } += $g->{cents};
+            $failed += $g->{past_due_count};    # failed or overdue: what needs attention
+        }
 
         $self->stash(
             instalments   => $owed,
