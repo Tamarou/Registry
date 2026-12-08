@@ -12,6 +12,7 @@ use Mojo::Promise;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Metering qw( events_for );
 use Test::Registry::SoloVersion qw( accept_solo );
@@ -22,6 +23,7 @@ use Registry::DAO::Tenant;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
+import_all_workflows($dao);
 my $db      = $dao->db;
 my $admin   = Test::Registry::Fixtures::create_user( $dao,
     { username => 'tc_admin', name => 'TC Admin', email => 'tc@tc.test', user_type => 'admin' } );
@@ -68,28 +70,57 @@ subtest 'no offer version can price the meter' => sub {
     } qr/check/, 'the meter_key CHECK refuses it';
 };
 
-# A holder with everything Stripe needs: a customer, a subscription and a priced workflow_runs meter beside it.
-$tenant->set_stripe_customer_id( $db, 'cus_calls' );
-Registry::DAO::Entitlement->set_meter_subscription( $db, $solo->{entitlement}->id, 'sub_calls' );
+# A holder Stripe can bill: a customer, a subscription and Solo's priced workflow_runs meter, made by the real billing setup.
+# The connector uses sit beside priced, granted workflow runs, which are the positive control: they are due, alert and post.
+my $app = Test::Registry::Mojo->new('Registry')->app;
+$app->log->level('fatal');
+my @posted;
+no warnings 'redefine';
+my ( $n, $c, $sn ) = ( 0, 0, 0 );
+local *Registry::Service::Stripe::list_billing_meters_async  = sub { Mojo::Promise->resolve( { data => [] } ) };
+local *Registry::Service::Stripe::create_billing_meter_async = sub ( $self, $p ) { Mojo::Promise->resolve( { id => 'mtr_' . $p->{event_name}, status => 'active' } ) };
+local *Registry::Service::Stripe::list_prices_async          = sub { Mojo::Promise->resolve( { data => [] } ) };
+local *Registry::Service::Stripe::create_price_async         = sub { Mojo::Promise->resolve( { id => 'price_' . ++$n } ) };
+local *Registry::Service::Stripe::search_customers_async     = sub { Mojo::Promise->resolve( { data => [] } ) };
+local *Registry::Service::Stripe::list_subscriptions_async   = sub { Mojo::Promise->resolve( { data => [], has_more => 0 } ) };
+local *Registry::Service::Stripe::create_customer_async      = sub { Mojo::Promise->resolve( { id => 'cus_' . ++$c } ) };
+local *Registry::Service::Stripe::create_subscription_async  = sub { Mojo::Promise->resolve( { id => 'sub_' . ++$sn, status => 'active' } ) };
+local *Registry::Service::Stripe::create_meter_event_async   = sub ( $self, $p ) { push @posted, {%$p}; Mojo::Promise->resolve( { identifier => $p->{identifier} } ) };
+sub run_task ($task) {
+    my $id = $app->minion->enqueue($task);
+    $app->minion->perform_jobs_in_foreground( { id => $id } );
+    return $app->minion->job($id)->info;
+}
+is run_task('meter_billing_setup')->{state}, 'finished', 'billing setup ran';
+ok( Registry::DAO::Tenant->find( $db, { slug => 'callsstudio' } )->stripe_customer_id, 'the holder has a Stripe customer' );
+
 my $old   = Registry::DAO::MeteringEvent->record( $tdb, call_args( occurred_at => \q{now() - interval '31 days'} ) );
 my $fresh = Registry::DAO::MeteringEvent->record( $tdb, call_args() );
+sub run_use (%o) {
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:session-checkout',
+        source_kind => 'workflow_run', source_id => uuid(), labels => { workflow => 'session-checkout' }, %o } );
+}
+my $run_old   = run_use( occurred_at => \q{now() - interval '31 days'} );
+my $run_fresh = run_use();
+my %connector = map { $_->id => 1 } $old, $fresh;
 
 subtest 'a tool-call use is never due for Stripe and never alerts' => sub {
-    ok !grep( { $_->{meter_key} eq 'connector_tool_calls' } Registry::DAO::MeteringEvent->due_for_stripe($db)->@* ), 'not due';
-    ok !grep( { $_->{id} eq $old->id || $_->{meter_key} eq 'connector_tool_calls' } Registry::DAO::MeteringEvent->needing_alert($db)->@* ), 'a 31-day-old one does not alert';
+    my %due   = map { $_->{id} => 1 } Registry::DAO::MeteringEvent->due_for_stripe($db)->@*;
+    my %alert = map { $_->{id} => 1 } Registry::DAO::MeteringEvent->needing_alert($db)->@*;
+    ok $due{ $run_fresh->id } && $due{ $run_old->id }, 'control: the priced, granted runs are due';
+    ok $alert{ $run_old->id }, 'control: the 31-day-old run alerts';
+    ok !grep( { $due{$_} } keys %connector ), 'the tool-call uses are not due';
+    ok !grep( { $alert{$_} } keys %connector ), 'and the 31-day-old one does not alert';
 };
 
 subtest 'the report job posts nothing for it' => sub {
-    my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->log->level('fatal');
-    my @posted;
-    no warnings 'redefine';
-    local *Registry::Service::Stripe::create_meter_event_async = sub ( $self, $p ) { push @posted, {%$p}; Mojo::Promise->resolve( { identifier => $p->{identifier} } ) };
-    my $id = $t->app->minion->enqueue('report_meter_events');
-    $t->app->minion->perform_jobs_in_foreground( { id => $id } );
-    is $t->app->minion->job($id)->info->{state}, 'finished', 'the sweep ran';
-    ok !grep( { ( $_->{event_name} // '' ) eq 'connector_tool_calls' || $_->{identifier} eq $fresh->id || $_->{identifier} eq $old->id } @posted ), 'none names it';
-    ok !$db->select( 'registry.metering_events', 'stripe_reported_at', { id => $fresh->id } )->hash->{stripe_reported_at}, 'and it is never stamped reported';
+    @posted = ();
+    is run_task('report_meter_events')->{state}, 'finished', 'the sweep ran';
+    my %ids = map { $_->{identifier} => 1 } @posted;
+    ok $ids{ $run_fresh->id } && $ids{ $run_old->id }, 'control: the runs are posted';
+    ok !grep( { ( $_->{event_name} // '' ) eq 'connector_tool_calls' } @posted ), 'no post names the meter';
+    ok !grep( { $ids{$_} } keys %connector ), 'and none is for a tool-call use';
+    ok !$db->select( 'registry.metering_events', 'stripe_reported_at', { id => $fresh->id } )->hash->{stripe_reported_at}, 'the use is never stamped reported';
 };
 
 subtest 'usage_by_tenant lists it with nothing waiting' => sub {

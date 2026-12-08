@@ -1,4 +1,4 @@
--- ABOUTME: Verify the claude connector resource exists and every ledger accepts the connector_tool_calls meter.
+-- ABOUTME: Verify the claude connector resource exists and every ledger accepts the connector_tool_calls meter and its source kind.
 -- ABOUTME: Without them recording a tool call would fail a CHECK.
 
 -- Verify registry:connector-tool-calls-meter on pg
@@ -23,6 +23,12 @@ BEGIN
                           AND c.conname = 'metering_events_meter_key_check'
                           AND pg_get_constraintdef(c.oid) LIKE '%connector_tool_calls%') THEN
             RAISE EXCEPTION '%.metering_events does not accept connector_tool_calls', s;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint c
+                        WHERE c.conrelid = to_regclass(format('%I.metering_events', s))
+                          AND c.conname = 'metering_events_source_kind_check'
+                          AND pg_get_constraintdef(c.oid) LIKE '%mcp_tool_call%') THEN
+            RAISE EXCEPTION '%.metering_events does not accept mcp_tool_call', s;
         END IF;
     END LOOP;
 END $$;
