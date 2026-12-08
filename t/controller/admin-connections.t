@@ -86,6 +86,21 @@ subtest 'a client name containing HTML is escaped' => sub {
       ->content_unlike(qr{<script>alert\(1\)</script>})->content_like(qr{&lt;script&gt;alert\(1\)&lt;/script&gt;});
 };
 
+subtest 'a grant at another tenant is neither listed nor revocable here' => sub {
+    my $other = connector_tenant( $dao, 'othertenant' );
+    my $who   = $p->{staff};
+    Test::Registry::Helpers::join_tenant( $dao->db, $who, 'staff', 'othertenant' );
+    $dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'othertenant', $who->id );
+    my $odb = $dao->connect_schema('othertenant')->db;
+    my $oc  = connected_client( Test::Registry::Mojo->new('Registry'), 'othertenant.localhost', $who );
+    my $og  = Registry::DAO::OAuthToken->authenticate( $odb, $oc->{access_token}, $other->{tenant}->id )->grant_id;
+    my $t   = as($who);
+    $t->get_ok( '/admin/connections' => $h )->status_is(200)->content_unlike(qr/\Q$og\E/);
+    $t->post_ok( "/admin/connections/$og/revoke" => $h )->status_is(302);
+    $t->get_ok( '/admin/connections' => $h )->content_like(qr/That connection was not found\./);
+    ok Registry::DAO::OAuthToken->authenticate( $odb, $oc->{access_token}, $other->{tenant}->id ), 'the other tenant\'s token still works';
+};
+
 subtest 'parents are refused the screen' => sub {
     as( $p->{parent} )->get_ok( '/admin/connections' => $h )->status_is(403);
     as( $p->{parent} )->post_ok( '/admin/connections/' . grant_of($staff_conn) . '/revoke' => $h )->status_is(403);

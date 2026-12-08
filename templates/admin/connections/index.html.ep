@@ -30,7 +30,7 @@
     % } else {
         <table class="admin-table">
             <thead>
-                <tr><th>App</th><th>Access</th><th>Connected</th><th>Last used</th><th></th></tr>
+                <tr><th>App</th><th>Access</th><th>Connected</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
                 % for my $g (@grants) {
