@@ -15,6 +15,7 @@ use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant );
 use Registry::DAO::OAuthClient;
+use Registry::DAO::User;
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
 local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
@@ -45,15 +46,16 @@ subtest 'logged out: sent to login with return_to' => sub {
     my $t = Test::Mojo->new('Registry');
     $t->ua->max_redirects(0);
     $t->get_ok( "/oauth/authorize?$q" => $h )->status_is(302)
-      ->header_like( Location => qr{^/auth/login\?return_to=%2Foauth%2Fauthorize%3F} );
+      ->header_is( Location => '/auth/login?return_to=' . url_escape("/oauth/authorize?$q") );
 };
 
 subtest 'logged in admin: consent names the client as unverified, the tenant and the person' => sub {
     $admin->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)
-      ->text_like( '.consent-client'  => qr/Claude \(unverified: the name this app gave itself\)/ )
-      ->text_like( '.consent-tenant'  => qr/Connector sacp/ )
+      ->text_like( '[data-test=consent-client]' => qr/Claude \(unverified: the name this app gave itself\)/ )
+      ->text_like( '[data-test=consent-tenant]' => qr/Connector sacp/ )
       ->content_like( qr/\Q@{[ $p->{admin}->email ]}\E/ )->content_like(qr/revenue/)
       ->content_like(qr/It cannot change anything in Registry\./)
+      ->header_is( 'Cache-Control' => 'no-store' )
       ->element_exists('form[method=POST][action="/oauth/authorize"] input[name=state][value=xyz]')
       ->element_exists('button.btn.btn-primary')->element_exists('button.btn.btn-secondary');
 };
@@ -67,7 +69,7 @@ subtest 'plain staff are told it is read-only and see no money line' => sub {
 subtest 'a GET for an already-approved client still renders consent and issues no code' => sub {
     $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(302);
     my $before = codes();
-    $admin->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)->element_exists('.consent-client');
+    $admin->get_ok( "/oauth/authorize?$q" => $h )->status_is(200)->element_exists('[data-test=consent-client]');
     is codes(), $before, 'no code row from a GET';
 };
 
@@ -121,7 +123,7 @@ subtest 'the consent POST needs CSRF' => sub {
     $t->ua->max_redirects(0);
     authenticate_as( $t, $p->{admin} );
     my $before = codes();
-    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403);
+    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403)->content_is('CSRF token validation failed');
     is codes(), $before, 'no code';
 };
 
@@ -131,6 +133,12 @@ subtest 'tampered hidden fields are validated again on POST' => sub {
       ->status_is(400)->header_is( Location => undef );
     $admin->post_ok( '/oauth/authorize' => $h => form => { %params, code_challenge_method => 'plain', decision => 'approve' } );
     redirect_is( $admin, qr{error=invalid_request}, 'plain' );
+    for my $bad ( { scope => 'registry:write' }, { resource => 'https://sacp.localhost/other' } ) {
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %params, %$bad, decision => 'approve' } );
+        redirect_is( $admin, qr{error=invalid_(?:scope|request)}, 'tampered ' . join ',', keys %$bad );
+    }
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, client_id => '00000000-0000-0000-0000-000000000000', decision => 'approve' } )
+      ->status_is(400)->header_is( Location => undef );
     $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'maybe' } );
     redirect_is( $admin, qr{error=invalid_request}, 'unknown decision' );
     is codes(), $before, 'no code';
@@ -146,6 +154,27 @@ subtest 'as-tenant cookie cannot move consent to another tenant' => sub {
       'the code is bound to the host\'s tenant';
     is $dao->db->query( 'SELECT count(*) FROM registry.tenants t JOIN registry.tenant_users u ON u.tenant_id = t.id WHERE t.slug = ? AND u.user_id = ?', 'othertenant', $p->{admin}->id )->array->[0], 0,
       'and the person is no member of the other tenant, so only the operator right could have moved it';
+};
+
+subtest 'repeated parameters are refused' => sub {
+    $admin->get_ok( "/oauth/authorize?$q&state=again" => $h );
+    redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_request}, 'repeated state' );
+    $admin->get_ok( "/oauth/authorize?$q&redirect_uri=" . url_escape('https://evil.example/cb') => $h )->status_is(400)->header_is( Location => undef );
+    my $before = codes();
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, decision => [ 'approve', 'approve' ] } );
+    redirect_is( $admin, qr{error=invalid_request}, 'repeated decision' );
+    is codes(), $before, 'no code';
+};
+
+subtest 'an operator who is not a member of the tenant cannot consent there' => sub {
+    my $op = Registry::DAO::User->create( $dao->db, { username => 'op', name => 'Op', user_type => 'admin', email => 'op@connector.test' } );
+    join_tenant( $dao->db, $op, 'admin', 'registry' );
+    my $t = as($op);
+    $t->ua->cookie_jar->add( Mojo::Cookie::Response->new( name => 'as-tenant', value => 'sacp', domain => 'sacp.localhost', path => '/' ) );
+    my $before = codes();
+    $t->get_ok( "/oauth/authorize?$q" => { %$h, 'X-As-Tenant' => 'sacp' } )->status_is(403);
+    $t->post_ok( '/oauth/authorize' => { %$h, 'X-As-Tenant' => 'sacp' } => form => { %params, decision => 'approve' } )->status_is(403);
+    is codes(), $before, 'no code';
 };
 
 subtest 'a client name holding markup is shown as text' => sub {

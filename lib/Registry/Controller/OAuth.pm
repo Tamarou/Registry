@@ -79,8 +79,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     # good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
     # { error => $code, redirect_uri, state } when the client may be told.
     method _authorize_request ($src) {
-        my %in = map { $_ => scalar $src->param($_) } @FIELDS;
-        $_ = ref $_ ? undef : $_ for values %in;
+        my %all = map { $_ => $src->every_param($_) } @FIELDS;
+        my %in  = map { $_ => $all{$_}[-1] } @FIELDS;
+        # RFC 6749 3.1: a parameter must not repeat. These two decide where we may redirect, so no guessing.
+        return { page => [ 400, 'This request is not valid.' ] } if @{ $all{client_id} } > 1 || @{ $all{redirect_uri} } > 1;
         my $db     = $self->dao->db;
         my $client = Registry::DAO::OAuthClient->find_client( $db, $in{client_id} );
         return { page => [ 400, 'This app is not registered here.' ] } unless $client;
@@ -88,14 +90,16 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
 
         my $resource = $self->connector_origin . '/mcp';
         my $error =
-              ( $in{response_type} // '' ) ne 'code'                                        ? 'unsupported_response_type'
+              grep( { @{ $all{$_} } > 1 } @FIELDS ) || @{ $src->every_param('decision') } > 1       ? 'invalid_request'
+            : ( $in{response_type} // '' ) ne 'code'                                        ? 'unsupported_response_type'
             : ( $in{code_challenge_method} // '' ) ne 'S256' || !length( $in{code_challenge} // '' ) ? 'invalid_request'
             : ( $in{scope} // 'registry:read' ) ne 'registry:read'                           ? 'invalid_scope'
             : defined $in{resource} && length $in{resource} && $in{resource} ne $resource    ? 'invalid_request'
             :                                                                                  undef;
         return { error => $error, redirect_uri => $in{redirect_uri}, state => $in{state} } if $error;
 
-        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } );
+        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
+            or return { page => [ 400, 'This studio cannot be found.' ] };
         return { params => \%in, client => $client, tenant => $tenant, resource => $resource };
     }
 
@@ -109,6 +113,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     }
 
     method authorize {
+        $self->res->headers->cache_control('no-store');
         my $user = $self->_consenting_person;
         return if defined $user && !$user;
         unless ($user) {
@@ -126,6 +131,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     }
 
     method decide {
+        $self->res->headers->cache_control('no-store');
         my $user = $self->_consenting_person;
         return if defined $user && !$user;
         return $self->redirect_to('/auth/login') unless $user;
