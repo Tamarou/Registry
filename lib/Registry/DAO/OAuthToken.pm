@@ -37,7 +37,7 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my %pair = ( token_type => 'Bearer', expires_in => 3600, scope => join ' ', $args->{scopes}->@* );
-        for my $k ( [ access => 'rat_', q{now() + interval '1 hour'} ], [ refresh => 'rrt_', q{now() + interval '30 days'} ] ) {
+        for my $k ( [ access => 'roa_', q{now() + interval '1 hour'} ], [ refresh => 'ror_', q{now() + interval '30 days'} ] ) {
             my ( $kind, $prefix, $ttl ) = @$k;
             my $plaintext = $prefix . encode_base64url( urandom(32) );
             $class->create( $db, {

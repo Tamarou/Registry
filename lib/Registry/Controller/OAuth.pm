@@ -9,6 +9,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     use Mojo::JSON qw( decode_json );
     use Mojo::URL;
     use Registry::DAO::OAuthAuthorizationCode;
+    use Registry::DAO::OAuthToken;
     use Registry::DAO::Tenant;
 
     my @FIELDS = qw( response_type client_id redirect_uri code_challenge code_challenge_method state scope resource );
@@ -147,6 +148,65 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             scopes => ['registry:read'], resource => $r->{resource},
         } );
         $self->_redirect_with( $p->{redirect_uri}, code => $code, state => $p->{state} );
+    }
+
+    # RFC 6749 5.1: every token response, success or error, is uncacheable.
+    method _token_response ( $status, $body ) {
+        $self->res->headers->cache_control('no-store');
+        $self->res->headers->header( Pragma => 'no-cache' );
+        $self->render( status => $status, json => $body );
+    }
+
+    # Clients are public: only a client_id identifies one, and presenting a secret is an error (RFC 6749 5.2).
+    method _public_client ($p) {
+        return undef if length( $p->param('client_secret') // '' ) || $self->req->headers->authorization;
+        return Registry::DAO::OAuthClient->find_client( $self->dao->db, $p->param('client_id') );
+    }
+
+    method _refused ($e) {
+        die $e unless ref $e && $e isa Registry::DAO::OAuthClient::Refused;
+        $self->_token_response( 400, { error => $e->error, error_description => $e->description } );
+    }
+
+    method token {
+        my $p     = $self->req->body_params;
+        my $grant = $p->param('grant_type') // '';
+        return $self->_token_response( 400, { error => 'unsupported_grant_type', error_description => 'Use authorization_code or refresh_token.' } )
+            unless $grant eq 'authorization_code' || $grant eq 'refresh_token';
+        my $client = $self->_public_client($p)
+            or return $self->_token_response( 401, { error => 'invalid_client', error_description => 'This app is not registered here, or sent a credential it does not have.' } );
+        my $db     = $self->dao->db;
+        my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } );
+        my %who    = ( client_id => $client->id, tenant_id => $tenant->id );
+
+        if ( $grant eq 'refresh_token' ) {
+            my $pair = eval { Registry::DAO::OAuthToken->rotate( $db, $p->param('refresh_token'), \%who ) };
+            return $self->_refused($@) unless $pair;
+            return $self->_token_response( 200, $pair );
+        }
+
+        # Redeem and issue share one transaction, so a replayed code revokes the pair it bought. A refusal commits
+        # too: that revocation is the point of it.
+        my $tx   = $db->begin;
+        my $pair = eval {
+            my $code = Registry::DAO::OAuthAuthorizationCode->redeem( $db, $p->param('code'), {
+                %who, redirect_uri => $p->param('redirect_uri'), code_verifier => $p->param('code_verifier'), resource => $p->param('resource'),
+            } );
+            Registry::DAO::OAuthToken->issue_pair( $db, { %who, %$code } );
+        };
+        my $err = $@;
+        $tx->commit if $pair || ref $err;
+        return $pair ? $self->_token_response( 200, $pair ) : $self->_refused($err);
+    }
+
+    # RFC 7009: an unknown token is not an error; only an unknown client is.
+    method revoke {
+        my $p      = $self->req->body_params;
+        my $client = $self->_public_client($p)
+            or return $self->_token_response( 401, { error => 'invalid_client', error_description => 'This app is not registered here.' } );
+        Registry::DAO::OAuthToken->revoke_presented( $self->dao->db, $p->param('token'), $client->id );
+        $self->res->headers->cache_control('no-store');
+        $self->render( text => '', status => 200 );
     }
 }
 
