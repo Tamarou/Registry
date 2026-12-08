@@ -12,6 +12,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::Metering qw( events_for );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Mojo::JSON;
+use Time::Piece ();
 use Registry;
 use Registry::MCP;
 
@@ -23,11 +24,16 @@ $ENV{DB_URL} = $test_db->uri;
 my $p  = connector_tenant( $dao, 'capp' );
 my $db = $dao->connect_schema('capp')->db;
 my $h  = 'capp.localhost';
-
-# The studio's zone is one whose date is not UTC's now: Honolulu (UTC-10) before 10:00 UTC, else Kiritimati (UTC+14).
-my $FAR = ( gmtime )[2] < 10 ? 'Pacific/Honolulu' : 'Pacific/Kiritimati';
+# The studio's zone is one whose date is not the server's (the process's TZ): Honolulu or Kiritimati, whichever differs.
+# Both dates come from one query on one instant, so a change of day cannot fall between them; if neither differs, the last is used.
+my ( $FAR, $differs );
+for my $zone (qw( Pacific/Honolulu Pacific/Kiritimati )) {
+    my ( $there, $epoch ) = $db->query( q{SELECT (now() AT TIME ZONE ?)::date::text, extract(epoch FROM now())::bigint}, $zone )->array->@*;
+    $FAR = $zone;
+    last if $differs = $there ne Time::Piece::localtime($epoch)->ymd;
+}
 sub day ( $n ) { $db->query( q{SELECT ((now() AT TIME ZONE ?)::date + ?::int)::text}, $FAR, $n )->array->[0] }
-isnt day(0), $db->query(q{SELECT (now() AT TIME ZONE 'UTC')::date::text})->array->[0], 'the studio\'s date is not UTC\'s';
+ok $differs, 'the studio\'s date is not the server\'s';
 
 # A session with a dollar price, a euro price and a sibling price, and a class occurrence.
 my $s = make_session( $db, time_zone => $FAR, days => [ map { day($_) } 10, 11 ], capacity => 5, name => 'Capacity Probe' );
