@@ -10,7 +10,11 @@ use DateTime;
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::Offers qw( offer_terms );
+use Registry::DAO::Event;
+use Registry::DAO::Offer;
+use Registry::DAO::Resource;
 use Test::Registry::AdminData qw( family_with_child paid_booking refund_of pending_request instalment_row );
 use Registry::DAO::AdminDashboard;
 use Registry::DAO::Entitlement;
@@ -234,6 +238,24 @@ subtest 'an unbooked make-up credit is not an enrollment' => sub {
     is stats()->{active_enrollments}, $before, 'the tile does not count it';
     is scalar Registry::DAO::AdminDashboard->get_export_data( $db, 'enrollments' )->@*, $rows, 'nor the export';
     is $trend->(), $trended, 'nor the trends';
+};
+
+subtest 'a day\'s event counts its register and the marks taken' => sub {
+    my $class = Test::Registry::Fixtures::create_project( $db, { name => 'Marked Class', slug => 'marked-class' } );
+    my $room  = Test::Registry::Fixtures::create_location( $db, { name => 'Marked room', slug => 'marked-room', time_zone => 'America/New_York' } );
+    my $event = $db->insert( 'events', { project_id => $class->id, location_id => $room->id, teacher_id => $admin->id, duration => 30,
+        capacity => 5, status => 'published', time => \q{now() - interval '2 hours'} }, { returning => 'id' } )->hash->{id};
+    my $date = $db->query( q{SELECT to_char(time AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') FROM events WHERE id = ?}, $event )->array->[0];
+    my $occ  = Registry::DAO::Resource->for_occurrence( $db, $event );
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Marked offer' } )->draft( $db,
+        offer_terms( $occ->id, policies => { refund => { kind => 'none' }, use => { kind => 'optional_attendance' } } ) )->publish($db);
+    my @held = map { my ( $payer, $child ) = family_with_child($db); book_child( $db, $occ, $version, $payer->id, $child->id ) } 1 .. 3;
+    my $row = sub { ( grep { $_->{event_id} eq $event } Registry::DAO::Event->get_events_for_date( $db, $date )->@* )[0] };
+    is_deeply [ @{ $row->() }{qw( attendance_taken present_count absent_count has_register attendance_status )} ], [ 0, 0, 0, 1, 'missing' ], 'a register and no marks';
+    $held[0]->mark_day( $db, $event, 'present', $admin->id );
+    $held[1]->mark_day( $db, $event, 'present', $admin->id );
+    $held[2]->mark_day( $db, $event, 'absent', $admin->id );
+    is_deeply [ @{ $row->() }{qw( attendance_taken present_count absent_count has_register attendance_status )} ], [ 3, 2, 1, 1, 'completed' ], 'two present, one absent';
 };
 
 done_testing;
