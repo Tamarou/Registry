@@ -135,13 +135,21 @@ subtest 'the dashboard waitlist summary is unchanged' => sub {
 };
 
 subtest 'get_events_for_date is unchanged' => sub {
-    my $date = ny_day(3);
-    my ($e) = Registry::DAO::Event->get_events_for_date( $db, $date )->@*;
-    is_deeply [ sort keys %$e ], [ sort qw( event_id start_time end_time local_start local_end time_zone capacity event_name session_name program_name
-        location_name enrolled_count attendance_taken present_count absent_count has_register attendance_status ) ], 'the same keys';
-    is_deeply [ @$e{qw( local_start local_end time_zone capacity program_name location_name enrolled_count attendance_status )} ],
-        [ '3:00 PM', '3:30 PM', 'America/New_York', 4, 'Act Class', 'Act NY room', 1, 'no_register' ], 'and values';
-    is $e->{end_time} - $e->{start_time}, 1800, 'with its epoch seconds';
+    # The whole structure it answered at the parent commit on these fixtures, key for key.
+    my $want = sub ( $program, %v ) {
+        my $row = $db->query( q{SELECT e.id AS event_id, EXTRACT(EPOCH FROM e.time)::bigint AS start_time FROM events e JOIN projects p ON p.id = e.project_id WHERE p.name = ?}, $program )->hash;
+        return +{ event_id => $row->{event_id}, start_time => $row->{start_time}, end_time => $row->{start_time} + 1800, event_name => undef,
+                  attendance_taken => 0, present_count => 0, absent_count => 0, has_register => 0, enrolled_count => 0, attendance_status => 'no_register', %v };
+    };
+    my $akl_name = $db->query( q{SELECT r.name FROM resources r JOIN events e ON e.id = r.event_id JOIN projects p ON p.id = e.project_id WHERE p.name = 'Act Auckland Today'} )->hash->{name};
+    my %day = (
+        ny_day(3)  => [ $want->( 'Act Class', local_start => '3:00 PM', local_end => '3:30 PM', time_zone => 'America/New_York', capacity => 4,
+                            session_name => $occ->name, program_name => 'Act Class', location_name => 'Act NY room', enrolled_count => 1 ) ],
+        $akl_today => [ $want->( 'Act Auckland Today', local_start => '11:50 PM', local_end => '12:20 AM', time_zone => 'Pacific/Auckland', capacity => 3,
+                            session_name => $akl_name, program_name => 'Act Auckland Today', location_name => 'Act Auckland room' ) ],
+    );
+    is_deeply json( Registry::DAO::Event->get_events_for_date( $db, $_ ) ), json( $day{$_} ), "$_: every key and value" for sort keys %day;
+    is_deeply Registry::DAO::Event->get_events_for_date( $db, '2001-01-01' ), [], 'a day with no events is empty';
 };
 
 subtest 'upcoming_events lists events in range with filled seats against capacity, in local dates' => sub {

@@ -263,6 +263,13 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         }, $parent_id, $parent_id, $days)->hashes->to_array;
     }
 
+    # What only a day's list reads, per event: the marks taken and whether it has a register.
+    my $ATTENDANCE_COLUMNS = qq{,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id) AS attendance_taken,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'present') AS present_count,
+                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'absent') AS absent_count,
+                $HAS_HOLDER AS has_register};
+
     # Events on local date $date (YYYY-MM-DD) at their own locations, for the admin dashboard: when each starts and
     # ends in its location's zone, the children on its register (the roster's rule) and what has been marked.
     # attendance_status is completed once any mark is recorded, missing when the day has begun with a register
@@ -271,7 +278,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         die "not a date: $date\n" unless $date =~ /\A\d{4}-\d\d-\d\d\z/;
 
-        my $results = $class->_events_between($db, $date, $date);
+        my $results = $class->_events_between($db, $date, $date, $ATTENDANCE_COLUMNS);
         delete $_->{local_date} for @$results;
 
         for my $event (@$results) {
@@ -296,7 +303,8 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     }
 
     # The events on local dates $from to $to inclusive with what the day's list and in_range both read, by local date then start.
-    sub _events_between($class, $db, $from, $to) {
+    # $extra is more select-list columns, each led by a comma.
+    sub _events_between($class, $db, $from, $to, $extra = '') {
         return $db->query(qq{
             SELECT
                 e.id AS event_id,
@@ -311,11 +319,8 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 COALESCE(rs.name, ro.name) AS session_name,
                 p.name AS program_name,
                 l.name AS location_name,
-                $ENROLLED_COUNT AS enrolled_count,
-                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id) AS attendance_taken,
-                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'present') AS present_count,
-                (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'absent') AS absent_count,
-                $HAS_HOLDER AS has_register
+                $ENROLLED_COUNT AS enrolled_count
+                $extra
             FROM events e
             JOIN locations l ON l.id = e.location_id
             JOIN projects p ON p.id = e.project_id
