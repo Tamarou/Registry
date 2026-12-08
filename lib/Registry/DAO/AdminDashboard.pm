@@ -8,7 +8,10 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     use List::Util qw( sum0 );
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
+    use Registry::DAO::Offer;
+    use Registry::DAO::OfferVersion;
     use Registry::DAO::Payment;
+    use Registry::DAO::Resource;
     use Registry::DAO::WaitlistEntry;
 
     sub table { 'admin_dashboard' } # This DAO doesn't map to a single table
@@ -181,6 +184,55 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
               JOIN projects p ON p.id = d.project_id
              ORDER BY d.first_day, r.name, r.id
         } )->hashes->to_array;
+    }
+
+    # Every in-studio occurrence (a resource that is one event) with its program, its local date (first_day,
+    # in its location's zone) and today's local date there.
+    sub _occurrences ( $class, $db ) {
+        return $db->query( q{
+            SELECT r.id, r.name, r.capacity, ev.project_id AS program_id, p.name AS program_name,
+                   to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS first_day,
+                   to_char(now() AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS today
+              FROM resources r
+              JOIN events ev ON ev.id = r.event_id
+              JOIN locations l ON l.id = ev.location_id
+              JOIN projects p ON p.id = ev.project_id
+             ORDER BY ev.time, r.name, r.id
+        } )->hashes->to_array;
+    }
+
+    # The seats and prices of what is on sale, its first day (a local date) from today to $o{through}, by first day:
+    # [ { program_id, program_name, resource_id, name, kind => 'session'|'class', first_day, capacity, open_seats,
+    # prices => [ { offer_name, offer_version_id, currency, price_cents, conditional, conditions, potential_cents } ] } ].
+    # open_seats is capacity less committed_units, so a seat owed to an offered child is taken. A price is a current
+    # version someone could still choose (not a closed early bird); conditional is 1 when it has any condition, which
+    # only some buyers meet. potential_cents is open_seats times the price: what could come in, never summed across
+    # currencies. With finances => 0 no row carries prices.
+    sub capacity_and_pricing ( $class, $db, %o ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $finances = $o{finances} // 1;
+        my $at       = $db->query( q{SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
+        my @rows;
+        for my $r ( ( map { +{ %$_, kind => 'session' } } $class->_sessions($db)->@* ),
+                    ( map { +{ %$_, kind => 'class' } } $class->_occurrences($db)->@* ) ) {
+            next unless $r->{first_day} ge $r->{today} && $r->{first_day} le $o{through};
+            my $resource = Registry::DAO::Resource->find( $db, { id => $r->{id} } );
+            next unless $resource->on_sale($db);
+            my $open = $resource->capacity - $resource->committed_units($db);
+            my $row  = { program_id => $r->{program_id}, program_name => $r->{program_name}, resource_id => $r->{id}, name => $r->{name},
+                         kind => $r->{kind}, first_day => $r->{first_day}, capacity => $r->{capacity}, open_seats => $open };
+            if ($finances) {
+                $row->{prices} = [ map {
+                    my $v = $_;
+                    +{ offer_name => Registry::DAO::Offer->find( $db, { id => $v->offer_id } )->name, offer_version_id => $v->id,
+                       currency => uc $v->currency, price_cents => $v->price_cents, conditional => $v->conditions->@* ? 1 : 0,
+                       conditions => [ map { $_->{kind} } $v->conditions->@* ], potential_cents => $open * $v->price_cents }
+                } grep { $_->could_be_chosen( $db, $at ) }
+                  map { $_->{version} } Registry::DAO::OfferVersion->choosable_for( $db, $r->{id}, { at => $at } )->@* ];
+            }
+            push @rows, $row;
+        }
+        return [ sort { $a->{first_day} cmp $b->{first_day} || $a->{name} cmp $b->{name} || $a->{resource_id} cmp $b->{resource_id} } @rows ];
     }
 
     # What each session has paid, by session id and then currency: a list for each, the money of the bookings

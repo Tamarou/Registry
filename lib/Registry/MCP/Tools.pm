@@ -146,6 +146,24 @@ sub register ( $class, $server ) {
             } @programs ] };
         },
     );
+    tool(
+        $server,
+        name         => 'capacity_and_pricing',
+        description  => 'Seats and prices for sessions and classes on sale whose first day falls from today to through (default 90 days ahead, at most 366), by first day: capacity and open seats, and where you may see money each price a buyer could still choose with the potential, the open seats times the price, per currency. A potential is possible money, not a projection: it assumes every open seat sells at that price. A conditional price (sibling, early-bird) applies only to some buyers.',
+        input_schema => {
+            type       => 'object',
+            properties => { through => { type => 'string', pattern => $DATE, description => 'Last first day, local date YYYY-MM-DD, inclusive; today to 366 days ahead.' } },
+        },
+        code => sub ( $args, $x ) {
+            my $today   = Time::Piece::localtime();
+            my $through = defined $args->{through} ? eval { Time::Piece->strptime( $args->{through}, '%Y-%m-%d' ) } : $today + 90 * 86400;
+            return $x->{tool}->text_result( 'through must be a real date, YYYY-MM-DD.', 1 ) unless $through && $through->ymd eq ( $args->{through} // $through->ymd );
+            my $days = int( ( Time::Piece->strptime( $through->ymd, '%Y-%m-%d' ) - Time::Piece->strptime( $today->ymd, '%Y-%m-%d' ) )->days );
+            return $x->{tool}->text_result( 'through must not be before today.', 1 ) if $days < 0;
+            return $x->{tool}->text_result( 'through may be at most 366 days ahead.', 1 ) if $days > 366;
+            return { resources => Registry::DAO::AdminDashboard->capacity_and_pricing( $x->{db}, through => $through->ymd, finances => $x->{finances} ? 1 : 0 ) };
+        },
+    );
 }
 
 1;
