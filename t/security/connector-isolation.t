@@ -15,7 +15,8 @@ use Registry::MCP::Tools;
 use Registry::DAO::TenantDomain;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer );
-use Test::Registry::AdminData qw( family_with_child paid_booking );
+use Test::Registry::AdminData qw( family_with_child paid_booking instalment_row );
+use Registry::DAO::WaitlistEntry;
 use DateTime;
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
@@ -27,28 +28,32 @@ my $a    = connector_tenant( $dao, 'isoa' );
 my $b    = connector_tenant( $dao, 'isob' );
 my $seed = family_seed( $dao->connect_schema('isoa')->db );
 
-# B holds its own, smaller studio: one program, one paid booking, no waitlist and nothing owed.
+# B holds its own, smaller studio: one program, one paid booking, an instalment owed and a child waiting.
 my $bdb = $dao->connect_schema('isob')->db;
 my $b_program = Test::Registry::Fixtures::create_project( $bdb, { name => 'Only In B', slug => 'only-in-b' } );
 my $b_session = make_session( $bdb, name => 'Only In B', project_id => $b_program->id, capacity => 4,
     days => [ map { DateTime->now( time_zone => 'America/New_York' )->add( days => $_ )->ymd } 0, 3 ] );
-my $b_later = make_session( $bdb, name => 'Only In B', project_id => $b_program->id, capacity => 4, days => [ DateTime->now( time_zone => 'America/New_York' )->add( days => 5 )->ymd ] );
+my $b_later = make_session( $bdb, name => 'Only In B', project_id => $b_program->id, capacity => 4, days => [ DateTime->now( time_zone => 'America/New_York' )->add( days => 5 )->ymd ],
+    waitlist => { kind => 'queue', offer_hold_hours => 24 } );
 session_offer( $bdb, $b_later );
 {
     my ( $pay, $kid ) = family_with_child($bdb);
-    paid_booking( $bdb, $b_session, session_offer( $bdb, $b_session, price_cents => 5000 ), $pay, $kid, 5000, ends_at => '2099-01-01T00:00:00Z' );
+    my ($e) = paid_booking( $bdb, $b_session, session_offer( $bdb, $b_session, price_cents => 5000 ), $pay, $kid, 5000, ends_at => '2099-01-01T00:00:00Z' );
+    instalment_row( $bdb, $e, $pay, 1, 'pending', due => DateTime->now( time_zone => 'America/New_York' )->add( days => 20 )->ymd, cents => 7777 );
+    my ( $wp, $wk ) = family_with_child($bdb);
+    Registry::DAO::WaitlistEntry->join( $bdb, { resource_id => $b_later->id, family_member_id => $wk->id, payer_user_id => $wp->id } );
 }
 # What B's call to each tool must show, so every call at B is shown to have read B.
 my %b_sees = (
     tenant_overview         => [qr/"active_enrollments":1/],
     revenue_summary         => [qr/"cents":5000/],
-    outstanding_instalments => [qr/"by_due_month":\[\]/],
-    booked_revenue          => [qr/"by_program":\[\]/],
+    outstanding_instalments => [qr/"cents":7777/],
+    booked_revenue          => [ qr/Only In B/, qr/"cents":7777/ ],
     capacity_and_pricing    => [qr/Only In B/],
     list_programs           => [qr/Only In B/],
     get_program             => [qr/Only In B/],
     enrollment_trends       => [qr/"data":\[1\]/],
-    waitlists               => [qr/"waitlists":\[\]/],
+    waitlists               => [ qr/Only In B/, qr/"waiting":1/ ],
     upcoming_events         => [qr/Only In B/],
 );
 my ( $ha, $hb ) = ( 'isoa.localhost', 'isob.localhost' );
@@ -137,8 +142,8 @@ subtest 'plain staff see no money field in any shared tool' => sub {
         my $fin   = call_tool( $ha, $a_fin, $tool );
         my $body  = encode_json($staff);
         is_deeply [ money_in($staff) ], [], "$tool: no money key for plain staff" or diag $body;
-        # The seeded amounts: a 30000 price, a 2000 price, a 10000 payment, 20000 owed, and as a person would write them.
-        unlike $body, qr/(?<!\d)(?:30000|2000|10000|20000|300\.00|20\.00|100\.00|200\.00|\$300|\$20|\$100|\$200)(?!\d)/, "$tool: no seeded amount for plain staff";
+        # The seeded amounts: a 30000 price, a 2000 price, a 12345 payment, 20000 owed, and as a person would write them.
+        unlike $body, qr/(?<![\w-])(?:30000|2000|12345|10000|20000|300\.00|20\.00|123\.45|100\.00|200\.00|\$300|\$20|\$123|\$100|\$200)(?![\w-])/, "$tool: no seeded amount for plain staff";
         if ( $money{$tool} ) {
             is $staff->{error}{code}, -32602, "$tool: not found for plain staff";
             ok scalar( () = money_in($fin) ), "$tool: money for the finance admin";

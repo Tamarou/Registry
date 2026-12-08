@@ -29,7 +29,7 @@ my %token = ( 'a finance admin' => connect_as( $p->{finance_staff} ), 'plain sta
 # What each tool must show of the seeded family's slice, so the check below runs on a body that saw their records.
 my %sees = (
     tenant_overview         => [ qr/"active_enrollments":2/, qr/"waitlist_entries":1/, qr/"todays_events":1/ ],
-    revenue_summary         => [qr/"cents":10000/],
+    revenue_summary         => [qr/"cents":12345/],
     outstanding_instalments => [ qr/"cents":20000/, qr/"past_due_count":1/ ],
     booked_revenue          => [ qr/Only In A/, qr/"cents":20000/ ],
     capacity_and_pricing    => [ qr/Only In A Full/, qr/"price_cents":2000/ ],
