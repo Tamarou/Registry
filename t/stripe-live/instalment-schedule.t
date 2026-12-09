@@ -275,4 +275,34 @@ subtest 'schedule is not on the platform account' => sub {
     like $@, qr/No such subscription schedule.*resource_missing/, 'because it does not exist there';
 };
 
+# Adopting a schedule found at Stripe (Payment::_schedule_at_stripe) reads each phase's amount from
+# the expanded price, the dates from the phases, and pages with starting_after. Unverified until CI.
+subtest 'stripe lists a customer\'s schedules with their phase amounts, a page at a time' => sub {
+    my @dates = ( '2027-08-01', '2027-09-01' );
+    my @made = map {
+        my $n = $_;
+        scalar $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+            product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
+            revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+            entitlement_id => "00000000-0000-4000-8000-00000000f0$n",
+            instalments => [ map { { amount_cents => 3333 + $_, due_date => $dates[$_] } } 0, 1 ],
+        } ) );
+    } 1, 2;
+    ok @made == 2, 'two schedules on one customer' or return;
+    push @schedules, map { $_->{id} } @made;
+
+    my %ask = ( customer => $customer->{id}, limit => 1, 'expand[]' => 'data.phases.items.price' );
+    my $one = $stripe->list_subscription_schedules( {%ask} );
+    ok $one->{has_more}, 'a page of one says there is more';
+    my $two = $stripe->list_subscription_schedules( { %ask, starting_after => $one->{data}[-1]{id} } );
+    my %seen = map { $_->{id} => $_ } @{ $one->{data} }, @{ $two->{data} };
+    ok $seen{ $_->{id} }, "$_->{id} is found by following starting_after" for @made;
+
+    my $listed = $seen{ $made[0]{id} } or return;
+    is_deeply [ map { $_->{items}[0]{price}{unit_amount} } @{ $listed->{phases} } ], [ 3333, 3334 ],
+        'each phase\'s price is expanded to its amount';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $listed, undef ), \@dates,
+        'and the phases give back the dates sent';
+};
+
 done_testing;

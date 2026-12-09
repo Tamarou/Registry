@@ -356,7 +356,8 @@ field $_stripe_client = undef;
             or die "payment $id saved no card\n";
 
         my $schedule = $self->_schedule_at_stripe( $client, $customer, $pct, $eid,
-            scalar @{ instalment_phases( \@remaining, lc $currency, $description ) } );
+            instalment_phases( \@remaining, lc $currency, $description ),
+            $plan->{cadence}, [ map { $_->{due_date} } @remaining ] );
         $schedule ||= $client->create_subscription_schedule( {
             %{ instalment_schedule_params( {
                 customer          => $customer,
@@ -1076,24 +1077,34 @@ field $_stripe_client = undef;
     # A live schedule at Stripe made for entitlement $eid, or undef. Each
     # carries metadata[entitlement_id] (schedule_instalments_for) -- but it is
     # on the seller's own account, where the seller can write that too, so it
-    # is adopted only if it takes our fee in as many phases as we would send.
-    # shortcut: phase amounts are not compared, as a listed phase's price is an
-    # id; expand data.phases.items.price if a seller ever games the count.
-    # shortcut: reads the customer's first 100 schedules; page through them
-    # if one customer ever holds more.
-    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phase_count) {
-        my $listed = $client->list_subscription_schedules(
-            { customer => $customer, limit => 100 } );
+    # is adopted only if it is the schedule we would send: our fee, and in each
+    # phase our amount, with the charge dates of $dates when Stripe reports any.
+    # $phases are those of instalment_phases, $dates the due dates of the parts.
+    # The customer's schedules are read page by page, prices expanded to amounts.
+    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $cadence, $dates) {
         my $ours = sprintf '%.2f', $pct;
-        for my $s ( @{ $listed->{data} // [] } ) {
-            next unless ( $s->{metadata}{entitlement_id} // '' ) eq $eid
-                && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
-            return $s
-                if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
-                && @{ $s->{phases} // [] } == $phase_count;
-            warn "not adopting Stripe schedule "
-                . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
-                . " for entitlement $eid: its fee or phases are not ours\n";
+        my %ask  = ( customer => $customer, limit => 100, 'expand[]' => 'data.phases.items.price' );
+        while (1) {
+            my $listed = $client->list_subscription_schedules( {%ask} );
+            my @page   = @{ $listed->{data} // [] };
+            for my $s (@page) {
+                next unless ( $s->{metadata}{entitlement_id} // '' ) eq $eid
+                    && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
+                my @theirs = @{ $s->{phases} // [] };
+                my @amounts = map { ref $_->{items}[0]{price} eq 'HASH' ? $_->{items}[0]{price}{unit_amount} : undef } @theirs;
+                my $charged = schedule_charge_dates( $cadence, $s, undef );
+                return $s
+                    if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
+                    && @theirs == @$phases
+                    && !grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases
+                    && ( !$charged || join( ',', @$charged ) eq join( ',', @$dates ) );
+                warn "not adopting Stripe schedule "
+                    . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
+                    . " for entitlement $eid: its fee, phases or dates are not ours\n";
+            }
+            # Stripe's own paging: the next page starts after the last schedule of this one.
+            last unless $listed->{has_more} && @page && defined $page[-1]{id};
+            $ask{starting_after} = $page[-1]{id};
         }
         return undef;
     }
