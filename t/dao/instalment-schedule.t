@@ -387,16 +387,17 @@ sub listed_schedule ( $c, $id, %o ) {
 
 subtest 'right fee and phase count but a different amount: not adopted, the schedule is created' => sub {
     my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-04-15' );
-    my ( @asked, $got );
+    my ( @asked, $got, @warned );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
         local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
             push @asked, $p;
             return { data => [ listed_schedule( $c, 'sub_sched_gamed', amounts => [ 1000, 8000 ] ) ] };
         };
-        local $SIG{__WARN__} = sub { };
+        local $SIG{__WARN__} = sub { push @warned, @_ };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
     } );
+    like "@warned", qr/not adopting Stripe schedule sub_sched_gamed/, 'the refusal is said';
     ok scalar( grep { $_->[0] eq 'create_subscription_schedule' } @$calls ), 'Stripe is asked to create ours';
     isnt $got, 'sub_sched_gamed', 'and the seller-made schedule is not the one recorded';
     is $asked[0]{'expand[]'}, 'data.phases.items.price', 'the listing expands the phases\' prices';
@@ -443,12 +444,14 @@ subtest 'our fee and amounts with later phases on other dates is still our sched
     my $shifted = listed_schedule( $c, 'sub_sched_shifted' );
     # The last phase ends a period later than cadence_dates would have it: readable dates, and different.
     $shifted->{phases}[1]{end_date} += 40 * 86400;
-    my $got;
+    my ( $got, @warned );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
         local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$shifted] } };
+        local $SIG{__WARN__} = sub { push @warned, @_ };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
     } );
+    like "@warned", qr/no dates Registry can read/, 'Stripe\'s dates being off ours is said, and the estimate stands';
     is $got, 'sub_sched_shifted', 'it is the one recorded';
     is_deeply [ grep { $_->[0] eq 'create_subscription_schedule' } @$calls ], [], 'and none is created';
 };
@@ -464,6 +467,7 @@ subtest 'a schedule starting on another day than our first part is not ours' => 
         local $SIG{__WARN__} = sub { push @warned, @_ };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
     } );
+    like "@warned", qr/not adopting Stripe schedule sub_sched_moved/, 'the refusal is said';
     isnt $got, 'sub_sched_moved', 'it is not the one recorded';
     ok scalar( grep { $_->[0] eq 'create_subscription_schedule' } @$calls ), 'ours is created';
 };
@@ -485,3 +489,27 @@ subtest 'cancelling schedules nothing records finds ours on the second page of t
     is_deeply $cancelled, ['sub_sched_page_two'], 'it is the one cancelled';
     is_deeply [ map { $_->{starting_after} } @asked ], [ undef, 'sub_sched_page_one' ], 'after following the first page to the second';
 };
+
+# Each check of adoption alone: a schedule of ours in every other respect, not adopted, and ours created.
+for my $case (
+    [ fee   => 'sub_sched_other_fee',    sub ($s) { $s->{default_settings}{application_fee_percent} = 0 } ],
+    [ phase => 'sub_sched_extra_phase',  sub ($s) { push @{ $s->{phases} }, { %{ $s->{phases}[-1] } } } ],
+) {
+    my ( $what, $id, $change ) = @$case;
+    subtest "a schedule that differs only in its $what is not adopted, and ours is created" => sub {
+        my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly',
+            first_date => $what eq 'fee' ? '2027-10-15' : '2027-11-15' );
+        my $other = listed_schedule( $c, $id );
+        $change->($other);
+        my ( $got, @warned );
+        my $calls = with_stripe( sub {
+            no warnings 'redefine';
+            local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$other] } };
+            local $SIG{__WARN__} = sub { push @warned, @_ };
+            $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
+        } );
+        like "@warned", qr/not adopting Stripe schedule \Q$id\E/, 'the refusal is said';
+        isnt $got, $id, 'it is not the one recorded';
+        ok scalar( grep { $_->[0] eq 'create_subscription_schedule' } @$calls ), 'ours is created';
+    };
+}
