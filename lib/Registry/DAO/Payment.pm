@@ -1081,7 +1081,9 @@ field $_stripe_client = undef;
     # $phases are those of instalment_phases, $first_due the first part's due date.
     # Later dates are Stripe's to set and may differ from ours (month-end anchors, how
     # a phase's end is reckoned); refusing the schedule for that would make a second one
-    # and bill the family twice, so _follow_stripe_dates takes them from it after adoption.
+    # and bill the family twice. After adoption, dates off the cadence read as undef in
+    # schedule_charge_dates and the estimate stands, said in a warning (schedule_instalments_for);
+    # _follow_stripe_dates takes Stripe's dates only on the resettle path.
     # All of the customer's schedules are read (paged), prices expanded to amounts.
     method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $first_due) {
         my $ours = sprintf '%.2f', $pct;
