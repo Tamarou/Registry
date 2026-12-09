@@ -226,8 +226,7 @@ subtest 'stamp survives a later solo version' => sub {
         units_per_acceptance => 1, per_booking_cap => 1,
         payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => '0.03' } ],
         policies => { refund => { kind => 'none' } } } )->publish($db);
-    $db->query( q{UPDATE registry.entitlements SET in_effect = tstzrange(lower(in_effect), now())
-                   WHERE id = ?}, $solo_v1_held->id );
+    $solo_v1_held->end_period_at( $db, $db->query('SELECT now()')->array->[0] );
     Registry::DAO::Entitlement->create( $db, {
         holder_tenant_id => $solo_v1_held->holder_tenant_id, offer_version_id => $v2->id,
         payment_plan_id => 'revenue_share', starts_at => 'now' } );

@@ -25,7 +25,8 @@ BEGIN
             SELECT 1 FROM pg_constraint
              WHERE conrelid = format('%I.entitlements', s)::regclass
                AND conname = 'entitlements_coalesce_offer_id_in_effect_excl'
-               AND pg_get_constraintdef(oid) LIKE '%instalments%') THEN
+               AND (pg_get_constraintdef(oid) LIKE '%instalments%'
+                    OR pg_get_constraintdef(oid) LIKE '%percentage_of_sales%')) THEN
             RAISE EXCEPTION 'schema % still holds instalment entitlements to one phase per offer', s;
         END IF;
     END LOOP;

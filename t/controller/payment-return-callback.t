@@ -132,7 +132,8 @@ sub lost_line_cart () {
     my $other = Test::Registry::Fixtures::create_user( $db, { username => "return_other_${$}_$n" } );
     Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => Registry::DAO::FamilyMember->create( $db, {
             family_id => $other->id, child_name => 'Other', birth_date => '2016-01-01' } )->id,
-        offer_version_id => $v->id, payment_plan_id => 'pay', starts_at => 'now', resource_id => $s->id, units => 1 } );
+        offer_version_id => $v->id, payment_plan_id => 'pay', starts_at => 'now', resource_id => $s->id, units => 1,
+        payer_user_id => $other->id } );
     return ( $run, $payment, $n );
 }
 
