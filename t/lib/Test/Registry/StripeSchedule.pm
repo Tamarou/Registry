@@ -1,5 +1,5 @@
 # ABOUTME: Test helper: the phases Stripe returns for a subscription schedule made from instalment_schedule_params.
-# ABOUTME: Shaped as Stripe's object is (start_date, end_date, items; no iterations), counted independently of lib/.
+# ABOUTME: Shaped as Stripe's object is (start_date, end_date, items with their price expanded; no iterations), counted independently of lib/.
 use 5.42.0;
 use warnings;
 
@@ -32,7 +32,8 @@ sub phases_of ($p) {
         push @phases, {
             start_date => $start->epoch,
             end_date   => $at->($steps)->epoch,
-            items      => [ { price => 'price_x', quantity => 1 } ],
+            # Expanded, as asked for with expand[]=data.phases.items.price: the price object with its amount.
+            items      => [ { price => { id => 'price_x', unit_amount => $p->{"phases[$i][items][0][price_data][unit_amount]"} }, quantity => 1 } ],
         };
     }
     return \@phases;

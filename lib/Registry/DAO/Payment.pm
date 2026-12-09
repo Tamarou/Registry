@@ -356,7 +356,8 @@ field $_stripe_client = undef;
             or die "payment $id saved no card\n";
 
         my $schedule = $self->_schedule_at_stripe( $client, $customer, $pct, $eid,
-            scalar @{ instalment_phases( \@remaining, lc $currency, $description ) } );
+            instalment_phases( \@remaining, lc $currency, $description ),
+            $remaining[0]{due_date} );
         $schedule ||= $client->create_subscription_schedule( {
             %{ instalment_schedule_params( {
                 customer          => $customer,
@@ -631,13 +632,12 @@ field $_stripe_client = undef;
 
     # Cancels every live schedule at Stripe naming entitlement $eid on this
     # charge's customer. The ids it cancelled; dies naming any it could not.
-    # shortcut: reads the customer's first 100 schedules, as _schedule_at_stripe.
     method _cancel_unrecorded ( $client, $eid ) {
         my $customer = $client->retrieve_payment_intent($stripe_payment_intent_id)->{customer}
             or return [];
         my @live = map { $_->{id} } grep {
             ( $_->{metadata}{entitlement_id} // '' ) eq $eid && ( $_->{status} // '' ) =~ /\A(?:not_started|active)\z/
-        } @{ $client->list_subscription_schedules( { customer => $customer, limit => 100 } )->{data} // [] };
+        } @{ $client->list_all_subscription_schedules( { customer => $customer } ) };
         for my $schedule (@live) {
             try { $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) ) }
             catch ($e) { die "could not cancel Stripe schedule $schedule: $e" }
@@ -1076,24 +1076,35 @@ field $_stripe_client = undef;
     # A live schedule at Stripe made for entitlement $eid, or undef. Each
     # carries metadata[entitlement_id] (schedule_instalments_for) -- but it is
     # on the seller's own account, where the seller can write that too, so it
-    # is adopted only if it takes our fee in as many phases as we would send.
-    # shortcut: phase amounts are not compared, as a listed phase's price is an
-    # id; expand data.phases.items.price if a seller ever games the count.
-    # shortcut: reads the customer's first 100 schedules; page through them
-    # if one customer ever holds more.
-    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phase_count) {
-        my $listed = $client->list_subscription_schedules(
-            { customer => $customer, limit => 100 } );
+    # is adopted only if it is the schedule we would send: our fee, and in each
+    # phase our amount, starting on our first part's day when Stripe reports a start.
+    # $phases are those of instalment_phases, $first_due the first part's due date.
+    # Later dates are Stripe's to set and may differ from ours (month-end anchors, how
+    # a phase's end is reckoned); refusing the schedule for that would make a second one
+    # and bill the family twice. After adoption, dates off the cadence read as undef in
+    # schedule_charge_dates and the estimate stands, said in a warning (schedule_instalments_for);
+    # _follow_stripe_dates takes Stripe's dates only on the resettle path.
+    # All of the customer's schedules are read (paged), prices expanded to amounts.
+    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $first_due) {
         my $ours = sprintf '%.2f', $pct;
-        for my $s ( @{ $listed->{data} // [] } ) {
+        my $all  = $client->list_all_subscription_schedules(
+            { customer => $customer, 'expand[]' => 'data.phases.items.price' } );
+        for my $s (@$all) {
             next unless ( $s->{metadata}{entitlement_id} // '' ) eq $eid
                 && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
+            my @theirs = @{ $s->{phases} // [] };
+            my @amounts = map { ref $_->{items}[0]{price} eq 'HASH' ? $_->{items}[0]{price}{unit_amount} : undef } @theirs;
+            # The start we sent (noon UTC), compared by its UTC day.
+            my $start = $theirs[0]{start_date} // '';
+            my $starts = $start !~ /\A[0-9]+\z/a || do { my @t = gmtime $start; sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ) eq $first_due };
             return $s
                 if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
-                && @{ $s->{phases} // [] } == $phase_count;
+                && @theirs == @$phases
+                && !( grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases )
+                && $starts;
             warn "not adopting Stripe schedule "
                 . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
-                . " for entitlement $eid: its fee or phases are not ours\n";
+                . " for entitlement $eid: its fee, phases or start are not ours\n";
         }
         return undef;
     }
@@ -1163,7 +1174,7 @@ field $_stripe_client = undef;
     # already bound, locked; else undef.
     sub instalment_for_invoice ( $class, $db, $schedule, $invoice_id ) {
         return $db->query( q{
-            SELECT id, status FROM payments
+            SELECT id, status, completed_at FROM payments
              WHERE stripe_schedule_id = ?
                AND metadata->>'stripe_invoice_id' = ?
              FOR UPDATE
@@ -1174,7 +1185,7 @@ field $_stripe_client = undef;
     # invoice has bound, locked; else undef.
     sub next_unbound_instalment ( $class, $db, $schedule ) {
         return $db->query( q{
-            SELECT id, status FROM payments
+            SELECT id, status, completed_at FROM payments
              WHERE stripe_schedule_id = ?
                AND status = 'pending'
                AND metadata->>'stripe_invoice_id' IS NULL
@@ -1358,6 +1369,132 @@ field $_stripe_client = undef;
             SELECT DISTINCT stripe_schedule_id FROM payments
              WHERE stripe_schedule_id IS NOT NULL AND status IN ('pending', 'failed')
         } )->arrays->flatten;
+    }
+
+    # The instalment schedules of this tenant for the reconcile job to look at: every one with an
+    # instalment still owed, and a settled one until $days (60) after its rows were last touched.
+    # Stripe retries an unpaid invoice for at most 60 days, so a settled set untouched for longer
+    # can receive nothing new; younger ones may still show a surplus paid invoice.
+    sub schedules_with_instalments ( $class, $db, $days = 60 ) {
+        return $db->query( q{
+            SELECT stripe_schedule_id FROM payments WHERE stripe_schedule_id IS NOT NULL
+             GROUP BY stripe_schedule_id
+            HAVING bool_or(status IN ('pending', 'failed'))
+                OR COALESCE(max(updated_at), now()) >= now() - make_interval(days => ?::int)
+        }, $days )->arrays->flatten;
+    }
+
+    # Mark one instalment of this set paid, or failed.
+    #
+    # Keyed on the invoice id, which is stored on the row it first marked:
+    # Stripe retries an invoice on the same invoice and payment intent, so a
+    # retry or a redelivery finds that row again. An invoice not seen before
+    # takes the earliest row no invoice has marked -- by position, not amount,
+    # since only the last instalment's amount differs. A failed row is never
+    # taken by a later invoice: it is its own month, still owed.
+    # $log is the caller's Mojo::Log.
+    sub settle_instalment_invoice ($class, $db, $event, $schedule, $log) {
+        my $invoice  = $event->{data}{object} // {};
+        my $paid     = $event->{type} eq 'invoice.paid';
+
+        my $intent     = $invoice->{payment_intent};
+        my $invoice_id = $invoice->{id};
+        unless ( defined $invoice_id && !ref $invoice_id ) {
+            $log->warn("instalment invoice for schedule $schedule has no id");
+            return;
+        }
+
+        # One invoice at a time per schedule. Two deliveries of one invoice
+        # (failed and paid) would otherwise both miss its tag and both take the
+        # earliest owed row; waiting here, the second sees the first's tag.
+        $class->lock_instalment_set( $db, $schedule );
+
+        my $row = $class->instalment_for_invoice( $db, $schedule, $invoice_id );
+
+        # The status writes below (Payment->close_instalment, complete_instalment
+        # and fail_instalment) each carry their legality in the WHERE, from
+        # Payment->_legal_predecessors: a completed or refunded row is history
+        # to every invoice.
+
+        # Stripe will not charge a voided or uncollectible invoice, so its
+        # month stays owed: flagged, where a quiet pending row would hide it.
+        # Only the row this invoice already bound; a paid one is history.
+        # shortcut: an invoice voided before any event bound it flags nothing
+        # (its row stays pending, still on the dashboard); bind on
+        # invoice.finalized if that gap shows up in the reconciliation.
+        if ( my ($closed) = $event->{type} =~ /^invoice\.(voided|marked_uncollectible)$/ ) {
+            return unless $row;
+            $class->close_instalment( $db, $row->{id},
+                $closed eq 'voided' ? 'The invoice was voided.' : 'The invoice was marked uncollectible.' );
+            return;
+        }
+
+        $row //= $class->next_unbound_instalment( $db, $schedule ) or do {
+            $log->info(
+                "instalment invoice for schedule $schedule matched no owed row");
+            # Stripe took the money: a row nothing can record it on is news.
+            if ($paid) { require Registry::DAO::Entitlement; Registry::DAO::Entitlement->paid_unmatched( $db, $schedule, $invoice ) }
+            return;
+        };
+
+        if ($paid) {
+            # Zero rows: a redelivery (a completed row), or a row the money is
+            # already on its way back from (refunded, refund_pending: it was completed
+            # first, so completed_at is set). A row never recorded as paid that Stripe
+            # says is paid has its money unrecorded, and the log says so.
+            unless ( $class->complete_instalment( $db, $row->{id}, $intent, $invoice_id ) ) {
+                $log->warn( "instalment invoice $invoice_id was paid but payment $row->{id} is $row->{status}, "
+                      . 'so it was not completed' ) unless $row->{status} eq 'completed' || $row->{completed_at};
+                return;
+            }
+
+            # The fee Stripe took on this instalment, which the invoice reports
+            # as an intent does; recorded once, by the delivery that completed it.
+            $class->find( $db, { id => $row->{id} } )
+                ->record_platform_fee( $db, $invoice );
+
+            # No longer owed; or paid for a place that ended meanwhile, which the admins are told of.
+            require Registry::DAO::Entitlement;
+            Registry::DAO::Entitlement->paid_owed( $db, $row->{id}, $invoice );
+
+            # The family dropped and is being refunded, but Stripe charged this
+            # before the schedule was cancelled: it is refunded too, and the admins told.
+            require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+            require Registry::DAO::Notification;
+            if ( Registry::DAO::WorkflowSteps::ApplyRefundPolicy->paid_after_drop( $db, $row->{id} ) ) {
+                Registry::DAO::Notification->alert_admins( $db, 'An instalment was paid after a drop',
+                    "Stripe collected invoice $invoice_id after the booking was dropped and its refund requested. "
+                    . 'Registry is refunding it too.', { payment_id => $row->{id} } );
+                return ( undef, $row->{id} );
+            }
+            return;
+        }
+
+        # A failure reported after its retry paid: history, not news. A repeat
+        # failure is Stripe's next attempt, so its reason replaces the last.
+        return if $row->{status} eq 'completed';
+
+        # With no payment intent no charge was attempted, so nothing failed and
+        # the row stays owed -- but it is this invoice's month, so bind it.
+        unless ($intent) {
+            $class->bind_instalment_invoice( $db, $row->{id}, $invoice_id );
+            return;
+        }
+
+        # Failed. The enrolment is NOT touched: a child who has been attending
+        # for six weeks does not lose their place over an expired card. The debt
+        # stands on the row and surfaces on Morgan's dashboard, and she decides --
+        # she knows her families. That is the keep_and_flag policy, and it is the
+        # default rather than the only option (#425).
+        my $why = $invoice->{last_finalization_error}{message}
+            // 'The card was declined.';
+        $class->fail_instalment( $db, $row->{id}, $why, $intent, $invoice_id );
+
+        # Stripe's last retry (no next attempt): the version's missed_payment
+        # policy applies. The entitlement of an ended one, for its cancel job.
+        require Registry::DAO::Entitlement;
+        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice, $event->{created} ) // '';
+        return $applied eq 'ended' ? $class->find( $db, { id => $row->{id} } )->entitlement_id : undef;
     }
 
     # How many instalments of $schedule invoice $invoice_id has bound.

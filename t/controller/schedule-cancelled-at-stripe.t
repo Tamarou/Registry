@@ -22,6 +22,7 @@ use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
 use Registry::Service::Stripe;
 use Mojo::Promise;
+use Mojo::JSON ();
 
 local $ENV{STRIPE_WEBHOOK_SECRET}         = 'whsec_local_platform_cancelled';
 local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_connect_cancelled';
@@ -46,12 +47,16 @@ my $account = "acct_cancelled_$$";
 # Stripe: the list shape, each schedule as Stripe reports it after the
 # subscription it managed was cancelled directly (released first, then cancelled).
 my %SCHEDULES;
+# A customer's second page, listed after the first when it has one.
+my %PAGE_TWO;
 my @listed;
 no warnings 'redefine';
 local *Registry::Service::Stripe::list_subscription_schedules_async = sub ( $c, $params = {} ) {
-    push @listed, [ $c->stripe_account, $params ];
-    return Mojo::Promise->resolve( { object => 'list', has_more => \0, url => '/v1/subscription_schedules',
-        data => $SCHEDULES{ $params->{customer} } // [] } );
+    push @listed, [ $c->stripe_account, {%$params} ];
+    my $two = $PAGE_TWO{ $params->{customer} };
+    return Mojo::Promise->resolve( { object => 'list', url => '/v1/subscription_schedules',
+        has_more => ( $two && !$params->{starting_after} ? Mojo::JSON::true : Mojo::JSON::false ),
+        data => $two && $params->{starting_after} ? $two : $SCHEDULES{ $params->{customer} } // [] } );
 };
 use warnings 'redefine';
 
@@ -247,4 +252,18 @@ subtest 'a subscription the studio cancelled directly is traced to its released 
     my $stranger = setup();
     deliver( subscription_deleted( $stranger, schedule => undef, customer => 'cus_nobody' ) );
     is scalar( @{ alerts() } ), $seen + 1, 'a subscription no schedule of ours released alerts nothing';
+};
+
+subtest 'a released schedule on the second page of the customer\'s schedules is found' => sub {
+    my $s = setup();
+    my $customer = "cus_paged_$s->{eid}";
+    $SCHEDULES{$customer} = [ { id => 'sub_sched_page_one', object => 'subscription_schedule', status => 'active', subscription => 'sub_one' } ];
+    $PAGE_TWO{$customer}  = [ { id => $s->{sched}, object => 'subscription_schedule', status => 'released', released_subscription => $s->{sub}, subscription => undef } ];
+    my $seen = @{ alerts() };
+    @listed = ();
+
+    deliver( subscription_deleted( $s, schedule => undef, customer => $customer ) );
+
+    is scalar( @{ alerts() } ), $seen + 1, 'the admins are told';
+    is_deeply [ map { $_->[1]{starting_after} } @listed ], [ undef, 'sub_sched_page_one' ], 'after following the first page to the second';
 };

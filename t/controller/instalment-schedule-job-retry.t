@@ -157,7 +157,8 @@ subtest 'a replayed 500 under the key: a retry finds the schedule Stripe made an
             # Our fee in the two phases we send (3333, 3334), so it is ours to adopt.
             default_settings => { application_fee_percent => 100
                 * Registry::PriceOps::RevenueShare::revenue_share_fraction_for_tenant( $db, $slug ) },
-            phases => [ {}, {} ] } ] ) } );
+            # With their amounts, which are checked, and no dates.
+            phases => [ map { { items => [ { price => { unit_amount => $_ } } ] } } 3333, 3334 ] } ] ) } );
     is_deeply \@warned, [ "Stripe's schedule for entitlement $eid has no dates Registry can read: its estimate stands\n" ],
         'an adopted schedule with no dates is logged, and its estimate stands';
 

@@ -457,6 +457,34 @@ class Registry::Service::Stripe {
         return $self->_await($self->list_subscription_schedules_async($params));
     }
 
+    # Every subscription schedule matching $params, all pages: a page starts after the last
+    # schedule of the one before while Stripe says there is more. One definition of paging for
+    # the three places that look a customer's schedules up.
+    method list_all_subscription_schedules($params = {}) {
+        my %ask = ( limit => 100, %$params );
+        my @all;
+        while (1) {
+            my $page = $self->list_subscription_schedules( {%ask} );
+            my @data = @{ $page->{data} // [] };
+            push @all, @data;
+            return \@all unless $page->{has_more} && @data && defined $data[-1]{id};
+            $ask{starting_after} = $data[-1]{id};
+        }
+    }
+
+    method list_all_subscription_schedules_async($params = {}) {
+        return $self->_all_schedule_pages_async( { limit => 100, %$params }, [] );
+    }
+
+    method _all_schedule_pages_async($ask, $all) {
+        return $self->list_subscription_schedules_async( {%$ask} )->then( sub ($page) {
+            my @data = @{ $page->{data} // [] };
+            push @$all, @data;
+            return $all unless $page->{has_more} && @data && defined $data[-1]{id};
+            return $self->_all_schedule_pages_async( { %$ask, starting_after => $data[-1]{id} }, $all );
+        } );
+    }
+
     method create_product($params) {
         return $self->_await($self->create_product_async($params));
     }
