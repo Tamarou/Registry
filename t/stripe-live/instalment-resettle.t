@@ -166,7 +166,7 @@ subtest 'stripe accepts a schedule re-pointed with no change of price' => sub {
 # A final instalment's retry can succeed after its schedule ended (end_behavior cancel). The Connect
 # webhook finds the schedule through the invoice's subscription, so what a subscription of a completed
 # schedule still names decides whether that paid invoice can be placed; where it names none the webhook
-# warns (instalment-invoice-webhooks.t). Recorded here; unverified until CI.
+# warns (instalment-invoice-webhooks.t). Unverified until CI.
 subtest 'a subscription whose schedule has completed: does it still name the schedule' => sub {
     my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 3 ) };
     ok $made, 'a schedule of two parts after the first' or do { diag $@; return };
@@ -176,16 +176,19 @@ subtest 'a subscription whose schedule has completed: does it still name the sch
     my $ended = $stripe->retrieve_subscription_schedule( $made->{id} );
     is $ended->{status}, 'completed', 'the schedule has completed';
 
-    my $sub_id = ref $made->{subscription} ? $made->{subscription}{id} : $made->{subscription};
+    # $made is the create response, whose subscription is null while the start is in the future; the
+    # ended schedule is read again.
+    my $sub_id = $ended->{subscription} // $ended->{released_subscription};
+    $sub_id = $sub_id->{id} if ref $sub_id;
+    ok defined $sub_id, 'the completed schedule still names its subscription' or return;
     my $sub = $stripe->_await( $stripe->retrieve_subscription_async( $sub_id, { 'expand[]' => 'schedule' } ) );
-    my $named = ref $sub->{schedule} ? $sub->{schedule}{id} : $sub->{schedule};
-    # Either answer is a fact about Stripe; the name of the test records which one CI saw.
-    if ( defined $named ) {
-        is $named, $made->{id}, "the subscription (status $sub->{status}) still names its completed schedule";
-    }
-    else {
-        ok !defined $named, "the subscription (status $sub->{status}) names no schedule once its schedule completed";
-    }
+    # end_behavior cancel ends the subscription; as Stripe still names the schedule on a subscription a studio
+    # cancels directly (seen live, Webhooks.pm), the answer asserted for 2024-12-18.acacia is that the
+    # completed schedule is still named. If CI shows otherwise, the webhook's "names no schedule" warning is
+    # what records such a final retry, and this assertion is to be changed to what CI saw.
+    is $sub->{status}, 'canceled', 'the subscription ended with its schedule';
+    is( ( ref $sub->{schedule} ? $sub->{schedule}{id} : $sub->{schedule} ), $made->{id},
+        'and still names the completed schedule, so a late paid invoice finds it' );
 };
 
 # Registry's own settlement, from its rows to Stripe and back: the rows of a schedule on the tenant's account.
