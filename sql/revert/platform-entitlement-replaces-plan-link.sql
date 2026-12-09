@@ -1,11 +1,15 @@
 -- ABOUTME: Restore tenants.platform_pricing_plan_id and its rate trigger, and the payments plan stamp, in every schema.
--- ABOUTME: Tenants holding Solo are relinked to the launch plan; the backfilled entitlements stay, as the old code ignores them.
+-- ABOUTME: Tenants holding any Solo version are relinked to the launch plan; the backfilled entitlements stay, as the old code ignores them.
 
 -- Revert registry:platform-entitlement-replaces-plan-link from pg
 
 BEGIN;
 
 SET client_min_messages = 'warning';
+
+-- Note (01a20d23-873c): the deploy's DROP COLUMN platform_pricing_plan_id has no
+-- IF EXISTS. It is a deployed script and is not edited; every payments table
+-- comes from clone_schema, which always copied the column, so none lacks it.
 
 DO $$
 DECLARE
@@ -55,8 +59,10 @@ UPDATE registry.tenants t
                                     WHERE metadata->>'launch_rate' = 'true' AND superseded_at IS NULL)
  WHERE t.slug <> 'registry'
    AND EXISTS (SELECT 1 FROM registry.entitlements e
+                 JOIN registry.offer_versions v ON v.id = e.offer_version_id
                 WHERE e.holder_tenant_id = t.id AND e.state = 'active'
-                  AND e.offer_version_id = '00000000-0000-0000-0003-000000000001');
+                  AND v.offer_id = (SELECT offer_id FROM registry.offer_versions
+                                     WHERE id = '00000000-0000-0000-0003-000000000001'));
 
 CREATE FUNCTION registry.tenant_plan_has_rate() RETURNS trigger AS $t$
 BEGIN
