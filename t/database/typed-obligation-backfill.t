@@ -4,7 +4,7 @@
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Mojo::JSON ();
 use Test::Registry::DB ();
@@ -17,7 +17,7 @@ use Test::Registry::DB ();
 
 my $CHANGE = 'payments-typed-obligation';
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 my $db    = Mojo::Pg->new($uri)->db;
 

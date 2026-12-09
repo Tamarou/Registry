@@ -5,13 +5,13 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Mojo::File qw(path);
 use YAML::XS qw(Load);
 
 my $change = 'attendance-check-drops-schedule-next';
-my $pg     = Test::PostgreSQL->new or BAIL_OUT $Test::PostgreSQL::errstr;
+my $pg     = test_postgresql() or BAIL_OUT $Test::PostgreSQL::errstr;
 my $sqitch = App::Sqitch->new;
 $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$change^" );
 my $db = Mojo::Pg->new( $pg->uri )->db;

@@ -6,7 +6,7 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 
 my $CHANGE = 'drop-old-after-school-tables';
@@ -15,7 +15,7 @@ my @TABLES = qw(
     enrollments session_events session_teachers sessions pricing_plans
 );
 
-my $pg = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pg = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $db = Mojo::Pg->new( $pg->uri )->db;
 my $sqitch = App::Sqitch->new();
 

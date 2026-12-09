@@ -8,7 +8,7 @@ use Test::More;
 use Test::Exception;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use experimental 'signatures';
 
@@ -16,7 +16,7 @@ my $CHANGE = 'instalment-payment-plans';
 my $GUARD   = 'offer_version_instalments_need_missed_payment';
 my $TRIGGER = q{offer_versions_instalments_need_missed_payment};
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 
 # Sqitch's exception says only that psql failed; the migration's message is on stderr.

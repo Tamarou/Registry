@@ -6,12 +6,12 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use File::Spec;
 
 my $CHANGE = 'retire-registry-storefront-session';
-my $pg = Test::PostgreSQL->new( pg_config => "max_locks_per_transaction = 256\n" )
+my $pg = test_postgresql( pg_config => "max_locks_per_transaction = 256\n" )
     or plan skip_all => $Test::PostgreSQL::errstr;
 my $db     = Mojo::Pg->new( $pg->uri )->db;
 my $sqitch = App::Sqitch->new();
@@ -54,7 +54,7 @@ subtest 'revert restores registry\'s project, event and keys' => sub {
 
 # A booking that points at the storefront event stops the deploy; nothing is cascaded away.
 subtest 'a resource on the storefront event fails the deploy and leaves everything' => sub {
-    my $to = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $to = test_postgresql() or return fail $Test::PostgreSQL::errstr;
     my $d  = Mojo::Pg->new( $to->uri )->db;
     $sqitch->run( 'sqitch', 'deploy', '-t', $to->uri, '--to', "$CHANGE^" );
     $d->query( q{INSERT INTO registry.resources (name, kind, capacity, event_id)

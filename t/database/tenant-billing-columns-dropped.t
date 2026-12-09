@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use experimental 'signatures';
 
@@ -15,7 +15,7 @@ my $CHANGE  = 'drop-tenant-billing-columns';
 my @BILLING = qw( stripe_customer_id stripe_subscription_id billing_status
                   trial_ends_at subscription_started_at );
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri    = $pgsql->uri;
 my $sqitch = App::Sqitch->new();
 

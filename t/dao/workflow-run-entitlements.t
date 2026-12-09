@@ -8,7 +8,7 @@ use Test::More;
 use Test::Exception;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Test::Registry::Offers qw( published_as_migrated );
 use Registry::DAO::Tenant;
@@ -27,7 +27,7 @@ my %SEEDED = map {
   [ 'session-creation', 14 ], [ 'event-creation', 15 ];
 my @PLATFORM = ( sort( keys %SEEDED ), qw( attendance-check tenant-signup workflow-creation ) );
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 
 # Sqitch's exception says only that psql failed; the migration's message is on stderr.
