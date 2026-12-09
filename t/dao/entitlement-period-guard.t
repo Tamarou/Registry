@@ -50,6 +50,15 @@ subtest 'an in-place change still shortens it' => sub {
         qr/may shorten/, 'and the allowance does not outlast the change';
 };
 
+subtest 'the allowance ends with the change, inside a caller\'s transaction' => sub {
+    my $e  = active();
+    my $tx = $db->begin;
+    $e->end_period_at( $db, '2030-01-01T00:00:00Z' );
+    throws_ok { $db->query( q{UPDATE entitlements SET in_effect = tstzrange(lower(in_effect), now(), '[)') WHERE id = ?}, $e->id ) }
+        qr/may shorten/, 'a raw shortening later in the same transaction is refused';
+    undef $tx;    # rolls back
+};
+
 subtest 'end() closes the period, but never in the future' => sub {
     my $e = active();
     throws_ok { $db->query( q{UPDATE entitlements SET state = 'expired', ended_reason = 'x', ended_at = now() + interval '1 day',

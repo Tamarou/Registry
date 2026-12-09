@@ -78,6 +78,8 @@ subtest 'bounds without a UTC offset are refused' => sub {
         qr/ends_at.*offset/, 'an ends_at with no offset';
     throws_ok { entitle( $studio, $version, holder_user_id => $sam, starts_at => undef ) }
         qr/starts_at/, 'a missing starts_at is still refused';
+    throws_ok { entitle( $studio, $version, holder_user_id => $sam, starts_at => '2026-12-01' ) }
+        qr/starts_at.*offset/, 'a date alone is not a time with an offset (its -01 is a day)';
     my $e;
     lives_ok { $e = entitle( $studio, $version, holder_user_id => $sam, ends_at => '2027-12-01 00:00:00+10' ) }
         'a numeric offset is accepted';

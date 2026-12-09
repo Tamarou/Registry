@@ -89,6 +89,7 @@ $_$;
 DO $$
 DECLARE
     s name;
+    bad text;
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -96,6 +97,24 @@ BEGIN
         SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
     LOOP
         CONTINUE WHEN to_regclass(format('%I.entitlements', s)) IS NULL;
+        -- A child's place with no payer takes whoever paid for it.
+        EXECUTE format($f$
+            UPDATE %1$I.entitlements e SET payer_user_id = p.user_id
+              FROM %1$I.payments p
+             WHERE p.id = e.payment_id AND e.payer_user_id IS NULL
+               AND e.holder_family_member_id IS NOT NULL AND p.user_id IS NOT NULL
+        $f$, s);
+        -- What is left is for a person to decide: name it rather than fail on the CHECK.
+        EXECUTE format($f$
+            SELECT string_agg(id::text, ', ' ORDER BY id) FROM (
+                SELECT id FROM %1$I.entitlements
+                 WHERE (holder_family_member_id IS NOT NULL AND payer_user_id IS NULL)
+                    OR payer_user_id = holder_user_id
+                 ORDER BY id LIMIT 20) v
+        $f$, s) INTO bad;
+        IF bad IS NOT NULL THEN
+            RAISE EXCEPTION 'entitlement-integrity-guards: schema % has entitlements with no payer on a child''s place, or paid for by their own holder: % (first 20); set their payer_user_id and deploy again', s, bad;
+        END IF;
         -- Named, so every schema words its refusal alike.
         EXECUTE format($f$
             ALTER TABLE %1$I.entitlements

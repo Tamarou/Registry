@@ -70,7 +70,7 @@ their failures. It keeps its units and stays in effect while past due.
         for my $name ( sort keys %times ) {
             my $t = $times{$name};
             next if !defined $t && $name ne 'starts_at';
-            next if defined $t && !ref $t && $t =~ /\A(?:now|-?infinity)\z|(?:Z|[+-]\d\d(?::?\d\d)?)\z/i;
+            next if defined $t && !ref $t && $t =~ /\A(?:now|-?infinity)\z|\d[T ]\d\d:\d\d.*(?:Z|[+-]\d\d(?::?\d\d)?)\z/i;
             $refuse->( sprintf "%s %s has no UTC offset: give a time like 2026-12-01T09:00:00Z.\n", $name, $t // '(none)' );
         }
     }
@@ -225,6 +225,8 @@ their failures. It keeps its units and stays in effect while past due.
         $db->query( q{SELECT set_config('priceops.period_change', 'on', true)} );
         $db->query( q{UPDATE entitlements SET in_effect = tstzrange(lower(in_effect), ?, '[)') WHERE id = ?},
             $ends, $id );
+        # Off again at once: a caller's own transaction goes on after this.
+        $db->query( q{SELECT set_config('priceops.period_change', 'off', true)} );
         $tx->commit if $tx;
     }
 
