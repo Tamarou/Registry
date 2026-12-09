@@ -16,7 +16,8 @@ our $INITDB_ENCODING = '-E UTF8';
 # Takes Test::PostgreSQL->new's arguments. Returns undef on failure with the
 # reason in $Test::PostgreSQL::errstr, as Test::PostgreSQL->new does.
 sub test_postgresql (%args) {
-    Test::PostgreSQL->new( extra_initdb_args => $INITDB_ENCODING, %args );
+    my $extra = delete $args{extra_initdb_args};
+    Test::PostgreSQL->new( %args, extra_initdb_args => join ' ', $INITDB_ENCODING, grep { defined } $extra );
 }
 
 1;

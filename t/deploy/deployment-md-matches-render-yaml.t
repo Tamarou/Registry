@@ -12,6 +12,7 @@ my $render = LoadFile('render.yaml');
 my $doc    = path('DEPLOYMENT.md')->slurp_utf8;
 
 my %declared = map { $_->{key} => 1 }
+    grep { defined $_->{key} }    # fromGroup entries have no key
     map { @{ $_->{envVars} // [] } } @{ $render->{envVarGroups} }, @{ $render->{services} };
 
 # Services and database: every declared name appears in the doc.
@@ -41,7 +42,7 @@ like $doc, qr/registry-scheduler.{0,300}suspended/s, 'DEPLOYMENT.md says the sch
 
 # The bootstrap applies the admin email even when it warns about a different
 # recorded Stripe account.
-like $doc, qr/different Stripe account.{0,400}(?:admin|email).{0,200}(?:still|nonetheless|regardless)|(?:still|nonetheless|regardless).{0,300}different Stripe account/si,
+like $doc, qr/admin\s+email\s+is\s+still\s+applied\s+in\s+that\s+case/,
     'DEPLOYMENT.md says the admin email is applied despite a differing Stripe account';
 
 done_testing;

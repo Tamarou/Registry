@@ -7,6 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use File::Find ();
 use DBI ();
+use Test::PostgreSQL ();
 
 # initdb takes its encoding from the locale, so a bare Test::PostgreSQL->new
 # under LANG=C makes a SQL_ASCII cluster: green in CI, red the first time a
@@ -16,8 +17,9 @@ subtest 'no test constructs a cluster directly' => sub {
     my @bare;
     File::Find::find( { no_chdir => 1, wanted => sub {
         return unless /\.(?:t|pm)\z/ && $_ ne $shared && $_ ne __FILE__;
-        open my $fh, '<', $_ or die "read $_: $!";
-        while (<$fh>) { push @bare, "$_:$." if !/^\s*#/ && /Test::PostgreSQL\s*->\s*new\b/ }
+        my $file = $_;
+        open my $fh, "<", $file or die "read $file: $!";
+        while (<$fh>) { push @bare, "$file:$." if !/^\s*#/ && /Test::PostgreSQL(?:::)?\s*->\s*new\b|new\s*\(\s*['"]Test::PostgreSQL['"]/ }
     } }, 't' );
     is_deeply \@bare, [], 'every cluster comes from test_postgresql()'
         or diag join "\n", @bare;

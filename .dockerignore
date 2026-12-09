@@ -1,0 +1,6 @@
+local
+node_modules
+.git
+test-results
+playwright-report
+*.png

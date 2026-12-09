@@ -346,13 +346,28 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    # load: true keeps the image local (no push); the gha cache spares a PR
+    # the cold cpanm install of every dependency.
     - name: Build the production image
-      run: docker build -t registry-ci .
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        load: true
+        push: false
+        tags: registry-ci
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
 
     - name: Smoke-check the image
       run: |
         docker run --rm --entrypoint perl registry-ci \
           -e 'use Mojolicious; use DBD::Pg; use IO::Socket::SSL; use Registry; print "ok\n"'
+        # What the worker (`./registry minion worker`) loads
+        docker run --rm --entrypoint perl registry-ci \
+          -e 'use Minion; use Minion::Backend::Pg; use Mojolicious::Command::daemon; print "ok\n"'
         docker run --rm --entrypoint sqitch registry-ci --version
         docker run --rm --entrypoint perl registry-ci -c ./registry
 
