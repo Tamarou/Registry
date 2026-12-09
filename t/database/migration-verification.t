@@ -3,15 +3,16 @@
 # ABOUTME: Verifies that all Sqitch verify scripts execute without errors
 
 use 5.42.0;
+use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 
 # Create a temporary test database
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $target_uri = $pgsql->uri;
-my $fresh_pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $fresh_pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 
 # Use App::Sqitch with command-line style arguments
 my $sqitch = App::Sqitch->new();

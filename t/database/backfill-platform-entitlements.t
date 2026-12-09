@@ -8,13 +8,13 @@ use Test::Exception;
 use Test::Registry::Fixtures;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 
 my $CHANGE  = 'platform-entitlement-replaces-plan-link';
 my $SOLO_V1 = '00000000-0000-0000-0003-000000000001';
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 # Held, and on registry's search_path, as Registry::DAO sets it, for create_tenant.
 my $pg    = Mojo::Pg->new($uri)->search_path( [ 'registry', 'public' ] );

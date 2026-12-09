@@ -36,9 +36,12 @@ sub boot_lines ( %env ) {
 
     # startup logs the configuration once to stderr before the handle can be
     # redirected; the call below logs it again into $buf, which is what is
-    # checked, so the startup copy is captured and dropped.
+    # checked. The startup copy is not dropped unseen: every line of it must be
+    # a JSON log line, so an unexpected startup warning cannot vanish here.
     my $app;
-    capture_stderr { $app = Registry->new( mode => 'production' ) };
+    my $startup = capture_stderr { $app = Registry->new( mode => 'production' ) };
+    my @odd = grep { /\S/ && !( eval { ref decode_json($_) eq 'HASH' } ) } split /\n/, $startup;
+    is_deeply \@odd, [], 'startup wrote only JSON log lines to stderr' or diag join "\n", @odd;
     $app->log->handle($fh);
     $app->log->level('debug');
     $app->_log_effective_configuration;

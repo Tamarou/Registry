@@ -8,12 +8,12 @@ use Test::More;
 use Test::Exception;
 use App::Sqitch;
 use Capture::Tiny qw( capture_stderr );
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 
 use constant CHANGE => 'tenant-users-role';
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri    = $pgsql->uri;
 my $sqitch = App::Sqitch->new();
 

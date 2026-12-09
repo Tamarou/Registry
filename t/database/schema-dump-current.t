@@ -5,7 +5,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Test::Registry::DB ();
 use App::Sqitch;
 use File::Temp qw(tempdir);
@@ -124,15 +124,15 @@ sub load_into ($uri, $file) {
 # perfectly current.
 #
 # Side A: the migrations, dumped, reloaded, dumped again.
-my $migrated = Test::PostgreSQL->new;
+my $migrated = test_postgresql();
 App::Sqitch->new->run( 'sqitch', 'deploy', '-t', $migrated->uri );
 
-my $migrated_rt = Test::PostgreSQL->new;
+my $migrated_rt = test_postgresql();
 load_into( $migrated_rt->uri, dump_to( $migrated->uri, 'from-migrations.sql' ) );
 
 # Side B: the committed dump -- itself already a first-generation dump -- loaded
 # and dumped once, which is the same one cycle side A just took.
-my $restored = Test::PostgreSQL->new;
+my $restored = test_postgresql();
 load_into( $restored->uri, $committed );
 
 my $fresh = ddl_only( dump_to( $migrated_rt->uri, 'migrations-rt.sql' ) );

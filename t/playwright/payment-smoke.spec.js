@@ -186,9 +186,11 @@ test.describe('Payment happy path', () => {
 
       // The intent is a direct charge on the tenant's account, so Stripe.js
       // must be initialised on that account or it cannot confirm the intent.
-      expect(await registryPage.content(),
-        'Stripe.js is initialised on the seeded connected account'
-      ).toContain(`{ stripeAccount: "${seededConnectAccount}" }`);
+      // Read from the form's data attribute, not matched against the page's
+      // script text, so a reformat of the template's JavaScript cannot break it.
+      await expect(registryPage.locator('#payment-form'),
+        'the payment form names the seeded connected account'
+      ).toHaveAttribute('data-stripe-account', seededConnectAccount);
 
       // -----------------------------------------------------------------------
       // 7. Fill the Stripe test card (4242... instant approval, no 3DS) inside

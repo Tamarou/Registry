@@ -233,7 +233,7 @@ subtest 'rate-consistency: displayed rate equals charged rate' => sub {
 
     my $displayed_rate = defined($displayed_rate_str) ? ($displayed_rate_str + 0) : undef;
 
-    # Both values printed as diagnostics so any drift is visible in prove -v output.
+    # Both values are notes, so any drift is visible in prove -v output.
     note "displayed_rate (from review page HTML): ${\( $displayed_rate // 'undef' )}%";
     note "charged rate (via platform_entitlement_terms): ${charged_rate}%";
 

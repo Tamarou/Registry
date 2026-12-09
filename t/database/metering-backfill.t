@@ -8,7 +8,7 @@ use Test::More;
 use Test::Exception;
 use Capture::Tiny qw( capture_stderr );
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Test::Registry::Metering qw( events_for );
 use experimental 'signatures';
@@ -19,7 +19,7 @@ my $PLATFORM = '00000000-0000-0000-0000-000000000000';
 my $sqitch   = App::Sqitch->new();
 
 sub at_parent () {
-    my $pg = Test::PostgreSQL->new() or die $Test::PostgreSQL::errstr;
+    my $pg = test_postgresql() or die $Test::PostgreSQL::errstr;
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
     return ( $pg, Mojo::Pg->new( $pg->uri )->db );
 }

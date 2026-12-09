@@ -29,7 +29,8 @@
 </section>
 
 % if ($step_data->{show_stripe_form}) {
-<form id="payment-form">
+%# data-stripe-account: the account the Payment Element is initialised on; the smoke test reads it instead of the script text.
+<form id="payment-form" data-stripe-account="<%= $step_data->{stripe_account} // '' %>">
   <div id="payment-element"></div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">Pay $<%= $amount %></button>
