@@ -41,9 +41,10 @@ class Registry::Job::InstalmentReconcile {
 
     method reconcile_tenant ($app, $tenant) {
         my $db = $app->dao( $tenant->{slug} )->db;
-        # shortcut: a fully paid set is not checked for a surplus paid invoice;
-        # drop the EXISTS if Stripe is ever seen billing past a set's rows.
-        my $schedules = Registry::DAO::Payment->schedules_with_owed_instalments($db);
+        # Every set is asked, fully paid ones too: Stripe billing past a set's rows is flagged.
+        # shortcut: no cut-off for old sets, so each run asks Stripe about every
+        # schedule ever made; bound it by the last completion if that gets costly.
+        my $schedules = Registry::DAO::Payment->schedules_with_instalments($db);
 
         my $stripe = Registry::Service::Stripe->from_env->for_account( $tenant->{account} );
         for my $schedule (@$schedules) {

@@ -1360,6 +1360,13 @@ field $_stripe_client = undef;
         } )->arrays->flatten;
     }
 
+    # Every instalment schedule of this tenant, fully paid ones too, for the
+    # reconcile job to look for a paid invoice the rows cannot hold.
+    sub schedules_with_instalments ( $class, $db ) {
+        return $db->query( q{SELECT DISTINCT stripe_schedule_id FROM payments WHERE stripe_schedule_id IS NOT NULL} )
+            ->arrays->flatten;
+    }
+
     # Mark one instalment of this set paid, or failed.
     #
     # Keyed on the invoice id, which is stored on the row it first marked:

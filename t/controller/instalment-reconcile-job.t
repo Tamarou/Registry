@@ -182,6 +182,18 @@ subtest 'a paid invoice that matches no owed row is flagged for ops' => sub {
     like $flags[0][1] // '', qr/\Q$slug\E.*in_ir_extra\\x\{a\}/, 'naming the tenant and the escaped invoice';
 };
 
+subtest 'a surplus paid invoice on a fully paid set is flagged for ops' => sub {
+    build_set( 'sub_sched_ir_surplus', 2 => 'in_ir_s_two', 3 => 'in_ir_s_three' );
+    $tdb->query( q{UPDATE payments SET status = 'completed' WHERE stripe_schedule_id = ?}, 'sub_sched_ir_surplus' );
+    @logs = ();
+    run_job( { sub_sched_ir_surplus => 'sub_ir_surplus' },
+        { sub_ir_surplus => [ paid_invoice( 'in_ir_s_two', 1_600_000_000 ), paid_invoice( 'in_ir_s_three', 1_650_000_000 ),
+            paid_invoice( 'in_ir_s_extra', 1_700_000_000 ) ] } );
+    my @flags = grep { $_->[0] eq 'error' && $_->[1] =~ /sub_sched_ir_surplus/ } @logs;
+    is scalar @flags, 1, 'once, at error';
+    like $flags[0][1] // '', qr/\Q$slug\E.*in_ir_s_extra/, 'naming the tenant and the surplus invoice';
+};
+
 sub open_invoice ( $id, $created ) {
     return { id => $id, object => 'invoice', status => 'open', created => $created, attempt_count => 4,
         next_payment_attempt => undef, hosted_invoice_url => "https://invoice.stripe.com/i/$account/$id",
