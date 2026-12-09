@@ -207,11 +207,15 @@ subtest 'a failure after the code is redeemed rolls the redemption back, so the 
     my $log  = $anon->app->log;
     my $was  = $log->level;
     $log->level('fatal');    # the injected 500 is expected, not noise
-    {
-        no warnings 'redefine';
-        local *Registry::DAO::OAuthToken::issue_pair = sub { die Mojo::Exception->new('injected failure') };
-        exchange( $c, $code )->status_is(500);
-    }
+    # The token table quietly drops the new row, so the failure is in Perl, not an aborted transaction.
+    $db->query( <<~'SQL' );
+        CREATE FUNCTION oauth_tokens_refuse() RETURNS trigger LANGUAGE plpgsql AS $fn$
+        BEGIN RETURN NULL; END $fn$;
+        CREATE TRIGGER oauth_tokens_refuse BEFORE INSERT ON oauth_tokens
+            FOR EACH ROW EXECUTE FUNCTION oauth_tokens_refuse();
+        SQL
+    exchange( $c, $code )->status_is(500);
+    $db->query('DROP TRIGGER oauth_tokens_refuse ON oauth_tokens; DROP FUNCTION oauth_tokens_refuse()');
     $log->level($was);
     is $db->query( 'SELECT count(*) FROM oauth_authorization_codes WHERE consumed_at IS NULL AND code_hash = ?', sha256_hex($code) )->array->[0],
       1, 'the code is still unconsumed';
