@@ -573,6 +573,17 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->rows;
     }
 
+    # The refund of each of entitlements @$eids was asked for no longer stands (it failed and the place is
+    # back), so it is no longer a drop. What was asked stays in entitlement_refund_history.
+    sub withdraw_refund_requests ( $class, $db, $eids ) {
+        $db->query( q{
+            UPDATE payments
+               SET metadata = jsonb_set( metadata, '{entitlement_refund_requests}',
+                       (metadata->'entitlement_refund_requests') - ?::text[] )
+             WHERE metadata->'entitlement_refund_requests' \?| ?::text[]
+        }, $eids, $eids );
+    }
+
     # Records that a refund of entitlement $eid was asked for on payment
     # $payment_id even when it asks for no money (nothing was left unrefunded),
     # so the drop is known to the schedule's cancel and to a later-paid invoice.
@@ -2381,7 +2392,8 @@ SQL
             __PACKAGE__->note_refund_failure( $db, $id, $refund->{id}, $held->{key} );
             # Whatever was recorded of it as given back is taken back: it was not.
             require Registry::DAO::Entitlement;
-            Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            Registry::DAO::Entitlement->restore_after_failed_refund( $db, $refund->{id}, $undone );
             $self->record_refund_failure( $db, "Stripe refund $refund->{id} on payment $id is "
                 . ( $refund->{status} // 'unknown' )
                 . ( defined $refund->{failure_reason} ? " ($refund->{failure_reason})" : '' ) );

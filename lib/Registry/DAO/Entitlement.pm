@@ -1190,6 +1190,73 @@ their failures. It keeps its units and stays in effect while past due.
             $stripe_refund_id )->hashes->to_array;
     }
 
+    # Stripe refund $stripe_refund_id failed or was canceled after it ended a booking: reverse_refund took
+    # its rows back ($undone, each { entitlement_id }), so the money is still the family's and the place is
+    # owed again (ADR 005, 8c). Each booking that refund ended is restored as a successor, linked to it, for
+    # the same holder and payer, if its seat is still free and its class not over; otherwise it stays ended
+    # and the admins are told to pay the family by hand. Joins the caller's transaction. A replay finds the
+    # rows gone and the booking no longer ended by that refund, so it restores nothing twice. Returns each
+    # { entitlement_id, outcome => restored|resold|lapsed, successor_id }.
+    sub restore_after_failed_refund ( $class, $db, $stripe_refund_id, $undone ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Notification;
+        require Registry::DAO::Payment;
+        require Registry::DAO::Resource;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my %seen;
+        my @outcomes = map { $class->_restore_one( $db, $stripe_refund_id, $_ ) } sort grep { !$seen{$_}++ } map { $_->{entitlement_id} } @$undone;
+        $tx->commit if $tx;
+        return \@outcomes;
+    }
+
+    sub _restore_one ( $class, $db, $refund_id, $eid ) {
+        my $head = $class->find( $db, { id => $eid } )->current($db);
+        $class->lock_row( $db, $head->id );
+        $head = $class->find( $db, { id => $head->id } );
+        return unless $head->state eq 'refunded' && ( $head->ended_reason // '' ) eq $refund_id;
+        return if $db->query( 'SELECT 1 FROM entitlements WHERE transferred_from_entitlement_id = ?', $head->id )->rows;
+
+        my $about  = sub ($subject, $text) { Registry::DAO::Notification->alert_admins( $db, $subject, $text, { entitlement_id => $head->id, refund_id => $refund_id } ) };
+        my $failed = "Stripe refund $refund_id failed after it ended booking " . $head->id . ', so no money went back to the family';
+        my $outcome = sub ($what, $successor = undef) { return { entitlement_id => $head->id, outcome => $what, successor_id => $successor } };
+
+        my $version = $head->offer_version($db);
+        my $ends;
+        if ( ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence' ) {
+            my @ends = map { $_->[1] } $head->occurrence_windows($db)->@*;
+            ( $ends, my $over ) = $db->query( 'SELECT max(e), max(e) <= now() FROM unnest(?::timestamptz[]) e', \@ends )->array->@*;
+            if ($over) {
+                $about->( 'A failed refund could not be undone: the class is over',
+                    "$failed, and its class is over, so there is no place to restore. Pay the family by hand." );
+                return $outcome->('lapsed');
+            }
+        }
+
+        # Every resource it held, locked in the one order, then asked for the seats it held.
+        my %want = map { $_ => scalar $head->units( $db, $_ )->@* } $head->unit_resource_ids($db);
+        my $resources = Registry::DAO::Resource->locked_in_order( $db, keys %want );
+        if ( grep { $resources->{$_}->free_units($db) < $want{$_} } keys %want ) {
+            $about->( 'A failed refund could not be undone: the seat was resold',
+                "$failed, but its seat has since been taken by someone else, so the booking stays ended. Pay the family out by hand." );
+            return $outcome->('resold');
+        }
+
+        my $new = $class->create( $db, {
+            ( map { defined $head->$_ ? ( $_ => $head->$_ ) : () }
+                qw( holder_user_id holder_family_member_id holder_tenant_id payer_user_id terms_version offer_version_id payment_plan_id ) ),
+            starts_at => 'now', ends_at => $ends, transferred_from_entitlement_id => $head->id,
+        } );
+        for my $rid ( sort keys %want ) {
+            my %held = map { $_ => 1 } $resources->{$rid}->held_units($db)->@*;
+            my @free = grep { !$held{$_} } 1 .. $resources->{$rid}->capacity;
+            $new->take_units( $db, $rid, @free[ 0 .. $want{$rid} - 1 ] );
+        }
+        Registry::DAO::Payment->withdraw_refund_requests( $db, Registry::DAO::Payment->entitlement_family( $db, $new->id ) );
+        $about->( 'A failed refund was undone: the booking is restored',
+            "$failed, so the booking was restored (now " . $new->id . '). If it paid in instalments, check that its schedule still bills.' );
+        return $outcome->( 'restored', $new->id );
+    }
+
     # Cents refunded against it so far by partial refunds.
     method refunded_cents ($db) {
         $db = $db->db if $db isa Registry::DAO;

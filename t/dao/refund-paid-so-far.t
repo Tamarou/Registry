@@ -180,8 +180,10 @@ subtest 'a sent refund Stripe later reports failed is asked again under a new ke
     is reread($e)->state, 'refunded', 'setup: the refund ended it';
     reported( $pay, 're_psf_fail2', 9000, status => 'failed' );
     is $e->refunded_cents($db), 0, 'the failed refund counts for nothing';
-    is request( reread($e)->current($db) )->[0]{idempotency_key}, 'refund:entitlement:' . $e->id . ':' . $pay->id . ':0:1',
-        'and the next ask is under a key that counts it';
+    my $head = reread($e)->current($db);
+    isnt $head->id, $e->id, 'the booking is restored as a successor';
+    is request($head)->[0]{idempotency_key}, 'refund:entitlement:' . $head->id . ':' . $pay->id . ':0:0',
+        'and the next ask is for it, under a key of its own that Stripe has never seen';
 };
 
 subtest 'every request is kept, not just the latest' => sub {
