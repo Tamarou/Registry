@@ -20,6 +20,8 @@ $app->log->level('fatal');
 
 sub queued ($task) { $minion->jobs( { tasks => [$task], states => ['inactive'] } )->total }
 
+# Replacing expire_entitlements on this shared Minion instance is intentional:
+# the test owns the instance and nothing else here runs that sweep.
 # The task body is the one thing replaced: it is killed the way the OOM killer
 # would, before it can queue its own successor.
 $minion->add_task( expire_entitlements => sub ( $job, @ ) { kill KILL => $$ } );

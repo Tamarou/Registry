@@ -170,6 +170,7 @@ class Registry :isa(Mojolicious) {
         $self->minion->on( worker => sub ( $, $worker ) {
             $worker->once( wait => sub { $self->setup_recurring_jobs } );
             # A sweep's child killed under a live worker is failed here, in the parent.
+            # A chain whose worker died ("Worker went away", via backend->fail_job) emits no event and is not repaired here.
             $worker->on( dequeue => sub ( $, $job ) { Registry::Job::Recurring->reseed_if_failed( $self, $job ) } );
         } );
 
