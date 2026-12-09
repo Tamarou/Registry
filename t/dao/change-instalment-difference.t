@@ -321,6 +321,21 @@ subtest 'a schedule Stripe cancels is told once, and not when Registry did' => s
     ok !Registry::DAO::Entitlement->schedule_cancelled_at_stripe( $studio, $d->{schedule} ), 'one it asked for is not';
 };
 
+# The end of a running three-month phase that began at $start: Stripe anchors on the start's day and clamps it
+# to a short month, as Registry::PriceOps::Instalments::cadence_dates does (DateTime's default would wrap
+# Nov 29 into Mar 1, a fourth part Stripe never bills).
+sub phase_end ($start) { $start->clone->add( months => 3, end_of_month => 'limit' ) }
+
+subtest 'a three-month running phase holds three parts whatever day it began on (pinned dates)' => sub {
+    for my $ymd (qw( 2026-11-29 2026-11-30 2027-01-31 2026-12-09 )) {
+        my ( $y, $m, $d ) = split /-/, $ymd;
+        my $start = DateTime->new( year => $y, month => $m, day => $d, hour => 12, time_zone => 'UTC' );
+        my $dates = Registry::DAO::Payment::schedule_charge_dates( monthly =>
+            { phases => [ { start_date => $start->epoch, end_date => phase_end($start)->epoch } ] }, 3 );
+        is scalar( @{ $dates // [] } ), 3, "three parts from $ymd";
+    }
+};
+
 subtest 'an active schedule keeps the phase running and re-prices what follows' => sub {
     my $c = booking( 24000, 30000, count => 4 );
     is_deeply owed($c), [ 6000, 6000, 6000 ], 'three parts after the first, of $60';
@@ -331,8 +346,8 @@ subtest 'an active schedule keeps the phase running and re-prices what follows' 
     paid_part($c);
     # One phase of three months from part two: Stripe's schedule is active, part two billed.
     $SCHEDULE{ $c->{schedule} } = { %{ $SCHEDULE{ $c->{schedule} } }, status => 'active',
-        current_phase => { start_date => $at[0]->epoch, end_date => $at[0]->clone->add( months => 3 )->epoch },
-        phases => [ { start_date => $at[0]->epoch, end_date => $at[0]->clone->add( months => 3 )->epoch,
+        current_phase => { start_date => $at[0]->epoch, end_date => phase_end( $at[0] )->epoch },
+        phases => [ { start_date => $at[0]->epoch, end_date => phase_end( $at[0] )->epoch,
             items => [ { price => 'price_running', quantity => 1 } ] } ] };
     my ( $run, $decision ) = decided($c);
     ok !$decision->{errors}, 'decide accepts the move' or diag explain $decision;
