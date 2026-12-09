@@ -316,6 +316,12 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return Registry::Service::Stripe->from_env->for_account($account)
                 ->retrieve_subscription_async( $sub_id, { 'expand[]' => 'schedule' } )
                 ->then( sub ($subscription) {
+                    # A final instalment retried after its schedule ended may find the
+                    # subscription no longer naming it: Stripe has the money, nothing places it.
+                    $self->app->log->warn( "Connect webhook event $event_id: paid invoice "
+                          . _printable( $event->{data}{object}{id} // '' ) . " for subscription '"
+                          . _printable($sub_id) . "' that names no schedule; not placed on an instalment" )
+                        if $event->{type} eq 'invoice.paid' && !$subscription->{schedule};
                     $self->_settle_connect_event( $db, $event, $slug, $subscription->{schedule} );
                 } )->catch( sub ($err) {
                     $self->app->log->error(

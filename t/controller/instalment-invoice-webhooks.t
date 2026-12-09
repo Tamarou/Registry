@@ -516,6 +516,25 @@ subtest 'a subscription with no schedule, or another schedule, changes nothing' 
     }
 };
 
+# A final instalment retried after its schedule ended may reach us with a
+# subscription that no longer names the schedule: Stripe has the money and
+# nothing here can place it, so it is a warning, not silence.
+subtest 'a paid invoice billed by a subscription that names no schedule is warned of' => sub {
+    build_set();
+    my $event = sub ( $type, $sub ) { Test::Registry::StripeWebhook::post_connect( $t, {
+        type => $type, account => $A->{account},
+        data => { object => invoice( "in_warn_$type", 'pi_warn', subscription => $sub ) } } )->status_is(200) };
+    @logs = ();
+    $event->( 'invoice.paid', 'sub_studio_unscheduled' );
+    is scalar( grep { $_->[0] eq 'warn' && $_->[1] =~ /in_warn_invoice\.paid.*sub_studio_unscheduled.*no schedule/ } @logs ), 1,
+        'the paid invoice is warned of, naming it and its subscription';
+    @logs = ();
+    $event->( 'invoice.paid', 'sub_studio_own' );
+    $event->( 'invoice.payment_failed', 'sub_studio_unscheduled' );
+    is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, 'a schedule of another studio\'s, or a failure, is not';
+    is_deeply statuses(), [qw( pending pending )], 'no instalment is marked';
+};
+
 # schedule_instalments_for records the rows only after Stripe made the
 # schedule, and a past due date bills at once. That invoice is Registry's --
 # the schedule names a paid child's entitlement still awaiting its schedule --
