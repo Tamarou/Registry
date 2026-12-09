@@ -75,8 +75,12 @@ subtest 'fee refund plan' => sub {
     is_deeply $plan->( $fee->( amount_refunded => 200 ), 'ch_plan', 150 ), { send => 50 },
         'a request above what is left is capped at what is left';
 
+    is_deeply $plan->( $fee->(), 'ch_plan', 251 ), { send => 250, differs => 250 },
+        'a request above the whole fee is cut to Stripe\'s fee and marked';
+    is_deeply $plan->( $fee->( amount_refunded => 250 ), 'ch_plan', 300 ), { returned => 250, differs => 250 },
+        'and one above a fee already returned in full sends nothing';
+
     my %refused = (
-        'more than the whole fee'  => [ $fee->(), 'ch_plan', 251, qr/more than the 250-cent fee/ ],
         'a fee on another charge'  => [ $fee->(), 'ch_other', 250, qr/charge/ ],
         'a fee from another account' => [ $fee->( account => 'acct_other' ), 'ch_plan', 250, qr/account/ ],
     );

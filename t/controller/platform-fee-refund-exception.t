@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Mojo::JSON qw( decode_json );
+use Mojo::Promise;
 use Test::Registry::Mojo;
 use Test::Registry::SoloVersion qw(accept_solo);
 use Test::Registry::DB;
@@ -263,6 +264,61 @@ subtest 'apply finishes when the fee is already returned' => sub {
     $dao->connect_schema($studio)->db->update( 'payments', { platform_fee_refunded_cents => 250 }, { id => $payment->id } );
     like submit($t), qr{/complete\z}, 'apply lands on complete, sending nothing';
     $t->content_like( qr/\$2\.50 of the fee was already returned/, 'saying the fee was already returned' );
+};
+
+# The apply step against a Stripe that answers from stand-ins for the three
+# async calls it makes; what it sends is read back from the stand-in.
+sub apply_with_stripe ( $payment, %stripe ) {
+    my @sent;
+    # The seller account is server-owned (create resolves it from the tenant row), so it is set as the tenant's would be.
+    $dao->connect_schema($studio)->db->query( q{UPDATE payments SET metadata = metadata || '{"stripe_account_id":"acct_fee_studio"}' WHERE id = ?}, $payment->id );
+    my $fee = { id => 'fee_t', charge => 'ch_t', account => 'acct_fee_studio', amount => 250, amount_refunded => 0,
+        %{ $stripe{fee} // {} } };
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub {
+        Mojo::Promise->resolve( { latest_charge => { id => 'ch_t', application_fee => 'fee_t' } } ) };
+    local *Registry::Service::Stripe::retrieve_application_fee_async = sub { Mojo::Promise->resolve($fee) };
+    local *Registry::Service::Stripe::create_application_fee_refund_async = sub ( $self, $id, $params ) {
+        push @sent, $params;
+        return $stripe{refuse} ? Mojo::Promise->reject( $stripe{refuse} )
+            : Mojo::Promise->resolve( { id => 'fr_t', amount => $params->{amount} } );
+    };
+    my $result;
+    step_result( 'apply', $platform_admin, 'registry', $payment )->then( sub { $result = shift }, sub { $result = { died => shift } } )->wait;
+    return ( $result, \@sent );
+}
+
+# The platform's admins told about $payment (each admin has one).
+sub platform_told ($payment) {
+    $db->query( q{SELECT count(DISTINCT user_id) FROM registry.notifications WHERE subject LIKE 'Stripe and Registry disagree%'
+                   AND metadata->>'payment_id' = ?}, $payment->id )->array->[0];
+}
+
+subtest 'a recorded fee above Stripe fee is cut to it and the platform is told' => sub {
+    my $payment = a_payment( platform_fee_cents => 300 );
+    ok !step_result( 'confirm', $platform_admin, 'registry', $payment, reason => 'Ours' )->{errors}, 'recorded';
+    is recorded($payment)->{amount_cents}, 300, 'our record asks for 300 cents; Stripe took a 250-cent fee';
+
+    is platform_told($payment), 0, 'no one is told before it is sent';
+    my ( $result, $sent ) = apply_with_stripe($payment);
+    is_deeply $sent, [ { amount => 250, _idempotency_key => 'platform-fee-refund:' . $payment->id } ],
+        'what Stripe holds is sent, not what Registry recorded';
+    is $result->{fee_refund}{amount_cents}, 250, 'and the run finishes';
+    ok platform_told($payment) > 0, 'the platform admins are told the two differ';
+    my $once = platform_told($payment);
+    apply_with_stripe($payment);
+    is $db->query( q{SELECT count(*) FROM registry.notifications WHERE subject LIKE 'Stripe and Registry disagree%'
+                      AND metadata->>'payment_id' = ?}, $payment->id )->array->[0], $once, 'told once however often it is pressed';
+};
+
+subtest 'an idempotency mismatch says plainly that nothing was sent' => sub {
+    my $payment = a_payment();
+    ok !step_result( 'confirm', $platform_admin, 'registry', $payment, reason => 'Ours' )->{errors}, 'recorded';
+    my ( $result ) = apply_with_stripe( $payment,
+        refuse => "Stripe idempotency_error: Keys for idempotent requests can only be used with the same parameters\n" );
+    like $result->{errors}[0], qr/Nothing was sent to Stripe/, 'nothing was sent';
+    unlike $result->{errors}[0], qr/may or may not/, 'and it does not hedge';
+    like $result->{errors}[0], qr/24 hours/, 'and says how long Stripe holds the key';
 };
 
 subtest 'unknown tenant slug refused before connecting' => sub {

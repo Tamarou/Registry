@@ -3030,6 +3030,14 @@ SQL
             return $platform->retrieve_application_fee_async($fee_id);
         })->then(sub ($fee) {
             my $plan = $self->platform_fee_refund_plan( $fee, $charge_id, $asked );
+            if ( defined $plan->{differs} ) {
+                require Registry::DAO::Notification;
+                Registry::DAO::Notification->alert_platform( $db, 'Stripe and Registry disagree on a platform fee',
+                    sprintf( 'Registry asked to return %.2f of the platform fee on payment %s, but Stripe took a fee of %.2f, so '
+                        . 'at most that is returned. Check the application fee %s in Stripe.',
+                        $asked / 100, $id, $plan->{differs} / 100, $fee->{id} ), { payment_id => $id } )
+                    if Registry::DAO::Payment->claim_disagreement( $db, $id, 'platform_fee_disagreement_told' );
+            }
             if ( defined $plan->{returned} ) {
                 # As application_fee.refunded records it: the highest figure wins.
                 $db->query( q{UPDATE payments
@@ -3049,8 +3057,8 @@ SQL
     # read from charge $charge_id, comes to: { send => cents }, or
     # { returned => cents } when none of it is left -- an earlier press, or a
     # return outside the workflow, already took it back. A request above what
-    # is left is capped there; one above the whole fee, or a fee that is not
-    # this payment's, is refused.
+    # is left is capped there, and one above the whole fee is cut the same way
+    # and marked `differs` (Stripe's fee); a fee that is not this payment's is refused.
     method platform_fee_refund_plan ( $fee, $charge_id, $asked = undef ) {
         my $account = ref $metadata eq 'HASH' ? $metadata->{stripe_account_id} // '' : '';
         die REFUND_NOT_SENT . ": fee $fee->{id} is on charge '" . ( $fee->{charge} // '' )
@@ -3059,13 +3067,13 @@ SQL
         die REFUND_NOT_SENT . ": fee $fee->{id} came from account '" . ( $fee->{account} // '' )
           . "', not payment $id's seller account '$account'\n"
             unless length $account && ( $fee->{account} // '' ) eq $account;
-        die REFUND_NOT_SENT . ": Fee refund of $asked cents on payment $id is more than the "
-          . "$fee->{amount}-cent fee\n"
-            if defined $asked && $asked > $fee->{amount};
+        # Stripe holds the fee: a request above it (Registry's record ran ahead) is cut to what Stripe
+        # has left, never refused on every press, and flagged so the caller tells the platform.
+        my %differs = defined $asked && $asked > $fee->{amount} ? ( differs => $fee->{amount} ) : ();
 
         my $left = $fee->{amount} - $fee->{amount_refunded};
-        return { returned => $fee->{amount_refunded} } unless $left > 0;
-        return { send => defined $asked && $asked < $left ? $asked : $left };
+        return { returned => $fee->{amount_refunded}, %differs } unless $left > 0;
+        return { send => defined $asked && $asked < $left ? $asked : $left, %differs };
     }
 }
 
