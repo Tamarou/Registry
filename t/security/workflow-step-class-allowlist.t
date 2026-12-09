@@ -285,7 +285,7 @@ subtest 'find refuses a stored class with a trailing newline' => sub {
 # A stored class outside the allowlist is refused before it is loaded at all: its
 # module is never required, so no constructor of it can run. (The isa check behind
 # the allowlist cannot be reached with real data: every shipped step class is a
-# step, and the allowlist is built from that directory alone.)
+# step, which t/security/workflow-step-allowlist-isa.t asserts.)
 subtest 'find refuses a non-step class before loading it' => sub {
     ok !$INC{'Text/Balanced.pm'}, 'precondition: the module is not loaded';
     my $id = plant_step('Text::Balanced');

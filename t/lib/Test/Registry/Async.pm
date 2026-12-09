@@ -35,6 +35,9 @@ sub settle ($result) {
 # body answers like the old sync stand-in did (returns the Stripe object, or
 # dies); this hands the caller what the real method hands it: a promise that
 # resolves with the return value or rejects with the exception.
+# Not every real method rejects: retrieve_charge_async, create_application_fee_refund_async
+# and retrieve_application_fee_async croak synchronously on a malformed id, where this
+# stand-in rejects, so a test of that id check must not use it.
 sub promised :prototype(&) ($body) {
     return sub (@args) {
         my $value = eval { $body->(@args) };
