@@ -28,6 +28,9 @@ state_platform_terms( $db, $slug, { rate => 0 } );
 my $parent = $dao->create( User => { username => 'amb_parent', user_type => 'parent',
     email => 'amb@test.example', name => 'Amy Ambiguous' } );
 $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $parent->id );
+my $admin = $dao->create( User => { username => 'amb_admin', user_type => 'admin',
+    email => 'amb_admin@test.example', name => 'Amy Admin' } );
+$db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $admin->id );
 my $tdb = $dao->connect_schema($slug)->db;
 
 sub a_payment () {
@@ -54,7 +57,8 @@ my @AMBIGUOUS = (
     'Inactivity timeout',
     'Connect timeout',
     'Stripe api_error: An error occurred with our API. (lock_timeout)',
-    'Stripe idempotency_error: A request with this key is in progress. (idempotency_key_in_use)',
+    # Stripe's concurrent-duplicate answer (HTTP 409): an invalid_request_error by type, told apart by its code.
+    'Stripe invalid_request_error: There is currently another request in progress using this idempotency key. (idempotency_key_in_use)',
     'Stripe API Error: HTTP 502 - <html>Bad Gateway</html>',
 );
 my @DEFINITE = (
@@ -91,6 +95,30 @@ subtest 'a definite refusal fails the row' => sub {
         is row($p)->{status}, 'failed', 'the row is failed';
         like row($p)->{error_message}, qr/\S/, 'with the reason';
     }
+};
+
+subtest 'a retry whose parameters changed alerts staff and warns, and stays pending' => sub {
+    my $error = 'Stripe idempotency_error: Keys for idempotent requests can only be used with the same parameters they were first used with.';
+    my $p = a_payment();
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    my ( undef, $err ) = create_with( $p, $error );
+    like $err, qr/Failed to create payment intent/, 'the caller is told';
+    is row($p)->{status}, 'pending', 'the row stays pending';
+    is $tdb->query( q{SELECT count(*) FROM notifications WHERE message LIKE ?}, '%' . $p->id . '%' )->array->[0], 1,
+        'one alert goes to the studio admins naming the payment';
+    like "@warned", qr/idempotency_error.*\Q@{[ $p->id ]}\E|\Q@{[ $p->id ]}\E.*idempotency_error/s, 'and it is logged';
+    is Registry::DAO::Payment->intent_create_outcome($error), 'unknown', 'it is still not a refusal';
+};
+
+subtest 'an error from before any request was sent fails the row' => sub {
+    my $p = a_payment();
+    $tdb->query( q{UPDATE payments SET metadata = metadata - 'stripe_account_id' WHERE id = ?}, $p->id );
+    @KEYS = ();
+    my ( undef, $err ) = create_with( $p, { id => 'pi_never', client_secret => 's', status => 'requires_payment_method' } );
+    like $err, qr/no seller Stripe account/, 'the caller is told why';
+    is scalar @KEYS, 0, 'nothing was sent to Stripe';
+    is row($p)->{status}, 'failed', 'so nothing can be waiting on a retry: the row is failed';
 };
 
 subtest 'classification is of the error text alone' => sub {

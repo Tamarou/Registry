@@ -7,6 +7,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::Promise;
 use Test::Registry::StripeConnect;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
@@ -84,6 +85,23 @@ subtest 'a refusal Stripe states fails the payment' => sub {
     eval { settle( reloaded($payment)->create_payment_intent_async($tdb) ) };
     like $@, qr/Failed to create payment intent: Stripe invalid_request_error/, 'Stripe refused it';
     is reloaded($payment)->status, 'failed', 'and the payment is failed';
+};
+
+subtest 'a concurrent duplicate create is never classed as a refusal' => sub {
+    my $payment = seller_payment(5000);
+    # Two creates on one key at once: Stripe may answer one with HTTP 409
+    # idempotency_key_in_use, an invalid_request_error by type. Whatever it
+    # answers, an error here must not fail the row; the retry settles it.
+    my @both = map { reloaded($payment)->create_payment_intent_async($tdb)->then( sub { 'ok' }, sub ($e) { "$e" } ) } 1, 2;
+    my @answers = @{ settle( Mojo::Promise->all(@both) ) // [] };
+    note "answers: @{[ map { $_->[0] } @answers ]}";
+    for my $a ( grep { $_->[0] ne 'ok' } @answers ) {
+        like $a->[0], qr/idempotency_key_in_use|Failed to create/, 'an error is the duplicate in progress';
+        is Registry::DAO::Payment->intent_create_outcome( $a->[0] =~ s/\AFailed to create payment intent: //r ), 'unknown', 'and is not a refusal';
+    }
+    isnt reloaded($payment)->status, 'failed', 'the row is not failed';
+    my $retry = settle( reloaded($payment)->create_payment_intent_async($tdb) );
+    like $retry->{payment_intent_id}, qr/^pi_/, 'the retry returns the one intent';
 };
 
 done_testing;

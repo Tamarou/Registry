@@ -1846,6 +1846,9 @@ field $_stripe_client = undef;
     # may still have made it. Unknown is the default -- a refusal is only what
     # Stripe says in one of the error types that mean it did not act.
     sub intent_create_outcome ( $class, $error ) {
+        # A concurrent duplicate of the same key (HTTP 409) is an
+        # invalid_request_error by type, but the first request is still running.
+        return 'unknown' if ( $error // '' ) =~ /\(idempotency_key_in_use\)/;
         return ( $error // '' )
             =~ /\AStripe (?:card_error|invalid_request_error|authentication_error|permission_error|rate_limit_error):/
             ? 'refused' : 'unknown';
@@ -1853,7 +1856,8 @@ field $_stripe_client = undef;
 
     # save for the same reason as _record_intent: a failure that the database
     # never learned about must not be swallowed on the way to the die below.
-    method _record_intent_failure ($db, $error) {
+    # $unsent: the error came from before any request was made, so Stripe made nothing.
+    method _record_intent_failure ($db, $error, $unsent = 0) {
         # Only a refusal fails the row. After an unknown outcome the row stays
         # as it is, so the retry is the same row under the same idempotency key
         # and Stripe returns the intent it may have made rather than a second
@@ -1863,23 +1867,36 @@ field $_stripe_client = undef;
         # A row whose money has moved is not failed by a later decline: the
         # webhook that captured it wins over an in-flight retry.
         $self->_record_intent_failure_write( $db, $error )
-            if __CLASS__->intent_create_outcome($error) eq 'refused';
+            if $unsent || __CLASS__->intent_create_outcome($error) eq 'refused';
+
+        # The same key was retried with other parameters: Stripe refuses every
+        # retry until the key expires (24 hours), so staff are told rather than
+        # left to a row that quietly cannot be paid.
+        if ( !$unsent && ( $error // '' ) =~ /\AStripe idempotency_error:/ ) {
+            warn "payment $id: Stripe refused the retried create as a changed request under the same key: $error\n";
+            require Registry::DAO::Notification;
+            Registry::DAO::Notification->alert_admins( $db, 'A payment could not be started',
+                "Stripe will not accept payment $id again for 24 hours: its request changed after "
+              . 'it was first sent. The family can pay again from a new checkout.',
+                { payment_id => $id } );
+        }
         die "Failed to create payment intent: $error";
     }
 
     method create_payment_intent ($db, $args = {}) {
-        my $intent;
+        my ( $intent, $sent );
         try {
             # Blocking resolver here on purpose: this wrapper only runs where
             # no loop is running. The async path above uses the deferring one.
             my $customer_id =
               $self->saves_card ? $self->_stripe_customer_for($db) : undef;
-            $intent = $self->stripe_client->create_payment_intent(
-                $self->_intent_params( $db, $args, $customer_id )
-            );
+            my $client = $self->stripe_client;
+            my $params = $self->_intent_params( $db, $args, $customer_id );
+            $sent = 1;
+            $intent = $client->create_payment_intent($params);
         }
         catch ($e) {
-            $self->_record_intent_failure($db, $e);
+            $self->_record_intent_failure( $db, $e, !$sent );
         }
 
         return $self->_record_intent($db, $intent);
@@ -2741,13 +2758,15 @@ SQL
             ? $self->_stripe_customer_async($db)
             : Mojo::Promise->resolve(undef);
 
+        my $sent;    # set once the request is on its way; an error before that made nothing at Stripe
         return $customer->then( sub ($customer_id) {
-            $self->stripe_client->create_payment_intent_async(
-                $self->_intent_params( $db, $args, $customer_id )
-            );
+            my $client = $self->stripe_client;
+            my $params = $self->_intent_params( $db, $args, $customer_id );
+            $sent = 1;
+            $client->create_payment_intent_async($params);
         } )->then(
             sub ($intent) { $self->_record_intent($db, $intent) },
-            sub ($error)  { $self->_record_intent_failure($db, $error) },
+            sub ($error)  { $self->_record_intent_failure( $db, $error, !$sent ) },
         );
     }
     
