@@ -144,6 +144,8 @@ subtest 'the invoice at a schedule phase change has a billing_reason the webhook
     note "billing_reason of the invoices, oldest first: @reasons";
     like $_, qr/\Asubscription_(?:create|cycle|update)\z/, "billing_reason '$_' is one the webhook accepts" for @reasons;
     note "the phase change invoice, the third, has billing_reason $reasons[2]";
+    # Not yet pinned to one value: it can only be asserted once CI has observed it, and it will be pinned
+    # (replacing the accepted set above) after the first stripe-e2e run that shows it.
 };
 
 done_testing;

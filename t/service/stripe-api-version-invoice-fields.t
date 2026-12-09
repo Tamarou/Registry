@@ -6,13 +6,19 @@ use lib qw(lib t/lib);
 use Test::More;
 use Mojo::File qw(path);
 
-# Per pinned version: where an invoice names its subscription, and its payment intent, and the
-# source that reads them. From 2025-03-31.basil the subscription moves to
-# parent.subscription_details.subscription and the intent to invoice.payments.
+# Per pinned version: where an invoice names its subscription, its payment intent and its charge,
+# and the source that reads them. From 2025-03-31.basil the subscription moves to
+# parent.subscription_details.subscription and the intent and charge to invoice.payments.
+#
+# What the client pins is the version of the invoices it fetches (the reconcile job's list_invoices).
+# Webhook payloads follow the API version of the Connect endpoint, which is set in the Stripe
+# dashboard, not the client's pinned version: raising either needs the reads here checked, and the
+# endpoint's version is checked there, not by this test.
 my %READS = (
     '2024-12-18.acacia' => {
         subscription   => [ 'lib/Registry/Controller/Webhooks.pm', q{$event->{data}{object}{subscription}} ],
         payment_intent => [ 'lib/Registry/DAO/Payment.pm',         q{$invoice->{payment_intent}} ],
+        charge         => [ 'lib/Registry/Job/InstalmentReconcile.pm', q{$invoice->{charge}} ],
     },
 );
 
@@ -21,7 +27,7 @@ my ($version) = path('lib/Registry/Service/Stripe.pm')->slurp =~ /field\s+\$api_
 
 ok $READS{$version}, "the pinned API version $version has its invoice reads pinned here"
     or diag "Stripe API version changed to $version: update instalment matching (Webhooks.pm invoice.subscription, "
-        . 'Payment.pm invoice.payment_intent) for it, then add it to %READS in this test';
+        . 'Payment.pm invoice.payment_intent, InstalmentReconcile.pm invoice.charge) for it, then add it to %READS in this test';
 
 for my $field ( sort keys %{ $READS{$version} // {} } ) {
     my ( $file, $read ) = @{ $READS{$version}{$field} };
