@@ -170,7 +170,7 @@ $change->add_step( $db, { slug => $_->[0], class => $_->[1] } ) for
 # A change of $e to session $target, by the real change workflow.
 sub change_to ( $e, $target ) {
     my $run = $change->new_run($db);
-    $run->update_data( $db, { user => { id => $e->payer_user_id } } );
+    $run->update_data( $db, { user => { id => $e->payer_user_id // $e->holder_user_id } } );
     for my $pair ( [ 'choose-target', { entitlement_id => $e->id } ],
         [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'decide', {} ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
         my $result = $run->process( $db, $change->get_step( $db, { slug => $pair->[0] } ), $pair->[1] );
@@ -195,7 +195,7 @@ sub transferred () {
     my $parent = $tdao->create( User => { username => "drop_xfer_${i}_$$", user_type => 'parent' } );
     my $cart   = Registry::DAO::Payment->create( $db, { user_id => $parent->id, amount_cents => 11000, status => 'completed',
         stripe_payment_intent_id => "pi_xfer_cart_$i", metadata => { tenant_slug => $slug } } );
-    my $old = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $parent->id, payer_user_id => $parent->id,
+    my $old = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $parent->id,
         offer_version_id => $from->id, payment_plan_id => 'parts', starts_at => '2020-01-01T00:00:00Z',
         resource_id => $session->id, units => 1, terms_version => '2026-11-01',
         payment_id => $cart->id, payment_share_cents => 11000 } );

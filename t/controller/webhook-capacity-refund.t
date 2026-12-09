@@ -66,7 +66,7 @@ sub a_late_line () {
     my $payment = started_charge( $tdb, $run, $pay );
     $tdb->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id::text = ?},
         Registry::DAO::WorkflowRun->find( $tdb, { id => $run->id } )->data->{cart_holds}{ $late->id . ':' . $session->id } );
-    Registry::DAO::Entitlement->grant( $tdb, { holder_family_member_id => a_child( $stranger->id )->id,
+    Registry::DAO::Entitlement->grant( $tdb, { holder_family_member_id => a_child( $stranger->id )->id, payer_user_id => $stranger->id,
         offer_version_id => $version->id, payment_plan_id => 'pay', starts_at => 'now',
         resource_id => $session->id, units => 1 } );
     return { run => $run, payment => $payment, session => $session, first => $first, late => $late };

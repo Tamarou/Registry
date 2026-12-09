@@ -404,7 +404,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # Qualified with registry: clone_schema gives every tenant schema its own
     # copy of the PriceOps tables, and an entitlement a tenant records in its
-    # own copy grants nothing.
+    # own copy grants nothing. A name is one resource: registry's resource
+    # names are unique (registry-resource-names-unique).
     sub holds ($class, $db, $tenant_id, $resource) {
         $db = $db->db if $db isa Registry::DAO;
         return 0 unless defined $tenant_id && length $tenant_id
