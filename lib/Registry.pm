@@ -169,6 +169,9 @@ class Registry :isa(Mojolicious) {
         # emitted only by Minion::Worker->run, not by perform_jobs.
         $self->minion->on( worker => sub ( $, $worker ) {
             $worker->once( wait => sub { $self->setup_recurring_jobs } );
+            # A sweep's child killed under a live worker is failed here, in the parent.
+            # A chain whose worker died ("Worker went away", via backend->fail_job) emits no event and is not repaired here.
+            $worker->on( dequeue => sub ( $, $job ) { Registry::Job::Recurring->reseed_if_failed( $self, $job ) } );
         } );
 
         # HTMX plugin provides is_htmx_request, htmx->res->push_url, etc.
@@ -713,12 +716,20 @@ class Registry :isa(Mojolicious) {
 
         # Helper: the rate the platform quotes, as a percent (2.5), for the
         # storefront and signup copy; undef when it cannot name exactly one
-        # published offer, so a page quotes no rate rather than a default.
+        # published offer, so a page quotes no rate rather than a default. The
+        # page stays quiet; the log says why the rate is hidden.
         $self->helper(
             platform_rate_percent => sub ($c) {
                 require Registry::PriceOps::RevenueShare;
-                return Registry::PriceOps::RevenueShare::platform_offered_percent(
-                    $c->dao('registry')->db );
+                my $percent = eval {
+                    Registry::PriceOps::RevenueShare::platform_offered_percent(
+                        $c->dao('registry')->db );
+                };
+                if ( my $err = $@ ) {
+                    $err =~ s/\s+/ /g;
+                    $c->app->log->warn("Platform rate hidden from the page: $err");
+                }
+                return $percent;
             }
         );
 
@@ -1243,10 +1254,10 @@ class Registry :isa(Mojolicious) {
         # half-provisioned tenant stayed invisible until somebody complained.
         $platform->get('/tenants')->to( cb => sub ($c) {
             require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/tenants',
-                fleet    => Registry::DAO::Tenant->fleet( $c->dao->db ),
-            );
+            my $fleet = Registry::DAO::Tenant->fleet( $c->dao->db );
+            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
+              for grep { $_->{terms_error} } @$fleet;
+            $c->render( template => 'platform/tenants', fleet => $fleet );
         } )->name('platform_tenants');
 
         # Revenue: #426 step 3, as a screen rather than a digest.
@@ -1258,10 +1269,10 @@ class Registry :isa(Mojolicious) {
         # fee-returning refund.
         $operator->get('/revenue')->to( cb => sub ($c) {
             require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/revenue',
-                revenue  => Registry::DAO::Tenant->platform_revenue( $c->dao->db ),
-            );
+            my $revenue = Registry::DAO::Tenant->platform_revenue( $c->dao->db );
+            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
+              for grep { $_->{terms_error} } @{ $revenue->{tenants} };
+            $c->render( template => 'platform/revenue', revenue => $revenue );
         } )->name('platform_revenue');
 
         # Metered uses per tenant and meter, with what Stripe has not been told.

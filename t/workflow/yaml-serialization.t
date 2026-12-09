@@ -1,7 +1,7 @@
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw( done_testing is like is_deeply fail note subtest)];
+use Test::More import => [qw( done_testing ok is like is_deeply fail note subtest)];
 defer { done_testing };
 
 use Mojo::Home;
@@ -108,6 +108,20 @@ subtest 'a workflow with the public mark imports' => sub {
     my $workflow = eval { Registry::DAO::Workflow->from_yaml( $dao, $yaml ) };
     is $@, '', 'the import does not die';
     is $workflow && $workflow->slug, 'marked-public', 'and the workflow is stored';
+};
+
+subtest 'exporting a public workflow keeps the public mark' => sub {
+    my $workflow = Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' );
+        name: Exported Public
+        slug: exported-public
+        description: exported with its mark
+        public: true
+        steps:
+          - slug: only
+            description: the only step
+        YAML
+    my $exported = Load( $workflow->to_yaml( $dao->db ) );
+    ok $exported->{public}, 'the export carries public: true';
 };
 
 {

@@ -163,6 +163,34 @@ subtest 'stripe accepts a schedule re-pointed with no change of price' => sub {
     is scalar @{ $updated->{phases} }, scalar @{ $made->{phases} }, 'with its phases as they were';
 };
 
+# A final instalment's retry can succeed after its schedule ended (end_behavior cancel). The Connect
+# webhook finds the schedule through the invoice's subscription, so what a subscription of a completed
+# schedule still names decides whether that paid invoice can be placed; where it names none the webhook
+# warns (instalment-invoice-webhooks.t). Unverified until CI.
+subtest 'a subscription whose schedule has completed: does it still name the schedule' => sub {
+    my ( $clock, $parts, $made ) = eval { scheduled( '2027-01-15', 3 ) };
+    ok $made, 'a schedule of two parts after the first' or do { diag $@; return };
+    advance( $clock, noon( $_->{due_date} ) + 2 * 3600 ) for @{$parts}[ 1 .. $#$parts ];
+    my $last_end = ( sort { $b <=> $a } map { $_->{end_date} } @{ $stripe->retrieve_subscription_schedule( $made->{id} )->{phases} } )[0];
+    advance( $clock, $last_end + 2 * 3600 );
+    my $ended = $stripe->retrieve_subscription_schedule( $made->{id} );
+    is $ended->{status}, 'completed', 'the schedule has completed';
+
+    # $made is the create response, whose subscription is null while the start is in the future; the
+    # ended schedule is read again.
+    my $sub_id = $ended->{subscription} // $ended->{released_subscription};
+    $sub_id = $sub_id->{id} if ref $sub_id;
+    ok defined $sub_id, 'the completed schedule still names its subscription' or return;
+    my $sub = $stripe->_await( $stripe->retrieve_subscription_async( $sub_id, { 'expand[]' => 'schedule' } ) );
+    # end_behavior cancel ends the subscription; as Stripe still names the schedule on a subscription a studio
+    # cancels directly (seen live, Webhooks.pm), the answer asserted for 2024-12-18.acacia is that the
+    # completed schedule is still named. If CI shows otherwise, the webhook's "names no schedule" warning is
+    # what records such a final retry, and this assertion is to be changed to what CI saw.
+    is $sub->{status}, 'canceled', 'the subscription ended with its schedule';
+    is( ( ref $sub->{schedule} ? $sub->{schedule}{id} : $sub->{schedule} ), $made->{id},
+        'and still names the completed schedule, so a late paid invoice finds it' );
+};
+
 # Registry's own settlement, from its rows to Stripe and back: the rows of a schedule on the tenant's account.
 subtest 'resettle_instalments re-prices a running schedule from the rows, and the invoices carry the fee' => sub {
     my $t_db   = Test::Registry::DB->new;

@@ -343,6 +343,22 @@ subtest 'a session cart and its owed charge cannot be planted by a client' => su
     }
 };
 
+subtest 'a subscription or card setup cannot be planted by a client' => sub {
+    # Signup takes no card and runs no subscription; a posted one would sit in
+    # the run (it never reaches the tenant row, but nothing about a
+    # subscription may be stored there).
+    for my $key (qw( subscription setup_intent_id payment_method_id )) {
+        for my $form ( { $key => 'planted' }, { "${key}[x]" => 'planted' } ) {
+            my $run = run_on_second_step();
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
+        }
+        $t->post_ok('/run-data-test' => form => { $key => 'planted' })->status_is(302);
+        my ($run_id) = $t->tx->res->headers->location =~ m{/run-data-test/([^/]+)/};
+        ok !exists data_for($run_id)->{$key}, 'nor at run creation';
+    }
+};
+
 subtest 'a stored Stripe event cannot be named by a client' => sub {
     # stripe_event_id names the stored Connect event an entitlement-stripe-move
     # run applies; only the Connect endpoint sets it, when it creates the run.

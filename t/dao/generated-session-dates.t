@@ -5,7 +5,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw(diag done_testing is is_deeply like ok subtest)];
+use Test::More import => [qw(can_ok diag done_testing is is_deeply like ok subtest)];
 defer { done_testing };
 
 use DateTime;
@@ -265,4 +265,9 @@ subtest 'a start that is not a date or weeks outside 1 to 52 are refused' => sub
         is_deeply $result->{errors}, ['Choose a start date and from 1 to 52 weeks'],
             "$params->{start_date} for $params->{duration_weeks} weeks is refused";
     }
+};
+
+subtest 'the generate step keeps its interface' => sub {
+    can_ok( 'Registry::DAO::WorkflowSteps::GenerateEvents', $_ )
+        for qw( template day_name_to_offset prepare_data create_session_for_location );
 };

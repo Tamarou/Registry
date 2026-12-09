@@ -91,7 +91,35 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
               JOIN registry.offer_version_payment_plans p
                 ON p.offer_version_id = v.id AND p.id = e.payment_plan_id
              WHERE t.slug = ? AND r.name = ? AND $in_effect
+             ORDER BY lower(e.in_effect) DESC, e.id
         }, $slug, $resource, $at, $at )->hash;
+    }
+
+    # platform_terms_row_for_tenant for every tenant at once, in one query:
+    # { slug => terms row } of each tenant holding an entitlement to $resource
+    # in effect now. A tenant holding none is absent.
+    sub platform_terms_rows_by_slug ( $class, $db, $resource ) {
+        require Registry::DAO::Entitlement;
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e',
+            q{tstzrange(now(), now(), '[]')} );
+        my $rows = $db->query( qq{
+            SELECT t.slug, $TERMS_COLUMNS
+              FROM registry.entitlements e
+              JOIN registry.tenants t ON t.id = e.holder_tenant_id
+              JOIN registry.offer_versions v ON v.id = e.offer_version_id
+              JOIN registry.offers o ON o.id = v.offer_id
+              JOIN registry.resources r ON r.id = v.resource_id
+                  OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
+                              WHERE s.offer_version_id = v.id)
+              JOIN registry.offer_version_payment_plans p
+                ON p.offer_version_id = v.id AND p.id = e.payment_plan_id
+             WHERE r.name = ? AND $in_effect
+             ORDER BY lower(e.in_effect) DESC, e.id
+        }, $resource )->hashes;
+        # The first row per slug, as the single resolver's ->hash takes it.
+        my %by_slug;
+        $by_slug{ $_->{slug} } //= $_ for @$rows;
+        return \%by_slug;
     }
 
     # The terms row of registry offer version $version_id with plan $plan_id,

@@ -25,7 +25,7 @@ steps:
 - class: Registry::DAO::WorkflowSteps::TenantPayment
   description: Review and create your studio
   slug: review
-  label: Review and pay
+  label: Review and create
   template: tenant-signup/review
 - class: Registry::DAO::WorkflowSteps::RegisterTenant
   description: Tenant onboarding complete

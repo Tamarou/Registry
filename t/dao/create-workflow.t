@@ -121,7 +121,7 @@ else {
     # ADR 004(b): the right to create workflows covers running them, so what
     # is authored is admitted to whoever workflow-creation admits, and no
     # wider. With no entry the gate would refuse it to its own author.
-    is_deeply $created_workflow->roles, [qw(admin staff)],
+    is_deeply $created_workflow->roles, [qw(admin)],
       'New workflow is run by the roles that may author it';
     is_deeply $created_workflow->roles, $workflow->roles,
       "read from the authoring workflow's own row";

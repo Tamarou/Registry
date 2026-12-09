@@ -1,11 +1,11 @@
 # ABOUTME: Minion job that settles paid instalment invoices no webhook recorded, as the Connect webhook would have.
-# ABOUTME: Per tenant with a Stripe account, lists each owed schedule's paid invoices and flags any it cannot place.
+# ABOUTME: Per tenant with a Stripe account, lists each live schedule's paid invoices and flags any it cannot place.
 use 5.42.0;
 use Object::Pad;
 
 class Registry::Job::InstalmentReconcile {
     use Registry::Job::Recurring;
-    use Registry::Controller::Webhooks;
+    use Registry::Job::InstalmentSchedule;
     use Registry::Service::Stripe;
     use Registry::DAO::Payment;
     use Registry::DAO::Tenant;
@@ -19,7 +19,8 @@ class Registry::Job::InstalmentReconcile {
     # An invoice billed before its schedule was recorded is dropped by the
     # webhook after a day (_settle_connect_event), so the family shows as owing
     # what Stripe collected. Stripe's list is the record: every paid invoice on
-    # a schedule with an owed row is settled here, on its bound row or the next owed one.
+    # a schedule is settled here, on its bound row or the next owed one, and one no row
+    # can take (also on a fully paid set) is flagged.
     method run ($job) {
         my $app = $job->app;
         my $tenants = Registry::DAO::Tenant->with_connect_account( $app->dao('registry')->db );
@@ -41,9 +42,10 @@ class Registry::Job::InstalmentReconcile {
 
     method reconcile_tenant ($app, $tenant) {
         my $db = $app->dao( $tenant->{slug} )->db;
-        # shortcut: a fully paid set is not checked for a surplus paid invoice;
-        # drop the EXISTS if Stripe is ever seen billing past a set's rows.
-        my $schedules = Registry::DAO::Payment->schedules_with_owed_instalments($db);
+        # Every set with a row owed, and settled ones for 60 days after their last row changed:
+        # Stripe retries an unpaid invoice for at most that long, so a set settled for longer
+        # (completed or cancelled) can receive nothing more, and it is not asked about.
+        my $schedules = Registry::DAO::Payment->schedules_with_instalments($db);
 
         my $stripe = Registry::Service::Stripe->from_env->for_account( $tenant->{account} );
         for my $schedule (@$schedules) {
@@ -78,8 +80,8 @@ class Registry::Job::InstalmentReconcile {
             # Bound invoices too: payment_failed binds a row before the retry
             # pays, and settling is idempotent (a completed row is not touched).
             my $tx = $db->begin;
-            Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
-                $db, { type => 'invoice.paid', data => { object => $invoice } }, $schedule );
+            Registry::DAO::Payment->settle_instalment_invoice(
+                $db, { type => 'invoice.paid', data => { object => $invoice } }, $schedule, $app->log );
             $tx->commit;
 
             next if Registry::DAO::Payment->instalment_invoice_bound( $db, $schedule, $invoice_id );
@@ -113,14 +115,14 @@ class Registry::Job::InstalmentReconcile {
             next unless $billing;
 
             my $tx = $db->begin;
-            my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
+            my $cancel = Registry::DAO::Payment->settle_instalment_invoice(
                 $db, { type => 'invoice.payment_failed', data => { object => $invoice },
                     # When the last attempt failed, as Stripe records it: the charge it made.
-                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule );
+                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule, $app->log );
             $tx->commit;
-            Registry::Controller::Webhooks->new( app => $app )->_queue_schedule_cancel( $cancel, $tenant->{slug} ) if $cancel;
+            Registry::Job::InstalmentSchedule->queue_cancel( $app, $cancel, $tenant->{slug} ) if $cancel;
         }
     }
 
-    sub _printable ($v) { Registry::Controller::Webhooks::_printable($v) }
+    sub _printable ($v) { "$v" =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger }
 }

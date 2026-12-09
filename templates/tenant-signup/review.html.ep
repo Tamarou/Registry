@@ -120,7 +120,7 @@
             </div>
 
             <div class="section-content">
-                <div class="subscription-details">
+                <div class="plan-details">
                     <fieldset class="plan-choices">
                         <legend>Choose your plan</legend>
                         % for my $offer (@$offers) {
@@ -436,7 +436,7 @@
     font-style: italic;
 }
 
-.subscription-details {
+.plan-details {
     display: grid;
     gap: 2rem;
 }

@@ -43,7 +43,7 @@
                     </p>
                 % }
                 % if (!$revenue->{unrecorded} && !@{ $revenue->{unreadable} || [] }) {
-                    <p class="text-secondary">Every completed charge is accounted for.</p>
+                    <p class="text-secondary">Every settled charge is accounted for.</p>
                 % }
             </div>
         </div>
@@ -63,14 +63,22 @@
                 % for my $t (@tenants) {
                     <tr data-slug="<%= $t->{slug} %>">
                         <td><strong><%= $t->{name} %></strong></td>
-                        <td><%= $t->{plan_name} // 'none' %></td>
+                        <td>
+                            % if ($t->{terms_error}) {
+                                <span data-terms="unreadable">unreadable terms</span>
+                            % } else {
+                                <%= $t->{plan_name} // 'none' %>
+                            % }
+                        </td>
                         <td>
                             %# From the plan row, which is the same source
                             %# RevenueShare charges against. #426 asks for a
                             %# displayed rate that equals the charged one, and
                             %# reading the same row is the only way to have that.
-                            % if (defined $t->{rate_pct}) {
-                                <span data-rate="<%= $t->{rate_pct} %>"><%= sprintf '%.3g%%', $t->{rate_pct} %></span>
+                            % if ($t->{terms_error}) {
+                                <span class="text-secondary" data-terms="unreadable"><%= $t->{terms_error} %></span>
+                            % } elsif (defined $t->{rate_pct}) {
+                                <span data-rate="<%= $t->{rate_pct} %>"><%= $t->{rate_pct} %>%</span>
                             % } else {
                                 <span data-rate="none">no rate declared</span>
                             % }

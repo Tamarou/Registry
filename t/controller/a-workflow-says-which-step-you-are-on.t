@@ -82,7 +82,7 @@ subtest 'and it carries the data the controller computed' => sub {
     # These are the labels from the workflow definition, not its developer
     # descriptions ("Tenant users page").
     is_deeply \@names,
-        [ 'Welcome', 'Your studio', 'Your account', 'Review and pay', 'Done' ],
+        [ 'Welcome', 'Your studio', 'Your account', 'Review and create', 'Done' ],
         'and they are the labels a person is meant to read';
 
     # A URL is built only for steps already behind you, which is what makes the

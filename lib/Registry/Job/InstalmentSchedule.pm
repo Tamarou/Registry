@@ -72,6 +72,26 @@ class Registry::Job::InstalmentSchedule {
             { attempts => 10, notes => { $entitlement_id => 1 } } );
     }
 
+    # Queues the cancel of entitlement $eid's instalment schedule. The entitlement
+    # is already ended and committed, so a failure to queue cannot undo it: the
+    # tenant's admins are told, since the schedule would keep billing.
+    sub queue_cancel ($class, $app, $eid, $slug) {
+        try { $class->enqueue( $class->minion,
+                cancel_instalment_schedule => $eid, $slug ) }
+        catch ($e) {
+            $app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e");
+            try {
+                require Registry::DAO::Notification;
+                Registry::DAO::Notification->alert_admins( $app->dao('registry')->connect_schema($slug)->db,
+                    'Instalments were not cancelled',
+                    "Registry ended entitlement $eid for a missed payment but could not queue the cancel of its "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "dashboard, or ask Registry support. ($e)", { entitlement_id => $eid } );
+            }
+            catch ($e2) { $app->log->error("could not alert the admins of tenant $slug about entitlement $eid: $e2") }
+        }
+    }
+
     # $entitlement_id was made by a paid cart charge. $slug is the tenant
     # schema it lives in -- a job has no request to infer the tenant from.
     method run ( $job, $task, $entitlement_id, $slug ) {

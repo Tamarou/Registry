@@ -592,11 +592,16 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         $type eq 'attendance_missing' || $type eq 'attendance_reminder';
     }
     
-    # Check if a reminder already exists for a specific event and user
-    sub has_existing_reminder($class, $db, $user_id, $notification_type, $event_id) {
+    # Check if a reminder already exists for a specific event and user.
+    # With channel, only that channel counts; with unfailed, a send that
+    # failed does not, so the caller may try again.
+    sub has_existing_reminder($class, $db, $user_id, $notification_type, $event_id, %opts) {
         my $result = $db->query(
-            'SELECT id FROM notifications WHERE user_id = ? AND type = ? AND metadata->>? = ?',
-            $user_id, $notification_type, 'event_id', $event_id
+            'SELECT id FROM notifications WHERE user_id = ? AND type = ? AND metadata->>? = ?'
+            . ( $opts{channel} ? ' AND channel = ?' : '' )
+            . ( $opts{unfailed} ? ' AND failed_at IS NULL' : '' ),
+            $user_id, $notification_type, 'event_id', $event_id,
+            ( $opts{channel} ? $opts{channel} : () )
         );
         return $result->hash ? 1 : 0;
     }

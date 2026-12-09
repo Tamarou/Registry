@@ -516,6 +516,31 @@ subtest 'a subscription with no schedule, or another schedule, changes nothing' 
     }
 };
 
+# A final instalment retried after its schedule ended may reach us with a
+# subscription that no longer names the schedule: Stripe has the money and
+# nothing here can place it, so it is a warning, not silence.
+subtest 'a paid invoice billed by a subscription that names no schedule is warned of' => sub {
+    build_set();
+    my $event = sub ( $type, $sub ) { Test::Registry::StripeWebhook::post_connect( $t, {
+        type => $type, account => $A->{account},
+        data => { object => invoice( "in_warn_$type", 'pi_warn', subscription => $sub ) } } )->status_is(200) };
+    @logs = ();
+    $event->( 'invoice.paid', 'sub_studio_unscheduled' );
+    is scalar( grep { $_->[0] eq 'warn' && $_->[1] =~ /in_warn_invoice\.paid.*sub_studio_unscheduled.*no schedule/ } @logs ), 1,
+        'the paid invoice is warned of, naming it and its subscription';
+    # A redelivery of the same event is claimed already and warns of nothing more.
+    @logs = ();
+    my $again = { id => 'evt_warn_twice', type => 'invoice.paid', account => $A->{account},
+        data => { object => invoice( 'in_warn_twice', 'pi_warn', subscription => 'sub_studio_unscheduled' ) } };
+    Test::Registry::StripeWebhook::post_connect( $t, {%$again} )->status_is(200) for 1 .. 2;
+    is scalar( grep { $_->[0] eq 'warn' && $_->[1] =~ /in_warn_twice.*no schedule/ } @logs ), 1, 'a redelivery does not warn again';
+    @logs = ();
+    $event->( 'invoice.paid', 'sub_studio_own' );
+    $event->( 'invoice.payment_failed', 'sub_studio_unscheduled' );
+    is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, 'a schedule of another studio\'s, or a failure, is not';
+    is_deeply statuses(), [qw( pending pending )], 'no instalment is marked';
+};
+
 # schedule_instalments_for records the rows only after Stripe made the
 # schedule, and a past due date bills at once. That invoice is Registry's --
 # the schedule names a paid child's entitlement still awaiting its schedule --
@@ -645,9 +670,30 @@ subtest 'a refunded or refund_pending instalment is not moved by an invoice even
             $ids[0] );
         $A->{db}->query( q{UPDATE payments SET status = 'refund_pending', refund_owed_cents = amount_cents WHERE id = ?},
             $ids[1] );
+        @logs = ();
         deliver( $type, invoice( $_, "pi_$_" ) ) for qw( in_two in_three );
         is_deeply statuses(), [qw( refunded refund_pending )], "$type moves neither row";
+        is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, "$type warns of nothing: the money was recorded when it was paid";
     }
+};
+
+# Stripe has the money, the row never shows completed: the one thing an
+# admin must hear of, where a redelivery on a completed row is not news.
+subtest 'a refund_pending row with an unpaid invoice receives invoice.paid' => sub {
+    my @ids = build_set();
+    deliver( 'invoice.payment_failed', invoice( 'in_two', 'pi_two' ) );
+    $A->{db}->query( q{UPDATE payments SET status = 'refund_pending', refund_owed_cents = amount_cents WHERE id = ?},
+        $ids[0] );
+    @logs = ();
+    deliver( 'invoice.paid', invoice( 'in_two', 'pi_two' ) );
+    is_deeply statuses(), [qw( refund_pending pending )], 'the row is not moved';
+    my @warned = grep { $_->[0] eq 'warn' && $_->[1] =~ /\Qin_two\E.*\Q$ids[0]\E/ } @logs;
+    is scalar @warned, 1, 'a warning names the payment and the invoice';
+
+    @logs = ();
+    deliver( 'invoice.paid', invoice( 'in_three', 'pi_three' ) );
+    deliver( 'invoice.paid', invoice( 'in_three', 'pi_three' ) );
+    is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, 'a redelivery on a completed row warns of nothing';
 };
 
 # Instalment invoices come from the seller's account now. One reaching the

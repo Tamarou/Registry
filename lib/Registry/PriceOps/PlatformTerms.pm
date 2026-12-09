@@ -6,7 +6,7 @@ use experimental 'signatures';
 package Registry::PriceOps::PlatformTerms;
 
 use Exporter 'import';
-our @EXPORT_OK = qw(platform_terms_for_tenant
+our @EXPORT_OK = qw(platform_terms_for_tenant platform_terms_for_tenants
                     platform_entitlement_terms platform_version_terms rate_fraction
                     platform_offers_to_tenants $SOLO_OFFER_ID);
 
@@ -42,11 +42,37 @@ sub platform_entitlement_terms ( $db, $tenant_slug, $at = undef ) {
     my $row = Registry::DAO::OfferVersion->platform_terms_row_for_tenant( $db, $tenant_slug,
         $PAYMENT_PROCESSING, $at );
 
-    die "Tenant '$tenant_slug' holds no platform entitlement to $PAYMENT_PROCESSING in effect"
-      . ( defined $at ? " at $at" : '' ) . " - there is no fallback to Free or to 0.\n"
-        unless $row;
+    die _holds_no_entitlement( $tenant_slug, $at ) unless $row;
 
     return _entitlement_terms( $row, "the platform entitlement of tenant '$tenant_slug'" );
+}
+
+sub _holds_no_entitlement ( $tenant_slug, $at = undef ) {
+    return "Tenant '$tenant_slug' holds no platform entitlement to $PAYMENT_PROCESSING in effect"
+      . ( defined $at ? " at $at" : '' ) . " - there is no fallback to Free or to 0.\n";
+}
+
+# platform_terms_for_tenants($db, @tenant_slugs) -> { slug => { terms => $terms } | { error => $message } }
+#
+# platform_terms_for_tenant for many tenants in ONE query, for the screens that
+# list every tenant. Each slug gets the terms the single resolver would give it
+# now, or the message it would die with, so one tenant's unreadable terms never
+# hide another's. No fallback here either: an error is returned, not defaulted.
+sub platform_terms_for_tenants ( $db, @tenant_slugs ) {
+    $db = $db->db if $db isa Registry::DAO;
+    return {} unless @tenant_slugs;
+
+    my $rows = Registry::DAO::OfferVersion->platform_terms_rows_by_slug( $db, $PAYMENT_PROCESSING );
+    return +{
+        map {
+            my $slug = $_;
+            my $row  = $rows->{$slug};
+            my $terms = $row && eval { _entitlement_terms( $row, "the platform entitlement of tenant '$slug'" ) };
+            $slug => $terms
+              ? { terms => $terms }
+              : { error => $row ? $@ : _holds_no_entitlement($slug) };
+        } @tenant_slugs
+    };
 }
 
 # platform_version_terms($db, $offer_version_id, $payment_plan_id)

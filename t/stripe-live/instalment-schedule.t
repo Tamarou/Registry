@@ -275,4 +275,62 @@ subtest 'schedule is not on the platform account' => sub {
     like $@, qr/No such subscription schedule.*resource_missing/, 'because it does not exist there';
 };
 
+# Adopting a schedule found at Stripe (Payment::_schedule_at_stripe) reads each phase's amount from
+# the expanded price, the dates from the phases, and pages with starting_after. Unverified until CI.
+subtest 'stripe lists a customer\'s schedules with their phase amounts, a page at a time' => sub {
+    my @dates = ( '2027-08-01', '2027-09-01' );
+    my @made = map {
+        my $n = $_;
+        scalar $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+            product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
+            revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+            entitlement_id => "00000000-0000-4000-8000-00000000f0$n",
+            instalments => [ map { { amount_cents => 3333 + $_, due_date => $dates[$_] } } 0, 1 ],
+        } ) );
+    } 1, 2;
+    ok @made == 2, 'two schedules on one customer' or return;
+    push @schedules, map { $_->{id} } @made;
+
+    my %ask = ( customer => $customer->{id}, limit => 1, 'expand[]' => 'data.phases.items.price' );
+    my $one = $stripe->list_subscription_schedules( {%ask} );
+    ok $one->{has_more}, 'a page of one says there is more';
+    my $two = $stripe->list_subscription_schedules( { %ask, starting_after => $one->{data}[-1]{id} } );
+    my %seen = map { $_->{id} => $_ } @{ $one->{data} }, @{ $two->{data} };
+    ok $seen{ $_->{id} }, "$_->{id} is found by following starting_after" for @made;
+
+    my $listed = $seen{ $made[0]{id} } or return;
+    is_deeply [ map { $_->{items}[0]{price}{unit_amount} } @{ $listed->{phases} } ], [ 3333, 3334 ],
+        'each phase\'s price is expanded to its amount';
+    is_deeply Registry::DAO::Payment::schedule_charge_dates( monthly => $listed, undef ), \@dates,
+        'and the phases give back the dates sent';
+};
+
+# Adoption (Payment::_schedule_at_stripe) compares amounts and the first phase's start day only: Stripe
+# keeps the start as sent even for a month-end anchor, where later dates may fall elsewhere. Unverified until CI.
+subtest 'a schedule anchored on a month end keeps the start day sent and the amounts' => sub {
+    my $parts = Registry::PriceOps::Instalments::parts( 10001, { count => 4, cadence => 'monthly' }, '2026-12-31' );
+    is $parts->[1]{due_date}, '2027-01-31', 'part two is due on a month end';
+    my $made = eval { $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+        product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
+        revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+        entitlement_id => '00000000-0000-4000-8000-00000000f003',
+        instalments => [ @{$parts}[ 1 .. $#$parts ] ],
+    } ) ) };
+    ok $made, 'Stripe made it' or do { diag $@; return };
+    push @schedules, $made->{id};
+
+    my $listed = ( grep { $_->{id} eq $made->{id} } @{ $stripe->list_subscription_schedules(
+        { customer => $customer->{id}, limit => 100, 'expand[]' => 'data.phases.items.price' } )->{data} } )[0]
+        or return fail 'the schedule is listed';
+    is ymd( $listed->{phases}[0]{start_date} ), '2027-01-31', 'its first phase starts on the day sent';
+    is $listed->{default_settings}{application_fee_percent} + 0, 2.5, 'with our fee';
+    is scalar @{ $listed->{phases} }, scalar @{ Registry::DAO::Payment::instalment_phases( [ @{$parts}[ 1 .. $#$parts ] ], 'usd', 'x' ) },
+        'and as many phases as we sent';
+    is_deeply [ map { $_->{items}[0]{price}{unit_amount} } @{ $listed->{phases} } ],
+        [ map { $_->{unit_amount} } @{ Registry::DAO::Payment::instalment_phases( [ @{$parts}[ 1 .. $#$parts ] ], 'usd', 'x' ) } ],
+        'and its phases carry our amounts';
+    note 'Stripe\'s charge dates: ' . join( ', ', @{ Registry::DAO::Payment::schedule_charge_dates( monthly => $listed, undef ) // ['unreadable'] } )
+        . '; ours: ' . join( ', ', map { $_->{due_date} } @{$parts}[ 1 .. $#$parts ] );
+};
+
 done_testing;
