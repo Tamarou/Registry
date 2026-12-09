@@ -16,14 +16,13 @@ RUN apt-get update \
 # Set working directory
 WORKDIR /app
 
-# Copy cpanfile for dependencies (exclude test dependencies)
+# Install exactly the versions cpanfile.snapshot pins (the same
+# `carton install --deployment` CI runs), into /app/local. The snapshot also
+# pins the test dependencies; they come along, since --deployment installs
+# the whole cpanfile.
 COPY cpanfile cpanfile.snapshot ./
-
-# Create production cpanfile without test dependencies and install directly to system
-RUN grep -v "Test::" cpanfile > cpanfile.prod \
-  && cpanm --notest --installdeps . --cpanfile cpanfile.prod \
-  && cpanm --notest local::lib \
-  && find /usr/local -name "perl5" -type d
+RUN cpanm --notest Carton \
+  && PERL_CPANM_OPT=--notest carton install --deployment
 
 # Production stage - minimal runtime image
 FROM perl:5.42.0
@@ -37,28 +36,27 @@ RUN apt-get update \
     libargon2-1 \
   && rm -rf /var/lib/apt/lists/*
 
-# Copy installed Perl modules from builder stage (only if they exist)
-COPY --from=builder /usr/local/lib/perl5 /usr/local/lib/perl5
-
-# Copy sqitch binary from builder stage
-COPY --from=builder /usr/local/bin/sqitch /usr/local/bin/sqitch
-
 # Set working directory
 WORKDIR /app
 
 # Copy application code
 COPY . .
 
+# Copy the snapshot-pinned modules (and sqitch, in local/bin) from the builder.
+# After `COPY . .` so a developer's own ./local cannot replace them.
+COPY --from=builder /app/local /app/local
+
 # Copy and set up entrypoint script
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# Make registry script executable (dependencies already in system Perl)
+# Make registry script executable
 RUN chmod +x registry
 
 # Set environment variables
 ENV MOJO_MODE=production
-ENV PERL5LIB=/app/lib
+ENV PERL5LIB=/app/local/lib/perl5:/app/lib
+ENV PATH=/app/local/bin:$PATH
 ENV PORT=10000
 
 # Create storage directory and set permissions
