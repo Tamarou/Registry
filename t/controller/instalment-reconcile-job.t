@@ -202,15 +202,19 @@ subtest 'a settled set untouched for over 60 days is not asked about; a recent o
         my $sched = "sub_sched_ir_age_$name";
         build_set($sched);
         $tdb->query( q{UPDATE payments SET status = 'completed' WHERE stripe_schedule_id = ?}, $sched );
-        # Set last, as a trigger may stamp updated_at on every update.
+        # A trigger stamps updated_at on every update, so it is off while the age is set.
+        $tdb->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
         $tdb->query( q{UPDATE payments SET updated_at = now() - make_interval(days => ?) WHERE stripe_schedule_id = ?}, $days, $sched );
+        $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
         my $asked = run_job( { $sched => "sub_ir_age_$name" }, { "sub_ir_age_$name" => [] } );
         is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $sched } @$asked ), $name eq 'old' ? 0 : 1,
             $name eq 'old' ? 'the old set is left alone' : 'the recent set is asked about';
     }
     my $owed = 'sub_sched_ir_age_owed';
     build_set($owed);
+    $tdb->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
     $tdb->query( q{UPDATE payments SET updated_at = now() - interval '200 days' WHERE stripe_schedule_id = ?}, $owed );
+    $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
     my $asked = run_job( { $owed => 'sub_ir_age_owed' }, { sub_ir_age_owed => [] } );
     is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $owed } @$asked ), 1, 'a set with an instalment still owed is always asked about';
 };
