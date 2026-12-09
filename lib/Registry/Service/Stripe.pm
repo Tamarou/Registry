@@ -305,6 +305,8 @@ class Registry::Service::Stripe {
 
     # Charges API
     method retrieve_charge_async($charge_id) {
+        croak "Stripe charge id must look like ch_<alnum or _>"
+            unless defined $charge_id && $charge_id =~ /\A(?:ch|py)_[A-Za-z0-9_]+\z/;
         return $self->_request_async('GET', "charges/$charge_id");
     }
 

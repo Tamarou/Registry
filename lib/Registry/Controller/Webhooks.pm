@@ -72,12 +72,25 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return;
         }
 
+        # Both come from Stripe's JSON and go into a URL path and an integer
+        # column: anything else is ignored, unclaimed, rather than retried.
+        my ( $charge_id, $amount ) = @$fee{qw( charge amount_refunded )};
+        unless ( defined $charge_id && !ref $charge_id && $charge_id =~ /\A(?:ch|py)_[A-Za-z0-9_]+\z/
+            && defined $amount && !ref $amount && $amount =~ /\A\d+\z/ && $amount <= 2_147_483_647 )
+        {
+            $self->app->log->warn( "Webhook event $event->{id} (application_fee.refunded) ignored: charge '"
+                  . _printable( ref $charge_id ? 'ref' : $charge_id // '' ) . "' amount_refunded '"
+                  . _printable( ref $amount ? 'ref' : $amount // '' ) . "' is not usable" );
+            $self->render( status => 200, text => 'OK (ignored)' );
+            return;
+        }
+
         $self->render_later;
         return (
             $seen
             ? Mojo::Promise->resolve(undef)
             : Registry::Service::Stripe->from_env->for_account($account)
-                ->retrieve_charge_async( $fee->{charge} )
+                ->retrieve_charge_async($charge_id)
           )->then( sub ($charge) {
             my $tx = $db->begin;
             return unless $self->_claim_event( $db, $event );
@@ -87,10 +100,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
                 # The highest amount reported wins: a redelivery, or an older
                 # event arriving late, never lowers what was recorded.
                 $self->app->log->info( "Webhook event $event->{id}: charge "
-                      . _printable( $fee->{charge} // '' )
+                      . _printable($charge_id)
                       . " matched no payment in tenant $tenant->{slug}" )
                     unless Registry::DAO::Payment->record_platform_fee_refunded( $db,
-                        $charge->{payment_intent}, $fee->{amount_refunded} );
+                        $charge->{payment_intent}, $amount );
                 Registry::DAO::WebhookEvent->mark_processed( $db, $event->{id} );
                 $tx->commit;
             }

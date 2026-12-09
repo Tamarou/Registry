@@ -1526,13 +1526,17 @@ field $_stripe_client = undef;
 
     # Records that $amount of the platform fee on intent $intent has gone
     # back; the highest amount reported wins. The number of rows changed.
+    # stripe_payment_intent_id is not unique, so a match of several rows dies
+    # for the caller's transaction to roll back: a fee is never written to all.
     sub record_platform_fee_refunded ( $class, $db, $intent, $amount ) {
-        return $db->query(
+        my $rows = $db->query(
             q{UPDATE payments
                  SET platform_fee_refunded_cents =
                      GREATEST(COALESCE(platform_fee_refunded_cents, 0), ?)
                WHERE stripe_payment_intent_id = ?},
             $amount, $intent )->rows;
+        die "payment intent $intent matches $rows payments; fee refund not recorded\n" if $rows > 1;
+        return $rows;
     }
 
     # Flatten canonical + caller metadata into Stripe bracket-notation pairs.
