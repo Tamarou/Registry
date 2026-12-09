@@ -323,6 +323,9 @@ subtest 'a schedule anchored on a month end keeps the start day sent and the amo
         { customer => $customer->{id}, limit => 100, 'expand[]' => 'data.phases.items.price' } )->{data} } )[0]
         or return fail 'the schedule is listed';
     is ymd( $listed->{phases}[0]{start_date} ), '2027-01-31', 'its first phase starts on the day sent';
+    is $listed->{default_settings}{application_fee_percent} + 0, 2.5, 'with our fee';
+    is scalar @{ $listed->{phases} }, scalar @{ Registry::DAO::Payment::instalment_phases( [ @{$parts}[ 1 .. $#$parts ] ], 'usd', 'x' ) },
+        'and as many phases as we sent';
     is_deeply [ map { $_->{items}[0]{price}{unit_amount} } @{ $listed->{phases} } ],
         [ map { $_->{unit_amount} } @{ Registry::DAO::Payment::instalment_phases( [ @{$parts}[ 1 .. $#$parts ] ], 'usd', 'x' ) } ],
         'and its phases carry our amounts';
