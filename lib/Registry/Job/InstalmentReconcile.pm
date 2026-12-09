@@ -1,5 +1,5 @@
 # ABOUTME: Minion job that settles paid instalment invoices no webhook recorded, as the Connect webhook would have.
-# ABOUTME: Per tenant with a Stripe account, lists each owed schedule's paid invoices and flags any it cannot place.
+# ABOUTME: Per tenant with a Stripe account, lists each live schedule's paid invoices and flags any it cannot place.
 use 5.42.0;
 use Object::Pad;
 
@@ -19,7 +19,8 @@ class Registry::Job::InstalmentReconcile {
     # An invoice billed before its schedule was recorded is dropped by the
     # webhook after a day (_settle_connect_event), so the family shows as owing
     # what Stripe collected. Stripe's list is the record: every paid invoice on
-    # a schedule with an owed row is settled here, on its bound row or the next owed one.
+    # a schedule is settled here, on its bound row or the next owed one, and one no row
+    # can take (also on a fully paid set) is flagged.
     method run ($job) {
         my $app = $job->app;
         my $tenants = Registry::DAO::Tenant->with_connect_account( $app->dao('registry')->db );
@@ -41,9 +42,9 @@ class Registry::Job::InstalmentReconcile {
 
     method reconcile_tenant ($app, $tenant) {
         my $db = $app->dao( $tenant->{slug} )->db;
-        # Every set is asked, fully paid ones too: Stripe billing past a set's rows is flagged.
-        # shortcut: no cut-off for old sets, so each run asks Stripe about every
-        # schedule ever made; bound it by the last completion if that gets costly.
+        # Every set with a row owed, and settled ones for 60 days after their last row changed:
+        # Stripe retries an unpaid invoice for at most that long, so a set settled for longer
+        # (completed or cancelled) can receive nothing more, and it is not asked about.
         my $schedules = Registry::DAO::Payment->schedules_with_instalments($db);
 
         my $stripe = Registry::Service::Stripe->from_env->for_account( $tenant->{account} );

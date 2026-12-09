@@ -194,6 +194,27 @@ subtest 'a surplus paid invoice on a fully paid set is flagged for ops' => sub {
     like $flags[0][1] // '', qr/\Q$slug\E.*in_ir_s_extra/, 'naming the tenant and the surplus invoice';
 };
 
+# Stripe retries an unpaid invoice for at most 60 days, so nothing new can reach a set that has
+# nothing owed and was last touched longer ago than that.
+subtest 'a settled set untouched for over 60 days is not asked about; a recent one is' => sub {
+    for my $age ( [ old => 61 ], [ recent => 59 ] ) {
+        my ( $name, $days ) = @$age;
+        my $sched = "sub_sched_ir_age_$name";
+        build_set($sched);
+        $tdb->query( q{UPDATE payments SET status = 'completed' WHERE stripe_schedule_id = ?}, $sched );
+        # Set last, as a trigger may stamp updated_at on every update.
+        $tdb->query( q{UPDATE payments SET updated_at = now() - make_interval(days => ?) WHERE stripe_schedule_id = ?}, $days, $sched );
+        my $asked = run_job( { $sched => "sub_ir_age_$name" }, { "sub_ir_age_$name" => [] } );
+        is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $sched } @$asked ), $name eq 'old' ? 0 : 1,
+            $name eq 'old' ? 'the old set is left alone' : 'the recent set is asked about';
+    }
+    my $owed = 'sub_sched_ir_age_owed';
+    build_set($owed);
+    $tdb->query( q{UPDATE payments SET updated_at = now() - interval '200 days' WHERE stripe_schedule_id = ?}, $owed );
+    my $asked = run_job( { $owed => 'sub_ir_age_owed' }, { sub_ir_age_owed => [] } );
+    is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $owed } @$asked ), 1, 'a set with an instalment still owed is always asked about';
+};
+
 sub open_invoice ( $id, $created ) {
     return { id => $id, object => 'invoice', status => 'open', created => $created, attempt_count => 4,
         next_payment_attempt => undef, hosted_invoice_url => "https://invoice.stripe.com/i/$account/$id",

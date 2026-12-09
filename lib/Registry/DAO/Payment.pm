@@ -1376,11 +1376,17 @@ field $_stripe_client = undef;
         } )->arrays->flatten;
     }
 
-    # Every instalment schedule of this tenant, fully paid ones too, for the
-    # reconcile job to look for a paid invoice the rows cannot hold.
-    sub schedules_with_instalments ( $class, $db ) {
-        return $db->query( q{SELECT DISTINCT stripe_schedule_id FROM payments WHERE stripe_schedule_id IS NOT NULL} )
-            ->arrays->flatten;
+    # The instalment schedules of this tenant for the reconcile job to look at: every one with an
+    # instalment still owed, and a settled one until $days (60) after its rows were last touched.
+    # Stripe retries an unpaid invoice for at most 60 days, so a settled set untouched for longer
+    # can receive nothing new; younger ones may still show a surplus paid invoice.
+    sub schedules_with_instalments ( $class, $db, $days = 60 ) {
+        return $db->query( q{
+            SELECT stripe_schedule_id FROM payments WHERE stripe_schedule_id IS NOT NULL
+             GROUP BY stripe_schedule_id
+            HAVING bool_or(status IN ('pending', 'failed'))
+                OR COALESCE(max(updated_at), now()) >= now() - make_interval(days => ?::int)
+        }, $days )->arrays->flatten;
     }
 
     # Mark one instalment of this set paid, or failed.
