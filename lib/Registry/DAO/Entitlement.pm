@@ -276,6 +276,14 @@ their failures. It keeps its units and stays in effect while past due.
         }, $slug // '' )->rows ? 1 : 0;
     }
 
+    # The one boundary comparison (ADR 005 8b), shared by a refund's cutoff and
+    # a change's window: is $at (default the clock) at or before $boundary?
+    # Inclusive: at exactly the boundary the action is still allowed.
+    sub within_boundary ( $class, $db, $at, $boundary ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $boundary )->array->[0];
+    }
+
     # The one in-effect rule, as SQL over entitlement row $e (an alias or table
     # name): it is active and its period meets $when, a tstzrange expression.
     # A point T is tstzrange(T, T, '[]').

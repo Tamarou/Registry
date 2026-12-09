@@ -47,8 +47,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
                   $policy->{cutoff_hours}, [ map { $_->[0] } $entitlement->occurrence_windows($db)->@* ] )->array->[0],
                 "$policy->{cutoff_hours} hours before it starts" );
         return "This booking's offer gives a full refund only until $until, which has passed"
-            unless $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $cutoff )
-                ->array->[0];
+            unless Registry::DAO::Entitlement->within_boundary( $db, $at, $cutoff );
         return;
     }
 

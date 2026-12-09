@@ -110,8 +110,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         my $cutoff = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local->@{qw( wall time_zone )} )
             ->{instant};
         return sprintf 'Changes close %d hours before the class starts', $policy->{window_hours}
-            unless $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $cutoff )
-                ->array->[0];
+            unless Registry::DAO::Entitlement->within_boundary( $db, $at, $cutoff );
         return;
     }
 
