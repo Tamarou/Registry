@@ -1,5 +1,9 @@
 -- Revert registry:clone-schema-keeps-triggers from pg
 
+-- One-way: this restores registry's clone_schema and drops sync_tenant_code, but
+-- tenants keep the functions and triggers the sync gave them. The old copies were
+-- never stored, and they were the drift this change removes.
+
 BEGIN;
 
 SET client_min_messages = 'warning';

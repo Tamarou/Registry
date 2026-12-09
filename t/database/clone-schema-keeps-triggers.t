@@ -90,4 +90,27 @@ subtest 'a tenant cloned before a function change enforces the new rule once syn
     lives_ok { $db->query('INSERT INTO early.sync_probe VALUES (6)') } 'and still takes a good row';
 };
 
+subtest 'a tenant missing a table, or holding an odd function, does not block the others' => sub {
+    provision($_) for qw( gappy odd );
+    $db->query('DROP TABLE gappy.sync_probe');
+    $db->query('DROP FUNCTION odd.sync_probe_check() CASCADE');
+    $db->query('CREATE FUNCTION odd.sync_probe_check() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$');
+    $db->query( q{CREATE OR REPLACE FUNCTION registry.sync_probe_check() RETURNS trigger LANGUAGE plpgsql AS
+      $f$ BEGIN IF NEW.n < 9 THEN RAISE EXCEPTION 'probe: below nine'; END IF; RETURN NEW; END $f$} );
+
+    my $failed;
+    local $SIG{__WARN__} = sub { };
+    lives_ok { $failed = $db->query('SELECT registry.sync_tenant_code()')->array->[0] } 'the sync runs to the end';
+    is_deeply $failed, ['odd'], 'and names the one tenant it could not sync';
+    throws_ok { $db->query('INSERT INTO early.sync_probe VALUES (6)') } qr/below nine/, 'a normal tenant was synced';
+    throws_ok { $db->query('INSERT INTO late.sync_probe VALUES (6)') } qr/below nine/, 'so was another';
+    lives_ok { $db->query('SELECT 1 FROM gappy.offer_versions') } 'the tenant lacking a table is intact';
+
+    throws_ok { sqitch( 'verify', '-t', $uri, '--from', $CHANGE, '--to', $CHANGE ) } qr/odd/,
+        'verify fails, naming the tenant that could not be synced';
+    $db->query('DROP FUNCTION odd.sync_probe_check()');
+    $db->query('DROP TABLE odd.sync_probe');
+    lives_ok { sqitch( 'verify', '-t', $uri, '--from', $CHANGE, '--to', $CHANGE ) } 'verify passes once it is repaired';
+};
+
 done_testing;

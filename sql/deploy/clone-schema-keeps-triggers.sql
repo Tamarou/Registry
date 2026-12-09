@@ -219,28 +219,44 @@ COST 100;
 -- registry trigger function never reached a tenant cloned earlier. A migration that
 -- changes one (or a trigger) ends with SELECT registry.sync_tenant_code(); it
 -- re-copies every function and trigger into every tenant exactly as clone_schema does.
-CREATE FUNCTION registry.sync_tenant_code() RETURNS void AS
+--
+-- Every 'registry.' is stripped from the copies, so a trigger function that reads
+-- registry tables must return early on TG_TABLE_SCHEMA <> 'registry'.
+--
+-- A tenant that cannot be synced (a same-named function of another return type, say) is
+-- warned about and skipped, so one odd tenant never blocks the rest or the deploy; the
+-- slugs of those tenants are returned, and verify fails while any remain. A tenant
+-- lacking a table has no trigger for it, and that is not a failure.
+CREATE FUNCTION registry.sync_tenant_code() RETURNS text[] AS
 $BODY$
 DECLARE
-  s     text;
-  r     record;
-  saved text := current_setting('search_path');
+  s      text;
+  r      record;
+  saved  text := current_setting('search_path');
+  failed text[] := '{}';
 BEGIN
   FOR s IN SELECT slug FROM registry.tenants WHERE slug <> 'registry' AND to_regnamespace(quote_ident(slug)) IS NOT NULL LOOP
-    PERFORM set_config('search_path', quote_ident(s), true);
-    FOR r IN SELECT oid FROM pg_proc WHERE pronamespace = 'registry'::regnamespace LOOP
-      EXECUTE replace(pg_get_functiondef(r.oid), 'registry.', '');
-    END LOOP;
-    FOR r IN
-      SELECT c.relname, g.tgname, pg_get_triggerdef(g.oid) AS def
-        FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
-       WHERE NOT g.tgisinternal AND c.relnamespace = 'registry'::regnamespace
-    LOOP
-      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.%I', r.tgname, s, r.relname);
-      EXECUTE replace(r.def, 'registry.', '');
-    END LOOP;
+    BEGIN
+      PERFORM set_config('search_path', quote_ident(s), true);
+      FOR r IN SELECT oid FROM pg_proc WHERE pronamespace = 'registry'::regnamespace LOOP
+        EXECUTE replace(pg_get_functiondef(r.oid), 'registry.', '');
+      END LOOP;
+      FOR r IN
+        SELECT c.relname, g.tgname, pg_get_triggerdef(g.oid) AS def
+          FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
+         WHERE NOT g.tgisinternal AND c.relnamespace = 'registry'::regnamespace
+      LOOP
+        CONTINUE WHEN to_regclass(format('%I.%I', s, r.relname)) IS NULL;
+        EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.%I', r.tgname, s, r.relname);
+        EXECUTE replace(r.def, 'registry.', '');
+      END LOOP;
+    EXCEPTION WHEN others THEN
+      RAISE WARNING 'sync_tenant_code: tenant % not synced: %', s, SQLERRM;
+      failed := failed || s;
+    END;
   END LOOP;
   PERFORM set_config('search_path', saved, true);
+  RETURN failed;
 END;
 $BODY$
 LANGUAGE plpgsql VOLATILE;
