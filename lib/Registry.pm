@@ -1243,10 +1243,10 @@ class Registry :isa(Mojolicious) {
         # half-provisioned tenant stayed invisible until somebody complained.
         $platform->get('/tenants')->to( cb => sub ($c) {
             require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/tenants',
-                fleet    => Registry::DAO::Tenant->fleet( $c->dao->db ),
-            );
+            my $fleet = Registry::DAO::Tenant->fleet( $c->dao->db );
+            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
+              for grep { $_->{terms_error} } @$fleet;
+            $c->render( template => 'platform/tenants', fleet => $fleet );
         } )->name('platform_tenants');
 
         # Revenue: #426 step 3, as a screen rather than a digest.
@@ -1258,10 +1258,10 @@ class Registry :isa(Mojolicious) {
         # fee-returning refund.
         $operator->get('/revenue')->to( cb => sub ($c) {
             require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/revenue',
-                revenue  => Registry::DAO::Tenant->platform_revenue( $c->dao->db ),
-            );
+            my $revenue = Registry::DAO::Tenant->platform_revenue( $c->dao->db );
+            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
+              for grep { $_->{terms_error} } @{ $revenue->{tenants} };
+            $c->render( template => 'platform/revenue', revenue => $revenue );
         } )->name('platform_revenue');
 
         # Metered uses per tenant and meter, with what Stripe has not been told.

@@ -728,15 +728,15 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
              ORDER BY t.created_at
             SQL
 
+        my $terms = Registry::PriceOps::PlatformTerms::platform_terms_for_tenants( $db, map { $_->{slug} } @$rows );
+
         for my $row (@$rows) {
             my @problems;
 
-            # shortcut: one resolver call per tenant, fine for a handful of tenants; batch it when the fleet grows.
-            $row->{plan_name} = eval {
-                Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, $row->{slug} )->{name};
-            };
-            if ( my $err = $@ ) {
+            $row->{plan_name} = $terms->{ $row->{slug} }{terms}{name};
+            if ( my $err = $terms->{ $row->{slug} }{error} ) {
                 $err =~ s/\s+/ /g;
+                $row->{terms_error} = $err =~ s/ \z//r;
                 push @problems, "platform terms are unreadable: $err";
             }
 
@@ -827,16 +827,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             SQL
 
         my ( $total, $unrecorded, @unreadable ) = ( 0, 0 );
+        my $terms = Registry::PriceOps::PlatformTerms::platform_terms_for_tenants( $db, map { $_->{slug} } @$tenants );
 
         for my $row (@$tenants) {
             @{$row}{qw( charges fees_cents unrecorded )} = ( 0, 0, 0 );
 
-            # shortcut: one resolver call per tenant, fine for a handful of tenants; batch it when the fleet grows.
-            # Terms that will not resolve leave the plan blank rather than take the page down.
-            if ( my $terms = eval {
-                Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, $row->{slug} ) } )
-            {
-                @{$row}{qw( plan_name rate_pct )} = ( $terms->{name}, $terms->{fraction} * 100 );
+            # Terms that will not resolve leave the plan blank rather than take
+            # the page down, and say so in terms_error: a blank is not a gap.
+            if ( my $t = $terms->{ $row->{slug} }{terms} ) {
+                @{$row}{qw( plan_name rate_pct )} = ( $t->{name}, $t->{fraction} * 100 );
+            }
+            else {
+                ( $row->{terms_error} = $terms->{ $row->{slug} }{error} ) =~ s/\s+/ /g;
+                $row->{terms_error} =~ s/ \z//;
             }
 
             # A tenant with no schema has no payments table to read. That is a

@@ -8,7 +8,7 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw(with_tenant_plan without_rate_check solo_linked_tenant give_tenant_terms);
 use Test::Registry::Fixtures;
-use Registry::PriceOps::PlatformTerms qw(platform_terms_for_tenant);
+use Registry::PriceOps::PlatformTerms qw(platform_terms_for_tenant platform_terms_for_tenants);
 use Registry::PriceOps::RevenueShare qw(revenue_share_fraction_for_tenant);
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
@@ -261,6 +261,46 @@ subtest 'publishable probe inside without rate check refuses instead of hanging'
     } );
     unlike $err, qr/lock timeout/i, 'it does not wait on the lock';
     like $err, qr/without_rate_check/, 'it dies naming the wrapper';
+};
+
+# The statements $cb sends that read the entitlement terms, counted on the real
+# connection's prepare_cached hook (Mojo::Pg prepares every query that way).
+sub terms_queries ($cb) {
+    my @sql;
+    $db->dbh->{Callbacks} = { prepare_cached => sub { push @sql, $_[1] if defined $_[1]; return } };
+    my $ok = eval { $cb->(); 1 };
+    my $err = $@;
+    $db->dbh->{Callbacks} = undef;
+    die $err unless $ok;
+    return scalar grep { /registry\.entitlements/ } @sql;
+}
+
+subtest 'many tenants resolve in one query, with the single resolver\'s answers' => sub {
+    my @slugs = ( $linked, 'terms_second', 'terms_unlinked' );
+    without_rate_check( $db, sub { with_tenant_plan( $db, $linked, { rate => '0.00125' }, sub {
+        my $all;
+        is terms_queries( sub { $all = platform_terms_for_tenants( $db, @slugs ) } ), 1,
+            'three tenants cost one query, not three';
+
+        is_deeply $all->{terms_second}{terms}, platform_terms_for_tenant( $db, 'terms_second' ),
+            'a readable tenant gets exactly the terms the single resolver gives';
+        for my $slug ( $linked, 'terms_unlinked' ) {
+            eval { platform_terms_for_tenant( $db, $slug ) };
+            ok !$all->{$slug}{terms}, "$slug has no terms";
+            is $all->{$slug}{error}, $@, "and the single resolver's own refusal for it";
+        }
+        like $all->{$linked}{error}, qr/4 decimal/, 'a malformed rate is named as one';
+
+        is terms_queries( sub { platform_terms_for_tenants( $db, $linked ) } ), 1, 'one tenant costs one query';
+        is_deeply platform_terms_for_tenants($db), {}, 'no tenants: nothing asked, nothing answered';
+    } ) } );
+};
+
+subtest 'the fleet and revenue views read every tenants terms in one query' => sub {
+    my $count = scalar @{ Registry::DAO::Tenant->fleet($db) };
+    cmp_ok $count, '>', 2, 'with several tenants present';
+    is terms_queries( sub { Registry::DAO::Tenant->fleet($db) } ), 1, 'the fleet resolves them once';
+    is terms_queries( sub { Registry::DAO::Tenant->platform_revenue($db) } ), 1, 'so does the revenue view';
 };
 
 done_testing;

@@ -57,7 +57,13 @@
                             % }
                         </td>
                         <td><%= substr($t->{created_at} // '', 0, 10) %></td>
-                        <td><%= $t->{plan_name} // 'none' %></td>
+                        <td>
+                            % if ($t->{terms_error}) {
+                                <span data-terms="unreadable">unreadable terms</span>
+                            % } else {
+                                <%= $t->{plan_name} // 'none' %>
+                            % }
+                        </td>
                         <td>
                             %# The three columns the publish gate reads. Diagnosing
                             %# "this tenant cannot publish a paid session" was
