@@ -136,6 +136,27 @@ DISTRIBUTIONS
       strict 0
       utf8 0
       warnings 0
+  Authen-SASL-2.2100
+    pathname: E/EH/EHUELS/Authen-SASL-2.2100.tar.gz
+    provides:
+      Authen::SASL 2.2100
+      Authen::SASL::CRAM_MD5 2.2100
+      Authen::SASL::EXTERNAL 2.2100
+      Authen::SASL::Perl 2.2100
+      Authen::SASL::Perl::ANONYMOUS 2.2100
+      Authen::SASL::Perl::CRAM_MD5 2.2100
+      Authen::SASL::Perl::DIGEST_MD5 2.2100
+      Authen::SASL::Perl::EXTERNAL 2.2100
+      Authen::SASL::Perl::GSSAPI 2.2100
+      Authen::SASL::Perl::LOGIN 2.2100
+      Authen::SASL::Perl::OAUTHBEARER 2.2100
+      Authen::SASL::Perl::PLAIN 2.2100
+      Authen::SASL::Perl::XOAUTH2 2.2100
+    requirements:
+      Crypt::URandom 0
+      Digest::HMAC_MD5 0
+      ExtUtils::MakeMaker 0
+      perl 5.014000
   B-Hooks-EndOfScope-0.28
     pathname: E/ET/ETHER/B-Hooks-EndOfScope-0.28.tar.gz
     provides:
@@ -1081,6 +1102,17 @@ DISTRIBUTIONS
       perl 5.006
       strict 0
       warnings 0
+  Digest-HMAC-1.05
+    pathname: A/AR/ARODLAND/Digest-HMAC-1.05.tar.gz
+    provides:
+      Digest::HMAC 1.05
+      Digest::HMAC_MD5 1.05
+      Digest::HMAC_SHA1 1.05
+    requirements:
+      Digest::MD5 2
+      Digest::SHA 1
+      ExtUtils::MakeMaker 0
+      perl 5.008001
   Dist-Build-0.020
     pathname: L/LE/LEONT/Dist-Build-0.020.tar.gz
     provides:
