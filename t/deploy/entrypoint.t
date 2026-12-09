@@ -151,21 +151,16 @@ subtest 'a clean deploy still boots' => sub {
 # scheduler service out. A script that still ran it would fail every five
 # minutes (01a21388).
 subtest 'no deploy file runs the nonexistent `registry job` command' => sub {
-    for my $file ( 'docker-entrypoint.sh', 'docker-compose.prod.yml' ) {
+    for my $file ('docker-entrypoint.sh') {
         open my $fh, '<', $file or die "read $file: $!";
         my @bad = grep { !/^\s*#/ && /registry job\b/ } <$fh>;
         is scalar @bad, 0, "$file never runs `registry job`";
     }
 };
 
-# render.yaml and lib/Registry.pm read MOJO_SECRET; nothing reads REGISTRY_SECRET,
-# so a compose service setting only that dies at start in production (01a213e6).
-subtest 'docker-compose.prod.yml sets the secret the app reads' => sub {
-    open my $fh, '<', 'docker-compose.prod.yml' or die "read: $!";
-    my $yml = do { local $/; <$fh> };
-    unlike $yml, qr/REGISTRY_SECRET/, 'no REGISTRY_SECRET';
-    my $n = () = $yml =~ /MOJO_SECRET=/g;
-    is $n, 2, 'the app and the worker both set MOJO_SECRET';
-};
+# perigrin ruled (01a213e6): render.yaml is the only production path. The
+# compose file ran MOJO_MODE=production over plain HTTP with a variable nothing
+# reads, so it must not come back.
+ok !-e 'docker-compose.prod.yml', 'docker-compose.prod.yml is gone';
 
 done_testing;
