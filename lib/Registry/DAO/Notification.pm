@@ -77,6 +77,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             user_id => $_->{id}, type => 'general', channel => 'email',
             subject => $subject, message => $message, metadata => {%$metadata},
         } ) for @$admins;
+        return scalar @$admins;    # how many were told; 0 when the tenant has no active admin
     }
 
     # The platform's own admins, in registry, from whichever schema $db is

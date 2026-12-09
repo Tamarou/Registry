@@ -1141,7 +1141,9 @@ their failures. It keeps its units and stays in effect while past due.
                 if $first;
             if ( $amount - $total - $fee > 0 ) {
                 # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
-                my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+                # The id is Stripe's text, printed to a log and sent in mail: control characters are spelled out.
+                my $shown   = $sid =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger;
+                my $message = "Stripe $what->{noun} $shown of $amount cents on payment $payment->{id} is more than its "
                    . "entitlements' remaining $total cents; $total applied";
                 warn "$message\n";
                 Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
@@ -1151,10 +1153,11 @@ their failures. It keeps its units and stays in effect while past due.
             $amount = $total;
         }
         return [] unless $total;
-        my @part = do { use integer; map { $amount * $_ / $total } @left };
+        # Whole-number arithmetic throughout: a share is at most 2^31 cents, so each product fits 64 bits exactly.
+        my ( @part, @remainder );
+        { use integer; @part = map { $amount * $_ / $total } @left; @remainder = map { $amount * $_ % $total } @left }
         my $rest = $amount - sum0(@part);
-        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
-            0 .. $#left )[ 0 .. $rest - 1 ];
+        $part[$_]++ for ( sort { $remainder[$b] <=> $remainder[$a] || $a <=> $b } 0 .. $#left )[ 0 .. $rest - 1 ];
 
         my @ended;
         for my $i ( 0 .. $#entitlements ) {
