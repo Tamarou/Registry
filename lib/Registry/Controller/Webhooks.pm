@@ -269,9 +269,9 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
         # A refund Registry made that Stripe answered pending is settled here;
         # one that succeeds is then also stored and applied as a Stripe move.
-        # shortcut: a refund.updated that beats _apply_refund_result's hold is
-        # stored unapplied, and charge.refund.updated is never matched; settle
-        # those from the stored events if they turn up.
+        # A refund.updated that beats _apply_refund_result's hold is stored
+        # unapplied, and charge.refund.updated is never matched here: the
+        # held_refunds job settles those from the stored events.
         return $self->_settle_connect_event( $db, $event, $slug, undef )
             if ( $event->{type} // '' ) eq 'refund.updated'
                 && $self->_holds_pending_refund( $db, $slug, $event->{data}{object}{id} );
@@ -606,13 +606,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     }
 
     method _alert_staff_refund_failed ($db, $payment_id, $refund) {
-        require Registry::DAO::Notification;
-        Registry::DAO::Notification->alert_admins( $db,
-            'A refund did not go through',
-            "Stripe refund $refund->{id} for payment $payment_id was "
-          . "$refund->{status}, so no money went back. The refund is still "
-          . 'owed; issue it again or settle it with the family.',
-            { payment_id => $payment_id, refund_id => $refund->{id} } );
+        Registry::DAO::Payment->alert_refund_failed( $db, $payment_id, $refund );
     }
 
     # In the settlement transaction, so the alert commits with the claim or

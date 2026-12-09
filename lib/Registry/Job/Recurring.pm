@@ -13,6 +13,8 @@ package Registry::Job::Recurring {
         # Above the sweeps: a parent waiting on a confirmation notices sooner
         # than a waitlist offer expiring.
         send_notifications   => { delay => 300,  priority => 7 },
+        # Settles refunds held as pending whose refund.updated never did.
+        held_refunds         => { delay => 3600, priority => 5 },
         # Ops can also run it at once: ./registry minion job -e instalment_reconcile
         instalment_reconcile => { delay => 3600, priority => 5 },
         # Ends the places whose grace under a missed payment has run out.

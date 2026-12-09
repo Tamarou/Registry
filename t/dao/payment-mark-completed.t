@@ -63,7 +63,7 @@ subtest 'recording an intent does not complete the payment' => sub {
 subtest 'a failed intent leaves the payment failed, not completed' => sub {
     my $payment = fresh_payment();
 
-    eval { $payment->_record_intent_failure($db, 'card_declined'); 1 };
+    eval { $payment->_record_intent_failure($db, 'Stripe card_error: Your card was declined. (card_declined)'); 1 };
 
     my $row = row_of($payment);
     is $row->{status}, 'failed', 'a failed intent leaves the payment failed';

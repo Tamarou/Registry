@@ -451,6 +451,10 @@ class Registry::Service::Stripe {
         return $self->_await($self->create_subscription_schedule_async($params));
     }
 
+    method retrieve_refund($refund_id) {
+        return $self->_await($self->retrieve_refund_async($refund_id));
+    }
+
     method retrieve_subscription_schedule($schedule_id) {
         return $self->_await($self->retrieve_subscription_schedule_async($schedule_id));
     }
