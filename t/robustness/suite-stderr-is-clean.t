@@ -10,6 +10,13 @@ use Capture::Tiny qw(capture);
 # "Noisy output") found printing to stderr while they passed: errors from
 # failure paths they provoke on purpose, and diag() chatter. Each runs alone,
 # as the note derived them, so one file's output cannot hide behind another's.
+#
+# The list is fixed, and that is accepted, not overlooked: a newly noisy file
+# elsewhere is not caught here. Deriving it would run every file under the
+# `make test` directories a second time, on top of the full suite, and this
+# guard already adds about 110s CPU to `make test`. The cost buys one more
+# class of regression; the files above are the ones known to provoke errors
+# on purpose. Add a file here when it starts doing that.
 my @files = qw(
   t/dao/parent-dashboard.t
   t/job/attendance-check.t
@@ -23,6 +30,11 @@ my @files = qw(
   t/user-journeys/alex/03-platform-billing.t
   t/controller/stripe-connect-onboarding.t
 );
+
+# Test::Registry::DB defaults LOG_LEVEL to 'fatal' with `//=`; a developer who
+# exported it (the harness comment invites that) would otherwise get the
+# application's log lines on stderr and a false failure.
+delete local $ENV{LOG_LEVEL};
 
 for my $file (@files) {
     my ( $stdout, $stderr, $exit ) = capture {
