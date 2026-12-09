@@ -467,3 +467,21 @@ subtest 'a schedule starting on another day than our first part is not ours' => 
     isnt $got, 'sub_sched_moved', 'it is not the one recorded';
     ok scalar( grep { $_->[0] eq 'create_subscription_schedule' } @$calls ), 'ours is created';
 };
+
+subtest 'cancelling schedules nothing records finds ours on the second page of the customer\'s schedules' => sub {
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-09-15' );
+    my ( $cancelled, @asked );
+    with_stripe( sub {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+            push @asked, {%$p};
+            return $p->{starting_after}
+                ? { data => [ listed_schedule( $c, 'sub_sched_page_two' ) ], has_more => 0 }
+                : { data => [ { id => 'sub_sched_page_one', status => 'active', metadata => {} } ], has_more => 1 };
+        };
+        local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) { push @$cancelled, $id; { id => $id } };
+        Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )->cancel_unrecorded_schedules( $db, $c->{entitlement} );
+    } );
+    is_deeply $cancelled, ['sub_sched_page_two'], 'it is the one cancelled';
+    is_deeply [ map { $_->{starting_after} } @asked ], [ undef, 'sub_sched_page_one' ], 'after following the first page to the second';
+};

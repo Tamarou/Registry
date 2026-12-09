@@ -632,13 +632,12 @@ field $_stripe_client = undef;
 
     # Cancels every live schedule at Stripe naming entitlement $eid on this
     # charge's customer. The ids it cancelled; dies naming any it could not.
-    # shortcut: reads the customer's first 100 schedules, as _schedule_at_stripe.
     method _cancel_unrecorded ( $client, $eid ) {
         my $customer = $client->retrieve_payment_intent($stripe_payment_intent_id)->{customer}
             or return [];
         my @live = map { $_->{id} } grep {
             ( $_->{metadata}{entitlement_id} // '' ) eq $eid && ( $_->{status} // '' ) =~ /\A(?:not_started|active)\z/
-        } @{ $client->list_subscription_schedules( { customer => $customer, limit => 100 } )->{data} // [] };
+        } @{ $client->list_all_subscription_schedules( { customer => $customer } ) };
         for my $schedule (@live) {
             try { $client->cancel_subscription_schedule( $schedule, instalment_cancel_params( $eid, $schedule ) ) }
             catch ($e) { die "could not cancel Stripe schedule $schedule: $e" }
@@ -1083,33 +1082,27 @@ field $_stripe_client = undef;
     # Later dates are Stripe's to set and may differ from ours (month-end anchors, how
     # a phase's end is reckoned); refusing the schedule for that would make a second one
     # and bill the family twice, so _follow_stripe_dates takes them from it after adoption.
-    # The customer's schedules are read page by page, prices expanded to amounts.
+    # All of the customer's schedules are read (paged), prices expanded to amounts.
     method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $first_due) {
         my $ours = sprintf '%.2f', $pct;
-        my %ask  = ( customer => $customer, limit => 100, 'expand[]' => 'data.phases.items.price' );
-        while (1) {
-            my $listed = $client->list_subscription_schedules( {%ask} );
-            my @page   = @{ $listed->{data} // [] };
-            for my $s (@page) {
-                next unless ( $s->{metadata}{entitlement_id} // '' ) eq $eid
-                    && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
-                my @theirs = @{ $s->{phases} // [] };
-                my @amounts = map { ref $_->{items}[0]{price} eq 'HASH' ? $_->{items}[0]{price}{unit_amount} : undef } @theirs;
-                # The start we sent (noon UTC), compared by its UTC day.
-                my $start = $theirs[0]{start_date} // '';
-                my $starts = $start !~ /\A[0-9]+\z/a || do { my @t = gmtime $start; sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ) eq $first_due };
-                return $s
-                    if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
-                    && @theirs == @$phases
-                    && !( grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases )
-                    && $starts;
-                warn "not adopting Stripe schedule "
-                    . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
-                    . " for entitlement $eid: its fee, phases or start are not ours\n";
-            }
-            # Stripe's own paging: the next page starts after the last schedule of this one.
-            last unless $listed->{has_more} && @page && defined $page[-1]{id};
-            $ask{starting_after} = $page[-1]{id};
+        my $all  = $client->list_all_subscription_schedules(
+            { customer => $customer, 'expand[]' => 'data.phases.items.price' } );
+        for my $s (@$all) {
+            next unless ( $s->{metadata}{entitlement_id} // '' ) eq $eid
+                && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
+            my @theirs = @{ $s->{phases} // [] };
+            my @amounts = map { ref $_->{items}[0]{price} eq 'HASH' ? $_->{items}[0]{price}{unit_amount} : undef } @theirs;
+            # The start we sent (noon UTC), compared by its UTC day.
+            my $start = $theirs[0]{start_date} // '';
+            my $starts = $start !~ /\A[0-9]+\z/a || do { my @t = gmtime $start; sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ) eq $first_due };
+            return $s
+                if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
+                && @theirs == @$phases
+                && !( grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases )
+                && $starts;
+            warn "not adopting Stripe schedule "
+                . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
+                . " for entitlement $eid: its fee, phases or start are not ours\n";
         }
         return undef;
     }

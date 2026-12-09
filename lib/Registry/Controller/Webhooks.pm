@@ -337,7 +337,6 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     # subscription still names (Stripe still names it when a studio cancels the
     # subscription directly, seen live). Should a deleted subscription name none,
     # the customer's schedules on this account are asked for the one it belonged to.
-    # shortcut: reads the customer's first 100 schedules, as _cancel_unrecorded.
     method _schedule_cancelled ($db, $event, $slug, $account) {
         my $object = $event->{data}{object} // {};
         my $named  = $event->{type} =~ /\Asubscription_schedule/ ? $object->{id} : $object->{schedule};
@@ -350,10 +349,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             unless defined $sub && !ref $sub && defined $customer && !ref $customer;
         $self->render_later;
         return Registry::Service::Stripe->from_env->for_account($account)
-            ->list_subscription_schedules_async( { customer => $customer, limit => 100 } )
+            ->list_all_subscription_schedules_async( { customer => $customer } )
             ->then( sub ($list) {
                 my ($found) = grep { ( $_->{released_subscription} // '' ) eq $sub || ( $_->{subscription} // '' ) eq $sub }
-                    @{ $list->{data} // [] };
+                    @$list;
                 $self->_settle_connect_event( $db, $event, $slug, $found ? { id => $found->{id} } : undef );
             } )->catch( sub ($err) {
                 $self->app->log->error( "Connect webhook event $event->{id}: schedules of $customer lookup failed: $err" );
