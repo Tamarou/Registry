@@ -7,8 +7,8 @@ BEGIN;
 
 SET client_min_messages = 'warning';
 
--- Every schema, not only registry and the tenant rows: clone_schema copies
--- these tables into any schema it builds.
+-- Registry and every schema named by a registry.tenants row. A schema that
+-- clone_schema built without a tenants row is not reached.
 DO $$
 DECLARE
     s name;
