@@ -94,7 +94,7 @@ For quick demos and evaluations, deploy Registry to Render.com:
 
 #### 1. Database Setup
 
-The `render.yaml` blueprint automatically creates a PostgreSQL database named `registry-postgres`.
+The `render.yaml` blueprint automatically creates a PostgreSQL database named `registry-db`.
 
 #### 2. Environment Variables
 
@@ -102,7 +102,7 @@ Set these environment variables in your Render dashboard:
 
 **Required:**
 - `DB_URL` - Automatically set from database
-- `REGISTRY_SECRET` - Auto-generated secure secret
+- `MOJO_SECRET` - Auto-generated for the web service; the worker reads the same value from it
 - `MOJO_MODE` - Set to `production`. In every mode except `development` and
   `test` the session cookie (and the `as-tenant` cookie, should the app ever set
   one) is `Secure`, `HttpOnly` and `SameSite=Lax`. This keys on the mode, not the
@@ -110,7 +110,7 @@ Set these environment variables in your Render dashboard:
   run over plain HTTP must set `MOJO_MODE=development` or login will not stick
 
 **Stripe:**
-- `STRIPE_PUBLIC_KEY` - Your Stripe publishable key
+- `STRIPE_PUBLISHABLE_KEY` - Your Stripe publishable key
 - `STRIPE_SECRET_KEY` - Your Stripe secret key. Required to take any priced
   payment, not optional for a demo: without it, or when the selling tenant's
   Stripe account is not ready, a priced cart is refused with a message to the
@@ -135,13 +135,13 @@ a missing or malformed value stops the boot; elsewhere it is a warning. So does
 a `PLATFORM_ADMIN_EMAIL` that already belongs to another user (a studio's, say):
 bootstrap reports it as in use and writes nothing. If the `registry` tenant
 already records a different Stripe account (one an admin set since), bootstrap
-keeps it and its readiness as they are, and prints a warning naming both.
+keeps it and its readiness as they are, and prints a warning naming both. The
+admin email is still applied in that case: the warning does not stop it.
 See [the platform tenant bootstrap runbook](docs/operations/platform-tenant-bootstrap.md)
 for the pre-deploy checks, running the bootstrap by hand and verifying it.
 
 **Email Configuration:**
-- `EMAIL_FROM` - Default: `noreply@registry-demo.onrender.com`
-- `SUPPORT_EMAIL` - Default: `support@registry-demo.onrender.com`
+- `NOTIFICATION_FROM_EMAIL` - The platform's From address, `noreply@tinyartempire.com` in `render.yaml`
 
 #### 3. Services Deployed
 
@@ -157,9 +157,11 @@ The blueprint creates:
    - Handles email notifications
    - Payment processing tasks
 
-3. **Scheduler Service** (`registry-scheduler`)
-   - Runs every 5 minutes
-   - Waitlist expiration processing
+The recurring jobs (attendance check, waitlist expiration and the rest) are
+queued by the web service at startup and run by the worker. There is no
+scheduler service: `registry-scheduler` is deliberately not in `render.yaml`
+and stays suspended in Render. Do not resume it; see the comment at the end of
+`render.yaml`.
 
 #### 4. Initial Setup
 
