@@ -20,6 +20,8 @@ BEGIN
                AND conname IN ('entitlements_child_has_payer', 'entitlements_payer_not_holder')) <> 2 THEN
             RAISE EXCEPTION '%.entitlements lacks a payer CHECK', s;
         END IF;
+        -- A tenant cloned since has no copy of its own: its trigger calls registry's.
+        CONTINUE WHEN to_regprocedure(format('%I.entitlement_stamp()', s)) IS NULL;
         IF position('priceops.period_change' IN pg_get_functiondef(format('%I.entitlement_stamp()', s)::regprocedure)) = 0 THEN
             RAISE EXCEPTION '%.entitlement_stamp() does not guard an active period', s;
         END IF;

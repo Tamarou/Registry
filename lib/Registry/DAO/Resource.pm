@@ -258,6 +258,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         return $class->new(%$row);
     }
 
+    # Every resource of @ids locked, in id order and each once: the one rule for
+    # a transaction claiming units of several, so two of them never deadlock.
+    # Returns { id => resource }.
+    sub locked_in_order ( $class, $db, @ids ) {
+        my %once = map { $_ => 1 } @ids;
+        return { map { $_ => $class->locked( $db, $_ ) } sort keys %once };
+    }
+
     # Refuses $wanted units unless it is a whole number of at least one and
     # that many are free. Call it holding locked()'s lock.
     method claim ( $db, $wanted, $own_run = undef ) {
