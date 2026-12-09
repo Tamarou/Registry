@@ -57,6 +57,11 @@ class Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor 
         for my $event (@$events_missing_attendance) {
             my $teacher_id = $event->{teacher_id};
             next unless $teacher_id;
+
+            # The window spans many runs: tell the teacher once per event.
+            next if Registry::DAO::Notification->has_existing_reminder(
+                $db, $teacher_id, 'attendance_missing', $event->{id}
+            );
             
             # Check if teacher wants attendance notifications
             if (Registry::DAO::UserPreference->wants_notification(
