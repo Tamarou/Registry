@@ -34,6 +34,13 @@ subtest 'token -> SMTP transport pointed at Postmark' => sub {
     is($transport->sasl_password, 'test-token-xyz', 'SASL pass is the token');
 };
 
+subtest 'SMTP auth can load its SASL modules' => sub {
+    # Email::Sender::Transport::SMTP loads these only when it authenticates,
+    # so a missing one surfaces as a failed send in production, not at startup.
+    require_ok 'MIME::Base64';
+    require_ok 'Authen::SASL';
+};
+
 subtest 'Test transport env var takes precedence' => sub {
     # When tests set EMAIL_SENDER_TRANSPORT=Test, _postmark_transport
     # should return undef so the test transport is picked up naturally
