@@ -48,8 +48,23 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
             $db->query( 'UPDATE registry.webhook_events SET processed_at = now() WHERE stripe_event_id = ?',
                 $event_id );
         }
+        elsif ( $run && $self->_dispute_unapplied( $db, $run, $event_id ) ) {
+            # A tenant's workflow copy made before apply-dispute existed would drop the dispute silently.
+            Registry::DAO::Notification->alert_admins( $db, 'A Stripe dispute was not applied: its workflow is out of date',
+                "Stripe event $event_id is a dispute, and this tenant's entitlement-stripe-move workflow has no apply-dispute step, so nothing ended the booking. Re-import the workflows, then apply the event by hand.",
+                { stripe_event_id => $event_id } );
+        }
         $tx->commit if $tx;
         return {};
+    }
+
+    method _dispute_unapplied ( $db, $run, $event_id ) {
+        return $db->query( q{
+            SELECT 1 FROM registry.webhook_events e JOIN registry.tenants t ON t.id = e.tenant_id
+             WHERE e.stripe_event_id = ? AND t.slug = current_schema() AND e.processed_at IS NULL
+               AND e.event_type LIKE 'charge.dispute.%'
+               AND NOT EXISTS ( SELECT 1 FROM workflow_steps s WHERE s.workflow_id = ? AND s.slug = 'apply-dispute' )
+        }, $event_id, $run->workflow_id )->rows;
     }
 
     # A succeeded refund of a payment Registry made here, matched by the intent

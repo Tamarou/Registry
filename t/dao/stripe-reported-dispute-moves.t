@@ -260,6 +260,53 @@ subtest 'dispute after full refund keeps reason' => sub {
     ok processed_at("evt_refd_$$"), 'and the dispute event is marked applied';
 };
 
+subtest 'a refund after a lost dispute leaves it ended as the dispute ended it' => sub {
+    my ( $e, $occurrence ) = booking( payment( 2000, "pi_dr_$$" ) );
+    deliver( dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_dr_$$", 'lost' ) );
+    is reread($e)->state, 'dispute_lost', 'setup: the lost dispute ended it';
+    my $ended_at = reread($e)->ended_at;
+
+    my $event = { type => 'refund.created', account => $ACCOUNT_A, id => "evt_dr_$$", data => { object => {
+        id => "re_dr_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_dr_$$" } } };
+    my @warned = warned( sub { deliver($event) } );
+    like "@warned", qr/\AStripe refund re_dr_$$ of 2000 cents on payment \S+ is more than its entitlements' remaining 0 cents; 0 applied\n\z/,
+        'Stripe refunding money already lost to the dispute is logged as the disagreement it is';
+    my $after = reread($e);
+    is $after->state,        'dispute_lost',  'a later refund leaves it dispute_lost';
+    is $after->ended_reason, "dp_pi_dr_$$",   'naming the dispute';
+    is $after->ended_at,     $ended_at,       'ended when the dispute ended it';
+    is $e->refunded_cents($adb), 2000, 'and takes back no more than the dispute did';
+    is $occurrence->free_units($adb), 4, 'its seat stays free';
+    ok processed_at("evt_dr_$$"), 'and the refund event is marked applied';
+};
+
+subtest 'a tenant whose workflow copy lacks the dispute step is told, not left silent' => sub {
+    my ( $e, $occurrence ) = booking( payment( 2000, "pi_stale_$$" ) );
+    my $wf   = Registry::DAO::Workflow->find( $adb, { slug => 'entitlement-stripe-move' } );
+    my $step = $adb->select( 'workflow_steps', '*', { workflow_id => $wf->id, slug => 'apply-dispute' } )->hash;
+    ok $step, 'setup: the copy has the step';
+    $adb->update( 'workflow_runs', { latest_step_id => undef }, { latest_step_id => $step->{id} } );
+    $adb->delete( 'workflow_steps', { id => $step->{id} } );    # as a copy made before the step was added
+
+    my $told = sub { $adb->query( q{SELECT count(*) FROM notifications WHERE subject = 'A Stripe dispute was not applied: its workflow is out of date'} )->array->[0] };
+    my $before = $told->();
+    my $event = dispute( 'charge.dispute.closed', $ACCOUNT_A, "pi_stale_$$", 'lost' );
+    $event->{id} = "evt_stale_$$";
+    deliver($event);
+    is reread($e)->state, 'active', 'the entitlement is not ended: nothing applied the dispute';
+    ok !processed_at("evt_stale_$$"), 'and the event is left unapplied';
+    ok $told->() > $before, 'but the admins are told why, and what to do';
+
+    # Its first step still finishes a refund, which needs no dispute step.
+    my $quiet = $told->();
+    deliver( { type => 'refund.created', account => $ACCOUNT_A, data => { object => {
+        id => "re_stale_$$", object => 'refund', amount => 2000, status => 'succeeded', payment_intent => "pi_stale_$$" } } } );
+    is reread($e)->state, 'refunded', 'a refund is still applied by that copy';
+    is $told->(), $quiet, 'and tells no one about a dispute';
+
+    $adb->insert( 'workflow_steps', $step );
+};
+
 subtest 'a lost dispute on a transferred booking ends the booking it moved to' => sub {
     my $class = $adb->insert( 'projects', { name => 'Mk ' . ++$made, slug => "sdm-mk-$made" }, { returning => 'id' } )->hash->{id};
     my $mk    = Registry::DAO::Offer->create( $adb, { name => 'Make-up ' . $made } )

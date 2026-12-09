@@ -25,12 +25,8 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
             return { stay => 1, errors => [$refusal] };
         }
         return {} unless $change->{charge_cents};
-        # The booker-only fee rule (shortcut in ChooseChangeTarget::fee_refusal),
-        # again here as a backstop to the hold step's check.
-        if ( my $refusal = Registry::DAO::WorkflowSteps::ChooseChangeTarget->fee_refusal(
-                $entitlement, $user, $change->{charge_cents} ) ) {
-            return { stay => 1, errors => [$refusal] };
-        }
+        my $payer = Registry::DAO::WorkflowSteps::ChooseChangeTarget->payer_id($entitlement)
+            or return { stay => 1, errors => ['This booking has no family to bill for the change'] };
         # An approved change's payer comes when the email is read, which may be after the hold the
         # driver placed ran out: a fresh one is taken, checked as hold-target checks it, at the price quoted.
         if ( !defined $form_data->{payment_intent_id} && $self->_hold_lapsed( $db, $run ) ) {
@@ -38,8 +34,8 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
             return $self->_refuse_after_retiring( $db, $run, $hold ) if $hold->{change_refused};
             return $hold if %$hold;
         }
-        # Whoever pays is the one paying now: the booker (see fee_refusal).
-        $run->update_data( $db, { user_id => $user->{id} } );
+        # The booking's family pays, even when staff or an admin run the change for them.
+        $run->update_data( $db, { payment_user_id => $payer } );
         return $self->SUPER::process( $db, $form_data, $run );
     }
 
