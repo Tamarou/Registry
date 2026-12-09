@@ -158,4 +158,14 @@ subtest 'no deploy file runs the nonexistent `registry job` command' => sub {
     }
 };
 
+# render.yaml and lib/Registry.pm read MOJO_SECRET; nothing reads REGISTRY_SECRET,
+# so a compose service setting only that dies at start in production (01a213e6).
+subtest 'docker-compose.prod.yml sets the secret the app reads' => sub {
+    open my $fh, '<', 'docker-compose.prod.yml' or die "read: $!";
+    my $yml = do { local $/; <$fh> };
+    unlike $yml, qr/REGISTRY_SECRET/, 'no REGISTRY_SECRET';
+    my $n = () = $yml =~ /MOJO_SECRET=/g;
+    is $n, 2, 'the app and the worker both set MOJO_SECRET';
+};
+
 done_testing;
