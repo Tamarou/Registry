@@ -8,7 +8,7 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::PricingProbe qw(with_tenant_plan without_rate_check solo_linked_tenant);
-use Registry::PriceOps::RevenueShare qw(revenue_share_fraction_for_tenant platform_offered_fraction);
+use Registry::PriceOps::RevenueShare qw(revenue_share_fraction_for_tenant platform_offered_fraction platform_offered_percent fraction_percent);
 use Registry::PriceOps::PlatformTerms qw( rate_fraction );
 use Registry::DAO::Offer;
 use Registry::DAO::Entitlement;
@@ -47,8 +47,8 @@ my $seeded_rate = $db->query(q{
 subtest 'a Solo holder is charged its entitlement rate' => sub {
     my $fraction = revenue_share_fraction_for_tenant($db, $seeded_slug);
     ok defined $fraction, 'got a defined fraction';
-    cmp_ok abs($fraction - $seeded_rate), '<', 1e-9,
-        "the resolver returns what the accepted plan carries (got $fraction)";
+    is $fraction, rate_fraction( $seeded_rate, 'the seeded plan' ),
+        'the resolver returns, digit for digit, what the accepted plan carries';
 };
 
 # The launch rate is a decision, and a decision belongs in one named place.
@@ -71,13 +71,12 @@ subtest 'the launch rate has one named source' => sub {
 subtest 'a tenant holding Solo is charged the launch rate' => sub {
     my $launch  = Registry::PriceOps::RevenueShare::platform_offered_fraction($db);
     my $charged = revenue_share_fraction_for_tenant($db, $seeded_slug);
-    cmp_ok abs($charged - $launch), '<', 1e-9,
-        'what a Solo holder is charged is what the platform advertises';
+    is $charged, $launch, 'what a Solo holder is charged is what the platform advertises';
 };
 
 subtest 'Registry::DAO coercion - accepts DAO object as well as raw db handle' => sub {
     my $fraction = revenue_share_fraction_for_tenant($dao, $seeded_slug);
-    cmp_ok abs($fraction - $seeded_rate), '<', 1e-9,
+    is $fraction, rate_fraction( $seeded_rate, 'the seeded plan' ),
         "coercion works: DAO->db transparently";
 };
 
@@ -98,7 +97,7 @@ subtest 'search_path isolation - resolver works when search_path excludes regist
     my $fraction;
     eval { $fraction = revenue_share_fraction_for_tenant($db, $seeded_slug) };
     ok !$@, "no error when search_path = public: $@";
-    cmp_ok abs($fraction - $seeded_rate), '<', 1e-9,
+    is $fraction, rate_fraction( $seeded_rate, 'the seeded plan' ),
         "correct fraction even with search_path=public";
     # Restore search_path
     $db->query("SET search_path TO registry, public");
@@ -197,6 +196,14 @@ subtest 'solo v2 leaves a v1 holders rate' => sub {
         'a tenant holding Solo v1 is still charged v1\'s 2.5%';
 };
 
+subtest 'the quoted percent is the fraction with its decimal point moved' => sub {
+    is platform_offered_percent($db), '2.4', 'the quote is the exact string, not a float';
+    is fraction_percent($_->[0]), $_->[1], "$_->[0] is quoted as $_->[1]%" for
+        [ '0' => '0' ], [ '1' => '100' ], [ '0.5' => '50' ], [ '0.1' => '10' ], [ '0.05' => '5' ],
+        [ '0.025' => '2.5' ], [ '0.0125' => '1.25' ], [ '0.0137' => '1.37' ], [ '0.0001' => '0.01' ],
+        [ '0.1234' => '12.34' ];
+};
+
 # Last: it leaves registry with no platform offer, which the database refuses
 # outside replica mode.
 subtest 'offered rate read refuses without exactly one offer' => sub {
@@ -210,6 +217,9 @@ subtest 'offered rate read refuses without exactly one offer' => sub {
     my $fraction = eval { platform_offered_fraction($db) };
     ok !defined $fraction, 'no rate with two offers: not 0, not 2.5%, not either offer\'s';
     like $@, qr/2 current published offers.*offer-publishing/s, 'refuses naming offer-publishing';
+
+    ok !eval { platform_offered_percent($db); 1 }, 'and no percent with two offers';
+    like $@, qr/2 current published offers/, 'the refusal reaches the caller, which decides whether to log it';
 
     $db->query('SET session_replication_role = replica');
     $db->query('UPDATE registry.offer_versions SET superseded_at = now() WHERE superseded_at IS NULL');

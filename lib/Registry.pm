@@ -713,12 +713,20 @@ class Registry :isa(Mojolicious) {
 
         # Helper: the rate the platform quotes, as a percent (2.5), for the
         # storefront and signup copy; undef when it cannot name exactly one
-        # published offer, so a page quotes no rate rather than a default.
+        # published offer, so a page quotes no rate rather than a default. The
+        # page stays quiet; the log says why the rate is hidden.
         $self->helper(
             platform_rate_percent => sub ($c) {
                 require Registry::PriceOps::RevenueShare;
-                return Registry::PriceOps::RevenueShare::platform_offered_percent(
-                    $c->dao('registry')->db );
+                my $percent = eval {
+                    Registry::PriceOps::RevenueShare::platform_offered_percent(
+                        $c->dao('registry')->db );
+                };
+                if ( my $err = $@ ) {
+                    $err =~ s/\s+/ /g;
+                    $c->app->log->warn("Platform rate hidden from the page: $err");
+                }
+                return $percent;
             }
         );
 
