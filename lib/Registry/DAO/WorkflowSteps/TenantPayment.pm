@@ -291,6 +291,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return $self->_requote( $db, $run ) unless $offer;
         my $tx = $db->begin;
 
+        # Two presses of the button can both pass the early check above. The
+        # empty merge takes the run's row lock and re-reads its data, so the
+        # second press waits here and finds the tenant the first one made.
+        $run->update_data( $db, {} );
+        if ( my $done = $self->_provisioned( $db, $run ) ) {
+            return { next_step => 'complete', tenant_created => 1, %$done };
+        }
+        $data = $run->data;
+
         # The authoritative check, under the lock, so the count and the insert
         # below serialize. The one in process() is only the cheap early refusal.
         if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {

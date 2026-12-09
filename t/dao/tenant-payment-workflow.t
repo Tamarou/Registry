@@ -294,6 +294,24 @@ subtest 'client card or subscription fields ignored' => sub {
         for qw( stripe_subscription_id billing_status trial_ends_at );
 };
 
+subtest 'a second press that read the run before the first committed provisions nothing' => sub {
+    local $ENV{MOJO_MODE} = 'development';
+    delete local $ENV{STRIPE_SECRET_KEY};
+    delete local $ENV{STRIPE_PUBLISHABLE_KEY};
+
+    my $first = signup_run( 'racepress', selected_offer_version => $SOLO_CURRENT );
+    my $stale = Registry::DAO::WorkflowRun->find( $db, { id => $first->id } );
+    $stale->data;    # read before the first press commits
+
+    my $one = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $first );
+    ok $one->{tenant}, 'the first press provisions the tenant';
+
+    my $two = $payment_step->_provision_tenant( $db, $stale );
+    is $two->{tenant}, $one->{tenant}, 'the second, with the run as it was before, finds that tenant under the lock';
+    is $db->query( q{SELECT count(*) FROM registry.tenants WHERE slug = 'racepress'} )->array->[0], 1,
+        'and there is one tenant for the run';
+};
+
 # Signup takes no card, so an offer with a monthly base is not one it lists.
 subtest 'a priced platform offer is not listed' => sub {
     my $priced = Registry::DAO::Offer->create( $db, { name => 'Priced Test Tier' } )->draft( $db,
