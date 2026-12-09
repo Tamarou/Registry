@@ -827,6 +827,18 @@ their failures. It keeps its units and stays in effect while past due.
         return \@expired;
     }
 
+    # The offer versions behind active entitlements that were stamped with no
+    # expiry policy: what a missing expiry means is not guessed, so the sweep
+    # leaves them as they are and reports them.
+    sub versions_without_expiry ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT DISTINCT v.id FROM entitlements e JOIN offer_versions v ON v.id = e.offer_version_id
+             WHERE e.state = 'active' AND coalesce(v.policies->'expiry'->>'kind', '') = ''
+             ORDER BY v.id
+        } )->arrays->flatten->to_array;
+    }
+
     # Marks day $event_id $mark (present or absent), by $recorded_by: a day is
     # its occurrence's event or one of its session's days. Marking changes no
     # state, units, period or money of this entitlement; a second mark of the

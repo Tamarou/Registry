@@ -130,6 +130,21 @@ subtest 'no end of occurrence policy means no expiry' => sub {
     is reread( $studio, $e )->state, 'active', 'sold under never: still active after its occurrence ended';
 };
 
+subtest 'a version with no expiry policy is refused, not guessed' => sub {
+    my ( undef, $resource ) = occurrences( $studio, $ENDED );
+    my $bare = Registry::DAO::Offer->create( $studio, { name => 'Bare ' . ++$made } )
+        ->draft( $studio, offer_terms( undef, resource_id => $resource->id, policies => { refund => { kind => 'none' } } ) )
+        ->publish($studio);
+    my $e = booking( $studio, $bare, $resource );
+
+    my $info = run_sweep();
+    is $info->{state}, 'finished', 'the sweep finished';
+    is reread( $studio, $e )->state, 'active', 'the entitlement is left as it is';
+    is_deeply $info->{result}{no_expiry}{expiry_house}, [ $bare->id ], 'and its version is reported with no expiry';
+    $e->end( $studio, 'refunded', 're_bare' );
+    ok !exists run_sweep()->{result}{no_expiry}{expiry_house}, 'once nothing active is stamped with it, it is not reported';
+};
+
 subtest 'ended entitlement keeps its ending reason' => sub {
     my ($refunded) = bound_booking( $studio, $ENDED );
     my ($disputed) = bound_booking( $studio, $ENDED );

@@ -7,6 +7,22 @@ BEGIN;
 
 SET client_min_messages = 'warning';
 
+-- A version published after the seed (Solo v2) holds the seeded offer in place:
+-- refuse by name rather than fail on the foreign key partway through.
+DO $$
+DECLARE
+    later record;
+BEGIN
+    SELECT o.name, v.version INTO later
+      FROM registry.offer_versions v JOIN registry.offers o ON o.id = v.offer_id
+     WHERE o.id::text LIKE '00000000-0000-0000-0002-%' AND v.id::text NOT LIKE '00000000-0000-0000-0003-%'
+     ORDER BY o.name, v.version LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'cannot revert bootstrap-platform-offers: seeded offer "%" has version % published after the seed',
+            later.name, later.version;
+    END IF;
+END $$;
+
 -- Another holder's entitlement is a sale: refuse loudly, never delete it.
 DO $$
 BEGIN
