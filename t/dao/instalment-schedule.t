@@ -434,3 +434,36 @@ subtest 'a schedule of ours on the second page of the customer\'s schedules is f
     is scalar @asked, 2, 'in two listings';
     is_deeply [ grep { $_->[0] eq 'create_subscription_schedule' } @$calls ], [], 'and none is created';
 };
+
+# Stripe's dates are the source of truth and may differ from cadence_dates after the first phase (a
+# month-end anchor, how a phase's end is reckoned): our own schedule is never refused for that, as a
+# refusal after the idempotency key's 24 hours would bill the family twice.
+subtest 'our fee and amounts with later phases on other dates is still our schedule: adopted, none created' => sub {
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-07-15' );
+    my $shifted = listed_schedule( $c, 'sub_sched_shifted' );
+    # The last phase ends a period later than cadence_dates would have it: readable dates, and different.
+    $shifted->{phases}[1]{end_date} += 40 * 86400;
+    my $got;
+    my $calls = with_stripe( sub {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$shifted] } };
+        $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
+    } );
+    is $got, 'sub_sched_shifted', 'it is the one recorded';
+    is_deeply [ grep { $_->[0] eq 'create_subscription_schedule' } @$calls ], [], 'and none is created';
+};
+
+subtest 'a schedule starting on another day than our first part is not ours' => sub {
+    my $c = instalment_checkout( $db, slug => $seller, count => 3, cadence => 'monthly', first_date => '2027-08-15' );
+    my $moved = listed_schedule( $c, 'sub_sched_moved' );
+    $_ += 5 * 86400 for $moved->{phases}[0]{start_date};
+    my ( $got, @warned );
+    my $calls = with_stripe( sub {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$moved] } };
+        local $SIG{__WARN__} = sub { push @warned, @_ };
+        $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
+    } );
+    isnt $got, 'sub_sched_moved', 'it is not the one recorded';
+    ok scalar( grep { $_->[0] eq 'create_subscription_schedule' } @$calls ), 'ours is created';
+};

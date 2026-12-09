@@ -305,4 +305,29 @@ subtest 'stripe lists a customer\'s schedules with their phase amounts, a page a
         'and the phases give back the dates sent';
 };
 
+# Adoption (Payment::_schedule_at_stripe) compares amounts and the first phase's start day only: Stripe
+# keeps the start as sent even for a month-end anchor, where later dates may fall elsewhere. Unverified until CI.
+subtest 'a schedule anchored on a month end keeps the start day sent and the amounts' => sub {
+    my $parts = Registry::PriceOps::Instalments::parts( 10001, { count => 4, cadence => 'monthly' }, '2026-12-31' );
+    is $parts->[1]{due_date}, '2027-01-31', 'part two is due on a month end';
+    my $made = eval { $stripe->create_subscription_schedule( Registry::DAO::Payment::instalment_schedule_params( {
+        product => $product->{id}, customer => $customer->{id}, payment_method => $pm->{id},
+        revenue_share_pct => 2.5, currency => 'usd', description => 'Summer Camp', cadence => 'monthly',
+        entitlement_id => '00000000-0000-4000-8000-00000000f003',
+        instalments => [ @{$parts}[ 1 .. $#$parts ] ],
+    } ) ) };
+    ok $made, 'Stripe made it' or do { diag $@; return };
+    push @schedules, $made->{id};
+
+    my $listed = ( grep { $_->{id} eq $made->{id} } @{ $stripe->list_subscription_schedules(
+        { customer => $customer->{id}, limit => 100, 'expand[]' => 'data.phases.items.price' } )->{data} } )[0]
+        or return fail 'the schedule is listed';
+    is ymd( $listed->{phases}[0]{start_date} ), '2027-01-31', 'its first phase starts on the day sent';
+    is_deeply [ map { $_->{items}[0]{price}{unit_amount} } @{ $listed->{phases} } ],
+        [ map { $_->{unit_amount} } @{ Registry::DAO::Payment::instalment_phases( [ @{$parts}[ 1 .. $#$parts ] ], 'usd', 'x' ) } ],
+        'and its phases carry our amounts';
+    note 'Stripe\'s charge dates: ' . join( ', ', @{ Registry::DAO::Payment::schedule_charge_dates( monthly => $listed, undef ) // ['unreadable'] } )
+        . '; ours: ' . join( ', ', map { $_->{due_date} } @{$parts}[ 1 .. $#$parts ] );
+};
+
 done_testing;

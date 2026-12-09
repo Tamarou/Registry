@@ -357,7 +357,7 @@ field $_stripe_client = undef;
 
         my $schedule = $self->_schedule_at_stripe( $client, $customer, $pct, $eid,
             instalment_phases( \@remaining, lc $currency, $description ),
-            $plan->{cadence}, [ map { $_->{due_date} } @remaining ] );
+            $remaining[0]{due_date} );
         $schedule ||= $client->create_subscription_schedule( {
             %{ instalment_schedule_params( {
                 customer          => $customer,
@@ -1078,10 +1078,13 @@ field $_stripe_client = undef;
     # carries metadata[entitlement_id] (schedule_instalments_for) -- but it is
     # on the seller's own account, where the seller can write that too, so it
     # is adopted only if it is the schedule we would send: our fee, and in each
-    # phase our amount, with the charge dates of $dates when Stripe reports any.
-    # $phases are those of instalment_phases, $dates the due dates of the parts.
+    # phase our amount, starting on our first part's day when Stripe reports a start.
+    # $phases are those of instalment_phases, $first_due the first part's due date.
+    # Later dates are Stripe's to set and may differ from ours (month-end anchors, how
+    # a phase's end is reckoned); refusing the schedule for that would make a second one
+    # and bill the family twice, so _follow_stripe_dates takes them from it after adoption.
     # The customer's schedules are read page by page, prices expanded to amounts.
-    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $cadence, $dates) {
+    method _schedule_at_stripe ($client, $customer, $pct, $eid, $phases, $first_due) {
         my $ours = sprintf '%.2f', $pct;
         my %ask  = ( customer => $customer, limit => 100, 'expand[]' => 'data.phases.items.price' );
         while (1) {
@@ -1092,15 +1095,17 @@ field $_stripe_client = undef;
                     && ( $s->{status} // '' ) !~ /\A(?:canceled|released)\z/;
                 my @theirs = @{ $s->{phases} // [] };
                 my @amounts = map { ref $_->{items}[0]{price} eq 'HASH' ? $_->{items}[0]{price}{unit_amount} : undef } @theirs;
-                my $charged = schedule_charge_dates( $cadence, $s, undef );
+                # The start we sent (noon UTC), compared by its UTC day.
+                my $start = $theirs[0]{start_date} // '';
+                my $starts = $start !~ /\A[0-9]+\z/a || do { my @t = gmtime $start; sprintf( '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3] ) eq $first_due };
                 return $s
                     if sprintf( '%.2f', $s->{default_settings}{application_fee_percent} // 0 ) eq $ours
                     && @theirs == @$phases
-                    && !grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases
-                    && ( !$charged || join( ',', @$charged ) eq join( ',', @$dates ) );
+                    && !( grep { ( $amounts[$_] // -1 ) != $phases->[$_]{unit_amount} } 0 .. $#$phases )
+                    && $starts;
                 warn "not adopting Stripe schedule "
                     . ( ( $s->{id} // "" ) =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger )
-                    . " for entitlement $eid: its fee, phases or dates are not ours\n";
+                    . " for entitlement $eid: its fee, phases or start are not ours\n";
             }
             # Stripe's own paging: the next page starts after the last schedule of this one.
             last unless $listed->{has_more} && @page && defined $page[-1]{id};
