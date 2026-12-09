@@ -101,8 +101,9 @@ subtest 'refund event is stored with account tenant and payload unapplied' => su
     is scalar @$rows, 1, 'stored once';
     is $rows->[0]{account},   $account,     'with the connected account';
     is $rows->[0]{tenant_id}, $tenant->id,  'with the tenant the account names';
-    is_deeply $rows->[0]{payload}, Mojo::JSON::decode_json(Mojo::JSON::encode_json($event)),
-        'with the full payload';
+    is_deeply $rows->[0]{payload}, { id => $event->{id}, type => 'charge.refunded', account => $account,
+        data => { object => { payment_intent => "pi_conn_moves_$$", refunds => { data => [] } } } },
+        'with the payload cut to what applying it reads';
     is $rows->[0]{processed_at}, undef, 'and left unapplied';
     is_deeply payment_row(), $before, 'the payment row is unchanged';
 };
@@ -132,7 +133,13 @@ subtest 'dispute and customer events are stored unapplied once' => sub {
         is scalar @$rows, 1, "$event->{type} is stored once";
         is $rows->[0]{account},   $account,    'with the connected account';
         is $rows->[0]{tenant_id}, $tenant->id, 'with the tenant';
-        is_deeply $rows->[0]{payload}, $event, 'with the payload';
+        is_deeply $rows->[0]{payload}, $event->{type} eq 'customer.updated'
+            ? { id => $event->{id}, type => 'customer.updated', account => $account,
+                data => { object => { id => "cus_conn_moves_$$" } } }
+            : { id => $event->{id}, type => $event->{type}, account => $account,
+                data => { object => { id => "dp_conn_moves_$$", status => 'lost', amount => 15000,
+                                      payment_intent => "pi_conn_moves_$$" } } },
+            'with the payload cut to what is read of it';
         is $rows->[0]{processed_at}, undef, 'and left unapplied';
     }
 
@@ -218,7 +225,10 @@ subtest 'nested and non ascii payload is stored unchanged' => sub {
 
     my $rows = stored($event->{id});
     is scalar @$rows, 1, 'stored once';
-    is_deeply $rows->[0]{payload}, $event, 'equal to what was sent';
+    is_deeply $rows->[0]{payload},
+        { id => $event->{id}, type => 'customer.updated', account => $account,
+          data => { object => { id => "cus_conn_moves_u_$$" } } },
+        'cut to its id, so the customer details are not kept';
 };
 
 subtest 'refund event for unknown account has no tenant' => sub {
@@ -236,12 +246,12 @@ subtest 'storage failure rolls back claim and answers 500' => sub {
     # Postgres refuses a \u0000 escape in jsonb, so the payload cannot be
     # stored after the claim has been taken.
     my $event = refund_event( id => "evt_moves_nul_$$" );
-    $event->{data}{object}{description} = "refund\x{0}";
+    $event->{data}{object}{payment_intent} = "pi_nul\x{0}";
 
     Test::Registry::StripeWebhook::post_connect($t, {%$event})->status_is(500);
     is scalar @{ stored($event->{id}) }, 0, 'the claim is rolled back';
 
-    delete $event->{data}{object}{description};
+    $event->{data}{object}{payment_intent} = "pi_conn_moves_$$";
     Test::Registry::StripeWebhook::post_connect($t, {%$event})
         ->status_is(200)->content_is('OK', 'a redelivery is stored, not dropped as a duplicate');
     is scalar @{ stored($event->{id}) }, 1, 'once';
