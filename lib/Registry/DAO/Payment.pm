@@ -575,6 +575,23 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->rows;
     }
 
+    # Cents of instalments of entitlements @$eids not billed: their rows still pending or cancelled.
+    sub unbilled_instalment_cents ( $class, $db, $eids ) {
+        return $db->query( q{SELECT coalesce(sum(amount_cents), 0) FROM payments
+             WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL AND status IN ('pending', 'cancelled')}, $eids )->array->[0];
+    }
+
+    # The refund of each of entitlements @$eids was asked for no longer stands (it failed and the place is
+    # back), so it is no longer a drop. What was asked stays in entitlement_refund_history.
+    sub withdraw_refund_requests ( $class, $db, $eids ) {
+        $db->query( q{
+            UPDATE payments
+               SET metadata = jsonb_set( metadata, '{entitlement_refund_requests}',
+                       (metadata->'entitlement_refund_requests') - ?::text[] )
+             WHERE metadata->'entitlement_refund_requests' \?| ?::text[]
+        }, $eids, $eids );
+    }
+
     # Records that a refund of entitlement $eid was asked for on payment
     # $payment_id even when it asks for no money (nothing was left unrefunded),
     # so the drop is known to the schedule's cancel and to a later-paid invoice.
@@ -1320,6 +1337,43 @@ field $_stripe_client = undef;
               FROM entitlement_refunds r JOIN entitlements e ON e.id = r.entitlement_id
              WHERE r.entitlement_id = ? AND coalesce(r.payment_id, e.payment_id) = ?
         }, $entitlement_id, $payment_id )->array->[0];
+    }
+
+    # Notes that refund $refund_id, asked under idempotency $key, failed or was canceled, once per
+    # refund: the key names the entitlement it was asked for, whose next ask is then under a new key.
+    sub note_refund_failure ( $class, $db, $payment_id, $refund_id, $key ) {
+        my ($eid) = ( $key // '' ) =~ /\Arefund:entitlement:([0-9a-f-]{36}):/ or return;
+        $db->query( q{
+            UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('refund_failures',
+                COALESCE(metadata->'refund_failures', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+             WHERE id = ?
+        }, $refund_id, $eid, $payment_id );
+    }
+
+    # Stripe reports failed or canceled a refund of the payment bought through intent $refund->{payment_intent}
+    # that Registry sent and counted as made: noted as note_refund_failure notes one, under the key it was sent under.
+    sub note_failed_recorded_refund ( $class, $db, $refund ) {
+        my $row = $db->query( q{
+            SELECT id, metadata->'recorded_refunds'->>?::text AS key FROM payments
+             WHERE stripe_payment_intent_id = ? AND metadata->'recorded_refunds'->>?::text IS NOT NULL LIMIT 1
+        }, $refund->{id}, $refund->{payment_intent}, $refund->{id} )->hash or return;
+        $class->note_refund_failure( $db, $row->{id}, $refund->{id}, $row->{key} );
+    }
+
+    # Remembers that Stripe refund $refund->{id} of the payment bought through $refund->{payment_intent}
+    # failed or was canceled, whoever sent it, so a late "succeeded" report of it is never applied.
+    sub record_failed_refund ( $class, $db, $refund ) {
+        $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('failed_refunds',
+                COALESCE(metadata->'failed_refunds', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+             WHERE stripe_payment_intent_id = ?}, $refund->{id}, $refund->{status} // 'unknown', $refund->{payment_intent} );
+    }
+
+    # How many refunds of entitlement $eid on payment $payment_id failed or were canceled.
+    sub refund_failures ( $class, $db, $payment_id, $eid ) {
+        return $db->query( q{
+            SELECT count(*) FROM payments, jsonb_each_text(COALESCE(metadata->'refund_failures', '{}'::jsonb)) f
+             WHERE payments.id = ? AND f.value = ?
+        }, $payment_id, $eid )->array->[0];
     }
 
     # Claims, once, that the admins have been told Stripe and Registry disagree
@@ -2351,9 +2405,11 @@ SQL
             $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('failed_refunds',
                     COALESCE(metadata->'failed_refunds', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
                  WHERE id = ?}, $refund->{id}, $refund->{status} // 'unknown', $id );
+            __PACKAGE__->note_refund_failure( $db, $id, $refund->{id}, $held->{key} );
             # Whatever was recorded of it as given back is taken back: it was not.
             require Registry::DAO::Entitlement;
-            Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
+            Registry::DAO::Entitlement->restore_after_failed_refund( $db, $refund->{id}, $undone );
             $self->record_refund_failure( $db, "Stripe refund $refund->{id} on payment $id is "
                 . ( $refund->{status} // 'unknown' )
                 . ( defined $refund->{failure_reason} ? " ($refund->{failure_reason})" : '' ) );
@@ -3032,6 +3088,14 @@ SQL
             return $platform->retrieve_application_fee_async($fee_id);
         })->then(sub ($fee) {
             my $plan = $self->platform_fee_refund_plan( $fee, $charge_id, $asked );
+            if ( defined $plan->{differs} ) {
+                require Registry::DAO::Notification;
+                Registry::DAO::Notification->alert_platform( $db, 'Stripe and Registry disagree on a platform fee',
+                    sprintf( 'Registry asked to return %.2f of the platform fee on payment %s, but Stripe took a fee of %.2f, so '
+                        . 'at most that is returned. Check the application fee %s in Stripe.',
+                        $asked / 100, $id, $plan->{differs} / 100, $fee->{id} ), { payment_id => $id } )
+                    if Registry::DAO::Payment->claim_disagreement( $db, $id, 'platform_fee_disagreement_told' );
+            }
             if ( defined $plan->{returned} ) {
                 # As application_fee.refunded records it: the highest figure wins.
                 $db->query( q{UPDATE payments
@@ -3051,8 +3115,8 @@ SQL
     # read from charge $charge_id, comes to: { send => cents }, or
     # { returned => cents } when none of it is left -- an earlier press, or a
     # return outside the workflow, already took it back. A request above what
-    # is left is capped there; one above the whole fee, or a fee that is not
-    # this payment's, is refused.
+    # is left is capped there, and one above the whole fee is cut the same way
+    # and marked `differs` (Stripe's fee); a fee that is not this payment's is refused.
     method platform_fee_refund_plan ( $fee, $charge_id, $asked = undef ) {
         my $account = ref $metadata eq 'HASH' ? $metadata->{stripe_account_id} // '' : '';
         die REFUND_NOT_SENT . ": fee $fee->{id} is on charge '" . ( $fee->{charge} // '' )
@@ -3061,13 +3125,13 @@ SQL
         die REFUND_NOT_SENT . ": fee $fee->{id} came from account '" . ( $fee->{account} // '' )
           . "', not payment $id's seller account '$account'\n"
             unless length $account && ( $fee->{account} // '' ) eq $account;
-        die REFUND_NOT_SENT . ": Fee refund of $asked cents on payment $id is more than the "
-          . "$fee->{amount}-cent fee\n"
-            if defined $asked && $asked > $fee->{amount};
+        # Stripe holds the fee: a request above it (Registry's record ran ahead) is cut to what Stripe
+        # has left, never refused on every press, and flagged so the caller tells the platform.
+        my %differs = defined $asked && $asked > $fee->{amount} ? ( differs => $fee->{amount} ) : ();
 
         my $left = $fee->{amount} - $fee->{amount_refunded};
-        return { returned => $fee->{amount_refunded} } unless $left > 0;
-        return { send => defined $asked && $asked < $left ? $asked : $left };
+        return { returned => $fee->{amount_refunded}, %differs } unless $left > 0;
+        return { send => defined $asked && $asked < $left ? $asked : $left, %differs };
     }
 }
 

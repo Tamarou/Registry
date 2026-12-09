@@ -276,6 +276,14 @@ their failures. It keeps its units and stays in effect while past due.
         }, $slug // '' )->rows ? 1 : 0;
     }
 
+    # The one boundary comparison (ADR 005 8b), shared by a refund's cutoff and
+    # a change's window: is $at (default the clock) at or before $boundary?
+    # Inclusive: at exactly the boundary the action is still allowed.
+    sub within_boundary ( $class, $db, $at, $boundary ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $boundary )->array->[0];
+    }
+
     # The one in-effect rule, as SQL over entitlement row $e (an alias or table
     # name): it is active and its period meets $when, a tstzrange expression.
     # A point T is tstzrange(T, T, '[]').
@@ -1118,6 +1126,8 @@ their failures. It keeps its units and stays in effect while past due.
         if ( defined $asked && !ref $asked and my ($own) = grep { $_->id eq $asked } @entitlements ) {
             @entitlements = ($own);
         }
+        # One Stripe reported failed or canceled gave nothing back, however late a "succeeded" report of it comes.
+        return [] if $db->query( q{SELECT 1 FROM payments WHERE id = ? AND metadata->'failed_refunds' \? ?::text}, $payment->{id}, $sid )->rows;
         # Another event reporting the same refund or dispute adds nothing.
         return [] if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
             $sid, [ map { $_->id } @entitlements ] )->rows;
@@ -1141,7 +1151,9 @@ their failures. It keeps its units and stays in effect while past due.
                 if $first;
             if ( $amount - $total - $fee > 0 ) {
                 # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
-                my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+                # The id is Stripe's text, printed to a log and sent in mail: control characters are spelled out.
+                my $shown   = $sid =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger;
+                my $message = "Stripe $what->{noun} $shown of $amount cents on payment $payment->{id} is more than its "
                    . "entitlements' remaining $total cents; $total applied";
                 warn "$message\n";
                 Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
@@ -1151,10 +1163,11 @@ their failures. It keeps its units and stays in effect while past due.
             $amount = $total;
         }
         return [] unless $total;
-        my @part = do { use integer; map { $amount * $_ / $total } @left };
+        # Whole-number arithmetic throughout: a share is at most 2^31 cents, so each product fits 64 bits exactly.
+        my ( @part, @remainder );
+        { use integer; @part = map { $amount * $_ / $total } @left; @remainder = map { $amount * $_ % $total } @left }
         my $rest = $amount - sum0(@part);
-        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
-            0 .. $#left )[ 0 .. $rest - 1 ];
+        $part[$_]++ for ( sort { $remainder[$b] <=> $remainder[$a] || $a <=> $b } 0 .. $#left )[ 0 .. $rest - 1 ];
 
         my @ended;
         for my $i ( 0 .. $#entitlements ) {
@@ -1177,6 +1190,80 @@ their failures. It keeps its units and stays in effect while past due.
         $db = $db->db if $db isa Registry::DAO;
         return $db->query( q{DELETE FROM entitlement_refunds WHERE stripe_refund_id = ? RETURNING entitlement_id, amount_cents},
             $stripe_refund_id )->hashes->to_array;
+    }
+
+    # Stripe refund $stripe_refund_id failed or was canceled after it ended a booking: reverse_refund took
+    # its rows back ($undone, each { entitlement_id }), so the money is still the family's and the place is
+    # owed again (ADR 005, 8c). Each booking that refund ended is restored as a successor, linked to it, for
+    # the same holder and payer, if its seat is still free and its class not over; otherwise it stays ended
+    # and the admins are told to pay the family by hand. Joins the caller's transaction. A replay finds the
+    # rows gone and the booking no longer ended by that refund, so it restores nothing twice. Returns each
+    # { entitlement_id, outcome => restored|resold|lapsed, successor_id }.
+    sub restore_after_failed_refund ( $class, $db, $stripe_refund_id, $undone ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Notification;
+        require Registry::DAO::Payment;
+        require Registry::DAO::Resource;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my %seen;
+        my @outcomes = map { $class->_restore_one( $db, $stripe_refund_id, $_ ) } sort grep { !$seen{$_}++ } map { $_->{entitlement_id} } @$undone;
+        $tx->commit if $tx;
+        return \@outcomes;
+    }
+
+    sub _restore_one ( $class, $db, $refund_id, $eid ) {
+        my $head = $class->find( $db, { id => $eid } )->current($db);
+        $class->lock_row( $db, $head->id );
+        $head = $class->find( $db, { id => $head->id } );
+        return unless $head->state eq 'refunded' && ( $head->ended_reason // '' ) eq $refund_id;
+
+        my $about  = sub ($subject, $text) { Registry::DAO::Notification->alert_admins( $db, $subject, $text, { entitlement_id => $head->id, refund_id => $refund_id } ) };
+        my $failed = "Stripe refund $refund_id failed after it ended booking " . $head->id . ', so no money went back to the family';
+        my $outcome = sub ($what, $successor = undef) { return { entitlement_id => $head->id, outcome => $what, successor_id => $successor } };
+
+        my $version = $head->offer_version($db);
+        my $ends;
+        if ( ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence' ) {
+            my @ends = map { $_->[1] } $head->occurrence_windows($db)->@*;
+            ( $ends, my $over ) = $db->query( 'SELECT max(e), max(e) <= now() FROM unnest(?::timestamptz[]) e', \@ends )->array->@*;
+            if ($over) {
+                $about->( 'A failed refund could not be undone: the class is over',
+                    "$failed, and its class is over, so there is no place to restore. Pay the family by hand." );
+                return $outcome->('lapsed');
+            }
+        }
+
+        # Every resource it held, locked in the one order, then asked for the seats it held.
+        my %want = map { $_ => scalar $head->units( $db, $_ )->@* } $head->unit_resource_ids($db);
+        my $resources = Registry::DAO::Resource->locked_in_order( $db, keys %want );
+        if ( grep { $resources->{$_}->free_units($db) < $want{$_} } keys %want ) {
+            $about->( 'A failed refund could not be undone: the seat was resold',
+                "$failed, but its seat has since been taken by someone else, so the booking stays ended. Pay the family out by hand." );
+            return $outcome->('resold');
+        }
+
+        my $new = $class->create( $db, {
+            ( map { defined $head->$_ ? ( $_ => $head->$_ ) : () }
+                qw( holder_user_id holder_family_member_id holder_tenant_id payer_user_id terms_version offer_version_id payment_plan_id ) ),
+            starts_at => 'now', ends_at => $ends, transferred_from_entitlement_id => $head->id,
+        } );
+        for my $rid ( sort keys %want ) {
+            my %held = map { $_ => 1 } $resources->{$rid}->held_units($db)->@*;
+            my @free = grep { !$held{$_} } 1 .. $resources->{$rid}->capacity;
+            $new->take_units( $db, $rid, @free[ 0 .. $want{$rid} - 1 ] );
+        }
+        my $family = Registry::DAO::Payment->entitlement_family( $db, $new->id );
+        Registry::DAO::Payment->withdraw_refund_requests( $db, $family );
+        require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+        # The refund cancelled the Stripe schedule that billed the rest; restoring does not start it again.
+        my $on_instalments = grep { Registry::DAO::WorkflowSteps::ApplyRefundPolicy->_on_instalments( $db, $_ ) } $new->chain($db)->@*;
+        my $owed = $on_instalments
+            ? ' Its instalment schedule at Stripe was cancelled by the refund and is not restarted, so the remaining instalments ('
+              . Registry::DAO::Payment->unbilled_instalment_cents( $db, $family ) . ' cents) must be collected from the family by hand.'
+            : '';
+        $about->( 'A failed refund was undone: the booking is restored',
+            "$failed, so the booking was restored (now " . $new->id . ").$owed" );
+        return $outcome->( 'restored', $new->id );
     }
 
     # Cents refunded against it so far by partial refunds.

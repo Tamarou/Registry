@@ -120,7 +120,7 @@ subtest 'none policy refuses refund' => sub {
     is reread($e)->state, 'active', 'the entitlement is unchanged';
 };
 
-sub key_for ( $e, $paid ) { 'refund:entitlement:' . $e->id . ':' . $paid->id }
+sub key_for ( $e, $paid ) { 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' }
 sub starts ($occurrence) { ( $occurrence->occurrence_window($tdb) )[0] }
 sub hours_before ( $occurrence, $hours ) {
     $tdb->query( 'SELECT ?::timestamptz - make_interval(hours => ?)', starts($occurrence), $hours )->array->[0];

@@ -16,6 +16,7 @@ use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Resource;
@@ -188,49 +189,57 @@ subtest 'an admin changes a customer\'s entitlement for them' => sub {
     is_deeply $e->units( $db, $to->id ), [1], 'the customer holds the target occurrence';
 };
 
-subtest 'staff started change with a fee is refused until the payer is decided' => sub {
+subtest 'a change staff start is paid for by the booking\'s family' => sub {
     my ( $version, $from, $to ) = occurrences( 1000, 4, 72, 96 );
-    my $e = booking( $version, $from, member('parent') );
-    my $t = client( member('staff') );
-    $t->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
-    my $form = form_of($t) or return fail 'the target page has a form';
-    my $run  = run_of( $form->attr('action') );
-    $t->post_ok( $form->attr('action') => form => { target_occurrence_id => $to->id } )->status_is(302);
-    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
-    $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);    # decide: what it costs
-    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
-    $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);
-    $t->get_ok( $t->tx->res->headers->location )
-        ->content_like( qr/This change has a fee, so the booker must start it from their booking\./, 'refused with why' );
-    is holds_on($to), 0, 'no seat is held in the target';
-    ok !run_of( $form->attr('action') )->data->{change_hold}, 'the run holds no change';
-    is payments_of($run), 0, 'no payment row is written';
-    is_deeply $e->units( $db, $from->id ), [1], 'the booking stays where it was';
-    is_deeply $e->units( $db, $to->id ), [], 'and does not move';
+    my $parent = member('parent');
+    my $e      = booking( $version, $from, $parent );
+    for my $role (qw( staff admin )) {
+        my $acting = member($role);
+        my $t = client($acting);
+        $t->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
+        my $url = hold_at( $t, $to );
+        like $url, qr{/pay\z}, "a fee does not stop $role at the hold: the walk reaches the payment page";
+        my $run = run_of($url);
+        ok $run->data->{change_hold}, 'the run holds the change';
+        is holds_on($to), 1, 'with the seat held';
+        $t->content_like( qr/\$10\.00/, 'and the fee shown' );
 
-    # Staff posting to a booker's paid change are refused before the step runs:
-    # the run answers only to the booker who started it.
+        # What the pay step records as the payer, whatever Stripe then answers.
+        my $result = $run->next_step($db)->process( $db, {}, $run );
+        my $data = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data;
+        is $data->{payment_user_id}, $parent->id, "the payment is the booking's family's, not $role\'s";
+        is $data->{user}{id}, $acting->id, "while the run stays $role\'s, who started it";
+        $t->get_ok( "/entitlement-change/@{[ $run->id ]}/pay" )->status_is( 200, "and $role goes on to pay: the run still answers to them" );
+        $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ?}, $run->id );
+    }
+
+    # A child's place is paid by its payer, not by the child or the staff member.
+    my $payer = member('parent');
+    my $kid   = Registry::DAO::FamilyMember->create( $db, { family_id => $payer->id, child_name => 'Kid', birth_date => '2018-05-01' } );
+    my ( undef, $ends ) = $from->occurrence_window($db);
+    my $child = Registry::DAO::Entitlement->grant( $db, {
+        holder_family_member_id => $kid->id, payer_user_id => $payer->id,
+        paid_for( $db, 'registry', $payer->id, $version->price_cents ),
+        offer_version_id => $version->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z',
+        ends_at => $ends, resource_id => $from->id, units => 1 } );
+    my $t = client( member('staff') );
+    $t->get_ok( '/entitlement-change?entitlement_id=' . $child->id )->status_is(200);
+    my $run = run_of( hold_at( $t, $to ) );
+    $run->next_step($db)->process( $db, {}, $run );
+    is Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{payment_user_id}, $payer->id, "the child's payer pays";
+
+    # Staff posting to a booker's paid change are still refused before the step runs:
+    # the run answers only to the person who started it.
     my $holder = member('parent');
     my $mine   = booking( $version, $from, $holder );
     my ( $own, $paid ) = to_payment( $holder, $mine, $to );
     my $data_before = $db->query( 'SELECT data::text FROM workflow_runs WHERE id = ?', $paid->id )->array->[0];
-    my $staff_member = member('staff');
-    my $staff = client($staff_member);
+    my $staff = client( member('staff') );
     $staff->post_ok( form_of($own)->attr('action') => form => {} )
         ->status_is( 404, "staff cannot post to the booker's run" );
     is payments_of($paid), 0, 'and writes no payment row';
     is $db->query( 'SELECT data::text FROM workflow_runs WHERE id = ?', $paid->id )->array->[0],
         $data_before, "nor anything else to the booker's run";
-
-    # The pay step still asks again, as a backstop: put staff on the run as its
-    # acting user and the step itself refuses the fee.
-    $paid->update_data( $db, { user => { id => $staff_member->id, role => 'staff' } } );
-    my $pay = $paid->next_step($db);
-    is $pay->slug, 'pay', 'the run waits on the pay step';
-    my $result = $pay->process( $db, {}, $paid );
-    like $result->{errors}[0], qr/This change has a fee, so the booker must start it from their booking\./,
-        'the pay step refuses staff as well';
-    is payments_of($paid), 0, 'and writes no payment row';
 };
 
 subtest 'stranger cannot change entitlement' => sub {

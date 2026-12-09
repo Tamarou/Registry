@@ -47,17 +47,16 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
                   $policy->{cutoff_hours}, [ map { $_->[0] } $entitlement->occurrence_windows($db)->@* ] )->array->[0],
                 "$policy->{cutoff_hours} hours before it starts" );
         return "This booking's offer gives a full refund only until $until, which has passed"
-            unless $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $cutoff )
-                ->array->[0];
+            unless Registry::DAO::Entitlement->within_boundary( $db, $at, $cutoff );
         return;
     }
 
     # What it has paid so far, payment by payment, oldest first: each
     # entitlement of its chain's share of the payment that created it, then
     # that entitlement's instalment and change payments. Each is { payment_id,
-    # unrefunded_cents }, what Registry has recorded as paid there less what
-    # has been refunded against it (a mirror of what Stripe holds; process
-    # asks Stripe again before it sends).
+    # unrefunded_cents, refunded_cents }, what Registry has recorded as paid
+    # there less what has been refunded against it, and that refunded (a mirror
+    # of what Stripe holds; process asks Stripe again before it sends).
     sub parts ( $class, $db, $entitlement ) {
         $db = $db->db if $db isa Registry::DAO;
         my @parts;
@@ -65,15 +64,25 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             my @paid = $e->payment_id && $e->payment_share_cents
                 ? ( { id => $e->payment_id, amount_cents => $e->payment_share_cents } ) : ();
             push @paid, Registry::DAO::Payment->paid_rows( $db, $e->id )->@*;
-            push @parts, map { {
-                payment_id       => $_->{id},
-                unrefunded_cents => $_->{amount_cents} - Registry::DAO::Payment->refunded_on_payment( $db, $e->id, $_->{id} ),
-            } } @paid;
+            for my $paid (@paid) {
+                my $refunded = Registry::DAO::Payment->refunded_on_payment( $db, $e->id, $paid->{id} );
+                push @parts, { payment_id => $paid->{id}, refunded_cents => $refunded, unrefunded_cents => $paid->{amount_cents} - $refunded };
+            }
         }
         return \@parts;
     }
 
-    sub idempotency_key ( $class, $entitlement, $payment_id ) { 'refund:entitlement:' . $entitlement->id . ':' . $payment_id }
+    # The Stripe idempotency key of $entitlement's refund of one of its $part
+    # (see `parts`). Stripe keeps a key's answer for a day and refuses it with
+    # other parameters, so the key counts what the ask depends on: the cents
+    # already refunded there (a changed amount is a new key) and the refunds
+    # of this entitlement on that payment that failed (a repeat of a failed
+    # ask is a new refund, not a replay of the old answer). The same ask
+    # again is the same key, so a retry or a double submit is one refund.
+    sub idempotency_key ( $class, $db, $entitlement, $part ) {
+        return join ':', 'refund:entitlement', $entitlement->id, $part->{payment_id}, $part->{refunded_cents},
+            Registry::DAO::Payment->refund_failures( $db, $part->{payment_id}, $entitlement->id );
+    }
 
     # What a refund would ask for, with nothing recorded or sent: the cents
     # in all and the request for each payment, as `request` would make them.
@@ -81,7 +90,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         my @requests = map { {
             payment_id      => $_->{payment_id},
             amount_cents    => $_->{unrefunded_cents},
-            idempotency_key => $class->idempotency_key( $entitlement, $_->{payment_id} ),
+            idempotency_key => $class->idempotency_key( $db, $entitlement, $_ ),
         } } grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@*;
         return { amount_cents => sum0( map { $_->{amount_cents} } @requests ), requests => \@requests };
     }
@@ -101,14 +110,25 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         for my $part ( grep { $_->{unrefunded_cents} > 0 } $class->parts( $db, $entitlement )->@* ) {
             my %request = (
                 amount_cents    => $part->{unrefunded_cents},
-                idempotency_key => $class->idempotency_key( $entitlement, $part->{payment_id} ),
+                idempotency_key => $class->idempotency_key( $db, $entitlement, $part ),
             );
+            # The latest request is where a drop is looked up; every request is kept, once per key.
             $db->query( q{
                 UPDATE payments
-                   SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('entitlement_refund_requests',
-                           COALESCE(metadata->'entitlement_refund_requests', '{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb))
+                   SET metadata = COALESCE(metadata, '{}'::jsonb)
+                       || jsonb_build_object('entitlement_refund_requests',
+                              COALESCE(metadata->'entitlement_refund_requests', '{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb))
+                       || jsonb_build_object('entitlement_refund_history',
+                              COALESCE(metadata->'entitlement_refund_history', '{}'::jsonb)
+                              || jsonb_build_object(?::text, COALESCE(metadata->'entitlement_refund_history'->?::text, '[]'::jsonb)
+                                  || CASE WHEN COALESCE(metadata->'entitlement_refund_history'->?::text, '[]'::jsonb)
+                                               @> jsonb_build_array(jsonb_build_object('idempotency_key', ?::text))
+                                          THEN '[]'::jsonb
+                                          ELSE jsonb_build_array(?::jsonb || jsonb_build_object('requested_at', now())) END))
                  WHERE id = ?
-            }, $entitlement->id, encode_json( \%request ), $part->{payment_id} );
+            }, $entitlement->id, encode_json( \%request ),
+               $entitlement->id, $entitlement->id, $entitlement->id, $request{idempotency_key}, encode_json( \%request ),
+               $part->{payment_id} );
             push @requests, { %request, payment => scalar Registry::DAO::Payment->find( $db, { id => $part->{payment_id} } ) };
         }
         return \@requests;
