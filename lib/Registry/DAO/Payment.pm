@@ -1179,7 +1179,7 @@ field $_stripe_client = undef;
     # already bound, locked; else undef.
     sub instalment_for_invoice ( $class, $db, $schedule, $invoice_id ) {
         return $db->query( q{
-            SELECT id, status FROM payments
+            SELECT id, status, completed_at FROM payments
              WHERE stripe_schedule_id = ?
                AND metadata->>'stripe_invoice_id' = ?
              FOR UPDATE
@@ -1190,7 +1190,7 @@ field $_stripe_client = undef;
     # invoice has bound, locked; else undef.
     sub next_unbound_instalment ( $class, $db, $schedule ) {
         return $db->query( q{
-            SELECT id, status FROM payments
+            SELECT id, status, completed_at FROM payments
              WHERE stripe_schedule_id = ?
                AND status = 'pending'
                AND metadata->>'stripe_invoice_id' IS NULL
@@ -1438,11 +1438,12 @@ field $_stripe_client = undef;
 
         if ($paid) {
             # Zero rows: a redelivery (a completed row), or a row the money is
-            # already on its way back from. Stripe has this one's money, so
-            # unless it is a redelivery the admins' log says so.
+            # already on its way back from (refunded, refund_pending: it was completed
+            # first, so completed_at is set). A row never recorded as paid that Stripe
+            # says is paid has its money unrecorded, and the log says so.
             unless ( $class->complete_instalment( $db, $row->{id}, $intent, $invoice_id ) ) {
                 $log->warn( "instalment invoice $invoice_id was paid but payment $row->{id} is $row->{status}, "
-                      . 'so it was not completed' ) unless $row->{status} eq 'completed';
+                      . 'so it was not completed' ) unless $row->{status} eq 'completed' || $row->{completed_at};
                 return;
             }
 

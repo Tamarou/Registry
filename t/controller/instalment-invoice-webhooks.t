@@ -664,8 +664,10 @@ subtest 'a refunded or refund_pending instalment is not moved by an invoice even
             $ids[0] );
         $A->{db}->query( q{UPDATE payments SET status = 'refund_pending', refund_owed_cents = amount_cents WHERE id = ?},
             $ids[1] );
+        @logs = ();
         deliver( $type, invoice( $_, "pi_$_" ) ) for qw( in_two in_three );
         is_deeply statuses(), [qw( refunded refund_pending )], "$type moves neither row";
+        is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, "$type warns of nothing: the money was recorded when it was paid";
     }
 };
 
