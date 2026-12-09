@@ -196,25 +196,30 @@ subtest 'a surplus paid invoice on a fully paid set is flagged for ops' => sub {
 
 # Stripe retries an unpaid invoice for at most 60 days, so nothing new can reach a set that has
 # nothing owed and was last touched longer ago than that.
+# A trigger stamps updated_at on every update, so it is off while the age is set, and on again
+# whether or not the update dies.
+# $age is SQL of our own, never user input.
+sub age_rows ( $sched, $age ) {
+    $tdb->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
+    try { $tdb->query( qq{UPDATE payments SET updated_at = now() - $age WHERE stripe_schedule_id = ?}, $sched ) }
+    catch ($e) { $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at'); die $e }
+    $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
+}
+
 subtest 'a settled set untouched for over 60 days is not asked about; a recent one is' => sub {
     for my $age ( [ old => 61 ], [ recent => 59 ] ) {
         my ( $name, $days ) = @$age;
         my $sched = "sub_sched_ir_age_$name";
         build_set($sched);
         $tdb->query( q{UPDATE payments SET status = 'completed' WHERE stripe_schedule_id = ?}, $sched );
-        # A trigger stamps updated_at on every update, so it is off while the age is set.
-        $tdb->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
-        $tdb->query( q{UPDATE payments SET updated_at = now() - make_interval(days => ?) WHERE stripe_schedule_id = ?}, $days, $sched );
-        $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
+        age_rows( $sched, "make_interval(days => $days)" );
         my $asked = run_job( { $sched => "sub_ir_age_$name" }, { "sub_ir_age_$name" => [] } );
         is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $sched } @$asked ), $name eq 'old' ? 0 : 1,
             $name eq 'old' ? 'the old set is left alone' : 'the recent set is asked about';
     }
     my $owed = 'sub_sched_ir_age_owed';
     build_set($owed);
-    $tdb->query('ALTER TABLE payments DISABLE TRIGGER update_payments_updated_at');
-    $tdb->query( q{UPDATE payments SET updated_at = now() - interval '200 days' WHERE stripe_schedule_id = ?}, $owed );
-    $tdb->query('ALTER TABLE payments ENABLE TRIGGER update_payments_updated_at');
+    age_rows( $owed, "interval '200 days'" );
     my $asked = run_job( { $owed => 'sub_ir_age_owed' }, { sub_ir_age_owed => [] } );
     is scalar( grep { $_->[0] eq 'schedule' && $_->[2] eq $owed } @$asked ), 1, 'a set with an instalment still owed is always asked about';
 };
