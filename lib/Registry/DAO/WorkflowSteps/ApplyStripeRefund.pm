@@ -58,6 +58,7 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     method _apply ( $db, $refund ) {
         # One that failed or was canceled gave nothing back, whatever was recorded of it when it was asked for.
         if ( ( $refund->{status} // '' ) =~ /\A(?:failed|canceled)\z/ ) {
+            Registry::DAO::Payment->note_failed_recorded_refund( $db, $refund );
             my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
             Registry::DAO::Notification->alert_admins( $db, 'A refund Registry counted as made has failed',
                 sprintf( 'Stripe says refund %s of %d cents is %s, so it is no longer counted as paid back to the %d booking(s) it was recorded against. '

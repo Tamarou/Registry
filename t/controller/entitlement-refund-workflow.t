@@ -150,7 +150,7 @@ subtest 'customer asks before the cutoff and the refund is requested' => sub {
     # Nothing needs an admin's approval, so asking goes on to the step that sends it.
     like submit($t), qr{/apply\z}, 'asking is approved by the policy and goes on to send the refund';
     $t->post_ok( form_of($t)->attr('action') => form => {} );
-    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id },
+    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' },
         "a refund of the booking's share is requested";
     # This payment names no seller account, so Stripe is never asked; the walk
     # to the done page against Stripe is t/stripe-live/refund-policy-full-until-cutoff.t.
@@ -234,7 +234,7 @@ subtest 'double submit requests one refund' => sub {
     my $send = form_of($t)->attr('action');
     $t->post_ok( $send => form => {} ) for 1 .. 2;
     my $requests = Registry::DAO::Payment->find( $db, { id => $paid->id } )->metadata->{entitlement_refund_requests};
-    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id } },
+    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' } },
         'one request for the share, under the one key Stripe sees';
 };
 

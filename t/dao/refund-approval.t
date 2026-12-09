@@ -161,7 +161,7 @@ subtest 'approved cancels the schedule then requests three refunds' => sub {
     is_deeply \@cancelled_when_sent, [ 1, 1, 1 ], 'before each of the refunds went out';
     is_deeply [ map { $_->{amount} } @{ $calls{refunds} } ], [ 9000, 9000, 9000 ], 'three refunds of 9000';
     is_deeply [ map { $_->{_idempotency_key} } @{ $calls{refunds} } ],
-        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id } $cart, @rows ], 'each under its own key';
+        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id . ':0:0' } $cart, @rows ], 'each under its own key';
 };
 
 subtest 'declined reaches done and refunds nothing' => sub {

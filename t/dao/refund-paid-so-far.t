@@ -70,7 +70,7 @@ my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow->i
 
 # Stripe reports refund $id of $cents on $payment's intent: stored, then applied.
 sub reported ( $payment, $id, $cents, %extra ) {
-    my $event = "evt_$id";
+    my $event = "evt_$id" . ( $extra{status} ? "_$extra{status}" : '' );
     $db->insert( 'registry.webhook_events', {
         stripe_event_id => $event, event_type => 'refund.created', account => $ACCOUNT, tenant_id => $tenant,
         payload => { -json => { type => 'refund.created', account => $ACCOUNT, data => { object => {
@@ -93,7 +93,7 @@ subtest 'one request per payment summing what was paid' => sub {
     is_deeply [ map { $_->{amount_cents} } @$requests ], [ 9000, 9000, 9000 ], 'each for its own part';
     is sum0( map { $_->{amount_cents} } @$requests ), 27000, 'together what was paid';
     is_deeply [ map { $_->{idempotency_key} } @$requests ],
-        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id } $cart, @rows ], 'each under a key of its entitlement and payment';
+        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id . ':0:0' } $cart, @rows ], 'each under a key of its entitlement and payment';
     is_deeply [ map { Registry::DAO::Payment->find( $db, { id => $_->id } )->metadata->{entitlement_refund_requests}{ $e->id }{amount_cents} } $cart, @rows ],
         [ 9000, 9000, 9000 ], 'and each is recorded on its payment';
 };
@@ -131,6 +131,72 @@ sub transferred_chain () {
     my $diff = payment( 2000, entitlement_id => $new->id );
     return ( $new, $old_pay, $diff );
 }
+
+# A place of its own on a payment of 9000, with its share of it.
+sub paid_seat () {
+    my $pay = payment(9000);
+    my $e   = seat( payment_id => $pay->id, payment_share_cents => 9000 );
+    return ( $e, $pay );
+}
+
+sub history ( $e, $pay ) {
+    return Registry::DAO::Payment->find( $db, { id => $pay->id } )->metadata->{entitlement_refund_history}{ $e->id } // [];
+}
+
+subtest 'the refund key follows what was refunded, so a changed amount is never a replay' => sub {
+    my ( $e, $pay ) = paid_seat();
+    my $first = request($e)->[0];
+    is $first->{idempotency_key}, 'refund:entitlement:' . $e->id . ':' . $pay->id . ':0:0', 'under the entitlement, payment, cents refunded and failed asks';
+    is request($e)->[0]{idempotency_key}, $first->{idempotency_key}, 'the same ask again is the same key, so it is one refund';
+
+    reported( $pay, 're_psf_key1', 4000 );    # a partial refund lands between the asks
+    my $second = request($e)->[0];
+    is $second->{amount_cents}, 5000, 'asked again, it is for what is left';
+    is $second->{idempotency_key}, 'refund:entitlement:' . $e->id . ':' . $pay->id . ':4000:0',
+        'under a key that counts the 4000 refunded, not the first ask\'s';
+    isnt $second->{idempotency_key}, $first->{idempotency_key}, 'so Stripe is not asked to replay the old amount';
+};
+
+subtest 'a refund that failed is asked again under a new key' => sub {
+    my ( $e, $pay ) = paid_seat();
+    my $asked = request($e)->[0];
+    # Stripe answered pending and the refund was held; then it failed.
+    $pay->_apply_refund_result( $db, { id => 're_psf_fail1', status => 'pending' }, 9000, 'requested_by_customer', 0, $asked->{idempotency_key} );
+    $pay->settle_pending_refund( $db, { id => 're_psf_fail1', status => 'failed' } );
+
+    my $again = request($e)->[0];
+    is $again->{amount_cents}, 9000, 'nothing went back, so all of it is asked again';
+    is $again->{idempotency_key}, 'refund:entitlement:' . $e->id . ':' . $pay->id . ':0:1',
+        'under a key that counts the failed refund, so Stripe does not replay its pending answer';
+    $pay->settle_pending_refund( $db, { id => 're_psf_fail1', status => 'failed' } );
+    is request($e)->[0]{idempotency_key}, $again->{idempotency_key}, 'a failure reported twice counts once';
+};
+
+subtest 'a sent refund Stripe later reports failed is asked again under a new key' => sub {
+    my ( $e, $pay ) = paid_seat();
+    my $asked = request($e)->[0];
+    $pay->_apply_refund_result( $db, { id => 're_psf_fail2', status => 'succeeded' }, 9000, 'requested_by_customer', 0, $asked->{idempotency_key} );
+    reported( $pay, 're_psf_fail2', 9000, status => 'succeeded' );
+    is reread($e)->state, 'refunded', 'setup: the refund ended it';
+    reported( $pay, 're_psf_fail2', 9000, status => 'failed' );
+    is $e->refunded_cents($db), 0, 'the failed refund counts for nothing';
+    is request( reread($e)->current($db) )->[0]{idempotency_key}, 'refund:entitlement:' . $e->id . ':' . $pay->id . ':0:1',
+        'and the next ask is under a key that counts it';
+};
+
+subtest 'every request is kept, not just the latest' => sub {
+    my ( $e, $pay ) = paid_seat();
+    request($e);
+    request($e);
+    is_deeply [ map { $_->{amount_cents} } @{ history( $e, $pay ) } ], [9000], 'the same ask repeated is one entry';
+    reported( $pay, 're_psf_hist1', 4000 );
+    request($e);
+    is_deeply [ map { $_->{amount_cents} } @{ history( $e, $pay ) } ], [ 9000, 5000 ], 'a changed ask is a second';
+    like $_->{idempotency_key}, qr/\Arefund:entitlement:/, 'each under its key' for @{ history( $e, $pay ) };
+    ok $_->{requested_at}, 'and when it was asked' for @{ history( $e, $pay ) };
+    is Registry::DAO::Payment->find( $db, { id => $pay->id } )->metadata->{entitlement_refund_requests}{ $e->id }{amount_cents}, 5000,
+        'the latest is still where the drop is looked up';
+};
 
 subtest 'a transferred chain refunds across both payments' => sub {
     my ( $new, $old_pay, $diff ) = transferred_chain();
@@ -186,7 +252,7 @@ subtest "a drop's refund of a shared cart goes to the child who dropped" => sub 
 
     my ( $cart2, $c, $d ) = shared_cart();
     # The refund's own metadata lost: the key it was recorded under names the child.
-    my $key = 'refund:entitlement:' . $c->id . ':' . $cart2->id;
+    my $key = 'refund:entitlement:' . $c->id . ':' . $cart2->id . ':0:0';
     $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('recorded_refunds', jsonb_build_object(?::text, ?::text)) WHERE id = ?},
         're_cart_2', $key, $cart2->id );
     reported( $cart2, 're_cart_2', 3000 );
@@ -263,7 +329,7 @@ subtest 'a drop refunds every payment and cancels the instalments' => sub {
     is_deeply [ map { $_->{payment_intent} } @{ $calls{refunds} } ], [ map { $_->stripe_payment_intent_id } $cart, @rows ],
         'against the checkout charge and each instalment charge';
     is_deeply [ map { $_->{_idempotency_key} } @{ $calls{refunds} } ],
-        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id } $cart, @rows ], 'under a key for each';
+        [ map { 'refund:entitlement:' . $e->id . ':' . $_->id . ':0:0' } $cart, @rows ], 'under a key for each';
     is_deeply [ map { [ @$_{qw( metadata[entitlement_id] metadata[payment_id] )} ] } @{ $calls{refunds} } ],
         [ map { [ $e->id, $_->id ] } $cart, @rows ], 'each refund names its entitlement and payment for Stripe to carry';
     is $result->{refund_requested}{amount_cents}, 27000, 'the step reports 27000 requested';

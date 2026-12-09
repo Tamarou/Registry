@@ -1320,6 +1320,35 @@ field $_stripe_client = undef;
         }, $entitlement_id, $payment_id )->array->[0];
     }
 
+    # Notes that refund $refund_id, asked under idempotency $key, failed or was canceled, once per
+    # refund: the key names the entitlement it was asked for, whose next ask is then under a new key.
+    sub note_refund_failure ( $class, $db, $payment_id, $refund_id, $key ) {
+        my ($eid) = ( $key // '' ) =~ /\Arefund:entitlement:([0-9a-f-]{36}):/ or return;
+        $db->query( q{
+            UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('refund_failures',
+                COALESCE(metadata->'refund_failures', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+             WHERE id = ?
+        }, $refund_id, $eid, $payment_id );
+    }
+
+    # Stripe reports failed or canceled a refund of the payment bought through intent $refund->{payment_intent}
+    # that Registry sent and counted as made: noted as note_refund_failure notes one, under the key it was sent under.
+    sub note_failed_recorded_refund ( $class, $db, $refund ) {
+        my $row = $db->query( q{
+            SELECT id, metadata->'recorded_refunds'->>?::text AS key FROM payments
+             WHERE stripe_payment_intent_id = ? AND metadata->'recorded_refunds'->>?::text IS NOT NULL LIMIT 1
+        }, $refund->{id}, $refund->{payment_intent}, $refund->{id} )->hash or return;
+        $class->note_refund_failure( $db, $row->{id}, $refund->{id}, $row->{key} );
+    }
+
+    # How many refunds of entitlement $eid on payment $payment_id failed or were canceled.
+    sub refund_failures ( $class, $db, $payment_id, $eid ) {
+        return $db->query( q{
+            SELECT count(*) FROM payments, jsonb_each_text(COALESCE(metadata->'refund_failures', '{}'::jsonb)) f
+             WHERE payments.id = ? AND f.value = ?
+        }, $payment_id, $eid )->array->[0];
+    }
+
     # Claims, once, that the admins have been told Stripe and Registry disagree
     # on payment $payment_id (or, with $flag, that told-flag of it). True for the first claim only.
     sub claim_disagreement ( $class, $db, $payment_id, $flag = 'stripe_disagreement_told' ) {
@@ -2349,6 +2378,7 @@ SQL
             $db->query( q{UPDATE payments SET metadata = metadata || jsonb_build_object('failed_refunds',
                     COALESCE(metadata->'failed_refunds', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
                  WHERE id = ?}, $refund->{id}, $refund->{status} // 'unknown', $id );
+            __PACKAGE__->note_refund_failure( $db, $id, $refund->{id}, $held->{key} );
             # Whatever was recorded of it as given back is taken back: it was not.
             require Registry::DAO::Entitlement;
             Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );

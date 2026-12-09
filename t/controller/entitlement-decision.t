@@ -150,7 +150,7 @@ subtest 'an approval continues the parked run to done' => sub {
     my $job = $minion->jobs( { tasks => ['continue_workflow_run'] } )->next;
     ok Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->completed($db), 'running the job takes the parked run to done'
         or diag explain $job;
-    is_deeply refund_requested( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id },
+    is_deeply refund_requested( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' },
         'with the refund requested';
 };
 

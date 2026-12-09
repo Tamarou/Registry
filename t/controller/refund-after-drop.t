@@ -133,7 +133,7 @@ subtest 'an instalment paid after the drop is refunded' => sub {
     my ($row) = @{ $s->{rows} };
     is scalar @{ $seen->{refunds} // [] }, 1, 'Stripe is asked for one refund';
     is $seen->{refunds}[0]{amount}, 3333, 'of what the instalment took';
-    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$row", 'under the key a re-drop would use';
+    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$row:0:0", 'under the key a re-drop would use';
     is $seen->{refunds}[0]{payment_intent}, "pi_drop_$s->{eid}_2", 'against that instalment charge';
     ok admin_alerts() > $alerts, 'and the admins are told';
 
@@ -223,7 +223,7 @@ subtest 'a transferred place that is dropped is refunded for an instalment paid 
     my $alerts = admin_alerts();
     my $seen = with_stripe( sub { deliver( 'invoice.paid', invoice( $s, 2, status => 'paid', amount_paid => 11000 ) ) } );
     is scalar @{ $seen->{refunds} // [] }, 1, 'Stripe is asked for a refund of it';
-    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$s->{rows}[0]", 'under the key a re-drop would use';
+    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$s->{rows}[0]:0:0", 'under the key a re-drop would use';
     ok admin_alerts() > $alerts, 'and the admins are told';
 };
 
