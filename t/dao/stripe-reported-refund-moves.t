@@ -489,6 +489,21 @@ subtest 'a refund Registry holds, reported created and updated, applies once' =>
     is count('workflow_runs'), $runs + 2, 'each event is applied by its own run';
 };
 
+subtest 'a late succeeded report of a refund that failed does not end the restored booking' => sub {
+    my $paid = payment( 2000, "pi_late_$$" );
+    my ( $e ) = booking( $paid, 2000 );
+    my $refund = refund( "re_late_$$", "pi_late_$$", 2000 );
+    deliver( refund_event( 'refund.created', $ACCOUNT_A, $refund ) );
+    is reread($e)->state, 'refunded', 'setup: the refund ended it';
+    deliver( refund_event( 'refund.updated', $ACCOUNT_A, { %$refund, status => 'failed' } ) );
+    my $head = reread($e)->current($adb);
+    is $head->state, 'active', 'the failed refund restored it';
+    deliver( refund_event( 'refund.updated', $ACCOUNT_A, $refund ) );    # Stripe does not promise order
+    is reread($e)->current($adb)->id, $head->id, 'a late succeeded report makes no change';
+    is reread($e)->current($adb)->state, 'active', 'the restored booking is still active';
+    is $head->paid_cents($adb), 2000, 'and still counts what the family paid';
+};
+
 subtest 'a share of a later refund is taken by an entitlement that already ended' => sub {
     my $cart = payment( 4000, "pi_ended_$$" );
     my ($one) = booking( $cart, 2000 );

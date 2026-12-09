@@ -573,6 +573,12 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->rows;
     }
 
+    # Cents of instalments of entitlements @$eids not billed: their rows still pending or cancelled.
+    sub unbilled_instalment_cents ( $class, $db, $eids ) {
+        return $db->query( q{SELECT coalesce(sum(amount_cents), 0) FROM payments
+             WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL AND status IN ('pending', 'cancelled')}, $eids )->array->[0];
+    }
+
     # The refund of each of entitlements @$eids was asked for no longer stands (it failed and the place is
     # back), so it is no longer a drop. What was asked stays in entitlement_refund_history.
     sub withdraw_refund_requests ( $class, $db, $eids ) {
@@ -1350,6 +1356,14 @@ field $_stripe_client = undef;
              WHERE stripe_payment_intent_id = ? AND metadata->'recorded_refunds'->>?::text IS NOT NULL LIMIT 1
         }, $refund->{id}, $refund->{payment_intent}, $refund->{id} )->hash or return;
         $class->note_refund_failure( $db, $row->{id}, $refund->{id}, $row->{key} );
+    }
+
+    # Remembers that Stripe refund $refund->{id} of the payment bought through $refund->{payment_intent}
+    # failed or was canceled, whoever sent it, so a late "succeeded" report of it is never applied.
+    sub record_failed_refund ( $class, $db, $refund ) {
+        $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('failed_refunds',
+                COALESCE(metadata->'failed_refunds', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+             WHERE stripe_payment_intent_id = ?}, $refund->{id}, $refund->{status} // 'unknown', $refund->{payment_intent} );
     }
 
     # How many refunds of entitlement $eid on payment $payment_id failed or were canceled.

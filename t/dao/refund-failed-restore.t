@@ -11,12 +11,15 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Async qw( settle );
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Mojo;
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Resource;
 use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
 use Registry::DAO::WorkflowStep;
 
 my $test_db = Test::Registry::DB->new;
@@ -25,6 +28,8 @@ my $SELLER  = Test::Registry::Fixtures::platform_seller($db);
 my $ACCOUNT = 'acct_platform_test';
 my $tenant  = $db->query(q{SELECT id FROM registry.tenants WHERE slug = 'registry'})->array->[0];
 
+$ENV{DB_URL} = $test_db->uri;
+Test::Registry::Mojo->new('Registry');    # the Minion the refund's instalment cancel is queued on
 my $made = 0;
 sub person ( $type = 'parent' ) { $db->insert( 'users', { username => 'rfr-' . ++$made, user_type => $type }, { returning => 'id' } )->hash->{id} }
 my $admin = person('admin');
@@ -195,6 +200,108 @@ subtest 'a held refund the sweep settles as failed restores the booking too' => 
     isnt $head->id, $e->id, 'a successor took over';
     is $head->state, 'active', 'active';
     is told($RESTORED), $before + 1, 'and the admins are told';
+};
+
+subtest 'a late succeeded report does not undo a restore, by the stored event or the held-refund sweep' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    refunded_then_failed( $e, $pay, 're_rfr_late' );
+    reported( $pay, 're_rfr_late', 9000, 'failed' );
+    my $head = reread($e)->current($db);
+    reported( $pay, 're_rfr_late', 9000, 'succeeded', again => '_late' );
+    is reread($e)->current($db)->id, $head->id, 'the stored event: no change';
+    is $head->paid_cents($db), 9000, 'the family is still counted as having paid';
+    is reread($head)->state, 'active', 'and the booking is active';
+
+    # The held-refund sweep: held pending, ended by Stripe's report, failed by the sweep, then a late success.
+    my $pay2 = payment(9000);
+    my $e2   = seat( $resource, $version, $pay2 );
+    $pay2->_apply_refund_result( $db, { id => 're_rfr_late2', status => 'pending' }, 9000, 'requested_by_customer', 0, 'refund:test:late2' );
+    reported( $pay2, 're_rfr_late2', 9000 );
+    Registry::DAO::Payment->settle_held_refund( $db, { id => 're_rfr_late2', status => 'failed', payment_intent => $pay2->stripe_payment_intent_id } );
+    my $head2 = reread($e2)->current($db);
+    isnt $head2->id, $e2->id, 'setup: restored';
+    reported( $pay2, 're_rfr_late2', 9000, 'succeeded', again => '_late' );
+    is reread($e2)->current($db)->id, $head2->id, 'the sweep: a late succeeded report changes nothing';
+    is $head2->paid_cents($db), 9000, 'and the family still counts as paid';
+};
+
+subtest 'a refund Registry never sent that fails is remembered too' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    reported( $pay, 're_rfr_dash', 9000 );    # a dashboard refund: not in recorded_refunds
+    reported( $pay, 're_rfr_dash', 9000, 'failed' );
+    ok reread($e)->current($db)->state eq 'active' && reread($e)->current($db)->id ne $e->id, 'restored';
+    reported( $pay, 're_rfr_dash', 9000, 'succeeded', again => '_late' );
+    is reread($e)->current($db)->state, 'active', 'a late success does not end it';
+};
+
+subtest 'a refund really asked for is withdrawn when it fails and the booking is restored' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    Registry::DAO::WorkflowSteps::ApplyRefundPolicy->request( $db, $e );
+    ok Registry::DAO::Payment->refund_requested( $db, $e->id ), 'setup: the drop is on the payment';
+    refunded_then_failed( $e, $pay, 're_rfr_asked' );
+    reported( $pay, 're_rfr_asked', 9000, 'failed' );
+    my $head = reread($e)->current($db);
+    isnt $head->id, $e->id, 'restored';
+    ok !Registry::DAO::Payment->refund_requested( $db, $head->id ), 'and no longer a drop, so it can be refunded again';
+    ok !Registry::DAO::Payment->refund_requested( $db, $e->id ), 'nor the ended one';
+};
+
+subtest 'a failed partial refund on a booking still active makes no successor' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    my $before = told($RESTORED) + told($RESOLD);
+    reported( $pay, 're_rfr_part', 4000 );
+    is reread($e)->state, 'active', 'setup: a partial refund leaves it active';
+    reported( $pay, 're_rfr_part', 4000, 'failed' );
+    is reread($e)->current($db)->id, $e->id, 'no successor';
+    is told($RESTORED) + told($RESOLD), $before, 'and nobody is told one was restored or lost';
+};
+
+subtest 'restoring twice from the same rows makes one successor' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    refunded_then_failed( $e, $pay, 're_rfr_twice' );
+    my $rows = [ { entitlement_id => $e->id, amount_cents => 9000 } ];
+    my $first = Registry::DAO::Entitlement->restore_after_failed_refund( $db, 're_rfr_twice', $rows );
+    is $first->[0]{outcome}, 'restored', 'the first call restores';
+    my $second = Registry::DAO::Entitlement->restore_after_failed_refund( $db, 're_rfr_twice', $rows );
+    is scalar @$second, 0, 'the second restores nothing';
+    is $db->query( q{SELECT count(*) FROM entitlements WHERE transferred_from_entitlement_id = ?}, $e->id )->array->[0], 1, 'one successor';
+    is $db->query( q{SELECT count(*) FROM entitlements WHERE transferred_from_entitlement_id = ?}, $first->[0]{successor_id} )->array->[0], 0,
+        'and none after that';
+};
+
+subtest 'a restored instalment booking says its schedule was cancelled and what is left to collect' => sub {
+    my $c = instalment_checkout( $db, count => 3, price_cents => 30000, slug => $SELLER );
+    my $e = $c->{entitlement};
+    $db->insert( 'payments', { user_id => $c->{payment}->user_id, amount_cents => 10000, status => 'pending',
+        entitlement_id => $e->id, instalment_seq => $_, instalment_count => 3, stripe_schedule_id => 'sub_sched_rfr' } ) for 2, 3;
+    my $pay = $c->{payment};
+    reported( $pay, 're_rfr_inst', $pay->amount_cents );
+    is reread($e)->state, 'refunded', 'setup: refunded';
+    reported( $pay, 're_rfr_inst', $pay->amount_cents, 'failed' );
+    isnt reread($e)->current($db)->id, $e->id, 'restored';
+    my $text = $db->query( q{SELECT message FROM notifications WHERE subject = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1}, $RESTORED, $admin )->array->[0];
+    like $text, qr/schedule at Stripe was cancelled/i, 'the admins are told the Stripe schedule was cancelled';
+    like $text, qr/200\.00|20000/, 'and what the remaining instalments come to';
+};
+
+subtest 'a restored booking not on instalments says nothing of a schedule' => sub {
+    my ( $resource, $version ) = occurrence();
+    my $pay = payment(9000);
+    my $e   = seat( $resource, $version, $pay );
+    refunded_then_failed( $e, $pay, 're_rfr_plain' );
+    reported( $pay, 're_rfr_plain', 9000, 'failed' );
+    unlike $db->query( q{SELECT message FROM notifications WHERE subject = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1}, $RESTORED, $admin )->array->[0],
+        qr/schedule|instalment/i, 'no mention of a schedule';
 };
 
 subtest 'a refund that failed before it ended anything restores nothing' => sub {

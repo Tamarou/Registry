@@ -73,6 +73,7 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
     method _apply ( $db, $refund ) {
         # One that failed or was canceled gave nothing back, whatever was recorded of it when it was asked for.
         if ( ( $refund->{status} // '' ) =~ /\A(?:failed|canceled)\z/ ) {
+            Registry::DAO::Payment->record_failed_refund( $db, $refund );
             Registry::DAO::Payment->note_failed_recorded_refund( $db, $refund );
             my $undone = Registry::DAO::Entitlement->reverse_refund( $db, $refund->{id} );
             Registry::DAO::Entitlement->restore_after_failed_refund( $db, $refund->{id}, $undone );
