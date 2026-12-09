@@ -1421,8 +1421,14 @@ field $_stripe_client = undef;
         };
 
         if ($paid) {
-            # Zero rows: a redelivery, or a row already refunded.
-            $class->complete_instalment( $db, $row->{id}, $intent, $invoice_id ) or return;
+            # Zero rows: a redelivery (a completed row), or a row the money is
+            # already on its way back from. Stripe has this one's money, so
+            # unless it is a redelivery the admins' log says so.
+            unless ( $class->complete_instalment( $db, $row->{id}, $intent, $invoice_id ) ) {
+                $log->warn( "instalment invoice $invoice_id was paid but payment $row->{id} is $row->{status}, "
+                      . 'so it was not completed' ) unless $row->{status} eq 'completed';
+                return;
+            }
 
             # The fee Stripe took on this instalment, which the invoice reports
             # as an intent does; recorded once, by the delivery that completed it.

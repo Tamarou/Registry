@@ -650,6 +650,25 @@ subtest 'a refunded or refund_pending instalment is not moved by an invoice even
     }
 };
 
+# Stripe has the money, the row never shows completed: the one thing an
+# admin must hear of, where a redelivery on a completed row is not news.
+subtest 'a refund_pending row with an unpaid invoice receives invoice.paid' => sub {
+    my @ids = build_set();
+    deliver( 'invoice.payment_failed', invoice( 'in_two', 'pi_two' ) );
+    $A->{db}->query( q{UPDATE payments SET status = 'refund_pending', refund_owed_cents = amount_cents WHERE id = ?},
+        $ids[0] );
+    @logs = ();
+    deliver( 'invoice.paid', invoice( 'in_two', 'pi_two' ) );
+    is_deeply statuses(), [qw( refund_pending pending )], 'the row is not moved';
+    my @warned = grep { $_->[0] eq 'warn' && $_->[1] =~ /\Qin_two\E.*\Q$ids[0]\E/ } @logs;
+    is scalar @warned, 1, 'a warning names the payment and the invoice';
+
+    @logs = ();
+    deliver( 'invoice.paid', invoice( 'in_three', 'pi_three' ) );
+    deliver( 'invoice.paid', invoice( 'in_three', 'pi_three' ) );
+    is scalar( grep { $_->[0] eq 'warn' } @logs ), 0, 'a redelivery on a completed row warns of nothing';
+};
+
 # Instalment invoices come from the seller's account now. One reaching the
 # platform endpoint is the platform's own billing, never a family's instalment.
 subtest 'platform endpoint no longer marks instalments' => sub {
