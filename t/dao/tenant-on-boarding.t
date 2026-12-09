@@ -71,7 +71,7 @@ Registry::DAO::Template->import_from_file( $dao, $_ )
     # button is what provisions -- there is nothing to charge on a $0 tier.
     is $run->next_step( $dao->db )->slug, 'review', 'Next step is review';
 
-    # Disable Stripe keys to force test mode in TenantPayment
+    # Signup takes no card: no Stripe keys are needed
     local $ENV{STRIPE_PUBLISHABLE_KEY} = undef;
     local $ENV{STRIPE_SECRET_KEY} = undef;
 

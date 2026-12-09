@@ -12,14 +12,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::Job::MeterBillingSetup ();
     use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SignupPlace;
-    use Registry::DAO::MagicLinkToken;
-    use Registry::DAO::Notification;
     use Registry::DAO::PlatformSetting;
     use Registry::DAO::Workflow;
     use Registry::DAO;
     use Registry::Utility::ErrorHandler;
-    use Mojo::JSON qw(encode_json decode_json);
-    use Carp qw(croak);
     use DateTime;
     use Registry::Utility::PriceFormat qw(format_price);
     use Registry::PriceOps::PlatformTerms qw(platform_offers_to_tenants $SOLO_OFFER_ID);
@@ -454,7 +450,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return {
             next_step => $self->id,
             errors    => [ 'The plan you chose has changed or is no longer offered. '
-                         . 'Please review the current terms and accept again.' ],
+                         . 'Please choose a plan from the list and accept again.' ],
             data      => $self->prepare_payment_data( $db, $run ),
         };
     }
