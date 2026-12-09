@@ -78,7 +78,7 @@
                             % if ($t->{terms_error}) {
                                 <span class="text-secondary" data-terms="unreadable"><%= $t->{terms_error} %></span>
                             % } elsif (defined $t->{rate_pct}) {
-                                <span data-rate="<%= $t->{rate_pct} %>"><%= sprintf '%.3g%%', $t->{rate_pct} %></span>
+                                <span data-rate="<%= $t->{rate_pct} %>"><%= $t->{rate_pct} %>%</span>
                             % } else {
                                 <span data-rate="none">no rate declared</span>
                             % }

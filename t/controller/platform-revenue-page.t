@@ -68,4 +68,15 @@ subtest 'a tenant with readable terms is not flagged' => sub {
     ok !scalar( grep { /unreadable/ } @logged ), 'and nothing is logged';
 };
 
+subtest 'a rate is quoted as the operator declared it, not as a float' => sub {
+    for my $case ( [ '0.1234', '12.34' ], [ '0.07', '7' ] ) {
+        my ( $rate, $pct ) = @$case;
+        with_tenant_plan( $db, 'clean_studio', { rate => $rate }, sub {
+            my $span = $t->get_ok('/platform/revenue')->tx->res->dom->at('tr[data-slug="clean_studio"] [data-rate]');
+            is $span->attr('data-rate'), $pct,     "$rate is data-rate $pct, exactly";
+            is $span->text,              "$pct%", "and reads $pct%, with no digits dropped";
+        } );
+    }
+};
+
 done_testing;

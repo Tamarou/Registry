@@ -10,6 +10,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::DAO::Payment;
     use Registry::DAO::Entitlement;
     use Registry::PriceOps::PlatformTerms ();
+    use Registry::PriceOps::RevenueShare ();
     use Registry::WorkflowDivergence ();
     field $id :param :reader = undef;
     field $name :param :reader;
@@ -835,7 +836,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             # Terms that will not resolve leave the plan blank rather than take
             # the page down, and say so in terms_error: a blank is not a gap.
             if ( my $t = $terms->{ $row->{slug} }{terms} ) {
-                @{$row}{qw( plan_name rate_pct )} = ( $t->{name}, $t->{fraction} * 100 );
+                @{$row}{qw( plan_name rate_pct )} = ( $t->{name}, Registry::PriceOps::RevenueShare::fraction_percent( $t->{fraction} ) );
             }
             else {
                 ( $row->{terms_error} = $terms->{ $row->{slug} }{error} ) =~ s/\s+/ /g;

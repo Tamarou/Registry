@@ -9,7 +9,8 @@ use Test::Registry::DB;
 use Test::Registry::PricingProbe qw(with_tenant_plan without_rate_check solo_linked_tenant give_tenant_terms);
 use Test::Registry::Fixtures;
 use Registry::PriceOps::PlatformTerms qw(platform_terms_for_tenant platform_terms_for_tenants);
-use Registry::PriceOps::RevenueShare qw(revenue_share_fraction_for_tenant);
+use Registry::PriceOps::RevenueShare qw(revenue_share_fraction_for_tenant fraction_percent);
+use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -98,8 +99,7 @@ sub readers_agree ( $slug, $label ) {
     is $r->{stamp}, $terms->{id}, "$label: the fee stamp names the terms";
     is $r->{fleet}{plan_name},   $terms->{name}, "$label: the fleet row names them";
     is $r->{revenue}{plan_name}, $terms->{name}, "$label: the revenue row names them";
-    cmp_ok abs( $r->{revenue}{rate_pct} - $terms->{fraction} * 100 ), '<', 1e-9,
-        "$label: at their rate";
+    is $r->{revenue}{rate_pct}, fraction_percent( $terms->{fraction} ), "$label: at their rate";
     is_deeply $r->{signup}, {
         plan_name             => $terms->{name},
         monthly_amount        => $terms->{amount_cents},
@@ -112,6 +112,15 @@ subtest 'readers agree with the resolver' => sub {
         sub { readers_agree( $linked, 'a tenant on probe terms' ) } );
 
     readers_agree( $linked, 'a tenant holding Solo v1' );
+};
+
+subtest 'the revenue row quotes the rate without float error' => sub {
+    for my $case ( [ '0.1234', '12.34' ], [ '0.07', '7' ] ) {
+        my ( $rate, $pct ) = @$case;
+        with_tenant_plan( $db, $linked, { rate => $rate }, sub {
+            is readers_for($linked)->{revenue}{rate_pct}, $pct, "a rate of $rate is $pct, exactly";
+        } );
+    }
 };
 
 subtest 'resolver refuses an over precise or out of range rate' => sub {
@@ -276,15 +285,30 @@ sub terms_queries ($cb) {
 }
 
 subtest 'many tenants resolve in one query, with the single resolver\'s answers' => sub {
-    my @slugs = ( $linked, 'terms_second', 'terms_unlinked' );
+    # Entitlements that ended in the past: absent from the batch, as for the single resolver.
+    my $past = sub ($slug) {
+        my ( $tid, $plan ) = $db->query( q{SELECT t.id, p.id FROM registry.tenants t, registry.offer_version_payment_plans p
+                                            WHERE t.slug = ? AND p.offer_version_id = ? AND p.kind = 'percentage_of_sales'},
+            $slug, $SOLO_V1 )->array->@*;
+        Registry::DAO::Entitlement->create( $db, { holder_tenant_id => $tid, offer_version_id => $SOLO_V1,
+            payment_plan_id => $plan, starts_at => '2020-01-01', ends_at => '2020-06-01' } );
+    };
+    $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES ('Terms Ended Only', 'terms_ended_only'), ('Terms Ended Then Current', 'terms_ended_current')} );
+    $past->($_) for qw( terms_ended_only terms_ended_current );
+    give_tenant_terms( $db, 'terms_ended_current', { rate => '0.0222', name => 'Current After Ended' } );
+    my @slugs = ( $linked, 'terms_second', 'terms_unlinked', 'terms_ended_only', 'terms_ended_current' );
     without_rate_check( $db, sub { with_tenant_plan( $db, $linked, { rate => '0.00125' }, sub {
         my $all;
         is terms_queries( sub { $all = platform_terms_for_tenants( $db, @slugs ) } ), 1,
-            'three tenants cost one query, not three';
+            'five tenants cost one query, not five';
+
+        is_deeply $all->{terms_ended_current}{terms}, platform_terms_for_tenant( $db, 'terms_ended_current' ),
+            'a tenant with an ended and a current entitlement gets the current terms';
+        is $all->{terms_ended_current}{terms}{name}, 'Current After Ended', 'not the ended ones';
 
         is_deeply $all->{terms_second}{terms}, platform_terms_for_tenant( $db, 'terms_second' ),
             'a readable tenant gets exactly the terms the single resolver gives';
-        for my $slug ( $linked, 'terms_unlinked' ) {
+        for my $slug ( $linked, 'terms_unlinked', 'terms_ended_only' ) {
             eval { platform_terms_for_tenant( $db, $slug ) };
             ok !$all->{$slug}{terms}, "$slug has no terms";
             is $all->{$slug}{error}, $@, "and the single resolver's own refusal for it";

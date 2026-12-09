@@ -91,6 +91,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
               JOIN registry.offer_version_payment_plans p
                 ON p.offer_version_id = v.id AND p.id = e.payment_plan_id
              WHERE t.slug = ? AND r.name = ? AND $in_effect
+             ORDER BY lower(e.in_effect) DESC, e.id
         }, $slug, $resource, $at, $at )->hash;
     }
 
@@ -113,8 +114,12 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
               JOIN registry.offer_version_payment_plans p
                 ON p.offer_version_id = v.id AND p.id = e.payment_plan_id
              WHERE r.name = ? AND $in_effect
+             ORDER BY lower(e.in_effect) DESC, e.id
         }, $resource )->hashes;
-        return { map { $_->{slug} => $_ } @$rows };
+        # The first row per slug, as the single resolver's ->hash takes it.
+        my %by_slug;
+        $by_slug{ $_->{slug} } //= $_ for @$rows;
+        return \%by_slug;
     }
 
     # The terms row of registry offer version $version_id with plan $plan_id,
