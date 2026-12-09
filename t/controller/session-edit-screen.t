@@ -73,9 +73,16 @@ subtest 'the waitlist can be edited' => sub {
     $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")->status_is(200)
       ->content_like( qr/checked/, 'and the screen shows it ticked' );
 
-    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 25 } )->status_is(302);
-    is_deeply reload($session)->waitlist, { kind => 'none' },
-        'an unticked checkbox turns the waitlist off, rather than being ignored';
+    # perigrin's ruling: a POST that omits the field leaves the waitlist alone.
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 26 } )->status_is(302);
+    is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 6 },
+        'a post without the waitlist field leaves the waitlist unchanged';
+
+    # The screen sends a hidden 0 before the checkbox, so unticking is a real 0.
+    $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")
+      ->element_exists( 'input[type="hidden"][name="waitlist_enabled"][value="0"]', 'the form sends a 0 beside the box' );
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 26, waitlist_enabled => 0 } )->status_is(302);
+    is_deeply reload($session)->waitlist, { kind => 'none' }, 'a 0 turns the waitlist off';
 };
 
 subtest 'the held seats are shown before they are hit' => sub {
@@ -103,7 +110,7 @@ subtest 'the waitlist cannot be turned off while children are waiting' => sub {
     Registry::DAO::WaitlistEntry->join( $db, { resource_id => $session->id, family_member_id => $kid->id, payer_user_id => $parent->id } );
 
     my $t = as($admin);
-    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 1 } )->status_is(302);
+    $t->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => { capacity => 1, waitlist_enabled => 0 } )->status_is(302);
     is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'still a queue';
     $t->get_ok("/admin/sessions/@{[ $session->id ]}/edit")
       ->content_like( qr/cannot be turned off while 1 child is waiting/, 'and the screen says why' );
@@ -112,8 +119,9 @@ subtest 'the waitlist cannot be turned off while children are waiting' => sub {
 subtest 'an id that is not a session is not found' => sub {
     my $t = as($admin);
     $t->post_ok( '/admin/sessions/00000000-0000-0000-0000-000000000000/settings' => form => { capacity => 5 } )->status_is(404);
-    $t->get_ok('/admin/sessions/00000000-0000-0000-0000-000000000000/edit')->status_is(302, 'the screen sends you back');
+    $t->get_ok('/admin/sessions/00000000-0000-0000-0000-000000000000/edit')->status_is(404, 'the screen, like the post, finds nothing');
     my $other = Registry::DAO::Resource->create( $db, { name => 'Not a session', kind => 'finite', capacity => 4 } );
+    $t->get_ok("/admin/sessions/@{[ $other->id ]}/edit")->status_is(404, 'a resource without days has no screen');
     $t->post_ok( "/admin/sessions/@{[ $other->id ]}/settings" => form => { capacity => 9 } )->status_is(404, 'a resource without days is no session');
     is reload($other)->capacity, 4, 'and is not changed';
 };

@@ -268,11 +268,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
 
     method edit_session () {
         my $db      = $self->dao( $self->stash('tenant') )->db;
-        my $session = $self->_session_resource;
-        unless ($session) {
-            $self->flash( error => 'That session no longer exists.' );
-            return $self->redirect_to('admin_dashboard');
-        }
+        my $session = $self->_session_resource or return $self->reply->not_found;
 
         # The held count is shown, not just enforced. The floor on capacity is
         # the reason an edit gets refused, so the operator should be able to
@@ -290,15 +286,17 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         # not a session here, and saying so is all a write to it should get.
         my $session = $self->_session_resource or return $self->reply->not_found;
 
-        # An empty capacity means "not given". The waitlist checkbox is absent
-        # when unticked, which is what makes it a real toggle rather than a
-        # one-way switch.
+        # An empty capacity means "not given". So is an absent waitlist field;
+        # the form sends a hidden 0 beside its checkbox, so an unticked box
+        # still arrives as 0 and turns the waitlist off.
         my %changes;
         my $capacity = $self->param('capacity');
         $changes{capacity} = $capacity if defined $capacity && $capacity ne '';
-        $changes{waitlist} = $self->param('waitlist_enabled')
+        my $waitlist = $self->param('waitlist_enabled');
+        $changes{waitlist} = $waitlist
             ? { kind => 'queue', offer_hold_hours => $self->param('offer_hold_hours') }
-            : { kind => 'none' };
+            : { kind => 'none' }
+            if defined $waitlist;
 
         try {
             $session->update_session_settings( $db, \%changes );

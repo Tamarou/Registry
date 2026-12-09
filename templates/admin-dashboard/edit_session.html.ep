@@ -33,6 +33,7 @@
         </div>
 
         <div class="form-field">
+            <input type="hidden" name="waitlist_enabled" value="0">
             <label for="waitlist_enabled">
                 <input type="checkbox" id="waitlist_enabled" name="waitlist_enabled" value="1"
                        <%= $queue ? 'checked' : '' %>>
