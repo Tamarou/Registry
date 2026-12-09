@@ -1,5 +1,5 @@
 -- ABOUTME: Restores admin and staff as the stored workflow-creation roles in registry and every tenant schema.
--- ABOUTME: Pairs with the deploy script that narrowed them.
+-- ABOUTME: Only workflow-creation is restored; which builder-made workflows were wider is not recorded.
 
 -- Revert registry:workflow-builder-admin-only from pg
 
