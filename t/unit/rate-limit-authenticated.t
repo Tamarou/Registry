@@ -29,6 +29,10 @@ my $AUTH    = $Registry::Middleware::RateLimit::AUTH_LIMIT;
 my $AUTHED  = $Registry::Middleware::RateLimit::AUTHENTICATED_LIMIT;
 my $BAD     = $Registry::Middleware::RateLimit::BAD_CREDENTIAL_LIMIT;
 
+# Counters are fixed windows from a key's first request; a loaded machine can take over a minute
+# to spend a budget, and the window would reset under the test. Pin it far past the file's run time.
+local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 24 * 3600;
+
 # Counters live on each app's limiter, so a fresh app is a fresh budget; no wall-clock waiting.
 sub fresh () { my $t = Test::Registry::Mojo->new('Registry'); $t->ua->max_redirects(0); $t }
 
