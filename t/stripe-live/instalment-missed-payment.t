@@ -32,7 +32,16 @@ my $acct = Test::Registry::StripeConnect::ready_account();
 like $acct, qr/^acct_/, "a charges_enabled connected account ($acct)";
 $stripe = Registry::Service::Stripe->from_env->for_account($acct);
 
-sub api ( $method, $path, $params = {} ) { $stripe->_await( $stripe->_request_async( $method, $path, $params ) ) }
+# A read can land while Stripe is still working the invoice after the clock moved; Stripe then
+# answers lock_timeout and asks for a retry. Reads are retried for that alone; writes never are.
+sub api ( $method, $path, $params = {} ) {
+    for my $try ( 1 .. 10 ) {
+        my $got = eval { $stripe->_await( $stripe->_request_async( $method, $path, $params ) ) };
+        return $got if $got;
+        die $@ unless $method eq 'GET' && $@ =~ /\(lock_timeout\)/ && $try < 10;
+        sleep 2;
+    }
+}
 sub noon ($ymd) { Registry::DAO::Payment::_epoch_for_date($ymd) }
 
 sub advance ( $clock, $to ) {
