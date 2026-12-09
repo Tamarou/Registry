@@ -49,6 +49,15 @@ package Registry::Job::Recurring {
         } );
     }
 
+    # A killed child (OOM) never reaches the requeue in add_task, but its
+    # worker parent still fails the job: queue the successor from there too.
+    # enqueue_next is a no-op when the run already queued it.
+    sub reseed_if_failed ( $class, $app, $job ) {
+        my $task = $job->task;
+        return unless exists $SWEEP{$task};
+        $job->on( failed => sub ( $job, $err ) { $class->enqueue_next( $app, $task ) } );
+    }
+
     # add_task for a sweep: whatever the run does, dies included, its next
     # run is queued before Minion records the outcome.
     sub add_task ( $class, $app, $task, $cb ) {

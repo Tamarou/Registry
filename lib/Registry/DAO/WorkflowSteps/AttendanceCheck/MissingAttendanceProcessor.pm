@@ -57,9 +57,15 @@ class Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor 
         for my $event (@$events_missing_attendance) {
             my $teacher_id = $event->{teacher_id};
             next unless $teacher_id;
-            
+
+            # The window spans many runs: tell the teacher once per event and
+            # channel, but try again where the send failed.
+            my $sent = sub ($channel) { Registry::DAO::Notification->has_existing_reminder(
+                $db, $teacher_id, 'attendance_missing', $event->{id}, channel => $channel, unfailed => 1
+            ) };
+
             # Check if teacher wants attendance notifications
-            if (Registry::DAO::UserPreference->wants_notification(
+            if (!$sent->('email') && Registry::DAO::UserPreference->wants_notification(
                 $db, $teacher_id, 'attendance_missing', 'email'
             )) {
                 Registry::DAO::Notification->send_attendance_missing(
@@ -68,7 +74,7 @@ class Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor 
                 $notifications_sent++;
             }
             
-            if (Registry::DAO::UserPreference->wants_notification(
+            if (!$sent->('in_app') && Registry::DAO::UserPreference->wants_notification(
                 $db, $teacher_id, 'attendance_missing', 'in_app'
             )) {
                 Registry::DAO::Notification->send_attendance_missing(

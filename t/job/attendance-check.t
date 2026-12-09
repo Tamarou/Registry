@@ -199,5 +199,48 @@ subtest 'Prevent duplicate reminder notifications' => sub {
     is($reminder_count, 1, 'No duplicate reminder notifications created');
 };
 
+subtest 'One missing-attendance notification per event, however often the check runs' => sub {
+    $db->delete('notifications', {});
+    my $teacher = make_teacher();
+    Registry::DAO::UserPreference->update_notification_preferences($db, $teacher->id, {
+        attendance_missing => { email => 1, in_app => 1 },
+    });
+    my $event_id = plant_day( $db, teacher_id => $teacher->id )->{event_id};
+
+    run_attendance_check() for 1 .. 3;
+
+    my $sent = $db->query(
+        q{SELECT channel, count(*) AS n FROM notifications
+          WHERE user_id = ? AND type = 'attendance_missing' AND metadata->>'event_id' = ?
+          GROUP BY channel},
+        $teacher->id, $event_id )->hashes->to_array;
+    is_deeply { map { $_->{channel} => $_->{n} } @$sent }, { email => 1, in_app => 1 },
+        'one email and one in-app notice after three runs';
+};
+
+subtest 'A failed missing-attendance send is retried, a delivered one is not' => sub {
+    $db->delete('notifications', {});
+    my $teacher = make_teacher();
+    Registry::DAO::UserPreference->update_notification_preferences($db, $teacher->id, {
+        attendance_missing => { email => 1, in_app => 1 },
+    });
+    my $event_id = plant_day( $db, teacher_id => $teacher->id )->{event_id};
+    my $count = sub ($channel) { $db->query(
+        q{SELECT count(*) FROM notifications WHERE user_id = ? AND type = 'attendance_missing'
+          AND metadata->>'event_id' = ? AND channel = ?}, $teacher->id, $event_id, $channel )->array->[0] };
+
+    run_attendance_check();
+    # What send_email's catch leaves behind when the transport fails.
+    $db->query( q{UPDATE notifications SET sent_at = NULL, failed_at = now(), failure_reason = 'transport down'
+                  WHERE user_id = ? AND type = 'attendance_missing' AND channel = 'email'}, $teacher->id );
+
+    run_attendance_check();
+    is $count->('email'),  2, 'the failed email is sent again on the next run';
+    is $count->('in_app'), 1, 'the delivered in-app notice is not repeated';
+
+    run_attendance_check();
+    is $count->('email'), 2, 'and once the email is delivered it is not sent again';
+};
+
 $db_helper->cleanup_test_database;
 done_testing;

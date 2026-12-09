@@ -87,6 +87,11 @@ subtest 'a price only post changes nothing' => sub {
     as($staff)->post_ok( settings($s) => form => { price_cents => 0 } )->status_is(302);
     is_deeply [ map { $_->{price_cents} } versions($s)->@* ], [5000], 'a zero price never frees a session';
     is reload($s)->capacity, 10, 'capacity is untouched';
+
+    # perigrin's ruling: a post that omits the waitlist field leaves it as it was.
+    my $w = make_session( $db, capacity => 10, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
+    as($staff)->post_ok( settings($w) => form => { price_cents => 0 } )->status_is(302);
+    is_deeply reload($w)->waitlist, { kind => 'queue', offer_hold_hours => 24 }, 'and so is the waitlist';
 };
 
 sub setup_runs () {
