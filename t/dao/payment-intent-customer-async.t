@@ -22,6 +22,7 @@ use Mojo::Promise;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( give_tenant_terms state_platform_terms );
 use Test::Registry::Fixtures;
+use Test::Registry::Async qw( promised );
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::Payment;
@@ -216,7 +217,7 @@ subtest 'instalment customer is created on the seller account' => sub {
 
     my @accounts;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_customer = sub ( $self, $params ) {
+    local *Registry::Service::Stripe::create_customer_async = promised sub ( $self, $params ) {
         push @accounts, $self->stripe_account;
         return { id => 'cus_sync_seller' };
     };
@@ -256,12 +257,12 @@ subtest 'customer from tenant a is never reused on tenant b' => sub {
     my %customers;    # account => [ customer ids created there ]
     my %intents;      # account => customer sent on the intent
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_customer = sub ( $self, $params ) {
+    local *Registry::Service::Stripe::create_customer_async = promised sub ( $self, $params ) {
         my $id = 'cus_on_' . $self->stripe_account;
         push @{ $customers{ $self->stripe_account } }, $id;
         return { id => $id };
     };
-    local *Registry::Service::Stripe::create_payment_intent = sub ( $self, $params ) {
+    local *Registry::Service::Stripe::create_payment_intent_async = promised sub ( $self, $params ) {
         $intents{ $self->stripe_account } = $params->{customer};
         return { id => 'pi_' . $self->stripe_account, client_secret => 'secret' };
     };

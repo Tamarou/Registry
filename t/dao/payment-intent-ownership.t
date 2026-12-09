@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( give_tenant_terms state_platform_terms );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
@@ -166,9 +167,8 @@ subtest 'intent made on another tenant account is unreachable' => sub {
                  metadata => { payment_id => $payment->id } };
     };
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = $lookup;
-    local *Registry::Service::Stripe::cancel_payment_intent_async =
-        sub { Mojo::Promise->resolve( $lookup->(@_) ) };
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub { $lookup->(@_) };
+    local *Registry::Service::Stripe::cancel_payment_intent_async = promised sub { $lookup->(@_) };
 
     $payment->process_payment($db, 'pi_on_a');
     is $asked[-1], 'acct_own_a', 'retrieve goes through the payment\'s own account';

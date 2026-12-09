@@ -20,6 +20,7 @@ use Test::Registry::PricingProbe ();
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
@@ -108,10 +109,10 @@ sub with_stripe ($code) {
     local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $self, $pi, $p = {} ) {
         Mojo::Promise->resolve( { id => $pi, object => 'payment_intent', latest_charge => { id => "ch_$pi", object => 'charge', amount => 3333, amount_refunded => 0 } } );
     };
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { { id => $id, status => 'active' } };
-    local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
-    local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $inv ) { { id => $inv, object => 'invoice', status => $seen{voided}{$inv} ? 'void' : 'open' } };
-    local *Registry::Service::Stripe::void_invoice = sub ( $s, $inv, $p = {} ) { $seen{voided}{$inv} = 1; { id => $inv, object => 'invoice', status => 'void' } };
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) { { id => $id, status => 'active' } };
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async   = promised sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+    local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $s, $inv ) { { id => $inv, object => 'invoice', status => $seen{voided}{$inv} ? 'void' : 'open' } };
+    local *Registry::Service::Stripe::void_invoice_async = promised sub ( $s, $inv, $p = {} ) { $seen{voided}{$inv} = 1; { id => $inv, object => 'invoice', status => 'void' } };
     $code->();
     return \%seen;
 }
@@ -234,7 +235,7 @@ subtest 'the cancel for a transferred place cancels the schedule and voids the i
     my %cancelled;
     my $seen = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $c, $id, $p = {} ) { $cancelled{$id}++; { id => $id, status => 'canceled' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $c, $id, $p = {} ) { $cancelled{$id}++; { id => $id, status => 'canceled' } };
         Registry::Job::InstalmentSchedule->new->act_on( $db, $s->{old}, 'cancel_instalment_schedule' ) } );
     is_deeply [ keys %cancelled ], [ $s->{sched} ], 'the schedule the old place made is cancelled at Stripe';
     is_deeply [ sort keys %{ $seen->{voided} // {} } ], ['in_open_xfer'], 'and the open invoice bound to the new place is voided';

@@ -16,6 +16,7 @@ use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Entitlement;
 use Registry::DAO::Tenant;
 use Registry::Service::Stripe;
@@ -102,7 +103,7 @@ sub cancel_jobs ($s) { $minion->jobs( { tasks => ['cancel_instalment_schedule'],
 sub sweep ( $status = 'open' ) {
     my @asked;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $s, $id ) {
         push @asked, [ $s->stripe_account, $id ];
         return { id => $id, object => 'invoice', status => ref $status ? $status->{$id} : $status, amount_due => 3333 };
     };
@@ -278,7 +279,7 @@ subtest 'the sweep queues each cancel as its place ends, and re-queues one that 
     my $one_queued_when_two_read;
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $id ) {
+        local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $s, $id ) {
             $one_queued_when_two_read = cancel_jobs($one) if $id eq "in_grace_$two->{eid}" && entitlement($one)->state eq 'unpaid';
             return { id => $id, object => 'invoice', status => 'open', amount_due => 3333 };
         };
@@ -317,7 +318,7 @@ subtest 'one tenant whose Stripe fails does not stop the sweep for the others' =
 
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_invoice = sub ( $client, $id ) {
+        local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $client, $id ) {
             die "Stripe api_connection_error: unreachable\n" if $client->stripe_account eq $account;
             return { id => $id, object => 'invoice', status => 'open', amount_due => 3333 };
         };

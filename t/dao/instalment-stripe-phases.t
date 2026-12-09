@@ -11,6 +11,7 @@ use Test::More import => [qw( done_testing is ok like is_deeply subtest note )];
 defer { done_testing };
 
 use Registry::DAO::Payment;
+use Test::Registry::Async qw( promised );
 use Registry::PriceOps::RevenueShare;
 
 sub phases_for ( @amounts ) {
@@ -220,19 +221,19 @@ sub checkout (%o) { instalment_checkout( $db, slug => $seller, first_date => '20
 sub with_stripe_calls ( $code, $listed = [] ) {
     my @calls;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         push @calls, [ retrieve_payment_intent => $s->stripe_account, $pi ];
         return { id => $pi, customer => 'cus_one', payment_method => 'pm_one' };
     };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
         push @calls, [ list_subscription_schedules => $s->stripe_account, $p ];
         return { data => $listed };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) {
         push @calls, [ create_product => $s->stripe_account, $p ];
         return { id => 'prod_one' };
     };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         push @calls, [ create_subscription_schedule => $s->stripe_account, $p ];
         return { id => 'sub_sched_' . scalar @calls, phases => phases_of($p) };
     };
@@ -427,16 +428,16 @@ sub with_keyed_stripe ( $code, %on ) {
         return $obj;
     };
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         return { id => $pi, customer => 'cus_one', payment_method => 'pm_one' };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) {
         return $make->( prod => $p );
     };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
         return { data => [ grep { $_->{customer} eq $p->{customer} } @stripe_schedules ] };
     };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         my $schedule = $make->( sub_sched => $p );
         $schedule->{phases} //= phases_of($p);
         # Listed as Stripe lists it: the fee under default_settings, one
@@ -451,11 +452,11 @@ sub with_keyed_stripe ( $code, %on ) {
         if ( my $hook = delete $on{schedule_made} ) { $hook->() }
         return $schedule;
     };
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) {
         my ($at) = grep { $_->{id} eq $id } @stripe_schedules;
         return $at;
     };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) {
         my ($at) = grep { $_->{id} eq $id } @stripe_schedules;
         $at->{status} = 'canceled';
         return $at;
@@ -638,7 +639,7 @@ subtest 'a retry sends the name the first run stamped, not the offer name now' =
     my $c = checkout();
     my $first = with_stripe_calls( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) { die "Connect timeout\n" };
+        local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) { die "Connect timeout\n" };
         eval { schedule($c); 1 };
     } );
     my ($name) = map { $_->[2]{name} } grep { $_->[0] eq 'create_product' } @$first;

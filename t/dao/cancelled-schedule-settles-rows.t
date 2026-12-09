@@ -14,6 +14,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 
@@ -49,8 +50,8 @@ sub statuses ($c) {
 # Cancels the schedule at Stripe, which reports it at $status.
 sub cancel ( $c, $status = 'active' ) {
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { { id => $id, status => $status } };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) { { id => $id, status => $status } };
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
     Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )->cancel_instalment_schedule( $db, $c->{entitlement} );
 }
 
@@ -89,7 +90,7 @@ subtest 'a schedule Stripe already ended is settled too' => sub {
         my ($c) = set_of_four();
         $db->query( q{UPDATE payments SET metadata = metadata || '{"cancelled_schedules":[]}' WHERE id = ?}, $c->{payment}->id );
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_subscription = sub ( $s, $id ) { { id => $id, status => 'canceled' } };
+        local *Registry::Service::Stripe::retrieve_subscription_async = promised sub ( $s, $id ) { { id => $id, status => 'canceled' } };
         cancel( $c, $at );
         is_deeply statuses($c), [qw( cancelled cancelled cancelled )], "$at: rows two to four are cancelled";
     }
