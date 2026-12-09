@@ -49,6 +49,13 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             unless $chosen;
         $run->update_data( $db, { selected_offer_version => $chosen->{id} } );
 
+        # That write waits on a first press holding the run's lock, and returns
+        # the run as it then stands: already provisioned, so show the finish
+        # rather than refuse its own subdomain or count it against the limit.
+        if ( my $done = $self->_provisioned( $db, $run ) ) {
+            return { next_step => 'complete', tenant_created => 1, %$done };
+        }
+
         # Check for rate limiting
         if (my $rate_limit_error = $self->check_rate_limits($db, $run)) {
             $error_handler->log_error($rate_limit_error, {
