@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Records how Stripe rounds the fee on an instalment invoice when application_fee_percent lands on a half cent.
-# ABOUTME: Ruling 7c is half to even; requires STRIPE_SECRET_KEY (sk_test_) and is unverified until CI.
+# ABOUTME: Stripe rounds a schedule's fee half up (ADR 005, 7c exception); requires STRIPE_SECRET_KEY (sk_test_).
 
 use 5.42.0;
 use warnings;
@@ -72,10 +72,13 @@ for my $amount ( 1020, 980 ) {
         is $invoice->{status}, 'paid', 'the invoice was paid' or return;
         is $invoice->{amount_paid}, $amount, 'for the whole instalment';
 
-        my $expected = Registry::DAO::Payment::application_fee_cents( $amount, '0.025' );
-        note "Stripe's application_fee_amount on $amount at 2.5%: " . ( $invoice->{application_fee_amount} // 'none' ) . ", Registry's: $expected";
+        # ADR 005, ruling 7c's exception: schedule fees are Stripe's, rounded half up.
+        my $expected = int( ( $amount * 250 + 5_000 ) / 10_000 );
+        note "Stripe's application_fee_amount on $amount at 2.5%: " . ( $invoice->{application_fee_amount} // 'none' )
+            . ", half up: $expected, Registry's one-time half to even: "
+            . Registry::DAO::Payment::application_fee_cents( $amount, '0.025' );
         is $invoice->{application_fee_amount}, $expected,
-            "Stripe's fee is Registry's half-to-even fee ($expected); if not, ruling 7c needs an exception from perigrin";
+            "Stripe rounds the schedule fee half up ($expected), as ADR 005's 7c exception records";
     };
 }
 
