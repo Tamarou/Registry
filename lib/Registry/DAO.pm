@@ -22,7 +22,6 @@ use Registry::DAO::WorkflowSteps;
 use Registry::DAO::Family;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::OutcomeDefinition;
-use Registry::DAO::CreateOutcomeDefinition;
 
 class Registry::DAO {
     use Carp         qw(croak);
