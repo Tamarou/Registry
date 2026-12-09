@@ -169,6 +169,8 @@ class Registry :isa(Mojolicious) {
         # emitted only by Minion::Worker->run, not by perform_jobs.
         $self->minion->on( worker => sub ( $, $worker ) {
             $worker->once( wait => sub { $self->setup_recurring_jobs } );
+            # A sweep's child killed under a live worker is failed here, in the parent.
+            $worker->on( dequeue => sub ( $, $job ) { Registry::Job::Recurring->reseed_if_failed( $self, $job ) } );
         } );
 
         # HTMX plugin provides is_htmx_request, htmx->res->push_url, etc.
