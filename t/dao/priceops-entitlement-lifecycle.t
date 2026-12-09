@@ -212,7 +212,7 @@ subtest 'ending sets state and closes period together' => sub {
     } qr/entitlements_ending_check/, 'ending without closing the period is refused';
     throws_ok {
         $studio->query( q{UPDATE entitlements SET in_effect = 'empty' WHERE id = ?}, $raw->id )
-    } qr/entitlements_in_effect_check/, 'and so is emptying an active period';
+    } qr/entitlements_in_effect_check|may shorten its period/, 'and so is emptying an active period';
     is reread($raw)->state, 'active', 'leaving it active';
 };
 

@@ -124,7 +124,8 @@ subtest 'holder kind and payment plan integrity enforced' => sub {
         qr/entitlements_one_holder/, 'an entitlement with no holder is refused';
     throws_ok {
         Registry::DAO::Entitlement->create( $studio,
-            { %stamp, holder_user_id => $sam, holder_family_member_id => $kid } )
+            { %stamp, holder_user_id => $sam, holder_family_member_id => $kid,
+              payer_user_id => person( $studio, 'payer2' ) } )
     } qr/entitlements_one_holder/, 'an entitlement with two holders is refused';
     throws_ok {
         Registry::DAO::Entitlement->create( $studio,
@@ -237,7 +238,7 @@ subtest 'empty in effect period refused' => sub {
     throws_ok { held_entitlement( $studio, 'sam7', ends_at => $START ) }
         qr/entitlements_in_effect_check/, 'a period ending as it starts is refused';
     throws_ok { held_entitlement( $studio, 'sam8', starts_at => undef ) }
-        qr/entitlements_in_effect_check/, 'a period with no start is refused';
+        qr/starts_at \(none\) has no UTC offset/, 'a period with no start is refused';
 };
 
 subtest 'in effect lookup is half open' => sub {

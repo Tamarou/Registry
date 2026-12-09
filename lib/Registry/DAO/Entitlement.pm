@@ -58,8 +58,21 @@ their failures. It keeps its units and stays in effect while past due.
     sub create ( $class, $db, $data ) {
         my %row = %$data;
         my ( $starts_at, $ends_at ) = delete @row{qw( starts_at ends_at )};
+        $class->require_offset( sub { croak @_ }, starts_at => $starts_at, ends_at => $ends_at );
         $row{in_effect} = \[ "tstzrange(?, ?, '[)')", $starts_at, $ends_at ];
         return $class->SUPER::create( $db, \%row );
+    }
+
+    # A time reads the same in every session only with a UTC offset: calls
+    # $refuse with a message for the first of %times that has none. starts_at
+    # is required; 'now' and an open end (undef) stand for themselves.
+    sub require_offset ( $class, $refuse, %times ) {
+        for my $name ( sort keys %times ) {
+            my $t = $times{$name};
+            next if !defined $t && $name ne 'starts_at';
+            next if defined $t && !ref $t && $t =~ /\A(?:now|-?infinity)\z|(?:Z|[+-]\d\d(?::?\d\d)?)\z/i;
+            $refuse->( sprintf "%s %s has no UTC offset: give a time like 2026-12-01T09:00:00Z.\n", $name, $t // '(none)' );
+        }
     }
 
     # Accepts offer version $data->{offer_version_id} under its payment plan
@@ -76,6 +89,7 @@ their failures. It keeps its units and stays in effect while past due.
         my %row = ( starts_at => 'now', %$data );
         my ( $version_id, $plan_id ) = @row{qw( offer_version_id payment_plan_id )};
         my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
+        $class->require_offset( $refuse, starts_at => $row{starts_at}, ends_at => $row{ends_at} );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
         # Locked: a supersede waits for this accept to commit, or this accept
@@ -203,9 +217,15 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Moves the end of its period to $ends, keeping its start.
+    # An in-place change, the one way besides end() an active period shortens:
+    # entitlement_stamp is told so for this transaction.
     method end_period_at ( $db, $ends ) {
+        __PACKAGE__->require_offset( sub { croak @_ }, ends_at => $ends );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        $db->query( q{SELECT set_config('priceops.period_change', 'on', true)} );
         $db->query( q{UPDATE entitlements SET in_effect = tstzrange(lower(in_effect), ?, '[)') WHERE id = ?},
             $ends, $id );
+        $tx->commit if $tx;
     }
 
     # Pillar 4: does $holder_id hold a unit of $resource_id in effect now?
@@ -284,6 +304,7 @@ their failures. It keeps its units and stays in effect while past due.
     # Is it in effect at $t (default now)?
     method is_in_effect ( $db, $t = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        __PACKAGE__->require_offset( sub { croak @_ }, at => $t ) if defined $t;
         my $sql = __PACKAGE__->in_effect_sql( 'e',
             q{tstzrange(coalesce(?::timestamptz, now()), coalesce(?::timestamptz, now()), '[]')} );
         return $db->query( "SELECT $sql FROM entitlements e WHERE e.id = ?", $t, $t, $id )->array->[0];
@@ -294,14 +315,18 @@ their failures. It keeps its units and stays in effect while past due.
     # any move out of an ended state but one: an expired booking whose money
     # then went back becomes refunded or dispute_lost, keeping the period it
     # expired with (see money_went_back).
+    # An $at in the future is clamped to now: Stripe's clock may run ahead of
+    # ours, and a period closed in the future would be out of effect at once yet
+    # hold its place (the database refuses a raw ended_at like that).
     method end ( $db, $to_state, $reason, $at = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        __PACKAGE__->require_offset( sub { croak @_ }, ended_at => $at ) if defined $at;
         my $row = $db->query( q{
             UPDATE entitlements
                SET state = ?, ended_reason = ?,
-                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE coalesce(?::timestamptz, now()) END,
+                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE least(coalesce(?::timestamptz, now()), now()) END,
                    in_effect = CASE WHEN state = 'expired' THEN in_effect
-                                    ELSE in_effect * tstzrange(NULL, coalesce(?::timestamptz, now())) END
+                                    ELSE in_effect * tstzrange(NULL, least(coalesce(?::timestamptz, now()), now())) END
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
         my $ended = __PACKAGE__->new(%$row);
@@ -1367,6 +1392,7 @@ their failures. It keeps its units and stays in effect while past due.
 
     # Entitlements in effect at $t, narrowed by $filter.
     sub in_effect_at ( $class, $db, $t, $filter = {} ) {
+        $class->require_offset( sub { croak @_ }, at => $t );
         my $in_effect = $class->in_effect_sql( 'entitlements',
             q{tstzrange(?::timestamptz, ?::timestamptz, '[]')} );
         return $class->find( $db, { %$filter, -and => [ \[ $in_effect, $t, $t ] ] } );
