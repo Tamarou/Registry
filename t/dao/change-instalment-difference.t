@@ -15,7 +15,7 @@ use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Test::Registry::StripeSchedule qw( phases_of );
-use Test::Registry::Async qw( settle );
+use Test::Registry::Async qw( settle promised );
 
 use Registry::DAO;
 use Registry::DAO::Entitlement;
@@ -50,21 +50,14 @@ my $studio = $dao->connect_schema($SLUG)->db;
 my ( %SCHEDULE, @updates, @refunds, @cancels );
 {
     no warnings 'redefine';
-    *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_cid', payment_method => 'pm_cid' } };
-    *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [] } };
-    *Registry::Service::Stripe::create_product = sub ( $s, $p ) { { id => 'prod_cid' } };
+    *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [] } };
     *Registry::Service::Stripe::create_product_async = sub ( $s, $p ) { Mojo::Promise->resolve( { id => 'prod_cid' } ) };
-    *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         my $id = 'sub_sched_cid_' . ( keys(%SCHEDULE) + 1 ) . "_$$";
         $SCHEDULE{$id} = { id => $id, object => 'subscription_schedule', status => 'not_started',
             metadata => { entitlement_id => $p->{'metadata[entitlement_id]'} },
             current_phase => undef, phases => phases_of($p) };
         return $SCHEDULE{$id};
-    };
-    *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { $SCHEDULE{$id} };
-    *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
-        push @cancels, { id => $id, %$p };
-        return $SCHEDULE{$id} = { %{ $SCHEDULE{$id} }, status => 'canceled' };
     };
     *Registry::Service::Stripe::cancel_subscription_schedule_async = sub ( $s, $id, $p = {} ) {
         push @cancels, { id => $id, %$p };
@@ -88,7 +81,7 @@ my ( %SCHEDULE, @updates, @refunds, @cancels );
     };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
-        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', customer => 'cus_cid', payment_method => 'pm_cid', latest_charge => {
             id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
     };
 }

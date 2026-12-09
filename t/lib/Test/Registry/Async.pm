@@ -7,7 +7,7 @@ package Test::Registry::Async;
 use Exporter 'import';
 use Mojo::Promise ();
 
-our @EXPORT_OK = qw( settle );
+our @EXPORT_OK = qw( settle promised );
 
 # Steps that talk to Stripe return a Mojo::Promise; the rest return a hashref.
 # Under `prove` there is no running IOLoop, so ->wait genuinely blocks here and
@@ -29,6 +29,18 @@ sub settle ($result) {
     die $error if defined $error;
 
     return $value;
+}
+
+# The body of a stand-in for a Registry::Service::Stripe *_async method. The
+# body answers like the old sync stand-in did (returns the Stripe object, or
+# dies); this hands the caller what the real method hands it: a promise that
+# resolves with the return value or rejects with the exception.
+sub promised :prototype(&) ($body) {
+    return sub (@args) {
+        my $value = eval { $body->(@args) };
+        return Mojo::Promise->reject($@) if $@;
+        return Mojo::Promise->resolve($value);
+    };
 }
 
 1;

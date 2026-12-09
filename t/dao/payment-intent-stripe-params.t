@@ -6,6 +6,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
@@ -35,7 +36,7 @@ my $payment = Registry::DAO::Payment->create($db, {
 my $captured;
 {
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_payment_intent = sub {
+    local *Registry::Service::Stripe::create_payment_intent_async = promised sub {
         my ($self, $params) = @_;
         $captured = $params;
         return { id => 'pi_test_123', client_secret => 'cs_test' };

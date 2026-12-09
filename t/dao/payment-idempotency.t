@@ -8,7 +8,7 @@ use Test::More;
 use Registry::Service::Stripe;
 use Mojo::Promise;
 use Mojo::Transaction::HTTP;
-use Test::Registry::Async qw( settle );
+use Test::Registry::Async qw( settle promised );
 
 my $svc = Registry::Service::Stripe->new(api_key => 'sk_test_fake_b1');
 
@@ -158,7 +158,7 @@ subtest 'AC1: both create_payment_intent calls send identical "pi-create:<token>
         local $ENV{STRIPE_SECRET_KEY} = 'sk_test_b2fake';
         # DAO's create_payment_intent calls stripe_client->create_payment_intent (sync);
         # intercept at that level, matching the refund test pattern.
-        local *Registry::Service::Stripe::create_payment_intent = sub ($s, $p) {
+        local *Registry::Service::Stripe::create_payment_intent_async = promised sub ($s, $p) {
             push @captured_keys, $p->{_idempotency_key};
             return { id => 'pi_b2_fake', client_secret => 'sec_b2' };
         };
@@ -198,7 +198,7 @@ subtest 'AC2: rotate_idempotency_token changes token, persists, next intent uses
     {
         no warnings 'redefine';
         local $ENV{STRIPE_SECRET_KEY} = 'sk_test_b2fake';
-        local *Registry::Service::Stripe::create_payment_intent = sub ($s, $p) {
+        local *Registry::Service::Stripe::create_payment_intent_async = promised sub ($s, $p) {
             $captured_key = $p->{_idempotency_key};
             return { id => 'pi_b2_rot', client_secret => 'sec_rot' };
         };
@@ -438,7 +438,7 @@ subtest 'W1: process_payment rejects a succeeded intent whose amount mismatches 
 
     no warnings 'redefine';
     my $intent_amount;
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ($s, $intent_id) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ($s, $intent_id) {
         return {
             id       => 'pi_w1_guard',
             status   => 'succeeded',

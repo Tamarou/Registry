@@ -12,6 +12,7 @@ use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Mojo;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -85,16 +86,16 @@ subtest 'a job that fails once and succeeds on retry makes one schedule' => sub 
     # Stripe would replay a 500 under the same key (see below).
     my ( $tries, @made ) = (0);
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         return { id => $pi, customer => 'cus_sr', payment_method => 'pm_sr' };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) {
         return { id => 'prod_sr' };
     };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
         return { data => [] };
     };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         die "Connect timeout\n" unless $tries++;
         push @made, "sub_sched_sr_$tries";
         return { id => $made[-1], phases => phases_of($p) };
@@ -117,17 +118,17 @@ subtest 'a job that fails once and succeeds on retry makes one schedule' => sub 
 sub run_against_replayed_500 ( $job, $error, $listed ) {
     my ( @keys, @lists );
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         return { id => $pi, customer => 'cus_sr', payment_method => 'pm_sr' };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) {
         return { id => 'prod_sr' };
     };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         push @keys, $p->{_idempotency_key};
         die "$error\n";
     };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
         push @lists, $p;
         return { data => @keys ? $listed : [] };
     };
@@ -179,10 +180,10 @@ subtest 'a cancel that fails once is retried until Stripe cancels' => sub {
 
     my ( $tries, @cancelled ) = (0);
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) {
         return { id => $id, status => @cancelled ? 'canceled' : 'active' };
     };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) {
         die "Connect timeout\n" unless $tries++;
         push @cancelled, [ $s->stripe_account, $id ];
         return { id => $id, status => 'canceled' };
@@ -200,8 +201,8 @@ subtest 'each job says when it had nothing to do' => sub {
     {
         # Stripe holds nothing for it either.
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi, customer => 'cus_sr' } };
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [] } };
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) { { id => $pi, customer => 'cus_sr' } };
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [] } };
         run($cancel);
     }
     like $minion->job( $cancel->{id} )->info->{result}, qr/had no instalment schedule to cancel/,
@@ -244,10 +245,10 @@ subtest 'the last failed cancel attempt alerts admins' => sub {
         instalment_seq => 2, instalment_count => 3, stripe_schedule_id => 'sub_sched_stuck',
         entitlement_id => $c->{entitlement}->id } );
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) {
         return { id => $id, status => 'active' };
     };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) {
         die "Stripe api_error: An unknown error occurred\n";
     };
 
@@ -267,19 +268,19 @@ sub made_but_never_recorded ( $c, $job, $cancel ) {
     $tdb->query( qq{CREATE TRIGGER refuse_rows_$$ BEFORE INSERT ON payments FOR EACH ROW EXECUTE FUNCTION refuse_rows('$eid')} );
     my @at;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         return { id => $pi, customer => 'cus_sr', payment_method => 'pm_sr' };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) { { id => 'prod_sr' } };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [@at] } };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) { { id => 'prod_sr' } };
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [@at] } };
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         push @at, { id => 'sub_sched_unrecorded', status => 'not_started', customer => 'cus_sr',
             metadata => { entitlement_id => $eid },
             default_settings => { application_fee_percent => $p->{'default_settings[application_fee_percent]'} },
             phases => phases_of($p) };
         return $at[-1];
     };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) {
         die "Stripe api_error: An unknown error occurred\n" unless $cancel eq 'works';
         $_->{status} = 'canceled' for grep { $_->{id} eq $id } @at;
         return { id => $id, status => 'canceled' };
