@@ -5,7 +5,7 @@ use Object::Pad;
 
 class Registry::Job::InstalmentReconcile {
     use Registry::Job::Recurring;
-    use Registry::Controller::Webhooks;
+    use Registry::Job::InstalmentSchedule;
     use Registry::Service::Stripe;
     use Registry::DAO::Payment;
     use Registry::DAO::Tenant;
@@ -78,8 +78,8 @@ class Registry::Job::InstalmentReconcile {
             # Bound invoices too: payment_failed binds a row before the retry
             # pays, and settling is idempotent (a completed row is not touched).
             my $tx = $db->begin;
-            Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
-                $db, { type => 'invoice.paid', data => { object => $invoice } }, $schedule );
+            Registry::DAO::Payment->settle_instalment_invoice(
+                $db, { type => 'invoice.paid', data => { object => $invoice } }, $schedule, $app->log );
             $tx->commit;
 
             next if Registry::DAO::Payment->instalment_invoice_bound( $db, $schedule, $invoice_id );
@@ -113,14 +113,14 @@ class Registry::Job::InstalmentReconcile {
             next unless $billing;
 
             my $tx = $db->begin;
-            my $cancel = Registry::Controller::Webhooks->new( app => $app )->_process_instalment_invoice(
+            my $cancel = Registry::DAO::Payment->settle_instalment_invoice(
                 $db, { type => 'invoice.payment_failed', data => { object => $invoice },
                     # When the last attempt failed, as Stripe records it: the charge it made.
-                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule );
+                    created => ref $invoice->{charge} eq 'HASH' ? $invoice->{charge}{created} : undef }, $schedule, $app->log );
             $tx->commit;
-            Registry::Controller::Webhooks->new( app => $app )->_queue_schedule_cancel( $cancel, $tenant->{slug} ) if $cancel;
+            Registry::Job::InstalmentSchedule->queue_cancel( $app, $cancel, $tenant->{slug} ) if $cancel;
         }
     }
 
-    sub _printable ($v) { Registry::Controller::Webhooks::_printable($v) }
+    sub _printable ($v) { "$v" =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger }
 }

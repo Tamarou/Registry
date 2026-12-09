@@ -445,25 +445,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         $self->render( status => 200, text => 'OK' );
     }
 
-    # Queues the cancel of entitlement $eid's instalment schedule. The entitlement
-    # is already ended and committed, so a failure to queue cannot undo it: the
-    # tenant's admins are told, since the schedule would keep billing.
+    # Queues the cancel of entitlement $eid's instalment schedule (see Registry::Job::InstalmentSchedule->queue_cancel).
     method _queue_schedule_cancel ($eid, $slug) {
         require Registry::Job::InstalmentSchedule;
-        try { Registry::Job::InstalmentSchedule->enqueue( Registry::Job::InstalmentSchedule->minion,
-                cancel_instalment_schedule => $eid, $slug ) }
-        catch ($e) {
-            $self->app->log->error("could not queue the schedule cancel for entitlement $eid (tenant $slug): $e");
-            try {
-                require Registry::DAO::Notification;
-                Registry::DAO::Notification->alert_admins( $self->app->dao('registry')->connect_schema($slug)->db,
-                    'Instalments were not cancelled',
-                    "Registry ended entitlement $eid for a missed payment but could not queue the cancel of its "
-                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
-                    . "dashboard, or ask Registry support. ($e)", { entitlement_id => $eid } );
-            }
-            catch ($e2) { $self->app->log->error("could not alert the admins of tenant $slug about entitlement $eid: $e2") }
-        }
+        Registry::Job::InstalmentSchedule->queue_cancel( $self->app, $eid, $slug );
     }
 
     # The settlement itself: claim, work, commit. Nothing here reaches the
@@ -685,110 +670,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         return Registry::DAO::Payment->instalment_awaiting_schedule( $db, $entitlement_id ) ? 1 : 0;
     }
 
-    # Mark one instalment of this set paid, or failed.
-    #
-    # Keyed on the invoice id, which is stored on the row it first marked:
-    # Stripe retries an invoice on the same invoice and payment intent, so a
-    # retry or a redelivery finds that row again. An invoice not seen before
-    # takes the earliest row no invoice has marked -- by position, not amount,
-    # since only the last instalment's amount differs. A failed row is never
-    # taken by a later invoice: it is its own month, still owed.
+    # Settlement of an instalment invoice is Registry::DAO::Payment's, shared with the reconcile job.
     method _process_instalment_invoice ($db, $event, $schedule) {
-        my $invoice  = $event->{data}{object} // {};
-        my $paid     = $event->{type} eq 'invoice.paid';
-
-        my $intent     = $invoice->{payment_intent};
-        my $invoice_id = $invoice->{id};
-        unless ( defined $invoice_id && !ref $invoice_id ) {
-            $self->app->log->warn("instalment invoice for schedule $schedule has no id");
-            return;
-        }
-
-        # One invoice at a time per schedule. Two deliveries of one invoice
-        # (failed and paid) would otherwise both miss its tag and both take the
-        # earliest owed row; waiting here, the second sees the first's tag.
         require Registry::DAO::Payment;
-        Registry::DAO::Payment->lock_instalment_set( $db, $schedule );
-
-        my $row = Registry::DAO::Payment->instalment_for_invoice( $db, $schedule, $invoice_id );
-
-        # The status writes below (Payment->close_instalment, complete_instalment
-        # and fail_instalment) each carry their legality in the WHERE, from
-        # Payment->_legal_predecessors: a completed or refunded row is history
-        # to every invoice.
-
-        # Stripe will not charge a voided or uncollectible invoice, so its
-        # month stays owed: flagged, where a quiet pending row would hide it.
-        # Only the row this invoice already bound; a paid one is history.
-        # shortcut: an invoice voided before any event bound it flags nothing
-        # (its row stays pending, still on the dashboard); bind on
-        # invoice.finalized if that gap shows up in the reconciliation.
-        if ( my ($closed) = $event->{type} =~ /^invoice\.(voided|marked_uncollectible)$/ ) {
-            return unless $row;
-            Registry::DAO::Payment->close_instalment( $db, $row->{id},
-                $closed eq 'voided' ? 'The invoice was voided.' : 'The invoice was marked uncollectible.' );
-            return;
-        }
-
-        $row //= Registry::DAO::Payment->next_unbound_instalment( $db, $schedule ) or do {
-            $self->app->log->info(
-                "instalment invoice for schedule $schedule matched no owed row");
-            # Stripe took the money: a row nothing can record it on is news.
-            if ($paid) { require Registry::DAO::Entitlement; Registry::DAO::Entitlement->paid_unmatched( $db, $schedule, $invoice ) }
-            return;
-        };
-
-        if ($paid) {
-            # Zero rows: a redelivery, or a row already refunded.
-            Registry::DAO::Payment->complete_instalment( $db, $row->{id}, $intent, $invoice_id ) or return;
-
-            # The fee Stripe took on this instalment, which the invoice reports
-            # as an intent does; recorded once, by the delivery that completed it.
-            Registry::DAO::Payment->find( $db, { id => $row->{id} } )
-                ->record_platform_fee( $db, $invoice );
-
-            # No longer owed; or paid for a place that ended meanwhile, which the admins are told of.
-            require Registry::DAO::Entitlement;
-            Registry::DAO::Entitlement->paid_owed( $db, $row->{id}, $invoice );
-
-            # The family dropped and is being refunded, but Stripe charged this
-            # before the schedule was cancelled: it is refunded too, and the admins told.
-            require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
-            require Registry::DAO::Notification;
-            if ( Registry::DAO::WorkflowSteps::ApplyRefundPolicy->paid_after_drop( $db, $row->{id} ) ) {
-                Registry::DAO::Notification->alert_admins( $db, 'An instalment was paid after a drop',
-                    "Stripe collected invoice $invoice_id after the booking was dropped and its refund requested. "
-                    . 'Registry is refunding it too.', { payment_id => $row->{id} } );
-                return ( undef, $row->{id} );
-            }
-            return;
-        }
-
-        # A failure reported after its retry paid: history, not news. A repeat
-        # failure is Stripe's next attempt, so its reason replaces the last.
-        return if $row->{status} eq 'completed';
-
-        # With no payment intent no charge was attempted, so nothing failed and
-        # the row stays owed -- but it is this invoice's month, so bind it.
-        unless ($intent) {
-            Registry::DAO::Payment->bind_instalment_invoice( $db, $row->{id}, $invoice_id );
-            return;
-        }
-
-        # Failed. The enrolment is NOT touched: a child who has been attending
-        # for six weeks does not lose their place over an expired card. The debt
-        # stands on the row and surfaces on Morgan's dashboard, and she decides --
-        # she knows her families. That is the keep_and_flag policy, and it is the
-        # default rather than the only option (#425).
-        my $why = $invoice->{last_finalization_error}{message}
-            // 'The card was declined.';
-        Registry::DAO::Payment->fail_instalment( $db, $row->{id}, $why, $intent, $invoice_id );
-
-        # Stripe's last retry (no next attempt): the version's missed_payment
-        # policy applies. The entitlement of an ended one, for its cancel job.
-        require Registry::DAO::Entitlement;
-        my $applied = Registry::DAO::Entitlement->apply_missed_payment( $db, $row->{id}, $invoice, $event->{created} ) // '';
-        return $applied eq 'ended' ? Registry::DAO::Payment->find( $db, { id => $row->{id} } )->entitlement_id : undef;
+        return Registry::DAO::Payment->settle_instalment_invoice( $db, $event, $schedule, $self->app->log );
     }
 
     # Finalize a one-time program payment when Stripe confirms the intent. This
