@@ -5,6 +5,7 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
+use experimental 'defer';
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
@@ -86,8 +87,8 @@ subtest 'a failing signup part does not hide the child offers already made in re
         CREATE TRIGGER signup_refuse BEFORE UPDATE ON waitlist_entries
             FOR EACH ROW WHEN (OLD.family_member_id IS NULL) EXECUTE FUNCTION signup_refuse();
         SQL
+    defer { $db->query('DROP TRIGGER IF EXISTS signup_refuse ON waitlist_entries; DROP FUNCTION IF EXISTS signup_refuse()') }
     my $r = sweep();
-    $db->query('DROP TRIGGER signup_refuse ON waitlist_entries; DROP FUNCTION signup_refuse()');
     is scalar( $r->{offered}{registry}->@* ), 1, 'the child offer is reported';
     is_deeply $r->{tenants_skipped}, [], 'registry is not reported as skipped';
     ok( ( grep { $_ eq 'registry' } $r->{tenants_covered}->@* ), 'it is covered' );

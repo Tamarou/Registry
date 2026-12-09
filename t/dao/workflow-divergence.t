@@ -3,6 +3,7 @@
 # ABOUTME: slug, step order, step class and template (name and exact content), as committable Markdown.
 use 5.42.0;
 use warnings;
+use experimental 'defer';
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
@@ -208,6 +209,7 @@ subtest 'the command reads on a connection whose every transaction is read-only'
         ALTER TABLE workflows RENAME TO workflows_held;
         CREATE VIEW workflows AS SELECT * FROM workflows_held WHERE div_read_write();
         SQL
+    defer { in_tenant( $slug, 'DROP VIEW IF EXISTS workflows; ALTER TABLE IF EXISTS workflows_held RENAME TO workflows' ) }
     my $log = sub { $db->query("SELECT count(*) FROM $slug.div_read_log")->array->[0] };
 
     Registry::WorkflowDivergence::report($db);
@@ -224,7 +226,6 @@ subtest 'the command reads on a connection whose every transaction is read-only'
     is $log->(), 0, 'the command wrote nothing';
     like section( $out, $slug ), qr/^- error: .*read-only transaction/m, 'because its connection refused the write';
 
-    in_tenant( $slug, 'DROP VIEW workflows; ALTER TABLE workflows_held RENAME TO workflows' );
 };
 
 subtest 'missing tenant schema reported not fatal' => sub {

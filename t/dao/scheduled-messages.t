@@ -5,6 +5,7 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
+use experimental 'defer';
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
@@ -112,13 +113,13 @@ subtest 'sending claims first: pending never counts a message twice' => sub {
         END $$;
         CREATE TRIGGER sm_look AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sm_look();
         SQL
+    defer { $studio->query('DROP TRIGGER IF EXISTS sm_look ON notifications; DROP FUNCTION IF EXISTS sm_look(); DROP TABLE IF EXISTS sm_seen') }
     ok $m->send_scheduled_message($studio), 'sent';
     my $seen = $studio->query('SELECT same_tx, claimed, scheduled_unsent FROM sm_seen')->hashes->to_array;
     is scalar @$seen, 4, 'each of the 4 email rows was looked at as it was written';
     is_deeply [ grep { !$_->{same_tx} || !$_->{claimed} || $_->{scheduled_unsent} } @$seen ], [],
         'inside the transaction the claim is already made, so the message holds its 4 once, not 8';
     is remaining(), $before, 'and after it, as 4 queued rows now sent';
-    $studio->query('DROP TRIGGER sm_look ON notifications; DROP FUNCTION sm_look(); DROP TABLE sm_seen');
 };
 
 subtest 'a failure before commit leaves the message unsent and unmarked' => sub {
@@ -130,12 +131,12 @@ subtest 'a failure before commit leaves the message unsent and unmarked' => sub 
         BEGIN RAISE EXCEPTION 'boom'; END $$;
         CREATE TRIGGER sm_refuse BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sm_refuse();
         SQL
+    defer { $studio->query('DROP TRIGGER IF EXISTS sm_refuse ON notifications; DROP FUNCTION IF EXISTS sm_refuse()') }
     my @warned;
     local $SIG{__WARN__} = sub { push @warned, @_ };
     ok !$m->send_scheduled_message($studio), 'returns 0';
     like "@warned", qr/boom/, 'and says why';
     ok !defined reload($m)->sent_at, 'sent_at is still unset, so the next run tries again';
-    $studio->query('DROP TRIGGER sm_refuse ON notifications; DROP FUNCTION sm_refuse()');
 };
 
 subtest 'a sent message cannot be cancelled' => sub {
