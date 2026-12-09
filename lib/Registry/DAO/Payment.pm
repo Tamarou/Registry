@@ -98,6 +98,8 @@ field $_stripe_client = undef;
     # Platform revenue share, collected at charge time as a Stripe application
     # fee on the destination charge. The fraction is resolved from the tenant's
     # plan by the caller. Integer cents, rounded half to even (ruling 7c).
+    # Not for instalment schedules: Stripe computes and rounds those fees
+    # itself, half up, and Registry records what each invoice reports (ADR 005).
     # Computed in integers: the rate as whole basis points (plans are saved to
     # at most 4 decimals), so a half cent is exactly a half cent.
     sub application_fee_cents ($amount_cents, $fraction) {

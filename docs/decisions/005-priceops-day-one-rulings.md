@@ -98,6 +98,15 @@ the nearest even cent (32.5 ¢ becomes 32 ¢, 37.5 ¢ becomes 38 ¢). The displa
 fee, Stripe's `application_fee_amount` and the recorded fee all use that one
 number. A test pins exact-half cases.
 
+*Exception (perigrin, 2026-12-09): instalment schedules.* A subscription
+schedule sends Stripe only `application_fee_percent`, and Stripe computes each
+invoice's fee itself, rounding an exact half up (2.5% of 980 ¢ is 25 ¢, not
+24 ¢; seen live in CI). Instalment fees therefore follow Stripe: Registry
+records the `application_fee_amount` each paid invoice reports and computes
+none of its own. One-time charges, where Registry sets the amount, stay half to
+even. `t/stripe-live/schedule-fee-rounding.t` pins Stripe's half-up behaviour,
+so a change at Stripe shows up in CI.
+
 ## Refunds (step 7)
 
 **8a. A full refund after a partial one.** "Yes, capped (Recommended)".
