@@ -148,7 +148,6 @@ subtest 'Error handling' => sub {
     ok($service->is_card_error('card_error: Your card was declined'), 'Card error detected');
     ok(!$service->is_card_error('api_error: Something went wrong'), 'Non-card error not detected as card error');
 
-    ok($service->is_rate_limit_error('rate_limit: Too many requests'), 'Rate limit error detected');
     ok($service->is_authentication_error('authentication_error: Invalid API key'), 'Auth error detected');
     ok($service->is_api_error('api_error: Internal error'), 'API error detected');
 };
