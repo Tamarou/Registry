@@ -2199,11 +2199,12 @@ SQL
         # distinction the runbook and Leg 3 both read.
         return $row if $row->{refund_owed_cents};
 
-        # An unresolved manual-review flag holds the row in refund_pending even
-        # with nothing computable left owed. That flag means a share this code
-        # could not work out -- refunding the children it COULD work out does
-        # not discharge it, and the runbook finds these rows by
-        # status = 'refund_pending'. Moving the status here would hide an
+        # An unresolved manual-review flag holds the status even with nothing
+        # computable left owed. That flag means a share this code could not
+        # work out -- refunding the children it COULD work out does not
+        # discharge it. The runbook finds these rows by the flag (and by
+        # refund_owed_cents), never by status: refund_pending is a refund
+        # pending with Stripe. Moving the status here would still hide an
         # obligation nobody has decided about.
         #
         # The old code deleted the flag on discharge. Its stated reason was
@@ -2214,14 +2215,17 @@ SQL
         my $now = $row->{refunded_cents} >= $row->{amount_cents}
             ? 'refunded' : 'partially_refunded';
         # Assigned only if the row actually moved. The UPDATE is triple-guarded
-        # -- an unresolved manual-review flag deliberately holds the row in
-        # refund_pending -- and an unconditional assignment made the object
+        # -- an unresolved manual-review flag deliberately holds the row's
+        # status -- and an unconditional assignment made the object
         # claim a status the row had refused. That object is reused across the
         # caller's loop, and refund_async gates on this in-memory $status.
+        # Not while another refund of it is pending: that keeps refund_pending,
+        # and its settling decides from the money then.
         my $moved = $db->query( <<'SQL', $now, $id )->rows;
             UPDATE payments SET status = ?
-             WHERE id = ? AND status = 'refund_pending'
+             WHERE id = ? AND status IN ('completed', 'partially_refunded', 'refund_pending')
                AND COALESCE(jsonb_array_length(metadata->'refund_manual_review'), 0) = 0
+               AND COALESCE(metadata->'pending_refunds', '{}'::jsonb) = '{}'::jsonb
 SQL
         $status = $now if $moved;
         return $row;
@@ -2566,12 +2570,25 @@ SQL
                           || jsonb_build_object(?::text, ?::jsonb))
                       ELSE '{}'::jsonb END,
                    status = CASE
-                       WHEN ?::boolean THEN status
-                       -- A debt recorded between refund_async's check and this
-                       -- write must not be buried under a terminal status. The
-                       -- pre-flight read cannot be atomic with the Stripe call,
-                       -- so the write re-checks.
-                       WHEN refund_owed_cents > 0 THEN status
+                       -- This refund, or another, is pending with Stripe: the
+                       -- payment says so, whatever it was before.
+                       WHEN ?::boolean
+                         OR (COALESCE(metadata->'pending_refunds', '{}'::jsonb) - ?::text) <> '{}'::jsonb
+                           THEN CASE WHEN status IN ('completed', 'partially_refunded', 'refund_pending')
+                                     THEN 'refund_pending' ELSE status END
+                       -- An increment's status is settle_refund_increment's, and a
+                       -- debt recorded between refund_async's check and this write
+                       -- must not be buried under a terminal status (the pre-flight
+                       -- read cannot be atomic with the Stripe call, so the write
+                       -- re-checks). Neither moves the status, except off
+                       -- refund_pending, which only a pending refund puts it on:
+                       -- there the money decides.
+                       WHEN ?::boolean OR refund_owed_cents > 0
+                           THEN CASE WHEN status = 'refund_pending' THEN
+                                     CASE WHEN refunded_cents >= amount_cents THEN 'refunded'
+                                          WHEN refunded_cents > 0 THEN 'partially_refunded'
+                                          ELSE 'completed' END
+                                     ELSE status END
                        WHEN refunded_cents + ?::integer >= amount_cents THEN 'refunded'
                        ELSE 'partially_refunded' END,
                    refunded_cents = CASE
@@ -2594,7 +2611,7 @@ SQL
         }), $hold, $refund->{id}, $key,
             $in_flight, $refund->{id},
             encode_json({ key => $key, cents => $refund_cents, reason => $reason }),
-            $hold, $refund_cents, $hold, $refund_cents,
+            $in_flight, $refund->{id}, $hold, $refund_cents, $hold, $refund_cents,
             $id, $refund->{id} );
 
         # Refresh the in-memory status for the direct path. refund_async gates

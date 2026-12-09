@@ -100,7 +100,7 @@ subtest 'a failed refund leaves the debt for the runbook' => sub {
 
     is reload($payment)->refund_owed_cents, 10000,
         'the debt survives a failed refund so the runbook can find it';
-    is reload($payment)->status, 'refund_pending', 'and the row stays refund_pending';
+    is reload($payment)->status, 'completed', 'and the row stays completed, the debt being the marker';
 };
 
 done_testing;

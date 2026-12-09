@@ -602,12 +602,17 @@ every refund (ADR 003).
   (`Registry::DAO::Payment::application_fee_cents`: 32.5 ¢ is 32 ¢, 37.5 ¢ is
   38 ¢). A fee that rounds to 0 is not sent at all, never as 0.
 
-### Clearing a stranded `refund_pending` payment
+### Clearing a stranded refund debt
 
-`refund_pending` means Registry owes a refund, on the seller's account, that it
-has not yet issued, and
-the refund call itself failed after the settlement transaction had already
-committed. Two different things put a row here, and they leave DIFFERENT
+A **refund debt** is a refund Registry owes, on the seller's account, that it
+has not yet issued, because the refund call itself failed after the settlement
+transaction had already committed. The payment carries it as
+`refund_owed_cents > 0` (or an unresolved `metadata.refund_manual_review`
+flag), and its `status` is whatever the money says (`completed`,
+`partially_refunded`). It is **not** `refund_pending`: a payment's status reads
+`refund_pending` only while a refund of it is pending with Stripe
+(`metadata.pending_refunds` holds it), which needs no one until Stripe answers.
+Two different things put a debt on a row, and they leave DIFFERENT
 enrollment state behind:
 
 - **The seat was gone.** A capacity re-check at capture found the child's seat
@@ -639,9 +644,9 @@ take them out of it.
 
 **No rows at all is a third case**, and it means the share could not be
 computed: the marker is written only once the debt it stands for resolves, so an
-unresolvable share leaves the payment `refund_pending` with nothing recorded
-against it. Such a row always carries `metadata.refund_manual_review`, which is
-why Step 1 searches on that as well as on status. Treat it as the manual-review
+unresolvable share leaves the payment with nothing recorded against it. Such a
+row always carries `metadata.refund_manual_review`, which is why Step 1
+searches on it. Treat it as the manual-review
 path below -- decide the amount by hand -- and expect `refund_owed_cents` to be
 0 rather than the share you are about to send. It is deliberately still
 retryable: fix the underlying line item and the next delivery settles it
@@ -672,17 +677,22 @@ psql $DATABASE_URL -c \
           metadata->>'stripe_account_id' AS account,
           stripe_payment_intent_id, completed_at
      FROM \"<sacp-slug>\".payments
-    WHERE status = 'refund_pending'
+    WHERE refund_owed_cents > 0
        OR jsonb_array_length(COALESCE(metadata->'refund_manual_review', '[]'::jsonb)) > 0
        OR metadata ? 'refund_last_failure'
+       OR (status = 'refund_pending'
+           AND COALESCE(metadata->'pending_refunds', '{}'::jsonb) = '{}'::jsonb)
     ORDER BY completed_at"
 ```
 
 The second predicate matters: a debt that could not be recorded at all -- a
 share the code could not compute, or one on a row that had already reached a
-terminal refund status -- is flagged in `metadata.refund_manual_review` without
-moving the status. Searching on status alone misses exactly the rows nobody else
-is going to catch.
+terminal refund status -- is flagged in `metadata.refund_manual_review` with
+`refund_owed_cents` at zero. Searching on the amount alone misses exactly the
+rows nobody else is going to catch. The last predicate is a row whose status
+says a refund is pending while none is held: an old debt marked by status, or a
+status gone wrong. A `refund_pending` row that does hold a pending refund is
+not in this query; Stripe's `refund.updated` settles it.
 
 `refund_owed_cents` is what is still owed and `refunded_cents` is what has
 already gone back. `refund_increments` is the authority for **what to send**: a
@@ -718,8 +728,8 @@ through `refund.updated`. It is classified `unknown`; that refund moved no
 money, but run Step 2 anyway before sending another.
 
 **A drop's refund is not a capacity increment: Steps 3 and 4 do not apply to
-it.** A drop has no increment, its row is usually `completed` rather than
-`refund_pending` (the last predicate above is what lists it), and Step 3's
+it.** A drop has no increment, its row has no `refund_owed_cents` (a failure record
+or its enrollment's `refund_status` is what lists it), and Step 3's
 `refund:capacity:...` key would not match the drop's own. Run Step 2 first.
 Then retry by resubmitting the drop's refund step, which reuses the key
 `refund:drop:<payment_id>:<enrollment_id>`, so Stripe returns the earlier refund
@@ -759,9 +769,9 @@ for different actions:
   plan above 100 produces one. Fix the plan as well as the refund, or it will
   keep happening. Do not simply refund the negative number.
 
-Such a row stays `refund_pending` even when
-`refund_owed_cents` is zero and every increment is settled, deliberately: that
-is the only way it stays in this query's results until someone acts on it.
+Such a row stays in this query's results, and keeps its status, even when
+`refund_owed_cents` is zero and every increment is settled, deliberately: the
+flag is the only thing that keeps it here until someone acts on it.
 
 #### Step 2: List refunds before issuing one
 
@@ -901,9 +911,11 @@ psql $DATABASE_URL -c \
   "UPDATE \"<sacp-slug>\".payments
       SET status = CASE WHEN refunded_cents >= amount_cents
                         THEN 'refunded' ELSE 'partially_refunded' END
-    WHERE id = '<payment_id>' AND status = 'refund_pending'
+    WHERE id = '<payment_id>'
+      AND status IN ('completed', 'partially_refunded', 'refund_pending')
       AND refund_owed_cents = 0
-      AND COALESCE(jsonb_array_length(metadata->'refund_manual_review'), 0) = 0"
+      AND COALESCE(jsonb_array_length(metadata->'refund_manual_review'), 0) = 0
+      AND COALESCE(metadata->'pending_refunds', '{}'::jsonb) = '{}'::jsonb"
 ```
 
 The status is **derived, not typed**. Writing the literal `refunded` here is
@@ -926,11 +938,11 @@ concurrency:
 
 #### Step 5: Resolve a manual-review flag
 
-A row with `refund_manual_review` set stays `refund_pending` even when
+A row with `refund_manual_review` set keeps its status even when
 `refund_owed_cents` is zero and every increment is settled. That is deliberate
--- it is the only thing keeping the row in Step 1's results until a human has
-decided about the share the code could not compute -- but it means **the row has
-no exit until you provide one.** Nothing in the code clears this flag.
+-- the flag is the only thing keeping the row in Step 1's results until a human
+has decided about the share the code could not compute -- but it means **the row
+has no exit until you provide one.** Nothing in the code clears this flag.
 
 Work out what is actually owed for each entry in the array. If money is owed,
 record it as a normal debt and settle it through Steps 2-4:
@@ -938,8 +950,7 @@ record it as a normal debt and settle it through Steps 2-4:
 ```bash
 psql $DATABASE_URL -c \
   "UPDATE \"<sacp-slug>\".payments
-      SET status            = 'refund_pending',
-          refund_seq        = refund_seq + 1,
+      SET refund_seq        = refund_seq + 1,
           refund_owed_cents = refund_owed_cents + <cents>,
           refund_increments = refund_increments || jsonb_build_object(
               'seq', refund_seq + 1, 'cents', <cents>,
@@ -948,15 +959,13 @@ psql $DATABASE_URL -c \
       AND amount_cents > refund_owed_cents + refunded_cents"
 ```
 
-> **`status = 'refund_pending'` is not optional.** The debt writer (retired with
-> the enrollment code; the runbook still reads what it left) set it unconditionally, and everything downstream depends on it: Step 4's
-> settle and status statements are both guarded on `status = 'refund_pending'`,
-> and `_refundable_status` is `completed|refund_pending`, so a debt recorded on
-> a row left `refunded` or `partially_refunded` is **invisible to every
-> automated retry** — the webhook redelivery and the parent-return path both
-> die inside their always-2xx catch, silently, forever. You would also finish
-> with `refunded_cents = amount_cents` under a `partially_refunded` status,
-> which is the ledger distinction Leg 3 reads, inverted.
+> **Leave `status` alone.** The debt is `refund_owed_cents`, which Step 1 and
+> `Registry::DAO::Tenant::unpaid_obligations` read. `_refundable_status` admits
+> `completed`, `partially_refunded` and `refund_pending`, so the automated
+> retries (the webhook redelivery and the parent-return path) still reach a row
+> in any of them; only a row already `refunded` is out of reach, and its debt is
+> then invisible to them. Do not write `refund_pending` here: it would tell the
+> next reader a refund is pending with Stripe, and nothing is.
 >
 > This matters because the row it applies to is one the code itself produces:
 > `flag_refund_manual_review` writes the flag on a terminal row deliberately,
@@ -993,7 +1002,8 @@ nothing else remembers a human looked at it.
 move the status; nothing in the code does either, because
 `settle_refund_increment` deliberately refuses to move a row while a flag is
 set, and by the time you clear it there are no increments left to settle. A row
-left here sits in Step 1's results forever with nothing owed and nothing to do.
+left here leaves Step 1's results, but its status still disagrees with its
+money.
 
 If the recording statement reports zero rows, check the status before assuming
 a mistake. `flag_refund_manual_review` deliberately leaves a terminal row
@@ -1015,15 +1025,15 @@ classifiers that read this column:
 | Classifier | Statuses | What it decides |
 |---|---|---|
 | `_money_has_moved` | `completed`, `refunded`, `partially_refunded`, `refund_pending` | whether a delivery may re-complete the row |
-| `_refundable_status` | `completed`, `refund_pending` | whether a refund may be issued at all |
+| `_refundable_status` | `completed`, `partially_refunded`, `refund_pending` | whether a refund may be issued at all |
 | `_money_returned` | `refunded`, `partially_refunded` | whether any further seat may be granted |
 
 Writing an unknown status does two bad things at once: the row is locked out
 of every future refund, *and* the next Stripe redelivery sees an unsettled
 payment and re-completes it.
 
-Leave a failed refund as `refund_pending` with the obligation intact, and
-record the failure **outside** the status column -- on the ticket, not on the
+Leave a failed refund's debt intact (`refund_owed_cents` still owed, status
+unchanged), and record the failure **outside** the status column -- on the ticket, not on the
 row. The status column is load-bearing for three classifiers; a note is not.
 
 > **Step 4 has a consequence worth knowing.** Setting a row to `refunded` or
@@ -1031,7 +1041,7 @@ row. The status column is load-bearing for three classifiers; a note is not.
 > money went back for good. That is the intended state for a cart whose money
 > went back, and it is why step 4 comes only
 > after a `succeeded` refund is confirmed. Do not use those statuses to park a
-> row you are still working on; leave it `refund_pending`.
+> row you are still working on; leave its status alone.
 
 ### Charge idempotency
 

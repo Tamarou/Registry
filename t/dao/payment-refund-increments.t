@@ -29,7 +29,7 @@ my $parent = $dao->create(User => {
 
 sub a_payment ($cents = 20000) {
     Registry::DAO::Payment->create($db, {
-        user_id => $parent->id, amount_cents => $cents, status => 'pending',
+        user_id => $parent->id, amount_cents => $cents, status => 'completed',
         metadata => { enrollment_items => [], tenant_slug => undef } });
 }
 
@@ -76,7 +76,8 @@ subtest 'settling one increment leaves the others owed and retryable' => sub {
 subtest 'settling the last increment clears the debt and the status' => sub {
     my $p = a_payment();
     owe_increment( $db, $p, 5000 );
-    is row_of($p)->{status}, 'refund_pending', 'a debt marks the row';
+    is row_of($p)->{status}, 'completed', 'a debt is refund_owed_cents, not a status';
+    is row_of($p)->{refund_owed_cents}, 5000, 'it marks the row';
 
     $p->settle_refund_increment( $db, 1, { id => 're_one' } );
 
@@ -176,8 +177,8 @@ subtest 'a direct refund while a debt is outstanding never reaches Stripe' => su
     my $r = row_of($p);
     is $r->{refund_owed_cents}, 6600, 'the debt is untouched';
     is $r->{refunded_cents}, 0, 'nothing is recorded as returned';
-    is $r->{status}, 'refund_pending',
-        'and the row stays where the runbook and _refundable_status can see it';
+    is $r->{status}, 'completed',
+        'and the row stays refundable, and the runbook finds it by what is owed';
 };
 
 # A settle must never violate a CHECK: that throw lands after Stripe has paid,
