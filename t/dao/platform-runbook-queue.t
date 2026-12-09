@@ -46,17 +46,16 @@ sub a_payment ( %col ) {
 # 1. Money still owed. refund_owed_cents is what is LEFT owed -- settling
 #    decrements it -- so a non-zero value is an outstanding debt.
 my $owed = a_payment(
-    status            => 'refund_pending',
+    status            => 'completed',
     refund_owed_cents => 4000,
     refunded_cents    => 1000,
 );
 
 # 2. Nothing computable left owed, but an unresolved manual-review flag holds
-#    the row. Payment.pm:1356 is explicit that these are the runbook's rows and
-#    that it finds them BY STATUS -- a reader keyed on refund_owed_cents alone
-#    would miss exactly the rows nobody has decided about.
+#    the row. A reader keyed on refund_owed_cents alone would miss exactly the
+#    rows nobody has decided about; the flag, not the status, finds them.
 my $undecided = a_payment(
-    status            => 'refund_pending',
+    status            => 'completed',
     refund_owed_cents => 0,
     # A plain hashref: Payment->create wraps metadata in -json itself, so
     # wrapping it here lands a literal "-json" key inside the stored JSON.
@@ -76,6 +75,18 @@ my $settled = a_payment(
 
 # 4. An ordinary completed charge with no obligation at all.
 my $clean = a_payment( status => 'completed' );
+
+# 5. A refund pending with Stripe: refund_pending is its status, and nobody has
+#    anything to do until Stripe answers.
+my $in_flight = a_payment(
+    status   => 'refund_pending',
+    metadata => { enrollment_items => [], pending_refunds => {
+        re_rb_1 => { key => 'refund:test:1', cents => 4000, reason => 'requested_by_customer' } } },
+);
+
+# 6. refund_pending with nothing pending behind it, and nothing owed: a debt the
+#    old status marker left, or a status gone wrong. A person has to look.
+my $stranded = a_payment( status => 'refund_pending' );
 
 subtest 'a debt still owed is found, with what is outstanding' => sub {
     my $q = Registry::DAO::Tenant->unpaid_obligations($db);
@@ -100,6 +111,14 @@ subtest 'a row nobody has decided about is found too' => sub {
         'but a share nobody could work out is counted, which is why it is here';
 };
 
+subtest 'refund_pending is a pending refund, not a debt, unless nothing is pending' => sub {
+    my $q = Registry::DAO::Tenant->unpaid_obligations($db);
+    my %by_id = map { $_->{payment_id} => $_ } @{ $q->{payments} };
+
+    ok !$by_id{ $in_flight->id }, 'a refund pending with Stripe is not a runbook row';
+    ok $by_id{ $stranded->id }, 'refund_pending with no pending refund and no debt is';
+};
+
 subtest 'settled and clean payments are not in the queue' => sub {
     my $q = Registry::DAO::Tenant->unpaid_obligations($db);
     my %by_id = map { $_->{payment_id} => $_ } @{ $q->{payments} };
@@ -112,8 +131,8 @@ subtest 'the queue totals what is owed, so it can be read at a glance' => sub {
     my $q = Registry::DAO::Tenant->unpaid_obligations($db);
 
     is $q->{owed_cents}, 4000, 'the total still owed across every tenant';
-    is scalar @{ $q->{payments} }, 2,
-        'two rows need a human: one owed money, one undecided';
+    is scalar @{ $q->{payments} }, 3,
+        'three rows need a human: one owed money, one undecided, one refund_pending for nothing';
 };
 
 subtest 'a tenant whose schema cannot be read is named, not skipped silently' => sub {
@@ -144,7 +163,7 @@ sub a_platform_payment ( %col ) {
 
 subtest 'an unpaid obligation on a platform payment is in the queue' => sub {
     my $platform_owed = a_platform_payment(
-        status => 'refund_pending', refund_owed_cents => 2500, refunded_cents => 0 );
+        status => 'completed', refund_owed_cents => 2500, refunded_cents => 0 );
 
     my %by_id = map { $_->{payment_id} => $_ }
         @{ Registry::DAO::Tenant->unpaid_obligations($db)->{payments} };
@@ -156,7 +175,7 @@ subtest 'an unpaid obligation on a platform payment is in the queue' => sub {
 
 subtest 'a platform obligation is listed once and a paid one not at all' => sub {
     my $owing = a_platform_payment(
-        status => 'refund_pending', refund_owed_cents => 900, refunded_cents => 0 );
+        status => 'completed', refund_owed_cents => 900, refunded_cents => 0 );
     my $paid = a_platform_payment(
         status => 'refunded', refund_owed_cents => 0, refunded_cents => 10000 );
 

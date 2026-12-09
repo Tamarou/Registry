@@ -10,7 +10,7 @@ use Mojo::JSON qw( encode_json );
 our @EXPORT_OK = qw( owe_increment );
 
 # Appends one unsettled increment of $cents to the payment's debt, clamped to
-# what the charge has left, and marks the row refund_pending. Returns the
+# what the charge has left, and leaves the status alone: a debt is refund_owed_cents, not a status. Returns the
 # increment's seq, or nothing when the charge has no headroom left.
 sub owe_increment ( $db, $payment, $cents, $children = [] ) {
     $db = $db->db if $db isa Registry::DAO;
@@ -24,8 +24,7 @@ sub owe_increment ( $db, $payment, $cents, $children = [] ) {
                    'cents',      LEAST(
                        ?::integer, amount_cents - refund_owed_cents - refunded_cents),
                    'children',   ?::jsonb,
-                   'settled_at', NULL ),
-               status = 'refund_pending'
+                   'settled_at', NULL )
          WHERE id = ?
            AND amount_cents > refund_owed_cents + refunded_cents
      RETURNING refund_seq

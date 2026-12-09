@@ -185,3 +185,44 @@ subtest 'charge lookup failure leaves event unclaimed' => sub {
         charge => 'ch_feeref_retry', amount_refunded => 250 )->status_is(200);
     is refunded_cents( $A, $id ), 250, "Stripe's redelivery is recorded";
 };
+
+sub stripe_calls_since ( $n ) { scalar( @lookups ) - $n }
+
+subtest 'a charge id that is not ch_ plus alphanumerics makes no Stripe call' => sub {
+    my $id = completed_payment( $A, 'pi_feeref_badcharge' );
+    for my $bad ( '../x', "ch_a/../b", 'ch_', "ch_\n1", 'pi_feeref_badcharge' ) {
+        my $before = @lookups;
+        @logs = ();
+        fee_refunded( id => "evt_feeref_bad_" . length($bad) . "_$$", account => $A->{account},
+            charge => $bad, amount_refunded => 250 )->status_is(200);
+        is stripe_calls_since($before), 0, 'no charge lookup';
+        ok( ( grep { $_->[1] =~ /charge/ && $_->[1] !~ /[^\x20-\x7e]/ } @logs ), 'logged, escaped' );
+        ok !claimed( "evt_feeref_bad_" . length($bad) . "_$$" ), 'not claimed';
+    }
+    is refunded_cents( $A, $id ), undef, 'nothing recorded';
+};
+
+subtest 'an amount_refunded that is not a whole number of cents changes nothing' => sub {
+    my $id = completed_payment( $A, 'pi_feeref_badamount' );
+    $CHARGES{ch_feeref_badamount} = { id => 'ch_feeref_badamount', payment_intent => 'pi_feeref_badamount' };
+    my $n = 0;
+    for my $bad ( 1.5, -5, 'lots', undef, [100], 99999999999 ) {
+        fee_refunded( id => "evt_feeref_badamt_" . ++$n . "_$$", account => $A->{account},
+            charge => 'ch_feeref_badamount', amount_refunded => $bad )->status_is(200);
+        is refunded_cents( $A, $id ), undef, 'nothing recorded for ' . ( $bad // 'undef' );
+    }
+};
+
+subtest 'an intent shared by two rows rolls the update back and logs an error' => sub {
+    my $one = completed_payment( $A, 'pi_feeref_twice' );
+    my $two = completed_payment( $A, 'pi_feeref_twice' );
+    $CHARGES{ch_feeref_twice} = { id => 'ch_feeref_twice', payment_intent => 'pi_feeref_twice' };
+    @logs = ();
+
+    fee_refunded( id => 'evt_feeref_twice', account => $A->{account},
+        charge => 'ch_feeref_twice', amount_refunded => 250 )->status_is(500);
+    is refunded_cents( $A, $one ), undef, 'first row untouched';
+    is refunded_cents( $A, $two ), undef, 'second row untouched';
+    ok !claimed('evt_feeref_twice'), 'the claim rolled back too';
+    ok( ( grep { $_->[0] eq 'error' && $_->[1] =~ /pi_feeref_twice/ } @logs ), 'an error is logged' );
+};

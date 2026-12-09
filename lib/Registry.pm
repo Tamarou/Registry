@@ -11,6 +11,7 @@ use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
 use Registry::Job::ExpireEntitlements;
+use Registry::Job::HeldRefunds;
 use Registry::Job::InstalmentReconcile;
 use Registry::Job::MeterBillingSetup;
 use Registry::Job::ReportMeterEvents;
@@ -193,6 +194,7 @@ class Registry :isa(Mojolicious) {
         Registry::Job::ContinueWorkflowRun->register($self);
         Registry::Job::DomainVerification->register($self);
         Registry::Job::ExpireEntitlements->register($self);
+        Registry::Job::HeldRefunds->register($self);
         Registry::Job::InstalmentReconcile->register($self);
         Registry::Job::InstalmentSchedule->register($self);
         Registry::Job::MeterBillingSetup->register($self);

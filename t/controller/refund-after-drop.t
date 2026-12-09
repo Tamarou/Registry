@@ -255,6 +255,16 @@ subtest 'the refund of an instalment paid after a drop is a queued job' => sub {
     is $jobs->('finished'), 1, 'and finishes';
 };
 
+subtest 'a retried job finds its instalment awaiting a pending refund and finishes' => sub {
+    my $s = setup();
+    dropped($s);
+    my $row = $s->{rows}[0];
+    $db->query( q{UPDATE payments SET status = 'refund_pending', stripe_payment_intent_id = ? WHERE id = ?}, "pi_held_$s->{eid}", $row );
+    my $id = $t->app->minion->enqueue( refund_paid_after_drop => [ $row, $slug ], { attempts => 3 } );
+    with_stripe( sub { $t->app->minion->perform_jobs_in_foreground( { id => $id } ) } );
+    is $t->app->minion->job($id)->info->{state}, 'finished', 'a payment a pending refund is held on is recorded as paid';
+};
+
 subtest 'a refund the job cannot make on its last attempt tells the admins' => sub {
     my $s = setup();
     dropped($s);

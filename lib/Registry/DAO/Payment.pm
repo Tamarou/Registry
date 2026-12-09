@@ -1513,26 +1513,79 @@ field $_stripe_client = undef;
     # How many payments in schema $slug hold refund $refund_id as pending.
     sub count_holding_pending_refund_in ( $class, $db, $slug, $refund_id ) {
         return $db->query(
-            sprintf( q{SELECT 1 FROM %s.payments WHERE metadata->'pending_refunds'->?::text IS NOT NULL},
+            sprintf( q{SELECT 1 FROM %s.payments WHERE (metadata->'pending_refunds') \? ?::text},
                 $db->dbh->quote_identifier($slug) ), $refund_id )->rows;
     }
 
     # { id } of the payment holding refund $refund_id as pending, or undef.
     sub holding_pending_refund ( $class, $db, $refund_id ) {
         return $db->query(
-            q{SELECT id FROM payments WHERE metadata->'pending_refunds'->?::text IS NOT NULL},
+            q{SELECT id FROM payments WHERE (metadata->'pending_refunds') \? ?::text},
             $refund_id )->hash;
+    }
+
+    # The refunds held as pending for longer than $hours, as { payment_id,
+    # refund_id, account }; account is the seller account the payment was
+    # charged on. A hold from before held_at was recorded counts as old.
+    sub held_refunds_older_than ( $class, $db, $hours ) {
+        return $db->query( q{
+            SELECT p.id AS payment_id, h.key AS refund_id, p.metadata->>'stripe_account_id' AS account
+              FROM payments p, jsonb_each(p.metadata->'pending_refunds') h
+             WHERE COALESCE((h.value->>'held_at')::bigint, 0) < extract(epoch FROM now()) - ?::int * 3600
+             ORDER BY p.created_at, h.key
+        }, $hours )->hashes->to_array;
+    }
+
+    # Settles Stripe's refund object $refund if a payment here holds it as pending,
+    # in the caller's transaction. The status it settled to, or nothing when it
+    # is not held or still pending. One that failed or was canceled alerts staff.
+    sub settle_held_refund ( $class, $db, $refund ) {
+        my $row     = $class->holding_pending_refund( $db, $refund->{id} ) or return;
+        my $payment = $class->find( $db, { id => $row->{id} } );
+        my $outcome = $payment->settle_pending_refund( $db, $refund ) // return;
+        $class->alert_refund_failed( $db, $row->{id}, $refund ) unless $outcome eq 'succeeded';
+        $class->_apply_settled_refund( $db, $payment, $refund ) if $outcome eq 'succeeded';
+        return $outcome;
+    }
+
+    # What a refund the webhook path applies does (ApplyStripeRefund): the
+    # entitlements the payment bought take the refund back, once per refund id,
+    # and a refunded one stops billing its instalments.
+    sub _apply_settled_refund ( $class, $db, $payment, $refund ) {
+        require Registry::DAO::Entitlement;
+        require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+        my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $refund->{amount} // '';
+        return unless $amount;
+        my $ended = Registry::DAO::Entitlement->take_back( $db, {
+            id => $refund->{id}, amount => $amount,
+            payment_intent => $refund->{payment_intent} // $payment->stripe_payment_intent_id,
+            ended_as => 'refunded', noun => 'refund', asked => ( $refund->{metadata} // {} )->{entitlement_id} } );
+        Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $_ ) for @$ended;
+    }
+
+    sub alert_refund_failed ( $class, $db, $payment_id, $refund ) {
+        require Registry::DAO::Notification;
+        Registry::DAO::Notification->alert_admins( $db,
+            'A refund did not go through',
+            "Stripe refund $refund->{id} for payment $payment_id was "
+          . "$refund->{status}, so no money went back. The refund is still "
+          . 'owed; issue it again or settle it with the family.',
+            { payment_id => $payment_id, refund_id => $refund->{id} } );
     }
 
     # Records that $amount of the platform fee on intent $intent has gone
     # back; the highest amount reported wins. The number of rows changed.
+    # stripe_payment_intent_id is not unique, so a match of several rows dies
+    # for the caller's transaction to roll back: a fee is never written to all.
     sub record_platform_fee_refunded ( $class, $db, $intent, $amount ) {
-        return $db->query(
+        my $rows = $db->query(
             q{UPDATE payments
                  SET platform_fee_refunded_cents =
                      GREATEST(COALESCE(platform_fee_refunded_cents, 0), ?)
                WHERE stripe_payment_intent_id = ?},
             $amount, $intent )->rows;
+        die "payment intent $intent matches $rows payments; fee refund not recorded\n" if $rows > 1;
+        return $rows;
     }
 
     # Flatten canonical + caller metadata into Stripe bracket-notation pairs.
@@ -1760,14 +1813,18 @@ field $_stripe_client = undef;
 
     # Recorded before the intent is created, so a retry reuses this customer
     # rather than leaving a trail of them with one saved card each.
+    # The snapshot of the payer's email and name (_customer_params) was kept only
+    # so a retried create sends the same body; with the customer made it is no
+    # longer read, so it is not kept.
     method _remember_customer ($raw, $customer_id) {
         $raw->query( q{
             UPDATE payments
-               SET metadata = COALESCE(metadata, '{}'::jsonb)
+               SET metadata = ( COALESCE(metadata, '{}'::jsonb) - 'stripe_customer_details' )
                               || jsonb_build_object('stripe_customer_id', ?::text)
              WHERE id = ?
         }, $customer_id, $id );
         $metadata->{stripe_customer_id} = $customer_id;
+        delete $metadata->{stripe_customer_details};
 
         return $customer_id;
     }
@@ -1784,28 +1841,62 @@ field $_stripe_client = undef;
         };
     }
 
+    # Whether a failed create of an intent was refused by Stripe, which then made
+    # nothing, or ended unknown: a lost response, a timeout or a server error
+    # may still have made it. Unknown is the default -- a refusal is only what
+    # Stripe says in one of the error types that mean it did not act.
+    sub intent_create_outcome ( $class, $error ) {
+        # A concurrent duplicate of the same key (HTTP 409) is an
+        # invalid_request_error by type, but the first request is still running.
+        return 'unknown' if ( $error // '' ) =~ /\(idempotency_key_in_use\)/;
+        return ( $error // '' )
+            =~ /\AStripe (?:card_error|invalid_request_error|authentication_error|permission_error|rate_limit_error):/
+            ? 'refused' : 'unknown';
+    }
+
     # save for the same reason as _record_intent: a failure that the database
     # never learned about must not be swallowed on the way to the die below.
-    method _record_intent_failure ($db, $error) {
+    # $unsent: the error came from before any request was made, so Stripe made nothing.
+    method _record_intent_failure ($db, $error, $unsent = 0) {
+        # Only a refusal fails the row. After an unknown outcome the row stays
+        # as it is, so the retry is the same row under the same idempotency key
+        # and Stripe returns the intent it may have made rather than a second
+        # one nobody cancels. (Stripe keeps a key for 24 hours; a parent who
+        # never saw the first intent's client secret cannot confirm it later.)
+        #
         # A row whose money has moved is not failed by a later decline: the
         # webhook that captured it wins over an in-flight retry.
-        $self->_record_intent_failure_write( $db, $error );
+        $self->_record_intent_failure_write( $db, $error )
+            if $unsent || __CLASS__->intent_create_outcome($error) eq 'refused';
+
+        # The same key was retried with other parameters: Stripe refuses every
+        # retry until the key expires (24 hours), so staff are told rather than
+        # left to a row that quietly cannot be paid.
+        if ( !$unsent && ( $error // '' ) =~ /\AStripe idempotency_error:/ ) {
+            warn "payment $id: Stripe refused the retried create as a changed request under the same key: $error\n";
+            require Registry::DAO::Notification;
+            Registry::DAO::Notification->alert_admins( $db, 'A payment could not be started',
+                "Stripe will not accept payment $id again for 24 hours: its request changed after "
+              . 'it was first sent. The family can pay again from a new checkout.',
+                { payment_id => $id } );
+        }
         die "Failed to create payment intent: $error";
     }
 
     method create_payment_intent ($db, $args = {}) {
-        my $intent;
+        my ( $intent, $sent );
         try {
             # Blocking resolver here on purpose: this wrapper only runs where
             # no loop is running. The async path above uses the deferring one.
             my $customer_id =
               $self->saves_card ? $self->_stripe_customer_for($db) : undef;
-            $intent = $self->stripe_client->create_payment_intent(
-                $self->_intent_params( $db, $args, $customer_id )
-            );
+            my $client = $self->stripe_client;
+            my $params = $self->_intent_params( $db, $args, $customer_id );
+            $sent = 1;
+            $intent = $client->create_payment_intent($params);
         }
         catch ($e) {
-            $self->_record_intent_failure($db, $e);
+            $self->_record_intent_failure( $db, $e, !$sent );
         }
 
         return $self->_record_intent($db, $intent);
@@ -2195,11 +2286,12 @@ SQL
         # distinction the runbook and Leg 3 both read.
         return $row if $row->{refund_owed_cents};
 
-        # An unresolved manual-review flag holds the row in refund_pending even
-        # with nothing computable left owed. That flag means a share this code
-        # could not work out -- refunding the children it COULD work out does
-        # not discharge it, and the runbook finds these rows by
-        # status = 'refund_pending'. Moving the status here would hide an
+        # An unresolved manual-review flag holds the status even with nothing
+        # computable left owed. That flag means a share this code could not
+        # work out -- refunding the children it COULD work out does not
+        # discharge it. The runbook finds these rows by the flag (and by
+        # refund_owed_cents), never by status: refund_pending is a refund
+        # pending with Stripe. Moving the status here would still hide an
         # obligation nobody has decided about.
         #
         # The old code deleted the flag on discharge. Its stated reason was
@@ -2210,14 +2302,17 @@ SQL
         my $now = $row->{refunded_cents} >= $row->{amount_cents}
             ? 'refunded' : 'partially_refunded';
         # Assigned only if the row actually moved. The UPDATE is triple-guarded
-        # -- an unresolved manual-review flag deliberately holds the row in
-        # refund_pending -- and an unconditional assignment made the object
+        # -- an unresolved manual-review flag deliberately holds the row's
+        # status -- and an unconditional assignment made the object
         # claim a status the row had refused. That object is reused across the
         # caller's loop, and refund_async gates on this in-memory $status.
+        # Not while another refund of it is pending: that keeps refund_pending,
+        # and its settling decides from the money then.
         my $moved = $db->query( <<'SQL', $now, $id )->rows;
             UPDATE payments SET status = ?
-             WHERE id = ? AND status = 'refund_pending'
+             WHERE id = ? AND status IN ('completed', 'partially_refunded', 'refund_pending')
                AND COALESCE(jsonb_array_length(metadata->'refund_manual_review'), 0) = 0
+               AND COALESCE(metadata->'pending_refunds', '{}'::jsonb) = '{}'::jsonb
 SQL
         $status = $now if $moved;
         return $row;
@@ -2562,12 +2657,25 @@ SQL
                           || jsonb_build_object(?::text, ?::jsonb))
                       ELSE '{}'::jsonb END,
                    status = CASE
-                       WHEN ?::boolean THEN status
-                       -- A debt recorded between refund_async's check and this
-                       -- write must not be buried under a terminal status. The
-                       -- pre-flight read cannot be atomic with the Stripe call,
-                       -- so the write re-checks.
-                       WHEN refund_owed_cents > 0 THEN status
+                       -- This refund, or another, is pending with Stripe: the
+                       -- payment says so, whatever it was before.
+                       WHEN ?::boolean
+                         OR (COALESCE(metadata->'pending_refunds', '{}'::jsonb) - ?::text) <> '{}'::jsonb
+                           THEN CASE WHEN status IN ('completed', 'partially_refunded', 'refund_pending')
+                                     THEN 'refund_pending' ELSE status END
+                       -- An increment's status is settle_refund_increment's, and a
+                       -- debt recorded between refund_async's check and this write
+                       -- must not be buried under a terminal status (the pre-flight
+                       -- read cannot be atomic with the Stripe call, so the write
+                       -- re-checks). Neither moves the status, except off
+                       -- refund_pending, which only a pending refund puts it on:
+                       -- there the money decides.
+                       WHEN ?::boolean OR refund_owed_cents > 0
+                           THEN CASE WHEN status = 'refund_pending' THEN
+                                     CASE WHEN refunded_cents >= amount_cents THEN 'refunded'
+                                          WHEN refunded_cents > 0 THEN 'partially_refunded'
+                                          ELSE 'completed' END
+                                     ELSE status END
                        WHEN refunded_cents + ?::integer >= amount_cents THEN 'refunded'
                        ELSE 'partially_refunded' END,
                    refunded_cents = CASE
@@ -2589,8 +2697,8 @@ SQL
             refund_status       => $refund->{status},
         }), $hold, $refund->{id}, $key,
             $in_flight, $refund->{id},
-            encode_json({ key => $key, cents => $refund_cents, reason => $reason }),
-            $hold, $refund_cents, $hold, $refund_cents,
+            encode_json({ key => $key, cents => $refund_cents, reason => $reason, held_at => time }),
+            $in_flight, $refund->{id}, $hold, $refund_cents, $hold, $refund_cents,
             $id, $refund->{id} );
 
         # Refresh the in-memory status for the direct path. refund_async gates
@@ -2650,13 +2758,15 @@ SQL
             ? $self->_stripe_customer_async($db)
             : Mojo::Promise->resolve(undef);
 
+        my $sent;    # set once the request is on its way; an error before that made nothing at Stripe
         return $customer->then( sub ($customer_id) {
-            $self->stripe_client->create_payment_intent_async(
-                $self->_intent_params( $db, $args, $customer_id )
-            );
+            my $client = $self->stripe_client;
+            my $params = $self->_intent_params( $db, $args, $customer_id );
+            $sent = 1;
+            $client->create_payment_intent_async($params);
         } )->then(
             sub ($intent) { $self->_record_intent($db, $intent) },
-            sub ($error)  { $self->_record_intent_failure($db, $error) },
+            sub ($error)  { $self->_record_intent_failure( $db, $error, !$sent ) },
         );
     }
     

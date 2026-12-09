@@ -75,7 +75,7 @@ subtest 'recording an intent does not walk back a settled payment' => sub {
 subtest 'recording an intent failure does not fail a settled payment' => sub {
     my $stale = stale_after_settlement('completed');
 
-    eval { $stale->_record_intent_failure($db, 'card_declined'); 1 };
+    eval { $stale->_record_intent_failure($db, 'Stripe card_error: Your card was declined. (card_declined)'); 1 };
 
     is row_of($stale)->{status}, 'completed',
         'a captured payment is not marked failed by a later decline';
@@ -110,7 +110,7 @@ subtest 'a still-pending payment is unaffected by the guards' => sub {
         'a pending payment still records its intent';
 
     my $failing = a_payment('pending');
-    eval { $failing->_record_intent_failure($db, 'boom'); 1 };
+    eval { $failing->_record_intent_failure($db, 'Stripe card_error: Your card was declined. (card_declined)'); 1 };
     is row_of($failing)->{status}, 'failed',
         'and a pending payment still records a failure';
 

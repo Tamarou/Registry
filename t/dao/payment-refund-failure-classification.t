@@ -113,7 +113,7 @@ subtest 'pending refund is not recorded as completed' => sub {
     }
 
     my $row = $db->select('payments', '*', { id => $payment->id })->expand->hash;
-    is $row->{status}, 'completed', 'the payment is not marked refunded';
+    is $row->{status}, 'refund_pending', 'the payment is refund_pending, not refunded';
     is $row->{refunded_cents}, 0, 'nothing is recorded as returned';
     is $row->{metadata}{refund_id}, 're_pending', 'the refund is on record';
     is $row->{metadata}{refund_status}, 'pending', 'as pending';
