@@ -570,8 +570,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my ($step) = $run->next_step( $dao->db );
         die "No step found" unless $step;
 
-        die "Wrong step expected ${\$step->slug}"
-          unless $step->slug eq $self->param('step');
+        # A replay (back button, double submit) is sent to where the run is.
+        return $self->redirect_to( $self->url_for(
+            'workflow_step',
+            workflow => $self->param('workflow'),
+            run      => $run->id,
+            step     => $step->slug,
+        ) ) unless $step->slug eq $self->param('step');
 
         my $data = $self->req->params->to_hash;
         
