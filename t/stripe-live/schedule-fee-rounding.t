@@ -59,6 +59,11 @@ for my $amount ( 1020, 980 ) {
         my $sub_id  = ref $schedule->{subscription} ? $schedule->{subscription}{id} : $schedule->{subscription};
         my $invoice = $stripe->_await( $stripe->retrieve_invoice_async(
             $stripe->_await( $stripe->retrieve_subscription_async($sub_id) )->{latest_invoice} ) );
+        # Stripe holds a schedule's invoice in draft for about an hour; finalize and pay it now.
+        $invoice = $stripe->_await( $stripe->_request_async( 'POST', "invoices/$invoice->{id}/finalize" ) )
+            if $invoice->{status} eq 'draft';
+        $invoice = $stripe->_await( $stripe->_request_async( 'POST', "invoices/$invoice->{id}/pay" ) )
+            if $invoice->{status} eq 'open';
         for ( 1 .. 15 ) {
             last if $invoice->{status} eq 'paid';
             sleep 2;
