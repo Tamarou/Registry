@@ -114,7 +114,7 @@ subtest 'tenant intent is a direct charge on its own account' => sub {
         };
         local $ENV{STRIPE_SECRET_KEY} = 'sk_test_dummy';
         $payment->create_payment_intent($tenant_db, {
-            description   => 'Test destination charge',
+            description   => 'Test direct charge',
             receipt_email => 'dc@test.example',
         });
     }

@@ -272,8 +272,7 @@ above). Sending it for every seller keeps one code path.
   [`lib/Registry/Controller/Webhooks.pm`](../../lib/Registry/Controller/Webhooks.pm),
   [`lib/Registry/PriceOps/RevenueShare.pm`](../../lib/Registry/PriceOps/RevenueShare.pm)
 - Tests: `t/dao/application-fee-omitted-at-zero.t`,
-  `t/dao/payment-intent-destination-charge.t` (despite its name, it pins
-  direct charges), `t/dao/payment-refund-platform-fee.t`,
+  `t/dao/payment-intent-direct-charge.t`, `t/dao/payment-refund-platform-fee.t`,
   `t/controller/connect-webhook-endpoint.t`,
   `t/controller/connect-webhook-intent-ownership.t`,
   `t/controller/connect-webhook-stores-stripe-moves.t`,
