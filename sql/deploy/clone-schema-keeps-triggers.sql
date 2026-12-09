@@ -246,6 +246,6 @@ $BODY$
 LANGUAGE plpgsql VOLATILE;
 
 -- Bring tenants cloned before this change in line.
-SELECT registry.sync_tenant_code();
+DO $$ BEGIN PERFORM registry.sync_tenant_code(); END $$;
 
 COMMIT;

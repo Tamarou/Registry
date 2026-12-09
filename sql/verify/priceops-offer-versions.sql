@@ -26,10 +26,12 @@ BEGIN
         IF to_regclass(format('%I.offer_versions', s)) IS NULL THEN
             RAISE EXCEPTION 'offer_versions missing in schema %', s;
         END IF;
-        -- Without it an offer can have two current versions.
+        -- Without it an offer can have two current versions. Matched by
+        -- definition: clone_schema copies the index under its own default name.
         IF NOT EXISTS (
             SELECT 1 FROM pg_indexes
-             WHERE schemaname = s AND indexname = 'offer_versions_one_current_per_offer'
+             WHERE schemaname = s AND tablename = 'offer_versions'
+               AND indexdef LIKE 'CREATE UNIQUE INDEX % (offer_id) WHERE %published_at IS NOT NULL%superseded_at IS NULL%'
         ) THEN
             RAISE EXCEPTION 'offer_versions_one_current_per_offer missing in schema %', s;
         END IF;
