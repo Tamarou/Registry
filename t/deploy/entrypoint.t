@@ -146,4 +146,16 @@ subtest 'a clean deploy still boots' => sub {
         'and says so';
 };
 
+# `./registry job` is not a command (lib/Registry/Command has no `job`); the web
+# service queues the recurring sweeps itself, and render.yaml leaves the
+# scheduler service out. A script that still ran it would fail every five
+# minutes (01a21388).
+subtest 'no deploy file runs the nonexistent `registry job` command' => sub {
+    for my $file ( 'docker-entrypoint.sh', 'docker-compose.prod.yml' ) {
+        open my $fh, '<', $file or die "read $file: $!";
+        my @bad = grep { !/^\s*#/ && /registry job\b/ } <$fh>;
+        is scalar @bad, 0, "$file never runs `registry job`";
+    }
+};
+
 done_testing;

@@ -33,21 +33,6 @@ services:
     volumes:
       - ./storage:/app/storage
 
-  scheduler:
-    build: .
-    environment:
-      - MOJO_MODE=production
-      - DB_URL=postgresql://postgres:password@db:5432/registry
-    command: >
-      sh -c "
-        while true; do
-          carton exec ./registry job waitlist_expiration;
-          sleep 300;
-        done
-      "
-    depends_on:
-      - db
-
   db:
     image: postgres:15
     environment:

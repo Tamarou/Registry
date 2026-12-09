@@ -123,13 +123,9 @@ case "${SERVICE_TYPE:-web}" in
         echo "Starting worker service..."
         exec ./registry minion worker
         ;;
-    "scheduler")
-        echo "Starting scheduler tasks..."
-        ./registry job waitlist_expiration
-        ;;
     *)
         echo "Unknown SERVICE_TYPE: ${SERVICE_TYPE}"
-        echo "Valid options: web, worker, scheduler"
+        echo "Valid options: web, worker"
         exit 1
         ;;
 esac
