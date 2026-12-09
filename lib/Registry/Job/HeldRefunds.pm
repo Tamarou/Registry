@@ -52,7 +52,12 @@ class Registry::Job::HeldRefunds {
         # for a refund that is not held (or no longer is) does nothing.
         for my $refund ( @{ Registry::DAO::WebhookEvent->stored_refunds(
                 $app->dao('registry')->db, $tenant->{slug}, EVENT_DAYS ) } ) {
-            $self->settle( $app, $db, $tenant, $refund );
+            # One event that cannot be settled must not hold up the rest.
+            try { $self->settle( $app, $db, $tenant, $refund ) }
+            catch ($e) {
+                $app->log->error( "held_refunds: stored refund " . _printable( $refund->{id} )
+                      . " (tenant $tenant->{slug}) failed: " . _printable($e) );
+            }
         }
 
         # What Stripe never told us. Asked of the account the payment was

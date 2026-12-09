@@ -129,6 +129,19 @@ for my $type (qw( refund.updated charge.refund.updated )) {
     };
 }
 
+subtest 'a stored event that cannot be settled does not block the ones after it' => sub {
+    my $bad  = a_paid_payment();
+    my $good = a_paid_payment();
+    post_event( 'refund.updated', 're_hr_poison', 'succeeded', amount => 4000 );
+    post_event( 'refund.updated', 're_hr_after_poison', 'succeeded', amount => 4000 );
+    hold( $_->[0], $_->[1] ) for [ $bad, 're_hr_poison' ], [ $good, 're_hr_after_poison' ];
+    # A hold whose recorded amount is not a number: settling it dies in the database.
+    $tdb->query( q{UPDATE payments SET metadata = jsonb_set(metadata, '{pending_refunds,re_hr_poison,cents}', '"x"') WHERE id = ?}, $bad->id );
+    my $info = run_job();
+    is payment_row($good)->{refunded_cents}, 4000, 'the next event is settled';
+    is_deeply $info->{result}{tenants_skipped}, [], 'and the tenant is not skipped';
+};
+
 subtest 'a stored failed refund event releases the hold and alerts staff' => sub {
     my $p = a_paid_payment();
     post_event( 'refund.updated', 're_hr_early_failed', 'failed', amount => 4000 );
