@@ -96,30 +96,46 @@ subtest 'sending claims first: pending never counts a message twice' => sub {
     my $m = schedule_message( recipients => 4, at => '1 hour' );
     age_schedule( $m, '1 minute' );
     my $before = remaining();
-    # The first thing send_notifications does is write the rows; look from inside that transaction.
-    my @seen;
-    no warnings 'redefine';
-    my $orig = \&Registry::DAO::Message::_send_notifications;
-    local *Registry::DAO::Message::_send_notifications = sub {
-        my $made = $orig->(@_);
-        push @seen, remaining();    # the claim and the rows are both in this transaction
-        return $made;
-    };
+    # send_notifications writes the rows inside the claim's transaction; a trigger on the real
+    # notifications table looks from inside that transaction at each row it writes: is the claim
+    # made by this same transaction, and does the message no longer count as scheduled-unsent?
+    $studio->query( <<~'SQL' );
+        CREATE TABLE sm_seen ( same_tx boolean, claimed boolean, scheduled_unsent bigint );
+        CREATE FUNCTION sm_look() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO sm_seen
+            SELECT m.xmin::text = txid_current()::text, m.sent_at IS NOT NULL,
+                   (SELECT count(*) FROM message_recipients mr JOIN messages s ON s.id = mr.message_id
+                     WHERE s.id = m.id AND s.sent_at IS NULL)
+              FROM messages m WHERE m.id::text = NEW.metadata->>'message_id' AND NEW.channel = 'email';
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER sm_look AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sm_look();
+        SQL
     ok $m->send_scheduled_message($studio), 'sent';
-    is_deeply \@seen, [ $before ], 'inside the transaction the message holds its 4 once, not 8';
+    my $seen = $studio->query('SELECT same_tx, claimed, scheduled_unsent FROM sm_seen')->hashes->to_array;
+    is scalar @$seen, 4, 'each of the 4 email rows was looked at as it was written';
+    is_deeply [ grep { !$_->{same_tx} || !$_->{claimed} || $_->{scheduled_unsent} } @$seen ], [],
+        'inside the transaction the claim is already made, so the message holds its 4 once, not 8';
     is remaining(), $before, 'and after it, as 4 queued rows now sent';
+    $studio->query('DROP TRIGGER sm_look ON notifications; DROP FUNCTION sm_look(); DROP TABLE sm_seen');
 };
 
 subtest 'a failure before commit leaves the message unsent and unmarked' => sub {
     my $m = schedule_message( recipients => 2, at => '1 hour' );
     age_schedule( $m, '1 minute' );
-    no warnings 'redefine';
-    local *Registry::DAO::Message::_send_notifications = sub { die "boom\n" };
+    # The notification rows are written for real; the table refuses the first one.
+    $studio->query( <<~'SQL' );
+        CREATE FUNCTION sm_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'boom'; END $$;
+        CREATE TRIGGER sm_refuse BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sm_refuse();
+        SQL
     my @warned;
     local $SIG{__WARN__} = sub { push @warned, @_ };
     ok !$m->send_scheduled_message($studio), 'returns 0';
     like "@warned", qr/boom/, 'and says why';
     ok !defined reload($m)->sent_at, 'sent_at is still unset, so the next run tries again';
+    $studio->query('DROP TRIGGER sm_refuse ON notifications; DROP FUNCTION sm_refuse()');
 };
 
 subtest 'a sent message cannot be cancelled' => sub {
