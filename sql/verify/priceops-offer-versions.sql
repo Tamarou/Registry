@@ -26,6 +26,13 @@ BEGIN
         IF to_regclass(format('%I.offer_versions', s)) IS NULL THEN
             RAISE EXCEPTION 'offer_versions missing in schema %', s;
         END IF;
+        -- Without it an offer can have two current versions.
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_indexes
+             WHERE schemaname = s AND indexname = 'offer_versions_one_current_per_offer'
+        ) THEN
+            RAISE EXCEPTION 'offer_versions_one_current_per_offer missing in schema %', s;
+        END IF;
         -- The trigger is the enforcement; without it published terms are editable.
         IF NOT EXISTS (
             SELECT 1 FROM pg_trigger
