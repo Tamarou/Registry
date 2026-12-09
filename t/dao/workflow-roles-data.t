@@ -169,7 +169,10 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     # Slugs a change after $refuses narrows, with the entry they had before it:
     # a studio's copies can only be checked before $refuses, so there they
     # still carry the earlier entry; the change itself is checked below.
-    my %narrowed_later = ( 'template-editor' => { roles => [qw(admin staff)], public => 0 } );
+    my %narrowed_later = (
+        'template-editor'  => { roles => [qw(admin staff)], public => 0 },
+        'workflow-creation' => { roles => [qw(admin staff)], public => 0 },
+    );
 
     my $agrees = sub ( $before_later = 0, @schemas ) {
         ok @known, 'the backfill gave existing rows an entry';
@@ -201,7 +204,45 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$narrows^" );
     $db->query( q{INSERT INTO backfilled.workflows (name, slug, roles) VALUES (?, ?, ?)},
         'template-editor', 'template-editor', [qw(admin staff)] );
+
+    # The builder's output carried the builder's roles, admin and staff, and its
+    # steps may be admin classes: each workflow a run of a builder recorded
+    # must be narrowed with the builder itself. A studio's copy of the builder
+    # is as wide as registry's was.
+    my $builder = 'workflow-builder-admin-only';
+    $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$builder^" );
+    $db->query( q{INSERT INTO backfilled.workflows (name, slug, roles) VALUES (?, ?, ?)},
+        'workflow-creation', 'workflow-creation', [qw(admin staff)] );
+    for my $schema (qw(registry backfilled)) {
+        $db->query( qq{UPDATE "$schema".workflows SET roles = ? WHERE slug = 'workflow-creation'}, [qw(admin staff)] );
+        my ($authoring) = map { $_->{id} } $db->query(
+            qq{INSERT INTO "$schema".workflows (name, slug, roles) VALUES ('Authoring', 'authoring-flow', ?) RETURNING id},
+            [qw(admin staff)] )->hashes->each;
+        $db->query(
+            qq{INSERT INTO "$schema".workflow_steps (slug, workflow_id, class) VALUES ('create', ?, 'Registry::DAO::WorkflowSteps::CreateWorkflow')},
+            $authoring );
+        for my $slug (qw( built-flow other-flow )) {
+            my ($id) = map { $_->{id} } $db->query(
+                qq{INSERT INTO "$schema".workflows (name, slug, roles) VALUES (?, ?, ?) RETURNING id},
+                $slug, $slug, [qw(admin staff)] )->hashes->each;
+            $db->query( qq{INSERT INTO "$schema".workflow_runs (workflow_id, data) VALUES (?, ?::jsonb)},
+                $authoring, qq({"workflow": "$id"}) ) if $slug eq 'built-flow';
+        }
+    }
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri );
+
+    subtest "$builder narrows a studio's copy too" => sub {
+        is_deeply $entry->( backfilled => 'workflow-creation' ), declared( $yaml{'workflow-creation'} ),
+          'backfilled.workflow-creation has what its YAML declares';
+    };
+
+    subtest "$builder narrows every workflow the builder made" => sub {
+        for my $schema (qw(registry backfilled)) {
+            is_deeply $entry->( $schema => 'built-flow' )->{roles}, ['admin'], "$schema.built-flow is admin only";
+            is_deeply $entry->( $schema => 'other-flow' )->{roles}, [qw(admin staff)],
+              "$schema.other-flow, no builder run named it, is untouched";
+        }
+    };
 
     subtest 'after every migration a carried-forward registry row agrees with its shipped YAML' => sub {
         $agrees->( 0, 'registry' );

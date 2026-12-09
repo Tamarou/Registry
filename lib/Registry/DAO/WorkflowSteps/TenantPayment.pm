@@ -12,14 +12,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::Job::MeterBillingSetup ();
     use Registry::DAO::WaitlistEntry;
     use Registry::DAO::WorkflowSteps::SignupPlace;
-    use Registry::DAO::MagicLinkToken;
-    use Registry::DAO::Notification;
     use Registry::DAO::PlatformSetting;
     use Registry::DAO::Workflow;
     use Registry::DAO;
     use Registry::Utility::ErrorHandler;
-    use Mojo::JSON qw(encode_json decode_json);
-    use Carp qw(croak);
     use DateTime;
     use Registry::Utility::PriceFormat qw(format_price);
     use Registry::PriceOps::PlatformTerms qw(platform_offers_to_tenants $SOLO_OFFER_ID);
@@ -52,6 +48,13 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return { next_step => $self->id, errors => ['Please choose one of the plans listed.'] }
             unless $chosen;
         $run->update_data( $db, { selected_offer_version => $chosen->{id} } );
+
+        # That write waits on a first press holding the run's lock, and returns
+        # the run as it then stands: already provisioned, so show the finish
+        # rather than refuse its own subdomain or count it against the limit.
+        if ( my $done = $self->_provisioned( $db, $run ) ) {
+            return { next_step => 'complete', tenant_created => 1, %$done };
+        }
 
         # Check for rate limiting
         if (my $rate_limit_error = $self->check_rate_limits($db, $run)) {
@@ -291,6 +294,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return $self->_requote( $db, $run ) unless $offer;
         my $tx = $db->begin;
 
+        # Two presses of the button can both pass the early check above. The
+        # empty merge takes the run's row lock and re-reads its data, so the
+        # second press waits here and finds the tenant the first one made.
+        $run->update_data( $db, {} );
+        if ( my $done = $self->_provisioned( $db, $run ) ) {
+            return { next_step => 'complete', tenant_created => 1, %$done };
+        }
+        $data = $run->data;
+
         # The authoritative check, under the lock, so the count and the insert
         # below serialize. The one in process() is only the cheap early refusal.
         if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
@@ -445,7 +457,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return {
             next_step => $self->id,
             errors    => [ 'The plan you chose has changed or is no longer offered. '
-                         . 'Please review the current terms and accept again.' ],
+                         . 'Please choose a plan from the list and accept again.' ],
             data      => $self->prepare_payment_data( $db, $run ),
         };
     }

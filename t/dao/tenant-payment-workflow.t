@@ -294,6 +294,44 @@ subtest 'client card or subscription fields ignored' => sub {
         for qw( stripe_subscription_id billing_status trial_ends_at );
 };
 
+subtest 'a second press that read the run before the first committed provisions nothing' => sub {
+    local $ENV{MOJO_MODE} = 'development';
+    delete local $ENV{STRIPE_SECRET_KEY};
+    delete local $ENV{STRIPE_PUBLISHABLE_KEY};
+
+    my $first = signup_run( 'racepress', selected_offer_version => $SOLO_CURRENT );
+    my $stale = Registry::DAO::WorkflowRun->find( $db, { id => $first->id } );
+    $stale->data;    # read before the first press commits
+
+    my $one = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $first );
+    ok $one->{tenant}, 'the first press provisions the tenant';
+
+    my $two = $payment_step->_provision_tenant( $db, $stale );
+    is $two->{tenant}, $one->{tenant}, 'the second, with the run as it was before, finds that tenant under the lock';
+    is Registry::DAO::Tenant->find( $db, { slug => 'racepress' } )->id, $one->{tenant},
+        'and the run has one tenant';
+};
+
+subtest 'a second press that waited on the run is shown complete, not an error' => sub {
+    local $ENV{MOJO_MODE} = 'development';
+    delete local $ENV{STRIPE_SECRET_KEY};
+    delete local $ENV{STRIPE_PUBLISHABLE_KEY};
+
+    my $first = signup_run('racecomplete');
+    my $stale = Registry::DAO::WorkflowRun->find( $db, { id => $first->id } );
+    $stale->data;    # read before the first press commits
+
+    my $one = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $first );
+    ok $one->{tenant}, 'the first press provisions the tenant';
+
+    # Its write of the chosen plan waits on the first press's lock, then reads
+    # data that already names the tenant: the subdomain is now "taken" by it.
+    my $two = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $stale );
+    ok !$two->{errors}, 'no already-taken or rate-limit error';
+    is $two->{next_step}, 'complete', 'the second press is shown the finish';
+    is $two->{tenant}, $one->{tenant}, 'for the same tenant';
+};
+
 # Signup takes no card, so an offer with a monthly base is not one it lists.
 subtest 'a priced platform offer is not listed' => sub {
     my $priced = Registry::DAO::Offer->create( $db, { name => 'Priced Test Tier' } )->draft( $db,
