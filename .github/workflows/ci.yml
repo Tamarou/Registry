@@ -13,6 +13,7 @@
 # Validation). The `on:` block below is the union of their triggers, and each
 # job's `if:` restricts it to exactly the events that ran it before:
 #   test, lint, security, database-compatibility, install: pull_request, push, schedule
+#   docker-image:       pull_request, push
 #   quality:            push, schedule
 #   e2e:                pull_request, push
 #   stripe-e2e:         pull_request (same-repo only), push
@@ -329,6 +330,31 @@ jobs:
         fi
         
         echo "Security check completed"
+
+  # render.yaml deploys the web service and the worker from ./Dockerfile on every
+  # merge to main, and the worker has no health check: a broken image would
+  # crash-loop it and stop the payment jobs. Build it here and load what it
+  # needs, so that is caught before merge. Nothing is pushed, no credentials,
+  # no database, and the app is not started (`./registry help` boots it and
+  # connects to the database, so `perl -c` stands in).
+  docker-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Build the production image
+      run: docker build -t registry-ci .
+
+    - name: Smoke-check the image
+      run: |
+        docker run --rm --entrypoint perl registry-ci \
+          -e 'use Mojolicious; use DBD::Pg; use IO::Socket::SSL; use Registry; print "ok\n"'
+        docker run --rm --entrypoint sqitch registry-ci --version
+        docker run --rm --entrypoint perl registry-ci -c ./registry
 
   database-compatibility:
     runs-on: ubuntu-24.04
