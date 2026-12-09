@@ -544,10 +544,6 @@ class Registry::Service::Stripe {
         return $error =~ /card_error:/;
     }
     
-    method is_rate_limit_error($error) {
-        return $error =~ /rate_limit:/;
-    }
-    
     method is_authentication_error($error) {
         return $error =~ /authentication_error:/;
     }

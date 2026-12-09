@@ -43,7 +43,7 @@
                     </p>
                 % }
                 % if (!$revenue->{unrecorded} && !@{ $revenue->{unreadable} || [] }) {
-                    <p class="text-secondary">Every completed charge is accounted for.</p>
+                    <p class="text-secondary">Every settled charge is accounted for.</p>
                 % }
             </div>
         </div>
