@@ -15,6 +15,7 @@ use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRun;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -22,20 +23,20 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
 import_all_workflows($dao);
-accept_solo( $db, Registry::DAO::Tenant->provision( $db, { name => 'Builder Studio', slug => 'builder_studio', users => [] } ) );
-my $tenant   = Registry::DAO::Tenant->find( $db, { slug => 'builder_studio' } );
-my $HOST     = { Host => 'builder_studio.localhost' };
-my $here_dao = $dao->connect_schema('builder_studio');
-
-sub member ( $username, $role ) {
-    my $user = Registry::DAO::User->create( $db, {
-        username => $username, name => "\u$username", user_type => 'staff',
+sub person ( $username, $role ) {
+    return Registry::DAO::User->create( $db, {
+        username => $username, name => "\u$username", user_type => $role,
         email    => "$username\@builder.test",
     } );
-    $tenant->add_user( $db, $user, 0, $role );
-    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'builder_studio', $user->id );
-    return $user;
 }
+
+# Provisioning copies each user in and makes them a member with their user_type as role.
+my $admin = person( 'builder_admin', 'admin' );
+my $staff = person( 'builder_staff', 'staff' );
+accept_solo( $db, Registry::DAO::Tenant->provision( $db,
+    { name => 'Builder Studio', slug => 'builder_studio', users => [ $admin, $staff ] } ) );
+my $HOST     = { Host => 'builder_studio.localhost' };
+my $here_dao = $dao->connect_schema('builder_studio');
 
 sub app_as ($user) {
     my $t = Test::Registry::Mojo->new('Registry');
@@ -44,22 +45,22 @@ sub app_as ($user) {
     return $t;
 }
 
-my $admin = member( 'builder_admin', 'admin' );
-my $staff = member( 'builder_staff', 'staff' );
+# The newest run of the builder in this studio, or undef when it has none.
+sub latest_run_id {
+    my $run = Registry::DAO::WorkflowRun->find( $here_dao->db,
+        { workflow_id => $here_dao->find( 'Registry::DAO::Workflow', { slug => 'workflow-creation' } )->id } );
+    return $run && $run->id;
+}
 
-sub runs { $here_dao->db->query( q{
-    SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id WHERE w.slug = 'workflow-creation'
-} )->array->[0] }
-
-is_deeply $dao->db->query( q{SELECT roles FROM registry.workflows WHERE slug = 'workflow-creation'} )->hash->{roles},
+is_deeply $dao->find( 'Registry::DAO::Workflow', { slug => 'workflow-creation' } )->roles,
   ['admin'], 'the shipped workflow-creation is for admin alone';
 
 subtest 'staff can neither reach nor run the builder' => sub {
-    my $before = runs();
+    my $before = latest_run_id();
     my $t      = app_as($staff);
     $t->get_ok( '/workflow-creation' => $HOST )->status_is(403);
     $t->post_ok( '/workflow-creation' => $HOST => form => {} )->status_is(403);
-    is runs(), $before, 'no run was created';
+    is latest_run_id(), $before, 'no run was created';
 };
 
 subtest 'an admin still gets in and can run it' => sub {
