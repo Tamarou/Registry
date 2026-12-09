@@ -1544,7 +1544,23 @@ field $_stripe_client = undef;
         my $payment = $class->find( $db, { id => $row->{id} } );
         my $outcome = $payment->settle_pending_refund( $db, $refund ) // return;
         $class->alert_refund_failed( $db, $row->{id}, $refund ) unless $outcome eq 'succeeded';
+        $class->_apply_settled_refund( $db, $payment, $refund ) if $outcome eq 'succeeded';
         return $outcome;
+    }
+
+    # What a refund the webhook path applies does (ApplyStripeRefund): the
+    # entitlements the payment bought take the refund back, once per refund id,
+    # and a refunded one stops billing its instalments.
+    sub _apply_settled_refund ( $class, $db, $payment, $refund ) {
+        require Registry::DAO::Entitlement;
+        require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+        my ($amount) = grep { /\A[1-9][0-9]{0,11}\z/ } $refund->{amount} // '';
+        return unless $amount;
+        my $ended = Registry::DAO::Entitlement->take_back( $db, {
+            id => $refund->{id}, amount => $amount,
+            payment_intent => $refund->{payment_intent} // $payment->stripe_payment_intent_id,
+            ended_as => 'refunded', noun => 'refund', asked => ( $refund->{metadata} // {} )->{entitlement_id} } );
+        Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stop_instalments( $db, $_ ) for @$ended;
     }
 
     sub alert_refund_failed ( $class, $db, $payment_id, $refund ) {
