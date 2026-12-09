@@ -169,7 +169,10 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     # Slugs a change after $refuses narrows, with the entry they had before it:
     # a studio's copies can only be checked before $refuses, so there they
     # still carry the earlier entry; the change itself is checked below.
-    my %narrowed_later = ( 'template-editor' => { roles => [qw(admin staff)], public => 0 } );
+    my %narrowed_later = (
+        'template-editor'  => { roles => [qw(admin staff)], public => 0 },
+        'workflow-creation' => { roles => [qw(admin staff)], public => 0 },
+    );
 
     my $agrees = sub ( $before_later = 0, @schemas ) {
         ok @known, 'the backfill gave existing rows an entry';
