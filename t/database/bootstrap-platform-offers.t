@@ -8,13 +8,13 @@ use Test::More;
 use Test::Exception;
 use App::Sqitch;
 use Capture::Tiny qw( capture_stderr );
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 
 use constant PLATFORM_UUID => '00000000-0000-0000-0000-000000000000';
 use constant CHANGE        => 'bootstrap-platform-offers';
 
-my $pgsql  = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql  = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri    = $pgsql->uri;
 my $sqitch = App::Sqitch->new();
 

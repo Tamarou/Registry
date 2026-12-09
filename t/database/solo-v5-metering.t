@@ -8,7 +8,7 @@ use Test::More;
 use Test::Exception;
 use Capture::Tiny qw( capture_stderr );
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Mojo::JSON qw( decode_json );
 use experimental 'signatures';
@@ -24,7 +24,7 @@ my $sqitch = App::Sqitch->new();
 
 # A database deployed to the change's parent, where Solo v4 is current.
 sub at_parent () {
-    my $pg = Test::PostgreSQL->new() or die $Test::PostgreSQL::errstr;
+    my $pg = test_postgresql() or die $Test::PostgreSQL::errstr;
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
     return ( $pg, Mojo::Pg->new( $pg->uri )->db );
 }

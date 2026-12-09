@@ -6,7 +6,7 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Test::Registry::DB ();
 use Test::Registry::Offers qw( published_as_migrated );
@@ -99,7 +99,7 @@ my @CHANGES = qw(
 # holds about a hundred locks a schema. Postgres' default of 64 per connection
 # slot allows roughly sixty; this run has fifty-odd old tenants plus the
 # standing database, so give it headroom rather than a different migration.
-my $pgsql = Test::PostgreSQL->new( pg_config => "max_locks_per_transaction = 256\n" )
+my $pgsql = test_postgresql( pg_config => "max_locks_per_transaction = 256\n" )
     or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
 
@@ -215,7 +215,7 @@ for my $change (@CHANGES) {
 # after it gets clone_schema's copies of registry's functions, which a revert
 # naming only registry's would leave behind.
 subtest 'location-time-zone revert leaves no zone guard in a tenant cloned after deploy' => sub {
-    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $pg = test_postgresql() or return fail $Test::PostgreSQL::errstr;
     my $to = $pg->uri;
     my $db = Mojo::Pg->new($to)->db;
 
@@ -236,7 +236,7 @@ subtest 'location-time-zone revert leaves no zone guard in a tenant cloned after
 # clone_schema copies both of registry-run-right-at-import's functions into a
 # tenant cloned after deploy; the revert must drop every copy.
 subtest 'registry-run-right-at-import revert leaves no run-right function in a tenant cloned after deploy' => sub {
-    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $pg = test_postgresql() or return fail $Test::PostgreSQL::errstr;
     my $to = $pg->uri;
     my $db = Mojo::Pg->new($to)->db;
 
@@ -258,7 +258,7 @@ subtest 'registry-run-right-at-import revert leaves no run-right function in a t
 # which clone_schema makes; the revert must put every copy back, or an update
 # in a reverted tenant reads a column that is gone.
 subtest 'entitlement-terms-version revert restores the guard in tenants cloned after deploy' => sub {
-    my $pg = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $pg = test_postgresql() or return fail $Test::PostgreSQL::errstr;
     my $to = $pg->uri;
     my $db = Mojo::Pg->new($to)->db;
     my @tenants = qw( xregistry kidsregistry symmetric );
@@ -312,7 +312,7 @@ subtest 'entitlement-terms-version revert restores the guard in tenants cloned a
 };
 
 subtest 'revert restores pricing relationship view and keys' => sub {
-    my $pg  = Test::PostgreSQL->new or return fail $Test::PostgreSQL::errstr;
+    my $pg  = test_postgresql() or return fail $Test::PostgreSQL::errstr;
     my $to  = $pg->uri;
     my $pgh = Mojo::Pg->new($to);
     my $db  = $pgh->db;

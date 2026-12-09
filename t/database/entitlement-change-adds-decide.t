@@ -5,11 +5,11 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 
 my $change = 'entitlement-change-adds-decide';
-my $pg     = Test::PostgreSQL->new or BAIL_OUT $Test::PostgreSQL::errstr;
+my $pg     = test_postgresql() or BAIL_OUT $Test::PostgreSQL::errstr;
 my $sqitch = App::Sqitch->new;
 $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$change^" );
 my $db = Mojo::Pg->new( $pg->uri )->db;

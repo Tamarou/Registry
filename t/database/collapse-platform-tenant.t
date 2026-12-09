@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use Mojo::Pg;
 use Mojo::URL;
 use Capture::Tiny qw( capture_merged );
@@ -15,7 +15,7 @@ use Capture::Tiny qw( capture_merged );
 use constant PLATFORM_UUID => '00000000-0000-0000-0000-000000000000';
 use constant CHANGE        => 'collapse-platform-tenant';
 
-my $pgsql = Test::PostgreSQL->new() or plan skip_all => $Test::PostgreSQL::errstr;
+my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $base_uri = $pgsql->uri;
 
 # Deploy once to this change's parent, then give every subtest its own copy of

@@ -79,7 +79,9 @@ subtest 'payment page initialises stripe with the intent account' => sub {
     my $run = held_in('ta');
     pay( $run, 'ta' )->status_is(200)
       ->content_like(qr/Stripe\("pk_test_page",\s*\{ stripeAccount: "acct_x" \}\)/,
-                     'Stripe.js is initialised on the account the intent was created on');
+                     'Stripe.js is initialised on the account the intent was created on')
+      ->element_exists('form#payment-form[data-stripe-account="acct_x"]',
+                       'and the form carries it as data, for the Playwright smoke test');
 };
 
 subtest 'account from request is ignored' => sub {

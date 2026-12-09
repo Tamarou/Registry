@@ -12,7 +12,7 @@ use Test::Registry::DB;
 use Mojo::Home;
 use Mojo::Pg;
 use App::Sqitch;
-use Test::PostgreSQL;
+use Test::Registry::Postgres;
 use File::Temp;
 use Mojo::File;
 
@@ -139,7 +139,7 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
 # carry it fails here.
 {
     my $change = 'workflow-roles-data';
-    my $pg     = Test::PostgreSQL->new or BAIL_OUT $Test::PostgreSQL::errstr;
+    my $pg     = test_postgresql() or BAIL_OUT $Test::PostgreSQL::errstr;
     my $sqitch = App::Sqitch->new;
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$change^" );
     my $db = Mojo::Pg->new( $pg->uri )->db;
