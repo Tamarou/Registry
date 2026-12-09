@@ -85,6 +85,13 @@ subtest 'the waitlist can be edited' => sub {
     is_deeply reload($session)->waitlist, { kind => 'none' }, 'a 0 turns the waitlist off';
 };
 
+subtest 'a ticked box arrives as 0 then 1 and turns the waitlist on' => sub {
+    my $session = make_session( $db, capacity => 10 );
+    as($admin)->post_ok( "/admin/sessions/@{[ $session->id ]}/settings" => form => {
+        waitlist_enabled => [ 0, 1 ], offer_hold_hours => 12 } )->status_is(302);
+    is_deeply reload($session)->waitlist, { kind => 'queue', offer_hold_hours => 12 }, 'the last value wins';
+};
+
 subtest 'the held seats are shown before they are hit' => sub {
     my $session = make_session( $db, capacity => 10 );
     hold_seats( $session, 3 );
