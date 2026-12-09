@@ -528,6 +528,12 @@ subtest 'a paid invoice billed by a subscription that names no schedule is warne
     $event->( 'invoice.paid', 'sub_studio_unscheduled' );
     is scalar( grep { $_->[0] eq 'warn' && $_->[1] =~ /in_warn_invoice\.paid.*sub_studio_unscheduled.*no schedule/ } @logs ), 1,
         'the paid invoice is warned of, naming it and its subscription';
+    # A redelivery of the same event is claimed already and warns of nothing more.
+    @logs = ();
+    my $again = { id => 'evt_warn_twice', type => 'invoice.paid', account => $A->{account},
+        data => { object => invoice( 'in_warn_twice', 'pi_warn', subscription => 'sub_studio_unscheduled' ) } };
+    Test::Registry::StripeWebhook::post_connect( $t, {%$again} )->status_is(200) for 1 .. 2;
+    is scalar( grep { $_->[0] eq 'warn' && $_->[1] =~ /in_warn_twice.*no schedule/ } @logs ), 1, 'a redelivery does not warn again';
     @logs = ();
     $event->( 'invoice.paid', 'sub_studio_own' );
     $event->( 'invoice.payment_failed', 'sub_studio_unscheduled' );

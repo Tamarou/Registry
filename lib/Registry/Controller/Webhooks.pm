@@ -316,13 +316,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return Registry::Service::Stripe->from_env->for_account($account)
                 ->retrieve_subscription_async( $sub_id, { 'expand[]' => 'schedule' } )
                 ->then( sub ($subscription) {
-                    # A final instalment retried after its schedule ended may find the
-                    # subscription no longer naming it: Stripe has the money, nothing places it.
-                    $self->app->log->warn( "Connect webhook event $event_id: paid invoice "
-                          . _printable( $event->{data}{object}{id} // '' ) . " for subscription '"
-                          . _printable($sub_id) . "' that names no schedule; not placed on an instalment" )
-                        if $event->{type} eq 'invoice.paid' && !$subscription->{schedule};
-                    $self->_settle_connect_event( $db, $event, $slug, $subscription->{schedule} );
+                    $self->_settle_connect_event( $db, $event, $slug, $subscription->{schedule}, $sub_id );
                 } )->catch( sub ($err) {
                     $self->app->log->error(
                         "Connect webhook event $event_id: subscription $sub_id lookup failed: $err");
@@ -362,14 +356,22 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
     # Claim, work, commit for a Connect event in the tenant's schema. $sched
     # is the schedule object Stripe says an invoice's subscription belongs to,
-    # if any; its id is Stripe's, its metadata the seller's.
-    method _settle_connect_event ($db, $event, $slug, $sched) {
+    # if any; its id is Stripe's, its metadata the seller's. $sub_id is the
+    # subscription an invoice named when its schedule was looked up.
+    method _settle_connect_event ($db, $event, $slug, $sched, $sub_id = undef) {
         my $event_id = $event->{id};
         my $account  = $event->{account};
         my $schedule = ref $sched eq 'HASH' ? $sched->{id} : undef;
 
         my $tx = $db->begin;
         return unless $self->_claim_event( $db, $event );
+
+        # A final instalment retried after its schedule ended may find the subscription no longer
+        # naming it: Stripe has the money, nothing places it. Said once, by the claiming delivery.
+        $self->app->log->warn( "Connect webhook event $event_id: paid invoice "
+              . _printable( $event->{data}{object}{id} // '' ) . " for subscription '"
+              . _printable($sub_id) . "' that names no schedule; not placed on an instalment" )
+            if defined $sub_id && !defined $schedule && $event->{type} eq 'invoice.paid';
 
         # Set when a refund Registry made settles as succeeded: then it is
         # also a Stripe move, applied to entitlements after the COMMIT.
