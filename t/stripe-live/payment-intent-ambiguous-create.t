@@ -93,11 +93,14 @@ subtest 'a concurrent duplicate create is never classed as a refusal' => sub {
     # idempotency_key_in_use, an invalid_request_error by type. Whatever it
     # answers, an error here must not fail the row; the retry settles it.
     my @both = map { reloaded($payment)->create_payment_intent_async($tdb)->then( sub { 'ok' }, sub ($e) { "$e" } ) } 1, 2;
-    my @answers = @{ settle( Mojo::Promise->all(@both) ) // [] };
-    note "answers: @{[ map { $_->[0] } @answers ]}";
-    for my $a ( grep { $_->[0] ne 'ok' } @answers ) {
-        like $a->[0], qr/idempotency_key_in_use|Failed to create/, 'an error is the duplicate in progress';
-        is Registry::DAO::Payment->intent_create_outcome( $a->[0] =~ s/\AFailed to create payment intent: //r ), 'unknown', 'and is not a refusal';
+    # all() resolves with one [value] per promise; settle keeps only its first
+    # argument, so gather every answer into one list before settling.
+    my @answers = @{ settle( Mojo::Promise->all(@both)->then( sub { [ map { $_->[0] } @_ ] } ) ) };
+    is scalar @answers, 2, 'both creates answered';
+    note "answers: @answers";
+    for my $a ( grep { $_ ne 'ok' } @answers ) {
+        like $a, qr/idempotency_key_in_use|Failed to create/, 'an error is the duplicate in progress';
+        is Registry::DAO::Payment->intent_create_outcome( $a =~ s/\AFailed to create payment intent: //r ), 'unknown', 'and is not a refusal';
     }
     isnt reloaded($payment)->status, 'failed', 'the row is not failed';
     my $retry = settle( reloaded($payment)->create_payment_intent_async($tdb) );
