@@ -84,7 +84,7 @@ subtest 'generating shows the session and links to session-setup' => sub {
         'generation_params[duration_weeks]' => 2,
         confirm_generation                  => 1,
     );
-    like $t->tx->res->body, qr/Program Assignment Complete!/, 'on complete';
+    like $t->tx->res->body, qr/Program Assignment Complete/, 'on complete';
     check_screen('complete');
     is scalar Registry::DAO::Resource->sessions_of( $db, $project->id )->@*, 1, 'one session resource was made';
 

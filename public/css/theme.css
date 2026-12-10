@@ -6,12 +6,24 @@
    ======================================================================== */
 
 :root {
+    /* Native controls, scrollbars and the canvas follow the theme (theme.js sets data-theme on <html>) */
+    color-scheme: light;
 
     /* --- Colors: Vaporwave palette (light mode defaults) --- */
     --color-primary: #BF349A;
     --color-primary-hover: #A62A85;
     --color-primary-light: #F7E8F2;
     --color-primary-dark: #8C2771;
+
+    /* Text links need 4.5:1 on the page background; the brand pink is for fills */
+    --color-link: #8C2771;
+    --color-link-hover: #6B1D56;
+
+    /* Coloured text and tints: the status colours as readable text on the page and on a card */
+    --color-success-text: #1a6b6b;
+    --color-danger-text: #8C2771;
+    --color-warning-text: #8C2771;
+    --color-info-text: #1a6b6b;
 
     --color-secondary: #2ABFBF;
     --color-secondary-hover: #29A6A6;
@@ -73,6 +85,10 @@
     --accent-blue: #7209b7;
     --gradient-1: linear-gradient(135deg, #667eea 0%, #ff00ff 50%, #00ffff 100%);
     --gradient-2: linear-gradient(45deg, #f093fb 0%, #f5576c 100%);
+    /* Gradient for text: the same hues as --gradient-1, dark enough to read on the light page */
+    --gradient-text: linear-gradient(135deg, #4c3fb8 0%, #a3189a 50%, #0a6f7c 100%);
+    /* Backdrop for white text (calls to action, step numbers): dark enough for 4.5:1 in either theme */
+    --gradient-fill: linear-gradient(135deg, #4c3fb8 0%, #a3189a 50%, #0a6f7c 100%);
     --card-bg: rgba(255, 255, 255, 0.85);
     --glow-color: rgba(255, 0, 255, 0.3);
     --grid-color: rgba(157, 78, 221, 0.1);
@@ -165,6 +181,24 @@
 
 [data-theme="dark"],
 [data-landing-theme="dark"] {
+    color-scheme: dark;
+
+    --color-link: #ff8ae2;
+    --color-link-hover: #ffb3ee;
+
+    --color-success-text: #00ffff;
+    --color-danger-text: #ff8ae2;
+    --color-warning-text: #ff8ae2;
+    --color-info-text: #00ffff;
+
+    /* Tints are translucent so they sit on the dark page instead of glaring */
+    --color-primary-light: rgba(191, 52, 154, 0.25);
+    --color-secondary-light: rgba(42, 191, 191, 0.2);
+    --color-success-light: rgba(41, 166, 166, 0.2);
+    --color-warning-light: rgba(191, 52, 154, 0.25);
+    --color-danger-light: rgba(140, 39, 113, 0.35);
+    --color-info-light: rgba(42, 191, 191, 0.2);
+
     /* Vaporwave dark palette */
     --bg-primary: #0a0014;
     --bg-secondary: #1a0829;
@@ -174,6 +208,7 @@
     --accent-cyan: #00ffff;
     --accent-purple: #c77dff;
     --accent-blue: #9d4edd;
+    --gradient-text: linear-gradient(135deg, #667eea 0%, #ff00ff 50%, #00ffff 100%);
     --card-bg: rgba(26, 8, 41, 0.85);
     --glow-color: rgba(255, 0, 255, 0.5);
     --grid-color: rgba(157, 78, 221, 0.2);
@@ -225,6 +260,11 @@ html {
     tab-size: 4;
 }
 
+body {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+}
+
 body,
 .landing-page {
     font-family: var(--font-family-body);
@@ -245,20 +285,27 @@ h1, h2, h3, h4, h5, h6,
 }
 
 a {
-    color: var(--color-primary);
+    color: var(--color-link);
     text-decoration: underline;
     text-decoration-color: transparent;
     transition: all var(--transition-fast);
 }
 
 a:hover {
-    color: var(--color-primary-hover);
+    color: var(--color-link-hover);
     text-decoration-color: currentColor;
 }
 
-a:focus {
-    outline: 2px solid var(--color-primary);
+/* One visible keyboard focus indicator for everything interactive */
+:focus-visible {
+    outline: 2px solid var(--accent-purple);
     outline-offset: 2px;
+}
+
+hr {
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    margin: var(--space-6) 0;
 }
 
 strong {

@@ -2,124 +2,7 @@
 % title 'Teacher Dashboard';
 % stash active_nav => 'teacher';
 
-<style>
-    .section {
-        margin-bottom: 30px;
-    }
-    
-    .section h2 {
-        color: #333;
-        border-bottom: 2px solid #007bff;
-        padding-bottom: 10px;
-        margin-bottom: 15px;
-    }
-    
-    .event-card {
-        background: white;
-        border-left: 4px solid #007bff;
-        padding: 15px;
-        margin-bottom: 10px;
-        border-radius: 6px;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    }
-    
-    .event-card.urgent {
-        border-left-color: #dc3545;
-    }
-    
-    .event-title {
-        font-size: 16px;
-        font-weight: bold;
-        margin-bottom: 8px;
-        color: #333;
-    }
-    
-    .event-details {
-        font-size: 14px;
-        color: #666;
-        margin-bottom: 10px;
-    }
-    
-    .event-meta {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 13px;
-        color: #888;
-    }
-    
-    .event-actions {
-        display: flex;
-        gap: 10px;
-        margin-top: 10px;
-    }
-    
-    .btn-small {
-        padding: 6px 12px;
-        font-size: 14px;
-        border-radius: 4px;
-        text-decoration: none;
-        border: none;
-        cursor: pointer;
-    }
-    
-    .empty-state {
-        text-align: center;
-        padding: 40px 20px;
-        color: #666;
-    }
-    
-    .empty-state .icon {
-        font-size: 48px;
-        margin-bottom: 15px;
-        color: #ccc;
-    }
-    
-    .status-badge {
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 12px;
-        font-size: 12px;
-        font-weight: bold;
-    }
-    
-    .status-pending {
-        background: #fff3cd;
-        color: #856404;
-    }
-    
-    .status-complete {
-        background: #d4edda;
-        color: #155724;
-    }
-    
-    .stats {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-        gap: 15px;
-        margin-bottom: 20px;
-    }
-    
-    .stat-card {
-        background: white;
-        padding: 15px;
-        border-radius: 6px;
-        text-align: center;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    }
-    
-    .stat-number {
-        font-size: 24px;
-        font-weight: bold;
-        color: #007bff;
-    }
-    
-    .stat-label {
-        font-size: 14px;
-        color: #666;
-        margin-top: 5px;
-    }
-</style>
+<h1>Teacher Dashboard</h1>
 
 <div class="stats">
     <div class="stat-card">
@@ -152,7 +35,7 @@
                 </div>
                 <div class="event-actions">
                     <a href="<%= url_for('teacher_attendance', event_id => $event->{id}) %>" 
-                       class="btn btn-success btn-small">
+                       class="btn btn-success btn-sm">
                         📝 Take Attendance
                     </a>
                 </div>
@@ -187,7 +70,7 @@
 
 <div class="section">
     <h2>🔗 Quick Actions</h2>
-    <div style="display: grid; gap: 10px;">
+    <div class="stack">
         <a href="#" class="btn btn-secondary">📊 View My Schedule</a>
         <a href="#" class="btn btn-secondary">👥 My Students</a>
         <a href="#" class="btn btn-secondary">📋 Attendance History</a>

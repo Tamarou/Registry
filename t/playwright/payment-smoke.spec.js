@@ -232,12 +232,12 @@ test.describe('Payment happy path', () => {
       // The confirm ends on the booked page. Wait for it by its own heading:
       // networkidle cannot tell a booking from a refused card, which never
       // navigates.
-      // Matched on the booked page's OWN heading, not on body text. The
+      // Matched on the booked page's title heading (the layout h1), not on body text. The
       // workflow progress indicator renders every step's name into its shadow
       // DOM, and Playwright's text engine pierces shadow DOM -- so a bare
       // "Booked" matches the PAYMENT page too.
       await expect(
-        registryPage.locator('#workflow-content h2:has-text("You are booked")')
+        registryPage.locator('h1:has-text("You are booked")')
       ).toBeVisible({ timeout: 45000 });
 
       // -----------------------------------------------------------------------

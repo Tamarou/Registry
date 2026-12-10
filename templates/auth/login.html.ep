@@ -4,7 +4,6 @@
 % title 'Sign In';
 
 <div class="card">
-    <h2>Sign In</h2>
     <p>Enter your email address and we will send you a magic link to sign in.</p>
 
     <form method="POST" action="/auth/magic/request">

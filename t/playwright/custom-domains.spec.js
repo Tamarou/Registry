@@ -180,8 +180,8 @@ test.describe('Status indicators', () => {
     await registryPage.goto('/admin/domains');
     await registryPage.waitForLoadState('networkidle');
 
-    // The pending status renders as a yellow badge containing this text
-    const badge = registryPage.locator('span.bg-yellow-100');
+    // The pending status renders as a warning status pill containing this text
+    const badge = registryPage.locator('span.status-pill.is-warning');
     await expect(badge).toBeVisible();
     await expect(badge).toContainText('Waiting for DNS verification');
   });

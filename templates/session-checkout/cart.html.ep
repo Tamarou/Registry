@@ -17,7 +17,6 @@
 
 % if (@$lines) {
 <section class="card">
-  <h2>In your cart</h2>
   <ul>
     % for my $line (@$lines) {
     <li><%= $line->{child} %>: <%= $line->{session} %>, <%= $line->{offer} %>, $<%= $line->{price} %>. <%= $line->{plan} %></li>

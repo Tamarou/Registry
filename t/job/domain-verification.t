@@ -9,6 +9,8 @@ use utf8;
 
 use lib qw(lib t/lib);
 use Test::More;
+use Mojolicious;
+use Mojo::Log;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 
@@ -37,7 +39,8 @@ $tenant->add_user( $db, $admin, 1 );
 $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)',
     'job_test_tenant', $admin->id );
 
-# Build a minimal mock Render client that records calls and returns canned responses
+# Render is a third party we cannot control, so a stand-in for its client is allowed.
+# It records calls that records calls and returns canned responses
 {
     package MockRenderClient;
     sub new { bless { calls => [] }, shift }
@@ -170,22 +173,14 @@ subtest 'Failed verification stores error message' => sub {
 };
 
 subtest 'Job registers with Minion' => sub {
-    my $tasks_registered = {};
-    my $mock_minion = bless {
-        tasks => $tasks_registered,
-    }, 'MockMinion';
-    {
-        package MockMinion;
-        sub add_task { my ($self, $name, $cb) = @_; $self->{tasks}{$name} = $cb }
-    }
-    my $mock_app = bless { minion => $mock_minion }, 'MockApp';
-    {
-        package MockApp;
-        sub minion { shift->{minion} }
-    }
+    # A real Minion on the test database, on an app that has registered nothing
+    # yet (the Registry app registers every job as it starts).
+    my $app = Mojolicious->new;
+    $app->plugin( Minion => { Pg => $tdb->uri } );
+    ok !exists $app->minion->tasks->{domain_verification}, 'not registered before';
 
-    Registry::Job::DomainVerification->register($mock_app);
-    ok(exists $tasks_registered->{domain_verification},
+    Registry::Job::DomainVerification->register($app);
+    ok(exists $app->minion->tasks->{domain_verification},
         'domain_verification task registered with Minion');
 };
 
@@ -274,13 +269,8 @@ subtest 'and the drainer actually sends it' => sub {
         ->check_pending_domains($db, MockRenderClient->new);
 
     require Registry::Job::SendNotifications;
-    {
-        package QuietLog;
-        sub new { bless {}, shift }
-        sub info {} sub debug {} sub warn {} sub error {}
-    }
     my $counts = Registry::Job::SendNotifications->send_for_tenant(
-        $dao, 'job_test_tenant', QuietLog->new );
+        $dao, 'job_test_tenant', Mojo::Log->new( level => 'fatal' ) );
 
     ok $counts->{sent} >= 1, 'the drainer sent at least one message';
     my $sent = $db->query(

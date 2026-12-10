@@ -8,7 +8,6 @@
 %# Reachable unauthenticated -- any die that escapes the workflow dispatcher
 %# lands here -- so it leaked internal identifiers and the filesystem layout.
 <div class="error-page">
-    <h1>Something went wrong</h1>
     <p>We hit an unexpected problem handling that request. Nothing you were
     part-way through has been charged or changed without being recorded.</p>
 
