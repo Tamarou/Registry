@@ -2,7 +2,6 @@
 % title 'Location saved';
 % stash active_nav => 'locations';
 
-<h2>Location saved</h2>
 
 <p>The location has been saved.</p>
 

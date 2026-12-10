@@ -1,9 +1,8 @@
 %# ABOUTME: A waitlist offer: the child, the session and when the held place ends, with accept and decline as POST forms.
 %# ABOUTME: Decline is not offered while the offer's payment is in flight; the family finishes paying instead.
 % layout 'default';
-% title 'A place is open';
+% title "A place is open for $entry->{child}";
 <section class="card">
-  <h1>A place is open for <%= $entry->{child} %></h1>
   <p><%= $entry->{session} %><%= $entry->{location} ? " at $entry->{location}" : '' %></p>
   % my $open = $entry->{live} || $entry->{paying};
   % if ($entry->{deadline} && $entry->{live}) {

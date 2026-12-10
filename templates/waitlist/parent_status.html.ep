@@ -2,7 +2,6 @@
 %# ABOUTME: Lists only the payer's own entries; an offered one links to its page to accept or decline.
 % layout 'default';
 % title 'Waitlist status';
-<h1>Waitlist status</h1>
 % if (@$waitlist_entries) {
 % for my $e (@$waitlist_entries) {
 <section class="card">

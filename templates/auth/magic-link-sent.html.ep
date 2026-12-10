@@ -5,7 +5,6 @@
 
 <div class="card">
     <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>">
-        <h2>Check Your Email</h2>
         <p>If an account exists for that email address, we have sent a magic link.
            Please check your email and click the link to sign in.</p>
         <p>The link will expire shortly.</p>

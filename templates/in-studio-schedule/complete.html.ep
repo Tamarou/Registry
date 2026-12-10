@@ -5,7 +5,6 @@
 % my $report = stash('schedule_report') // {};
 
 <section class="card">
-  <h2>Occurrences scheduled</h2>
   <p><%= $report->{created} // 0 %> created; <%= $report->{skipped} // 0 %> already existed and were left as they were.</p>
   % if (my @shifted = @{ $report->{shifted} // [] }) {
   <p>These start times do not exist on their day because the clocks go forward, so each starts at the shown local time instead:</p>
