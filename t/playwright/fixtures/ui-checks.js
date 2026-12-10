@@ -65,7 +65,7 @@ async function contrastFailures(page) {
         if (c.display === 'none' || c.visibility === 'hidden') hidden = true;
         if (e.hasAttribute('disabled') || e.getAttribute('aria-disabled') === 'true') hidden = true; // WCAG exempts inactive controls
       }
-      if (hidden) continue;
+      if (hidden || opacity === 0) continue; // opacity 0 is not visible (htmx indicators)
       const size = parseFloat(cs.fontSize);
       const large = size >= 24 || (size >= 18.66 && parseInt(cs.fontWeight, 10) >= 700);
       const need = large ? 3 : 4.5;

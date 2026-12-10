@@ -2988,3 +2988,8 @@ pre {
 .success-message, .workflow-summary, .next-actions { margin-bottom: var(--space-6); }
 .next-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
 .next-actions > p { flex-basis: 100%; margin: 0; }
+
+/* A fieldset's default min-width: min-content widens the page on phones */
+fieldset { min-width: 0; }
+select, input, textarea { max-width: 100%; }
+.form-group { min-width: 0; }
