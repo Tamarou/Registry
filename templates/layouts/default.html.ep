@@ -9,6 +9,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@300;500;700&family=Chelsea+Market&display=swap" rel="stylesheet">
 
+    <!-- Theme: blocking, so <html> carries the theme before first paint -->
+    <script src="<%= static_url %>/js/theme.js"></script>
+
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
@@ -16,7 +19,7 @@
     <meta name="csrf-token" content="<%= csrf_token %>">
     <%= content 'head' %>
 </head>
-<body data-theme="light">
+<body>
     <!-- Background Effects (optional - can be enabled per page) -->
     <% if (stash('enable_background_effects')) { %>
         <div class="grid-background"></div>
@@ -54,52 +57,6 @@
                     input.name = 'csrf_token';
                     input.value = tokenValue;
                     form.appendChild(input);
-                }
-            });
-        });
-    </script>
-    <script>
-        // Theme toggle functionality for default layout
-        function toggleTheme() {
-            const body = document.body;
-            const currentTheme = body.getAttribute('data-theme');
-            const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-
-            body.setAttribute('data-theme', newTheme);
-
-            // Save preference
-            localStorage.setItem('theme', newTheme);
-
-            // Update theme icon if present
-            const icon = document.getElementById('theme-icon');
-            if (icon) {
-                icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-            }
-        }
-
-        // Load theme preference (system preference or saved override)
-        window.addEventListener('DOMContentLoaded', function() {
-            // Check if user has manually set a preference, otherwise use system preference
-            const savedTheme = localStorage.getItem('theme');
-            const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            const theme = savedTheme || (systemPrefersDark ? 'dark' : 'light');
-
-            document.body.setAttribute('data-theme', theme);
-
-            const icon = document.getElementById('theme-icon');
-            if (icon) {
-                icon.textContent = theme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-            }
-
-            // Listen for system theme changes (only if user hasn't manually set a preference)
-            window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(e) {
-                if (!localStorage.getItem('theme')) {
-                    const newTheme = e.matches ? 'dark' : 'light';
-                    document.body.setAttribute('data-theme', newTheme);
-                    const icon = document.getElementById('theme-icon');
-                    if (icon) {
-                        icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-                    }
                 }
             });
         });

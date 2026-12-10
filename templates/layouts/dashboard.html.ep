@@ -11,6 +11,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@300;500;700&family=Chelsea+Market&display=swap" rel="stylesheet">
 
+    <!-- Theme: blocking, so <html> carries the theme before first paint -->
+    <script src="<%= static_url %>/js/theme.js"></script>
+
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
@@ -19,7 +22,7 @@
     <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
     <%= content 'head' %>
 </head>
-<body data-layout="dashboard" data-theme="light">
+<body data-layout="dashboard">
     <%# Role-aware navigation bar %>
     <% my $user = stash('current_user') || {}; %>
     <% my $role = $user->{role} || 'parent'; %>
@@ -126,45 +129,6 @@
             if (token) {
                 event.detail.headers['X-CSRF-Token'] = token.getAttribute('content');
             }
-        });
-    </script>
-    <script>
-        // Theme toggle functionality
-        function toggleTheme() {
-            const body = document.body;
-            const currentTheme = body.getAttribute('data-theme');
-            const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-
-            body.setAttribute('data-theme', newTheme);
-            localStorage.setItem('theme', newTheme);
-
-            const icon = document.getElementById('theme-icon');
-            if (icon) {
-                icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-            }
-        }
-
-        window.addEventListener('DOMContentLoaded', function() {
-            const savedTheme = localStorage.getItem('theme');
-            const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            const theme = savedTheme || (systemPrefersDark ? 'dark' : 'light');
-
-            document.body.setAttribute('data-theme', theme);
-            const icon = document.getElementById('theme-icon');
-            if (icon) {
-                icon.textContent = theme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-            }
-
-            window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(e) {
-                if (!localStorage.getItem('theme')) {
-                    const newTheme = e.matches ? 'dark' : 'light';
-                    document.body.setAttribute('data-theme', newTheme);
-                    const icon = document.getElementById('theme-icon');
-                    if (icon) {
-                        icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-                    }
-                }
-            });
         });
     </script>
     <%= content 'javascript' %>
