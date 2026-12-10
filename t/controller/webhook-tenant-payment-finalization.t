@@ -6,7 +6,6 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use Test::MockObject;
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -85,22 +84,9 @@ my $in_registry = $db->select('registry.payments', ['id'], { id => $tenant_payme
 ok !$in_registry, 'tenant payment not visible in registry schema (pre-condition)';
 
 # ---------------------------------------------------------------------------
-# Build a webhook controller backed by a mock app pointing at our test DAO.
+# A webhook controller on the real app, whose real log is read through its
+# `message` event. The app answers dao with our test DAO.
 # ---------------------------------------------------------------------------
-
-my $mock_log = Test::MockObject->new;
-$mock_log->set_always('error', undef);
-$mock_log->set_always('warn',  undef);
-$mock_log->set_always('debug', undef);
-my @log_messages;
-$mock_log->mock('info', sub { push @log_messages, $_[1] });
-
-my $mock_app = Test::MockObject->new;
-$mock_app->mock('dao', sub { $dao });
-$mock_app->mock('log', sub { $mock_log });
-
-my $wh = Registry::Controller::Webhooks->new;
-$wh->{app} = $mock_app;
 
 # Tenant routing lives in the Connect action, not in the handlers: it resolves
 # the tenant from event.account and sets a transaction-local search_path that
@@ -110,6 +96,14 @@ $wh->{app} = $mock_app;
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper(dao => sub ($c, $tenant = undef) {
     defined $tenant ? Registry::DAO->new(url => $test_db->uri, schema => $tenant) : $dao });
+
+$t->app->log->level('info');
+$t->app->log->unsubscribe('message');    # captured below, not printed
+my @log_messages;
+$t->app->log->on( message => sub ( $log, $level, @lines ) {
+    push @log_messages, join "\n", @lines if $level eq 'info';
+} );
+my $wh = Registry::Controller::Webhooks->new( app => $t->app );
 
 # ---------------------------------------------------------------------------
 # Helper: count entitlements and notifications for a given payment (in tenant).

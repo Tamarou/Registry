@@ -356,6 +356,8 @@ done_testing;
 
 A test that charges money states its platform terms through `Test::Registry::PricingProbe` (t/lib), e.g. `give_tenant_terms($db, $slug, { rate => '0.025' })`, never by relying on a fallback plan.
 
+Mocks are allowed only for third parties we cannot control (perigrin, 2026-12-10, [ADR 005](docs/decisions/005-priceops-day-one-rulings.md)): Stripe, the Render API and their HTTP. Registry's own code (controllers, the app, Minion, the logger, workflow objects, DAOs) is never mocked: use a real `Test::Mojo` app, a real Minion on the test database, and the real log through its `message` event. A Stripe stand-in prefers `local *Registry::Service::Stripe::..._async`. `t/unit/no-production-redefinitions.t` enforces this.
+
 ## Code Style
 
 ### Perl Style Guidelines
