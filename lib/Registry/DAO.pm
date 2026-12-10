@@ -75,8 +75,6 @@ class Registry::DAO {
     method read_only() { $db->query('SET default_transaction_read_only = on') }
 
     method query ( $sql, @params ) {
-        return unless defined wantarray;
-
         my $res = $db->query( $sql, @params )->expand->hashes;
         wantarray ? $res->to_array->@* : $res->first;
     }
@@ -97,8 +95,6 @@ class Registry::DAO {
     }
 
     method create ( $class, $data ) {
-        return unless defined wantarray;
-
         $class = "Registry::DAO::$class" unless $class =~ /Registry::DAO::/;
         try { return $class->create( $db, $data ) }
         catch ($e) { croak "Error creating $class: $e" };
