@@ -7,11 +7,24 @@ defer { done_testing };
 use Registry::DAO;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Mojo;
+use Mojo::Transaction::HTTP;
+use Registry::Controller::Workflows;
 
 # Set up test data
 my $test_db = Test::Registry::DB->new();
 my $dao = $test_db->db;
+my $db  = $dao->db;
 my $fixtures = Test::Registry::Fixtures->new( dao => $dao );
+
+# The real Workflows controller on the real app, answering dao with the test DAO.
+my $t = Test::Registry::Mojo->new('Registry');
+$t->app->helper( dao => sub ( $c, @ ) { $dao } );
+my @txs;    # a controller holds its transaction weakly
+sub controller () {
+    push @txs, Mojo::Transaction::HTTP->new;
+    Registry::Controller::Workflows->new( app => $t->app, tx => $txs[-1] );
+}
 
 # Test the workflow progress functionality
 subtest 'Workflow Progress Data Generation' => sub {
@@ -23,29 +36,25 @@ subtest 'Workflow Progress Data Generation' => sub {
     });
     
     # Create workflow steps in specific order
-    my $step1 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step1 = $workflow->add_step( $db, {
         slug => 'landing',
         description => 'Welcome Step',
         class => 'Registry::DAO::WorkflowStep'
     });
     
-    my $step2 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step2 = $workflow->add_step( $db, {
         slug => 'profile',
         description => 'Profile Information',
         class => 'Registry::DAO::WorkflowStep'
     });
     
-    my $step3 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step3 = $workflow->add_step( $db, {
         slug => 'review',
         description => 'Review Details',
         class => 'Registry::DAO::WorkflowStep'
     });
     
-    my $step4 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step4 = $workflow->add_step( $db, {
         slug => 'complete',
         description => 'Completion',
         class => 'Registry::DAO::WorkflowStep'
@@ -58,8 +67,8 @@ subtest 'Workflow Progress Data Generation' => sub {
         data => { test_data => 'value' }
     });
     
-    # Create a mock controller to test the progress method
-    my $controller = MockWorkflowController->new(dao => $dao);
+    # The real controller, to test the progress method
+    my $controller = controller();
     
     # Test progress data for step 2 (current step)
     my $progress = $controller->_get_workflow_progress($run, $step2);
@@ -83,7 +92,7 @@ subtest 'Workflow Progress Data Generation' => sub {
 };
 
 subtest 'Step Name Generation' => sub {
-    my $controller = MockWorkflowController->new(dao => $dao);
+    my $controller = controller();
     
     # Test slug to name conversion
     is($controller->_generate_step_name('profile-setup'), 'Profile Setup', 
@@ -102,16 +111,14 @@ subtest 'Progress with Auto-generated Step Names' => sub {
         description => 'Workflow with auto-generated step names',
     });
     
-    my $step1 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step1 = $workflow->add_step( $db, {
         slug => 'user-registration',
         description => 'Auto-created first step',  # Should be replaced
         
         class => 'Registry::DAO::WorkflowStep'
     });
     
-    my $step2 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step2 = $workflow->add_step( $db, {
         slug => 'payment-info',
         description => undef,  # No description
         
@@ -124,7 +131,7 @@ subtest 'Progress with Auto-generated Step Names' => sub {
         data => {}
     });
     
-    my $controller = MockWorkflowController->new(dao => $dao);
+    my $controller = controller();
     my $progress = $controller->_get_workflow_progress($run, $step1);
     
     my @step_names = split(',', $progress->{step_names});
@@ -146,7 +153,7 @@ subtest 'Progress with No Steps' => sub {
         data => {}
     });
     
-    my $controller = MockWorkflowController->new(dao => $dao);
+    my $controller = controller();
     my $progress = $controller->_get_workflow_progress($run, undef);
     
     is_deeply($progress, {}, 'Returns empty hash for workflow with no steps');
@@ -162,8 +169,7 @@ subtest 'Progress with Different Current Step Positions' => sub {
     
     my @steps;
     for my $i (1..5) {
-        push @steps, $dao->create( WorkflowStep => {
-            workflow_id => $workflow->id,
+        push @steps, $workflow->add_step( $db, {
             slug => "step-$i",
             description => "Step $i",
             
@@ -171,7 +177,7 @@ subtest 'Progress with Different Current Step Positions' => sub {
         });
     }
     
-    my $controller = MockWorkflowController->new(dao => $dao);
+    my $controller = controller();
     
     # Test being on first step
     my $run1 = $dao->create( WorkflowRun => {
@@ -215,16 +221,14 @@ subtest 'URL Generation for Navigation' => sub {
         description => 'Test URL generation',
     });
     
-    my $step1 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step1 = $workflow->add_step( $db, {
         slug => 'start',
         description => 'Start Step',
         
         class => 'Registry::DAO::WorkflowStep'
     });
     
-    my $step2 = $dao->create( WorkflowStep => {
-        workflow_id => $workflow->id,
+    my $step2 = $workflow->add_step( $db, {
         slug => 'middle',
         description => 'Middle Step',
         
@@ -237,100 +241,10 @@ subtest 'URL Generation for Navigation' => sub {
         data => {}
     });
     
-    my $controller = MockWorkflowController->new(dao => $dao);
+    my $controller = controller();
     my $progress = $controller->_get_workflow_progress($run, $step2);
     
     my @urls = split(',', $progress->{step_urls}, -1);
     like($urls[0], qr/url-test-workflow.*start/, 'URL contains workflow slug and step slug');
     is($urls[1], '', 'Current step has no URL');
 };
-
-# Mock controller class for testing
-package MockWorkflowController {
-    use Object::Pad;
-    class MockWorkflowController {
-        field $dao :param;
-        
-        method _get_workflow_progress($run, $current_step) {
-            # Get all workflow steps in order
-            my $workflow = $run->workflow($dao->db);
-            my $steps = $dao->db->select(
-                'workflow_steps',
-                ['id', 'slug', 'description'],
-                { workflow_id => $workflow->id },
-                { -asc => 'created_at' }
-            )->hashes->to_array;
-            
-            # If no explicit sort_order, fall back to creation order
-            if (!@$steps) {
-                $steps = $dao->db->select(
-                    'workflow_steps',
-                    ['id', 'slug', 'description'],
-                    { workflow_id => $workflow->id },
-                    { -asc => 'created_at' }
-                )->hashes->to_array;
-            }
-            
-            return {} unless @$steps;
-            
-            # Find current step position
-            my $current_position = 1;
-            my $current_step_id = $current_step ? $current_step->id : undef;
-            
-            for my $i (0 .. $#$steps) {
-                if ($steps->[$i]{id} eq $current_step_id) {
-                    $current_position = $i + 1;
-                    last;
-                }
-            }
-            
-            # Generate step names and URLs
-            my @step_names;
-            my @step_urls;
-            my @completed_steps;
-            
-            for my $i (0 .. $#$steps) {
-                my $step = $steps->[$i];
-                my $step_number = $i + 1;
-                
-                # Use description if available, otherwise generate from slug
-                my $step_name = $step->{description};
-                if (!$step_name || $step_name eq 'Auto-created first step' || $step_name eq 'Emergency auto-created step') {
-                    $step_name = $self->_generate_step_name($step->{slug});
-                }
-                push @step_names, $step_name;
-                
-                # Generate URL for navigation (only for completed steps)
-                my $step_url = '';
-                if ($step_number < $current_position) {
-                    # Mock URL generation
-                    $step_url = "/${\$workflow->slug}/run/${\$run->id}/step/$step->{slug}";
-                    push @completed_steps, $step_number;
-                } elsif ($step_number == $current_position) {
-                    # Current step - no URL needed
-                    $step_url = '';
-                } else {
-                    # Future step - no URL
-                    $step_url = '';
-                }
-                push @step_urls, $step_url;
-            }
-            
-            return {
-                current_step => $current_position,
-                total_steps => scalar(@$steps),
-                step_names => join(',', @step_names),
-                step_urls => join(',', @step_urls),
-                completed_steps => join(',', @completed_steps),
-            };
-        }
-        
-        method _generate_step_name($slug) {
-            # Convert slug to human-readable name
-            my $name = $slug;
-            $name =~ s/-/ /g;
-            $name =~ s/\b(\w)/\u$1/g;  # Title case
-            return $name;
-        }
-    }
-}
