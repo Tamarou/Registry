@@ -150,3 +150,19 @@ summer-camp checkout, which prices from the old tables and records no /terms
 agreement, should open too, perigrin chose "Keep it closed (Recommended)": the
 enrollment Payment step refuses a charge in production until camp moves to the
 PriceOps model.
+
+## Mocks (2026-12-10)
+
+**Mocks of Registry's own code.** The guard (`t/unit/no-production-redefinitions.t`)
+had listed the fake Render clients and the Mojo::UserAgent overrides as
+leftovers to remove, and asked perigrin to rule. **Ruling:** "Mocks are allowed
+for third parties we can't control." Stripe, the Render API and their HTTP
+calls may be faked. Registry's own code (controllers, the app, Minion, the
+logger, workflow objects, DAOs) may never be mocked. Stripe stand-ins still
+prefer `local *Registry::Service::Stripe::*_async`. **Applied:** the fake
+Minion and app (`t/job/domain-verification.t`), the fake workflow controller
+(`t/controller/workflow-progress.t`) and the `Test::MockObject` app and log
+(`t/controller/webhook-tenant-payment-finalization.t`) were replaced by the real
+objects. The guard no longer keeps a list of leftovers: it allows the Render
+stand-ins and the Mojo::UserAgent overrides in service-layer tests by what they
+fake, and fails on any other mock of a Registry class.
