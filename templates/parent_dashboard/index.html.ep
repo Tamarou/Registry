@@ -18,7 +18,7 @@
     </header>
 
     <section class="mb-6" aria-label="Summary">
-        <div class="row">
+        <div class="stats-grid">
             <div class="card p-4"><p class="text-sm text-muted">Active Bookings</p><p class="text-2xl"><%= $stats->{bookings} %></p></div>
             <div class="card p-4"><p class="text-sm text-muted">Waitlist Entries</p><p class="text-2xl"><%= $stats->{waitlist} %></p></div>
             <div class="card p-4"><p class="text-sm text-muted">Attendance Rate</p><p class="text-2xl"><%= $stats->{attendance_rate} %>%</p></div>
