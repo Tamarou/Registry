@@ -1,115 +1,151 @@
-# Schemas as isolated sites: workflow rights and provenance
+# Schemas as isolated sites: workflow provenance and can_run
 
 Status: draft for perigrin's approval (2026-12-10)
 Replaces: ADR 004 rulings (b) and (c).
-Closes: `01a2162b` (platform slug clash locks a tenant out) and `01a21632` (a tenant rebuilds a paid workflow; closed as intended).
+Closes:
+- `01a2162b`: a platform slug clash locks a tenant out.
+- `01a21632`: a tenant rebuilds a paid workflow. Closed as intended: what a tenant builds is theirs.
 
 ## Intent
 
-Each tenant schema works like a separate website. A run uses the workflow stored in that schema. Whether a person may run it is decided by data in that schema: the workflow row's roles and public flag, and the person's membership.
+Each tenant schema works like a separate website, an *instance*. A run uses the workflow stored in that schema. Who in the studio may start it is decided by data in that schema: the workflow row's roles and public flag, and the person's membership.
 
-Nothing on the run path looks outside the schema. Authorship is a provenance record. It never grants or refuses anything. It says who wrote a workflow, and so who is paid when a paid workflow runs.
+Every workflow row records its **provenance**: who wrote it. Before a run starts, one check asks that author whether this instance may still execute the workflow. If it may, the workflow runs, the run is metered against that provenance, and the meter feeds billing.
 
-perigrin's words: "*running* workflows doesn't cross between schemas ... the authorship metadata is provenance (e.g. potentially who to pay for that run for paid workflows) but the workflow definition and *permissions* live within the schema itself"; "schemas are treated as if they're isolated websites".
+perigrin, in his words:
+- "*running* workflows doesn't cross between schemas ... the authorship metadata is provenance (e.g. potentially who to pay for that run for paid workflows) but the workflow definition and *permissions* live within the schema itself"
+- "schemas are treated as if they're isolated websites"
+- "Running workflows is a metered item … it's not just installation"
+- "There is only one allowance needed `can_run:[workflow]` … where you look up the workflow via its provenance and see if your user on this instance is still allowed to execute that workflow … if yes, you run the workflow and then the meter is adjusted and that's reflected in the billing somehow"
+- "workflow-creation is a workflow itself and running it is just a metered resource"
 
 ## Rulings (perigrin, 2026-12-10)
 
-- **Paid rights apply at install, not at run.** A paid platform workflow reaches a tenant's schema because the tenant holds its run right. Today `give_tenant_terms` and `copy_granted_workflows` already do this.
-- **When an offer lapses, the workflow is disabled in the schema.** It is not deleted. When the right comes back, the workflow is enabled again.
-- **A workflow a tenant builds itself is simply theirs,** whatever step classes it uses. `01a21632` closes as intended behaviour.
+- **One check, `can_run(workflow)`, before every run.** It resolves the workflow's provenance and asks whether this instance may still execute that workflow.
+- **Every run is metered against the workflow's provenance.** The meter feeds billing.
+- **Workflow Builder (`workflow-creation`) is just another platform workflow.** Running it is what needs `run:workflow-creation`. A workflow the tenant built with it is the tenant's own. Its runs do not depend on the tenant still holding `workflow-creation`.
+- **When an offer lapses, the tenant's copy is disabled, not deleted,** and it is re-enabled on renewal. Disabling hides the workflow. `can_run` is what actually refuses it.
 
 ## Goals
 
-- **No cross-schema reach on the run path.** The run gate and the storefront choice read only the request's schema.
-- **Provenance on every workflow row.** It records who wrote the workflow: the platform (registry) for a copy of a registry workflow, or the tenant itself for one built with workflow-creation.
-- **Lapse disables, renewal re-enables.** A disabled workflow is refused like a missing one. Its rows, its past runs and any tenant edits are kept.
-- **Metering follows provenance.**
-  - A run of a registry-authored workflow meters against `run:<slug>`.
-  - A run of a tenant-authored workflow meters against `run:workflow-creation`.
-  - This replaces `WorkflowRun->_run_right`, which asks the registry today.
+- **The run gate reads only the request's schema, plus one `can_run` question.** The question goes to the workflow's author. It never asks "does the registry have this slug?".
+- **`can_run(workflow)` by provenance:**
+  - **The platform (`registry`) wrote it:** the instance must hold the live run right `run:<slug>` from registry, and that right's allowance must not be spent. Use `MeteringEvent->remaining` when the version sets an allowance on `workflow_runs`.
+  - **This instance wrote it:** yes. An instance may always run its own work.
+  - **Another author** (a future marketplace): not built now. The same question goes to that author's grants. Until then, refuse.
+- **Metering:** each run records one `workflow_runs` event with these labels:
+  - the workflow slug;
+  - its provenance (the author);
+  - who started it (`staff`, `parent` or `anonymous`).
+
+  A platform-written workflow's event is held against `run:<slug>`. A tenant-written workflow's event is held against the tenant's own authorship, so no platform resource is involved. How billing reads these events is unchanged: Stripe metering from step 9.
+- **Provenance on every workflow row.**
+- **On lapse, disable the copy; on renewal, re-enable it.**
 
 ## Non-goals
 
-- Marketplace workflows written by one tenant for another. Provenance makes room for this, but nothing pays a tenant author yet.
-- Changing who may author workflows. That stays the `workflow-creation` right, checked when the workflow is created; it is an install-time right like any other.
-- Refreshing tenants' stale template copies (`01a25dfb-3ba6`). That issue is separate, though it touches the same copy code.
+- Paying tenant authors (the marketplace). Provenance leaves room for it.
+- Pricing tenant-written workflow runs. They are recorded, not limited.
+- Refreshing tenants' stale template copies (`01a25dfb-3ba6`).
 
 ## Anti-goals
 
-- A paid workflow must never keep running after its right lapses, beyond the reconcile delay below.
-- A lapse must never lose a tenant's edits to its copy or break a past run's link to its workflow.
+- A paid platform workflow must never run once its right has lapsed or its allowance is spent. There is no reconcile delay, because `can_run` runs on every start.
+- A lapse must never lose a tenant's edits or break a past run's link to its workflow.
+- A run must never go unmetered.
 
 ## Approaches considered
 
-1. **Keep the run-time registry check alongside the schema data.** Rejected: it is the cross-schema reach this design removes, and it causes the slug clash.
-2. **Delete the copy on lapse and re-copy on renewal.** Rejected by perigrin's ruling. Past runs point at `workflow_id`, and a delete would also drop the tenant's edits.
-3. **Chosen: install-time rights, a disabled flag reconciled from current rights, and provenance on the row.**
+1. **Today's gate:** `tenant_may_run`, with its "registry has this slug" fallback, plus `_run_right`. Rejected:
+   - it reaches across schemas by name, which causes the slug clash;
+   - it meters tenant-written runs as runs of Workflow Builder.
+2. **Rights checked only at install, with a disable reconcile.** Rejected: running is itself the metered use, so the right must be checked at run time.
+3. **Chosen: provenance on the row, plus one `can_run` at run start, then the meter.**
 
 ## Design
 
-### Schema change (one sqitch change, registry and every tenant schema)
+### Schema change (one sqitch change, applied to registry and every tenant schema)
 
-- `workflows.authored_by text NOT NULL`: either `'registry'` or the authoring tenant's slug.
-  - Backfill: a tenant row whose slug exists in `registry.workflows` gets `'registry'`; every other tenant row gets the tenant's own slug.
-  - This backfill is the last time slug matching decides authorship.
-- `workflows.disabled_at timestamptz NULL`: set when the run right lapses, cleared when it comes back.
+**`workflows.authored_by text NOT NULL`.** Holds `'registry'` or the authoring tenant's slug.
+- Backfill: a tenant row whose slug is in `registry.workflows` gets `'registry'`; every other tenant row gets the tenant's own slug.
+- Rows in the registry schema get `'registry'`.
+- This backfill is the last time slug matching decides anything.
+
+**`workflows.disabled_at timestamptz NULL`.**
 
 ### Writers
 
-- Copying a platform workflow (`_copy_platform_workflow`) sets `authored_by = 'registry'`.
-- `CreateWorkflow` sets `authored_by` to the current tenant's slug.
-- Importing workflows into the registry schema sets `'registry'`.
+- `_copy_platform_workflow` and the registry import set `'registry'`.
+- `CreateWorkflow` sets the current tenant's slug.
+
+### `can_run`
+
+`Registry::DAO::Workflow->can_run($db, $tenant_slug, $workflow)` returns true, or a refusal reason. It lives in the DAO and is the only cross-schema read on the run path.
+
+- **`authored_by eq $tenant_slug`:** true.
+- **`authored_by eq 'registry'`:** true only when both hold:
+  - `Entitlement->may_run($db, $tenant_id, $slug)`;
+  - `remaining(... 'run:<slug>', 'workflow_runs' ...)` is undef (no allowance) or greater than 0.
+- **Otherwise:** a refusal reason.
 
 ### Run gate (`require_workflow_role`, `lib/Registry.pm`)
 
-- Remove the `Entitlement->tenant_may_run` call.
-- Find the workflow in the request's schema. Refuse it if it is missing or `disabled_at` is set.
-- Then apply the existing public flag and roles checks unchanged.
-- Delete `tenant_may_run` and `registry_has_workflow`, or keep them only where install code still needs them.
+1. Find the workflow in the request's schema. Refuse it if it is missing or `disabled_at` is set.
+2. Call `can_run`.
+3. Apply the existing public flag and roles checks, unchanged.
+
+Delete `tenant_may_run` and `registry_has_workflow`.
+
+### Run start (`WorkflowRun->create`)
+
+- Record the metering event from `authored_by`:
+  - platform-written: resource `run:<slug>`;
+  - tenant-written: no platform resource, label `provenance: <tenant slug>`.
+- Remove `_run_right`.
+- Call `can_run` again inside the same transaction as the run insert, so an allowance can't be overspent by two runs starting at once. Use an advisory lock per instance and slug, as the email allowance does.
 
 ### Storefront (`storefront_workflow`)
 
-- Pick the first of `registry-storefront`, `tenant-storefront` that is present and enabled in the tenant's schema.
-- This is option "presence in the tenant's schema" from ADR 004 (c).
+The first of `registry-storefront` and `tenant-storefront` that is present and enabled in the schema and passes `can_run`.
 
 ### Lapse and renewal
 
-- `Tenant->copy_granted_workflows` already copies what a tenant newly holds. Extend it into a reconcile that also sets `disabled_at` on every `authored_by = 'registry'` row whose run right the tenant no longer holds, and clears `disabled_at` on rows whose right has come back.
-- The recurring `expire_entitlements` job (every 5 minutes) calls the reconcile, and so does granting terms.
-- So a lapse takes effect within about 5 minutes.
-- Tenant-authored rows are never disabled by this reconcile. Losing `workflow-creation` stops new authoring, not running what the tenant already built.
-
-### Metering
-
-`WorkflowRun->_run_right` reads `authored_by` from the run's workflow row:
-- `'registry'` gives `run:<slug>`;
-- anything else gives `run:workflow-creation`.
+- Extend `Tenant->copy_granted_workflows` into a reconcile:
+  - set `disabled_at` on each `'registry'`-authored row whose run right the tenant no longer holds;
+  - clear `disabled_at` on each such row whose right has come back.
+- The `expire_entitlements` job calls it, and so does granting terms.
+- Tenant-authored rows are never disabled by it.
 
 ### Documentation
 
-Rewrite ADR 004 (b) and (c) to this design, citing the rulings above. Update its "Consequence" lines.
+- Rewrite ADR 004 (b) and (c) to this design, citing the rulings above.
+- Update the `workflow_runs` row in the metering spec (`2026-12-05-metering-design.md`) to say the resource follows provenance.
 
-## Tests (builder's choice of files; behaviours that must hold)
+## Tests (behaviours that must hold)
 
-**Slug clash:**
-1. A tenant-authored workflow keeps running after registry gains a workflow with the same slug.
-2. That tenant-authored workflow still meters against `run:workflow-creation`.
+**The slug clash (`01a2162b`):**
+1. A tenant-written workflow keeps running after registry gains a workflow with the same slug.
+2. Its runs meter with the tenant's provenance, not `run:workflow-creation`.
 
-**Lapse and renewal:**
-3. When a tenant's run right for a platform workflow lapses, the reconcile disables the tenant's copy, and the gate refuses it.
-4. The disabled copy's past runs and any edits survive.
-5. When the right is renewed, the copy is enabled again.
+**Workflow Builder and tenant-written workflows:**
+3. A tenant that loses `workflow-creation` can still run the workflows it wrote, but can no longer run Workflow Builder.
 
-**Unaffected cases:**
-6. A tenant-authored workflow is not disabled when `workflow-creation` lapses.
-7. With no registry lookup on the run path, a public workflow and a role-gated workflow behave as they do today.
+**Platform workflows:**
+4. A platform workflow is refused at run start once its right lapses, with no delay.
+5. It is refused once its `workflow_runs` allowance is spent. Two concurrent starts at the last unit admit exactly one.
+6. The reconcile disables the lapsed copy and re-enables it on renewal. Past runs and edits survive.
 
-**Storefront:**
-8. The storefront choice follows what is installed and enabled in the schema.
+**Unaffected and storefront:**
+7. Public and role-gated workflows behave as today.
+8. The storefront follows what is installed, enabled and passes `can_run`.
+
+**Metering:**
+9. Every created run records exactly one `workflow_runs` event whose labels carry the provenance.
 
 ## Left to the builder
 
 - Exact column names.
-- Whether the reconcile is one method or two.
-- Moving any remaining registry-reading helpers out of the run path.
-- How the backfill handles a tenant row whose slug matches a registry workflow the tenant never held. Mark it `'registry'` and let the reconcile disable it.
+- Where `can_run` lives, as long as it is in the DAO.
+- The lock's key.
+- The refusal message's wording. It should be plain, for example "This workflow is not included in your plan."
+- Whether a tenant-written run's event row needs a `resource` value. If `metering_events.resource` is NOT NULL, use a stable name per tenant-written workflow, such as `own:<slug>`, and say so in the ADR.
