@@ -363,7 +363,7 @@ body[data-layout="workflow"] .theme-toggle:hover {
 
 /* Generic CTA button */
 .cta-button {
-  background: var(--gradient-1);
+  background: var(--gradient-fill);
   color: white;
   border: none;
   padding: 1.2rem 3rem;
@@ -382,9 +382,9 @@ body[data-layout="workflow"] .theme-toggle:hover {
 }
 
 /* Workflow content form buttons */
-section[data-component="workflow-content"] button,
+section[data-component="workflow-content"] button:not(.btn),
 section[data-component="workflow-content"] .button {
-  background: var(--gradient-1);
+  background: var(--gradient-fill);
   color: white;
   border: none;
   padding: 1rem 2rem;
@@ -397,33 +397,34 @@ section[data-component="workflow-content"] .button {
   box-shadow: 0 5px 15px rgba(255, 0, 255, 0.3);
 }
 
-section[data-component="workflow-content"] button:hover,
+section[data-component="workflow-content"] button:not(.btn):hover,
 section[data-component="workflow-content"] .button:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 25px rgba(255, 0, 255, 0.5);
 }
 
-section[data-component="workflow-content"] button[data-variant="secondary"],
+section[data-component="workflow-content"] button[data-variant="secondary"]:not(.btn),
 section[data-component="workflow-content"] .button[data-variant="secondary"] {
-  background: var(--gradient-2);
+  background: var(--color-secondary);
+  color: var(--color-gray-900);
 }
 
-section[data-component="workflow-content"] button[data-variant="outline"],
+section[data-component="workflow-content"] button[data-variant="outline"]:not(.btn),
 section[data-component="workflow-content"] .button[data-variant="outline"] {
   background: transparent;
   border: 2px solid var(--accent-purple);
-  color: var(--accent-purple);
+  color: var(--color-link);
 }
 
-section[data-component="workflow-content"] button[data-variant="outline"]:hover,
+section[data-component="workflow-content"] button[data-variant="outline"]:not(.btn):hover,
 section[data-component="workflow-content"] .button[data-variant="outline"]:hover {
-  background: var(--accent-purple);
-  color: white;
+  background: var(--color-link);
+  color: var(--bg-primary);
 }
 
 /* Workflow navigation footer buttons */
-footer[data-component="workflow-navigation"] button {
-  background: var(--gradient-1);
+footer[data-component="workflow-navigation"] button:not(.btn) {
+  background: var(--gradient-fill);
   color: white;
   border: none;
   padding: 0.8rem 2rem;
@@ -436,14 +437,14 @@ footer[data-component="workflow-navigation"] button {
   box-shadow: 0 5px 15px rgba(255, 0, 255, 0.3);
 }
 
-footer[data-component="workflow-navigation"] button:hover {
+footer[data-component="workflow-navigation"] button:not(.btn):hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 25px rgba(255, 0, 255, 0.5);
 }
 
 /* Submit button for forms */
 .submit-button {
-  background: var(--gradient-2);
+  background: var(--gradient-fill);
   color: white;
   border: none;
   padding: 1rem 2rem;
@@ -715,6 +716,8 @@ input[type="radio"] {
 
 button {
   font-family: inherit;
+  background: transparent;
+  color: inherit;
 }
 
 .form-label {
@@ -750,9 +753,8 @@ button {
 .form-input:focus,
 .form-select:focus,
 .form-textarea:focus {
-  outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-light);
+  box-shadow: 0 0 0 3px var(--glow-color);
 }
 
 .form-input::placeholder,
@@ -1629,6 +1631,11 @@ div[data-component="progress-steps"] {
 }
 
 .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
   text-align: right;
 }
 
@@ -1866,12 +1873,12 @@ div[data-component="progress-steps"] {
 .text-2xl  { font-size: var(--font-size-2xl) !important; }
 .text-3xl  { font-size: var(--font-size-3xl) !important; }
 
-.text-primary   { color: var(--color-primary) !important; }
+.text-primary   { color: var(--color-link) !important; }
 .text-secondary { color: var(--text-secondary) !important; }
-.text-success   { color: var(--color-success) !important; }
-.text-danger    { color: var(--color-danger) !important; }
-.text-warning   { color: var(--color-warning) !important; }
-.text-info      { color: var(--color-info) !important; }
+.text-success   { color: var(--color-success-text) !important; }
+.text-danger    { color: var(--color-danger-text) !important; }
+.text-warning   { color: var(--color-warning-text) !important; }
+.text-info      { color: var(--color-info-text) !important; }
 .text-muted     { color: var(--color-text-muted) !important; }
 
 .font-normal   { font-weight: var(--font-weight-normal) !important; }
@@ -2586,6 +2593,16 @@ pre {
   border-radius: var(--radius-md);
 }
 
+/* A table wider than a phone scrolls inside its own box rather than widening the page */
+@media (max-width: 640px) {
+  table {
+    position: relative; /* contains absolutely placed .sr-only children */
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
 @media (max-width: 640px) {
   .dashboard-nav-user {
     margin-left: 0;
@@ -2598,3 +2615,376 @@ pre {
     padding-right: var(--space-4);
   }
 }
+
+/* ----------------------------------------------------------------------------
+   Item lists: stacked records with a title, meta lines and a status on the side
+   ---------------------------------------------------------------------------- */
+
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.item-card {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-side {
+  text-align: right;
+}
+
+.item-title {
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.item-meta {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.item-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.item-meta-split {
+  justify-content: space-between;
+}
+
+.item-action {
+  display: block;
+}
+
+.item-channel {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  text-transform: capitalize;
+}
+
+.item-dot-wrap {
+  padding-top: var(--space-2);
+}
+
+.item-dot {
+  display: block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+}
+
+.item-dot.is-info { background: var(--color-secondary); }
+.item-dot.is-warning { background: var(--color-primary); }
+.item-dot.is-success { background: var(--color-success); }
+
+.status-pill {
+  display: inline-block;
+  padding: 0.125rem var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+}
+
+.status-pill.is-success { color: var(--color-success-text); }
+.status-pill.is-warning,
+.status-pill.is-danger { color: var(--color-danger-text); }
+
+.empty-state {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.empty-icon {
+  width: 2rem;
+  height: 2rem;
+  margin: 0 auto var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.status-pill.is-info { color: var(--color-info-text); }
+
+/* A button that reads as a link: per-row actions in tables */
+.btn-link {
+  padding: var(--space-1) 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-link);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  cursor: pointer;
+}
+
+.btn-link:hover {
+  color: var(--color-link-hover);
+  text-decoration-color: currentColor;
+}
+
+.btn-link.is-danger {
+  color: var(--color-danger-text);
+}
+
+.form-help {
+  color: var(--color-text-secondary);
+}
+
+/* Label above value pairs (a DNS record, a billing line) */
+.record-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+  padding: var(--space-4);
+  background: var(--color-bg-muted);
+  border-radius: var(--radius-md);
+}
+
+.record-grid dt {
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-secondary);
+}
+
+.record-grid dd {
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------------------------------------------------------
+   Page structure shared by whole-page templates that own their header
+   ---------------------------------------------------------------------------- */
+
+.page-block {
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-12);
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+
+.stack > * + * {
+  margin-top: var(--space-6);
+}
+
+.panel-muted {
+  padding: var(--space-4);
+  background: var(--color-bg-muted);
+  border-radius: var(--radius-md);
+}
+
+.scroll-box {
+  max-height: 8rem;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+}
+
+.form-actions-split {
+  justify-content: space-between;
+}
+
+.unread-count {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-white);
+  background: var(--color-danger);
+  border-radius: var(--radius-full);
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.filter-bar .form-group {
+  margin-bottom: 0;
+}
+
+.message-card.is-unread {
+  border-left: 4px solid var(--accent-purple);
+}
+
+.message-detail > header,
+.message-body,
+.message-recipients {
+  padding: var(--space-6);
+}
+
+.card.message-detail { padding: 0; }
+
+.message-detail > header,
+.message-recipients {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.message-recipients {
+  border-top: 1px solid var(--color-border);
+  border-bottom: 0;
+}
+
+.message-recipients > * + * {
+  margin-top: var(--space-4);
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1);
+  margin-top: var(--space-8);
+}
+
+/* A choice among records: radio or checkbox beside the record's details */
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--card-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.choice-card:hover,
+.choice-card:has(input:checked) {
+  border-color: var(--accent-purple);
+}
+
+.choice-card input {
+  flex: none;
+  margin-top: 0.3rem;
+}
+
+.choice-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.form-actions-end {
+  justify-content: flex-end;
+}
+
+/* ----------------------------------------------------------------------------
+   Teacher dashboard: event cards and section headings
+   ---------------------------------------------------------------------------- */
+
+.section {
+  margin-top: var(--space-8);
+}
+
+.section h2 {
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-4);
+  border-bottom: 2px solid var(--accent-purple);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.stat-number {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-link);
+}
+
+.stat-label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.event-card {
+  margin-bottom: var(--space-3);
+  padding: var(--space-4);
+  background: var(--card-bg);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--accent-purple);
+  border-radius: var(--radius-lg);
+}
+
+.event-card.urgent {
+  border-left-color: var(--color-danger);
+}
+
+.event-title {
+  margin-bottom: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-lg);
+}
+
+.event-details {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.empty-state .icon {
+  font-size: 3rem;
+  margin-bottom: var(--space-3);
+}
+
+/* Legacy form-builder workflow pages */
+.field { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-4); margin-bottom: var(--space-4); background: var(--card-bg); }
+.field > div { margin-bottom: var(--space-3); }
+.field label { display: block; margin-bottom: var(--space-1); font-weight: 600; }
+.field :is(input, select, textarea) { width: 100%; }
+.success-message, .workflow-summary, .next-actions { margin-bottom: var(--space-6); }
+.next-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.next-actions > p { flex-basis: 100%; margin: 0; }

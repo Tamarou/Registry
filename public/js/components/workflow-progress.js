@@ -62,19 +62,13 @@ class WorkflowProgress extends HTMLElement {
                     align-items: center;
                     gap: 0.75rem;
                     padding: 1.5rem;
-                    background: rgba(255, 255, 255, 0.85);
+                    background: var(--card-bg, rgba(255, 255, 255, 0.85));
+                    color: var(--text-primary, #2a1b3d);
                     backdrop-filter: blur(10px);
                     border-radius: 1rem;
-                    border: 2px solid rgba(255, 0, 255, 0.3);
+                    border: 2px solid var(--glow-color, rgba(255, 0, 255, 0.3));
                     overflow-x: auto;
                     box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-                }
-
-                @media (prefers-color-scheme: dark) {
-                    .progress-container {
-                        background: rgba(26, 8, 41, 0.85);
-                        border-color: rgba(255, 0, 255, 0.5);
-                    }
                 }
 
                 .step {
@@ -91,14 +85,14 @@ class WorkflowProgress extends HTMLElement {
                     font-weight: 600;
                 }
 
-                .step:focus {
-                    outline: 2px solid #00ffff;
+                .step:focus-visible {
+                    outline: 2px solid var(--color-link, #8c2771);
                     outline-offset: 2px;
                 }
 
                 .step.completed {
-                    background: linear-gradient(135deg, #29a6a6 0%, #2abfbf 100%);
-                    color: white;
+                    background: var(--color-secondary, #2abfbf);
+                    color: #1f0d35;
                     cursor: pointer;
                     box-shadow: 0 3px 10px rgba(42, 191, 191, 0.3);
                 }
@@ -109,7 +103,7 @@ class WorkflowProgress extends HTMLElement {
                 }
 
                 .step.current {
-                    background: linear-gradient(135deg, #667eea 0%, #9d4edd 100%);
+                    background: var(--gradient-fill, linear-gradient(135deg, #4c3fb8 0%, #a3189a 50%, #0a6f7c 100%));
                     color: white;
                     font-weight: 700;
                     box-shadow: 0 5px 15px rgba(157, 78, 221, 0.4);
@@ -127,9 +121,9 @@ class WorkflowProgress extends HTMLElement {
 
                 .step.upcoming {
                     background: rgba(157, 78, 221, 0.1);
-                    color: #9d4edd;
+                    color: var(--text-secondary, #44306e);
                     cursor: not-allowed;
-                    opacity: 0.6;
+                    opacity: 0.8;
                 }
 
                 .step-number {
