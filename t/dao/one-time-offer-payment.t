@@ -12,6 +12,7 @@ use Test::Registry::Mojo;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::StripeWebhook;
+use Test::Registry::Async qw( settle );
 
 use Mojo::Promise;
 use Registry::DAO;
@@ -313,6 +314,36 @@ subtest 'double processing creates one payment' => sub {
     my $changed = pay_step($studio)->owed_payment( $studio->{db}, $run );
     ok $changed->{errors}, 'a changed amount is refused rather than re-priced under the key';
     is scalar @{ payments_of( $studio, $run ) }, 1, 'and no second row is made';
+};
+
+subtest 'a create that fails ambiguously is retried on the same payment and key, a refusal is not' => sub {
+    my $run = owed_run($studio);
+    my ( @keys, $answer );
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::create_payment_intent_async = sub ( $s, $params ) {
+        push @keys, $params->{_idempotency_key};
+        return ref $answer ? Mojo::Promise->resolve($answer) : Mojo::Promise->reject($answer);
+    };
+    my $pay = sub ($r) { settle( pay_step($studio)->process( $studio->{db}, {}, $r ) ) };
+
+    $answer = 'Premature connection close';    # the response is lost; Stripe may have made the intent
+    my $first = $pay->($run);
+    like "@{ $first->{errors} // [] }", qr/Premature connection close/, 'the parent is told';
+    is_deeply [ map { $_->{status} } @{ payments_of( $studio, $run ) } ], ['pending'], 'the payment is still pending';
+
+    $answer = { id => "pi_otp_amb_$$", client_secret => 'secret', status => 'requires_payment_method' };
+    $run = Registry::DAO::WorkflowRun->find( $studio->{db}, { id => $run->id } );
+    my $second = $pay->($run);
+    is $second->{data}{step_data}{client_secret}, 'secret', 'the retry gets the intent';
+    is scalar @{ payments_of( $studio, $run ) }, 1, 'on the same payment row, not a new one';
+    is scalar @keys, 2, 'two creates were sent';
+    is $keys[1], $keys[0], 'under one idempotency key, so Stripe makes one intent';
+
+    my $refused = owed_run($studio);
+    $answer = 'Stripe invalid_request_error: Invalid currency: xyz. (parameter_invalid_string)';
+    $pay->($refused);
+    is_deeply [ map { $_->{status} } @{ payments_of( $studio, $refused ) } ], ['failed'],
+        'a refusal Stripe states fails its payment';
 };
 
 subtest 'unknown payment intent ignored' => sub {

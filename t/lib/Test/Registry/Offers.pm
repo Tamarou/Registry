@@ -6,7 +6,16 @@ use warnings;
 package Test::Registry::Offers;
 
 use Exporter 'import';
-our @EXPORT_OK = qw( offer_terms instalment_plan published_as_migrated );
+our @EXPORT_OK = qw( offer_terms instalment_plan published_as_migrated move_period );
+
+# move_period($db, $id, $range_sql, @bind): sets entitlement $id's in_effect to the SQL range expression, as no
+# real change does (a raw move of an active period, which only an ending or an in-place change may shorten).
+sub move_period ( $db, $id, $range_sql, @bind ) {
+    my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+    $db->query( q{SELECT set_config('priceops.period_change', 'on', true)} );
+    $db->query( "UPDATE entitlements SET in_effect = $range_sql WHERE id = ?", @bind, $id );
+    $tx->commit if $tx;
+}
 
 # offer_terms($resource_id, %overrides): terms OfferVersion->draft accepts
 # and publish allows: one one-time plan and an explicit refund policy.

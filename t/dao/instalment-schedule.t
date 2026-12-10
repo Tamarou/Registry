@@ -15,6 +15,7 @@ use Test::Registry::StripeSchedule qw( phases_of );
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::PriceOps::Instalments ();
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
@@ -32,43 +33,43 @@ sub with_stripe ( $code, $seen = sub { undef }, %on ) {
     my @calls;
     my %status;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) {
         push @calls, [ retrieve_payment_intent => $seen->() ];
         return { id => $pi, customer => 'cus_rows', payment_method => 'pm_rows' };
     };
-    local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
         push @calls, [ list_subscription_schedules => $seen->() ];
         return { data => [] };
     };
-    local *Registry::Service::Stripe::create_product = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_product_async = promised sub ( $s, $p ) {
         push @calls, [ create_product => $seen->() ];
         return { id => 'prod_rows' };
     };
-    local *Registry::Service::Stripe::create_subscription_schedule = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::create_subscription_schedule_async = promised sub ( $s, $p ) {
         push @calls, [ create_subscription_schedule => $seen->() ];
         my $id = 'sub_sched_rows_' . scalar @calls;
         $status{$id} = 'not_started';
         if ( my $hook = delete $on{schedule_made} ) { $hook->() }
         return { id => $id, phases => $on{phases} // phases_of($p) };
     };
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) {
         push @calls, [ retrieve_subscription_schedule => $seen->(), $id ];
         # Released by the studio: the subscription it made bills on alone.
         return { id => $id, status => 'released', released_subscription => "sub_of_$id" }
             if $on{released};
         return { id => $id, status => $status{$id} // 'active' };
     };
-    local *Registry::Service::Stripe::retrieve_subscription = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_async = promised sub ( $s, $id ) {
         push @calls, [ retrieve_subscription => $seen->(), $id ];
         return { id => $id, status => $status{$id} // 'active' };
     };
-    local *Registry::Service::Stripe::cancel_subscription = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_async = promised sub ( $s, $id, $p = {} ) {
         die "Stripe api_error: An unknown error occurred\n" if $on{cancel_fails} && $on{cancel_fails}--;
         push @calls, [ cancel_subscription => $seen->(), $id, $p ];
         $status{$id} = 'canceled';
         return { id => $id, status => 'canceled' };
     };
-    local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) {
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) {
         push @calls, [ cancel_subscription_schedule => $seen->(), $id, $p ];
         $status{$id} = 'canceled';
         return { id => $id, status => 'canceled' };
@@ -390,7 +391,7 @@ subtest 'right fee and phase count but a different amount: not adopted, the sche
     my ( @asked, $got, @warned );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
             push @asked, $p;
             return { data => [ listed_schedule( $c, 'sub_sched_gamed', amounts => [ 1000, 8000 ] ) ] };
         };
@@ -408,7 +409,7 @@ subtest 'a schedule of ours is adopted: its fee, amounts, count and dates are th
     my $got;
     my $calls = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
             return { data => [ listed_schedule( $c, 'sub_sched_ours' ) ] };
         };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
@@ -422,7 +423,7 @@ subtest 'a schedule of ours on the second page of the customer\'s schedules is f
     my ( @asked, $got );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
             push @asked, { %$p };
             return $p->{starting_after}
                 ? { data => [ listed_schedule( $c, 'sub_sched_page_two' ) ], has_more => 0 }
@@ -447,7 +448,7 @@ subtest 'our fee and amounts with later phases on other dates is still our sched
     my ( $got, @warned );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$shifted] } };
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [$shifted] } };
         local $SIG{__WARN__} = sub { push @warned, @_ };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
     } );
@@ -463,7 +464,7 @@ subtest 'a schedule starting on another day than our first part is not ours' => 
     my ( $got, @warned );
     my $calls = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$moved] } };
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [$moved] } };
         local $SIG{__WARN__} = sub { push @warned, @_ };
         $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
     } );
@@ -477,13 +478,13 @@ subtest 'cancelling schedules nothing records finds ours on the second page of t
     my ( $cancelled, @asked );
     with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) {
+        local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) {
             push @asked, {%$p};
             return $p->{starting_after}
                 ? { data => [ listed_schedule( $c, 'sub_sched_page_two' ) ], has_more => 0 }
                 : { data => [ { id => 'sub_sched_page_one', status => 'active', metadata => {} } ], has_more => 1 };
         };
-        local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $s, $id, $p = {} ) { push @$cancelled, $id; { id => $id } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $s, $id, $p = {} ) { push @$cancelled, $id; { id => $id } };
         Registry::DAO::Payment->find( $db, { id => $c->{payment}->id } )->cancel_unrecorded_schedules( $db, $c->{entitlement} );
     } );
     is_deeply $cancelled, ['sub_sched_page_two'], 'it is the one cancelled';
@@ -504,7 +505,7 @@ for my $case (
         my ( $got, @warned );
         my $calls = with_stripe( sub {
             no warnings 'redefine';
-            local *Registry::Service::Stripe::list_subscription_schedules = sub ( $s, $p ) { { data => [$other] } };
+            local *Registry::Service::Stripe::list_subscription_schedules_async = promised sub ( $s, $p ) { { data => [$other] } };
             local $SIG{__WARN__} = sub { push @warned, @_ };
             $got = $c->{payment}->schedule_instalments_for( $db, $c->{entitlement} );
         } );

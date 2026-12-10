@@ -72,12 +72,25 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return;
         }
 
+        # Both come from Stripe's JSON and go into a URL path and an integer
+        # column: anything else is ignored, unclaimed, rather than retried.
+        my ( $charge_id, $amount ) = @$fee{qw( charge amount_refunded )};
+        unless ( defined $charge_id && !ref $charge_id && $charge_id =~ /\A(?:ch|py)_[A-Za-z0-9_]+\z/
+            && defined $amount && !ref $amount && $amount =~ /\A\d+\z/ && $amount <= 2_147_483_647 )
+        {
+            $self->app->log->warn( "Webhook event $event->{id} (application_fee.refunded) ignored: charge '"
+                  . _printable( ref $charge_id ? 'ref' : $charge_id // '' ) . "' amount_refunded '"
+                  . _printable( ref $amount ? 'ref' : $amount // '' ) . "' is not usable" );
+            $self->render( status => 200, text => 'OK (ignored)' );
+            return;
+        }
+
         $self->render_later;
         return (
             $seen
             ? Mojo::Promise->resolve(undef)
             : Registry::Service::Stripe->from_env->for_account($account)
-                ->retrieve_charge_async( $fee->{charge} )
+                ->retrieve_charge_async($charge_id)
           )->then( sub ($charge) {
             my $tx = $db->begin;
             return unless $self->_claim_event( $db, $event );
@@ -87,10 +100,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
                 # The highest amount reported wins: a redelivery, or an older
                 # event arriving late, never lowers what was recorded.
                 $self->app->log->info( "Webhook event $event->{id}: charge "
-                      . _printable( $fee->{charge} // '' )
+                      . _printable($charge_id)
                       . " matched no payment in tenant $tenant->{slug}" )
                     unless Registry::DAO::Payment->record_platform_fee_refunded( $db,
-                        $charge->{payment_intent}, $fee->{amount_refunded} );
+                        $charge->{payment_intent}, $amount );
                 Registry::DAO::WebhookEvent->mark_processed( $db, $event->{id} );
                 $tx->commit;
             }
@@ -256,9 +269,9 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
 
         # A refund Registry made that Stripe answered pending is settled here;
         # one that succeeds is then also stored and applied as a Stripe move.
-        # shortcut: a refund.updated that beats _apply_refund_result's hold is
-        # stored unapplied, and charge.refund.updated is never matched; settle
-        # those from the stored events if they turn up.
+        # A refund.updated that beats _apply_refund_result's hold is stored
+        # unapplied, and charge.refund.updated is never matched here: the
+        # held_refunds job settles those from the stored events.
         return $self->_settle_connect_event( $db, $event, $slug, undef )
             if ( $event->{type} // '' ) eq 'refund.updated'
                 && $self->_holds_pending_refund( $db, $slug, $event->{data}{object}{id} );
@@ -593,13 +606,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
     }
 
     method _alert_staff_refund_failed ($db, $payment_id, $refund) {
-        require Registry::DAO::Notification;
-        Registry::DAO::Notification->alert_admins( $db,
-            'A refund did not go through',
-            "Stripe refund $refund->{id} for payment $payment_id was "
-          . "$refund->{status}, so no money went back. The refund is still "
-          . 'owed; issue it again or settle it with the family.',
-            { payment_id => $payment_id, refund_id => $refund->{id} } );
+        Registry::DAO::Payment->alert_refund_failed( $db, $payment_id, $refund );
     }
 
     # In the settlement transaction, so the alert commits with the claim or

@@ -175,8 +175,7 @@ subtest 'refund reads the stamped versions policy' => sub {
 
     # The tenant moves to later terms whose refund policy has no admin
     # exception: v1's phase ends where the new one begins.
-    $db->query( 'UPDATE registry.entitlements SET in_effect = tstzrange(lower(in_effect), now()) WHERE id = ?',
-        $v1->id );
+    $v1->end_period_at( $db, $db->query('SELECT now()')->array->[0] );
     my $later = Registry::DAO::Offer->find( $db, { id => '00000000-0000-0000-0002-000000000001' } )->draft( $db,
         offer_terms( '00000000-0000-0000-0001-000000000001', price_cents => 0,
             payment_plans => [ { id => 'revenue_share', kind => 'percentage_of_sales', fraction => '0.03' } ] ) )

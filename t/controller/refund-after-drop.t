@@ -20,6 +20,7 @@ use Test::Registry::PricingProbe ();
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
@@ -108,10 +109,10 @@ sub with_stripe ($code) {
     local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $self, $pi, $p = {} ) {
         Mojo::Promise->resolve( { id => $pi, object => 'payment_intent', latest_charge => { id => "ch_$pi", object => 'charge', amount => 3333, amount_refunded => 0 } } );
     };
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) { { id => $id, status => 'active' } };
-    local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
-    local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $inv ) { { id => $inv, object => 'invoice', status => $seen{voided}{$inv} ? 'void' : 'open' } };
-    local *Registry::Service::Stripe::void_invoice = sub ( $s, $inv, $p = {} ) { $seen{voided}{$inv} = 1; { id => $inv, object => 'invoice', status => 'void' } };
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) { { id => $id, status => 'active' } };
+    local *Registry::Service::Stripe::cancel_subscription_schedule_async   = promised sub ( $s, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+    local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $s, $inv ) { { id => $inv, object => 'invoice', status => $seen{voided}{$inv} ? 'void' : 'open' } };
+    local *Registry::Service::Stripe::void_invoice_async = promised sub ( $s, $inv, $p = {} ) { $seen{voided}{$inv} = 1; { id => $inv, object => 'invoice', status => 'void' } };
     $code->();
     return \%seen;
 }
@@ -133,7 +134,7 @@ subtest 'an instalment paid after the drop is refunded' => sub {
     my ($row) = @{ $s->{rows} };
     is scalar @{ $seen->{refunds} // [] }, 1, 'Stripe is asked for one refund';
     is $seen->{refunds}[0]{amount}, 3333, 'of what the instalment took';
-    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$row", 'under the key a re-drop would use';
+    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$row:0:0", 'under the key a re-drop would use';
     is $seen->{refunds}[0]{payment_intent}, "pi_drop_$s->{eid}_2", 'against that instalment charge';
     ok admin_alerts() > $alerts, 'and the admins are told';
 
@@ -170,7 +171,7 @@ $change->add_step( $db, { slug => $_->[0], class => $_->[1] } ) for
 # A change of $e to session $target, by the real change workflow.
 sub change_to ( $e, $target ) {
     my $run = $change->new_run($db);
-    $run->update_data( $db, { user => { id => $e->payer_user_id } } );
+    $run->update_data( $db, { user => { id => $e->payer_user_id // $e->holder_user_id } } );
     for my $pair ( [ 'choose-target', { entitlement_id => $e->id } ],
         [ 'choose-destination', { target_occurrence_id => $target->id } ], [ 'decide', {} ], [ 'hold-target', {} ], [ 'complete-change', {} ] ) {
         my $result = $run->process( $db, $change->get_step( $db, { slug => $pair->[0] } ), $pair->[1] );
@@ -195,7 +196,7 @@ sub transferred () {
     my $parent = $tdao->create( User => { username => "drop_xfer_${i}_$$", user_type => 'parent' } );
     my $cart   = Registry::DAO::Payment->create( $db, { user_id => $parent->id, amount_cents => 11000, status => 'completed',
         stripe_payment_intent_id => "pi_xfer_cart_$i", metadata => { tenant_slug => $slug } } );
-    my $old = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $parent->id, payer_user_id => $parent->id,
+    my $old = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $parent->id,
         offer_version_id => $from->id, payment_plan_id => 'parts', starts_at => '2020-01-01T00:00:00Z',
         resource_id => $session->id, units => 1, terms_version => '2026-11-01',
         payment_id => $cart->id, payment_share_cents => 11000 } );
@@ -223,7 +224,7 @@ subtest 'a transferred place that is dropped is refunded for an instalment paid 
     my $alerts = admin_alerts();
     my $seen = with_stripe( sub { deliver( 'invoice.paid', invoice( $s, 2, status => 'paid', amount_paid => 11000 ) ) } );
     is scalar @{ $seen->{refunds} // [] }, 1, 'Stripe is asked for a refund of it';
-    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$s->{rows}[0]", 'under the key a re-drop would use';
+    is $seen->{refunds}[0]{_idempotency_key}, "refund:entitlement:$s->{eid}:$s->{rows}[0]:0:0", 'under the key a re-drop would use';
     ok admin_alerts() > $alerts, 'and the admins are told';
 };
 
@@ -234,7 +235,7 @@ subtest 'the cancel for a transferred place cancels the schedule and voids the i
     my %cancelled;
     my $seen = with_stripe( sub {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::cancel_subscription_schedule = sub ( $c, $id, $p = {} ) { $cancelled{$id}++; { id => $id, status => 'canceled' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule_async = promised sub ( $c, $id, $p = {} ) { $cancelled{$id}++; { id => $id, status => 'canceled' } };
         Registry::Job::InstalmentSchedule->new->act_on( $db, $s->{old}, 'cancel_instalment_schedule' ) } );
     is_deeply [ keys %cancelled ], [ $s->{sched} ], 'the schedule the old place made is cancelled at Stripe';
     is_deeply [ sort keys %{ $seen->{voided} // {} } ], ['in_open_xfer'], 'and the open invoice bound to the new place is voided';
@@ -253,6 +254,16 @@ subtest 'the refund of an instalment paid after a drop is a queued job' => sub {
     $seen = with_stripe( sub { $t->app->minion->perform_jobs_in_foreground } );
     is scalar @{ $seen->{refunds} // [] }, 1, 'the job sends the refund';
     is $jobs->('finished'), 1, 'and finishes';
+};
+
+subtest 'a retried job finds its instalment awaiting a pending refund and finishes' => sub {
+    my $s = setup();
+    dropped($s);
+    my $row = $s->{rows}[0];
+    $db->query( q{UPDATE payments SET status = 'refund_pending', stripe_payment_intent_id = ? WHERE id = ?}, "pi_held_$s->{eid}", $row );
+    my $id = $t->app->minion->enqueue( refund_paid_after_drop => [ $row, $slug ], { attempts => 3 } );
+    with_stripe( sub { $t->app->minion->perform_jobs_in_foreground( { id => $id } ) } );
+    is $t->app->minion->job($id)->info->{state}, 'finished', 'a payment a pending refund is held on is recorded as paid';
 };
 
 subtest 'a refund the job cannot make on its last attempt tells the admins' => sub {

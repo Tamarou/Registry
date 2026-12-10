@@ -40,7 +40,7 @@ class Registry::Job::RefundPaidInstalment {
             or return $job->finish("instalment $row_id is gone");
 
         # Queued in the webhook's transaction, so the job may run before it commits.
-        if ( $row->status ne 'completed' ) {
+        if ( $row->status !~ /\A(?:completed|refund_pending)\z/ ) {
             return $job->finish("instalment $row_id was never paid: nothing to refund") if $job->info->{attempts} <= 1;
             die "instalment $row_id is not recorded as paid yet\n";
         }

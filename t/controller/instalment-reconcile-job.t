@@ -10,6 +10,7 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -80,16 +81,16 @@ our %SUBSCRIPTIONS;
 sub run_job ( $schedules, $invoices ) {
     my @asked;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $s, $id ) {
         push @asked, [ schedule => $s->stripe_account, $id ];
         return { id => $id, subscription => $schedules->{$id} };
     };
-    local *Registry::Service::Stripe::retrieve_subscription = sub ( $s, $id ) {
+    local *Registry::Service::Stripe::retrieve_subscription_async = promised sub ( $s, $id ) {
         push @asked, [ subscription => $s->stripe_account, $id ];
         return { id => $id, object => 'subscription', status => 'active', cancellation_details => { reason => undef },
             %{ $SUBSCRIPTIONS{$id} // {} } };
     };
-    local *Registry::Service::Stripe::list_invoices = sub ( $s, $p ) {
+    local *Registry::Service::Stripe::list_invoices_async = promised sub ( $s, $p ) {
         push @asked, [ invoices => $s->stripe_account, $p ];
         return { data => [ grep { !$p->{status} || $_->{status} eq $p->{status} } @{ $invoices->{ $p->{subscription} } // [] } ] };
     };

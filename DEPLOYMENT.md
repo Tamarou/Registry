@@ -232,6 +232,10 @@ Check the `DB_URL` environment variable and database status in Render dashboard.
 booking terms are shown with its offers. It is a marked DRAFT placeholder until
 perigrin supplies the text, and changing it needs his written OK.
 
+### Stripe data retention
+
+Stored Connect webhook payloads keep only the fields Registry reads of them, cut when the event is stored; there is no timed purge. A parent's name and email are kept in a payment's `stripe_customer_details` only until the Stripe customer is made, and are cleared then. The `held_refunds` job reads stored refund events from the last 3 days, and asks Stripe about refunds held for more than 6 hours.
+
 ### Performance Considerations
 
 #### Scaling

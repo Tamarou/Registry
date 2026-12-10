@@ -153,6 +153,11 @@ method owed_payment ( $db, $run ) {
     } );
 }
 
+# payer_id($run) -> the user the payment is made for: the one a step named
+# (payment_user_id, server-owned: a change staff run is the family's to pay),
+# else the signed-in user who is paying.
+method payer_id ($run) { $run->data->{payment_user_id} // $run->data->{user_id} }
+
 # payer_and_seller_refusal($db, $run) -> refusal | undef
 #
 # A signed-in payer, the platform's key, and a seller ready to be charged.
@@ -160,7 +165,7 @@ method owed_payment ( $db, $run ) {
 # account; there is no fallback to the platform's. Without the platform's
 # key (unset or empty) nothing can be charged, so no row is written either.
 method payer_and_seller_refusal ( $db, $run ) {
-    my $user_id = $run->data->{user_id};
+    my $user_id = $self->payer_id($run);
     return 'Nobody is signed in to pay.'
         unless defined $user_id && !ref $user_id && $user_id =~ $UUID;
     unless ( $ENV{STRIPE_SECRET_KEY} ) {
@@ -201,7 +206,7 @@ method open_or_create_payment ( $db, $run, $row ) {
     my $purpose     = $owed->{purpose};
     my $payment = eval {
         Registry::DAO::Payment->create( $db, {
-            user_id      => $run->data->{user_id},
+            user_id      => $self->payer_id($run),
             amount_cents => $row->{amount_cents},
             offer_version_id => $row->{offer_version_id},
             metadata     => {

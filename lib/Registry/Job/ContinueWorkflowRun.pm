@@ -91,8 +91,17 @@ class Registry::Job::ContinueWorkflowRun {
             # Nobody is waiting on the run, so its halt is put in front of
             # the tenant's admins rather than left on the run alone.
             if ( $halted && $alert_admins ) {
-                Registry::DAO::Notification->alert_admins( $db, 'A background task stopped: finish it by hand',
-                    $why, { workflow_run_id => $run->id, step => $step->slug } );
+                # The step's error is what the job fails with: a failed alert is logged, never allowed to replace it.
+                my $told;
+                try {
+                    $told = Registry::DAO::Notification->alert_admins( $db, 'A background task stopped: finish it by hand',
+                        $why, { workflow_run_id => $run->id, step => $step->slug } );
+                }
+                catch ($alert_error) {
+                    $job->app->log->error("could not alert the admins of tenant $tenant ($alert_error): $why");
+                    $told = -1;
+                }
+                $job->app->log->error("tenant $tenant has no active admin to tell: $why") unless $told;
             }
             elsif ($halted) { $job->app->log->error($why) }
             die $e;

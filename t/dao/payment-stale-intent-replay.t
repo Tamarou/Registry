@@ -9,6 +9,7 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Fixtures;
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 
@@ -40,7 +41,7 @@ sub captured_payment () {
     my $reloaded = Registry::DAO::Payment->find( $db, { id => $payment->id } );
 
     no warnings qw(redefine once);
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub {
         return {
             id             => 'pi_second',
             status         => 'succeeded',
@@ -64,7 +65,7 @@ for my $stale_status (qw(canceled requires_payment_method)) {
         is $payment->status, 'completed', 'payment starts completed';
 
         no warnings qw(redefine once);
-        local *Registry::Service::Stripe::retrieve_payment_intent = sub {
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub {
             return {
                 id       => 'pi_first',
                 status   => $stale_status,
@@ -101,7 +102,7 @@ subtest 'the current intent still completes a pending payment' => sub {
     my $reloaded = Registry::DAO::Payment->find( $db, { id => $payment->id } );
 
     no warnings qw(redefine once);
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub {
         return {
             id             => 'pi_only',
             status         => 'succeeded',
@@ -127,7 +128,7 @@ subtest 'a genuine decline on a pending payment still reports intent_status' => 
     my $reloaded = Registry::DAO::Payment->find( $db, { id => $payment->id } );
 
     no warnings qw(redefine once);
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub {
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub {
         return {
             id       => 'pi_declined',
             status   => 'requires_payment_method',

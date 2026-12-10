@@ -12,6 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::Offers qw( offer_terms );
+use Mojo::Promise;
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
@@ -150,13 +151,37 @@ subtest 'customer asks before the cutoff and the refund is requested' => sub {
     # Nothing needs an admin's approval, so asking goes on to the step that sends it.
     like submit($t), qr{/apply\z}, 'asking is approved by the policy and goes on to send the refund';
     $t->post_ok( form_of($t)->attr('action') => form => {} );
-    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id },
+    is_deeply request_on( $paid, $e ), { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' },
         "a refund of the booking's share is requested";
     # This payment names no seller account, so Stripe is never asked; the walk
     # to the done page against Stripe is t/stripe-live/refund-policy-full-until-cutoff.t.
     $t->get_ok( $t->tx->res->headers->location )->content_like( qr/Nothing was sent to Stripe/ );
     is Registry::DAO::Entitlement->find( $db, { id => $e->id } )->state, 'active',
         "the booking waits for Stripe's report to end it";
+};
+
+subtest 'a refund Stripe accepts ends the walk on the requested page' => sub {
+    my $holder = member('parent');
+    my ( $e, $paid ) = booking( $holder, $full );
+    # The seller account is server-owned, so it is set as the tenant's would be.
+    $db->query( q{UPDATE payments SET metadata = metadata || '{"stripe_account_id":"acct_er_studio"}' WHERE id = ?}, $paid->id );
+    my ( $t ) = to_terms( $holder, $e );
+    like submit($t), qr{/apply\z}, 'on to send the refund';
+    my @sent;
+    {
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = sub {
+            Mojo::Promise->resolve( { latest_charge => { amount => 5000, amount_refunded => 0 } } ) };
+        local *Registry::Service::Stripe::create_refund_async = sub ( $self, $params ) {
+            push @sent, $params;
+            Mojo::Promise->resolve( { id => 're_er_walk', status => 'pending' } ) };
+        $t->post_ok( form_of($t)->attr('action') => form => {} )->status_is(302);
+    }
+    is scalar @sent, 1, 'Stripe is asked for one refund';
+    is $sent[0]{amount}, 3000, "of the booking's share";
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)
+        ->content_like( qr/Your refund has been requested/, 'the customer is told it is requested' )
+        ->content_unlike( qr/No refund|Nothing was sent/, 'and not that it was refused' );
 };
 
 subtest 'keep the fee points to the fee-refund exception' => sub {
@@ -234,7 +259,7 @@ subtest 'double submit requests one refund' => sub {
     my $send = form_of($t)->attr('action');
     $t->post_ok( $send => form => {} ) for 1 .. 2;
     my $requests = Registry::DAO::Payment->find( $db, { id => $paid->id } )->metadata->{entitlement_refund_requests};
-    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id } },
+    is_deeply $requests, { $e->id => { amount_cents => 3000, idempotency_key => 'refund:entitlement:' . $e->id . ':' . $paid->id . ':0:0' } },
         'one request for the share, under the one key Stripe sees';
 };
 

@@ -456,6 +456,83 @@ subtest 'charge refunded without a refunds list applies nothing' => sub {
     is_deeply records($e), [], 'with nothing recorded';
 };
 
+subtest 'an over-refund line prints the refund id escaped' => sub {
+    my $paid = payment( 2000, "pi_esc_$$" );
+    my ($e) = booking( $paid, 2000 );
+    my $id    = "re_esc_\e[31m_$$";
+    my $event = refund_event( 'refund.created', $ACCOUNT_A, refund( $id, "pi_esc_$$", 2500 ) );
+    $event->{id} = "evt_esc_$$";
+    Test::Registry::StripeWebhook::post_connect( $t, {%$event} )->status_is(200);
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    my $run = move_run("evt_esc_$$");
+    $run->process( $adb, $run->next_step($adb), {} );
+    $minion->perform_jobs;
+    is scalar @warned, 1, 'one line is logged';
+    unlike $warned[0], qr/[^\x20-\x7e\n]/, 'with no control character in it';
+    like $warned[0], qr/re_esc_\\x\{1b\}\[31m_$$/, 'the refund id shown with the escape spelled out';
+};
+
+subtest 'a refund Registry holds, reported created and updated, applies once' => sub {
+    my $paid = payment( 2000, "pi_both_$$" );
+    my ( $e, $occurrence ) = booking( $paid, 2000 );
+    my $refund = refund( "re_both_$$", "pi_both_$$", 2000 );
+    # Registry's own refund call, answered succeeded: held on the payment.
+    $paid->_apply_refund_result( $adb, $refund, 2000, 'requested_by_customer', 0, "refund:direct:both$$" );
+    my $runs = count('workflow_runs');
+    deliver( refund_event( 'refund.created', $ACCOUNT_A, $refund ) );
+    deliver( refund_event( 'refund.updated', $ACCOUNT_A, $refund ) );
+    is reread($e)->state, 'refunded', 'the entitlement ends';
+    is_deeply records($e), [2000], 'with its refund recorded once, not twice';
+    is $adb->query( 'SELECT refunded_cents FROM payments WHERE id = ?', $paid->id )->array->[0], 2000,
+        "and the payment's refunded cents counted once";
+    is count('workflow_runs'), $runs + 2, 'each event is applied by its own run';
+};
+
+subtest 'a late succeeded report of a refund that failed does not end the restored booking' => sub {
+    my $paid = payment( 2000, "pi_late_$$" );
+    my ( $e ) = booking( $paid, 2000 );
+    my $refund = refund( "re_late_$$", "pi_late_$$", 2000 );
+    deliver( refund_event( 'refund.created', $ACCOUNT_A, $refund ) );
+    is reread($e)->state, 'refunded', 'setup: the refund ended it';
+    deliver( refund_event( 'refund.updated', $ACCOUNT_A, { %$refund, status => 'failed' } ) );
+    my $head = reread($e)->current($adb);
+    is $head->state, 'active', 'the failed refund restored it';
+    deliver( refund_event( 'refund.updated', $ACCOUNT_A, $refund ) );    # Stripe does not promise order
+    is reread($e)->current($adb)->id, $head->id, 'a late succeeded report makes no change';
+    is reread($e)->current($adb)->state, 'active', 'the restored booking is still active';
+    is $head->paid_cents($adb), 2000, 'and still counts what the family paid';
+};
+
+subtest 'a share of a later refund is taken by an entitlement that already ended' => sub {
+    my $cart = payment( 4000, "pi_ended_$$" );
+    my ($one) = booking( $cart, 2000 );
+    my ($two) = booking( $cart, 2000 );
+    $two->end( $adb, 'transferred', 'moved' );
+    deliver( refund_event( 'refund.created', $ACCOUNT_A, refund( "re_ended_$$", "pi_ended_$$", 4000 ) ) );
+    is_deeply [ records($one), records($two) ], [ [2000], [2000] ], 'it takes its share as it would have';
+    is reread($one)->state, 'refunded', 'the one in effect ends';
+    is reread($two)->state, 'transferred', 'the one that ended keeps how it ended';
+};
+
+subtest 'shares of a large cart are exact' => sub {
+    # Chosen so the first two remainders differ by one cent's worth, which a float product cannot tell apart.
+    my @share = ( 1_008_906_571, 56_142_571, 934_950_869 );
+    my $total = 0;
+    $total += $_ for @share;
+    my $cart = payment( $total, "pi_big_$$" );
+    my @e    = map { ( booking( $cart, $_ ) )[0] } @share;
+    my $cents = 747_187_994;
+    deliver( refund_event( 'refund.created', $ACCOUNT_A, refund( "re_big_$$", "pi_big_$$", $cents ) ) );
+    require Math::BigInt;
+    my @want = map { Math::BigInt->new($cents)->bmul($_)->bdiv($total)->numify } @share;
+    my @rem  = map { Math::BigInt->new($cents)->bmul($_)->bmod($total)->numify } @share;
+    my $rest = $cents; $rest -= $_ for @want;
+    $want[$_]++ for ( sort { $rem[$b] <=> $rem[$a] || $a <=> $b } 0 .. $#share )[ 0 .. $rest - 1 ];
+    is_deeply [ map { $_->refunded_cents($adb) } @e ], \@want, 'each takes its exact proportion, the leftover cents by largest remainder';
+    is $rest, 1, 'setup: one leftover cent';
+};
+
 subtest 'an over-refund is capped and logged' => sub {
     my $paid = payment( 2000, "pi_over_$$" );
     my ($e) = booking( $paid, 2000 );

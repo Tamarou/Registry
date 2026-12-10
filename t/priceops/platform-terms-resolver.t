@@ -291,7 +291,7 @@ subtest 'many tenants resolve in one query, with the single resolver\'s answers'
                                             WHERE t.slug = ? AND p.offer_version_id = ? AND p.kind = 'percentage_of_sales'},
             $slug, $SOLO_V1 )->array->@*;
         Registry::DAO::Entitlement->create( $db, { holder_tenant_id => $tid, offer_version_id => $SOLO_V1,
-            payment_plan_id => $plan, starts_at => '2020-01-01', ends_at => '2020-06-01' } );
+            payment_plan_id => $plan, starts_at => '2020-01-01T00:00:00Z', ends_at => '2020-06-01T00:00:00Z' } );
     };
     $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES ('Terms Ended Only', 'terms_ended_only'), ('Terms Ended Then Current', 'terms_ended_current')} );
     $past->($_) for qw( terms_ended_only terms_ended_current );

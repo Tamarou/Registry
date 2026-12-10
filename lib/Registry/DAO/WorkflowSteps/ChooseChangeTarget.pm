@@ -54,17 +54,10 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         return "That booking is not yours to $verb";
     }
 
-    # Why $user may not run a change of $entitlement that charges $fee_cents,
-    # or nothing. shortcut: who pays a change fee when staff or an admin start
-    # the change for the booker is an open perigrin decision; until he rules,
-    # only the booker (holder or payer) may run a change that charges a fee.
-    # Asked before the hold is placed and again at the charge.
-    sub fee_refusal ( $class, $entitlement, $user, $fee_cents ) {
-        return undef unless $fee_cents;
-        my $id = ref $user eq 'HASH' ? $user->{id} // '' : '';
-        return undef if grep { ( $_ // '' ) eq $id } $entitlement->holder_user_id, $entitlement->payer_user_id;
-        return 'This change has a fee, so the booker must start it from their booking.';
-    }
+    # Who pays a change's charge (ruling, 2026-12-09): the booking's family, whoever starts the change.
+    # Its payer when a child holds the place, else its holder; the payment, its receipt and its history
+    # are theirs even when staff or an admin run the change for them. Undef when no one can be billed.
+    sub payer_id ( $class, $entitlement ) { $entitlement->payer_user_id // $entitlement->holder_user_id }
 
     # A run an admin declined, or one that was refused while it waited, goes no further:
     # the steps after the wait only pass it through to done.
@@ -110,8 +103,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         my $cutoff = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local->@{qw( wall time_zone )} )
             ->{instant};
         return sprintf 'Changes close %d hours before the class starts', $policy->{window_hours}
-            unless $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $cutoff )
-                ->array->[0];
+            unless Registry::DAO::Entitlement->within_boundary( $db, $at, $cutoff );
         return;
     }
 

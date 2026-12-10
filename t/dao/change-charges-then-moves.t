@@ -367,7 +367,7 @@ subtest 'paid change of ended entitlement needs admin' => sub {
     is admin_alerts($run), 1, 'the studio admin is alerted';
     is Registry::DAO::Payment->find( $studio, { id => $payment->id } )->status, 'completed',
         'and the fee is kept, not refunded';
-    is $minion->jobs( { tasks => [ grep { /refund/ } keys $minion->tasks->%* ] } )->total, 0,
+    is $minion->jobs( { tasks => [ grep { /refund/ && $_ ne "held_refunds" } keys $minion->tasks->%* ] } )->total, 0,
         'with no refund job queued';
 
     my $id = $minion->enqueue( continue_workflow_run => [ { tenant => $SLUG, run_id => $run->id } ],
@@ -490,7 +490,7 @@ subtest 'no path refunds change fee' => sub {
         or diag explain [ map { $_->{status} } @payments ];
     is_deeply [ map { $_->{status} } grep { $_->{id} eq $paid->id } @payments ], ['completed'],
         'the paid fee with no seat left stays completed';
-    my $refunds = $minion->jobs( { tasks => [ grep { /refund/ } keys $minion->tasks->%* ] } )->total;
+    my $refunds = $minion->jobs( { tasks => [ grep { /refund/ && $_ ne "held_refunds" } keys $minion->tasks->%* ] } )->total;
     is $refunds, 0, 'and no refund job is queued';
 };
 

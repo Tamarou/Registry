@@ -58,8 +58,21 @@ their failures. It keeps its units and stays in effect while past due.
     sub create ( $class, $db, $data ) {
         my %row = %$data;
         my ( $starts_at, $ends_at ) = delete @row{qw( starts_at ends_at )};
+        $class->require_offset( sub { croak @_ }, starts_at => $starts_at, ends_at => $ends_at );
         $row{in_effect} = \[ "tstzrange(?, ?, '[)')", $starts_at, $ends_at ];
         return $class->SUPER::create( $db, \%row );
+    }
+
+    # A time reads the same in every session only with a UTC offset: calls
+    # $refuse with a message for the first of %times that has none. starts_at
+    # is required; 'now' and an open end (undef) stand for themselves.
+    sub require_offset ( $class, $refuse, %times ) {
+        for my $name ( sort keys %times ) {
+            my $t = $times{$name};
+            next if !defined $t && $name ne 'starts_at';
+            next if defined $t && !ref $t && $t =~ /\A(?:now|-?infinity)\z|\d[T ]\d\d:\d\d.*(?:Z|[+-]\d\d(?::?\d\d)?)\z/i;
+            $refuse->( sprintf "%s %s has no UTC offset: give a time like 2026-12-01T09:00:00Z.\n", $name, $t // '(none)' );
+        }
     }
 
     # Accepts offer version $data->{offer_version_id} under its payment plan
@@ -76,6 +89,7 @@ their failures. It keeps its units and stays in effect while past due.
         my %row = ( starts_at => 'now', %$data );
         my ( $version_id, $plan_id ) = @row{qw( offer_version_id payment_plan_id )};
         my $refuse = sub ($why) { Registry::DAO::Entitlement::Refused->throw("$why\n") };
+        $class->require_offset( $refuse, starts_at => $row{starts_at}, ends_at => $row{ends_at} );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
         # Locked: a supersede waits for this accept to commit, or this accept
@@ -203,9 +217,17 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Moves the end of its period to $ends, keeping its start.
+    # An in-place change, the one way besides end() an active period shortens:
+    # entitlement_stamp is told so for this transaction.
     method end_period_at ( $db, $ends ) {
+        __PACKAGE__->require_offset( sub { croak @_ }, ends_at => $ends );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        $db->query( q{SELECT set_config('priceops.period_change', 'on', true)} );
         $db->query( q{UPDATE entitlements SET in_effect = tstzrange(lower(in_effect), ?, '[)') WHERE id = ?},
             $ends, $id );
+        # Off again at once: a caller's own transaction goes on after this.
+        $db->query( q{SELECT set_config('priceops.period_change', 'off', true)} );
+        $tx->commit if $tx;
     }
 
     # Pillar 4: does $holder_id hold a unit of $resource_id in effect now?
@@ -254,6 +276,14 @@ their failures. It keeps its units and stays in effect while past due.
         }, $slug // '' )->rows ? 1 : 0;
     }
 
+    # The one boundary comparison (ADR 005 8b), shared by a refund's cutoff and
+    # a change's window: is $at (default the clock) at or before $boundary?
+    # Inclusive: at exactly the boundary the action is still allowed.
+    sub within_boundary ( $class, $db, $at, $boundary ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( 'SELECT coalesce(?::timestamptz, clock_timestamp()) <= ?::timestamptz', $at, $boundary )->array->[0];
+    }
+
     # The one in-effect rule, as SQL over entitlement row $e (an alias or table
     # name): it is active and its period meets $when, a tstzrange expression.
     # A point T is tstzrange(T, T, '[]').
@@ -284,6 +314,7 @@ their failures. It keeps its units and stays in effect while past due.
     # Is it in effect at $t (default now)?
     method is_in_effect ( $db, $t = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        __PACKAGE__->require_offset( sub { croak @_ }, at => $t ) if defined $t;
         my $sql = __PACKAGE__->in_effect_sql( 'e',
             q{tstzrange(coalesce(?::timestamptz, now()), coalesce(?::timestamptz, now()), '[]')} );
         return $db->query( "SELECT $sql FROM entitlements e WHERE e.id = ?", $t, $t, $id )->array->[0];
@@ -294,14 +325,18 @@ their failures. It keeps its units and stays in effect while past due.
     # any move out of an ended state but one: an expired booking whose money
     # then went back becomes refunded or dispute_lost, keeping the period it
     # expired with (see money_went_back).
+    # An $at in the future is clamped to now: Stripe's clock may run ahead of
+    # ours, and a period closed in the future would be out of effect at once yet
+    # hold its place (the database refuses a raw ended_at like that).
     method end ( $db, $to_state, $reason, $at = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        __PACKAGE__->require_offset( sub { croak @_ }, ended_at => $at ) if defined $at;
         my $row = $db->query( q{
             UPDATE entitlements
                SET state = ?, ended_reason = ?,
-                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE coalesce(?::timestamptz, now()) END,
+                   ended_at  = CASE WHEN state = 'expired' THEN ended_at ELSE least(coalesce(?::timestamptz, now()), now()) END,
                    in_effect = CASE WHEN state = 'expired' THEN in_effect
-                                    ELSE in_effect * tstzrange(NULL, coalesce(?::timestamptz, now())) END
+                                    ELSE in_effect * tstzrange(NULL, least(coalesce(?::timestamptz, now()), now())) END
              WHERE id = ? RETURNING *
         }, $to_state, $reason, $at, $at, $id )->expand->hash;
         my $ended = __PACKAGE__->new(%$row);
@@ -802,6 +837,18 @@ their failures. It keeps its units and stays in effect while past due.
         return \@expired;
     }
 
+    # The offer versions behind active entitlements that were stamped with no
+    # expiry policy: what a missing expiry means is not guessed, so the sweep
+    # leaves them as they are and reports them.
+    sub versions_without_expiry ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT DISTINCT v.id FROM entitlements e JOIN offer_versions v ON v.id = e.offer_version_id
+             WHERE e.state = 'active' AND coalesce(v.policies->'expiry'->>'kind', '') = ''
+             ORDER BY v.id
+        } )->arrays->flatten->to_array;
+    }
+
     # Marks day $event_id $mark (present or absent), by $recorded_by: a day is
     # its occurrence's event or one of its session's days. Marking changes no
     # state, units, period or money of this entitlement; a second mark of the
@@ -1079,6 +1126,8 @@ their failures. It keeps its units and stays in effect while past due.
         if ( defined $asked && !ref $asked and my ($own) = grep { $_->id eq $asked } @entitlements ) {
             @entitlements = ($own);
         }
+        # One Stripe reported failed or canceled gave nothing back, however late a "succeeded" report of it comes.
+        return [] if $db->query( q{SELECT 1 FROM payments WHERE id = ? AND metadata->'failed_refunds' \? ?::text}, $payment->{id}, $sid )->rows;
         # Another event reporting the same refund or dispute adds nothing.
         return [] if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
             $sid, [ map { $_->id } @entitlements ] )->rows;
@@ -1102,7 +1151,9 @@ their failures. It keeps its units and stays in effect while past due.
                 if $first;
             if ( $amount - $total - $fee > 0 ) {
                 # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
-                my $message = "Stripe $what->{noun} $sid of $amount cents on payment $payment->{id} is more than its "
+                # The id is Stripe's text, printed to a log and sent in mail: control characters are spelled out.
+                my $shown   = $sid =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger;
+                my $message = "Stripe $what->{noun} $shown of $amount cents on payment $payment->{id} is more than its "
                    . "entitlements' remaining $total cents; $total applied";
                 warn "$message\n";
                 Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
@@ -1112,10 +1163,11 @@ their failures. It keeps its units and stays in effect while past due.
             $amount = $total;
         }
         return [] unless $total;
-        my @part = do { use integer; map { $amount * $_ / $total } @left };
+        # Whole-number arithmetic throughout: a share is at most 2^31 cents, so each product fits 64 bits exactly.
+        my ( @part, @remainder );
+        { use integer; @part = map { $amount * $_ / $total } @left; @remainder = map { $amount * $_ % $total } @left }
         my $rest = $amount - sum0(@part);
-        $part[$_]++ for ( sort { ( $amount * $left[$b] ) % $total <=> ( $amount * $left[$a] ) % $total || $a <=> $b }
-            0 .. $#left )[ 0 .. $rest - 1 ];
+        $part[$_]++ for ( sort { $remainder[$b] <=> $remainder[$a] || $a <=> $b } 0 .. $#left )[ 0 .. $rest - 1 ];
 
         my @ended;
         for my $i ( 0 .. $#entitlements ) {
@@ -1138,6 +1190,80 @@ their failures. It keeps its units and stays in effect while past due.
         $db = $db->db if $db isa Registry::DAO;
         return $db->query( q{DELETE FROM entitlement_refunds WHERE stripe_refund_id = ? RETURNING entitlement_id, amount_cents},
             $stripe_refund_id )->hashes->to_array;
+    }
+
+    # Stripe refund $stripe_refund_id failed or was canceled after it ended a booking: reverse_refund took
+    # its rows back ($undone, each { entitlement_id }), so the money is still the family's and the place is
+    # owed again (ADR 005, 8c). Each booking that refund ended is restored as a successor, linked to it, for
+    # the same holder and payer, if its seat is still free and its class not over; otherwise it stays ended
+    # and the admins are told to pay the family by hand. Joins the caller's transaction. A replay finds the
+    # rows gone and the booking no longer ended by that refund, so it restores nothing twice. Returns each
+    # { entitlement_id, outcome => restored|resold|lapsed, successor_id }.
+    sub restore_after_failed_refund ( $class, $db, $stripe_refund_id, $undone ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Notification;
+        require Registry::DAO::Payment;
+        require Registry::DAO::Resource;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my %seen;
+        my @outcomes = map { $class->_restore_one( $db, $stripe_refund_id, $_ ) } sort grep { !$seen{$_}++ } map { $_->{entitlement_id} } @$undone;
+        $tx->commit if $tx;
+        return \@outcomes;
+    }
+
+    sub _restore_one ( $class, $db, $refund_id, $eid ) {
+        my $head = $class->find( $db, { id => $eid } )->current($db);
+        $class->lock_row( $db, $head->id );
+        $head = $class->find( $db, { id => $head->id } );
+        return unless $head->state eq 'refunded' && ( $head->ended_reason // '' ) eq $refund_id;
+
+        my $about  = sub ($subject, $text) { Registry::DAO::Notification->alert_admins( $db, $subject, $text, { entitlement_id => $head->id, refund_id => $refund_id } ) };
+        my $failed = "Stripe refund $refund_id failed after it ended booking " . $head->id . ', so no money went back to the family';
+        my $outcome = sub ($what, $successor = undef) { return { entitlement_id => $head->id, outcome => $what, successor_id => $successor } };
+
+        my $version = $head->offer_version($db);
+        my $ends;
+        if ( ( $version->policies->{expiry}{kind} // '' ) eq 'end_of_occurrence' ) {
+            my @ends = map { $_->[1] } $head->occurrence_windows($db)->@*;
+            ( $ends, my $over ) = $db->query( 'SELECT max(e), max(e) <= now() FROM unnest(?::timestamptz[]) e', \@ends )->array->@*;
+            if ($over) {
+                $about->( 'A failed refund could not be undone: the class is over',
+                    "$failed, and its class is over, so there is no place to restore. Pay the family by hand." );
+                return $outcome->('lapsed');
+            }
+        }
+
+        # Every resource it held, locked in the one order, then asked for the seats it held.
+        my %want = map { $_ => scalar $head->units( $db, $_ )->@* } $head->unit_resource_ids($db);
+        my $resources = Registry::DAO::Resource->locked_in_order( $db, keys %want );
+        if ( grep { $resources->{$_}->free_units($db) < $want{$_} } keys %want ) {
+            $about->( 'A failed refund could not be undone: the seat was resold',
+                "$failed, but its seat has since been taken by someone else, so the booking stays ended. Pay the family out by hand." );
+            return $outcome->('resold');
+        }
+
+        my $new = $class->create( $db, {
+            ( map { defined $head->$_ ? ( $_ => $head->$_ ) : () }
+                qw( holder_user_id holder_family_member_id holder_tenant_id payer_user_id terms_version offer_version_id payment_plan_id ) ),
+            starts_at => 'now', ends_at => $ends, transferred_from_entitlement_id => $head->id,
+        } );
+        for my $rid ( sort keys %want ) {
+            my %held = map { $_ => 1 } $resources->{$rid}->held_units($db)->@*;
+            my @free = grep { !$held{$_} } 1 .. $resources->{$rid}->capacity;
+            $new->take_units( $db, $rid, @free[ 0 .. $want{$rid} - 1 ] );
+        }
+        my $family = Registry::DAO::Payment->entitlement_family( $db, $new->id );
+        Registry::DAO::Payment->withdraw_refund_requests( $db, $family );
+        require Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
+        # The refund cancelled the Stripe schedule that billed the rest; restoring does not start it again.
+        my $on_instalments = grep { Registry::DAO::WorkflowSteps::ApplyRefundPolicy->_on_instalments( $db, $_ ) } $new->chain($db)->@*;
+        my $owed = $on_instalments
+            ? ' Its instalment schedule at Stripe was cancelled by the refund and is not restarted, so the remaining instalments ('
+              . Registry::DAO::Payment->unbilled_instalment_cents( $db, $family ) . ' cents) must be collected from the family by hand.'
+            : '';
+        $about->( 'A failed refund was undone: the booking is restored',
+            "$failed, so the booking was restored (now " . $new->id . ").$owed" );
+        return $outcome->( 'restored', $new->id );
     }
 
     # Cents refunded against it so far by partial refunds.
@@ -1367,6 +1493,7 @@ their failures. It keeps its units and stays in effect while past due.
 
     # Entitlements in effect at $t, narrowed by $filter.
     sub in_effect_at ( $class, $db, $t, $filter = {} ) {
+        $class->require_offset( sub { croak @_ }, at => $t );
         my $in_effect = $class->in_effect_sql( 'entitlements',
             q{tstzrange(?::timestamptz, ?::timestamptz, '[]')} );
         return $class->find( $db, { %$filter, -and => [ \[ $in_effect, $t, $t ] ] } );

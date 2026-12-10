@@ -3,6 +3,7 @@
 # ABOUTME: slug, step order, step class and template (name and exact content), as committable Markdown.
 use 5.42.0;
 use warnings;
+use experimental 'defer';
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
@@ -187,23 +188,44 @@ subtest 'the workflow divergence command prints the report and writes nothing' =
 
     local $ENV{DB_URL} = $test_db->uri;
     my $out = '';
-    my $read_only;
     {
-        # Observe the connection the command hands the report, then report as usual.
-        no warnings 'redefine';
-        my $report = \&Registry::WorkflowDivergence::report;
-        local *Registry::WorkflowDivergence::report = sub ($cmd_db) {
-            ($read_only) = $cmd_db->query('SHOW default_transaction_read_only')->array->@*;
-            $report->($cmd_db);
-        };
         local *STDOUT;
         open STDOUT, '>', \$out;
         Registry::Command::workflow->new( app => Registry->new )->run( 'divergence', 'registry' );
     }
-    is $read_only, 'on', 'on a connection whose every transaction is read-only';
     is $out, Registry::WorkflowDivergence::report($db), 'it prints the Markdown report';
     like $out, qr/^# Tenant workflow divergence$/m, 'with its heading';
     is_deeply $counts->(), $before, 'no workflow, step or template row changed in any schema';
+};
+
+# The report reads a tenant's workflows; a view stands in for that tenant's table and writes a row
+# when it is read. A connection that may write leaves the row; the command's must not.
+subtest 'the command reads on a connection whose every transaction is read-only' => sub {
+    my $slug = provision();
+    in_tenant( $slug, <<~"SQL" );
+        CREATE TABLE div_read_log ( at timestamptz DEFAULT now() );
+        CREATE FUNCTION div_read_write() RETURNS boolean LANGUAGE plpgsql AS \$fn\$
+        BEGIN INSERT INTO $slug.div_read_log DEFAULT VALUES; RETURN true; END \$fn\$;
+        ALTER TABLE workflows RENAME TO workflows_held;
+        CREATE VIEW workflows AS SELECT * FROM workflows_held WHERE div_read_write();
+        SQL
+    defer { in_tenant( $slug, 'DROP VIEW IF EXISTS workflows; ALTER TABLE IF EXISTS workflows_held RENAME TO workflows' ) }
+    my $log = sub { $db->query("SELECT count(*) FROM $slug.div_read_log")->array->[0] };
+
+    Registry::WorkflowDivergence::report($db);
+    ok $log->(), 'the probe is live: a connection that may write leaves a row';
+    $db->query("DELETE FROM $slug.div_read_log");
+
+    local $ENV{DB_URL} = $test_db->uri;
+    my $out = '';
+    {
+        local *STDOUT;
+        open STDOUT, '>', \$out;
+        Registry::Command::workflow->new( app => Registry->new )->run( 'divergence', 'registry' );
+    }
+    is $log->(), 0, 'the command wrote nothing';
+    like section( $out, $slug ), qr/^- error: .*read-only transaction/m, 'because its connection refused the write';
+
 };
 
 subtest 'missing tenant schema reported not fatal' => sub {

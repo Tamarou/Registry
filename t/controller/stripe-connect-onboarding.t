@@ -39,7 +39,7 @@ my $admin = $dao->create( User => { username => 'connect_admin', user_type => 'a
 # Every test that needed a Connect-ready tenant wrote the column itself:
 #
 #   t/controller/session-publish-connect-gate.t
-#   t/dao/payment-intent-destination-charge.t
+#   t/dao/payment-intent-direct-charge.t
 #   t/dao/payment-step-readiness-gate.t
 #   t/integration/tenant-paid-enrollment.t
 #   t/stripe-live/paid-enrollment.t

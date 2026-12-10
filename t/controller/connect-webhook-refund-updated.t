@@ -92,6 +92,7 @@ subtest 'a pending refund that succeeds is recorded once' => sub {
     refund_pending( $payment, 're_ru_ok', amount_cents => 4000,
         idempotency_key => 'refund:test:' . $payment->id );
     is payment_row($payment)->{refunded_cents}, 0, 'held while pending';
+    is payment_row($payment)->{status}, 'refund_pending', 'and the payment says a refund is pending';
 
     my ( $tx, $event_id ) = post_refund_updated( 're_ru_ok', 'succeeded', amount => 4000 );
     $tx->status_is(200)->content_is('OK');

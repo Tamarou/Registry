@@ -26,6 +26,9 @@ use Test::Registry::Helpers qw( days_from_now );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Registry::DAO::Entitlement;
+use Registry::DAO::Payment;
+use Registry::Service::Stripe;
+use Mojo::Promise;
 use Registry::DAO::Notification;
 use Registry::DAO::UserPreference;
 
@@ -39,7 +42,7 @@ $app->log->level('fatal');
 $app->import_workflows;    # attendance_check runs the attendance-check workflow
 
 # The sweeps that walk the tenant list and report what they covered.
-my @PER_TENANT = qw( attendance_check expire_entitlements instalment_reconcile missed_payment_grace
+my @PER_TENANT = qw( attendance_check expire_entitlements held_refunds instalment_reconcile missed_payment_grace
                      send_notifications waitlist_offers );
 
 # The platform's row names its own Stripe account, as every tenant's does.
@@ -86,6 +89,15 @@ sub plant_lapsed_offer () {
     return $entry->id;
 }
 
+# A refund held as pending for long enough that held_refunds asks Stripe about it.
+sub plant_held_refund () {
+    my $payer = user('parent');
+    my $p = Registry::DAO::Payment->create( $db, { user_id => $payer->id, amount_cents => 10000,
+        status => 'refund_pending', metadata => { pending_refunds => { re_sweep_platform =>
+            { key => "refund:test:sweep:$$", cents => 4000, reason => 'requested_by_customer', held_at => 0 } } } } );
+    return $p->id;
+}
+
 sub plant_queued_email () {
     my $parent = user('parent');
     $db->insert( 'user_profiles', { user_id => $parent->id, email => $parent->email, name => 'Sweep Parent' },
@@ -127,7 +139,12 @@ subtest 'every sweep covers registry' => sub {
     my ($note) = plant_queued_email();
     my $event  = plant_unmarked_event();
     my $domain = plant_overdue_domain();
+    my $held   = plant_held_refund();
 
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_refund_async = sub ( $s, $id ) {
+        Mojo::Promise->resolve( { id => $id, object => 'refund', status => 'succeeded', amount => 4000 } );
+    };
     my %info = map { $_ => run_sweep($_) } @PER_TENANT, 'domain_verification';
     for my $task ( sort keys %info ) {
         is $info{$task}{state}, 'finished', "$task finished";
@@ -142,6 +159,7 @@ subtest 'every sweep covers registry' => sub {
         "send_notifications sent registry's queued email";
     is attendance_emails($event), 1, "attendance_check told registry's teacher about the unmarked register";
     is status_of( tenant_domains => $domain ), 'failed', "domain_verification closed registry's overdue domain";
+    is status_of( payments => $held ), 'partially_refunded', "held_refunds settled registry's held refund";
 };
 
 # ---- the fleet beside registry: one sound tenant, one broken, one with no schema

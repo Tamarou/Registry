@@ -13,7 +13,7 @@ use Registry::DAO::WorkflowStep;
 use Registry::DAO::Payment;
 use Registry::Service::Stripe;
 use Mojo::Promise;
-use Test::Registry::Async qw( settle );
+use Test::Registry::Async qw( settle promised );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 
 my $test_db = Test::Registry::DB->new;
@@ -106,7 +106,7 @@ subtest 'tenant intent is a direct charge on its own account' => sub {
     my ($captured, $account);
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::create_payment_intent = sub {
+        local *Registry::Service::Stripe::create_payment_intent_async = promised sub {
             my ($self, $params) = @_;
             $captured = $params;
             $account  = $self->stripe_account;
@@ -114,7 +114,7 @@ subtest 'tenant intent is a direct charge on its own account' => sub {
         };
         local $ENV{STRIPE_SECRET_KEY} = 'sk_test_dummy';
         $payment->create_payment_intent($tenant_db, {
-            description   => 'Test destination charge',
+            description   => 'Test direct charge',
             receipt_email => 'dc@test.example',
         });
     }
@@ -236,7 +236,7 @@ subtest 'registry seller is charged directly on its own account' => sub {
     my ($captured, $account);
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::create_payment_intent = sub {
+        local *Registry::Service::Stripe::create_payment_intent_async = promised sub {
             my ($self, $params) = @_;
             ($captured, $account) = ($params, $self->stripe_account);
             return { id => 'pi_registry_123', client_secret => 'cs_registry_123' };
@@ -307,11 +307,11 @@ subtest 'seller without connect account is refused before stripe' => sub {
 subtest 'no params carry transfer data or on_behalf_of' => sub {
     my @sent;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_customer = sub { { id => 'cus_np' } };
+    local *Registry::Service::Stripe::create_customer_async = promised sub { { id => 'cus_np' } };
     local *Registry::Service::Stripe::create_customer_async = sub {
         Mojo::Promise->resolve({ id => 'cus_np' });
     };
-    local *Registry::Service::Stripe::create_payment_intent = sub {
+    local *Registry::Service::Stripe::create_payment_intent_async = promised sub {
         push @sent, $_[1]; { id => 'pi_np', client_secret => 'cs_np' };
     };
     local *Registry::Service::Stripe::create_payment_intent_async = sub {
@@ -345,7 +345,7 @@ subtest 'retry after account change reuses first account and key' => sub {
 
     my @calls;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_payment_intent = sub {
+    local *Registry::Service::Stripe::create_payment_intent_async = promised sub {
         push @calls, [ $_[0]->stripe_account, $_[1]{_idempotency_key} ];
         return { id => 'pi_retry_same', client_secret => 'cs_retry_same' };
     };

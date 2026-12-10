@@ -83,6 +83,14 @@ sub retry_at_once ($id) {
     $minion->backoff($backoff);
 }
 
+# As retry_at_once, in this process, so what the job logs is read here.
+sub retry_in_foreground ($id) {
+    my $backoff = $minion->backoff;
+    $minion->backoff( sub ($retries) {0} );
+    $minion->perform_jobs_in_foreground( { id => $id } );
+    $minion->backoff($backoff);
+}
+
 # CreateProject dies on a run that names no project.
 my %dies_at_payment = ( unrelated => 'x' );
 
@@ -146,6 +154,33 @@ subtest 'job arguments cannot turn the halt alert off' => sub {
         [ { tenant => $slug, run_id => $run->id }, alert_admins => 0 ], { attempts => 3 } ) );
     is reload($run)->data->{__driver}{state}, 'halted', 'the last attempt halts the run';
     ok halt_alerts($run) >= 1, "and still alerts the tenant's admins";
+};
+
+subtest 'a failing alert keeps the step error, and a halt nobody can be told of is logged' => sub {
+    my @logged;
+    $t->app->log->unsubscribe('message')->level('error');    # fatal under test; the halts are read here, not printed
+    $t->app->log->on( message => sub ( $log, $level, @lines ) { push @logged, "$level: @lines" } );
+
+    # A real failure of the alert itself: the database refuses a halt notification.
+    $adb->query( q{ALTER TABLE notifications ADD CONSTRAINT cwrr_refuses_alerts CHECK (metadata->>'workflow_run_id' IS NULL) NOT VALID} );
+    my $run = parked_run( payment_workflow(), \%dies_at_payment );
+    my $id  = enqueue($run);
+    retry_in_foreground($id);
+    $adb->query('ALTER TABLE notifications DROP CONSTRAINT cwrr_refuses_alerts');
+    my $result = $minion->job($id)->info->{result};
+    like $result, qr/null value in column "name"/, "the job fails with the step's own error";
+    unlike $result, qr/cwrr_refuses_alerts/, 'not the alert\'s';
+    is reload($run)->data->{__driver}{state}, 'halted', 'and the run is halted';
+    ok scalar( grep {/cwrr_refuses_alerts/} @logged ), 'the alert that failed is logged';
+
+    # No active admin: nobody is told, so the halt is logged.
+    @logged = ();
+    $adb->query( q{UPDATE users SET deactivated_at = now() WHERE user_type = 'admin'} );
+    my $quiet = parked_run( payment_workflow(), \%dies_at_payment );
+    retry_in_foreground( enqueue($quiet) );
+    $adb->query( q{UPDATE users SET deactivated_at = NULL WHERE user_type = 'admin'} );
+    is halt_alerts($quiet), 0, 'no one is told';
+    ok scalar( grep { /\Q@{[ $quiet->id ]}\E/ && /error/ } @logged ), 'so the halt is logged against the run';
 };
 
 subtest 'halted run resumes at halted step' => sub {

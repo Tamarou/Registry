@@ -65,6 +65,13 @@ BEGIN
     END LOOP;
 END $$;
 
-DROP EXTENSION IF EXISTS btree_gist;
+-- The deploy took btree_gist with IF NOT EXISTS, so it may have been there
+-- first: an index of anything else that uses it keeps it in place.
+DO $$
+BEGIN
+    DROP EXTENSION IF EXISTS btree_gist;
+EXCEPTION WHEN dependent_objects_still_exist THEN
+    RAISE NOTICE 'btree_gist is still in use: left in place';
+END $$;
 
 COMMIT;

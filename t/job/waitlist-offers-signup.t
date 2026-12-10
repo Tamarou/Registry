@@ -5,6 +5,7 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
 use warnings;
+use experimental 'defer';
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
@@ -76,13 +77,18 @@ subtest 'a failing signup part does not hide the child offers already made in re
         starts_at => '2020-01-01T00:00:00Z', resource_id => $s->id, units => 1 } );
     $WAIT->join_and_tell( $db, { resource_id => $s->id, family_member_id => $kid->id, payer_user_id => $payer->id } );
     $booking->end( $db, 'refunded', 're_jo' );
-    $WAIT->join_signup( $db, person(7) );    # so the signup part has work to die on
-
-    my $r = do {
-        no warnings 'redefine';
-        local *Registry::DAO::WaitlistEntry::lapse_signup_offers = sub { die "signup boom\n" };
-        sweep();
-    };
+    # So the signup part has work to die on: a place is free for a person waiting, and the
+    # table refuses to change a signup entry, as a failing database would.
+    Registry::DAO::Resource->set_limit_units( $db, $signup_id, 'tenant_signups', 1000 );
+    $WAIT->join_signup( $db, person(7) );
+    $db->query( <<~'SQL' );
+        CREATE FUNCTION signup_refuse() RETURNS trigger LANGUAGE plpgsql AS $fn$
+        BEGIN RAISE EXCEPTION 'signup boom'; END $fn$;
+        CREATE TRIGGER signup_refuse BEFORE UPDATE ON waitlist_entries
+            FOR EACH ROW WHEN (OLD.family_member_id IS NULL) EXECUTE FUNCTION signup_refuse();
+        SQL
+    defer { $db->query('DROP TRIGGER IF EXISTS signup_refuse ON waitlist_entries; DROP FUNCTION IF EXISTS signup_refuse()') }
+    my $r = sweep();
     is scalar( $r->{offered}{registry}->@* ), 1, 'the child offer is reported';
     is_deeply $r->{tenants_skipped}, [], 'registry is not reported as skipped';
     ok( ( grep { $_ eq 'registry' } $r->{tenants_covered}->@* ), 'it is covered' );

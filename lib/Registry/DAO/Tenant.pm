@@ -404,7 +404,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # Qualified with registry: clone_schema gives every tenant schema its own
     # copy of the PriceOps tables, and an entitlement a tenant records in its
-    # own copy grants nothing.
+    # own copy grants nothing. A name is one resource: registry's resource
+    # names are unique (registry-resource-names-unique).
     sub holds ($class, $db, $tenant_id, $resource) {
         $db = $db->db if $db isa Registry::DAO;
         return 0 unless defined $tenant_id && length $tenant_id
@@ -917,16 +918,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #                           owed, not the original debt -- settling
     #                           decrements it -- so non-zero means outstanding.
     #
-    #   status = 'refund_pending' with nothing computably owed. An unresolved
-    #                           refund_manual_review flag deliberately holds the
-    #                           row here (Payment.pm): a share this code could
-    #                           not work out, which refunding the children it
-    #                           COULD work out does not discharge. Payment.pm
-    #                           states that the runbook finds these BY STATUS.
+    #   an unresolved refund_manual_review flag with nothing computably owed:
+    #                           a share this code could not work out, which
+    #                           refunding the children it COULD work out does
+    #                           not discharge.
     #
     # Keying on the money alone would therefore miss precisely the rows nobody
     # has decided about, which are the ones most in need of a person. The
     # predicate is the union of both.
+    #
+    # Status is not the marker: refund_pending says a refund of the payment is
+    # pending with Stripe, which needs no person. A refund_pending row that
+    # holds no pending refund is listed as well -- a debt written by the old
+    # status marker, or a status nothing is pending behind.
     sub unpaid_obligations ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
 
@@ -977,7 +981,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
                       LEFT JOIN $schema.users u ON u.id = p.user_id
                       LEFT JOIN $schema.user_profiles up ON up.user_id = p.user_id
                      WHERE p.refund_owed_cents > 0
-                        OR p.status = 'refund_pending'
+                        OR COALESCE(jsonb_array_length(p.metadata->'refund_manual_review'), 0) > 0
+                        OR ( p.status = 'refund_pending'
+                             AND COALESCE(p.metadata->'pending_refunds', '{}'::jsonb) = '{}'::jsonb )
                      ORDER BY p.created_at
                     SQL
             };

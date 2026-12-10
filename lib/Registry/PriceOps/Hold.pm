@@ -57,8 +57,7 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
             @from = $entitlement->unit_resource_ids($db);
         }
         # Every resource lock in id order, so two converts never deadlock.
-        my %locked = map { $_ => Registry::DAO::Resource->locked( $db, $_ ) }
-            sort keys %{ { map { $_ => 1 } $resource_id, @from } };
+        my %locked = Registry::DAO::Resource->locked_in_order( $db, $resource_id, @from )->%*;
         $self->mark_converted($db)
             or croak "hold $id is not live: it lapsed, was released or was converted";
 

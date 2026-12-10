@@ -190,8 +190,9 @@ sub lapse ( $run, $child, $s ) {
                    WHERE workflow_run_id = ? AND id::text = ?}, $run->id, reload($run)->data->{cart_holds}{ $child->id . ':' . $s->id } );
 }
 sub fill ( $s, $version ) {
-    my $other = child( 'Stranger', Test::Registry::Fixtures::create_user( $db, { username => 'csc_other_' . $s->id } )->id );
-    Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => $other->id, offer_version_id => $version->id,
+    my $family = Test::Registry::Fixtures::create_user( $db, { username => 'csc_other_' . $s->id } );
+    my $other  = child( 'Stranger', $family->id );
+    Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => $other->id, payer_user_id => $family->id, offer_version_id => $version->id,
         payment_plan_id => 'pay', starts_at => 'now', resource_id => $s->id, units => 1 } );
 }
 

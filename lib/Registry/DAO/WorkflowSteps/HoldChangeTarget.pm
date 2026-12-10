@@ -42,7 +42,6 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         my $entitlement    = $entitlement_id && Registry::DAO::Entitlement->find( $db, { id => $entitlement_id } );
         return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
         # The window may have closed while the page was open; the poster may not be the run's person.
-        # Before any hold, so a change the booker must run takes no seats (see fee_refusal).
         # A change an admin approved is judged at the window when it was asked, not when they got to it.
         my $asked    = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
         my $approved = $asked && $asked->state eq 'approved';
@@ -50,9 +49,7 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         # What can no longer be had, told to an approved change's person by ending the run: it has no
         # step left where they could choose again, and its done page offers a new change.
         my sub gone ($why) { return $approved ? { change_refused => $why } : { stay => 1, errors => [$why] } }
-        if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement, $at )
-            // $choose->fee_refusal( $entitlement, $data->{user},
-                $entitlement->offer_version($db)->policies->{change}{fee_cents} ) ) {
+        if ( my $refusal = $choose->stranger( $entitlement, $data->{user} ) // $choose->refusal( $db, $entitlement, $at ) ) {
             return gone($refusal);
         }
         my $live = Registry::PriceOps::Hold->live_sql('holds');
@@ -81,9 +78,8 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         return gone('The price of that place has changed: choose where to move this booking again')
             if ( $decided->{target_occurrence_id} // '' ) ne $target_id
             || grep { ( $decided->{$_} // '' ) ne $outcome->{$_} } keys %$outcome;
-        if ( my $refusal = $choose->fee_refusal( $entitlement, $data->{user}, $outcome->{charge_cents} ) ) {
-            return gone($refusal);
-        }
+        return gone('This booking has no family to bill for the change')
+            if $outcome->{charge_cents} && !$choose->payer_id($entitlement);
 
         my $version = $entitlement->offer_version($db);
         # A target its own stamped version does not buy is a transfer: it is

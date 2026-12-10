@@ -159,7 +159,9 @@ subtest 'the entitlement-refund walk ends with the refund requested' => sub {
     my $run    = $refund->new_run($tdb);
     $run->update_data( $tdb, { user => { id => $owner->id, role => 'admin' } } );
 
-    $run->process( $tdb, $refund->get_step( $tdb, { slug => $_ } ), { entitlement_id => $e->id } ) for qw( choose decide await-approval );
+    my $chosen = $run->process( $tdb, $refund->get_step( $tdb, { slug => 'choose' } ), { entitlement_id => $e->id } );
+    ok !$chosen->{errors}, 'the booking is chosen' or diag explain $chosen;
+    $run->process( $tdb, $refund->get_step( $tdb, { slug => $_ } ), { entitlement_id => $e->id } ) for qw( decide await-approval );
     my $result = settle( $run->process( $tdb, $refund->get_step( $tdb, { slug => 'apply' } ), {} ) );
     like $result->{refund_requested}{refund_id}, qr/^re_/, 'Stripe answered with a refund' or diag explain $result;
     $run = Registry::DAO::WorkflowRun->find( $tdb, { id => $run->id } );

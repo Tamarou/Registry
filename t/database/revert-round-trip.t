@@ -92,6 +92,11 @@ my @CHANGES = qw(
     users-finances
     copy-user-resets-finances
     connector-tool-calls-meter
+    clone-schema-keeps-triggers
+    platform-term-trigger-isolation-note
+    entitlement-integrity-guards
+    entitlement-schedule-kinds-listed
+    registry-resource-names-unique
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
@@ -122,8 +127,8 @@ my $pg_dump = Test::Registry::DB::_find_pg_tool('pg_dump');
 # comma and the newline together so both forms normalize to the same string;
 # stripping the comma alone would take the newline with it on comma lines only
 # and reintroduce the same phantom from the other side.
-sub dump_schema () {
-    my @lines = qx{$pg_dump --schema-only --no-owner --no-privileges --restrict-key=rt --exclude-schema=sqitch '$uri'};
+sub dump_schema ( $only = '' ) {
+    my @lines = qx{$pg_dump --schema-only --no-owner --no-privileges --restrict-key=rt --exclude-schema=sqitch $only '$uri'};
     $? == 0 or die 'pg_dump failed';
     # Drop comment lines and blanks: pg_dump emits version banners that vary.
     return [ sort map { s/,?\s*$//r } grep { !/^--/ && /\S/ } @lines ];
@@ -157,7 +162,7 @@ my $sqitch = App::Sqitch->new();
 # that introduced it.  Verified against live Postgres -- clone_schema('default')
 # succeeds and pg_dump renders it "default".enrollments, so the quoted assertion
 # below matches.
-my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user );
+my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user all any current_timestamp localtimestamp current_role );
 @CHANGES <= @SLUGS
     or die sprintf 'revert-round-trip needs one reserved-word slug per change: %d changes, %d slugs',
         scalar @CHANGES, scalar @SLUGS;
@@ -195,9 +200,18 @@ for my $change (@CHANGES) {
         ok scalar( grep { /"\Q$slug\E"\./ } @$before ),
             qq{dump at $change^ includes the cloned tenant schema "$slug"};
 
+        my $registry_before = dump_schema('--schema=registry');
         $sqitch->run( 'sqitch', 'deploy', '-t', $uri, '--to', $change );
         $sqitch->run( 'sqitch', 'revert', '-t', $uri, '--to', "$change^", '-y' );
 
+        # clone-schema-keeps-triggers re-syncs every tenant's functions and triggers
+        # and its revert cannot put the old copies back (it says so in its header),
+        # so registry alone is compared for that change.
+        if ( $change eq 'clone-schema-keeps-triggers' ) {
+            is_deeply dump_schema('--schema=registry'), $registry_before,
+                "reverting $change restores registry exactly";
+            return;
+        }
         is_deeply dump_schema(), $before,
             "deploying $change and reverting it restores the schema exactly";
 

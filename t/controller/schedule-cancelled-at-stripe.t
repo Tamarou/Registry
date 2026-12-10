@@ -16,6 +16,7 @@ use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::StripeWebhook;
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
@@ -133,8 +134,8 @@ subtest 'a cancel registry requested gives no alert' => sub {
         $account, $s->{payment}->id );
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $c, $id ) { { id => $id, status => 'active' } };
-        local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+        local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $c, $id ) { { id => $id, status => 'active' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule_async   = promised sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
         Registry::DAO::Payment->find( $db, { id => $s->{payment}->id } )->cancel_instalment_schedule( $db, $s->{entitlement} );
     }
     # Stripe's report can beat the settling of the rows: the record is what says it was ours.
@@ -211,8 +212,8 @@ subtest 'a registry cancel is of one schedule: a later schedule Stripe cancels s
         $account, $s->{payment}->id );
     {
         no warnings 'redefine';
-        local *Registry::Service::Stripe::retrieve_subscription_schedule = sub ( $c, $id ) { { id => $id, status => 'active' } };
-        local *Registry::Service::Stripe::cancel_subscription_schedule   = sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
+        local *Registry::Service::Stripe::retrieve_subscription_schedule_async = promised sub ( $c, $id ) { { id => $id, status => 'active' } };
+        local *Registry::Service::Stripe::cancel_subscription_schedule_async   = promised sub ( $c, $id, $p = {} ) { { id => $id, status => 'canceled' } };
         Registry::DAO::Payment->find( $db, { id => $s->{payment}->id } )->cancel_instalment_schedule( $db, $s->{entitlement} );
     }
     my $seen = @{ alerts() };

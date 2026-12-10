@@ -282,21 +282,17 @@ subtest 'find refuses a stored class with a trailing newline' => sub {
     like $@, qr/not an allowed workflow step class/, 'saying the class is not allowed';
 };
 
-# The name check and the isa check are separate defences. If the name check
-# were ever wrong -- a non-step helper module living in WorkflowSteps/, say --
-# the isa check must still stop a non-step class before its constructor runs.
-subtest 'find refuses a loaded class that is not a workflow step before its constructor' => sub {
-    require IO::Handle;
-    my $constructed = 0;
-    no warnings 'redefine';
-    local *IO::Handle::new = sub { $constructed++; bless {}, shift };
-    local *Registry::WorkflowStepClasses::is_allowed = sub { 1 };
-
-    my $id = plant_step('IO::Handle');
+# A stored class outside the allowlist is refused before it is loaded at all: its
+# module is never required, so no constructor of it can run. (The isa check behind
+# the allowlist cannot be reached with real data: every shipped step class is a
+# step, which t/security/workflow-step-allowlist-isa.t asserts.)
+subtest 'find refuses a non-step class before loading it' => sub {
+    ok !$INC{'Text/Balanced.pm'}, 'precondition: the module is not loaded';
+    my $id = plant_step('Text::Balanced');
     my $ok = eval { Registry::DAO::WorkflowStep->find( $db, { id => $id } ); 1 };
     ok !$ok, 'find dies';
-    like $@, qr/IO::Handle is not a workflow step/, 'saying it is not a step';
-    is $constructed, 0, 'and IO::Handle->new was never called';
+    like $@, qr/Text::Balanced' is not an allowed workflow step class/, 'saying the class is not allowed';
+    ok !$INC{'Text/Balanced.pm'}, 'and the module was never loaded, so nothing of it ran';
 };
 
 # A tenant's schema holds its own copy of workflow_steps. Rows there are no

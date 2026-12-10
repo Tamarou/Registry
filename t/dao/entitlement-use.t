@@ -153,8 +153,7 @@ subtest 'use of ended entitlement refused' => sub {
     is_deeply uses($e), [], 'and no use is recorded';
 
     my ( $lapsed, $lapsed_on ) = booking();
-    $studio->query( q{UPDATE entitlements SET in_effect = tstzrange(lower(in_effect), now() - interval '1 hour', '[)')
-                       WHERE id = ?}, $lapsed->id );
+    $lapsed->end_period_at( $studio, $studio->query( q{SELECT now() - interval '1 hour'} )->array->[0] );
     ok record( $lapsed, $lapsed_on )->{errors}, 'one whose period has ended is refused';
     is_deeply uses($lapsed), [], 'and no use is recorded';
 };

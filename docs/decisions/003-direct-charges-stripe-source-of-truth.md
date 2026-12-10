@@ -92,6 +92,13 @@ zero" rule, not through a platform check.
 default applies and **Tamarou keeps its fee on a refund**. The old resolver
 that read `refund_application_fee` from plan configuration is gone.
 
+The `refund_application_fee` plan-configuration key is inert. No code reads it.
+It survives only in the archive tables kept so the drop of `pricing_plans` can
+be reverted (`public.removed_free_platform_plan` and
+`public.retired_platform_plans`). No migration removes it, because
+`pricing_plans` no longer exists and stripping the archives would change what
+that revert restores.
+
 A refund Stripe answers `pending` (or `requires_action`) is held, not counted,
 and settled later from `refund.updated` on the Connect endpoint. A `failed` or
 `canceled` refund is recorded and reported as a failure. The refund of a paid
@@ -272,8 +279,7 @@ above). Sending it for every seller keeps one code path.
   [`lib/Registry/Controller/Webhooks.pm`](../../lib/Registry/Controller/Webhooks.pm),
   [`lib/Registry/PriceOps/RevenueShare.pm`](../../lib/Registry/PriceOps/RevenueShare.pm)
 - Tests: `t/dao/application-fee-omitted-at-zero.t`,
-  `t/dao/payment-intent-destination-charge.t` (despite its name, it pins
-  direct charges), `t/dao/payment-refund-platform-fee.t`,
+  `t/dao/payment-intent-direct-charge.t`, `t/dao/payment-refund-platform-fee.t`,
   `t/controller/connect-webhook-endpoint.t`,
   `t/controller/connect-webhook-intent-ownership.t`,
   `t/controller/connect-webhook-stores-stripe-moves.t`,

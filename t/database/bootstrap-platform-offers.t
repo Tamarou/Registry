@@ -265,4 +265,27 @@ subtest 'revert refuses while a tenant holds solo' => sub {
     is $db->query($SOLO_V1)->hashes->size, 1, 'and so is Solo v1';
 };
 
+subtest 'revert names the seeded offer a later version holds in place' => sub {
+    # The previous subtest left a tenant's entitlement; it is not what is under test here.
+    $db->query( 'DELETE FROM registry.entitlements WHERE holder_tenant_id IS DISTINCT FROM ?', PLATFORM_UUID );
+    my $v1 = $db->query($SOLO_V1)->hash;
+    my $v2 = $db->query( q{
+        INSERT INTO registry.offer_versions (offer_id, version, resource_id, price_cents, units_per_acceptance,
+                                             per_booking_cap, policies)
+        VALUES (?, 2, ?, 0, 1, 1, '{"refund": {"kind": "none"}}') RETURNING id
+    }, $v1->{offer_id}, $v1->{resource_id} )->hash->{id};
+    $db->query( q{INSERT INTO registry.offer_version_payment_plans (offer_version_id, id, kind, fraction)
+                  VALUES (?, 'revenue_share', 'percentage_of_sales', 0.03)}, $v2 );
+    $db->query( 'UPDATE registry.offer_versions SET superseded_at = now() WHERE id = ?', $v1->{id} );
+    $db->query( 'UPDATE registry.offer_versions SET published_at = now() WHERE id = ?', $v2 );
+
+    my $before = ids_by_table();
+    my $stderr = capture_stderr {
+        dies_ok { $sqitch->run( 'sqitch', 'revert', '-t', $uri, '--to', CHANGE . '^', '-y' ) } 'the revert fails';
+    };
+    like $stderr, qr/seeded offer "Solo" has version 2 published after the seed/, 'naming the seeded offer and version';
+    unlike $stderr, qr/foreign key|violates/i, 'not a raw foreign key error';
+    is_deeply ids_by_table(), $before, 'and deleting nothing';
+};
+
 done_testing;

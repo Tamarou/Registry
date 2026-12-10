@@ -14,6 +14,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe ();
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::Job::InstalmentSchedule;
 use Registry::Service::Stripe;
@@ -35,17 +36,17 @@ sub ended ($invoice_id = 'in_missed_1') {
 sub with_stripe ( $code, $id, $status, %on ) {
     my ( @calls, $void_calls, %voided );
     no warnings 'redefine';
-    local *Registry::Service::Stripe::retrieve_invoice = sub ( $s, $inv ) {
+    local *Registry::Service::Stripe::retrieve_invoice_async = promised sub ( $s, $inv ) {
         push @calls, [ retrieve_invoice => $inv ];
         return { id => $inv, object => 'invoice', status => $voided{$inv} ? 'void' : $status };
     };
-    local *Registry::Service::Stripe::void_invoice = sub ( $s, $inv, $p = {} ) {
+    local *Registry::Service::Stripe::void_invoice_async = promised sub ( $s, $inv, $p = {} ) {
         push @calls, [ void_invoice => $inv, $p ];
         if ( $on{void_dies} && !( $on{once} && $void_calls++ ) ) { $status = $on{then}; die "Stripe invalid_request_error: Only open invoices can be voided\n" }
         $voided{$inv} = 1;
         return { id => $inv, object => 'invoice', status => 'void' };
     };
-    local *Registry::Service::Stripe::retrieve_payment_intent = sub ( $s, $pi ) { { id => $pi } };
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = promised sub ( $s, $pi ) { { id => $pi } };
     my $result = eval { $code->() };
     return ( \@calls, $result, $@ );
 }

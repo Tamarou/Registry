@@ -217,7 +217,7 @@ subtest 'collect: payment step passes, correct fee and metadata captured' => sub
     # The amount from the fixture, the rate as this test stated it. Neither is
     # read back through the resolver _connect_params calls, so a bug there
     # cannot move both sides together. The half-up rule is unit-tested against
-    # literals in t/dao/payment-intent-destination-charge.t.
+    # literals in t/dao/payment-intent-direct-charge.t.
     my $expected_fee =
         Registry::DAO::Payment::application_fee_cents( $PLAN_AMOUNT_CENTS, $STATED_RATE );
     cmp_ok $expected_fee, '>', 0,

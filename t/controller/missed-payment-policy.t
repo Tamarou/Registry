@@ -10,6 +10,7 @@ use utf8;
 use lib qw(lib t/lib);
 use experimental qw(defer signatures);
 use Test::More import => [qw( done_testing is ok like unlike is_deeply subtest )];
+use Test::Exception;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 defer { done_testing };
 
@@ -241,13 +242,15 @@ subtest 'a policy the code cannot apply alerts and changes nothing' => sub {
     }
 };
 
-subtest 'a payer nobody can email alerts the admins and still applies the policy' => sub {
+# Once an entitlement for a child with no payer could be written, and a missed instalment then had no one to
+# email; the database refuses it now, so a missed instalment always has a payer to tell.
+subtest 'a child\'s place can have no payer removed, so a missed instalment always has one to tell' => sub {
     my $s = setup( { kind => 'keep_and_owe' } );
-    $db->query( 'UPDATE entitlements SET payer_user_id = NULL WHERE id = ?', $s->{eid} );
-    my $alerts = admin_alerts();
+    throws_ok { $db->query( 'UPDATE entitlements SET payer_user_id = NULL WHERE id = ?', $s->{eid} ) }
+        qr/entitlements_child_has_payer/, 'the payer cannot be cleared';
     deliver( 'invoice.payment_failed', invoice($s) );
     ok entitlement($s)->is_past_due, 'it is past due';
-    ok admin_alerts() >= $alerts + 1, 'the admins are told, with no one to email';
+    is scalar( @{ payer_mail($s) } ), 1, 'and the payer is emailed';
 };
 
 subtest 'a cancel that cannot be queued alerts the admins' => sub {

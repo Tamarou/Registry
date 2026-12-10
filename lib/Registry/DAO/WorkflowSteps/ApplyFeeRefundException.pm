@@ -38,6 +38,10 @@ class Registry::DAO::WorkflowSteps::ApplyFeeRefundException :isa(Registry::DAO::
             },
             sub ($error) {
                 my $message = "$error" =~ s/\s+\z//r;
+                # Stripe answers a reused key with other parameters before it does anything.
+                return { stay => 1, errors => [ "Nothing was sent to Stripe: it refused this request because the amount differs "
+                    . 'from an earlier press under the same key. Stripe keeps a key for 24 hours; press again after that. '
+                    . "($message)" ] } if $message =~ /\AStripe idempotency_error:/;
                 my $sent    = Registry::DAO::Payment->classify_refund_failure($error) eq 'not_sent'
                     ? 'Nothing was sent to Stripe' : 'Stripe may or may not have it; pressing again is safe';
                 return { stay => 1, errors => ["Fee refund not completed ($sent): $message"] };

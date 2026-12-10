@@ -8,6 +8,7 @@ use experimental 'signatures';
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Test::Registry::Async qw( promised );
 use Registry::DAO::Payment;
 use Registry::DAO::User;
 use Registry::Service::Stripe;
@@ -37,7 +38,7 @@ sub params_for ( $slug, $amount_cents ) {
         metadata => { tenant_slug => $slug, enrollment_items => [] } } );
     my $captured;
     no warnings 'redefine';
-    local *Registry::Service::Stripe::create_payment_intent = sub ( $self, $params ) {
+    local *Registry::Service::Stripe::create_payment_intent_async = promised sub ( $self, $params ) {
         $captured = $params;
         return { id => 'pi_fee_zero', client_secret => 'cs_fee_zero' };
     };
