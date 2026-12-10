@@ -1,17 +1,17 @@
 % if (@$events) {
-    <div class="space-y-3">
+    <div class="item-list">
         % for my $event (@$events) {
-            <div class="border border-gray-200 rounded-lg p-3">
-                <div class="flex items-start justify-between">
-                    <div class="flex-1">
-                        <h4 class="text-sm font-medium text-gray-900">
+            <div class="item-card">
+                <div class="item-row">
+                    <div class="item-main">
+                        <h4 class="item-title">
                             <%= $event->{event_name} || $event->{session_name} %>
                         </h4>
-                        <p class="text-xs text-gray-600 mt-1">
+                        <p class="item-meta">
                             <%= $event->{program_name} %> • <%= $event->{location_name} || 'Location TBD' %>
                         </p>
                         
-                        <div class="flex items-center gap-4 mt-2 text-xs text-gray-500">
+                        <div class="item-meta item-meta-row">
                             <span>
                                 <%= $event->{local_start} %> - <%= $event->{local_end} %> (<%= $event->{time_zone} %>)
                             </span>
@@ -21,35 +21,35 @@
                         </div>
                     </div>
                     
-                    <div class="ml-4 text-right">
+                    <div class="item-side">
                         % if ($event->{attendance_status} eq 'completed') {
-                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                            <div class="status-pill is-success">
                                 ✓ Completed
                             </div>
                             % if ($event->{attendance_taken} > 0) {
-                                <div class="text-xs text-gray-500 mt-1">
+                                <div class="item-meta">
                                     <%= $event->{present_count} %> present, <%= $event->{absent_count} %> absent
                                 </div>
                             % }
                         % } elsif ($event->{attendance_status} eq 'no_register') {
-                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                            <div class="status-pill is-neutral">
                                 No register
                             </div>
                         % } elsif ($event->{attendance_status} eq 'missing') {
-                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                            <div class="status-pill is-danger">
                                 ⚠️ Missing
                             </div>
-                            <div class="text-xs text-red-600 mt-1">
+                            <div class="item-meta text-danger">
                                 Attendance not taken
                             </div>
                         % } else {
-                            <div class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                            <div class="status-pill is-neutral">
                                 ⏳ Pending
                             </div>
                             % my $event_time = DateTime->from_epoch(epoch => $event->{start_time});
                             % my $now = DateTime->now;
                             % if ($event_time > $now) {
-                                <div class="text-xs text-gray-500 mt-1">
+                                <div class="item-meta">
                                     % my $duration = $event_time->subtract_datetime($now);
                                     % if ($duration->hours > 0) {
                                         In <%= $duration->hours %>h <%= $duration->minutes %>m
@@ -62,7 +62,7 @@
                         
                         % if ($event->{attendance_status} eq 'missing' || $event->{attendance_status} eq 'pending') {
                             <a href="/teacher/attendance/<%= $event->{event_id} %>" 
-                               class="text-xs text-blue-600 hover:text-blue-800 block mt-1">
+                               class="item-meta item-action">
                                 Take Attendance
                             </a>
                         % }
@@ -72,10 +72,10 @@
         % }
     </div>
 % } else {
-    <div class="text-center py-6">
-        <svg class="mx-auto h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <div class="empty-state">
+        <svg class="empty-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
         </svg>
-        <p class="mt-2 text-sm text-gray-500">No events for selected date</p>
+        <p>No events for selected date</p>
     </div>
 % }

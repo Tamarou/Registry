@@ -257,13 +257,13 @@
 .step-header h1 {
     font-size: 2.5rem;
     font-weight: 700;
-    color: #1a365d;
+    color: var(--text-primary);
     margin-bottom: 1rem;
 }
 
 .step-description {
     font-size: 1.1rem;
-    color: #4a5568;
+    color: var(--text-primary);
     max-width: 600px;
     margin: 0 auto;
     line-height: 1.6;
@@ -277,8 +277,8 @@
 }
 
 .review-section {
-    background: white;
-    border: 1px solid #e2e8f0;
+    background: var(--card-bg);
+    border: 1px solid var(--color-border);
     border-radius: 12px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
     overflow: hidden;
@@ -289,19 +289,19 @@
     justify-content: space-between;
     align-items: center;
     padding: 1.5rem 2rem;
-    background: #f7fafc;
-    border-bottom: 1px solid #e2e8f0;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--color-border);
 }
 
 .section-header h3 {
     margin: 0;
     font-size: 1.3rem;
     font-weight: 600;
-    color: #2d3748;
+    color: var(--text-primary);
 }
 
 .edit-btn {
-    background: #4299e1;
+    background: var(--gradient-fill);
     color: white;
     padding: 0.5rem 1rem;
     border-radius: 6px;
@@ -312,7 +312,7 @@
 }
 
 .edit-btn:hover {
-    background: #3182ce;
+    background: var(--gradient-fill);
     text-decoration: none;
     color: white;
 }
@@ -329,19 +329,19 @@
 
 .info-row label {
     font-weight: 600;
-    color: #4a5568;
+    color: var(--text-primary);
     min-width: 140px;
     flex-shrink: 0;
 }
 
 .info-row .value {
-    color: #2d3748;
+    color: var(--text-primary);
     flex: 1;
 }
 
 .subdomain-display {
     font-family: 'Monaco', 'Consolas', monospace;
-    background: #edf2f7;
+    background: var(--card-bg);
     padding: 0.25rem 0.5rem;
     border-radius: 4px;
 }
@@ -349,17 +349,17 @@
 .billing-address {
     margin-top: 2rem;
     padding-top: 2rem;
-    border-top: 1px solid #e2e8f0;
+    border-top: 1px solid var(--color-border);
 }
 
 .billing-address h4 {
     margin: 0 0 1rem 0;
-    color: #2d3748;
+    color: var(--text-primary);
     font-size: 1.1rem;
 }
 
 .address-block {
-    background: #f7fafc;
+    background: var(--card-bg);
     padding: 1.5rem;
     border-radius: 8px;
 }
@@ -367,7 +367,7 @@
 .admin-info h4,
 .team-members-info h4 {
     margin: 0 0 1rem 0;
-    color: #2d3748;
+    color: var(--text-primary);
     font-size: 1.1rem;
 }
 
@@ -375,15 +375,15 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: #f7fafc;
+    background: var(--card-bg);
     padding: 1rem 1.5rem;
     border-radius: 8px;
     margin-bottom: 0.75rem;
 }
 
 .admin-card {
-    background: #ebf8ff;
-    border: 1px solid #bee3f8;
+    background: var(--card-bg);
+    border: 1px solid var(--color-border);
 }
 
 .user-details {
@@ -392,18 +392,18 @@
 
 .user-name {
     font-weight: 600;
-    color: #2d3748;
+    color: var(--text-primary);
     font-size: 1rem;
 }
 
 .user-email {
-    color: #4a5568;
+    color: var(--text-primary);
     font-size: 0.9rem;
     margin-top: 0.25rem;
 }
 
 .user-username {
-    color: #718096;
+    color: var(--text-secondary);
     font-size: 0.85rem;
     margin-top: 0.25rem;
 }
@@ -418,21 +418,21 @@
 }
 
 .role-badge.admin {
-    background: #fed7d7;
-    color: #c53030;
+    background: var(--color-danger-light);
+    color: var(--color-danger-text);
 }
 
 .role-badge.staff {
-    background: #c6f6d5;
-    color: #22543d;
+    background: var(--color-success-light);
+    color: var(--color-success-text);
 }
 
 .no-team-members {
-    background: #f7fafc;
+    background: var(--card-bg);
     padding: 1.5rem;
     border-radius: 8px;
     text-align: center;
-    color: #4a5568;
+    color: var(--text-primary);
     font-style: italic;
 }
 
@@ -442,20 +442,20 @@
 }
 
 .plan-terms {
-    background: #f0fff4;
-    border: 1px solid #9ae6b4;
+    background: var(--card-bg);
+    border: 1px solid var(--color-border);
     border-radius: 8px;
     padding: 1.5rem;
 }
 
 .plan-terms h4 {
     margin: 0 0 0.5rem 0;
-    color: #22543d;
+    color: var(--color-success-text);
 }
 
 .plan-terms p {
     margin: 0;
-    color: #276749;
+    color: var(--color-success-text);
 }
 
 .features-included ul,
@@ -467,13 +467,13 @@
 .features-included li,
 .billing-terms li {
     margin-bottom: 0.5rem;
-    color: #4a5568;
+    color: var(--text-primary);
 }
 
 .features-included h4,
 .billing-terms h4 {
     margin: 0 0 0.75rem 0;
-    color: #2d3748;
+    color: var(--text-primary);
     font-size: 1rem;
 }
 
@@ -492,7 +492,7 @@
 .timeline-icon {
     width: 2rem;
     height: 2rem;
-    background: #4299e1;
+    background: var(--gradient-fill);
     color: white;
     border-radius: 50%;
     display: flex;
@@ -504,19 +504,19 @@
 
 .timeline-content h4 {
     margin: 0 0 0.5rem 0;
-    color: #2d3748;
+    color: var(--text-primary);
     font-size: 1rem;
 }
 
 .timeline-content p {
     margin: 0;
-    color: #4a5568;
+    color: var(--text-primary);
     line-height: 1.5;
 }
 
 .confirmation-section {
-    background: #f7fafc;
-    border: 1px solid #e2e8f0;
+    background: var(--card-bg);
+    border: 1px solid var(--color-border);
     border-radius: 12px;
     padding: 2rem;
     margin-bottom: 2rem;
@@ -543,8 +543,8 @@
 .checkmark {
     width: 20px;
     height: 20px;
-    background: white;
-    border: 2px solid #cbd5e0;
+    background: var(--card-bg);
+    border: 2px solid var(--color-border);
     border-radius: 4px;
     display: flex;
     align-items: center;
@@ -554,8 +554,8 @@
 }
 
 .checkbox-container input[type="checkbox"]:checked + .checkmark {
-    background: #4299e1;
-    border-color: #4299e1;
+    background: var(--gradient-fill);
+    border-color: var(--color-link);
 }
 
 .checkbox-container input[type="checkbox"]:checked + .checkmark:after {
@@ -566,12 +566,12 @@
 }
 
 .terms-text {
-    color: #4a5568;
+    color: var(--text-primary);
     line-height: 1.5;
 }
 
 .terms-text a {
-    color: #4299e1;
+    color: var(--color-link);
     text-decoration: none;
 }
 
@@ -586,16 +586,16 @@
     justify-content: space-between;
     align-items: center;
     padding-top: 2rem;
-    border-top: 1px solid #e2e8f0;
+    border-top: 1px solid var(--color-border);
 }
 
 .support-info {
-    color: #718096;
+    color: var(--text-secondary);
     font-size: 0.9rem;
 }
 
 .support-info a {
-    color: #4299e1;
+    color: var(--color-link);
     text-decoration: none;
 }
 
@@ -607,7 +607,7 @@
     display: inline-flex;
     align-items: center;
     padding: 1rem 2rem;
-    background: #4299e1;
+    background: var(--gradient-fill);
     color: white;
     border: none;
     border-radius: 8px;
@@ -620,13 +620,13 @@
 }
 
 .btn:hover:not(:disabled) {
-    background: #3182ce;
+    background: var(--gradient-fill);
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(66, 153, 225, 0.3);
 }
 
 .btn:disabled {
-    background: #a0aec0;
+    background: var(--color-gray-600);
     cursor: not-allowed;
     transform: none;
     box-shadow: none;
@@ -639,7 +639,7 @@
 .htmx-indicator {
     display: flex;
     align-items: center;
-    color: #4a5568;
+    color: var(--text-primary);
     font-size: 0.9rem;
     opacity: 0;
     transition: opacity 0.3s;
@@ -652,8 +652,8 @@
 .spinner {
     width: 16px;
     height: 16px;
-    border: 2px solid #e2e8f0;
-    border-top: 2px solid #4299e1;
+    border: 2px solid var(--color-border);
+    border-top: 2px solid var(--color-link);
     border-radius: 50%;
     animation: spin 1s linear infinite;
     margin-right: 0.5rem;
@@ -671,9 +671,9 @@
 }
 
 .alert-error {
-    background: #fed7d7;
-    border: 1px solid #feb2b2;
-    color: #c53030;
+    background: var(--color-danger-light);
+    border: 1px solid var(--color-border);
+    color: var(--color-danger-text);
 }
 
 .alert p {

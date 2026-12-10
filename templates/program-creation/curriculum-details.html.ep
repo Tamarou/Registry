@@ -1,7 +1,6 @@
 % layout 'workflow';
 % title 'Curriculum Details';
 
-<h2>Curriculum Details</h2>
 <p>Program type: <strong><%= stash('program_type_name') || 'Unknown' %></strong></p>
 
 <form method="POST" action="<%= $action %>">

@@ -6,7 +6,6 @@
 %# owner is resident in both schemas (#426).
 <div class="container">
     %= include 'platform/_nav'
-    <h1>Tenants</h1>
 
     % my @fleet = @{ stash('fleet') || [] };
     % my @unhealthy = grep { !$_->{healthy} } @fleet;

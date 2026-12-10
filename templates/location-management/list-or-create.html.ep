@@ -2,7 +2,6 @@
 % title 'Locations';
 % stash active_nav => 'locations';
 
-<h2>Locations</h2>
 <p>Create a new location or edit an existing one.</p>
 
 % my $locations = stash('locations') || [];

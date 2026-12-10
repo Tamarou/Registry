@@ -4,7 +4,6 @@
 % title 'Invalid Link';
 
 <div class="card">
-    <h2>Invalid Link</h2>
     <p><%= stash('error') // 'This link is invalid or has expired.' %></p>
     <p><a href="/auth/login">Request a new magic link</a></p>
 </div>

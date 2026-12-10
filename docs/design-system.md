@@ -442,6 +442,15 @@ transition: background 0.3s ease, color 0.3s ease;
 3. **Keyboard Navigation**: All interactive elements must be keyboard accessible
 4. **Screen Readers**: Use semantic HTML and ARIA labels where necessary
 
+### Page Content Rules
+1. The layout prints the page `<h1>` from `title`. Do not repeat the title as a heading in the template.
+2. Body text and backgrounds come from tokens (`--text-primary`, `--bg-primary`, `--card-bg`). Never hard-code colors.
+3. Text colors on tinted surfaces use `--color-{success,danger,warning,info}-text`; links use `--color-link` / `--color-link-hover`; gradient text uses `--gradient-text`, gradient button fills use `--gradient-fill`. These meet AA in both themes.
+4. A bare `.card` (no `.card-header`/`.card-body`/`.card-footer`) gets padding automatically; siblings inside `.card` and `main` get flow spacing.
+5. `.form-group > label` and its direct input/select/textarea are styled; use `.form-actions` for button rows and `.form-help` for hints.
+6. Dashboard-layout pages use the section 17 classes in `app.css` (`stat-card`, `dashboard-card`, `admin-table`, `item-list`, `status-pill`, `empty-state`, ...). Tailwind-style utility classes do not exist here.
+7. `t/playwright/ui-walkthrough.spec.js` checks contrast (AA), phone overflow, focus outlines and theme-before-paint for every page in both themes at 375x812 and 1280x800. Add new pages to its list.
+
 ### Responsive Design Patterns
 1. **Mobile-First**: Start with mobile layout and enhance for larger screens
 2. **Fluid Typography**: Use `clamp()` for responsive font sizes
@@ -452,7 +461,7 @@ transition: background 0.3s ease, color 0.3s ease;
 
 ### Basic Page Template
 ```html
-<body data-theme="light">
+<body>
     <!-- Background Effects -->
     <div class="grid-background"></div>
     <div class="floating-shapes">
@@ -495,21 +504,11 @@ transition: background 0.3s ease, color 0.3s ease;
 ```
 
 ### Theme Toggle Implementation
-```javascript
-function toggleTheme() {
-    const body = document.body;
-    const currentTheme = body.getAttribute('data-theme');
-    const newTheme = currentTheme === 'light' ? 'dark' : 'light';
+`/public/js/theme.js` is loaded by every layout as a blocking script in `<head>`, before the stylesheets. It sets `data-theme` on `<html>` before first paint (no flash): the saved `localStorage` `theme` if there is one, otherwise `prefers-color-scheme`, with light as the fallback only when JS or `matchMedia` is unavailable. It follows system changes while no choice is saved, and defines `toggleTheme()`, which saves the choice. Never put `data-theme` on `<body>`.
 
-    body.setAttribute('data-theme', newTheme);
-    localStorage.setItem('theme', newTheme);
-}
-
-// Load saved theme on page load
-window.addEventListener('load', () => {
-    const savedTheme = localStorage.getItem('theme') || 'light';
-    document.body.setAttribute('data-theme', savedTheme);
-});
+```html
+<script src="/js/theme.js"></script>
+<button class="theme-toggle" onclick="toggleTheme()">Toggle theme</button>
 ```
 
 ## 10. Design Tokens Summary

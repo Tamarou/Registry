@@ -65,7 +65,7 @@
   </script>
 % end
 
-<div class="landing-page" data-landing-theme="light">
+<div class="landing-page">
   <!-- Background Effects -->
   <div class="landing-grid-background"></div>
   <div class="landing-floating-shapes">
@@ -76,7 +76,7 @@
   <!-- Navigation -->
   <nav class="landing-nav">
     <div class="landing-logo">Tiny Art Empire</div>
-    <button class="landing-theme-toggle" onclick="toggleLandingTheme()" aria-label="Toggle theme">
+    <button class="landing-theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
       <span id="landing-theme-icon">&#x1F319;</span>
     </button>
   </nav>
@@ -175,53 +175,6 @@
 </div>
 
 <script>
-  // Theme toggle functionality
-  function toggleLandingTheme() {
-    const landingPage = document.querySelector('.landing-page');
-    const currentTheme = landingPage.getAttribute('data-landing-theme');
-    const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-    const icon = document.getElementById('landing-theme-icon');
-
-    // Set theme on both landing-page and body for proper CSS variable inheritance
-    landingPage.setAttribute('data-landing-theme', newTheme);
-    document.body.setAttribute('data-theme', newTheme);
-    icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-
-    // Save preference
-    localStorage.setItem('landing-theme', newTheme);
-  }
-
-  // Load theme preference (system preference or saved override)
-  window.addEventListener('DOMContentLoaded', function() {
-    const landingPage = document.querySelector('.landing-page');
-    const icon = document.getElementById('landing-theme-icon');
-
-    // Check if user has manually set a preference, otherwise use system preference
-    const savedTheme = localStorage.getItem('landing-theme');
-    const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const theme = savedTheme || (systemPrefersDark ? 'dark' : 'light');
-
-    if (landingPage && icon) {
-      // Set theme on both landing-page and body for proper CSS variable inheritance
-      landingPage.setAttribute('data-landing-theme', theme);
-      document.body.setAttribute('data-theme', theme);
-      icon.textContent = theme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-    }
-
-    // Listen for system theme changes (only if user hasn't manually set a preference)
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(e) {
-      if (!localStorage.getItem('landing-theme')) {
-        var newTheme = e.matches ? 'dark' : 'light';
-        if (landingPage && icon) {
-          // Set theme on both landing-page and body for proper CSS variable inheritance
-          landingPage.setAttribute('data-landing-theme', newTheme);
-          document.body.setAttribute('data-theme', newTheme);
-          icon.textContent = newTheme === 'light' ? '\u{1F319}' : '\u2600\uFE0F';
-        }
-      }
-    });
-  });
-
   // Add optimized parallax effect to floating shapes using requestAnimationFrame
   var ticking = false;
   window.addEventListener('scroll', function() {

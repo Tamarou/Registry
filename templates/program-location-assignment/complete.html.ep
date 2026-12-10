@@ -5,7 +5,6 @@
 % my $created_sessions = stash('created_sessions') // [];
 % my $is_admin = ((stash('current_user') // {})->{role} // '') eq 'admin';
 
-<h1>Program Assignment Complete!</h1>
 
 <section class="card">
   <h2><%= stash('project_name') %>: <%= scalar @$created_sessions %> session(s)</h2>

@@ -4,7 +4,6 @@
 % title 'Connect an app';
 
 <div class="card">
-    <h2>Connect an app</h2>
     <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
        wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
        as <%= $person->{name} %> (<%= $person->{email} %>).</p>

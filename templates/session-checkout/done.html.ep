@@ -7,7 +7,6 @@
 
 % if (@$booked) {
 <section class="card">
-  <h2>You are booked</h2>
   % for my $line (@$booked) {
   <h3><%= $line->{child} %>: <%= $line->{session} %></h3>
   <p><%= $line->{dates} %></p>

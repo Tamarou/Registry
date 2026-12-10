@@ -4,6 +4,5 @@
 % title 'Make-up class booked';
 
 <section class="card">
-  <h2>Make-up class booked</h2>
   <p>The child has a seat. The payer has been emailed.</p>
 </section>

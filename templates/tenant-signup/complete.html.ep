@@ -11,7 +11,6 @@
                 <path d="m9 12 2 2 4-4" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
         </section>
-        <h1>🎉 Your studio is live</h1>
         <p class="success-subtitle">Everything is set up and ready to go. Here's what happens next:</p>
     </header>
 

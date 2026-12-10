@@ -1,5 +1,6 @@
 % layout 'default';
 % title 'Compose Message';
+% stash no_container => 1;
 
 % if (my $error = flash('error')) {
 <div class="alert alert-error">
@@ -28,21 +29,20 @@
 % }
 % }
 
-<div class="container mx-auto px-4 py-8">
-    <div class="max-w-4xl mx-auto">
-        <div class="flex items-center mb-6">
-            <h1 class="text-3xl font-bold text-gray-900">Compose Message</h1>
-        </div>
+<main class="container container-md page-block">
+    <div>
+        <header class="page-header">
+            <h1>Compose Message</h1>
+        </header>
 
-        <form id="compose-form" action="/messages" method="POST" class="space-y-6">
-            <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+        <form id="compose-form" action="/messages" method="POST" class="stack">
+            <div class="card">
                 <!-- Message Type -->
-                <div class="mb-6">
-                    <label for="message_type" class="block text-sm font-medium text-gray-700 mb-2">
+                <div class="form-group">
+                    <label for="message_type" class="form-label">
                         Message Type *
                     </label>
-                    <select id="message_type" name="message_type" required 
-                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="message_type" name="message_type" required>
                         <option value="">Select message type...</option>
                         <option value="announcement">📢 Announcement</option>
                         <option value="update">📝 Update</option>
@@ -51,22 +51,20 @@
                 </div>
 
                 <!-- Subject -->
-                <div class="mb-6">
-                    <label for="subject" class="block text-sm font-medium text-gray-700 mb-2">
+                <div class="form-group">
+                    <label for="subject" class="form-label">
                         Subject *
                     </label>
                     <input type="text" id="subject" name="subject" required maxlength="200"
-                           class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                            placeholder="Enter message subject...">
                 </div>
 
                 <!-- Recipients Scope -->
-                <div class="mb-6">
-                    <label for="scope" class="block text-sm font-medium text-gray-700 mb-2">
+                <div class="form-group">
+                    <label for="scope" class="form-label">
                         Send To *
                     </label>
-                    <select id="scope" name="scope" required 
-                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="scope" name="scope" required>
                         <option value="">Select recipients...</option>
                         <option value="tenant-wide">All Families</option>
                         <option value="program">Specific Program</option>
@@ -77,12 +75,11 @@
                 </div>
 
                 <!-- Scope-specific selectors -->
-                <div id="program-selector" class="mb-6 hidden">
-                    <label for="program_id" class="block text-sm font-medium text-gray-700 mb-2">
+                <div id="program-selector" class="form-group hidden">
+                    <label for="program_id" class="form-label">
                         Select Program
                     </label>
-                    <select id="program_id" name="program_id" 
-                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="program_id" name="program_id">
                         <option value="">Select program...</option>
                         % for my $program (@$programs) {
                             <option value="<%= $program->{id} %>"><%= $program->{name} %></option>
@@ -90,12 +87,11 @@
                     </select>
                 </div>
 
-                <div id="session-selector" class="mb-6 hidden">
-                    <label for="session_id" class="block text-sm font-medium text-gray-700 mb-2">
+                <div id="session-selector" class="form-group hidden">
+                    <label for="session_id" class="form-label">
                         Select Session
                     </label>
-                    <select id="session_id" name="session_id" 
-                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="session_id" name="session_id">
                         <option value="">Select session...</option>
                         % for my $session (@$sessions) {
                             <option value="<%= $session->{id} %>" data-program="<%= $session->{project_id} %>">
@@ -105,12 +101,11 @@
                     </select>
                 </div>
 
-                <div id="location-selector" class="mb-6 hidden">
-                    <label for="location_id" class="block text-sm font-medium text-gray-700 mb-2">
+                <div id="location-selector" class="form-group hidden">
+                    <label for="location_id" class="form-label">
                         Select Location
                     </label>
-                    <select id="location_id" name="location_id" 
-                            class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="location_id" name="location_id">
                         <option value="">Select location...</option>
                         % for my $location (@$locations) {
                             <option value="<%= $location->{id} %>"><%= $location->{name} %></option>
@@ -118,74 +113,71 @@
                     </select>
                 </div>
 
-                <div id="child-selector" class="mb-6 hidden">
-                    <label for="child_id" class="block text-sm font-medium text-gray-700 mb-2">
+                <div id="child-selector" class="form-group hidden">
+                    <label for="child_id" class="form-label">
                         Select Child
                     </label>
-                    <input type="text" id="child_search" 
-                           class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                    <input type="text" id="child_search"
                            placeholder="Search for child by name...">
                     <input type="hidden" id="child_id" name="child_id">
-                    <div id="child_results" class="mt-2 hidden"></div>
+                    <div id="child_results" class="scroll-box hidden"></div>
                 </div>
 
                 <!-- Recipients Preview -->
-                <div id="recipients-preview" class="mb-6 hidden">
-                    <div class="bg-gray-50 rounded-md p-4">
-                        <h4 class="text-sm font-medium text-gray-700 mb-2">Recipients Preview</h4>
-                        <div id="recipients-count" class="text-sm text-gray-600"></div>
-                        <div id="recipients-list" class="mt-2 max-h-32 overflow-y-auto"></div>
+                <div id="recipients-preview" class="form-group hidden">
+                    <div class="panel-muted">
+                        <h4>Recipients Preview</h4>
+                        <div id="recipients-count" class="item-meta"></div>
+                        <div id="recipients-list" class="scroll-box"></div>
                     </div>
                 </div>
 
                 <!-- Message Body -->
-                <div class="mb-6">
-                    <label for="body" class="block text-sm font-medium text-gray-700 mb-2">
+                <div class="form-group">
+                    <label for="body" class="form-label">
                         Message *
                     </label>
                     <textarea id="body" name="body" required rows="8"
-                              class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                               placeholder="Enter your message..."></textarea>
                 </div>
 
                 <!-- Scheduling Options -->
-                <div class="mb-6">
-                    <div class="flex items-center mb-4">
-                        <input type="checkbox" id="schedule_later" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
-                        <label for="schedule_later" class="ml-2 text-sm font-medium text-gray-700">
+                <div class="form-group">
+                    <div class="check-row">
+                        <input type="checkbox" id="schedule_later">
+                        <label for="schedule_later">
                             Schedule for later
                         </label>
                     </div>
                     
                     <div id="schedule-options" class="hidden">
-                        <label for="scheduled_for" class="block text-sm font-medium text-gray-700 mb-2">
+                        <label for="scheduled_for" class="form-label">
                             Send at
                         </label>
-                        <input type="datetime-local" id="scheduled_for" name="scheduled_for"
-                               class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                        <input type="datetime-local" id="scheduled_for" name="scheduled_for">
                     </div>
                 </div>
             </div>
 
             <!-- Action Buttons -->
-            <div class="flex justify-between items-center">
-                <a href="/messages" class="text-gray-600 hover:text-gray-800">
+            <div class="form-actions form-actions-split">
+                <a href="/messages">
                     ← Back to Messages
                 </a>
                 
-                <div class="space-x-3">
-                    <button type="button" id="save-draft" class="px-4 py-2 border border-gray-300 rounded-md text-gray-700 bg-white hover:bg-gray-50">
+                <div class="form-actions">
+                    <button type="button" id="save-draft" class="btn btn-outline">
                         Save Draft
                     </button>
                     <button type="submit" name="send_now" value="1" id="send-now" 
-                            class="px-6 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50">
+                            class="btn btn-primary">
                         Send Now
                     </button>
                 </div>
             </div>
         </form>
     </div>
-</div>
+</main>
 
 <script>
 // Each scope has its own field; the one for the chosen scope is the id that is sent.
@@ -322,7 +314,7 @@ document.getElementById('child_search').addEventListener('input', function() {
     // For now, just a placeholder
     const results = document.getElementById('child_results');
     if (this.value.length > 2) {
-        results.innerHTML = '<div class="text-sm text-gray-500">Child search functionality would go here</div>';
+        results.innerHTML = '<div class="item-meta">Child search functionality would go here</div>';
         results.classList.remove('hidden');
     } else {
         results.classList.add('hidden');
