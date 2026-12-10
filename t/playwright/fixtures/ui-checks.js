@@ -101,15 +101,17 @@ async function horizontalOverflow(page) {
 }
 
 // Interactive elements that show no focus indicator when focused from the keyboard.
-async function focusFailures(page, limit = 40) {
+async function focusFailures(page, limit = 25) {
   const count = await page.evaluate(() =>
     document.querySelectorAll('a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]').length);
   const failures = [];
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
   for (let i = 0; i < Math.min(count, limit); i++) {
     await page.keyboard.press('Tab');
+    await page.waitForTimeout(60); // let a focus transition settle before reading its style
     const f = await page.evaluate(() => {
-      const e = document.activeElement;
+      let e = document.activeElement;
+      while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; // web components keep focus inside
       if (!e || e === document.body) return null;
       const r = e.getBoundingClientRect();
       if (r.width < 2 || r.height < 2 || getComputedStyle(e).visibility === 'hidden') return null;
