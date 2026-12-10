@@ -65,7 +65,7 @@ test.describe('Login page structure', () => {
 
     // Page title and heading
     await expect(registryPage).toHaveTitle(/Sign In/i);
-    await expect(registryPage.locator('h2')).toContainText('Sign In');
+    await expect(registryPage.locator('h1')).toContainText('Sign In');
 
     // Email input
     const emailInput = registryPage.locator('input[type="email"][name="email"]');
@@ -119,7 +119,7 @@ test.describe('Magic link request flow', () => {
     await registryPage.waitForLoadState('networkidle');
 
     // Should land on the magic-link-sent page
-    await expect(registryPage.locator('h2')).toContainText('Check Your Email');
+    await expect(registryPage.locator('h1')).toContainText('Check Your Email');
     await expect(registryPage.locator('body')).toContainText('magic link');
   });
 
@@ -130,7 +130,7 @@ test.describe('Magic link request flow', () => {
     await registryPage.waitForLoadState('networkidle');
 
     // Must show the same confirmation page to prevent user enumeration
-    await expect(registryPage.locator('h2')).toContainText('Check Your Email');
+    await expect(registryPage.locator('h1')).toContainText('Check Your Email');
   });
 });
 
@@ -215,7 +215,7 @@ test.describe('Invalid magic links', () => {
   test('completely invalid token shows error page', async ({ registryPage }) => {
     await registryPage.goto('/auth/magic/this_is_not_a_real_token_at_all');
 
-    await expect(registryPage.locator('h2')).toContainText('Invalid Link');
+    await expect(registryPage.locator('h1')).toContainText('Invalid Link');
     await expect(registryPage.locator('body')).toContainText('invalid');
     // Page should offer a link back to the login page
     await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();

@@ -250,7 +250,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.goto(`${SUB}/location-management`);
     await page.waitForLoadState('networkidle');
     // list-or-create step: submit action=new to go to location-details
-    await expect(page.locator('h2')).toContainText('Locations');
+    await expect(page.locator('h1')).toContainText('Locations');
     const newLocBtn = page.locator('button[type="submit"]').filter({ hasText: /create new location/i });
     await expect(newLocBtn).toBeVisible();
     await newLocBtn.click();
@@ -282,7 +282,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/complete/);
-    await expect(page.locator('h2')).toContainText('Location saved');
+    await expect(page.locator('h1')).toContainText('Location saved');
 
     // Capture location id from tenant schema
     const locationRows = queryJson(testDB, state.slug, 'SELECT id, capacity FROM locations WHERE name = ?', `Lifecycle Studio ${RUN}`);
@@ -295,7 +295,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // -----------------------------------------------------------------------
     await page.goto(`${SUB}/program-location-assignment`);
     await page.waitForLoadState('networkidle');
-    await expect(page.locator('h2')).toContainText('Select Program');
+    await expect(page.locator('h1')).toContainText('Select Program');
 
     // Step 3a: select-program
     const programRadio = page.locator(`input[name="project_id"][value="${state.programId}"]`);
@@ -351,7 +351,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/complete/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete!' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete' })).toBeVisible();
 
     // Capture the session resource and its first day.
     const sessionRows = queryJson(
