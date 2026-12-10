@@ -22,7 +22,7 @@ perigrin, in his words:
 ## Rulings (perigrin, 2026-12-10)
 
 - **One check, `can_run(workflow)`, before every run.** It resolves the workflow's provenance and asks whether this instance may still execute that workflow.
-- **Every run is metered against the workflow's provenance.** The meter feeds billing.
+- **Every run is metered against the workflow's provenance.** It is billed by the tenant's current PriceOps terms (perigrin: "Reflected in the billing based on the current terms from prices ops").
 - **Workflow Builder (`workflow-creation`) is just another platform workflow.** Running it is what needs `run:workflow-creation`. A workflow the tenant built with it is the tenant's own. Its runs do not depend on the tenant still holding `workflow-creation`.
 - **When an offer lapses, the tenant's copy is disabled, not deleted,** and it is re-enabled on renewal. Disabling hides the workflow. `can_run` is what actually refuses it.
 
@@ -33,12 +33,11 @@ perigrin, in his words:
   - **The platform (`registry`) wrote it:** the instance must hold the live run right `run:<slug>` from registry, and that right's allowance must not be spent. Use `MeteringEvent->remaining` when the version sets an allowance on `workflow_runs`.
   - **This instance wrote it:** yes. An instance may always run its own work.
   - **Another author** (a future marketplace): not built now. The same question goes to that author's grants. Until then, refuse.
-- **Metering:** each run records one `workflow_runs` event with these labels:
-  - the workflow slug;
-  - its provenance (the author);
-  - who started it (`staff`, `parent` or `anonymous`).
+- **Metering and billing follow the tenant's current PriceOps terms.** Each run records one `workflow_runs` event, labelled with the workflow slug, its provenance and who started it (`staff`, `parent` or `anonymous`). The event is attached to an entitlement:
+  - platform-written: the entitlement that grants `run:<slug>`;
+  - tenant-written: the tenant's current platform terms, the entitlement `give_tenant_terms` made.
 
-  A platform-written workflow's event is held against `run:<slug>`. A tenant-written workflow's event is held against the tenant's own authorship, so no platform resource is involved. How billing reads these events is unchanged: Stripe metering from step 9.
+  Billing is whatever that entitlement's offer version says. Its `offer_version_meters` row sets the unit price for `workflow_runs`, and its label filter can price only some runs, for example only `provenance: registry`. A version with no meter for runs records the run and charges nothing. `report_meter_events` already forwards to Stripe on these terms, so no new billing code is needed. Changing what a run costs is a new offer version, not a code change.
 - **Provenance on every workflow row.**
 - **On lapse, disable the copy; on renewal, re-enable it.**
 
@@ -98,9 +97,7 @@ Delete `tenant_may_run` and `registry_has_workflow`.
 
 ### Run start (`WorkflowRun->create`)
 
-- Record the metering event from `authored_by`:
-  - platform-written: resource `run:<slug>`;
-  - tenant-written: no platform resource, label `provenance: <tenant slug>`.
+- Record the metering event from `authored_by`. For a platform-written workflow, use resource `run:<slug>` and the granting entitlement. For a tenant-written one, use the tenant's current terms entitlement. Either way, label it with the provenance.
 - Remove `_run_right`.
 - Call `can_run` again inside the same transaction as the run insert, so an allowance can't be overspent by two runs starting at once. Use an advisory lock per instance and slug, as the email allowance does.
 
@@ -141,6 +138,7 @@ The first of `registry-storefront` and `tenant-storefront` that is present and e
 
 **Metering:**
 9. Every created run records exactly one `workflow_runs` event whose labels carry the provenance.
+10. That event is attached to the right entitlement, for both platform-written and tenant-written runs, so `report_meter_events` bills it at that version's `workflow_runs` price. Pin a version that prices only `provenance: registry` runs, and check that a tenant-written run is recorded but not forwarded.
 
 ## Left to the builder
 
