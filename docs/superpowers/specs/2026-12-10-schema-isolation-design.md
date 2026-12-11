@@ -126,6 +126,16 @@ Public workflows started by visitors with no session (session-checkout, tenant-s
 
 My call: a person-held right only matters when someone is signed in.
 
+### Who an instance's right covers (perigrin, 2026-12-11)
+
+An instance-held right covers only the runners its version's audience names. The version's `policies.run_audience` is a non-empty list drawn from `staff`, `parent` and `anonymous`; when it is absent, the right covers everyone. The default internal offer leaves it absent. A studio that sells a workflow per run to parents publishes a new version of its internal offer with `run_audience: ["staff"]`. This is a data change, with no code.
+
+`can_run` tries the candidates in this order and returns the first whose allowance is not spent:
+1. The person's own right.
+2. The instance's right, if the runner's `started_by` is in its audience.
+
+So a person whose own pack is spent falls back to the instance's right when that right's audience includes them. A runner with no `started_by` is checked as `anonymous`.
+
 ### Storefront (`storefront_workflow`)
 
 The first of `registry-storefront` and `tenant-storefront` that is present and enabled in the schema and passes `can_run` for the instance.
