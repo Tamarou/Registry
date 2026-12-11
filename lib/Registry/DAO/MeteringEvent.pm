@@ -56,7 +56,7 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
             // croak 'no tenant has the current schema as its slug';
         my $resource = $db->query( "SELECT id FROM $site.resources WHERE name = ?", $a{resource} )->array;
         my $granted  = !$resource ? undef
-            : $a{entitlement_id} ? $class->_entitlement( $db, $site, $a{entitlement_id} )
+            : $a{entitlement_id} ? $class->_entitlement( $db, $site, $a{entitlement_id}, $a{resource} )
             : $class->entitlement_for( $db, $holder->[0], $a{resource}, $a{meter_key}, %opt );
 
         # Fixed now, so a domain that lapses later does not respend what it lifted.
@@ -105,9 +105,19 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
     }
 
-    # The entitlement $id of site $site (already quoted), or undef.
-    sub _entitlement ( $class, $db, $site, $id ) {
-        my $row = $db->query( "SELECT * FROM $site.entitlements WHERE id = ?", $id )->expand->hash;
+    # The entitlement $id of site $site (already quoted) if it is in effect now and its version
+    # grants resource $resource_name, else undef: a given id is checked as a search would.
+    sub _entitlement ( $class, $db, $site, $id, $resource_name ) {
+        my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
+        my $row = $db->query( <<~"SQL", $id, $resource_name )->expand->hash;
+            SELECT e.* FROM $site.entitlements e
+              JOIN $site.offer_versions v ON v.id = e.offer_version_id
+              JOIN $site.resources r      ON r.id = v.resource_id
+                  OR r.id IN (SELECT s.resource_id FROM $site.offer_version_resources s
+                               WHERE s.offer_version_id = v.id)
+             WHERE e.id = ? AND r.name = ? AND $in_effect
+             LIMIT 1
+            SQL
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
     }
 
@@ -124,7 +134,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return $class->_limit( $db, $resource_name, $at ) unless $entitlement;
 
         require Registry::DAO::OfferVersion;
-        my $holder = $entitlement->holder_tenant_id // return undef;
+        my ( $holder, $user ) = ( $entitlement->holder_tenant_id, $entitlement->holder_user_id );
+        $holder // $user // return undef;    # a child's right has no allowance
         # Read from site $opt{schema} (default registry), whichever schema $db is in: a tenant's cloned copy is its own to write.
         # The allowance is chosen and its labels used in SQL, from the stored jsonb, so a
         # Perl that decodes JSON true as a plain 1 cannot change what they match.
@@ -136,20 +147,24 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
              ORDER BY n LIMIT 1
             SQL
             or return undef;
-        return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder }, $at ) }
+        return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder, holder_user_id => $user }, $at ) }
             $found->{lifted_by}->@*;
 
         # used and pending are one statement, so one snapshot: an email whose send commits
         # between two reads would be counted in neither.
         my @version = ( $found->{idx}, $entitlement->offer_version_id );
-        my ( $pending, @pending_binds ) = ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
+        my ( $pending, @pending_binds ) = $holder && ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
             ? $class->_pending_sql( $db, $holder, @version, $site )
             : '0';
-        my @binds = ( @pending_binds, $holder, $resource_name, @version );
+        # A tenant's uses are its own events; a user's are those against the user's rights, whose
+        # events carry the instance tenant as holder.
+        my $who = $holder ? 'e.holder_tenant_id = ?'
+            : "e.entitlement_id IN (SELECT id FROM $site.entitlements WHERE holder_user_id = ?)";
+        my @binds = ( @pending_binds, $holder // $user, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];
             SELECT coalesce(sum(e.quantity), 0) + $pending FROM $site.metering_events e
               JOIN $site.resources r ON r.id = e.resource_id
-             WHERE e.holder_tenant_id = ? AND r.name = ?
+             WHERE $who AND r.name = ?
                AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM $site.offer_versions v WHERE v.id = ?), '{}'::jsonb)
                AND e.labels @> '{"counts_toward_allowance": true}'
             SQL

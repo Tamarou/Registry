@@ -60,13 +60,25 @@ subtest 'record in an author schema writes there' => sub {
     is(Registry::DAO::MeteringEvent->record( $tdb, $args, schema => 'masauthor' )->id, $e->id, 'a replay returns the stored row');
 };
 
-subtest 'a use from another site lands in the author ledger, held there by the user' => sub {
+subtest 'a use from another site lands in the author ledger against a right held there' => sub {
     my ( $other, $odb ) = studio('masother');
+    # The other tenant holds its own right to run intake, in T's schema.
+    my $irid  = $tdb->select( 'resources', 'id', { name => 'run:intake' } )->hash->{id};
+    my $offer = Registry::DAO::Offer->create( $tdb, { name => 'Intake, for masother' } );
+    my $v     = Registry::DAO::OfferVersion->draft( $tdb, $offer->id, {
+        resource_id => $irid, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
+        policies => { refund => { kind => 'none' } }, conditions => [],
+        meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0 } ],
+        payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+    } )->publish($tdb);
+    my $theirs = Registry::DAO::Entitlement->create( $tdb, { holder_tenant_id => $other->id, offer_version_id => $v->id,
+        payment_plan_id => 'one_time', starts_at => '2020-01-01T00:00:00Z' } );
     my $e = Registry::DAO::MeteringEvent->record( $odb,
-        { %{ use_of('intake') }, entitlement_id => $own->id }, schema => 'masauthor' );
-    is $e->holder_tenant_id, $other->id, 'the instance tenant is the holder';
-    is $e->entitlement_id, $own->id, 'against the entitlement given';
+        { %{ use_of('intake') }, entitlement_id => $theirs->id }, schema => 'masauthor' );
+    is $e->holder_tenant_id, $other->id, 'the tenant that ran it is the holder';
+    is $e->entitlement_id, $theirs->id, 'against its own right, not the author\'s';
     is count( $db, 'SELECT count(*) FROM masauthor.metering_events WHERE id = ?', $e->id ), 1, 'in the author ledger';
+    is count( $db, 'SELECT count(*) FROM masother.metering_events', ), 0, 'and not in its own';
 };
 
 subtest 'an ungranted use is kept with its reason' => sub {
@@ -117,6 +129,40 @@ subtest 'a user right is preferred to the tenant right' => sub {
         $own->id, 'the tenant\'s when only the tenant is given');
     is(Registry::DAO::MeteringEvent->entitlement_for( $tdb, { user_id => $user->id }, 'run:intake', 'workflow_runs', schema => 'masauthor' )->id,
         $ue->id, 'the user\'s alone');
+};
+
+subtest 'a user right with an allowance is limited' => sub {
+    my $user = Registry::DAO::User->create( $tdb, { username => 'mas_capped', name => 'U', email => 'c@mas.test', user_type => 'parent' } );
+    my $r    = $tdb->insert( 'resources', { name => 'run:userlimited', kind => 'unbounded' }, { returning => '*' } )->hash;
+    my $mk   = sub ($name, $uid, $start) {
+        my $o = Registry::DAO::Offer->create( $tdb, { name => $name } );
+        my $v = Registry::DAO::OfferVersion->draft( $tdb, $o->id, {
+            resource_id => $r->{id}, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
+            policies => { refund => { kind => 'none' }, allowances => [ { resource => 'run:userlimited', units => 1 } ] },
+            conditions => [], meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0 } ],
+            payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+        } )->publish($tdb);
+        Registry::DAO::Entitlement->create( $tdb, { holder_user_id => $uid, offer_version_id => $v->id,
+            payment_plan_id => 'one_time', starts_at => $start } );
+    };
+    my $ue = $mk->( 'Limited, personal', $user->id, '2020-01-01T00:00:00Z' );
+    my $left = sub { Registry::DAO::MeteringEvent->remaining( $tdb, $ue, 'run:userlimited', {}, schema => 'masauthor' ) };
+    is $left->(), 1, 'one run left';
+    my $e = Registry::DAO::MeteringEvent->record( $tdb,
+        { %{ use_of( 'userlimited', labels => {} ) }, entitlement_id => $ue->id }, schema => 'masauthor' );
+    ok $e->labels->{counts_toward_allowance}, 'the use counts toward it';
+    is $left->(), 0, 'none left after one';
+
+    subtest 'a given entitlement must be in effect and grant the resource' => sub {
+        my $future  = $mk->( 'Limited, later', $user->id, '2999-01-01T00:00:00Z' );
+        my $future_e = Registry::DAO::MeteringEvent->record( $tdb,
+            { %{ use_of( 'userlimited', labels => {} ) }, entitlement_id => $future->id }, schema => 'masauthor' );
+        is $future_e->reason, 'no_entitlement', 'one not yet in effect is not granted';
+        is $future_e->entitlement_id, undef, 'and not recorded against';
+        my $unrelated = Registry::DAO::MeteringEvent->record( $tdb,
+            { %{ use_of('capped') }, entitlement_id => $ue->id }, schema => 'masauthor' );
+        is $unrelated->reason, 'no_entitlement', 'one for another resource is not granted';
+    };
 };
 
 done_testing;

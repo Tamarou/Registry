@@ -1,5 +1,5 @@
 -- ABOUTME: Returns each tenant schema's metering events holder FK to its own tenants copy, and clone_schema to own-workflow-run-rights'.
--- ABOUTME: Events held by a tenant other than the schema's own could exist only through this change, so they go too.
+-- ABOUTME: Every tenant-schema metering event goes, run events included: the old FK could not hold one, and the revert cannot keep them.
 
 -- Revert registry:metering-events-holder-in-registry from pg
 
