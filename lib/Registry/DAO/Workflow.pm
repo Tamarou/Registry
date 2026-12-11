@@ -102,21 +102,21 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
         return ( undef, 'no_right' ) unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
         my $by     = $runner->{started_by} // 'anonymous';
-        my $labels = { workflow => $workflow->slug, provenance => $schema,
-            ( $runner->{started_by} ? ( started_by => $runner->{started_by} ) : () ) };
+        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => $by };
         # The person's own right first, then the instance's if its version's audience covers the runner.
         my @holders = ( ( $runner->{user_id} ? { user_id => $runner->{user_id} } : () ), { tenant_id => $runner->{tenant_id} } );
         my $spent;
         for my $holder (@holders) {
-            my $right = Registry::DAO::MeteringEvent->entitlement_for( $db, $holder, $resource, 'workflow_runs', schema => $schema )
-                or next;
-            if ( $holder->{tenant_id} ) {
-                my $audience = Registry::DAO::MeteringEvent->run_audience( $db, $right, schema => $schema );
-                next if $audience && !grep { $_ eq $by } @$audience;
+            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, $holder, $resource, 'workflow_runs', schema => $schema ) ) {
+                if ( $holder->{tenant_id} ) {
+                    my $audience = Registry::DAO::MeteringEvent->run_audience( $db, $right, schema => $schema );
+                    # A stored audience that is not a list covers no one.
+                    next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $by } @$audience );
+                }
+                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
+                return ( $right, $schema ) if !defined $left || $left > 0;
+                $spent = 1;
             }
-            my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
-            return ( $right, $schema ) if !defined $left || $left > 0;
-            $spent = 1;
         }
         return ( undef, $spent ? 'allowance_spent' : 'no_right' );
     }

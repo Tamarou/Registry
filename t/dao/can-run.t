@@ -223,4 +223,38 @@ subtest 'a user-held right\'s spent allowance refuses' => sub {
     is_deeply [ can_run( $tdb, $w, $t, $user->id ) ], [ undef, 'allowance_spent' ], 'none left';
 };
 
+subtest 'a missing started_by is judged as anonymous by the allowance too' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'anon-capped', 'registry' );
+    hold( $db, version( $db, 'anon-capped', 1, { started_by => 'anonymous' } ), holder_tenant_id => $t->id );
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:anon-capped',
+        source_kind => 'workflow_run', source_id => uuid(), labels => { started_by => 'anonymous' } }, schema => 'registry' );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'allowance_spent' ], 'refused with no started_by';
+};
+
+subtest 'every in-effect instance right is considered, not just the earliest' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'two-rights', $t->slug );
+    my $old = hold( $tdb, version( $tdb, 'two-rights', 1 ), holder_tenant_id => $t->id );    # everyone, one run
+    my $new = hold( $tdb, version( $tdb, 'two-rights', undef, undef, run_audience => ['staff'] ), holder_tenant_id => $t->id );
+    is( ( can_run( $tdb, $w, $t, undef, 'parent' ) )[0]->id, $old->id, 'a parent is admitted on the live everyone right' );
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:two-rights',
+        source_kind => 'workflow_run', source_id => uuid(), labels => {}, entitlement_id => $old->id }, schema => $t->slug );
+    is_deeply [ can_run( $tdb, $w, $t, undef, 'parent' ) ], [ undef, 'allowance_spent' ], 'once it is spent a parent is refused';
+    is( ( can_run( $tdb, $w, $t, undef, 'staff' ) )[0]->id, $new->id, 'staff are admitted on the staff-only right' );
+};
+
+subtest 'a stored run_audience that is not a list covers no one' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'bad-aud', $t->slug );
+    my $v = version( $tdb, 'bad-aud' );
+    hold( $tdb, $v, holder_tenant_id => $t->id );
+    # A published version is immutable and draft refuses a bad audience, so only a hand-edit makes one.
+    my $tx = $tdb->begin;
+    $tdb->query('SET LOCAL session_replication_role = replica');
+    $tdb->update( 'offer_versions', { policies => { -json => { refund => { kind => 'none' }, run_audience => 'staff' } } }, { id => $v->id } );
+    $tx->commit;
+    is_deeply [ can_run( $tdb, $w, $t, undef, 'staff' ) ], [ undef, 'no_right' ], 'refused, not an error';
+};
+
 done_testing;

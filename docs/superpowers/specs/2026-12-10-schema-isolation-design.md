@@ -128,7 +128,12 @@ My call: a person-held right only matters when someone is signed in.
 
 ### Who an instance's right covers (perigrin, 2026-12-11)
 
-An instance-held right covers only the runners its version's audience names. The version's `policies.run_audience` is a non-empty list drawn from `staff`, `parent` and `anonymous`; when it is absent, the right covers everyone. The default internal offer leaves it absent. A studio that sells a workflow per run to parents publishes a new version of its internal offer with `run_audience: ["staff"]`. This is a data change, with no code.
+An instance-held right covers only the runners its version's audience names. The version's `policies.run_audience` is a non-empty list drawn from `staff`, `parent` and `anonymous`; when it is absent, the right covers everyone. The default internal offer leaves it absent. To sell a workflow per run to parents, a studio does three things:
+1. Publishes a new version of its internal offer with `run_audience: ["staff"]`.
+2. Ends its entitlement on the old version.
+3. Takes an entitlement on the new version.
+
+This is a data change, with no code. Publishing alone leaves the studio on the old version, because entitlements stay on the version they were granted on. Until the old entitlement is ended, `can_run` considers every in-effect instance right, so the old version's everyone-audience still applies.
 
 `can_run` tries the candidates in this order and returns the first whose allowance is not spent:
 1. The person's own right.

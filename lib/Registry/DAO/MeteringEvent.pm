@@ -84,12 +84,12 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # ({ tenant_id, user_id }, either may be absent; a plain id is a tenant) whose version
     # grants resource $resource_name, or undef. With several, the user's first, then those
     # whose version carries $meter_key, then the earliest in effect, then by id.
-    sub entitlement_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
+    sub entitlements_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
         my $site = $class->_site( $db, %opt );
         $holder = { tenant_id => $holder } unless ref $holder eq 'HASH';
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
-        my $row = $db->query( <<~"SQL", @$holder{qw( tenant_id user_id )}, $resource_name, $meter_key )->expand->hash;
+        my @rows = $db->query( <<~"SQL", @$holder{qw( tenant_id user_id )}, $resource_name, $meter_key )->expand->hashes->each;
             SELECT e.* FROM $site.entitlements e
               JOIN $site.offer_versions v ON v.id = e.offer_version_id
               JOIN $site.resources r      ON r.id = v.resource_id
@@ -100,9 +100,13 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
                       EXISTS (SELECT 1 FROM $site.offer_version_meters m
                                WHERE m.offer_version_id = v.id AND m.meter_key = ?) DESC,
                       lower(e.in_effect), e.id
-             LIMIT 1
             SQL
-        return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
+        return map { Registry::DAO::Entitlement->new( $_->%* ) } @rows;
+    }
+
+    # The first of entitlements_for, or undef.
+    sub entitlement_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
+        return ( $class->entitlements_for( $db, $holder, $resource_name, $meter_key, %opt ) )[0];
     }
 
     # The entitlement $id of site $site (already quoted) if it is in effect now and its version
