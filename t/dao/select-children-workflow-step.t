@@ -29,8 +29,8 @@ $dao = Registry::DAO->new(url => $test_db->uri, schema => 'test_select_children'
 my $db = $dao->db;
 
 # session-checkout, as shipped: its children step comes before the cart.
-$dao->import_workflows(['workflows/session-checkout.yml']);
-my $workflow = as_platform_copy( $dao, $dao->find( Workflow => { slug => 'session-checkout' } ) );
+my $workflow = as_platform_copy( $dao,
+    Registry::DAO::Workflow->from_yaml( $dao, Mojo::File->new('workflows/session-checkout.yml')->slurp ) );
 
 # Create test parent user
 my $parent = Registry::DAO::User->create($db, {

@@ -120,6 +120,11 @@ class Registry::DAO {
         use YAML::XS qw(Load);
         use Registry::DAO::Workflow;
 
+        # A tenant's workflows come from accepting the platform's offer; rows imported here
+        # would be authored by the tenant with no run right, hiding registry's copy.
+        die "Workflows import into registry only; schema '$schema' gets platform workflows by accepting the platform offer.\n"
+            unless $schema eq 'registry';
+
         my $output = '';
 
         # Import each workflow file
