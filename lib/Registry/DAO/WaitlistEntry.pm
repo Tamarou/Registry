@@ -438,7 +438,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'session-checkout' } )
             or croak 'no session-checkout workflow to offer the seat through';
         # At its cart: the account and children steps are done.
-        my $run = $workflow->new_run( $db, { latest_step_id => $workflow->get_step( $db, { slug => 'children' } )->id } );
+        my $run = $workflow->new_run( $db, { system => 1, latest_step_id => $workflow->get_step( $db, { slug => 'children' } )->id } );
         my $key = CORE::join ':', $entry->family_member_id, $resource_id;
         my $hold = Registry::PriceOps::Hold->place( $db, {
             resource_id     => $resource_id,

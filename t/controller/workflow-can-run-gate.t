@@ -258,6 +258,60 @@ subtest 'run start re-checks can_run and refuses with the copy' => sub {
     is scalar @{ own_events( $s, 'lapsing-flow' ) }, 0, 'and no event';
 };
 
+subtest 'a system run uses the studio\'s right when it has one' => sub {
+    my $s = studio();
+    my ($wf) = own_workflow( $s, 'sys-flow', right => 0 );
+    my $spent = hold( $s, version( $s, 'sys-flow', units => 1, audience => ['staff'] ), holder_tenant_id => $s->{tenant}->id );
+    my $tdb = $s->{tdao}->db;
+    my $one = $wf->new_run( $tdb, { started_by => 'staff' } );    # spends the only unit
+    throws_ok { $wf->new_run( $tdb, { started_by => 'parent' } ) } 'Registry::DAO::Entitlement::Refused', 'a parent is refused';
+    my $run = $wf->new_run( $tdb, { system => 1 } );
+    my ($ev) = grep { $_->{source_id} eq $run->id } @{ own_events( $s, 'sys-flow' ) };
+    is $ev->{entitlement_id}, $spent->id, 'the spent right, outside its audience, is still the one metered against';
+    is $ev->{labels}{started_by}, 'system', 'started_by system';
+    is scalar( grep { $_->{source_id} eq $run->id } @{ own_events( $s, 'sys-flow' ) } ), 1, 'exactly one event';
+
+    my $fresh = hold( $s, version( $s, 'sys-flow', audience => ['parent'] ), holder_tenant_id => $s->{tenant}->id );
+    my $next = $wf->new_run( $tdb, { system => 1 } );
+    ($ev) = grep { $_->{source_id} eq $next->id } @{ own_events( $s, 'sys-flow' ) };
+    is $ev->{entitlement_id}, $fresh->id, 'an unspent right is preferred to a spent one';
+};
+
+subtest 'a system run with no live right proceeds, metered unattributed' => sub {
+    my $s = studio();
+    my ( $wf, $own ) = own_workflow( $s, 'sys-none' );
+    $own->end( $s->{tdao}->db, 'refunded', 're_gate_sys_none' );
+    my $tdb = $s->{tdao}->db;
+    throws_ok { $wf->new_run( $tdb, { started_by => 'staff' } ) } 'Registry::DAO::Entitlement::Refused', 'a person is refused';
+    my $run = $wf->new_run( $tdb, { system => 1 } );
+    is runs_of( $s, 'sys-none' ), 1, 'the system run exists';
+    my @ev = @{ own_events( $s, 'sys-none' ) };
+    is scalar @ev, 1, 'one event';
+    is $ev[0]{entitlement_id}, undef, 'against no entitlement';
+    is $ev[0]{reason}, 'no_entitlement', 'with the reason';
+    is $ev[0]{labels}{started_by}, 'system', 'started_by system';
+    throws_ok { $wf->new_run( $tdb, { started_by => 'system' } ) } qr/started_by must be/, 'started_by system is not accepted as a label to claim';
+};
+
+subtest 'a request cannot make a run system-started' => sub {
+    my $s = studio( 'parent', 'admin' );
+    own_workflow( $s, 'sys-forge', right => 0 );
+    my $try = sub ( $user, $form, $path = '' ) {
+        my $t = app_as($user);
+        $t->post_ok( "/sys-forge$path" => $s->{host} => form => $form );
+        return $t->tx->res->code;
+    };
+    for my $form ( { system => 1 }, { started_by => 'system' }, { 'system[x]' => 1 }, { 'started_by[x]' => 'system' },
+                   { 'system[]' => 1 }, { 'user[system]' => 1, system => 1, started_by => 'system' } ) {
+        my $label = join ',', map { "$_=$form->{$_}" } sort keys %$form;
+        is $try->( $s->{users}{parent}, $form ), 403, "a parent posting $label is refused";
+        is $try->( undef, $form ), 403, "a visitor posting $label is refused";
+    }
+    is $try->( undef, {}, '?system=1&started_by=system' ), 403, 'in the query';
+    is runs_of( $s, 'sys-forge' ), 0, 'no run was made';
+    is scalar @{ own_events( $s, 'sys-forge' ) }, 0, 'and no event';
+};
+
 subtest 'the storefront follows installed, enabled and can_run' => sub {
     my $s   = studio();
     my $app = Test::Registry::Mojo->new('Registry')->app;

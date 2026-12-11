@@ -95,6 +95,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # covers started_by (absent: anonymous), with any workflow_runs allowance unspent.
     # Returns ( $entitlement, $schema ) to meter against, or ( undef, $reason ): disabled, no_right
     # or allowance_spent. Takes no lock: a caller that records the run must hold one around both.
+    # $runner->{system} (set only by WorkflowRun->create for a run the server starts): the instance's
+    # right with no audience restriction and no allowance check, to meter against. An unspent one is
+    # preferred, else any live one, else none ( undef, 'no_right' ): the caller proceeds regardless.
     sub can_run ( $class, $db, $workflow, $runner ) {
         $db = $db->db if $db isa Registry::DAO;
         return ( undef, 'disabled' ) if $workflow->disabled_at;
@@ -106,6 +109,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         # The person's own right first, then the instance's if its version's audience covers the runner.
         my @holders = ( ( $runner->{user_id} ? { user_id => $runner->{user_id} } : () ), { tenant_id => $runner->{tenant_id} } );
         my $spent;
+        if ( $runner->{system} ) {
+            my ( @live, $fresh );
+            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, { tenant_id => $runner->{tenant_id} }, $resource, 'workflow_runs', schema => $schema ) ) {
+                push @live, $right;
+                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
+                $fresh //= $right if !defined $left || $left > 0;
+            }
+            my $pick = $fresh // $live[0];
+            return $pick ? ( $pick, $schema ) : ( undef, 'no_right' );
+        }
         for my $holder (@holders) {
             for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, $holder, $resource, 'workflow_runs', schema => $schema ) ) {
                 if ( $holder->{tenant_id} ) {

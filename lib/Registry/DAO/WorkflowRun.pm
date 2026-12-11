@@ -33,8 +33,13 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # Two starts at the last allowance unit must admit one: the check and the record sit under advisory
     # locks on the runner's tenant and, when there is one, person, each with the slug. Whichever right
     # can_run matches belongs to one of those two holders, so the matched right never needs re-locking.
+    # A run the server starts in reaction to Stripe or an internal event passes system => 1: it always
+    # proceeds, is labelled started_by system and is metered against the instance's right with no audience
+    # restriction (or none: reason no_entitlement). No request reaches this: the controller strips the key,
+    # and started_by 'system' is not accepted.
     sub create ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $system     = delete $data->{system};
         my $started_by = delete $data->{started_by} // 'anonymous';
         croak "started_by must be staff, parent, operator or anonymous, not '$started_by'"
             unless grep { $_ eq $started_by } qw( staff parent operator anonymous );
@@ -49,10 +54,12 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         Registry::DAO::MeteringEvent->lock_for( $db, "can_run:tenant:$tenant->[0]:$slug" );
         Registry::DAO::MeteringEvent->lock_for( $db, "can_run:user:$person:$slug" ) if $person;
         my ( $right, $schema ) = Registry::DAO::Workflow->can_run( $db, $workflow,
-            { tenant_id => $tenant->[0], user_id => $person,
+            { tenant_id => $tenant->[0], user_id => $person, ( $system ? ( system => 1 ) : () ),
               # An operator acting as the studio is support work: judged as staff, metered as operator.
               started_by => $started_by eq 'operator' ? 'staff' : $started_by } );
-        Registry::DAO::WorkflowRun::NotIncluded->throw($REFUSAL) unless $right;
+        Registry::DAO::WorkflowRun::NotIncluded->throw($REFUSAL) unless $right || $system;
+        $schema = $workflow->authored_by unless $right;
+        $started_by = 'system' if $system;
 
         # Handle JSON fields like data
         for my $field (qw(data)) {
@@ -66,7 +73,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             resource       => "run:$slug",
             source_kind    => 'workflow_run',
             source_id      => $run->id,
-            entitlement_id => $right->id,
+            ( $right ? ( entitlement_id => $right->id ) : () ),
             labels         => { workflow => $slug, provenance => $schema, started_by => $started_by },
         }, schema => $schema );
         $tx->commit if $tx;

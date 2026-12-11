@@ -228,7 +228,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             return unless Registry::DAO::Payment->count_with_intents( $tdb, \@intents );
             my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => 'entitlement-stripe-move' } )
                 or die "tenant $slug has no entitlement-stripe-move workflow\n";
-            my $run = $workflow->new_run( $tdb, { data => { stripe_event_id => $event->{id} } } );
+            my $run = $workflow->new_run( $tdb, { system => 1, data => { stripe_event_id => $event->{id} } } );
             # Three attempts: the driver marks the run halted only on the last.
             $minion->enqueue( continue_workflow_run =>
                 [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );

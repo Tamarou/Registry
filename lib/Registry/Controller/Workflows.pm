@@ -92,7 +92,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
         
-        my $run = $workflow->new_run( $dao->db, { %$config, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
+        my $run = $workflow->new_run( $dao->db, { %$config, system => undef, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
         # Kept for start_workflow's repair: if the first step dies, this run
         # and its event exist already and must not be made twice.
         $self->stash( created_run => $run );
