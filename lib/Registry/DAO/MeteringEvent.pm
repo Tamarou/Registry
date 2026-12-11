@@ -34,26 +34,35 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # The ledger is the provider's: registry's, whichever schema $db is in.
     sub table { 'registry.metering_events' }
 
-    # Records one use of registry resource $args->{resource}, by the tenant
-    # whose slug is the current schema (registry's own uses are the platform
-    # tenant's), once per ($args->{source_kind}, $args->{source_id}): a repeat
+    # The quoted $opt{schema} (default registry): the PriceOps site a right is read from and a use is
+    # written to. A workflow's author schema holds the right to run it.
+    sub _site ( $class, $db, %opt ) { $db->dbh->quote_identifier( $opt{schema} // 'registry' ) }
+
+    # Records one use of resource $args->{resource} of the site $opt{schema} (default
+    # registry), by the tenant whose slug is the current schema (registry's own uses are
+    # the platform tenant's), against $args->{entitlement_id} when given (a user's right
+    # to run it, say) or else the tenant's own right, once per ($args->{source_kind}, $args->{source_id}): a repeat
     # returns the stored row and writes nothing. It joins the caller's
     # transaction. A use nothing grants, or of a resource that does not exist,
     # is still recorded, with the reason, so recording never stops a send or a run.
-    sub record ( $class, $db, $args ) {
+    sub record ( $class, $db, $args, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $site = $class->_site( $db, %opt );
         my %a = ( labels => {}, quantity => 1, %$args );
         defined $a{$_} && length $a{$_} or croak "record needs $_" for qw( meter_key resource source_kind source_id );
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
         my $holder = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array
             // croak 'no tenant has the current schema as its slug';
-        my $resource = $db->query( 'SELECT id FROM registry.resources WHERE name = ?', $a{resource} )->array;
-        my $granted  = $resource && $class->entitlement_for( $db, $holder->[0], $a{resource}, $a{meter_key} );
+        my $resource = $db->query( "SELECT id FROM $site.resources WHERE name = ?", $a{resource} )->array;
+        my $granted  = !$resource ? undef
+            : $a{entitlement_id} ? $class->_entitlement( $db, $site, $a{entitlement_id} )
+            : $class->entitlement_for( $db, $holder->[0], $a{resource}, $a{meter_key}, %opt );
 
         # Fixed now, so a domain that lapses later does not respend what it lifted.
-        my $counts = $granted && $class->allowance( $db, $granted, $a{resource}, $a{labels}, pending => 0 );
-        my $row = $db->insert( $class->table, {
+        my $counts = $granted && $class->allowance( $db, $granted, $a{resource}, $a{labels}, pending => 0, %opt );
+        my $table  = ( $opt{schema} // 'registry' ) . '.metering_events';    # the abstract layer quotes each part
+        my $row = $db->insert( $table, {
             holder_tenant_id => $holder->[0],
             resource_id      => $resource ? $resource->[0] : undef,
             entitlement_id   => $granted  ? $granted->id   : undef,
@@ -64,32 +73,41 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         }, { on_conflict => \'(source_kind, source_id) do nothing', returning => '*' } )->expand->hash;
 
         # A concurrent record of this source waits on the unique key, then does nothing.
-        $row //= $db->select( $class->table, '*',
+        $row //= $db->select( $table, '*',
             { source_kind => $a{source_kind}, source_id => $a{source_id} } )->expand->hash
             // croak "metering event $a{source_kind}/$a{source_id} was neither inserted nor found";
         $tx->commit if $tx;
         return $class->new( $row->%* );
     }
 
-    # The in-effect registry entitlement of tenant $holder_tenant_id whose
-    # version grants resource $resource_name, or undef. With several, those
-    # whose version carries $meter_key first, then the earliest in effect, then
-    # by id.
-    sub entitlement_for ( $class, $db, $holder_tenant_id, $resource_name, $meter_key = undef ) {
+    # The in-effect entitlement, in site $opt{schema} (default registry), of $holder
+    # ({ tenant_id, user_id }, either may be absent; a plain id is a tenant) whose version
+    # grants resource $resource_name, or undef. With several, the user's first, then those
+    # whose version carries $meter_key, then the earliest in effect, then by id.
+    sub entitlement_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $site = $class->_site( $db, %opt );
+        $holder = { tenant_id => $holder } unless ref $holder eq 'HASH';
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
-        my $row = $db->query( <<~"SQL", $holder_tenant_id, $resource_name, $meter_key )->expand->hash;
-            SELECT e.* FROM registry.entitlements e
-              JOIN registry.offer_versions v ON v.id = e.offer_version_id
-              JOIN registry.resources r      ON r.id = v.resource_id
-                  OR r.id IN (SELECT s.resource_id FROM registry.offer_version_resources s
+        my $row = $db->query( <<~"SQL", @$holder{qw( tenant_id user_id )}, $resource_name, $meter_key )->expand->hash;
+            SELECT e.* FROM $site.entitlements e
+              JOIN $site.offer_versions v ON v.id = e.offer_version_id
+              JOIN $site.resources r      ON r.id = v.resource_id
+                  OR r.id IN (SELECT s.resource_id FROM $site.offer_version_resources s
                                WHERE s.offer_version_id = v.id)
-             WHERE e.holder_tenant_id = ? AND r.name = ? AND $in_effect
-             ORDER BY EXISTS (SELECT 1 FROM registry.offer_version_meters m
+             WHERE (e.holder_tenant_id = ?::uuid OR e.holder_user_id = ?::uuid) AND r.name = ? AND $in_effect
+             ORDER BY (e.holder_user_id IS NOT NULL) DESC,
+                      EXISTS (SELECT 1 FROM $site.offer_version_meters m
                                WHERE m.offer_version_id = v.id AND m.meter_key = ?) DESC,
                       lower(e.in_effect), e.id
              LIMIT 1
             SQL
+        return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
+    }
+
+    # The entitlement $id of site $site (already quoted), or undef.
+    sub _entitlement ( $class, $db, $site, $id ) {
+        my $row = $db->query( "SELECT * FROM $site.entitlements WHERE id = ?", $id )->expand->hash;
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
     }
 
@@ -101,17 +119,18 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # $entitlement it is the resource's first limit.
     sub allowance ( $class, $db, $entitlement, $resource_name, $labels, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $at = $opt{at} // 'now';
+        my $at   = $opt{at} // 'now';
+        my $site = $class->_site( $db, %opt );
         return $class->_limit( $db, $resource_name, $at ) unless $entitlement;
 
         require Registry::DAO::OfferVersion;
         my $holder = $entitlement->holder_tenant_id // return undef;
-        # Read from registry, whichever schema $db is in: a tenant's cloned copy is its own to write.
+        # Read from site $opt{schema} (default registry), whichever schema $db is in: a tenant's cloned copy is its own to write.
         # The allowance is chosen and its labels used in SQL, from the stored jsonb, so a
         # Perl that decodes JSON true as a plain 1 cannot change what they match.
-        my $found = $db->query( <<~'SQL', $entitlement->offer_version_id, $resource_name, to_json($labels) )->expand->hash
+        my $found = $db->query( <<~"SQL", $entitlement->offer_version_id, $resource_name, to_json($labels) )->expand->hash
             SELECT n - 1 AS idx, a->'units' AS units, coalesce(a->'lifted_by', '[]'::jsonb) AS lifted_by
-              FROM registry.offer_versions v,
+              FROM $site.offer_versions v,
                    jsonb_array_elements(coalesce(v.policies->'allowances', '[]'::jsonb)) WITH ORDINALITY AS t(a, n)
              WHERE v.id = ? AND a->>'resource' = ? AND ?::jsonb @> coalesce(a->'labels', '{}'::jsonb)
              ORDER BY n LIMIT 1
@@ -124,14 +143,14 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         # between two reads would be counted in neither.
         my @version = ( $found->{idx}, $entitlement->offer_version_id );
         my ( $pending, @pending_binds ) = ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
-            ? $class->_pending_sql( $db, $holder, @version )
+            ? $class->_pending_sql( $db, $holder, @version, $site )
             : '0';
         my @binds = ( @pending_binds, $holder, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];
-            SELECT coalesce(sum(e.quantity), 0) + $pending FROM registry.metering_events e
-              JOIN registry.resources r ON r.id = e.resource_id
+            SELECT coalesce(sum(e.quantity), 0) + $pending FROM $site.metering_events e
+              JOIN $site.resources r ON r.id = e.resource_id
              WHERE e.holder_tenant_id = ? AND r.name = ?
-               AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM registry.offer_versions v WHERE v.id = ?), '{}'::jsonb)
+               AND e.labels @> coalesce((SELECT v.policies->'allowances'->(?::int)->'labels' FROM $site.offer_versions v WHERE v.id = ?), '{}'::jsonb)
                AND e.labels @> '{"counts_toward_allowance": true}'
             SQL
         return { units => $found->{units}, used => $used };
@@ -141,13 +160,13 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # allowance counts bulk mail: notifications SendNotifications still tries (unsent, under
     # 3 days old), and recipients of scheduled messages not yet sent. Returns ( $sql, @binds ),
     # for the caller to put the binds where the SQL sits; just '0' when the holder has no schema.
-    sub _pending_sql ( $class, $db, $holder, $idx, $version_id ) {
+    sub _pending_sql ( $class, $db, $holder, $idx, $version_id, $site ) {
         my $slug   = $db->query( 'SELECT slug FROM registry.tenants WHERE id = ?', $holder )->array->[0] // return '0';
         my $schema = $db->dbh->quote_identifier($slug);
         my $marks  = join ',', ('?') x Registry::DAO::Notification::BULK_TYPES;
         return ( <<~"SQL", $idx, $version_id, Registry::DAO::Notification::BULK_TYPES );
             (SELECT CASE WHEN '{"bulk": true}'::jsonb @> coalesce((SELECT policies->'allowances'->(?::int)->'labels'
-                                                                     FROM registry.offer_versions WHERE id = ?), '{}'::jsonb)
+                                                                     FROM $site.offer_versions WHERE id = ?), '{}'::jsonb)
                     THEN (SELECT count(*) FROM $schema.notifications
                            WHERE channel = 'email' AND type::text IN ($marks) AND sent_at IS NULL
                              AND created_at > now() - interval '3 days')
