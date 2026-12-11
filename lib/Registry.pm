@@ -898,6 +898,8 @@ class Registry :isa(Mojolicious) {
                 {
                     return $c->render( json => { error => $copy }, status => 403 );
                 }
+                # htmx swaps no 4xx body, so a step partial would silently do nothing: have it reload the page.
+                $c->res->headers->header( 'HX-Refresh' => 'true' ) if $c->req->headers->header('HX-Request');
                 return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
             }
         );
@@ -910,6 +912,18 @@ class Registry :isa(Mojolicious) {
                     return undef;
                 }
                 return $out;
+            }
+        );
+
+        # Does this GET only resume the visitor's own unfinished run of $slug (what the workflow controller's
+        # _find_or_create_run would find in their session)? Such a visit starts nothing, so it is held to
+        # the right a step is, not to the allowance its own start spent.
+        $self->helper(
+            resumes_run => sub ( $c, $slug ) {
+                return 0 unless $c->req->method eq 'GET';
+                my $id = $c->session("workflow_run_$slug") or return 0;
+                my $run = eval { $c->dao->find( 'Registry::DAO::WorkflowRun', { id => $id } ) } or return 0;
+                return $run->completed( $c->dao->db ) ? 0 : 1;
             }
         );
 
@@ -955,7 +969,8 @@ class Registry :isa(Mojolicious) {
                     Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
                         tenant_id  => $tenant->id,
                         user_id    => ref $user ? $user->{id} : undef,
-                        started_by => $c->started_by,
+                        # An operator acting as the studio is support work: judged as staff, metered as operator.
+                        started_by => ( $c->started_by eq 'operator' ? 'staff' : $c->started_by ),
                     } );
                 };
                 if ( my $error = $@ ) {
@@ -1556,12 +1571,16 @@ class Registry :isa(Mojolicious) {
                     return 0;
                 }
 
-                # A step URL (/:workflow/:run/...) carries a run that was admitted when it started.
-                my $run = $c->req->url->path->parts->[1];
-                return $c->require_workflow_role( $slug, continuing => ( $run // '' ) =~ /\A$UUID\z/ ? 1 : 0 );
+                return 1;
             } );
-        $w->get('')->to('#index')->name("workflow_index");
-        $w->post('')->to('#start_workflow')->name("workflow_start");
+
+        # The gate itself is per route shape. A start (or a visit that may start one) is held to everything;
+        # a step of a run, which the route captures as :run, was admitted when it started and is not refused
+        # for the allowance that start spent, only for a lapse or a disabled copy.
+        my $start = $w->under('')->to(
+            cb => sub ($c) { $c->require_workflow_role( $c->stash('workflow'), continuing => $c->resumes_run( $c->stash('workflow') ) ) } );
+        $start->get('')->to('#index')->name("workflow_index");
+        $start->post('')->to('#start_workflow')->name("workflow_start");
 
         # A run id is a uuid, so a path segment that cannot be one does not name
         # a run and never reaches a query. Production was taking four of these
@@ -1571,12 +1590,11 @@ class Registry :isa(Mojolicious) {
         # indistinguishable at a glance from a real one. Constrained here rather
         # than guarded in the controller because a route that does not match is
         # a 404 with no code at all. #431.
-        $w->get( "/:run/:step" => [ run => $UUID ] )->to('#get_workflow_run_step')
-          ->name("workflow_step");
-        $w->post( "/:run/:step" => [ run => $UUID ] )->to('#process_workflow_run_step')
-          ->name("workflow_process_step");
-        $w->post( '/:run/callcc/:target' => [ run => $UUID ] )
-          ->to('#start_continuation')->name("workflow_callcc");
+        my $in_run = $w->under( '/:run' => [ run => $UUID ] )->to(
+            cb => sub ($c) { $c->require_workflow_role( $c->stash('workflow'), continuing => 1 ) } );
+        $in_run->get('/:step')->to('#get_workflow_run_step')->name("workflow_step");
+        $in_run->post('/:step')->to('#process_workflow_run_step')->name("workflow_process_step");
+        $in_run->post('/callcc/:target')->to('#start_continuation')->name("workflow_callcc");
 
     }
 

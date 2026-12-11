@@ -48,7 +48,7 @@ sub slugs_in ($schema) {
 
 sub granted_to ($tenant) {
     return [ sort grep {
-        Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ) && !Registry::WorkflowDivergence::never_copied($_)
+        Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . $_ ) && !Registry::WorkflowDivergence::never_copied($_)
     } slugs_in('registry')->@* ];
 }
 
@@ -88,7 +88,7 @@ subtest 'workflow not granted by entitlement not copied' => sub {
     Workflow->from_yaml( $dao, "name: Ungranted\nslug: ungranted-flow\ndescription: fixture\nroles: [admin]\n"
         . "steps:\n  - slug: first\n    description: x\n  - slug: second\n    description: y\n" );
     my ( undef, undef, $tenant ) = sign_up('ungranted_probe');
-    ok !Registry::DAO::Entitlement->may_run( $db, $tenant->id, 'ungranted-flow' ), 'Solo grants no right to it';
+    ok !Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . 'ungranted-flow' ), 'Solo grants no right to it';
     ok !( grep { $_ eq 'ungranted-flow' } slugs_in('ungranted_probe')->@* ), 'and the tenant holds no copy';
 };
 

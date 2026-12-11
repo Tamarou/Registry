@@ -14,6 +14,7 @@ use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::MeteringEvent;
 use Registry::DAO::Offer;
+use Registry::DAO::Resource;
 use Registry::DAO::OfferVersion;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -163,6 +164,34 @@ subtest 'a user right with an allowance is limited' => sub {
             { %{ use_of('capped') }, entitlement_id => $ue->id }, schema => 'masauthor' );
         is $unrelated->reason, 'no_entitlement', 'one for another resource is not granted';
     };
+};
+
+subtest 'a person\'s pack does not spend the studio\'s allowance' => sub {
+    my ( $st, $sdb ) = studio('massharedallow');
+    my $slug = 'shared';
+    my $r = Registry::DAO::Resource->create( $sdb, { name => "run:$slug", kind => 'unbounded' } );
+    my $mk = sub ( $name, %holder ) {
+        my $o = Registry::DAO::Offer->create( $sdb, { name => $name } );
+        my $v = Registry::DAO::OfferVersion->draft( $sdb, $o->id, {
+            resource_id => $r->id, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
+            policies => { refund => { kind => 'none' }, allowances => [ { resource => "run:$slug", units => 3 } ] },
+            conditions => [], meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0 } ],
+            payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+        } )->publish($sdb);
+        Registry::DAO::Entitlement->create( $sdb, { %holder, offer_version_id => $v->id, payment_plan_id => 'one_time',
+            starts_at => '2020-01-01T00:00:00Z' } );
+    };
+    my $studio = $mk->( 'Shared, studio', holder_tenant_id => $st->id );
+    my $parent = Registry::DAO::User->create( $sdb, { username => 'mas_parent', name => 'P', email => 'p@mas.test', user_type => 'parent' } );
+    my $pack   = $mk->( 'Shared, pack', holder_user_id => $parent->id );
+    my $left   = sub { Registry::DAO::MeteringEvent->remaining( $sdb, $studio, "run:$slug", {}, schema => 'massharedallow' ) };
+    is $left->(), 3, 'three left';
+    Registry::DAO::MeteringEvent->record( $sdb, { %{ use_of( $slug, labels => {} ) }, entitlement_id => $pack->id },
+        schema => 'massharedallow' ) for 1 .. 2;
+    is $left->(), 3, 'the parent\'s runs on her pack leave the studio\'s allowance alone';
+    Registry::DAO::MeteringEvent->record( $sdb, { %{ use_of( $slug, labels => {} ) }, entitlement_id => $studio->id },
+        schema => 'massharedallow' );
+    is $left->(), 2, 'a run on the studio\'s own right spends it';
 };
 
 done_testing;

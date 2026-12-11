@@ -242,17 +242,6 @@ their failures. It keeps its units and stays in effect while past due.
         }, $resource_id, $holder_id )->array->[0];
     }
 
-    # May tenant $tenant_id run workflow $slug? Only when it holds, in effect
-    # now, the run:$slug resource from the platform tenant registry, by a
-    # single-resource or a set version. Exact name match, live rows; through
-    # Tenant->holds, the one seam, so a right recorded in a tenant's own schema
-    # grants nothing.
-    sub may_run ( $class, $db, $tenant_id, $slug ) {
-        return 0 unless defined $slug && !ref $slug && length $slug;
-        require Registry::DAO::Tenant;
-        return Registry::DAO::Tenant->holds( $db, $tenant_id, "run:$slug" );
-    }
-
     # The one boundary comparison (ADR 005 8b), shared by a refund's cutoff and
     # a change's window: is $at (default the clock) at or before $boundary?
     # Inclusive: at exactly the boundary the action is still allowed.

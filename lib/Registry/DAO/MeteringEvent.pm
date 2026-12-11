@@ -175,7 +175,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
             : '0';
         # A tenant's uses are its own events; a user's are those against the user's rights, whose
         # events carry the instance tenant as holder.
-        my $who = $holder ? 'e.holder_tenant_id = ?'
+        # A right a person holds carries the instance as its events' holder too: those events are hers, not the tenant's.
+        my $who = $holder ? "e.holder_tenant_id = ? AND NOT EXISTS (SELECT 1 FROM $site.entitlements ue WHERE ue.id = e.entitlement_id AND ue.holder_user_id IS NOT NULL)"
             : "e.entitlement_id IN (SELECT id FROM $site.entitlements WHERE holder_user_id = ?)";
         my @binds = ( @pending_binds, $holder // $user, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];

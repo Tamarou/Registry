@@ -95,7 +95,7 @@ subtest 'sacp holds solo from registry' => sub {
     my $terms = platform_terms_for_tenant( $db, 'sacp' );
     is $terms->{id}, $held[0]->offer_version_id, 'which is the platform terms sacp is charged under';
     is $terms->{fraction}, '0.025', 'at 2.5%';
-    ok( Registry::DAO::Entitlement->may_run( $db, $sacp->id, $_ ), "and sacp may run $_" ) for @IN_STUDIO;
+    ok( Registry::DAO::Tenant->holds( $db, $sacp->id, "run:" . $_ ), "and sacp may run $_" ) for @IN_STUDIO;
 };
 
 # SACP's connected account, as Connect onboarding leaves it; no Stripe call is made in this file.

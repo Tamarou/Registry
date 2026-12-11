@@ -165,14 +165,14 @@ package Test::Registry::Helpers {
     # that already does, by Solo say, keeps its own). In registry itself nothing changes.
     sub as_platform_copy ( $dao, $workflow, %opt ) {
         require Test::Registry::OperatorRight;
-        require Registry::DAO::Entitlement;
+        require Registry::DAO::Tenant;
         my $db     = $dao->db;
         my $schema = $db->query('SELECT current_schema()')->array->[0];
         return $workflow if $schema eq 'registry';
         $db->update( 'workflows', { authored_by => 'registry' }, { id => $workflow->id } );
         my $tenant_id = $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $schema )->array->[0];
         Test::Registry::OperatorRight::grant_in_schema( $dao, 'registry', $tenant_id, 'run:' . $workflow->slug )
-          if ( $opt{rights} // 1 ) && !Registry::DAO::Entitlement->may_run( $db, $tenant_id, $workflow->slug );
+          if ( $opt{rights} // 1 ) && !Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . $workflow->slug );
         return Registry::DAO::Workflow->find( $db, { id => $workflow->id } );
     }
 

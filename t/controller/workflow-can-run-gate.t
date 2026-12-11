@@ -16,7 +16,7 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows start_run );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant start_run );
 use Test::Registry::Metering qw( events_for );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
@@ -276,6 +276,63 @@ subtest 'the storefront follows installed, enabled and can_run' => sub {
     $t->{solo}->end( $db, 'refunded', 're_gate_storefront_probe' );
     is $app->storefront_workflow( $db, $t->{slug} ), undef, 'installed but no right: none';
     is $app->storefront_workflow( $db, 'registry' ), 'registry-storefront', 'registry\'s own';
+};
+
+subtest 'an HTMX request is told to refresh, since htmx swaps no 4xx body' => sub {
+    my $s = studio('admin');
+    own_workflow( $s, 'htmx-flow', right => 0 );
+    my $t = app_as();
+    $t->get_ok( '/htmx-flow' => { %{ $s->{host} }, 'HX-Request' => 'true' } )->status_is(403)
+      ->header_is( 'HX-Refresh' => 'true' )->content_like( qr/\Q$COPY\E/ );
+    $t->post_ok( '/htmx-flow' => { %{ $s->{host} }, 'HX-Request' => 'true' } => form => {} )->status_is(403)->header_is( 'HX-Refresh' => 'true' );
+    app_as()->get_ok( '/htmx-flow' => $s->{host} )->status_is(403)->header_is( 'HX-Refresh' => undef, 'a plain request is not' );
+};
+
+subtest 'a start the run itself refuses is the same page, not a 500' => sub {
+    my $t = app_as();
+    $t->app->routes->get( '/test-only/not-included' => sub ($c) { Registry::DAO::WorkflowRun::NotIncluded->throw($COPY) } );
+    $t->get_ok('/test-only/not-included')->status_is(403)->content_like( qr/\Q$COPY\E/ );
+    $t->get_ok( '/test-only/not-included' => { Accept => 'application/json' } )->status_is(403)->json_is( '/error' => $COPY );
+};
+
+subtest 'an operator is judged as staff and metered as operator' => sub {
+    my $s = studio();
+    my ($wf) = own_workflow( $s, 'staff-op-run', right => 0 );
+    hold( $s, version( $s, 'staff-op-run', audience => ['staff'] ), holder_tenant_id => $s->{tenant}->id );
+    my $operator = Registry::DAO::User->create( $db, { username => 'gate_operator', name => 'Op', user_type => 'admin', email => 'op@gate.test' } );
+    join_tenant( $dao, $operator, 'admin' );    # admin of registry, which holds operator
+    app_as($operator)->post_ok( '/staff-op-run' => { 'X-As-Tenant' => $s->{slug} } => form => {} )->status_is(302);
+    my @events = @{ own_events( $s, 'staff-op-run' ) };
+    is scalar @events, 1, 'one event';
+    is $events[0]{labels}{started_by}, 'operator', 'labelled operator';
+};
+
+subtest 'a visit that resumes the visitor\'s own run is not refused for its spent unit; a new start is' => sub {
+    my $s = studio();
+    $s->{solo}->end( $db, 'refunded', 're_gate_resume_probe' );
+    my $reg = $dao->connect_schema('registry')->db;
+    my $v = Registry::DAO::Offer->create( $reg, { name => 'Storefront one unit ' . ++$made } )->draft( $reg, {
+        resource_id => Registry::DAO::Resource->find( $reg, { name => 'run:tenant-storefront' } )->id,
+        price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1, conditions => [],
+        policies => { refund => { kind => 'none' }, allowances => [ { resource => 'run:tenant-storefront', units => 1 } ] },
+        meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
+        payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+    } )->publish($reg);
+    Registry::DAO::Entitlement->create( $reg, { holder_tenant_id => $s->{tenant}->id, offer_version_id => $v->id,
+        payment_plan_id => 'one_time', starts_at => '2020-01-01T00:00:00Z' } );
+    my $visitor = app_as();
+    $visitor->get_ok( '/tenant-storefront' => $s->{host} )->status_is(200);
+    $visitor->get_ok( '/tenant-storefront' => $s->{host} )->status_is( 200, 'the same visitor resumes it' );
+    is runs_of( $s, 'tenant-storefront' ), 1, 'with no second run';
+    app_as()->get_ok( '/tenant-storefront' => $s->{host} )->status_is(403)->content_like( qr/\Q$COPY\E/ );
+    is runs_of( $s, 'tenant-storefront' ), 1, 'a new visitor starts nothing';
+};
+
+subtest 'the storefront at / is the refusal page when no storefront passes can_run' => sub {
+    my $s = studio();
+    app_as()->get_ok( '/' => $s->{host} )->status_is(200);
+    $s->{solo}->end( $db, 'refunded', 're_gate_root_probe' );
+    app_as()->get_ok( '/' => $s->{host} )->status_is(403)->content_like( qr/\Q$COPY\E/ );
 };
 
 subtest 'two concurrent starts at the last allowance unit admit exactly one' => sub {

@@ -49,7 +49,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         Registry::DAO::MeteringEvent->lock_for( $db, "can_run:tenant:$tenant->[0]:$slug" );
         Registry::DAO::MeteringEvent->lock_for( $db, "can_run:user:$person:$slug" ) if $person;
         my ( $right, $schema ) = Registry::DAO::Workflow->can_run( $db, $workflow,
-            { tenant_id => $tenant->[0], user_id => $person, started_by => $started_by } );
+            { tenant_id => $tenant->[0], user_id => $person,
+              # An operator acting as the studio is support work: judged as staff, metered as operator.
+              started_by => $started_by eq 'operator' ? 'staff' : $started_by } );
         Registry::DAO::WorkflowRun::NotIncluded->throw($REFUSAL) unless $right;
 
         # Handle JSON fields like data

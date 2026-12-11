@@ -241,13 +241,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # who is asking. Everything else routes with an explicit slug.
         my $workflow_slug = $self->param('workflow')
           // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
-          // return $self->reply->not_found;    # fail closed: it holds no storefront right
+          // return $self->render_not_included;    # fail closed: no storefront passes can_run
         my $workflow = $self->workflow($workflow_slug);
 
         # The row-based gate here as well as on /:workflow: `/` and the /admin
         # routes name their workflow in the route, not the URL, and never pass
         # through that guard.
-        return unless $self->require_workflow_role($workflow_slug);
+        return unless $self->require_workflow_role( $workflow_slug, continuing => $self->resumes_run($workflow_slug) );
 
         # Backwards compatibility: if a {workflow}/index template exists,
         # use the old rendering path (no auto-run).
@@ -347,7 +347,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $dao = $self->dao;
         my $workflow_slug = $self->param('workflow')
           // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
-          // return $self->reply->not_found;    # fail closed: it holds no storefront right
+          // return $self->render_not_included;    # fail closed: no storefront passes can_run
         # Same gate as index(), for the same routes.
         return unless $self->require_workflow_role($workflow_slug);
         my $workflow = $self->workflow($workflow_slug);

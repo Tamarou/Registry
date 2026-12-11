@@ -101,7 +101,7 @@ subtest 'the callcc leg starts a run of a workflow the tenant holds the run enti
 
 subtest 'the platform tenant runs its own workflows through the same gate' => sub {
     my $registry = Registry::DAO::Tenant->find( $db, { slug => 'registry' } );
-    ok Registry::DAO::Entitlement->may_run( $db, $registry->id, $_ ), "registry holds the run right to $_"
+    ok Registry::DAO::Tenant->holds( $db, $registry->id, "run:" . $_ ), "registry holds the run right to $_"
       for qw( tenant-signup registry-storefront unoffered-flow );
     my $t = app_as();
     $t->get_ok('/tenant-signup')->status_is(200);
@@ -173,7 +173,7 @@ subtest 'parked run refused after entitlement ends' => sub {
     $starter->get_ok( $url => $HOST )->status_is( 200, 'the parked run is reachable while Solo is held' );
 
     $solo_held->end( $db, 'refunded', 're_run_entitlement_probe' );
-    ok !Registry::DAO::Entitlement->may_run( $db, $ended->id, 'program-creation' ), 'the run right has ended';
+    ok !Registry::DAO::Tenant->holds( $db, $ended->id, "run:" . 'program-creation' ), 'the run right has ended';
     my $before = run_state( $tdao, $run->id );
     my $t      = app_as($admin);
     $t->get_ok( $url => $HOST )->status_is(403);
@@ -195,7 +195,7 @@ subtest 'forged tenant selector does not borrow entitlement' => sub {
 };
 
 subtest 'callcc into unentitled workflow refused without child run' => sub {
-    ok !Registry::DAO::Entitlement->may_run( $db, $solo->id, 'unoffered-flow' ), 'Solo does not grant unoffered-flow';
+    ok !Registry::DAO::Tenant->holds( $db, $solo->id, "run:" . 'unoffered-flow' ), 'Solo does not grant unoffered-flow';
     ok $solo_dao->find( 'Registry::DAO::Workflow', { slug => 'unoffered-flow' } ), 'but the tenant holds a copy';
     my $source = $solo_dao->find( 'Registry::DAO::Workflow', { slug => 'program-creation' } )
       ->new_run( $solo_dao->db );
