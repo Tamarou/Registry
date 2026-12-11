@@ -236,4 +236,7 @@ $BODY$
 LANGUAGE plpgsql VOLATILE
 COST 100;
 
+-- Tenants hold copies of registry's functions: re-copy the ones this change replaced.
+DO $$ BEGIN PERFORM registry.sync_tenant_code(); END $$;
+
 COMMIT;

@@ -195,6 +195,12 @@ for my $change (@CHANGES) {
             "Round Trip $n", $slug);
         $db->query('SELECT registry.clone_schema(?)', $slug);
 
+        # Tenants cloned at earlier legs hold older copies of registry's functions. A change that
+        # ends with sync_tenant_code brings them current on deploy and again on revert, so compare
+        # from the same footing: every tenant synced before the baseline dump.
+        $db->query('SELECT registry.sync_tenant_code()')
+            if $db->query(q{SELECT to_regproc('registry.sync_tenant_code') IS NOT NULL})->array->[0];
+
         # Quoted, because pg_dump renders a reserved-word schema as
         # "order".enrollments -- an unquoted /\Qorder\E\./ matches nothing and
         # this assertion would fail on every run.  Verified by running both
