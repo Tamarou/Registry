@@ -270,6 +270,36 @@ One exclusion: a data-only change is invisible to a schema dump, so listing it
 buys an assertion that cannot fail. Keep it off `@CHANGES` and give it its own
 round-trip test; `t/database/retire-registry-plus-plan.t` is the worked example.
 
+#### Expand, then contract
+
+Render boots a new release and runs `sqitch deploy` while the old release is
+still serving, and if the new boot is refused the old release keeps serving
+against the new schema. So every migration must leave the schema usable by the
+code already running:
+
+- **Expand** (any PR): add tables, columns that are nullable or have a default,
+  functions, indexes and constraints existing rows and old writes satisfy;
+  backfill data; change a function body without changing its signature or what
+  old callers get back.
+- **Contract** (a later PR): drop or rename a table, column, view, type, schema,
+  sequence or function; change a column's type; make a column NOT NULL with no
+  default. Ship it once main already holds the expand change and no released
+  code reads the old shape, and say so on the migration's own line:
+
+  ```sql
+  -- contract: the-expand-change-it-follows
+  ```
+
+`t/database/migrations-expand-only.t` reads every `sql/deploy` file that is not
+on `origin/main` yet: one that contracts without that line, or names an expand
+change main does not hold, fails. It matches statements, so a function whose
+meaning changes under the same signature is review's to catch.
+
+The verify script checks what the change leaves behind, not only that its
+tables and columns exist: `sqitch.conf` sets `deploy.verify`, so a verify that
+raises stops the deploy before the new release serves. `sql/verify/own-workflow-run-rights.sql`
+is the worked example.
+
 ### 3. Adding New Workflow Steps
 
 ```bash
