@@ -75,6 +75,11 @@ class Registry::Command::template :isa(Mojolicious::Command) {
             say sprintf "Imported template '%s'",
               $file->to_rel('templates');
         }
+        # Registry's templates are what tenants copied: carry the change into their unedited copies.
+        if ( $schema eq 'registry' ) {
+            my $moved = Registry::DAO::Template->refresh_tenant_copies( $dao->db );
+            say "Refreshed $moved tenant template copies";
+        }
         return;
     }
 }
