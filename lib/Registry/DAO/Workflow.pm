@@ -19,6 +19,10 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     field $roles :param :reader = undef;
     field $public :param :reader = 0;
 
+    # The tenant slug that wrote it ('registry' is the platform), and when it was switched off.
+    field $authored_by :param :reader;
+    field $disabled_at :param :reader = undef;
+
     sub table { 'workflows' }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,
