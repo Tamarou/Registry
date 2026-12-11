@@ -223,6 +223,7 @@ subtest 'tenant without solo cannot charge' => sub {
     $t->status_is( 403, 'its booking page is refused' );
     # The run itself is admitted by a $0 right to the workflow alone, which is not a platform offer.
     Test::Registry::OperatorRight::grant_in_schema( $dao, 'registry', $tenant->id, 'run:in-studio-booking' );
+    Registry::DAO::Tenant->reconcile_granted_workflows($db);    # the app's boot had disabled the copy; the new right brings it back
 
     my $room   = Test::Registry::Fixtures::create_location( $ndb, { name => 'Room', slug => 'room', time_zone => 'America/New_York' } );
     my $who    = Test::Registry::Fixtures::create_user( $ndao,

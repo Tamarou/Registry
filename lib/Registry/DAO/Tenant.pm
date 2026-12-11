@@ -1165,48 +1165,66 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         }, $version_id )->hashes->each;
     }
 
-    # Copies into every tenant's schema each registry workflow that an
-    # entitlement in effect now grants and the schema lacks: for holders a
-    # migration moved onto a new version, and for workflows imported after
-    # the grant. A copy the tenant holds is never touched (accept_platform_offer
-    # alone replaces); a tenant with no schema is skipped. Returns the number
-    # of copies made. Each tenant is its own transaction, or a savepoint in the caller's.
-    sub copy_granted_workflows ( $class, $db ) {
+    # Brings every tenant's schema in line with the platform rights it holds now:
+    # copies each registry workflow that an entitlement in effect grants and the
+    # schema lacks (for holders a migration moved onto a new version, and for
+    # workflows imported after the grant); sets disabled_at on each
+    # registry-authored copy whose run right (run:<slug>) the tenant no longer
+    # holds, and clears it on one whose right is held again. A lapse never
+    # deletes a copy, so past runs and edits survive. A copy the tenant holds is
+    # otherwise never touched (accept_platform_offer alone replaces); a
+    # tenant-authored workflow is never touched; a tenant with no schema is
+    # skipped. Returns { copied, disabled, enabled }, counts over all tenants.
+    # Each tenant is its own transaction, or a savepoint in the caller's.
+    sub reconcile_granted_workflows ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
-        my $made = 0;
-        for my $held ( $db->query( qq{
-            SELECT DISTINCT t.slug, e.offer_version_id FROM registry.entitlements e
-              JOIN registry.tenants t ON t.id = e.holder_tenant_id
-             WHERE t.slug <> 'registry' AND $in_effect
-               AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = t.slug)
+        my %total = ( copied => 0, disabled => 0, enabled => 0 );
+        for my $tenant ( $db->query( q{
+            SELECT t.id, t.slug FROM registry.tenants t
+             WHERE t.slug <> 'registry' AND EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = t.slug)
              ORDER BY t.slug
         } )->hashes->each ) {
-            my $schema = $db->dbh->quote_identifier( $held->{slug} );
+            my $schema = $db->dbh->quote_identifier( $tenant->{slug} );
             # One transaction per tenant, the storefront fix-up included: a
             # tenant whose copy fails is reported and left with none of it,
             # and the others still get theirs.
             # Inside a caller's transaction, a savepoint does the same.
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-            $db->query('SAVEPOINT copy_granted') unless $tx;
-            my $n = 0;
+            $db->query('SAVEPOINT reconcile_granted') unless $tx;
+            my %n = ( copied => 0, disabled => 0, enabled => 0 );
             eval {
-                for my $wf ( $class->_granted_workflows( $db, $held->{offer_version_id} ) ) {
-                    next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
-                    next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
-                    $class->_copy_platform_workflow( $db, $held->{slug}, $wf );
-                    $n++;
+                my @versions = $db->query( qq{
+                    SELECT DISTINCT e.offer_version_id FROM registry.entitlements e
+                     WHERE e.holder_tenant_id = ? AND $in_effect
+                }, $tenant->{id} )->arrays->flatten->each;
+                for my $version (@versions) {
+                    for my $wf ( $class->_granted_workflows( $db, $version ) ) {
+                        next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );
+                        next if $db->query( "SELECT 1 FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->rows;
+                        $class->_copy_platform_workflow( $db, $tenant->{slug}, $wf );
+                        $n{copied}++;
+                    }
                 }
-                $tx ? $tx->commit : $db->query('RELEASE SAVEPOINT copy_granted');
-                $made += $n;
+                my ( @lapsed, @renewed );
+                for my $copy ( $db->query( "SELECT id, slug, disabled_at IS NOT NULL AS off FROM $schema.workflows
+                                             WHERE authored_by = 'registry'" )->hashes->each ) {
+                    my $held = $class->holds( $db, $tenant->{id}, "run:$copy->{slug}" );
+                    push @lapsed,  $copy->{id} if !$held && !$copy->{off};
+                    push @renewed, $copy->{id} if $held && $copy->{off};
+                }
+                $n{disabled} = $db->query( "UPDATE $schema.workflows SET disabled_at = now() WHERE id = ANY(?::uuid[])", \@lapsed )->rows if @lapsed;
+                $n{enabled}  = $db->query( "UPDATE $schema.workflows SET disabled_at = NULL WHERE id = ANY(?::uuid[])", \@renewed )->rows if @renewed;
+                $tx ? $tx->commit : $db->query('RELEASE SAVEPOINT reconcile_granted');
+                $total{$_} += $n{$_} for keys %n;
                 1;
             } or do {
                 my $err = $@;
-                $db->query('ROLLBACK TO SAVEPOINT copy_granted') unless $tx;
-                warn "Could not copy the granted workflows into tenant '$held->{slug}': $err";
+                $db->query('ROLLBACK TO SAVEPOINT reconcile_granted') unless $tx;
+                warn "Could not copy the granted workflows into tenant '$tenant->{slug}': $err";
             };
         }
-        return $made;
+        return \%total;
     }
 
     # Deletes workflow $workflow_id from $schema (quoted): its steps, the

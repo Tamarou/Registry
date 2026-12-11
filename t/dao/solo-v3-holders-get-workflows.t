@@ -119,7 +119,7 @@ subtest "a failing tenant inside a caller's transaction does not stop the others
         { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $late->id } );
     my $tx = $db->begin;
     my @w;
-    { local $SIG{__WARN__} = sub { push @w, @_ }; Registry::DAO::Tenant->copy_granted_workflows($db) }
+    { local $SIG{__WARN__} = sub { push @w, @_ }; Registry::DAO::Tenant->reconcile_granted_workflows($db) }
     ok eval { $tx->commit; 1 }, 'the caller\'s transaction still commits' or diag $@;
     ok scalar copied('zzz_late')->@*, 'the later tenant got its copies';
     is_deeply copied('aaa_broken'), [], 'the failing tenant has none';

@@ -10,6 +10,7 @@ use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
 use Test::Registry::Mojo;
+use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO;
 use Registry::DAO::User;
@@ -18,6 +19,7 @@ use Registry::DAO::Resource;
 use Registry::DAO::Offer;
 use Registry::DAO::Entitlement;
 use Registry::PriceOps::Hold;
+use Registry::PriceOps::PlatformTerms ();
 use POSIX ();
 
 my $test_db  = Test::Registry::DB->new;
@@ -194,6 +196,22 @@ subtest 'expiry changes only state and expiry time' => sub {
     is_deeply $after_over, $before_over, 'nothing else about it changed';
     is_deeply $rows->($ahead), $before_ahead, 'the other entitlement is untouched';
     is_deeply $units->(), $before_units, 'every held unit row is as it was';
+};
+
+subtest 'the sweep disables the copies a lapsed platform right granted' => sub {
+    import_all_workflows( $dao, rights => 0 );
+    my $tenant = Registry::DAO::Tenant->find( $registry, { slug => 'expiry_house' } );
+    my $copies = sub { $studio->query( q{SELECT count(*) FROM workflows WHERE authored_by = 'registry' AND disabled_at IS NULL} )->array->[0] };
+    my $solo = $registry->query( q{SELECT id FROM registry.offer_versions WHERE offer_id = ? AND published_at IS NOT NULL AND superseded_at IS NULL},
+        $Registry::PriceOps::PlatformTerms::SOLO_OFFER_ID )->array->[0];
+    my $held = Registry::DAO::Entitlement->accept( $registry,
+        { offer_version_id => $solo, payment_plan_id => 'revenue_share', holder_tenant_id => $tenant->id } );
+    my $info = run_sweep();
+    ok $info->{result}{reconciled}{copied} > 0 && $copies->() > 0, 'the sweep copies what the held right grants';
+    $held->end( $registry, 'refunded', 're_expiry_house' );
+    $info = run_sweep();
+    cmp_ok $info->{result}{reconciled}{disabled}, '>', 0, 'the sweep reports what it disabled';
+    is $copies->(), 0, 'no copy is left enabled';
 };
 
 subtest 'sweep covers registry and recurs' => sub {
