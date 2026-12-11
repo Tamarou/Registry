@@ -7,6 +7,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Carp          qw( croak );
     use Registry::DAO::Entitlement;
     use Registry::DAO::MeteringEvent;
+    use Registry::DAO::Workflow;
+
+    # What a refused start says, and what the gate shows (Registry.pm).
+    our $REFUSAL = 'This workflow is not included in your plan.';
 
     field $id :param      = 0;
     field $user_id :param = 0;
@@ -20,16 +24,41 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     sub table { 'workflow_runs' }
 
-    # Every run is a metered use (ADR step 9): recorded against the run right
-    # that admits its workflow, with who started it (staff, parent, operator or
-    # anonymous). started_by is not a column;
-    # runs no request starts (jobs, webhooks) are anonymous.
+    # Every run is a metered use of its author's run:<slug> (ADR 004): admitted only when Workflow->can_run
+    # finds a live right for the runner (this schema's tenant, and the person in $data->{runner_user_id},
+    # which is not a column: workflow_runs.user_id is a key into this schema's users, which an operator
+    # acting as the studio is not in), and recorded against the right it matched, labelled with the
+    # workflow, its provenance and who started it (staff, parent, operator or anonymous). started_by is not
+    # a column; runs no request starts are anonymous (jobs such as AttendanceCheck) or system (webhooks).
+    # Two starts at the last allowance unit must admit one: the check and the record sit under advisory
+    # locks on the runner's tenant and, when there is one, person, each with the slug. Whichever right
+    # can_run matches belongs to one of those two holders, so the matched right never needs re-locking.
+    # A run the server starts in reaction to Stripe or an internal event passes system => 1: it always
+    # proceeds, is labelled started_by system and is metered against the instance's right with no audience
+    # restriction (or none: reason no_entitlement). No request reaches this: the controller strips the key,
+    # and started_by 'system' is not accepted.
     sub create ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $system     = delete $data->{system};
         my $started_by = delete $data->{started_by} // 'anonymous';
         croak "started_by must be staff, parent, operator or anonymous, not '$started_by'"
             unless grep { $_ eq $started_by } qw( staff parent operator anonymous );
+        my $person = delete $data->{runner_user_id};
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+
+        my $workflow = Registry::DAO::Workflow->find( $db, { id => $data->{workflow_id} } )
+            or croak "no workflow $data->{workflow_id}";
+        my $tenant = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array
+            // croak 'no tenant has the current schema as its slug';
+        my $slug = $workflow->slug;
+        Registry::DAO::MeteringEvent->lock_for( $db, "can_run:tenant:$tenant->[0]:$slug" );
+        Registry::DAO::MeteringEvent->lock_for( $db, "can_run:user:$person:$slug" ) if $person;
+        my ( $right, $schema ) = Registry::DAO::Workflow->can_run( $db, $workflow,
+            { tenant_id => $tenant->[0], user_id => $person, ( $system ? ( system => 1 ) : () ),
+              started_by => $started_by } );
+        Registry::DAO::WorkflowRun::NotIncluded->throw($REFUSAL) unless $right || $system;
+        $schema = $workflow->authored_by unless $right;
+        $started_by = 'system' if $system;
 
         # Handle JSON fields like data
         for my $field (qw(data)) {
@@ -37,27 +66,17 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             $data->{$field} = { -json => $data->{$field} };
         }
 
-        my $run  = $class->SUPER::create( $db, $data );
-        my $slug = $db->select( 'workflows', 'slug', { id => $run->workflow_id } )->array->[0];
+        my $run = $class->SUPER::create( $db, $data );
         Registry::DAO::MeteringEvent->record( $db, {
-            meter_key   => 'workflow_runs',
-            resource    => $class->_run_right( $db, $slug ),
-            source_kind => 'workflow_run',
-            source_id   => $run->id,
-            labels      => { workflow => $slug, started_by => $started_by },
-        } );
+            meter_key      => 'workflow_runs',
+            resource       => "run:$slug",
+            source_kind    => 'workflow_run',
+            source_id      => $run->id,
+            ( $right ? ( entitlement_id => $right->id ) : ( unattributed => 1 ) ),
+            labels         => { workflow => $slug, provenance => $schema, started_by => $started_by },
+        }, schema => $schema );
         $tx->commit if $tx;
         return $run;
-    }
-
-    # The gate's order (tenant_may_run): the right to run $slug when this
-    # tenant holds it, else registry's own workflow's right, else the right to
-    # create workflows.
-    sub _run_right ( $class, $db, $slug ) {
-        my $tenant = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array;
-        return "run:$slug" if ( $tenant && Registry::DAO::Entitlement->may_run( $db, $tenant->[0], $slug ) )
-            || Registry::DAO::Entitlement->registry_has_workflow( $db, $slug );
-        return 'run:workflow-creation';
     }
 
     method id()   { $id }
@@ -264,3 +283,6 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         });
     }
 }
+
+# A start refused because the runner holds no live right to the workflow (or has spent it): the gate renders it as a page.
+package Registry::DAO::WorkflowRun::NotIncluded { use Mojo::Base 'Registry::DAO::Entitlement::Refused' }

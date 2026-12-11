@@ -7,6 +7,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO;
 use Registry::DAO::Workflow;
@@ -22,6 +23,7 @@ my $db      = $dao->db;    # the registry schema: the platform tenant's own
 
 sub workflow_with ( $db, $slug, $class ) {
     my $wf = Registry::DAO::Workflow->create( $db, { name => $slug, slug => $slug, description => $slug } );
+    own_run_right( $db, $wf );
     my $row = Registry::DAO::WorkflowStep->create( $db, {
         workflow_id => $wf->id, slug => 'step', class => $class, description => 'step' } );
     $wf->update( $db, { first_step => 'step' }, { id => $wf->id } );

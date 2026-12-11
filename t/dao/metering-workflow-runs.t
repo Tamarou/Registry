@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Tests that every workflow run is a metered use, recorded against the run right that admits it.
-# ABOUTME: Pins the labels (workflow, started_by), the closed started_by vocabulary and the no_resource fallback.
+# ABOUTME: Pins the labels (workflow, provenance, started_by), the closed started_by vocabulary and the refusal of a run nothing grants.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -41,19 +41,21 @@ subtest 'a run is recorded against the run right that admits it' => sub {
     is $e->{meter_key}, 'workflow_runs', 'of the workflow_runs meter';
     is $e->{holder_tenant_id}, $tenant->id, 'held by the studio';
     is $e->{entitlement_id}, $solo->{entitlement}->id, 'against the Solo entitlement';
-    is_deeply $e->{labels}, { workflow => 'session-checkout', started_by => 'parent', counts_toward_allowance => JSON::PP::false }, 'labelled';
+    is_deeply $e->{labels}, { workflow => 'session-checkout', provenance => 'registry', started_by => 'parent', counts_toward_allowance => JSON::PP::false }, 'labelled, with its author';
     ok !exists $run->data->{started_by}, 'started_by is not stored on the run';
     is scalar $tdb->select( 'workflow_runs', 'id', { id => $run->id } )->rows, 1, 'and the run exists';
 };
 
-subtest 'a tenant-written workflow counts under run:workflow-creation' => sub {
-    ok !Registry::DAO::Entitlement->registry_has_workflow( $db, 'my-own-flow' ), 'registry does not have it';
+subtest 'a tenant-written workflow counts under its own run right, in its own ledger' => sub {
     my $own = Registry::DAO::Workflow->create( $tdb, { slug => 'my-own-flow', name => 'Mine', description => 'tenant written' } );
+    my $right = Registry::DAO::Workflow->grant_own_run_right( $tdb, $tenant, $own );
     my $run = $own->new_run($tdb);
-    my ($e) = $events->($run)->@*;
-    is $e->{resource_name}, 'run:workflow-creation', 'under the creation right';
-    is_deeply $e->{labels}, { workflow => 'my-own-flow', started_by => 'anonymous', counts_toward_allowance => JSON::PP::false }, 'labelled with its own slug';
-    ok Registry::DAO::Entitlement->registry_has_workflow( $db, "  Session-Checkout " ), 'the registry test is trimmed and case-folded';
+    my $e = $tdb->query( q{SELECT e.*, r.name AS resource_name FROM metering_events e JOIN resources r ON r.id = e.resource_id
+                            WHERE e.source_id = ?}, $run->id )->expand->hash;
+    is $e->{resource_name}, 'run:my-own-flow', 'on its own resource, not workflow-creation';
+    is $e->{entitlement_id}, $right->id, 'against its own entitlement';
+    is_deeply $e->{labels}, { workflow => 'my-own-flow', provenance => 'runstudio', started_by => 'anonymous', counts_toward_allowance => JSON::PP::false }, 'labelled with its author';
+    is scalar $events->($run)->@*, 0, 'and nothing in registry\'s ledger';
 };
 
 subtest 'a run from a job is anonymous' => sub {
@@ -69,24 +71,21 @@ subtest 'an unknown started_by is refused' => sub {
     is $tdb->query('SELECT count(*) FROM workflow_runs')->array->[0], $runs, 'and no run';
 };
 
-subtest 'a workflow with no run resource records no_resource and still runs' => sub {
-    # Registry grants every one of its workflows a run right at import, so the
-    # fixture is a studio's workflow whose slug only differs in case: registry's
-    # by the trimmed, case-folded test, but with no `run:SESSION-CHECKOUT` resource.
+subtest 'a workflow nothing grants a right to is refused, with no run and no event' => sub {
+    # A studio's own workflow whose slug only differs in case from registry's: it is the studio's, and the
+    # studio holds no `run:SESSION-CHECKOUT` right.
     my $fixture = Registry::DAO::Workflow->create( $tdb, { slug => 'SESSION-CHECKOUT', name => 'Shouting', description => 'x' } );
-    my $run;
-    lives_ok { $run = $fixture->new_run($tdb) } 'the run is created';
-    my ($e) = $events->($run)->@*;
-    is $e->{reason}, 'no_resource', 'recorded with no_resource';
-    is $e->{entitlement_id}, undef, 'against nothing';
+    my $runs    = $tdb->query('SELECT count(*) FROM workflow_runs')->array->[0];
+    throws_ok { $fixture->new_run($tdb) } 'Registry::DAO::Entitlement::Refused', 'refused';
+    is $tdb->query('SELECT count(*) FROM workflow_runs')->array->[0], $runs, 'no run';
+    is $tdb->query(q{SELECT count(*) FROM metering_events WHERE labels->>'workflow' = 'SESSION-CHECKOUT'})->array->[0], 0, 'no event';
 };
 
-subtest 'a run right the studio holds is used even when registry has no such workflow' => sub {
+subtest 'a right the studio holds from registry runs a copy registry no longer ships' => sub {
     grant_in_schema( $dao, 'registry', $tenant->id, 'run:held-retired' );
-    ok !Registry::DAO::Entitlement->registry_has_workflow( $db, 'held-retired' ), 'registry has no such workflow';
-    my $own = Registry::DAO::Workflow->create( $tdb, { slug => 'held-retired', name => 'Held', description => 'x' } );
-    my ($e) = $events->( $own->new_run($tdb) )->@*;
-    is $e->{resource_name}, 'run:held-retired', 'the held right, not workflow-creation';
+    my $copy = Registry::DAO::Workflow->create( $tdb, { slug => 'held-retired', name => 'Held', description => 'x', authored_by => 'registry' } );
+    my ($e) = $events->( $copy->new_run($tdb) )->@*;
+    is $e->{resource_name}, 'run:held-retired', 'the held right';
     ok $e->{entitlement_id}, 'granted by it';
 };
 

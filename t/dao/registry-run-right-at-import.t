@@ -31,18 +31,18 @@ sub registry_right ($slug) {
 
 subtest 'an imported workflow gives registry its run right' => sub {
     import_flow('imported-flow');
-    ok Registry::DAO::Entitlement->may_run( $db, $registry->id, 'imported-flow' ), 'registry may run it';
+    ok Registry::DAO::Tenant->holds( $db, $registry->id, "run:" . 'imported-flow' ), 'registry may run it';
 };
 
 subtest 're-importing a workflow whose run right ended skips cleanly' => sub {
     import_flow('ended-flow');
     registry_right('ended-flow')->end( $db, 'expired', 'run right ended by hand' );
-    ok !Registry::DAO::Entitlement->may_run( $db, $registry->id, 'ended-flow' ), 'the right has ended';
+    ok !Registry::DAO::Tenant->holds( $db, $registry->id, "run:" . 'ended-flow' ), 'the right has ended';
 
     $db->delete( 'workflows', { slug => 'ended-flow' } );
     ok eval { import_flow('ended-flow'); 1 }, 'the re-import is not aborted' or diag $@;
     ok $dao->find( 'Registry::DAO::Workflow', { slug => 'ended-flow' } ), 'the workflow is imported';
-    ok !Registry::DAO::Entitlement->may_run( $db, $registry->id, 'ended-flow' ), 'the ended right is not revived';
+    ok !Registry::DAO::Tenant->holds( $db, $registry->id, "run:" . 'ended-flow' ), 'the ended right is not revived';
 };
 
 done_testing;

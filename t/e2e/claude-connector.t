@@ -33,7 +33,7 @@ $ENV{DB_URL} = $test_db->uri;
 # Setup, behind the HTTP surface: Jordan is the admin of a studio with a booking, a request waiting for her, a waiting child and an event today.
 my $p      = connector_tenant( $dao, 'sacp' );
 my $jordan = $p->{admin};
-import_all_workflows( $dao->connect_schema('sacp') );    # the dashboard is a workflow, which the studio may run once it has taken Solo
+import_all_workflows( $dao->connect_schema('sacp'), rights => 0 );    # the dashboard is a workflow, which the studio may run once it has taken Solo
 accept_solo( $dao, $p->{tenant} );
 {
     my $db      = $dao->connect_schema('sacp')->db;

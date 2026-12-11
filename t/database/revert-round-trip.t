@@ -97,6 +97,9 @@ my @CHANGES = qw(
     entitlement-integrity-guards
     entitlement-schedule-kinds-listed
     registry-resource-names-unique
+    workflow-provenance
+    own-workflow-run-rights
+    metering-events-holder-in-registry
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
@@ -162,7 +165,7 @@ my $sqitch = App::Sqitch->new();
 # that introduced it.  Verified against live Postgres -- clone_schema('default')
 # succeeds and pg_dump renders it "default".enrollments, so the quoted assertion
 # below matches.
-my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user all any current_timestamp localtimestamp current_role );
+my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user all any current_timestamp localtimestamp current_role intersect from current_catalog );
 @CHANGES <= @SLUGS
     or die sprintf 'revert-round-trip needs one reserved-word slug per change: %d changes, %d slugs',
         scalar @CHANGES, scalar @SLUGS;
@@ -191,6 +194,12 @@ for my $change (@CHANGES) {
         $db->query('INSERT INTO registry.tenants (name, slug) VALUES (?, ?)',
             "Round Trip $n", $slug);
         $db->query('SELECT registry.clone_schema(?)', $slug);
+
+        # Tenants cloned at earlier legs hold older copies of registry's functions. A change that
+        # ends with sync_tenant_code brings them current on deploy and again on revert, so compare
+        # from the same footing: every tenant synced before the baseline dump.
+        $db->query('SELECT registry.sync_tenant_code()')
+            if $db->query(q{SELECT to_regproc('registry.sync_tenant_code') IS NOT NULL})->array->[0];
 
         # Quoted, because pg_dump renders a reserved-word schema as
         # "order".enrollments -- an unquoted /\Qorder\E\./ matches nothing and

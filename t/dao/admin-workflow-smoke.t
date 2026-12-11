@@ -6,6 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -74,6 +75,7 @@ subtest 'Program Creation: ProgramTypeSelection step' => sub {
         description => 'Smoke test',
         first_step => 'program-type-selection',
     });
+    own_run_right( $db, $workflow );
 
     $workflow->add_step($db, { slug => 'program-type-selection', description => 'Select type',
         class => 'Registry::DAO::WorkflowSteps::ProgramTypeSelection' });
@@ -231,6 +233,7 @@ subtest 'Location Assignment: SelectProgram step' => sub {
         description => 'Smoke test',
         first_step  => 'select-program',
     });
+    own_run_right( $db, $workflow );
 
     $workflow->add_step($db, { slug => 'select-program', description => 'Select program',
         class => 'Registry::DAO::WorkflowSteps::SelectProgram' });

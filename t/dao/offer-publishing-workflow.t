@@ -12,7 +12,7 @@ use POSIX ();
 use Test::Registry::DB;
 use Test::Registry::SoloVersion qw( solo_current_id );
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer platform_solo_offer_version_id );
+use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer platform_solo_offer_version_id own_run_right );
 use Registry::DAO;
 use Registry::DAO::Workflow;
 use Registry::DAO::Offer;
@@ -108,6 +108,7 @@ sub ghost_run ($name) {
     state $own = do {
         my $w = Registry::DAO::Workflow->create( $tdb,
             { slug => 'admin-own-publish', name => 'Admin own publish', description => 'composed by an admin' } );
+        own_run_right( $tdb, $w );
         $w->add_step( $tdb, { slug => 'publish', description => 'publish',
             class => 'Registry::DAO::WorkflowSteps::PublishOfferVersion' } );
         $w;
@@ -312,6 +313,9 @@ subtest 'staff run publishes nothing' => sub {
     # step into a workflow of their own and hand it whatever run data they like.
     my $own = Registry::DAO::Workflow->create( $tdb,
         { slug => 'staff-own-publish', name => 'Staff own publish', description => 'composed by staff' } );
+    own_run_right( $tdb, $own );
+    # The run right is a resource and an offer of its own; the count is of what the steps make.
+    $before = published_count();
     $own->add_step( $tdb, { slug => 'publish', description => 'publish',
         class => 'Registry::DAO::WorkflowSteps::PublishOfferVersion' } );
     my $run = $own->new_run( $tdb, { data => {

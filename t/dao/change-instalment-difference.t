@@ -10,6 +10,7 @@ use Test::More;
 use Mojo::Promise;
 use DateTime;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Offers qw( instalment_plan );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Sessions qw( make_session session_offer );
@@ -88,6 +89,7 @@ my ( %SCHEDULE, @updates, @refunds, @cancels );
 
 my $workflow = Registry::DAO::Workflow->create( $studio,
     { slug => 'change-instalment-test', name => 'Change instalments test', description => 'instalment differences under test' } );
+own_run_right( $studio, $workflow );
 $workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],

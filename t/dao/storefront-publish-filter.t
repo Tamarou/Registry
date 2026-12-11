@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Helpers qw( days_from_now own_run_right );
 use Test::Registry::Sessions qw(make_session session_offer);
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -57,6 +57,7 @@ my $workflow = Registry::DAO::Workflow->create($tdb_conn, {
     name => 'Filter Test Workflow', slug => 'storefront_filter_test',
     description => 'Smoke test', first_step => 'program-listing',
 });
+own_run_right( $tdb_conn, $workflow );
 $workflow->add_step($tdb_conn, {
     slug => 'program-listing', description => 'Browse',
     class => 'Registry::DAO::WorkflowSteps::ProgramListing',

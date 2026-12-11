@@ -72,7 +72,7 @@ subtest 'a studio signing up holds the in-studio run rights and copies' => sub {
     ok $solo, 'signup offers a current Solo version';
     is_deeply held($studio), [$solo], 'the new studio holds Solo\'s current version';
     for my $slug (@IN_STUDIO) {
-        ok Registry::DAO::Entitlement->may_run( $db, $studio->id, $slug ), "it holds the run right to $slug";
+        ok Registry::DAO::Tenant->holds( $db, $studio->id, "run:" . $slug ), "it holds the run right to $slug";
         is_deeply steps( 'clay_new', $slug ), steps( 'registry', $slug ), "and a copy of $slug with its steps";
     }
 };
@@ -106,8 +106,8 @@ subtest 'a version listing only the in-studio workflows grants only those' => su
         { offer_version_id => $some->id, payment_plan_id => 'share' } );
 
     is_deeply workflows_in('in_studio_only'), [@IN_STUDIO], 'the tenant holds copies of the in-studio workflows alone';
-    ok( Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "it may run $_" ) for @IN_STUDIO;
-    ok( !Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "but not $_, which registry holds too" )
+    ok( Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . $_ ), "it may run $_" ) for @IN_STUDIO;
+    ok( !Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . $_ ), "but not $_, which registry holds too" )
         for qw( session-setup program-setup tenant-storefront admin-dashboard );
 };
 
@@ -171,7 +171,7 @@ sub entitlements_of ($tenant) {
 subtest 'unaccepted tenant cannot run in studio workflows' => sub {
     my $tenant = bare_tenant('never_accepted');
     ok scalar( grep { steps( 'registry', $_ ) } @IN_STUDIO ) == @IN_STUDIO, 'registry holds every in-studio workflow';
-    ok( !Registry::DAO::Entitlement->may_run( $db, $tenant->id, $_ ), "it holds no run right to $_" ) for @IN_STUDIO;
+    ok( !Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . $_ ), "it holds no run right to $_" ) for @IN_STUDIO;
     is_deeply workflows_in('never_accepted'), [], 'and no copy of any workflow';
     my $t = client();
     for my $path (qw( /in-studio-class-setup /in-studio-booking )) {
@@ -217,7 +217,7 @@ subtest 'acceptance by one tenant gives another nothing' => sub {
     my ( $held, $copies ) = ( entitlements_of($studio), definitions('clay_new') );
     sign_up('clay_other');
     is entitlements_of($bystander), 0, 'a tenant that did not accept holds nothing';
-    ok( !Registry::DAO::Entitlement->may_run( $db, $bystander->id, $_ ), "and may not run $_" ) for @IN_STUDIO;
+    ok( !Registry::DAO::Tenant->holds( $db, $bystander->id, "run:" . $_ ), "and may not run $_" ) for @IN_STUDIO;
     is_deeply workflows_in('bystander'), [], 'nor holds any copy';
     is entitlements_of($studio), $held, 'another studio that accepted earlier gains no entitlement';
     is_deeply definitions('clay_new'), $copies, 'and no copy';

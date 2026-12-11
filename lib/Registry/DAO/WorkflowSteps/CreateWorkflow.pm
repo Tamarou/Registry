@@ -5,6 +5,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::CreateWorkflow :isa(Registry::DAO::WorkflowStep) {
 
 use Registry::DAO::Workflow;
+use Registry::DAO::Tenant;
 use Carp qw(croak);
 
     method process ( $db, $, $run = undef ) {
@@ -30,6 +31,12 @@ use Carp qw(croak);
         # per-user roles. Without an entry the gate would refuse it to all.
         my ($authoring) = $self->workflow($db);
 
+        # The tenant authoring is the one whose schema this runs in. All of it
+        # is one transaction (or the caller's), so a refused run right leaves
+        # no workflow.
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $author = $db->query('SELECT current_schema()')->array->[0];
+
         # Create the new workflow
         my $new_workflow = Registry::DAO::Workflow->create(
             $db,
@@ -38,8 +45,17 @@ use Carp qw(croak);
                 slug        => $data->{slug},
                 description => $data->{description} // '',
                 roles       => $authoring->roles,
+                authored_by => $author,
             }
         );
+
+        # registry's own run right to what it authors is written by the
+        # trigger on its workflows; a tenant's is its own, written here.
+        if ( $author ne 'registry' ) {
+            my $tenant = Registry::DAO::Tenant->find( $db, { slug => $author } )
+              or croak "No tenant $author to hold the run right";
+            Registry::DAO::Workflow->grant_own_run_right( $db, $tenant, $new_workflow );
+        }
 
         # Handle steps
         my $steps = $data->{steps};
@@ -110,6 +126,8 @@ use Carp qw(croak);
             push @$workflows, $new_workflow->id;
             $continuation->update_data( $db, { workflows => $workflows } );
         }
+
+        $tx->commit if $tx;
 
         return {
             workflow => $new_workflow->id,

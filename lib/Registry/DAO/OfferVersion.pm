@@ -276,6 +276,14 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         }
     }
 
+    # Who an instance-held run right covers: a non-empty list of distinct staff, parent or anonymous.
+    sub _check_run_audience ($audience) {
+        my %seen;
+        croak 'run_audience must be a non-empty list of staff, parent or anonymous'
+            unless ref $audience eq 'ARRAY' && @$audience
+                && !grep { !defined $_ || ref $_ || !/\A(?:staff|parent|anonymous)\z/ || $seen{$_}++ } @$audience;
+    }
+
     # A holder allowance: { resource, labels?, units, lifted_by? }, the shape
     # registry.metering_limits_ok checks, and its lifting conditions known.
     sub _check_allowances ($allowances) {
@@ -303,6 +311,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         croak 'policies must be an object' unless ref $policies eq 'HASH';
         for my $name ( sort keys %$policies ) {
             _check_allowances( $policies->{$name} ), next if $name eq 'allowances';
+            _check_run_audience( $policies->{$name} ), next if $name eq 'run_audience';
             my $kinds  = $POLICY{$name} or croak "unknown policy '$name'";
             my $policy = $policies->{$name};
             croak "$name policy must be an object" unless ref $policy eq 'HASH';

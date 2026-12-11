@@ -9,6 +9,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Mojo;
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -47,6 +48,7 @@ sub workflow ( $db, @steps ) {
     $wf_n++;
     my $wf = Registry::DAO::Workflow->create( $db, {
         name => "CWR $wf_n", slug => "cwr-$wf_n-$$", description => 'driver test' } );
+    own_run_right( $db, $wf );
     for my $s (@steps) {
         my ( $slug, $class, $outcome ) = @$s;
         $wf->add_step( $db, {

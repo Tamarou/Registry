@@ -10,6 +10,9 @@ our @EXPORT_OK = qw( make_session session_offer cart_run add_cart_line cart_at_h
 
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::Helpers qw( as_platform_copy );
+use Mojo::File;
+use Registry::DAO::Workflow;
 use Registry::DAO::Resource;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
@@ -85,9 +88,10 @@ sub book_child ( $db, $session, $version, $payer_id, $child_id ) {
 # payer is $payer_id with @child_ids chosen, and its cart step. Imports the
 # workflow into $dao's schema.
 sub cart_run ( $dao, $payer_id, @child_ids ) {
-    $dao->import_workflows( ['workflows/session-checkout.yml'] );
     my $db       = $dao->db;
-    my $workflow = $dao->find( Workflow => { slug => 'session-checkout' } );
+    my $workflow = $dao->find( Workflow => { slug => 'session-checkout' } )
+        // Registry::DAO::Workflow->from_yaml( $dao, Mojo::File->new('workflows/session-checkout.yml')->slurp );
+    $workflow = as_platform_copy( $dao, $workflow );    # in a studio's schema it is registry's workflow, copied
     my $run      = $workflow->new_run($db);
     $run->update_data( $db, { user_id => $payer_id, selected_child_ids => \@child_ids } );
     return ( $run, $workflow->get_step( $db, { slug => 'cart' } ) );

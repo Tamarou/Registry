@@ -11,6 +11,7 @@ use App::Sqitch;
 use Test::Registry::Postgres;
 use Mojo::Pg;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Tenant;
 use experimental 'signatures';
 
 my $CHANGE   = 'solo-grants-session-workflows';
@@ -80,7 +81,7 @@ subtest 'a tenant holding v2 is moved to v3 on identical terms' => sub {
     my ( $pg, $db ) = at_parent();
     my $v2 = solo_current($db);
     my ( $tenant_id, $old_id ) = tenant_holding( $db, $v2->{id}, 'holds_v2' );
-    ok !Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'session-checkout' ), 'v2 grants no session-checkout';
+    ok !Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'session-checkout' ), 'v2 grants no session-checkout';
 
     lives_ok { deploy($pg) } 'the deploy runs';
     my $v3  = solo_current($db);
@@ -94,8 +95,8 @@ subtest 'a tenant holding v2 is moved to v3 on identical terms' => sub {
     is $moved->{payment_plan_id},  'revenue_share', 'on the same plan';
     is $moved->{terms_version},    '2026-11-01',    'under the terms version it agreed to';
     ok $moved->{from_end}, 'from the instant v2 ended';
-    ok Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'session-checkout' ), 'it may run session-checkout';
-    ok Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'in-studio-booking' ), 'and still v2\'s workflows';
+    ok Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'session-checkout' ), 'it may run session-checkout';
+    ok Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'in-studio-booking' ), 'and still v2\'s workflows';
     undef $db;
 };
 

@@ -77,17 +77,20 @@ the route rather than the URL (`/`, `/admin/dashboard`, the drop and transfer
 approvals, `/admin/templates`), and the callcc leg, which names its target
 workflow in another placeholder.
 
-It first asks whether the request's tenant may run the slug at all
-(`Registry::DAO::Entitlement->tenant_may_run`, below), whoever is asking. A
-tenant without the run right is refused 403 before any role is read: an
-admin, an anonymous visitor to a public workflow such as the storefront, a
-step POST on a run parked before the right ended, and a callcc into the slug
-all alike, and no run is created. The tenant is the one the request resolves
-to (`$c->tenant`), so a form `__tenant_slug`, an `X-As-Tenant` header or an
-`as-tenant` cookie naming another tenant borrows nothing. A lookup that
-errors refuses and is logged: the gate fails closed. The platform tenant
-`registry` passes the same way, by holding its own run rights, never by a
-slug check. `t/security/workflow-run-requires-entitlement.t` proves each case.
+It reads the workflow row in the request's schema, applies the role checks
+below, and then asks `Registry::DAO::Workflow->can_run`, which refuses a
+disabled (`disabled_at`) row, whether the runner holds a live right to
+`run:<slug>` from the workflow's author (see "Run rights", below). A runner
+without one is refused 403 ("This workflow is not included in your plan.")
+and no run is created. This holds for an admin, an anonymous visitor to a
+public workflow such as the storefront, a step POST on a run parked before the
+right ended, and a callcc into the slug alike. The tenant is the one the
+request resolves to (`$c->tenant`), so a form `__tenant_slug`, an
+`X-As-Tenant` header or an `as-tenant` cookie naming another tenant borrows
+nothing. A lookup that errors refuses and is logged: the gate fails closed.
+The platform tenant `registry` passes the same way, by holding its own run
+rights, never by a slug check. `t/security/workflow-run-requires-entitlement.t`
+proves each case.
 
 Then it reads the current tenant's own `workflows` row for the slug:
 
@@ -120,34 +123,40 @@ A tenant-chosen registration workflow (a project's `registration_workflow`
 metadata) stays reachable because its YAML carries the public mark, as
 `summer-camp-registration`'s does. A workflow a tenant writes through
 `workflow-creation` gets that authoring workflow's own roles. That is an
-inference, not a ruling: ADR 004(b) settles the tenant's entitlement to
-create workflows, not which users may run them. It fails closed, admitting
-no one the authoring workflow would not.
+inference, not a ruling: no ruling says which users may run a tenant's own
+workflow. It fails closed, admitting no one the authoring workflow would not.
 
-#### Run rights: what a tenant is entitled to run
+#### Run rights: what a runner is entitled to run
 
-Separately from roles, a tenant's right to run a workflow is an entitlement
-it holds from the platform tenant `registry` (PriceOps spec, "The platform
-tenant's offers"). Each workflow slug the platform offers is a resource named
-`run:<slug>`. The right to create workflows is `run:workflow-creation`, and it
-also covers running the workflows the tenant wrote (ADR 004, ruling (b)).
-The gate above requires them.
+Schemas are isolated sites. Each workflow row records its author in
+`authored_by` (`registry` is the platform), and running it is a metered use of
+the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
+[the schema-isolation design](../superpowers/specs/2026-12-10-schema-isolation-design.md)).
 
-- **Tenant-authored workflows.** perigrin's ruling (b) in ADR 004: "(a)
-  Create right covers run (Recommended)". A slug `registry` has no workflow
-  for is one the platform offers no run right to, so the tenant wrote it
-  (through `workflow-creation`, or a tenant-only slug kept by a divergence
-  ruling). `tenant_may_run` admits it when the tenant holds
-  `run:workflow-creation`. A copy of a slug `registry` does have always needs
-  that slug's own run right.
-
-- **The check.** `Registry::DAO::Entitlement->may_run($db, $tenant_id, $slug)`
-  answers from live rows through `Registry::DAO::Tenant->holds`. It is true
-  only when the tenant holds `run:$slug` in `registry`, in effect now (active,
-  its period covering now), under a single-resource version or a set version.
-  The name must match exactly, so a pattern, another case or a trailing space
-  answers false. A right a tenant records in its own schema grants nothing,
-  and neither does another tenant's right.
+- **The check.** `Registry::DAO::Workflow->can_run($db, $workflow, $runner)`
+  reads the author's schema, found from `authored_by`. It tries the person's
+  own right first, then the instance's right when the runner's `started_by`
+  (`staff`, `parent`, `anonymous`, `operator` or `system`, derived on the
+  server, never from the request; `operator` counts as staff for the audience
+  only) is in the version's `policies.run_audience` (absent means
+  everyone). The first right in effect now, with its `workflow_runs`
+  allowance not spent, wins and is returned as the matched entitlement.
+  `WorkflowRun->create` checks again under advisory locks on tenant and slug,
+  then (when there is a person) user and slug, tenant first, and records one `workflow_runs` event against that entitlement.
+  The name must match exactly.
+- **Tenant-authored workflows.** Authoring (`CreateWorkflow`) sets
+  `authored_by` to the tenant and creates, in its schema, the `run:<slug>`
+  resource, an internal offer whose version grants it with a $0 meter, and
+  the tenant's own entitlement. The `workflow-creation` right covers creating
+  only: losing it leaves the tenant's own workflows runnable.
+- **Runs the system starts** (the Stripe move webhook, the waitlist offer)
+  proceed without an audience check, and are metered as `started_by: system`.
+  The waitlist offer is made only when `can_run` passes for a parent at that
+  studio; otherwise the entry keeps waiting and no email is sent.
+- **Lapse.** `Registry::DAO::Tenant->reconcile_granted_workflows` (run by the
+  `expire_entitlements` job and when terms are accepted) sets `disabled_at` on
+  a registry-authored copy whose right the tenant no longer holds, and clears
+  it on renewal. Nothing is deleted.
 - **One at a time.** A holder holds at most one in-effect run right per
   workflow, whatever the payment plan. The `entitlement_one_run_right` trigger
   enforces this in `registry`, looking through set versions. An ended right

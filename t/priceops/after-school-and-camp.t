@@ -123,8 +123,8 @@ subtest 'sacp signs up holding the current solo and runs the seed' => sub {
     cmp_ok Registry::DAO::OfferVersion->find( $db, { id => $SOLO_CURRENT } )->version, '>=', 4, 'which is Solo v4 or later';
     is $held[0]->payment_plan_id, 'revenue_share', 'under its revenue-share plan';
     is Registry::PriceOps::PlatformTerms::platform_terms_for_tenant( $db, 'sacp' )->{fraction}, '0.025', 'at 2.5%';
-    ok( Registry::DAO::Entitlement->may_run( $db, $sacp->id, $_ ), "sacp may run $_" ) for @SESSION_WORKFLOWS;
-    ok( !Registry::DAO::Entitlement->may_run( $db, $sacp->id, $_ ), "and not the retired $_" ) for @RETIRED;
+    ok( Registry::DAO::Tenant->holds( $db, $sacp->id, "run:" . $_ ), "sacp may run $_" ) for @SESSION_WORKFLOWS;
+    ok( !Registry::DAO::Tenant->holds( $db, $sacp->id, "run:" . $_ ), "and not the retired $_" ) for @RETIRED;
     is $seeded, 0, 'the seed runs after signup';
     ok $studio, 'and gave sacp its studio';
 };

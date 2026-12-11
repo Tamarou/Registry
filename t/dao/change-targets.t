@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Change qw( paid_for );
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms instalment_plan );
@@ -73,6 +74,7 @@ sub ids (@things) { return [ sort map { ref $_ eq 'HASH' ? $_->{resource}->id : 
 
 my $workflow = Registry::DAO::Workflow->create( $studio,
     { slug => 'change-targets-test', name => 'Change targets test', description => 'change steps under test' } );
+own_run_right( $studio, $workflow );
 $workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],

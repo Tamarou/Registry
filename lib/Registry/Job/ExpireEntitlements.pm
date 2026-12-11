@@ -36,6 +36,15 @@ class Registry::Job::ExpireEntitlements {
                 push @skipped, { slug => $slug, error => $reason };
             }
         }
-        return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped, expired => \%expired, no_expiry => \%no_expiry } );
+        # Rights that just ended (registry's among them) disable the copies they granted; one pass covers every tenant.
+        my $reconciled;
+        try { $reconciled = Registry::DAO::Tenant->reconcile_granted_workflows( $app->dao('registry')->db ) }
+        catch ($e) {
+            ( my $reason = "$e" ) =~ s/\s+/ /g;
+            $app->log->error("expire_entitlements: reconciling granted workflows failed: $reason");
+        }
+        $app->log->error("expire_entitlements: reconcile failed for tenants @{ $reconciled->{failed} }") if $reconciled && @{ $reconciled->{failed} };
+        return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped, expired => \%expired, no_expiry => \%no_expiry,
+                               reconciled => $reconciled } );
     }
 }

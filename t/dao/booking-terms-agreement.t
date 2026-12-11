@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
 use Registry::DAO::Offer;
@@ -37,6 +38,7 @@ sub person () {
 sub run () {
     my $workflow = Registry::DAO::Workflow->create( $studio,
         { slug => 'book-' . ++$made, name => "Book $made", public => 1 } );
+    own_run_right( $studio, $workflow );
     return $workflow->new_run($studio);
 }
 

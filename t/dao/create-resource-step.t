@@ -9,7 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer );
+use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer own_run_right );
 use Test::Registry::Sessions qw( make_session );
 use Registry::DAO;
 use Registry::DAO::Workflow;
@@ -174,6 +174,9 @@ subtest 'staff run creates no resource' => sub {
     # into a workflow of their own.
     my $own = Registry::DAO::Workflow->create( $tdb,
         { slug => 'staff-own-resource', name => 'Staff own resource', description => 'composed by staff' } );
+    own_run_right( $tdb, $own );
+    # The run right is a resource and an offer of its own; the count is of what the steps make.
+    $before = resource_count();
     $own->add_step( $tdb, { slug => 'resource', description => 'resource',
         class => 'Registry::DAO::WorkflowSteps::CreateResource' } );
     my $composed = $own->new_run( $tdb, { data => { user => { id => $staff->id } } } );

@@ -11,6 +11,7 @@ use App::Sqitch;
 use Test::Registry::Postgres;
 use Mojo::Pg;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Tenant;
 use experimental 'signatures';
 
 my $CHANGE  = 'retire-old-workflows';
@@ -174,8 +175,8 @@ subtest 'a v3 holder holds v4' => sub {
     my ( $pg, $db ) = at_parent();
     my $v3 = solo_current($db);
     my ( $tenant_id, $old_id ) = tenant_holding( $db, $v3->{id}, 'holds_v3' );
-    ok Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'session-checkout' ), 'v3 grants session-checkout';
-    ok Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'summer-camp-registration' ), 'and the retired camp';
+    ok Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'session-checkout' ), 'v3 grants session-checkout';
+    ok Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'summer-camp-registration' ), 'and the retired camp';
 
     lives_ok { deploy($pg) } 'the deploy runs';
     my $v4  = solo_current($db);
@@ -189,8 +190,8 @@ subtest 'a v3 holder holds v4' => sub {
     is $moved->{payment_plan_id},  'revenue_share', 'on the same plan';
     is $moved->{terms_version},    '2026-11-01',    'under the terms version it agreed to';
     ok $moved->{from_end}, 'from the instant v3 ended';
-    ok Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'session-checkout' ), 'it may still run session-checkout';
-    ok !Registry::DAO::Entitlement->may_run( $db, $tenant_id, 'summer-camp-registration' ), 'and no longer the retired camp';
+    ok Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'session-checkout' ), 'it may still run session-checkout';
+    ok !Registry::DAO::Tenant->holds( $db, $tenant_id, "run:" . 'summer-camp-registration' ), 'and no longer the retired camp';
     undef $db;
 };
 

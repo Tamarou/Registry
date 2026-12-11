@@ -33,7 +33,7 @@ for my $tenant ([ ta => 'acct_x' ], [ tb => 'acct_tb' ]) {
     Test::Registry::Fixtures::create_tenant($dao->db, { name => "Tenant $slug", slug => $slug });
     $dao->db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = ?, stripe_charges_enabled = TRUE,
                       stripe_details_submitted = TRUE WHERE slug = ?}, $acct, $slug);
-    import_all_workflows( $dao->connect_schema($slug) );
+    import_all_workflows( $dao->connect_schema($slug), rights => 0 );
 }
 # Each accepts Solo, as signup does, at a stated 0%: its terms and its run rights.
 accept_solo_at( $dao->db, [qw( ta tb )], 0 );

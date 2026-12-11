@@ -30,14 +30,21 @@ The rulings this relies on are in
 
 ## 1. The rule
 
-A tenant runs a workflow only while it holds an **in-effect** entitlement, from
-`registry`, to the resource named `run:<slug>`. That is the workflow's run
-right. Nothing else counts:
+Schemas are isolated sites. Every workflow row records its author in
+`authored_by`, and running it is a metered use of the author's `run:<slug>`
+resource. A run starts only while the runner holds a live right to it from
+that author, in the author's schema (`Registry::DAO::Workflow->can_run`):
 
 - the name must match exactly (no pattern, other case or trailing space);
 - the entitlement must be active and its period must cover now;
-- it must be recorded in `registry`. A right a tenant records in its own
-  schema grants nothing, and neither does another tenant's.
+- any `workflow_runs` allowance on its version must not be spent;
+- a signed-in person's own right is tried first, then the instance's, which
+  covers only the runners its version's `run_audience` names (absent means
+  everyone).
+
+For a platform workflow the author is `registry`, so the right is the one a
+studio gets through Solo. For a workflow a studio wrote, the author is the
+studio, and it holds its own default $0 right (section 2).
 
 The right may come from a single-resource offer version or from a version
 that buys a set of resources, as Solo v2 does.
@@ -108,19 +115,22 @@ the whole accept rolls back.
 
 ### Workflows a tenant writes
 
-A workflow the tenant wrote through `workflow-creation` was not bought, so it
-has no run right of its own. Per ADR 004 ruling (b), "Create right covers
-run": the gate admits it while the tenant holds `run:workflow-creation`.
+A workflow the tenant wrote through `workflow-creation` is its own: its
+`authored_by` is the tenant. Authoring creates, in the tenant's schema, a
+`run:<slug>` resource, a default internal offer at $0 per run and the tenant's
+own entitlement to it, so `can_run` finds a right from the author, as for any
+workflow. The `workflow-creation` right is only the right to run Workflow
+Builder: a tenant that loses it keeps running what it wrote.
 
-The gate counts a slug as the tenant's own only when `registry` has no
-workflow of that slug. The comparison ignores case and surrounding spaces. A
-copy of a slug `registry` does have always needs that slug's own run right,
-whatever the tenant has edited in it.
+To charge parents per run, the tenant publishes a new version of that offer
+with `run_audience: ["staff"]`, ends its entitlement on the old version, and
+takes one on the new version. It is data, not code.
 
 A written workflow gets the roles of `workflow-creation` itself (admin and
 staff), and it cannot be marked public.
 
-The storefront (section 3) never falls back on the create right.
+The storefront (section 3) is the first of its two workflows that is present,
+enabled and passes `can_run`.
 
 ## 3. Why a workflow URL answers 403 or 404
 
@@ -139,15 +149,8 @@ gate asks the questions in this order, and the first "no" decides.
 1. **Is there anything at that slug?** A slug with no workflow row in this
    tenant's schema and no `<slug>/index` template is a **404**, before the
    gate runs.
-2. **Does the tenant hold the run right?** If the request's tenant does not
-   hold `run:<slug>` in effect (section 1), and the slug is not one it wrote
-   under `run:workflow-creation` (section 2), the answer is **403** for
-   everyone. That includes admins, anonymous visitors to a public workflow,
-   and a step POST on a run started before the right ended.
-   - The tenant is the one the host resolves to. A form field, header or
-     cookie naming another tenant borrows nothing.
-   - If the lookup itself fails, the answer is also 403, and the error is
-     logged: the gate fails closed.
+2. **Is it enabled?** A row with `disabled_at` set (a platform copy whose
+   right lapsed) is refused **403** for everyone.
 3. **Does the tenant's own copy say who may run it?** The gate reads the
    workflow row in this tenant's schema, never `registry`'s.
    - If the row has the public mark, anyone is admitted.
@@ -160,21 +163,33 @@ gate asks the questions in this order, and the first "no" decides.
    - An anonymous visitor is sent to `/auth/login`. A request that asks for
      JSON or sends `X-Requested-With` gets a 401 instead.
    - A signed-in user with another role gets **403**.
+5. **Does the runner hold the run right?** `can_run` must find a live right to
+   `run:<slug>` from the workflow's author (section 1), or the answer is
+   **403** for everyone, with "This workflow is not included in your plan."
+   That includes admins, anonymous visitors to a public workflow, and a step
+   POST on a run started before the right ended.
+   - The tenant is the one the host resolves to. A form field, header or
+     cookie naming another tenant borrows nothing.
+   - If the lookup itself fails, the answer is also 403, and the error is
+     logged: the gate fails closed.
 
-Two more cases answer 404:
+Two more cases:
 
 - A step URL whose run does not belong to that workflow in this tenant is a
   **404**. A run of an admin-only workflow cannot be continued through a
   public slug.
 - At `/`, the storefront is the first of `registry-storefront` and
-  `tenant-storefront` that the tenant holds an **explicit** run right to.
-  `registry` holds both and gets `registry-storefront`. A studio holds
-  `tenant-storefront` through Solo. A tenant holding neither gets a **404**
-  at `/`.
+  `tenant-storefront` that is present and enabled in the schema and passes
+  `can_run` for the tenant. `registry` gets `registry-storefront`. A studio
+  holds `tenant-storefront` through Solo. A tenant with neither gets the
+  403 refusal page at `/`.
 
 Runs no person is waiting on are not gated. The `continue_workflow_run`
 Minion job, and the Stripe Connect webhook, drive a run without passing
-through these routes, and the job does not re-check run rights. Neither does
+through these routes, and the job does not re-check run rights. A run the
+system starts (the Stripe move webhook, the waitlist offer) proceeds without
+an audience check and is metered as `started_by: system`; the waitlist offer
+is made only when a parent could run `session-checkout` at that studio. Neither does
 a workflow that a step starts internally: the entry to the outer workflow is
 its only gate.
 

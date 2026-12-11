@@ -12,6 +12,8 @@ use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now );
 use Test::Registry::Sessions qw( make_session session_offer cart_run add_cart_line );
 use Registry::DAO::Entitlement;
+use Registry::DAO::MeteringEvent;
+use Test::Registry::Metering qw( events_for );
 use Registry::DAO::FamilyMember;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::WorkflowRun;
@@ -127,6 +129,21 @@ subtest 'a family that let its offer lapse cannot take the seat the next child w
     my $late = add_cart_line( $db, $run, $cart, family_member_id => $first->id, resource_id => $s->id, choice => $price->id . '/pay' );
     like $late->{errors}[0], qr/is full/, 'the old link is refused';
     is $s->free_units($db), 0, 'and the seat is still the next child\'s';
+};
+
+subtest 'the waitlist offer is a system run, metered started_by system against the studio\'s right' => sub {
+    my ( $s, $price, $booking ) = freed_session();
+    my $child = a_child($parent);
+    waiting( $s, $child );
+    $booking->end( $db, 'refunded', 're_hold_sys' );
+    my $me = $db->query(q{SELECT id FROM registry.tenants WHERE slug = current_schema()})->array->[0];
+    my $right = Registry::DAO::MeteringEvent->entitlement_for( $db, $me, 'run:session-checkout', 'workflow_runs', schema => 'registry' );
+    ok $right, 'the studio holds a live right to run session-checkout';
+    my $offered = $WAIT->offer_next( $db, $s->id );
+    is $offered->family_member_id, $child->id, 'the offer was made';
+    my ($ev) = @{ events_for( $db, source_kind => 'workflow_run', source_id => $offered->workflow_run_id ) };
+    is $ev->{labels}{started_by}, 'system', 'started_by system';
+    is $ev->{entitlement_id}, $right->id, 'against the studio\'s right';
 };
 
 done_testing;

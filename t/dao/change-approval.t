@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Mojo::Promise;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Change qw( paid_for );
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Test::Registry::Mojo;
@@ -92,6 +93,7 @@ my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED, $REFUND_FAILS );
 # The change workflow as entitlement-change.yml orders it, and the admin's decision workflow, in the studio.
 sub make_workflow ( $slug, @steps ) {
     my $wf = Registry::DAO::Workflow->create( $studio, { slug => $slug, name => $slug, description => "$slug under test" } );
+    own_run_right( $studio, $wf );
     $wf->add_step( $studio, { slug => $_->[0], class => $_->[1] eq 'WorkflowStep' ? 'Registry::DAO::WorkflowStep' : "Registry::DAO::WorkflowSteps::$_->[1]" } ) for @steps;
     return $wf;
 }

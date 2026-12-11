@@ -6,6 +6,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     no warnings 'experimental::builtin';
     use Mojo::JSON qw(decode_json);
     use Carp qw(croak);
+    use Registry::DAO::Resource;
+    use Registry::DAO::Offer;
+    use Registry::DAO::Entitlement;
 
 
     field $id :param :reader;
@@ -19,12 +22,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     field $roles :param :reader = undef;
     field $public :param :reader = 0;
 
+    # The tenant slug that wrote it ('registry' is the platform), and when it was switched off.
+    field $authored_by :param :reader;
+    field $disabled_at :param :reader = undef;
+
     sub table { 'workflows' }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,
     # first_step, roles and public (Registry::WorkflowDivergence).
     sub rows_in_schema ( $class, $db, $schema ) {
-        return $db->query("SELECT id, slug, first_step, roles, public FROM $schema.workflows")->hashes->each;
+        return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
     # Every workflow step in $schema (already quoted), by slug, as rows with
@@ -46,6 +53,88 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
           $db->insert( $class->table, $data, { returning => '*' } )->hash->%*;
 
         return $class->new(%data);
+    }
+
+    # $tenant's own right to run $workflow, written in the schema $db is on:
+    # the run:<slug> resource, an offer "<name>, internal use" with one
+    # published $0 version that buys it (and meters workflow_runs at 0), and
+    # the tenant's open-ended entitlement (an unbounded resource has no units to grant) to that version. Joins the caller's
+    # transaction.
+    sub grant_own_run_right ( $class, $db, $tenant, $workflow ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $slug = $workflow->slug;
+        croak "A workflow named $slug already has a run right here"
+          if $db->select( 'resources', 'id', { name => "run:$slug" } )->rows;
+
+        my $tx       = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $resource = Registry::DAO::Resource->create( $db, { name => "run:$slug", kind => 'unbounded' } );
+        my $version  = Registry::DAO::Offer->create( $db, { name => $workflow->name . ', internal use' } )->draft( $db, {
+            resource_id          => $resource->id,
+            price_cents          => 0,
+            units_per_acceptance => 1,
+            per_booking_cap      => 1,
+            conditions           => [ { kind => 'holder_is_offerer' } ],
+            payment_plans        => [ { id => 'one_time', kind => 'one_time' } ],
+            policies             => { refund => { kind => 'none' } },
+            meters               => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
+        } )->publish($db);
+        my $entitlement = Registry::DAO::Entitlement->create( $db, {
+            offer_version_id => $version->id,
+            payment_plan_id  => 'one_time',
+            holder_tenant_id => $tenant->id,
+            starts_at        => 'now',
+        } );
+        $tx->commit if $tx;
+        return $entitlement;
+    }
+
+    # May $runner ({ tenant_id => the instance, user_id => the signed-in person or undef, started_by =>
+    # staff|parent|anonymous, optional but needed for an allowance labelled by it}) run
+    # $workflow? It asks the author's own schema ($workflow->authored_by) for a live right to run:<slug>
+    # held by the person, else by the instance when its version's run_audience (absent: everyone)
+    # covers started_by (absent: anonymous), with any workflow_runs allowance unspent.
+    # Returns ( $entitlement, $schema ) to meter against, or ( undef, $reason ): disabled, no_right
+    # or allowance_spent. Takes no lock: a caller that records the run must hold one around both.
+    # $runner->{system} (set only by WorkflowRun->create for a run the server starts): the instance's
+    # right with no audience restriction and no allowance check, to meter against. An unspent one is
+    # preferred, else any live one, else none ( undef, 'no_right' ): the caller proceeds regardless.
+    sub can_run ( $class, $db, $workflow, $runner ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return ( undef, 'disabled' ) if $workflow->disabled_at;
+        require Registry::DAO::MeteringEvent;
+        my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
+        return ( undef, 'no_right' ) unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
+        my $by     = $runner->{started_by} // 'anonymous';
+        # Judged against the label the event records, so a run's allowance is spent in the label it is metered under.
+        # An operator acting as the studio is support work: audience-matched as staff, labelled operator.
+        my $audience_as = $by eq 'operator' ? 'staff' : $by;
+        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => $runner->{system} ? 'system' : $by };
+        # The person's own right first, then the instance's if its version's audience covers the runner.
+        my @holders = ( ( $runner->{user_id} ? { user_id => $runner->{user_id} } : () ), { tenant_id => $runner->{tenant_id} } );
+        my $spent;
+        if ( $runner->{system} ) {
+            my ( @live, $fresh );
+            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, { tenant_id => $runner->{tenant_id} }, $resource, 'workflow_runs', schema => $schema ) ) {
+                push @live, $right;
+                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
+                $fresh //= $right if !defined $left || $left > 0;
+            }
+            my $pick = $fresh // $live[0];
+            return $pick ? ( $pick, $schema ) : ( undef, 'no_right' );
+        }
+        for my $holder (@holders) {
+            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, $holder, $resource, 'workflow_runs', schema => $schema ) ) {
+                if ( $holder->{tenant_id} ) {
+                    my $audience = Registry::DAO::MeteringEvent->run_audience( $db, $right, schema => $schema );
+                    # A stored audience that is not a list covers no one.
+                    next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $audience_as } @$audience );
+                }
+                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
+                return ( $right, $schema ) if !defined $left || $left > 0;
+                $spent = 1;
+            }
+        }
+        return ( undef, $spent ? 'allowance_spent' : 'no_right' );
     }
 
     method first_step_slug ($db) {

@@ -12,6 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Async qw( settle );
+use Test::Registry::Helpers qw( own_run_right );
 
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -54,6 +55,7 @@ my $buyer = Registry::DAO::User->create( $tdb, {
 
 my $wf = Registry::DAO::Workflow->create( $tdb, {
     name => 'OTP Live', slug => "otp-live-$$", description => 'one-time payment live test' } );
+own_run_right( $tdb, $wf );
 $wf->add_step( $tdb, { slug => $_->[0], class => $_->[1] } ) for
     [ before => 'Registry::DAO::WorkflowStep' ],
     [ pay    => 'Registry::DAO::WorkflowSteps::OneTimePayment' ],

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: A tenant's root serves the storefront workflow whose run right it holds (ADR 004 ruling (c)).
-# ABOUTME: The slug chooses nothing, and a tenant holding no storefront right gets a 404 and no run.
+# ABOUTME: The slug chooses nothing, and a tenant holding no storefront right is refused (403, the plan copy) and no run.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -69,7 +69,7 @@ subtest 'tenant without a storefront choice fails closed' => sub {
     my @before   = map { runs_of( $_, 'registry-storefront' ) + runs_of( $_, 'tenant-storefront' ) }
         $dao, $bare_dao;
 
-    $t->get_ok( '/' => { Host => 'bare_studio.localhost' } )->status_is(404);
+    $t->get_ok( '/' => { Host => 'bare_studio.localhost' } )->status_is(403)->content_like( qr/This workflow is not included in your plan\./ );
     $t->content_unlike( qr/Your art deserves a real business/, 'not the platform storefront' );
     is_deeply [ map { runs_of( $_, 'registry-storefront' ) + runs_of( $_, 'tenant-storefront' ) }
             $dao, $bare_dao ], \@before, 'no storefront run is created';
@@ -91,7 +91,7 @@ subtest 'slug alone does not choose the storefront' => sub {
 # Only an explicit run right chooses: if registry has no registry-storefront
 # row (a failed import), a tenant's right to create workflows must not stand in.
 subtest 'the create right does not choose a storefront' => sub {
-    ok Registry::DAO::Entitlement->may_run( $dao->db, $studio->id, 'workflow-creation' ),
+    ok Registry::DAO::Tenant->holds( $dao->db, $studio->id, "run:" . 'workflow-creation' ),
         'the studio holds the create right';
     my $tx = $dao->db->begin;
     $dao->db->query(q{UPDATE registry.workflows SET slug = 'registry-storefront-gone' WHERE slug = 'registry-storefront'});

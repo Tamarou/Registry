@@ -58,7 +58,7 @@ sub plant_workflow ( $schema, $slug ) {
     $db->query( "INSERT INTO \"$schema\".workflows (slug, name) VALUES (?, ?)", $slug, $slug );
 }
 
-sub may_run ( $tenant_id, $slug ) { Registry::DAO::Entitlement->may_run( $db, $tenant_id, $slug ) }
+sub may_run ( $tenant_id, $slug ) { Registry::DAO::Tenant->holds( $db, $tenant_id, defined $slug ? "run:$slug" : undef ) }
 
 # The registry rows the backfill reads, as workflow import leaves them.
 plant_workflow( 'registry', $_ ) for @PLATFORM;
@@ -146,7 +146,7 @@ subtest 'run right granted by a non platform tenant ignored' => sub {
     Registry::DAO::Entitlement->create( $own,
         { holder_tenant_id => $studio->id, offer_version_id => $v, payment_plan_id => 'pay', starts_at => $PAST } );
     ok !may_run( $studio->id, 'program-creation' ), 'a right the studio records in its own schema';
-    ok !Registry::DAO::Entitlement->may_run( $own, $studio->id, 'program-creation' ), 'even on its own connection';
+    ok !Registry::DAO::Tenant->holds( $own, $studio->id, "run:" . 'program-creation' ), 'even on its own connection';
 };
 
 subtest 'another tenants entitlement does not count' => sub {

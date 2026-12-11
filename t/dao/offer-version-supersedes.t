@@ -313,7 +313,8 @@ subtest 'the resource a platform offer to tenants is for keeps its name' => sub 
     ok !eval { $rdb->query( 'DELETE FROM registry.resources WHERE id = ?', $pp ); 1 }, 'deleting it is refused';
     is $rdb->query( 'SELECT name FROM registry.resources WHERE id = ?', $pp )->array->[0],
         'payment processing', 'it keeps its name';
-    ok eval { $rdb->query( q{UPDATE registry.resources SET name = name || ' ' WHERE id <> ?}, $pp ); 1 },
+    # Not the run:<slug> resources: the workflows later subtests run are admitted through them by name.
+    ok eval { $rdb->query( q{UPDATE registry.resources SET name = name || ' ' WHERE id <> ? AND name NOT LIKE 'run:%'}, $pp ); 1 },
         "registry's other resources rename freely" or diag $@;
     my $gdb = $tenant_dao{glaze_house}->db;
     my $own = Test::Registry::Fixtures::create_resource( $gdb, { name => 'payment processing', kind => 'unbounded' } );

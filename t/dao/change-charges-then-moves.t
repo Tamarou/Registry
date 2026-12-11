@@ -8,6 +8,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Mojo;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
@@ -97,6 +98,7 @@ sub booking ( $version, $resource, $units = 1 ) {
 
 my $workflow = Registry::DAO::Workflow->create( $studio,
     { slug => 'change-fee-test', name => 'Change fee test', description => 'change completion under test' } );
+own_run_right( $studio, $workflow );
 $workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target' => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'hold-target'   => 'Registry::DAO::WorkflowSteps::HoldChangeTarget' ],
