@@ -141,6 +141,14 @@ This is a data change, with no code. Publishing alone leaves the studio on the o
 
 So a person whose own pack is spent falls back to the instance's right when that right's audience includes them. A runner with no `started_by` is checked as `anonymous`.
 
+### Runs the system starts (perigrin, 2026-12-11)
+
+Some runs are started by the system in reaction to Stripe or internal events, not by a person. Today these are the Stripe webhook's `entitlement-stripe-move` and the waitlist offer's `session-checkout`. They always proceed, even with no live right, and are still metered:
+- **Labels:** the event carries `started_by: system`.
+- **Entitlement:** the event is recorded against the right `can_run` would match for the instance (with no audience restriction) when there is one. Otherwise it is recorded unattributed, with `reason: no_entitlement`.
+
+The flag that marks a run as system-started is set only by server code at those call sites, never from request data. Stripe stays the source of truth: money that has already moved is always applied in Registry.
+
 ### Storefront (`storefront_workflow`)
 
 The first of `registry-storefront` and `tenant-storefront` that is present and enabled in the schema and passes `can_run` for the instance.
