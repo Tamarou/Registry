@@ -88,6 +88,25 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $entitlement;
     }
 
+    # May $runner ({ tenant_id => the instance, user_id => the signed-in person or undef}) run
+    # $workflow? It asks the author's own schema ($workflow->authored_by) for a live right to run:<slug>
+    # held by the person (preferred) or the instance, with any workflow_runs allowance unspent.
+    # Returns ( $entitlement, $schema ) to meter against, or ( undef, $reason ): disabled, no_right
+    # or allowance_spent. Takes no lock: a caller that records the run must hold one around both.
+    sub can_run ( $class, $db, $workflow, $runner ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return ( undef, 'disabled' ) if $workflow->disabled_at;
+        require Registry::DAO::MeteringEvent;
+        my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
+        my $right = Registry::DAO::MeteringEvent->entitlement_for( $db, { %$runner{qw( tenant_id user_id )} },
+            $resource, 'workflow_runs', schema => $schema )
+            or return ( undef, 'no_right' );
+        my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource,
+            { workflow => $workflow->slug, provenance => $schema }, schema => $schema );
+        return ( undef, 'allowance_spent' ) if defined $left && $left <= 0;
+        return ( $right, $schema );
+    }
+
     method first_step_slug ($db) {
         return $first_step;
     }

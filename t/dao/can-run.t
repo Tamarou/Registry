@@ -1,0 +1,150 @@
+#!/usr/bin/env perl
+# ABOUTME: Workflow->can_run: one rule for every workflow author, read from the author's own PriceOps schema.
+# ABOUTME: Own rights, platform rights, lapse, spent allowance, disabled, tenant-sold rights and anonymous runners.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Registry::DAO;
+use Registry::DAO::Entitlement;
+use Registry::DAO::MeteringEvent;
+use Registry::DAO::Offer;
+use Registry::DAO::OfferVersion;
+use Registry::DAO::Resource;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
+use Registry::DAO::Workflow;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+my $admin   = Test::Registry::Fixtures::create_user( $dao,
+    { username => 'cr_admin', name => 'Admin', email => 'cr@x.test', user_type => 'admin' } );
+
+my $made = 0;
+sub studio () {
+    my $slug   = 'crstudio' . ++$made;
+    my $tenant = Registry::DAO::Tenant->provision( $db, { name => $slug, slug => $slug, users => [$admin] } );
+    return ( $tenant, $dao->connect_schema($slug)->db );
+}
+
+# A workflow row in $d (a handle on its schema) authored by $author.
+sub workflow ( $d, $slug, $author ) {
+    Registry::DAO::Workflow->create( $d, { name => ucfirst $slug, slug => $slug, description => '', authored_by => $author } );
+}
+
+# In the PriceOps site of $d, a version buying run:$slug (made if missing), with an allowance of $units if given.
+sub version ( $d, $slug, $units = undef ) {
+    my $r = Registry::DAO::Resource->find( $d, { name => "run:$slug" } )
+        // Registry::DAO::Resource->create( $d, { name => "run:$slug", kind => 'unbounded' } );
+    return Registry::DAO::Offer->create( $d, { name => "Run $slug " . ++$made } )->draft( $d, {
+        resource_id => $r->id, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
+        policies => { refund => { kind => 'none' }, ( $units ? ( allowances => [ { resource => "run:$slug", units => $units } ] ) : () ) },
+        conditions => [], meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
+        payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+    } )->publish($d);
+}
+sub hold ( $d, $version, %holder ) {
+    Registry::DAO::Entitlement->create( $d, { %holder, offer_version_id => $version->id,
+        payment_plan_id => 'one_time', starts_at => '2020-01-01T00:00:00Z' } );
+}
+sub uuid () { $db->query('SELECT gen_random_uuid()')->array->[0] }
+sub can_run ( $d, $w, $t, $u = undef ) {
+    Registry::DAO::Workflow->can_run( $d, $w, { tenant_id => $t->id, user_id => $u } );
+}
+
+subtest 'own workflow runs on its default right' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'intake', $t->slug );
+    my $own = Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
+    my ( $e, $schema ) = can_run( $tdb, $w, $t );
+    is $e && $e->id, $own->id, 'the tenant\'s own entitlement';
+    is $schema, $t->slug, 'in the author\'s schema';
+};
+
+subtest 'own workflow survives registry gaining the slug' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'clash', $t->slug );
+    Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
+    workflow( $db, 'clash', 'registry' );
+    version( $db, 'clash' );    # registry sells it, but not to this tenant
+    my ( $e, $schema ) = can_run( $tdb, $w, $t );
+    ok $e, 'still runs';
+    is $schema, $t->slug, 'on its own right, not registry\'s';
+};
+
+subtest 'losing workflow-creation keeps own workflows, refuses the builder' => sub {
+    my ( $t, $tdb ) = studio();
+    my $builder = workflow( $tdb, 'workflow-creation', 'registry' );
+    my $right   = hold( $db, version( $db, 'workflow-creation' ), holder_tenant_id => $t->id );
+    my $mine    = workflow( $tdb, 'built-by-me', $t->slug );
+    Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $mine );
+    ok( ( can_run( $tdb, $builder, $t ) )[0], 'the builder runs while the right is held' );
+
+    $right->end( $db, 'expired', 'lapsed' );
+    is_deeply [ can_run( $tdb, $builder, $t ) ], [ undef, 'no_right' ], 'the builder is refused';
+    ok( ( can_run( $tdb, $mine, $t ) )[0], 'what the tenant built still runs' );
+};
+
+subtest 'platform workflow refused once the right lapses' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w     = workflow( $tdb, 'platform-flow', 'registry' );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'refused before it is granted';
+    my $right = hold( $db, version( $db, 'platform-flow' ), holder_tenant_id => $t->id );
+    my ( $e, $schema ) = can_run( $tdb, $w, $t );
+    is $e && $e->id, $right->id, 'runs on registry\'s grant';
+    is $schema, 'registry', 'in registry\'s schema';
+    $right->end( $db, 'expired', 'lapsed' );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'refused with no delay';
+};
+
+subtest 'allowance spent refuses' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'capped-flow', 'registry' );
+    hold( $db, version( $db, 'capped-flow', 1 ), holder_tenant_id => $t->id );
+    ok( ( can_run( $tdb, $w, $t ) )[0], 'one run left' );
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:capped-flow',
+        source_kind => 'workflow_run', source_id => uuid(), labels => {} }, schema => 'registry' );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'allowance_spent' ], 'none left';
+};
+
+subtest 'disabled refuses' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'switched-off', $t->slug );
+    Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
+    $tdb->update( 'workflows', { disabled_at => \'now()' }, { id => $w->id } );
+    $w = Registry::DAO::Workflow->find( $tdb, { slug => 'switched-off' } );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'disabled' ], 'refused though the right is live';
+};
+
+subtest 'parent holding a tenant-sold right runs it; parent without is refused' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w   = workflow( $tdb, 'class-pack', $t->slug );
+    my $own = Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
+    $own->end( $tdb, 'expired', 'sold to parents only' );    # the tenant sells it rather than holding it
+    my $buyer = Registry::DAO::User->create( $tdb, { username => 'cr_buyer', name => 'B', email => 'b@cr.test', user_type => 'parent' } );
+    my $other = Registry::DAO::User->create( $tdb, { username => 'cr_other', name => 'O', email => 'o@cr.test', user_type => 'parent' } );
+    my $theirs = hold( $tdb, version( $tdb, 'class-pack' ), holder_user_id => $buyer->id );
+
+    my ( $e, $schema ) = can_run( $tdb, $w, $t, $buyer->id );
+    is $e && $e->id, $theirs->id, 'the parent runs it on the right it bought';
+    is $schema, $t->slug, 'in the tenant\'s schema';
+    is_deeply [ can_run( $tdb, $w, $t, $other->id ) ], [ undef, 'no_right' ], 'a parent without it is refused';
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'and so is a visitor';
+};
+
+subtest 'anonymous uses the instance\'s right' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w     = workflow( $tdb, 'session-checkout', 'registry' );
+    my $right = hold( $db, version( $db, 'session-checkout' ), holder_tenant_id => $t->id );
+    my ( $e, $schema ) = can_run( $tdb, $w, $t, undef );
+    is $e && $e->id, $right->id, 'no user: the instance\'s right';
+    is $schema, 'registry', 'from the author';
+};
+
+done_testing;
