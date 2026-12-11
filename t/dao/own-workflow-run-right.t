@@ -102,4 +102,31 @@ subtest 'backfill gives existing tenant-authored workflows the same' => sub {
         qr/already has a run right here/, 'and the DAO sees it as one';
 };
 
+# The change's verify script, as sqitch runs it after deploying the change (sqitch.conf: deploy.verify).
+sub verify () {
+    my $sql = Mojo::File->new('sql/verify/own-workflow-run-rights.sql')->slurp;
+    $sql =~ s/^(BEGIN|ROLLBACK);//mg;
+    $db->query($sql);
+}
+
+subtest 'the deploy refuses a tenant-authored workflow its tenant cannot run' => sub {
+    my ( $tenant, $studio ) = new_studio();
+    my $s = $tenant->slug;
+    ok !author( $studio, 'verified-flow' )->{errors}, 'authored';
+    lives_ok { verify() } 'verify passes while the tenant holds its run right';
+
+    # The backfill skips a workflow whose run:<slug> resource already exists, so nothing else proves it is held.
+    $studio->query( q{INSERT INTO resources (name, kind) VALUES ('run:skipped-flow', 'unbounded')} );
+    $studio->query( q{INSERT INTO workflows (name, slug, description) VALUES ('Skipped', 'skipped-flow', '')} );
+    throws_ok { verify() } qr/\Q$s\E authored workflows it holds no run right to: skipped-flow/,
+        'verify fails, naming the tenant and the workflow, when its run:<slug> resource has no holder';
+    $studio->query( q{DELETE FROM workflows WHERE slug = 'skipped-flow'} );
+    $studio->query( q{DELETE FROM resources WHERE name = 'run:skipped-flow'} );
+
+    $studio->query( q{INSERT INTO workflows (name, slug, description) VALUES ('Bare', 'bare-flow', '')} );
+    throws_ok { verify() } qr/: bare-flow/, 'and for a tenant-authored row that never had one';
+    $studio->query( q{DELETE FROM workflows WHERE slug = 'bare-flow'} );
+    lives_ok { verify() } 'and passes again once the tenant can run all it authored';
+};
+
 done_testing;

@@ -1,4 +1,4 @@
--- ABOUTME: Verify every schema's workflows carry authored_by (NOT NULL) and disabled_at, and copy_workflow copies authored_by.
+-- ABOUTME: Verify every schema's workflows carry authored_by (NOT NULL, registry or the schema itself) and disabled_at, and copy_workflow copies authored_by.
 -- ABOUTME: Checked per schema, because a tenant's workflows live in its own schema.
 
 -- Verify registry:workflow-provenance on pg
@@ -8,6 +8,7 @@ BEGIN;
 DO $$
 DECLARE
     s name;
+    bad text;
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -22,6 +23,12 @@ BEGIN
                AND column_name = 'authored_by' AND is_nullable = 'NO'
         ) THEN
             RAISE EXCEPTION '%.workflows.authored_by must be NOT NULL', s;
+        END IF;
+        -- Every row is registry's or its own schema's: nothing else may author a workflow here.
+        EXECUTE format('SELECT string_agg(slug || '' by '' || authored_by, '', '') FROM %I.workflows
+                         WHERE authored_by NOT IN (%L, ''registry'')', s, s) INTO bad;
+        IF bad IS NOT NULL THEN
+            RAISE EXCEPTION '%.workflows has rows authored by another tenant: %', s, bad;
         END IF;
     END LOOP;
 
