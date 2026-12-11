@@ -59,6 +59,8 @@ sub _content ($v) {
 
 # How workflow $slug's copy differs from the platform's, one line per field.
 sub _compare ( $slug, $platform, $copy ) {
+    # A row the tenant authored under the same slug is its own workflow, not a copy of registry's.
+    return () if $copy->{authored_by} ne 'registry';
     my @lines;
     my @order = map { join ', ', map { $_->{slug} } $_->{steps}->@* } $platform, $copy;
     push @lines, "- `$slug`: steps: registry `$order[0]`; tenant `$order[1]`"

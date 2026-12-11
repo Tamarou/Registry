@@ -332,6 +332,16 @@ subtest 'the storefront follows installed, enabled and can_run' => sub {
     is $app->storefront_workflow( $db, 'registry' ), 'registry-storefront', 'registry\'s own';
 };
 
+subtest 'the storefront judges a signed-in visitor as the person they are' => sub {
+    my $s   = studio('parent');
+    my $tdb = $s->{tdao}->db;
+    # The studio's own storefront, run by an instance right for parents only.
+    $tdb->update( 'workflows', { authored_by => $s->{slug} }, { slug => 'tenant-storefront' } );
+    hold( $s, version( $s, 'tenant-storefront', audience => ['parent'] ), holder_tenant_id => $s->{tenant}->id );
+    app_as()->get_ok( '/' => $s->{host} )->status_is( 403, 'a visitor is outside the audience' );
+    app_as( $s->{users}{parent} )->get_ok( '/' => $s->{host} )->status_is( 200, 'a signed-in parent is admitted at /' );
+};
+
 subtest 'an HTMX request is told to refresh, since htmx swaps no 4xx body' => sub {
     my $s = studio('admin');
     own_workflow( $s, 'htmx-flow', right => 0 );

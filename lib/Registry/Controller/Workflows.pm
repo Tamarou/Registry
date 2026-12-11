@@ -235,12 +235,18 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $run;
     }
 
+    # Who is asking, as the gate judges them: the session-derived started_by and the signed-in user's id.
+    method _runner () {
+        my $user = $self->stash('current_user');
+        return ( started_by => $self->started_by, user_id => ref $user ? $user->{id} : undef );
+    }
+
     method index() {
         my $dao = $self->dao;
         # The root route names no workflow: which storefront to serve depends on
         # who is asking. Everything else routes with an explicit slug.
         my $workflow_slug = $self->param('workflow')
-          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
+          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant, $self->_runner )
           // return $self->render_not_included;    # fail closed: no storefront passes can_run
         my $workflow = $self->workflow($workflow_slug);
 
@@ -346,7 +352,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     method start_workflow() {
         my $dao = $self->dao;
         my $workflow_slug = $self->param('workflow')
-          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant )
+          // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant, $self->_runner )
           // return $self->render_not_included;    # fail closed: no storefront passes can_run
         # Same gate as index(), for the same routes.
         return unless $self->require_workflow_role($workflow_slug);

@@ -181,8 +181,8 @@ Two more cases answer 404:
 - At `/`, the storefront is the first of `registry-storefront` and
   `tenant-storefront` that is present and enabled in the schema and passes
   `can_run` for the tenant. `registry` gets `registry-storefront`. A studio
-  holds `tenant-storefront` through Solo. A tenant with neither gets a
-  **404** at `/`.
+  holds `tenant-storefront` through Solo. A tenant with neither gets the
+  403 refusal page at `/`.
 
 Runs no person is waiting on are not gated. The `continue_workflow_run`
 Minion job, and the Stripe Connect webhook, drive a run without passing

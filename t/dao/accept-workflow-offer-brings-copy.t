@@ -228,6 +228,21 @@ subtest 'merge ruling does not overwrite' => sub {
         'and the accept records that it needs a hand merge';
 };
 
+subtest 'a replace ruling never drops the studio\'s own workflow of that slug' => sub {
+    my $tenant = bare_tenant('accept_own');
+    held_copy( 'accept_own', 'location-creation' );
+    diverge( 'accept_own', 'location-creation' );
+    $db->query( q{UPDATE accept_own.workflows SET authored_by = 'accept_own' WHERE slug = 'location-creation'} );
+    my $before = definition( 'accept_own', 'location-creation' );
+    my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant(),
+        Registry::WorkflowDivergence::rulings("Ruling: replace accept_own/location-creation\n") );
+    is_deeply definition( 'accept_own', 'location-creation' ), $before, 'its row and steps are left as they were';
+    is copies( 'accept_own', 'location-creation' ), 1, 'still one row';
+    is $result->{workflows}{'location-creation'}, 'kept: authored by the tenant', 'the accept reports it kept';
+    is_deeply [ Registry::WorkflowDivergence::differences_for( $db, 'accept_own', 'location-creation' ) ], [],
+        'and it is no divergence of the platform copy';
+};
+
 subtest 'copy target is the accepting tenant only' => sub {
     my ( $mine, $other ) = map { bare_tenant($_) } qw( target_mine target_other );
     my %named = ( holder_tenant_id => $other->id, slug => 'target_other', schema => 'target_other',

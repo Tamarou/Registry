@@ -77,9 +77,9 @@ the route rather than the URL (`/`, `/admin/dashboard`, the drop and transfer
 approvals, `/admin/templates`), and the callcc leg, which names its target
 workflow in another placeholder.
 
-It first reads the workflow row in the request's schema and refuses a missing
-or disabled (`disabled_at`) row. After the role checks below it asks
-`Registry::DAO::Workflow->can_run` whether the runner holds a live right to
+It reads the workflow row in the request's schema, applies the role checks
+below, and then asks `Registry::DAO::Workflow->can_run`, which refuses a
+disabled (`disabled_at`) row, whether the runner holds a live right to
 `run:<slug>` from the workflow's author (see "Run rights", below). A runner
 without one is refused 403 ("This workflow is not included in your plan.")
 and no run is created. This holds for an admin, an anonymous visitor to a
@@ -136,12 +136,13 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
 - **The check.** `Registry::DAO::Workflow->can_run($db, $workflow, $runner)`
   reads the author's schema, found from `authored_by`. It tries the person's
   own right first, then the instance's right when the runner's `started_by`
-  (`staff`, `parent` or `anonymous`, derived on the server, never from the
-  request) is in the version's `policies.run_audience` (absent means
+  (`staff`, `parent`, `anonymous`, `operator` or `system`, derived on the
+  server, never from the request; `operator` counts as staff for the audience
+  only) is in the version's `policies.run_audience` (absent means
   everyone). The first right in effect now, with its `workflow_runs`
   allowance not spent, wins and is returned as the matched entitlement.
-  `WorkflowRun->create` checks again under an advisory lock per entitlement
-  and slug, and records one `workflow_runs` event against that entitlement.
+  `WorkflowRun->create` checks again under advisory locks on tenant and slug,
+  then (when there is a person) user and slug, tenant first, and records one `workflow_runs` event against that entitlement.
   The name must match exactly.
 - **Tenant-authored workflows.** Authoring (`CreateWorkflow`) sets
   `authored_by` to the tenant and creates, in its schema, the `run:<slug>`

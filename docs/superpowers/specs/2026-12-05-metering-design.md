@@ -150,7 +150,9 @@ by `can_run`, except system-started runs, which always proceed and so can land
 here; this mostly guards email.)
 
 Every run counts, including runs a parent or a visitor starts on a studio's
-storefront (`session-checkout`, signup). They are the studio's use. The
+storefront (`session-checkout`, signup). They are the studio's use when metered
+against its instance right; a run metered against a person's own right is that
+person's use, and the studio's right is not spent. The
 `started_by` label means a later price can be narrowed to staff runs by
 publishing a version whose meter filters on it, without code (my call).
 
@@ -282,9 +284,10 @@ Because the count is live, cancelling a scheduled message releases its share
   (`<author>.metering_events`), and `due_for_stripe` reads only
   `registry.metering_events`. A priced event recorded in a tenant author's
   schema is therefore not forwarded to Stripe yet. Nothing is lost today: every
-  run right is $0 (the default internal offer, and the platform's versions
-  carry no run meters). Forwarding author-schema events has to be built before
-  any tenant, or `registry`, prices a run.
+  run right is $0 (the default internal offer, and Solo v5's `workflow_runs`
+  meter is $0). The gap is only for tenant authors: `registry`'s own events are
+  recorded in `registry.metering_events` and would be forwarded. Forwarding
+  author-schema events has to be built before any tenant prices a run.
 - **Agreement:** a CI-only stripe-live test records events for a test tenant,
   runs the job, and compares Stripe's meter event summaries with our totals.
 

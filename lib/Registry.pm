@@ -1633,15 +1633,16 @@ class Registry :isa(Mojolicious) {
 
     # The storefront $tenant serves: the first of registry-storefront and tenant-storefront that is
     # installed in its schema, enabled, and one its instance can run (Workflow->can_run, as a visitor
-    # would); undef if neither. $db is any handle: the tenant's rows are read through its own schema.
-    method storefront_workflow ( $db, $tenant ) {
+    # would, or as %runner (started_by, user_id) says: the gate passes the signed-in person); undef if
+    # neither. $db is any handle: the tenant's rows are read through its own schema.
+    method storefront_workflow ( $db, $tenant, %runner ) {
         require Registry::DAO::Tenant;
         require Registry::DAO::Workflow;
         my $holder = Registry::DAO::Tenant->find( $db, { slug => $tenant } ) or return undef;
         my $tdb    = $self->dao($tenant)->db;
         for my $storefront (qw( registry-storefront tenant-storefront )) {
             my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => $storefront } ) or next;
-            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { tenant_id => $holder->id } ) )[0];
+            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { %runner, tenant_id => $holder->id } ) )[0];
         }
         return undef;
     }

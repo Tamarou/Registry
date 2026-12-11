@@ -31,7 +31,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # Every workflow in $schema (already quoted), as rows of id, slug,
     # first_step, roles and public (Registry::WorkflowDivergence).
     sub rows_in_schema ( $class, $db, $schema ) {
-        return $db->query("SELECT id, slug, first_step, roles, public FROM $schema.workflows")->hashes->each;
+        return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
     # Every workflow step in $schema (already quoted), by slug, as rows with

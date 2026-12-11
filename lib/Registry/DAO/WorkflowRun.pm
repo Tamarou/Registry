@@ -29,7 +29,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # which is not a column: workflow_runs.user_id is a key into this schema's users, which an operator
     # acting as the studio is not in), and recorded against the right it matched, labelled with the
     # workflow, its provenance and who started it (staff, parent, operator or anonymous). started_by is not
-    # a column; runs no request starts (jobs, webhooks) are anonymous.
+    # a column; runs no request starts are anonymous (jobs such as AttendanceCheck) or system (webhooks).
     # Two starts at the last allowance unit must admit one: the check and the record sit under advisory
     # locks on the runner's tenant and, when there is one, person, each with the slug. Whichever right
     # can_run matches belongs to one of those two holders, so the matched right never needs re-locking.

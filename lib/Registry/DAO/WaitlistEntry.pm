@@ -437,6 +437,13 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         require Registry::PriceOps::Hold;
         my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'session-checkout' } )
             or croak 'no session-checkout workflow to offer the seat through';
+        # The parent must be able to take the seat: the run below is the system's, which always proceeds, but the
+        # parent's own steps are gated. With no right to session-checkout left, offer nothing; the entry keeps waiting.
+        my ($tenant_id) = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array->@*;
+        unless ( ( Registry::DAO::Workflow->can_run( $db, $workflow, { tenant_id => $tenant_id, started_by => 'parent' } ) )[0] ) {
+            $tx->commit if $tx;
+            return undef;
+        }
         # At its cart: the account and children steps are done.
         my $run = $workflow->new_run( $db, { system => 1, latest_step_id => $workflow->get_step( $db, { slug => 'children' } )->id } );
         my $key = CORE::join ':', $entry->family_member_id, $resource_id;

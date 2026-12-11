@@ -276,8 +276,6 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         }
     }
 
-    # A holder allowance: { resource, labels?, units, lifted_by? }, the shape
-    # registry.metering_limits_ok checks, and its lifting conditions known.
     # Who an instance-held run right covers: a non-empty list of distinct staff, parent or anonymous.
     sub _check_run_audience ($audience) {
         my %seen;
@@ -286,6 +284,8 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
                 && !grep { !defined $_ || ref $_ || !/\A(?:staff|parent|anonymous)\z/ || $seen{$_}++ } @$audience;
     }
 
+    # A holder allowance: { resource, labels?, units, lifted_by? }, the shape
+    # registry.metering_limits_ok checks, and its lifting conditions known.
     sub _check_allowances ($allowances) {
         croak 'allowances must be a list' unless ref $allowances eq 'ARRAY';
         my %known  = map { $_ => 1 } qw( resource labels units lifted_by );

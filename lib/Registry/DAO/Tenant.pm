@@ -1129,7 +1129,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         for my $wf ( $class->_granted_workflows( $db, $version_id ) ) {
             next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );    # the platform's alone, granted or not
             my $schema = $db->dbh->quote_identifier( $tenant->slug );
-            my $held   = $db->query( "SELECT id FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->array;
+            my $held   = $db->query( "SELECT id, authored_by FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->array;
+            if ( $held && $held->[1] ne 'registry' ) {    # the studio's own workflow: never dropped or replaced
+                $workflows{ $wf->{slug} } = 'kept: authored by the tenant';
+                next;
+            }
             if ($held) {
                 my @differs = Registry::WorkflowDivergence::differences_for( $db, $tenant->slug, $wf->{slug} );
                 if ( !@differs ) { $workflows{ $wf->{slug} } = 'identical'; next }
