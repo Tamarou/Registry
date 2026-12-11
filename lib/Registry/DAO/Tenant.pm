@@ -1209,7 +1209,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # longer holds, and clears it where the right is held again. A copy the tenant holds is
     # otherwise never touched (accept_platform_offer alone replaces). Returns { copied, disabled, enabled }.
     # No lock around the holds check: the guarded UPDATEs keep the counts exact under concurrent
-    # reconciles, and can_run reads the live right on every start anyway.
+    # reconciles. The narrow race (a sweep reads "not held", a renewal commits, the sweep then
+    # disables) is not covered by can_run, because the disabled_at flag refuses first; it
+    # self-heals at the next sweep, within about 5 minutes.
     sub _reconcile_tenant ( $class, $db, $tenant ) {
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
         my $schema    = $db->dbh->quote_identifier( $tenant->{slug} );

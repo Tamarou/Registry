@@ -56,13 +56,52 @@ workflow the tenant authored was not bought from anyone. Options as
 them; authoring creates an entitlement the tenant grants itself; or they do
 not run until the platform offers them.
 
-Ruling: (b) The right to create workflows covers running the workflows the tenant authored
+Ruling (superseded 2026-12-10, see below): (b) The right to create workflows covers running the workflows the tenant authored
 Source: "(a) Create right covers run (Recommended)" https://claude.ai/code/session_01V7rs98q3bwA7Cs9ZBpVuL5
 
 The option letter in his answer is the letter the option carried when asked;
-this record files it under question (b). Consequence: step 6's gate admits a
-workflow the tenant holds an entitlement to, or one the tenant authored.
-Authoring is itself gated by the `workflow-creation` entitlement.
+this record files it under question (b). The original consequence, kept for
+history: step 6's gate admitted a workflow the tenant held an entitlement to,
+or one the tenant authored, and authoring was itself gated by the
+`workflow-creation` entitlement.
+
+**Superseded (2026-12-10).** perigrin ruled that schemas are isolated sites and
+that the create right does not cover running. The model now in force, from
+SPEC ("Rulings", "Design", "Who an instance's right covers" and
+"Runs the system starts"):
+
+- **Provenance.** Every workflow row records the tenant that wrote it in
+  `authored_by` (`registry` is the platform). The workflow definition and who
+  may start it live in the schema that runs it. Provenance says only whose
+  `run:<slug>` resource the run is a metered use of. Slug matching against
+  `registry` decides nothing, except once, in the backfill.
+- **One rule for every author.** `can_run` checks, in the author's schema, for
+  a live right to `run:<slug>` whose `workflow_runs` allowance is not spent.
+  The person's own right is preferred, since it is the more specific grant.
+  The instance's right follows, and covers only the runners its version's
+  `policies.run_audience` names (`staff`, `parent`, `anonymous`; absent means
+  everyone). The first candidate with allowance left wins.
+- **Default $0 internal right.** Authoring a workflow creates its `run:<slug>`
+  resource, an internal offer with a `workflow_runs` meter at $0, and the
+  tenant's own entitlement to it. Charging parents per run is a data change:
+  publish a version with `run_audience: ["staff"]`, end the old entitlement,
+  take one on the new version.
+- **`workflow-creation` is an ordinary platform workflow.** Running Workflow
+  Builder needs `run:workflow-creation` from `registry`. Losing it does not
+  stop a tenant running what it wrote.
+- **Lapse.** A registry-authored copy whose right lapses is disabled
+  (`disabled_at`), not deleted, and is re-enabled on renewal or when terms
+  are accepted. Edits and past runs survive. `can_run` is what refuses a run.
+- **System-started runs always proceed.** The Stripe move webhook and the
+  waitlist offer start runs with no person. They run even with no live right
+  and are still metered, as `started_by: system`, against the right `can_run`
+  would match, or unattributed (`no_entitlement`) when there is none.
+- **Operators** count as staff for audience, but keep their own `operator`
+  label for metering, so support runs do not spend staff allowances.
+
+SPEC is [the schema-isolation design](../superpowers/specs/2026-12-10-schema-isolation-design.md). The source for each ruling is the quotes it records,
+perigrin, 2026-12-10, and his two rulings of 2026-12-11 (the audience and the
+system-started runs).
 
 ## (c) Where a tenant's storefront choice lives as data
 
@@ -72,10 +111,16 @@ gets `tenant-storefront`. Options: a column on `registry.tenants`, a
 per-tenant setting, the run right the tenant holds, or the presence of the
 workflow in the tenant's schema.
 
-Ruling: (c) The run right the tenant holds: a tenant's storefront is the storefront workflow it is entitled to run
+Ruling (superseded 2026-12-10, see below): (c) The run right the tenant holds: a tenant's storefront is the storefront workflow it is entitled to run
 Source: "The run right held (Recommended)" https://claude.ai/code/session_01V7rs98q3bwA7Cs9ZBpVuL5
 
-Consequence: the slug comparison stays until step 6's gate exists. It is then
-replaced by a lookup of the storefront workflow the tenant holds. `registry`
-holds `registry-storefront` and studios hold `tenant-storefront`, granted with
-Solo.
+Original consequence, kept for history: the slug comparison stays until step
+6's gate exists. It is then replaced by a lookup of the storefront workflow the
+tenant holds. `registry` holds `registry-storefront` and studios hold
+`tenant-storefront`, granted with Solo.
+
+**Superseded (2026-12-10).** The storefront is the first of `registry-storefront`
+and `tenant-storefront` that is present and enabled in the request's schema and
+passes `can_run` for the instance (SPEC, "Storefront"). Presence in the schema
+is the data, as the fourth option above offered, and the held right still
+decides, through `can_run`. `registry` and studios are not told apart by slug.

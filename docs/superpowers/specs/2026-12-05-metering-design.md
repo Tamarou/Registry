@@ -110,7 +110,7 @@ works and nothing needs it moved; it is the likeliest thing to fold in later.
 | Meter key | One event per | Resource it is recorded against | Labels kept with the event |
 |---|---|---|---|
 | `email_sends` | email actually handed to the transport (after `sendmail` succeeds) | `email sending` | notification type, `bulk` true/false |
-| `workflow_runs` | workflow run created | `run:<slug>`, or `run:workflow-creation` for a tenant-written workflow (the right `tenant_may_run` admits it under) | workflow slug; who started it: `staff`, `parent` or `anonymous` |
+| `workflow_runs` | workflow run created | the author's `run:<slug>`, whoever wrote the workflow, recorded against the entitlement `can_run` matched, in the author's schema; a system-started run with no right is recorded unattributed (`no_entitlement`) | `workflow` (slug), `provenance` (the author) and `started_by`: `staff`, `parent`, `anonymous`, `operator` or `system` |
 | `tenant_signups` | studio provisioned (`Tenant->provision`, from `TenantPayment`) | `new studio signup`, a new platform resource | none; the visitor's IP stays where it is today (`tenants.created_from_ip`) |
 | later: `connector_tool_calls` | MCP tool call | added by the connector plan | tool name |
 
@@ -146,7 +146,8 @@ tenant the use happened in. The schema the use happened in names the tenant;
 If no entitlement grants the resource, the use is still recorded, with a null
 entitlement and the reason `no_entitlement`. A missing grant must never lose a
 use or stop an email that already went out. (Runs are already refused earlier
-by `tenant_may_run`; this mostly guards email.)
+by `can_run`, except system-started runs, which always proceed and so can land
+here; this mostly guards email.)
 
 Every run counts, including runs a parent or a visitor starts on a studio's
 storefront (`session-checkout`, signup). They are the studio's use. The
@@ -277,6 +278,13 @@ Because the count is live, cancelling a scheduled message releases its share
   of risking a second count (my call). An event
   approaching 30 days unreported raises an operator alert, before Stripe's
   35-day window closes.
+- **Known gap (schema isolation):** a run is recorded in the author's schema
+  (`<author>.metering_events`), and `due_for_stripe` reads only
+  `registry.metering_events`. A priced event recorded in a tenant author's
+  schema is therefore not forwarded to Stripe yet. Nothing is lost today: every
+  run right is $0 (the default internal offer, and the platform's versions
+  carry no run meters). Forwarding author-schema events has to be built before
+  any tenant, or `registry`, prices a run.
 - **Agreement:** a CI-only stripe-live test records events for a test tenant,
   runs the job, and compares Stripe's meter event summaries with our totals.
 
