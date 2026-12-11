@@ -7,6 +7,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Test::Exception;
 
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
@@ -39,12 +40,12 @@ sub workflow ( $d, $slug, $author ) {
 }
 
 # In the PriceOps site of $d, a version buying run:$slug (made if missing), with an allowance of $units if given.
-sub version ( $d, $slug, $units = undef, $labels = undef ) {
+sub version ( $d, $slug, $units = undef, $labels = undef, %policy ) {
     my $r = Registry::DAO::Resource->find( $d, { name => "run:$slug" } )
         // Registry::DAO::Resource->create( $d, { name => "run:$slug", kind => 'unbounded' } );
     return Registry::DAO::Offer->create( $d, { name => "Run $slug " . ++$made } )->draft( $d, {
         resource_id => $r->id, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
-        policies => { refund => { kind => 'none' }, ( $units ? ( allowances => [ { resource => "run:$slug", units => $units, ( $labels ? ( labels => $labels ) : () ) } ] ) : () ) },
+        policies => { refund => { kind => 'none' }, %policy, ( $units ? ( allowances => [ { resource => "run:$slug", units => $units, ( $labels ? ( labels => $labels ) : () ) } ] ) : () ) },
         conditions => [], meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
         payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
     } )->publish($d);
@@ -124,18 +125,56 @@ subtest 'disabled refuses' => sub {
 
 subtest 'parent holding a tenant-sold right runs it; parent without is refused' => sub {
     my ( $t, $tdb ) = studio();
-    my $w   = workflow( $tdb, 'class-pack', $t->slug );
-    my $own = Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
-    $own->end( $tdb, 'expired', 'sold to parents only' );    # the tenant sells it rather than holding it
+    my $w = workflow( $tdb, 'class-pack', $t->slug );
+    my $own = hold( $tdb, version( $tdb, 'class-pack', undef, undef, run_audience => ['staff'] ), holder_tenant_id => $t->id );
     my $buyer = Registry::DAO::User->create( $tdb, { username => 'cr_buyer', name => 'B', email => 'b@cr.test', user_type => 'parent' } );
     my $other = Registry::DAO::User->create( $tdb, { username => 'cr_other', name => 'O', email => 'o@cr.test', user_type => 'parent' } );
     my $theirs = hold( $tdb, version( $tdb, 'class-pack' ), holder_user_id => $buyer->id );
 
-    my ( $e, $schema ) = can_run( $tdb, $w, $t, $buyer->id );
+    my ( $e, $schema ) = can_run( $tdb, $w, $t, $buyer->id, 'parent' );
     is $e && $e->id, $theirs->id, 'the parent runs it on the right it bought';
     is $schema, $t->slug, 'in the tenant\'s schema';
-    is_deeply [ can_run( $tdb, $w, $t, $other->id ) ], [ undef, 'no_right' ], 'a parent without it is refused';
+    is_deeply [ can_run( $tdb, $w, $t, $other->id, 'parent' ) ], [ undef, 'no_right' ], 'a parent without it is refused';
     is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'and so is a visitor';
+    is( ( can_run( $tdb, $w, $t, undef, 'staff' ) )[0]->id, $own->id, 'staff run on the studio\'s right' );
+};
+
+subtest 'a spent person right falls back to the instance right its audience covers' => sub {
+    my ( $t, $tdb ) = studio();
+    my $user = Registry::DAO::User->create( $tdb, { username => 'cr_fall', name => 'F', email => 'fall@cr.test', user_type => 'parent' } );
+    my $spend = sub ( $slug, $eid ) {
+        Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => "run:$slug",
+            source_kind => 'workflow_run', source_id => uuid(), labels => {}, entitlement_id => $eid }, schema => $t->slug );
+    };
+
+    my $open = workflow( $tdb, 'fall-open', $t->slug );
+    my $inst = hold( $tdb, version( $tdb, 'fall-open' ), holder_tenant_id => $t->id );
+    $spend->( 'fall-open', hold( $tdb, version( $tdb, 'fall-open', 1 ), holder_user_id => $user->id )->id );
+    is( ( can_run( $tdb, $open, $t, $user->id, 'parent' ) )[0]->id, $inst->id, 'admitted on the instance\'s right, audience everyone' );
+
+    my $staff = workflow( $tdb, 'fall-staff', $t->slug );
+    hold( $tdb, version( $tdb, 'fall-staff', undef, undef, run_audience => ['staff'] ), holder_tenant_id => $t->id );
+    $spend->( 'fall-staff', hold( $tdb, version( $tdb, 'fall-staff', 1 ), holder_user_id => $user->id )->id );
+    is_deeply [ can_run( $tdb, $staff, $t, $user->id, 'parent' ) ], [ undef, 'allowance_spent' ], 'audience staff: spent, not admitted';
+    ok( ( can_run( $tdb, $staff, $t, undef, 'staff' ) )[0], 'staff still run' );
+};
+
+subtest 'an anonymous runner is outside a staff and parent audience' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'aud-sp', $t->slug );
+    hold( $tdb, version( $tdb, 'aud-sp', undef, undef, run_audience => [ 'staff', 'parent' ] ), holder_tenant_id => $t->id );
+    is_deeply [ can_run( $tdb, $w, $t, undef, 'anonymous' ) ], [ undef, 'no_right' ], 'anonymous refused';
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'no started_by counts as anonymous';
+    ok( ( can_run( $tdb, $w, $t, undef, 'parent' ) )[0], 'a parent is in it' );
+};
+
+subtest 'run_audience is validated' => sub {
+    my ( $t, $tdb ) = studio();
+    my $r = Registry::DAO::Resource->create( $tdb, { name => 'run:aud-check', kind => 'unbounded' } );
+    for my $bad ( [], ['bogus'], [ 'staff', 'staff' ], 'staff' ) {
+        throws_ok { version( $tdb, 'aud-check', undef, undef, run_audience => $bad ) } qr/run_audience/, 'refused: ' . ( ref $bad ? '[' . join( ',', @$bad ) . ']' : $bad );
+    }
+    lives_ok { version( $tdb, 'aud-check', undef, undef, run_audience => [ 'staff', 'anonymous' ] ) } 'a good one is accepted';
 };
 
 subtest 'anonymous uses the instance\'s right' => sub {

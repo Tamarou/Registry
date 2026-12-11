@@ -121,6 +121,16 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         return $row ? Registry::DAO::Entitlement->new( $row->%* ) : undef;
     }
 
+    # The run_audience policy of $entitlement's version in site $opt{schema} (default registry): a list
+    # of staff, parent and anonymous, or undef when it names none (everyone).
+    sub run_audience ( $class, $db, $entitlement, %opt ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $site = $class->_site( $db, %opt );
+        my $row = $db->query( "SELECT policies->'run_audience' FROM $site.offer_versions WHERE id = ?",
+            $entitlement->offer_version_id )->expand->array;
+        return $row ? $row->[0] : undef;
+    }
+
     # The allowance of $entitlement's version on resource $resource_name that
     # events labelled \%labels fall under, as { units, used }; undef when it has
     # none or a lifting condition holds for the holder at $opt{at} (default now).
