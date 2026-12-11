@@ -147,6 +147,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
              ORDER BY n LIMIT 1
             SQL
             or return undef;
+        # shortcut: condition_met is judged against $db, not the site schema; harmless for today's lifted_by
+        # conditions (none reads an unqualified table), so fix this if one does.
         return undef if grep { Registry::DAO::OfferVersion->condition_met( $db, $_, { holder_tenant_id => $holder, holder_user_id => $user }, $at ) }
             $found->{lifted_by}->@*;
 

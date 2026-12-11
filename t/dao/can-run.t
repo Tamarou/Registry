@@ -39,12 +39,12 @@ sub workflow ( $d, $slug, $author ) {
 }
 
 # In the PriceOps site of $d, a version buying run:$slug (made if missing), with an allowance of $units if given.
-sub version ( $d, $slug, $units = undef ) {
+sub version ( $d, $slug, $units = undef, $labels = undef ) {
     my $r = Registry::DAO::Resource->find( $d, { name => "run:$slug" } )
         // Registry::DAO::Resource->create( $d, { name => "run:$slug", kind => 'unbounded' } );
     return Registry::DAO::Offer->create( $d, { name => "Run $slug " . ++$made } )->draft( $d, {
         resource_id => $r->id, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1,
-        policies => { refund => { kind => 'none' }, ( $units ? ( allowances => [ { resource => "run:$slug", units => $units } ] ) : () ) },
+        policies => { refund => { kind => 'none' }, ( $units ? ( allowances => [ { resource => "run:$slug", units => $units, ( $labels ? ( labels => $labels ) : () ) } ] ) : () ) },
         conditions => [], meters => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
         payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
     } )->publish($d);
@@ -54,8 +54,8 @@ sub hold ( $d, $version, %holder ) {
         payment_plan_id => 'one_time', starts_at => '2020-01-01T00:00:00Z' } );
 }
 sub uuid () { $db->query('SELECT gen_random_uuid()')->array->[0] }
-sub can_run ( $d, $w, $t, $u = undef ) {
-    Registry::DAO::Workflow->can_run( $d, $w, { tenant_id => $t->id, user_id => $u } );
+sub can_run ( $d, $w, $t, $u = undef, $by = undef ) {
+    Registry::DAO::Workflow->can_run( $d, $w, { tenant_id => $t->id, user_id => $u, ( $by ? ( started_by => $by ) : () ) } );
 }
 
 subtest 'own workflow runs on its default right' => sub {
@@ -145,6 +145,43 @@ subtest 'anonymous uses the instance\'s right' => sub {
     my ( $e, $schema ) = can_run( $tdb, $w, $t, undef );
     is $e && $e->id, $right->id, 'no user: the instance\'s right';
     is $schema, 'registry', 'from the author';
+};
+
+subtest 'an allowance labelled by who started the run is judged by started_by' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'parent-capped', 'registry' );
+    hold( $db, version( $db, 'parent-capped', 1, { started_by => 'parent' } ), holder_tenant_id => $t->id );
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:parent-capped',
+        source_kind => 'workflow_run', source_id => uuid(), labels => { started_by => 'parent' } }, schema => 'registry' );
+    is_deeply [ can_run( $tdb, $w, $t, undef, 'parent' ) ], [ undef, 'allowance_spent' ], 'a parent\'s run is refused';
+    ok( ( can_run( $tdb, $w, $t, undef, 'staff' ) )[0], 'a staff run is not under that allowance' );
+};
+
+subtest 'an author schema that does not exist refuses' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w = workflow( $tdb, 'orphan', 'no_such_tenant_schema' );
+    is_deeply [ can_run( $tdb, $w, $t ) ], [ undef, 'no_right' ], 'refused, not an error';
+};
+
+subtest 'the person\'s right is returned when the instance holds one too' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w    = workflow( $tdb, 'both-hold', $t->slug );
+    my $own  = Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $w );
+    my $user = Registry::DAO::User->create( $tdb, { username => 'cr_both', name => 'B', email => 'both@cr.test', user_type => 'parent' } );
+    my $mine = hold( $tdb, version( $tdb, 'both-hold' ), holder_user_id => $user->id );
+    is( ( can_run( $tdb, $w, $t, $user->id ) )[0]->id, $mine->id, 'the person\'s' );
+    is( ( can_run( $tdb, $w, $t ) )[0]->id, $own->id, 'the instance\'s for a visitor' );
+};
+
+subtest 'a user-held right\'s spent allowance refuses' => sub {
+    my ( $t, $tdb ) = studio();
+    my $w    = workflow( $tdb, 'user-capped', $t->slug );
+    my $user = Registry::DAO::User->create( $tdb, { username => 'cr_ucap', name => 'U', email => 'ucap@cr.test', user_type => 'parent' } );
+    my $mine = hold( $tdb, version( $tdb, 'user-capped', 1 ), holder_user_id => $user->id );
+    ok( ( can_run( $tdb, $w, $t, $user->id ) )[0], 'one run left' );
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:user-capped',
+        source_kind => 'workflow_run', source_id => uuid(), labels => {}, entitlement_id => $mine->id }, schema => $t->slug );
+    is_deeply [ can_run( $tdb, $w, $t, $user->id ) ], [ undef, 'allowance_spent' ], 'none left';
 };
 
 done_testing;

@@ -88,7 +88,8 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $entitlement;
     }
 
-    # May $runner ({ tenant_id => the instance, user_id => the signed-in person or undef}) run
+    # May $runner ({ tenant_id => the instance, user_id => the signed-in person or undef, started_by =>
+    # staff|parent|anonymous, optional but needed for an allowance labelled by it}) run
     # $workflow? It asks the author's own schema ($workflow->authored_by) for a live right to run:<slug>
     # held by the person (preferred) or the instance, with any workflow_runs allowance unspent.
     # Returns ( $entitlement, $schema ) to meter against, or ( undef, $reason ): disabled, no_right
@@ -98,11 +99,12 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return ( undef, 'disabled' ) if $workflow->disabled_at;
         require Registry::DAO::MeteringEvent;
         my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
+        return ( undef, 'no_right' ) unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
         my $right = Registry::DAO::MeteringEvent->entitlement_for( $db, { %$runner{qw( tenant_id user_id )} },
             $resource, 'workflow_runs', schema => $schema )
             or return ( undef, 'no_right' );
         my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource,
-            { workflow => $workflow->slug, provenance => $schema }, schema => $schema );
+            { workflow => $workflow->slug, provenance => $schema, ( $runner->{started_by} ? ( started_by => $runner->{started_by} ) : () ) }, schema => $schema );
         return ( undef, 'allowance_spent' ) if defined $left && $left <= 0;
         return ( $right, $schema );
     }
