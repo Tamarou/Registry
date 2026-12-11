@@ -4,6 +4,8 @@
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
+use Test::Exception;
+use Mojo::File;
 
 use Mojo::Pg;
 use App::Sqitch;
@@ -67,6 +69,16 @@ subtest 'the DAO reads them' => sub {
     my $wf = Registry::DAO::Workflow->find( $dao, { slug => 'plat-flow' } );
     is $wf->authored_by, 'registry', 'authored_by';
     is $wf->disabled_at, undef,      'disabled_at';
+};
+
+subtest 'the deploy refuses a row another tenant authored' => sub {
+    my $sql = Mojo::File->new('sql/verify/workflow-provenance.sql')->slurp;
+    $sql =~ s/^(BEGIN|ROLLBACK);//mg;
+    lives_ok { $db->query($sql) } 'verify passes on rows authored by registry or the schema itself';
+    $db->query( q{INSERT INTO fresh.workflows (name, slug, authored_by) VALUES ('Stray', 'stray-flow', 'copytarget')} );
+    throws_ok { $db->query($sql) } qr/fresh\.workflows has rows authored by another tenant: stray-flow by copytarget/,
+      'verify fails, naming the schema, the workflow and its author';
+    $db->query( q{DELETE FROM fresh.workflows WHERE slug = 'stray-flow'} );
 };
 
 done_testing;

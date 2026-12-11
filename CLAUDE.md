@@ -94,6 +94,7 @@ class Foo :isa(Bar) {
 ````
 - **No SQL outside the DAO**: SQL lives only under `lib/Registry/DAO/` (DAO classes, workflow step classes) and `lib/Registry/DAO.pm`. Controllers, jobs, commands, plugins, `lib/Registry/PriceOps/*` and `Registry.pm` call DAO methods and never call `->query/select/insert/update/delete` on a database handle; `t/unit/no-sql-outside-dao.t` enforces this, and its allowlist of older calls may only shrink.
 - **Database Migrations**: Managed via Sqitch (see `sql/` directory)
+- **Expand, then contract**: a migration only adds (tables, nullable or defaulted columns, functions, indexes, backfills), because the release still serving runs against the new schema while the new one deploys. Dropping, renaming, retyping or newly requiring what old code uses ships in a later PR, with a `-- contract: <expand change>` line naming an expand change already on main. `t/database/migrations-expand-only.t` enforces this. Verify scripts check the data a change leaves, not just its structure: `sqitch.conf` sets `deploy.verify`, so a failing verify stops the deploy.
 - **Test Structure**:
   - Unit tests for DAOs in `t/dao/`
   - Controller tests in `t/controller/`
@@ -103,7 +104,7 @@ class Foo :isa(Bar) {
 
 ### Important Notes
 
-- **Pre-Alpha System**: Registry is pre-alpha with no users yet. Do NOT worry about backwards compatibility unless explicitly told otherwise. Make the best technical decisions for the current codebase.
+- **Pre-Alpha System**: Registry is pre-alpha with no users yet. Do NOT worry about backwards compatibility of code unless explicitly told otherwise; the database schema is the exception (see Expand, then contract). Make the best technical decisions for the current codebase.
 - **100% Test Pass Rate**: ALL tests must pass at 100% before any code changes are considered complete. This is non-negotiable.
 - **Test Infrastructure Isolation**: Test-only infrastructure must be isolated in `t/lib/` files, never in core production classes. For example, workflow testing should use the real `Registry::WorkflowProcessor` or individual workflow step classes, not fake compatibility layers in production code.
 - When modifying workflows, remember to re-import them with the workflow import command

@@ -233,6 +233,11 @@ jobs:
           echo "::warning::the suite is running on PostgreSQL $server, production runs 18 (#334)"
         fi
 
+    # t/database/migrations-expand-only.t compares this branch's migrations with main's.
+    # The checkout is shallow, so fetch main's tree for it.
+    - name: Fetch main for the migration check
+      run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+
     - name: Run test suite
       run: |
         export PGPASSWORD=postgres
