@@ -55,8 +55,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         Registry::DAO::MeteringEvent->lock_for( $db, "can_run:user:$person:$slug" ) if $person;
         my ( $right, $schema ) = Registry::DAO::Workflow->can_run( $db, $workflow,
             { tenant_id => $tenant->[0], user_id => $person, ( $system ? ( system => 1 ) : () ),
-              # An operator acting as the studio is support work: judged as staff, metered as operator.
-              started_by => $started_by eq 'operator' ? 'staff' : $started_by } );
+              started_by => $started_by } );
         Registry::DAO::WorkflowRun::NotIncluded->throw($REFUSAL) unless $right || $system;
         $schema = $workflow->authored_by unless $right;
         $started_by = 'system' if $system;
@@ -73,7 +72,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             resource       => "run:$slug",
             source_kind    => 'workflow_run',
             source_id      => $run->id,
-            ( $right ? ( entitlement_id => $right->id ) : () ),
+            ( $right ? ( entitlement_id => $right->id ) : ( unattributed => 1 ) ),
             labels         => { workflow => $slug, provenance => $schema, started_by => $started_by },
         }, schema => $schema );
         $tx->commit if $tx;

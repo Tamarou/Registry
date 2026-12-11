@@ -966,11 +966,11 @@ class Registry :isa(Mojolicious) {
                     my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } )
                         or die "no tenant '@{[ $c->tenant // '' ]}'\n";
                     my $user = $c->stash('current_user');
+                    my $started_by = $c->started_by;
                     Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
                         tenant_id  => $tenant->id,
                         user_id    => ref $user ? $user->{id} : undef,
-                        # An operator acting as the studio is support work: judged as staff, metered as operator.
-                        started_by => ( $c->started_by eq 'operator' ? 'staff' : $c->started_by ),
+                        started_by => $started_by,
                     } );
                 };
                 if ( my $error = $@ ) {
@@ -1533,6 +1533,7 @@ class Registry :isa(Mojolicious) {
         # than blanket because the acquisition funnels live under this same
         # catch-all -- see require_workflow_role.
         my $UUID = qr/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
+        # Routes hang off $start or $in_run, never directly off $w, or they skip the can_run gate.
         my $w = $r->under("/:workflow")->to( 'workflows#',
             cb => sub ($c) {
                 # An unknown slug is a 404 before anything dereferences the

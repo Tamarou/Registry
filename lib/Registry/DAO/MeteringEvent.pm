@@ -55,7 +55,9 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         my $holder = $db->query('SELECT id FROM registry.tenants WHERE slug = current_schema()')->array
             // croak 'no tenant has the current schema as its slug';
         my $resource = $db->query( "SELECT id FROM $site.resources WHERE name = ?", $a{resource} )->array;
-        my $granted  = !$resource ? undef
+        # unattributed => 1: record against no right (reason no_entitlement) without looking one up. A resource
+        # missing from the site still gives no_resource: metering_events_no_resource_reason ties the two.
+        my $granted  = !$resource || $opt{unattributed} ? undef
             : $a{entitlement_id} ? $class->_entitlement( $db, $site, $a{entitlement_id}, $a{resource} )
             : $class->entitlement_for( $db, $holder->[0], $a{resource}, $a{meter_key}, %opt );
 

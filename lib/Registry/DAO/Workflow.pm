@@ -105,7 +105,10 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
         return ( undef, 'no_right' ) unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
         my $by     = $runner->{started_by} // 'anonymous';
-        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => $by };
+        # Judged against the label the event records, so a run's allowance is spent in the label it is metered under.
+        # An operator acting as the studio is support work: audience-matched as staff, labelled operator.
+        my $audience_as = $by eq 'operator' ? 'staff' : $by;
+        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => $runner->{system} ? 'system' : $by };
         # The person's own right first, then the instance's if its version's audience covers the runner.
         my @holders = ( ( $runner->{user_id} ? { user_id => $runner->{user_id} } : () ), { tenant_id => $runner->{tenant_id} } );
         my $spent;
@@ -124,7 +127,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
                 if ( $holder->{tenant_id} ) {
                     my $audience = Registry::DAO::MeteringEvent->run_audience( $db, $right, schema => $schema );
                     # A stored audience that is not a list covers no one.
-                    next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $by } @$audience );
+                    next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $audience_as } @$audience );
                 }
                 my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
                 return ( $right, $schema ) if !defined $left || $left > 0;

@@ -88,7 +88,7 @@ sub version ( $s, $slug, %opt ) {
         policies => {
             refund => { kind => 'none' },
             ( $opt{audience} ? ( run_audience => $opt{audience} ) : () ),
-            ( $opt{units}    ? ( allowances => [ { resource => "run:$slug", units => $opt{units} } ] ) : () ),
+            ( $opt{units}    ? ( allowances => [ { resource => "run:$slug", units => $opt{units}, ( $opt{labels} ? ( labels => $opt{labels} ) : () ) } ] ) : () ),
         },
         meters        => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
         payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
@@ -359,6 +359,18 @@ subtest 'an operator is judged as staff and metered as operator' => sub {
     my @events = @{ own_events( $s, 'staff-op-run' ) };
     is scalar @events, 1, 'one event';
     is $events[0]{labels}{started_by}, 'operator', 'labelled operator';
+};
+
+subtest 'an operator spends no staff-labelled allowance' => sub {
+    my $s = studio();
+    my ($wf) = own_workflow( $s, 'staff-spent-op', right => 0 );
+    hold( $s, version( $s, 'staff-spent-op', audience => ['staff'], units => 1, labels => { started_by => 'staff' } ), holder_tenant_id => $s->{tenant}->id );
+    $wf->new_run( $s->{tdao}->db, { started_by => 'staff' } );    # spends the staff allowance
+    throws_ok { $wf->new_run( $s->{tdao}->db, { started_by => 'staff' } ) } 'Registry::DAO::Entitlement::Refused', 'staff are now refused';
+    my $operator = Registry::DAO::User->create( $db, { username => 'gate_operator2', name => 'Op', user_type => 'admin', email => 'op2@gate.test' } );
+    join_tenant( $dao, $operator, 'admin' );
+    app_as($operator)->post_ok( '/staff-spent-op' => { 'X-As-Tenant' => $s->{slug} } => form => {} )->status_is(302);
+    is_deeply [ map { $_->{labels}{started_by} } @{ own_events( $s, 'staff-spent-op' ) } ], [ 'staff', 'operator' ], 'the operator run is labelled operator';
 };
 
 subtest 'a visit that resumes the visitor\'s own run is not refused for its spent unit; a new start is' => sub {

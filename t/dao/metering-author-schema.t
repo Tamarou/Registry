@@ -89,6 +89,15 @@ subtest 'an ungranted use is kept with its reason' => sub {
     is(Registry::DAO::MeteringEvent->record( $tdb, use_of('bare'), schema => 'masauthor' )->reason, 'no_entitlement', 'a resource nobody holds');
 };
 
+subtest 'unattributed records no_entitlement and looks up no right' => sub {
+    my $e = Registry::DAO::MeteringEvent->record( $tdb, use_of('intake'), schema => 'masauthor', unattributed => 1 );
+    is $e->entitlement_id, undef, 'the tenant holds a right to run:intake, and it is not used';
+    is $e->reason, 'no_entitlement', 'with the reason';
+    ok defined $e->resource_id, 'the resource is known';
+    $e = Registry::DAO::MeteringEvent->record( $tdb, use_of('no-such-run'), schema => 'masauthor', unattributed => 1 );
+    is $e->reason, 'no_resource', 'a run:<slug> missing from the author schema stays no_resource: the table\'s check ties no resource to that reason';
+};
+
 # A capped right: 3 runs of run:capped, from a version published in T's schema.
 my $res = $tdb->insert( 'resources', { name => 'run:capped', kind => 'unbounded' }, { returning => '*' } )->hash;
 my $offer = Registry::DAO::Offer->create( $tdb, { name => 'Capped, internal use' } );
