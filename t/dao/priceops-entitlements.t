@@ -227,8 +227,8 @@ subtest 'foreign holder or payer refused' => sub {
             { %stamp, holder_user_id => $sam, payer_user_id => $parent } )
     } qr/entitlements_payer_user_id_fkey/, "another tenant's person as payer is refused";
     throws_ok {
-        Registry::DAO::Entitlement->create( $studio, { %stamp, holder_tenant_id => $platform->id } )
-    } qr/entitlements_holder_tenant_id_fkey/, 'a tenant held in a studio schema is refused';
+        Registry::DAO::Entitlement->create( $studio, { %stamp, holder_tenant_id => $nobody } )
+    } qr/entitlements_holder_tenant_id_fkey/, 'a holder tenant that registry does not list is refused';
 };
 
 subtest 'empty in effect period refused' => sub {

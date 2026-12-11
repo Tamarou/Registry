@@ -6,6 +6,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     no warnings 'experimental::builtin';
     use Mojo::JSON qw(decode_json);
     use Carp qw(croak);
+    use Registry::DAO::Resource;
+    use Registry::DAO::Offer;
+    use Registry::DAO::Entitlement;
 
 
     field $id :param :reader;
@@ -50,6 +53,39 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
           $db->insert( $class->table, $data, { returning => '*' } )->hash->%*;
 
         return $class->new(%data);
+    }
+
+    # $tenant's own right to run $workflow, written in the schema $db is on:
+    # the run:<slug> resource, an offer "<name>, internal use" with one
+    # published $0 version that buys it (and meters workflow_runs at 0), and
+    # the tenant's open-ended entitlement (an unbounded resource has no units to grant) to that version. Joins the caller's
+    # transaction.
+    sub grant_own_run_right ( $class, $db, $tenant, $workflow ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $slug = $workflow->slug;
+        croak "A workflow named $slug already has a run right here"
+          if $db->select( 'resources', 'id', { name => "run:$slug" } )->rows;
+
+        my $tx       = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $resource = Registry::DAO::Resource->create( $db, { name => "run:$slug", kind => 'unbounded' } );
+        my $version  = Registry::DAO::Offer->create( $db, { name => $workflow->name . ', internal use' } )->draft( $db, {
+            resource_id          => $resource->id,
+            price_cents          => 0,
+            units_per_acceptance => 1,
+            per_booking_cap      => 1,
+            conditions           => [ { kind => 'holder_is_offerer' } ],
+            payment_plans        => [ { id => 'one_time', kind => 'one_time' } ],
+            policies             => { refund => { kind => 'none' } },
+            meters               => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
+        } )->publish($db);
+        my $entitlement = Registry::DAO::Entitlement->create( $db, {
+            offer_version_id => $version->id,
+            payment_plan_id  => 'one_time',
+            holder_tenant_id => $tenant->id,
+            starts_at        => 'now',
+        } );
+        $tx->commit if $tx;
+        return $entitlement;
     }
 
     method first_step_slug ($db) {
