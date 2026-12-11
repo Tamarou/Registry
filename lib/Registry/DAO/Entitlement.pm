@@ -253,29 +253,6 @@ their failures. It keeps its units and stays in effect while past due.
         return Registry::DAO::Tenant->holds( $db, $tenant_id, "run:$slug" );
     }
 
-    # The workflow gate's question: may the tenant whose schema is
-    # $tenant_slug run $slug? may_run, or, for a slug registry does not have
-    # (the platform offers no right to it, so the tenant wrote it), the right
-    # to create workflows: ADR 004 (b). False for a slug that names no tenant.
-    sub tenant_may_run ( $class, $db, $tenant_slug, $slug ) {
-        $db = $db->db if $db isa Registry::DAO;
-        require Registry::DAO::Tenant;
-        my $tenant = Registry::DAO::Tenant->find( $db, { slug => $tenant_slug } ) or return 0;
-        return 1 if $class->may_run( $db, $tenant->id, $slug );
-        return 0 if $class->registry_has_workflow( $db, $slug );
-        return $class->may_run( $db, $tenant->id, 'workflow-creation' );
-    }
-
-    # Does registry have a workflow called $slug? Trimmed and case-folded, so
-    # `Program-Creation` is registry's program-creation, never the tenant's own.
-    sub registry_has_workflow ( $class, $db, $slug ) {
-        $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{
-            SELECT 1 FROM registry.workflows
-             WHERE lower(regexp_replace(slug, '^\s+|\s+$', '', 'g')) = lower(regexp_replace(?, '^\s+|\s+$', '', 'g'))
-        }, $slug // '' )->rows ? 1 : 0;
-    }
-
     # The one boundary comparison (ADR 005 8b), shared by a refund's cutoff and
     # a change's window: is $at (default the clock) at or before $boundary?
     # Inclusive: at exactly the boundary the action is still allowed.

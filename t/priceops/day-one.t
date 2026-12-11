@@ -15,6 +15,7 @@ use Test::Registry::Fixtures;
 use Mojo::URL;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::OperatorRight ();
 use Test::Registry::Async qw( settle );
 use Test::Registry::StripeWebhook;
 use Registry::DAO;
@@ -214,12 +215,14 @@ subtest 'tenant without solo cannot charge' => sub {
     $db->query('SET search_path = registry, public');
     my $ndao = Registry::DAO->new( url => $test_db->uri, schema => 'no_solo' );
     my $ndb  = $ndao->db;
-    import_all_workflows($ndao);
+    import_all_workflows( $ndao, rights => 0 );
     ok !Registry::DAO::Entitlement->held_by( $db, $tenant->id ), 'it holds no entitlement';
 
     my $t = client();
     $t->get_ok( '/in-studio-booking' => { Host => 'no_solo.localhost' } );
     $t->status_is( 403, 'its booking page is refused' );
+    # The run itself is admitted by a $0 right to the workflow alone, which is not a platform offer.
+    Test::Registry::OperatorRight::grant_in_schema( $dao, 'registry', $tenant->id, 'run:in-studio-booking' );
 
     my $room   = Test::Registry::Fixtures::create_location( $ndb, { name => 'Room', slug => 'room', time_zone => 'America/New_York' } );
     my $who    = Test::Registry::Fixtures::create_user( $ndao,

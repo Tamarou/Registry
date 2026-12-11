@@ -6,6 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( as_platform_copy );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -29,7 +30,7 @@ my $db = $dao->db;
 
 # session-checkout, as shipped: its children step comes before the cart.
 $dao->import_workflows(['workflows/session-checkout.yml']);
-my $workflow = $dao->find( Workflow => { slug => 'session-checkout' } );
+my $workflow = as_platform_copy( $dao, $dao->find( Workflow => { slug => 'session-checkout' } ) );
 
 # Create test parent user
 my $parent = Registry::DAO::User->create($db, {

@@ -7,6 +7,7 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO;
 use Registry::DAO::Workflow;
@@ -35,6 +36,7 @@ my $workflow = Registry::DAO::Workflow->create($db, {
     description => 'Test workflow for AccountCheck passwordless',
     first_step => 'account-check',
 });
+own_run_right( $db, $workflow );
 
 # Create account-check step
 my $account_check_step_data = Registry::DAO::WorkflowStep->create($db, {

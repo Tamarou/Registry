@@ -9,6 +9,7 @@ use Test::Exception;
 use Mojo::File;
 
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( as_platform_copy );
 use Test::Registry::Fixtures;
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -32,6 +33,9 @@ sub new_studio () {
 sub author ( $studio, $slug ) {
     my $authoring = Registry::DAO::Workflow->find_or_create( $studio, { slug => 'workflow-creation' },
         { slug => 'workflow-creation', name => 'Workflow Creation', description => '', roles => ['admin'] } );
+    # registry's workflow, as a studio holds it: authored by registry, run on the studio's right to it.
+    my $in = Registry::DAO->new( url => $test_db->uri, schema => $studio->query('SELECT current_schema()')->array->[0] );
+    $authoring = as_platform_copy( $in, $authoring );
     $authoring->add_step( $studio, { slug => 'complete', class => 'Registry::DAO::WorkflowSteps::CreateWorkflow' } )
         unless $authoring->get_step( $studio, { slug => 'complete' } );
     my $step = $authoring->get_step( $studio, { slug => 'complete' } );    # find builds the class the row names

@@ -106,7 +106,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
 
     # The first of entitlements_for, or undef.
     sub entitlement_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
-        return ( $class->entitlements_for( $db, $holder, $resource_name, $meter_key, %opt ) )[0];
+        my ($first) = $class->entitlements_for( $db, $holder, $resource_name, $meter_key, %opt );
+        return $first;    # a bare (list)[0] is the empty list, not undef, when nothing is held
     }
 
     # The entitlement $id of site $site (already quoted) if it is in effect now and its version

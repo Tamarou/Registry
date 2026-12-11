@@ -871,6 +871,48 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # Who the request's run is for, on the meter and for can_run's audience: the signed-in user's role in
+        # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
+        # tenant -> operator (support work); any other signed-in user -> parent; nobody -> anonymous.
+        # Derived from the session alone, never from a parameter: a parent who posts started_by=staff is
+        # still a parent.
+        $self->helper(
+            started_by => sub ($c) {
+                my $user = $c->stash('current_user');
+                return 'anonymous' unless ref $user;
+                my $role = $user->{role} // '';
+                return 'staff' if $role =~ /\A(?:admin|staff|instructor)\z/;
+                return 'operator' if $role eq ''
+                    && Registry::DAO::Tenant->admin_of_holder( $c->dao('registry')->db, $user->{id}, 'operator' );
+                return 'parent';
+            }
+        );
+
+        # Answers a request whose workflow the runner holds no live right to: 403 with the plan copy, as JSON
+        # to a client asking for it. A start the run refuses (a lapse between gate and start) comes here too.
+        $self->helper(
+            render_not_included => sub ($c) {
+                my $copy = $Registry::DAO::WorkflowRun::REFUSAL;
+                if (   $c->req->headers->header('X-Requested-With')
+                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
+                {
+                    return $c->render( json => { error => $copy }, status => 403 );
+                }
+                return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
+            }
+        );
+        $self->hook(
+            around_action => sub ( $next, $c, $action, $last ) {
+                my $out = eval { $next->() };
+                if ( my $e = $@ ) {
+                    die $e unless ref $e && $e isa Registry::DAO::WorkflowRun::NotIncluded;
+                    $c->render_not_included;
+                    return undef;
+                }
+                return $out;
+            }
+        );
+
         # Helper: enforce who may run a workflow, as the current tenant's own
         # row says: its roles, or the public mark. Shared by the /:workflow
         # guard and by the callcc leg, which starts a run of a workflow the URL
@@ -880,31 +922,48 @@ class Registry :isa(Mojolicious) {
         # The public set stays open-ended without a list here: a workflow is
         # reachable by anyone because its YAML carries the public mark
         # (session-checkout does; it creates the visitor's account partway
-        # through, so even a login would be wrong). Returns true when the request may proceed.
-        # Before any of that, the request's tenant must hold the run right
-        # (Entitlement->tenant_may_run, registry's live rows), whoever is
-        # asking: a copy without one is refused, and so is any lookup that errors.
+        # through, so even a login would be wrong).
+        # Then, whoever is asking, the instance must be able to run it: Workflow->can_run, one rule for
+        # every author (a disabled copy, a lapsed or spent right, no right at all refuse with the plan
+        # copy), and so is any lookup that errors. A request inside a run already started (a step URL) is
+        # not refused for the allowance its own start spent; a lapse still refuses it. Returns true when
+        # the request may proceed.
         $self->helper(
-            require_workflow_role => sub ( $c, $slug ) {
-                my $entitled = eval {
-                    Registry::DAO::Entitlement->tenant_may_run( $c->dao('registry'), $c->tenant, $slug );
+            require_workflow_role => sub ( $c, $slug, %opt ) {
+                my $workflow = defined $slug && length $slug && $c->dao->find( 'Registry::DAO::Workflow', { slug => $slug } );
+                my $roles    = $workflow && $workflow->roles;
+                if ( $workflow && !$workflow->public ) {
+                    return 0 if $roles && @$roles && !$c->require_role(@$roles);
+                    undef $workflow unless $roles && @$roles;
+                }
+                unless ($workflow) {
+                    if (   $c->req->headers->header('X-Requested-With')
+                        || ( $c->req->headers->accept // '' ) =~ m{application/json} )
+                    {
+                        $c->render( json => { error => 'Forbidden' }, status => 403 );
+                    }
+                    else {
+                        $c->render( text => 'Forbidden', status => 403 );
+                    }
+                    return 0;
+                }
+
+                my ( $right, $why ) = eval {
+                    my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } )
+                        or die "no tenant '@{[ $c->tenant // '' ]}'\n";
+                    my $user = $c->stash('current_user');
+                    Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
+                        tenant_id  => $tenant->id,
+                        user_id    => ref $user ? $user->{id} : undef,
+                        started_by => $c->started_by,
+                    } );
                 };
-                $c->app->log->error("run entitlement lookup for '@{[ $slug // '' ]}' failed: $@") if $@;
-
-                my $workflow = $entitled && $c->dao->find( 'Registry::DAO::Workflow', { slug => $slug } );
-                return 1 if $workflow && $workflow->public;
-
-                my $roles = $workflow && $workflow->roles;
-                return $c->require_role(@$roles) if $roles && @$roles;
-
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render( json => { error => 'Forbidden' }, status => 403 );
+                if ( my $error = $@ ) {
+                    $c->app->log->error("run entitlement lookup for '@{[ $slug // '' ]}' failed: $error");
+                    ( $right, $why ) = ( undef, 'no_right' );
                 }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
+                return 1 if $right || ( $opt{continuing} && ( $why // '' ) eq 'allowance_spent' );
+                $c->render_not_included;
                 return 0;
             }
         );
@@ -1458,6 +1517,7 @@ class Registry :isa(Mojolicious) {
         # reachable by anyone who knew its slug. The guard is per-slug rather
         # than blanket because the acquisition funnels live under this same
         # catch-all -- see require_workflow_role.
+        my $UUID = qr/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
         my $w = $r->under("/:workflow")->to( 'workflows#',
             cb => sub ($c) {
                 # An unknown slug is a 404 before anything dereferences the
@@ -1496,7 +1556,9 @@ class Registry :isa(Mojolicious) {
                     return 0;
                 }
 
-                return $c->require_workflow_role($slug);
+                # A step URL (/:workflow/:run/...) carries a run that was admitted when it started.
+                my $run = $c->req->url->path->parts->[1];
+                return $c->require_workflow_role( $slug, continuing => ( $run // '' ) =~ /\A$UUID\z/ ? 1 : 0 );
             } );
         $w->get('')->to('#index')->name("workflow_index");
         $w->post('')->to('#start_workflow')->name("workflow_start");
@@ -1509,7 +1571,6 @@ class Registry :isa(Mojolicious) {
         # indistinguishable at a glance from a real one. Constrained here rather
         # than guarded in the controller because a route that does not match is
         # a 404 with no code at all. #431.
-        my $UUID = qr/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
         $w->get( "/:run/:step" => [ run => $UUID ] )->to('#get_workflow_run_step')
           ->name("workflow_step");
         $w->post( "/:run/:step" => [ run => $UUID ] )->to('#process_workflow_run_step')
@@ -1551,16 +1612,17 @@ class Registry :isa(Mojolicious) {
         return $permitted ? $requested : undef;
     }
 
-    # ADR 004 ruling (c): the storefront is the one whose run right tenant
-    # $tenant holds, read from registry's live rows in $db; undef if neither.
-    # An explicit right only (may_run): the create-right fallback in
-    # tenant_may_run must never stand in for a missing storefront row.
+    # The storefront $tenant serves: the first of registry-storefront and tenant-storefront that is
+    # installed in its schema, enabled, and one its instance can run (Workflow->can_run, as a visitor
+    # would); undef if neither. $db is any handle: the tenant's rows are read through its own schema.
     method storefront_workflow ( $db, $tenant ) {
         require Registry::DAO::Tenant;
+        require Registry::DAO::Workflow;
         my $holder = Registry::DAO::Tenant->find( $db, { slug => $tenant } ) or return undef;
-        # Ordered because registry holds the run right to both.
+        my $tdb    = $self->dao($tenant)->db;
         for my $storefront (qw( registry-storefront tenant-storefront )) {
-            return $storefront if Registry::DAO::Entitlement->may_run( $db, $holder->id, $storefront );
+            my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => $storefront } ) or next;
+            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { tenant_id => $holder->id } ) )[0];
         }
         return undef;
     }

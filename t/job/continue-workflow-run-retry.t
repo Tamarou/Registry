@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Mojo;
 use Mojo::Pg;
 use POSIX ();
@@ -49,6 +50,7 @@ sub payment_workflow ($db = $adb) {
     $wf_n++;
     my $wf = Registry::DAO::Workflow->create( $db, {
         name => "CWRR $wf_n", slug => "cwrr-$wf_n-$$", description => 'retry test' } );
+    own_run_right( $db, $wf );
     $wf->add_step( $db, { slug => 'step-1', class => 'Registry::DAO::WorkflowStep' } );
     $wf->add_step( $db, { slug => 'step-2', class => 'Registry::DAO::WorkflowStep',
                           outcome_definition_id => requiring( $db, 'only_once' ) } );
@@ -262,6 +264,7 @@ subtest 'client driver key is stripped' => sub {
     my $rdb = $dao->db;
     my $wf  = Registry::DAO::Workflow->create( $rdb, {
         name => 'Driver key', slug => "driver-key-$$", description => 'passthrough', public => 1 } );
+    own_run_right( $rdb, $wf );
     $wf->add_step( $rdb, { slug => 'landing',  class => 'Registry::DAO::WorkflowStep' } );
     $wf->add_step( $rdb, { slug => 'complete', class => 'Registry::DAO::WorkflowStep' } );
 

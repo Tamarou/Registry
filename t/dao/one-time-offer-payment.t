@@ -7,7 +7,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw(start_run);
+use Test::Registry::Helpers qw( start_run own_run_right );
 use Test::Registry::Mojo;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
@@ -65,6 +65,7 @@ sub seller (%opt) {
 
     my $wf = Registry::DAO::Workflow->create( $tdb, {
         name => "OTP $n", slug => "otp-$n-$$", description => 'one-time payment test' } );
+    own_run_right( $tdb, $wf );
     $wf->add_step( $tdb, { slug => $_->[0], class => $_->[1] } ) for
         [ before => 'Registry::DAO::WorkflowStep' ],
         [ pay    => 'Registry::DAO::WorkflowSteps::OneTimePayment' ],
@@ -223,6 +224,7 @@ sub refused_without_charge ( $s, $run, $form, $why ) {
 # form through the controller to the next one.
 my $form_wf = Registry::DAO::Workflow->create( $db, {
     name => 'OTP Form', slug => "otp-form-$$", description => 'posted keys', public => 1 } );
+own_run_right( $db, $form_wf );
 $form_wf->add_step( $db, { slug => $_, class => 'Registry::DAO::WorkflowStep' } )
     for qw( landing next complete );
 

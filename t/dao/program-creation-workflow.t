@@ -4,6 +4,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -88,6 +89,7 @@ my $workflow = Registry::DAO::Workflow->create($db, {
     description => 'Workflow for creating new educational programs',
     first_step => 'program-type-selection'
 });
+own_run_right( $db, $workflow );
 
 # Add workflow steps
 $workflow->add_step($db, {

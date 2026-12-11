@@ -15,6 +15,8 @@ package Test::Registry::Helpers {
             days_from_now        => __PACKAGE__->can('days_from_now'),
             import_all_workflows             => __PACKAGE__->can('import_all_workflows'),
             join_tenant          => __PACKAGE__->can('join_tenant'),
+            as_platform_copy     => __PACKAGE__->can('as_platform_copy'),
+            own_run_right        => __PACKAGE__->can('own_run_right'),
             process_workflow                 => __PACKAGE__->can('process_workflow'),
             platform_solo_offer_version_id =>
               __PACKAGE__->can('platform_solo_offer_version_id'),
@@ -132,7 +134,7 @@ package Test::Registry::Helpers {
         die "publish_offer: the walk ended without publishing\n";
     }
 
-    sub import_all_workflows ($dao) {
+    sub import_all_workflows ( $dao, %opt ) {
         require Mojo::Home;
         require YAML::XS;
         require Registry::DAO;
@@ -152,8 +154,39 @@ package Test::Registry::Helpers {
         my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each;
         for my $file (@files) {
             next if YAML::XS::Load($file->slurp)->{draft};
-            Registry::DAO::Workflow->from_yaml($dao, $file->slurp);
+            my $workflow = Registry::DAO::Workflow->from_yaml($dao, $file->slurp);
+            as_platform_copy( $dao, $workflow, rights => $opt{rights} // 1 );
         }
+    }
+
+    # A workflow row written into a studio's schema by a fixture that stands for registry's workflow copied
+    # there: provisioning copies it with its author ('registry') and only to a tenant holding registry's run
+    # right, so the row says registry wrote it and, unless rights => 0, the tenant holds that right (one
+    # that already does, by Solo say, keeps its own). In registry itself nothing changes.
+    sub as_platform_copy ( $dao, $workflow, %opt ) {
+        require Test::Registry::OperatorRight;
+        require Registry::DAO::Entitlement;
+        my $db     = $dao->db;
+        my $schema = $db->query('SELECT current_schema()')->array->[0];
+        return $workflow if $schema eq 'registry';
+        $db->update( 'workflows', { authored_by => 'registry' }, { id => $workflow->id } );
+        my $tenant_id = $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $schema )->array->[0];
+        Test::Registry::OperatorRight::grant_in_schema( $dao, 'registry', $tenant_id, 'run:' . $workflow->slug )
+          if ( $opt{rights} // 1 ) && !Registry::DAO::Entitlement->may_run( $db, $tenant_id, $workflow->slug );
+        return Registry::DAO::Workflow->find( $db, { id => $workflow->id } );
+    }
+
+    # The default $0 run right CreateWorkflow writes for a workflow its tenant authored: $workflow is a row in the
+    # schema $db is on, and that schema's tenant holds the right. For fixtures that write a workflow row directly.
+    sub own_run_right ( $db, $workflow ) {
+        require Registry::DAO::Tenant;
+        require Registry::DAO::Workflow;
+        $db = $db->db if $db isa Registry::DAO;
+        my $schema = $db->query('SELECT current_schema()')->array->[0];
+        return undef if $schema eq 'registry';    # the platform's right to what it authors is written by a trigger
+        my $tenant = Registry::DAO::Tenant->find( $db, { slug => $schema } )
+          or die 'own_run_right: the schema is no tenant\'s';
+        return Registry::DAO::Workflow->grant_own_run_right( $db, $tenant, $workflow );
     }
 
     # Make $user a member of the tenant $slug -- the platform tenant, whose

@@ -11,7 +11,7 @@ use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::SoloVersion qw(accept_solo);
 use Test::Registry::DB;
-use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
+use Test::Registry::Helpers qw(authenticate_as import_all_workflows own_run_right);
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
@@ -38,7 +38,7 @@ sub workflow_yaml ( $slug, $head = '' ) {
     return "name: $slug\nslug: $slug\ndescription: fixture\n$head"
       . "steps:\n  - slug: first\n    description: x\n  - slug: second\n    description: y\n";
 }
-Registry::DAO::Workflow->from_yaml( $here_dao, workflow_yaml('unguarded-flow') );
+own_run_right( $here_dao, Registry::DAO::Workflow->from_yaml( $here_dao, workflow_yaml('unguarded-flow') ) );
 
 sub member ( $username, $role ) {
     my $user = Registry::DAO::User->create( $db, {

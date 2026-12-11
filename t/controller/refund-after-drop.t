@@ -14,6 +14,7 @@ use Test::Registry::Fork qw( forget_inherited_handles reap );
 defer { done_testing };
 
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Mojo;
 use Test::Registry::Offers qw( instalment_plan );
 use Test::Registry::PricingProbe ();
@@ -161,6 +162,7 @@ subtest 'the cancel after a drop voids the open invoices bound to the entitlemen
 
 my $change = Registry::DAO::Workflow->create( $db,
     { slug => 'refund-after-drop-change', name => 'Change under test', description => 'change steps under test' } );
+own_run_right( $db, $change );
 $change->add_step( $db, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],

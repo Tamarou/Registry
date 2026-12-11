@@ -51,18 +51,14 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->session->{workflow_runs} = \@runs;
     }
 
-    # Who this request's run is for the meter: the signed-in user's role in this
-    # tenant is admin or staff -> staff; no role here but an operator acting as
-    # this tenant -> operator (support work); any other signed-in user -> parent;
-    # nobody -> anonymous.
-    method _started_by () {
+    # Who this request's run is for the meter and can_run: the app's started_by, from the session alone.
+    method _started_by () { $self->started_by }
+
+    # The signed-in person whose own right may admit the run; not the user_id column, which is a key into
+    # this schema's users (see WorkflowRun->create).
+    method _runner_user_id () {
         my $user = $self->stash('current_user');
-        return 'anonymous' unless ref $user;
-        my $role = $user->{role} // '';
-        return 'staff' if $role =~ /\A(?:admin|staff)\z/;
-        return 'operator' if $role eq ''
-            && Registry::DAO::Tenant->admin_of_holder( $self->dao('registry')->db, $user->{id}, 'operator' );
-        return 'parent';
+        return ref $user ? $user->{id} : undef;
     }
 
     method new_run ( $workflow, $config //= {} ) {
@@ -96,7 +92,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
         
-        my $run = $workflow->new_run( $dao->db, { %$config, started_by => $self->_started_by } );
+        my $run = $workflow->new_run( $dao->db, { %$config, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
         # Kept for start_workflow's repair: if the first step dies, this run
         # and its event exist already and must not be made twice.
         $self->stash( created_run => $run );
@@ -368,7 +364,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             # lookup glitch: the repair below would build a run around the
             # refused step, so it propagates instead.
             die $error
-              if $error =~ /is not an allowed workflow step class|is not a workflow step/;
+              if $error =~ /is not an allowed workflow step class|is not a workflow step/
+              || ( ref $error && $error isa Registry::DAO::WorkflowRun::NotIncluded );
 
             # TODO: Replace with proper logging
             # warn "Error during new_run: $@";
@@ -429,7 +426,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             
             # Create the run manually with the step ID we found/created
             $run = $self->stash('created_run')
-                // $workflow->new_run( $dao->db, { started_by => $self->_started_by } );
+                // $workflow->new_run( $dao->db, { started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
             $self->_bind_to_session($run);
             
             # Process the run with the step ID directly

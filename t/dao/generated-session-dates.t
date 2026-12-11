@@ -11,7 +11,7 @@ defer { done_testing };
 use DateTime;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Helpers qw( days_from_now own_run_right );
 use Registry::DAO;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
@@ -52,6 +52,7 @@ sub location ($name) {
 my $workflow = Registry::DAO::Workflow->create( $db, {
     name => 'Assignment', slug => 'assignment', description => 'test',
 } );
+own_run_right( $db, $workflow );
 my $step = Registry::DAO::WorkflowSteps::GenerateEvents->create( $db, {
     workflow_id => $workflow->id, slug => 'generate-events',
     class => 'Registry::DAO::WorkflowSteps::GenerateEvents', description => 'generate',

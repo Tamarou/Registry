@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: The workflow gate requires the request's tenant to hold an in-effect run entitlement from registry
-# ABOUTME: for the slug before it asks the visitor's role, on the direct route and the callcc leg, failing closed.
+# ABOUTME: The workflow gate requires the request's tenant to hold an in-effect run right from the workflow's author
+# ABOUTME: (Workflow->can_run) on the direct route and the callcc leg, failing closed.
 use 5.42.0;
 use warnings;
 use utf8;
@@ -108,21 +108,23 @@ subtest 'the platform tenant runs its own workflows through the same gate' => su
     $t->get_ok('/')->status_is(200);
 };
 
-# ADR 004 (b): the right to create workflows covers running the ones the
-# tenant wrote. A slug registry does not have is the tenant's own.
+# A workflow a tenant wrote is its own: it runs on the studio's own run right (the default $0 offer),
+# whatever registry ships and whether or not the studio may create workflows.
 my $OWN = "name: own-flow\nslug: own-flow\ndescription: fixture\nroles: [admin]\n"
   . "steps:\n  - slug: first\n    description: x\n  - slug: second\n    description: y\n";
 
-subtest 'tenant-authored workflow runs under the create right' => sub {
-    Registry::DAO::Workflow->from_yaml( $solo_dao, $OWN );
+subtest 'tenant-authored workflow runs on its own run right' => sub {
+    my $own = Registry::DAO::Workflow->from_yaml( $solo_dao, $OWN );
     ok !$dao->find( 'Registry::DAO::Workflow', { slug => 'own-flow' } ), 'registry has no such workflow';
-    ok Registry::DAO::Entitlement->may_run( $db, $solo->id, 'workflow-creation' ), 'the tenant may create workflows';
+    app_as($solo_admin)->post_ok( '/own-flow' => $SOLO => form => {} )->status_is( 403, 'refused until the studio holds its right' );
+    my $row = $solo_dao->find( 'Registry::DAO::Workflow', { slug => 'own-flow' } );
+    Registry::DAO::Workflow->grant_own_run_right( $solo_dao->db, $solo, $row );
     # Started rather than shown: a fixture has no templates of its own.
     app_as($solo_admin)->post_ok( '/own-flow' => $SOLO => form => {} )->status_is(302);
     is runs_of( $solo_dao, 'own-flow' ), 1, 'a run was started';
 };
 
-subtest 'tenant-authored workflow refused without the create right' => sub {
+subtest 'a tenant-authored workflow without a run right is refused, whatever else the tenant holds' => sub {
     Registry::DAO::Workflow->from_yaml( $bare_dao, $OWN );
     my $t = app_as($bare_admin);
     $t->get_ok( '/own-flow' => $BARE )->status_is(403);
@@ -137,8 +139,9 @@ subtest 'case variant of a platform slug is not tenant-authored' => sub {
     $t->get_ok( '/Unoffered-Flow' => $SOLO )->status_is(403);
     $t->post_ok( '/Unoffered-Flow' => $SOLO => form => {} )->status_is(403);
     is runs_of( $solo_dao, 'Unoffered-Flow' ), 0, 'no run was created';
-    ok !Registry::DAO::Entitlement->tenant_may_run( $db, 'solo_studio', $_ ), "'$_' is registry's unoffered-flow"
-      for 'Unoffered-Flow', ' unoffered-flow ', "UNOFFERED-FLOW\t";
+    my $variant_row = $solo_dao->find( 'Registry::DAO::Workflow', { slug => 'Unoffered-Flow' } );
+    is_deeply [ Registry::DAO::Workflow->can_run( $solo_dao->db, $variant_row, { tenant_id => $solo->id } ) ], [ undef, 'no_right' ],
+      'it is the studio\'s own workflow, and holds no right of its own';
 };
 
 # --- Negative scenarios ---

@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Mojo::Promise;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Change qw( paid_for );
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
@@ -102,6 +103,7 @@ sub booking ( $version, $resource, $paid = $version->price_cents, %more ) {
 
 my $workflow = Registry::DAO::Workflow->create( $studio,
     { slug => 'change-price-test', name => 'Change price test', description => 'price differences under test' } );
+own_run_right( $studio, $workflow );
 $workflow->add_step( $studio, { slug => $_->[0], class => $_->[1] } ) for
     [ 'choose-target'      => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget' ],
     [ 'choose-destination' => 'Registry::DAO::WorkflowSteps::ChooseChangeDestination' ],
@@ -479,6 +481,7 @@ subtest 'a transfer keeps the seat count, so a target whose units differ is no t
 my $apply_flow = Registry::DAO::Workflow->create( $studio, {
     name => 'Apply Stripe refund (change test)', slug => 'apply-refund-change-test',
     description => 'drives ApplyStripeRefund', first_step => 'apply' } );
+own_run_right( $studio, $apply_flow );
 Registry::DAO::WorkflowStep->create( $studio, {
     workflow_id => $apply_flow->id, slug => 'apply', description => 'Apply a stored refund',
     class => 'Registry::DAO::WorkflowSteps::ApplyStripeRefund' } );

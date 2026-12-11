@@ -11,6 +11,7 @@ use Test::Registry::DB;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Workflow;
 use Registry::PriceOps::PlatformTerms ();
 use Registry::WorkflowDivergence ();
 
@@ -66,7 +67,10 @@ my @warned;
 subtest 'a studio moved to v3 can run the session workflows' => sub {
     my %have = map { $_ => 1 } copied('moved_v3')->@*;
     ok $have{$_}, "it holds a copy of $_" for @session;
-    ok Registry::DAO::Entitlement->tenant_may_run( $db, 'moved_v3', $_ ), "and may run $_" for @session;
+    my $tdao   = $dao->connect_schema('moved_v3');
+    my $tenant = Registry::DAO::Tenant->find( $db, { slug => 'moved_v3' } );
+    ok( ( Registry::DAO::Workflow->can_run( $tdao->db, $tdao->find( Workflow => { slug => $_ } ), { tenant_id => $tenant->id } ) )[0],
+        "and can run $_" ) for @session;
 };
 
 subtest 'a current-Solo holder holds exactly the workflows Solo grants and no retired one' => sub {

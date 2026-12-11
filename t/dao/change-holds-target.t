@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Change qw( destined paid_for );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Resource;
@@ -81,6 +82,7 @@ sub booking ( $version, $resource, $units = 1, %more ) {
 
 my $workflow = Registry::DAO::Workflow->create( $studio,
     { slug => 'change-test', name => 'Change test', description => 'change steps under test' } );
+own_run_right( $studio, $workflow );
 my $choose = Registry::DAO::WorkflowStep->create( $studio, {
     workflow_id => $workflow->id, slug => 'choose-target',
     class       => 'Registry::DAO::WorkflowSteps::ChooseChangeTarget', description => 'choose',

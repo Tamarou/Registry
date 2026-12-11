@@ -18,7 +18,7 @@ use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::Offer;
 use Registry::DAO::Resource;
-use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Helpers qw( days_from_now own_run_right );
 use Test::Registry::Sessions qw( make_session session_offer held_cart );
 use Registry::PriceOps::Hold;
 use Test::Registry::Async qw( settle );
@@ -120,6 +120,7 @@ sub seller (%opt) {
         name => 'Buyer', user_type => 'parent' } );
     my $wf = Registry::DAO::Workflow->create( $tdb, {
         name => 'OTP', slug => "otp-$s->{slug}", description => 'one-time payment refusal test' } );
+    own_run_right( $tdb, $wf );
     $wf->add_step( $tdb, { slug => $_->[0], class => $_->[1] } ) for
         [ before => 'Registry::DAO::WorkflowStep' ],
         [ pay    => 'Registry::DAO::WorkflowSteps::OneTimePayment' ],

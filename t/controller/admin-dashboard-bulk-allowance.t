@@ -18,6 +18,7 @@ use Registry::DAO::MeteringEvent;
 use Registry::DAO::Notification;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
+use Test::Registry::Helpers qw( own_run_right );
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 
@@ -38,6 +39,7 @@ Registry::DAO::MeteringEvent->record( $studio, {
     labels => { type => 'message_announcement', bulk => true } } ) for 1 .. 140;
 
 my $workflow = Registry::DAO::Workflow->create( $studio, { name => 'Dash', slug => 'dash-bulk', description => 'd' } );
+own_run_right( $studio, $workflow );
 Registry::DAO::WorkflowStep->create( $studio, {
     workflow_id => $workflow->id, slug => 'dashboard-overview',
     class => 'Registry::DAO::WorkflowSteps::AdminDashboardOverview', description => 'Overview' } );

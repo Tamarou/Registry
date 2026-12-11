@@ -11,7 +11,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::Async qw( settle );
-use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer );
+use Test::Registry::Helpers qw( import_all_workflows join_tenant publish_offer own_run_right );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
@@ -90,6 +90,7 @@ sub booking ( $version, $occurrence, $payment = undef, $share = undef ) {
 my $workflow = Registry::DAO::Workflow->create( $tdb, {
     name => 'Refund policy test', slug => 'refund-policy-test',
     description => 'drives ApplyRefundPolicy', first_step => 'apply-refund-policy' } );
+own_run_right( $tdb, $workflow );
 Registry::DAO::WorkflowStep->create( $tdb, {
     workflow_id => $workflow->id, slug => 'apply-refund-policy', description => 'Apply the refund policy',
     class => 'Registry::DAO::WorkflowSteps::ApplyRefundPolicy' } );

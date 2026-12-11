@@ -13,7 +13,7 @@ use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::Tenant;
 use Test::Registry::Sessions qw( make_session session_offer held_cart );
-use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Helpers qw( days_from_now own_run_right );
 use Test::Registry::Async qw( settle );
 use Registry::DAO::FamilyMember;
 
@@ -47,6 +47,7 @@ subtest 'the dashboard warns the tenant that a paid session cannot sell' => sub 
     my $workflow = Registry::DAO::Workflow->create( $db, {
         name => 'Dash', slug => 'dash-unsellable', description => 'd',
     } );
+    own_run_right( $db, $workflow );
     Registry::DAO::WorkflowStep->create( $db, {
         workflow_id => $workflow->id, slug => 'dashboard-overview',
         class => 'Registry::DAO::WorkflowSteps::AdminDashboardOverview',
@@ -80,6 +81,7 @@ subtest 'a tenant with nothing priced is not nagged about Connect' => sub {
     my $workflow = Registry::DAO::Workflow->create( $free_dao->db, {
         name => 'Dash', slug => 'dash-free', description => 'd',
     } );
+    own_run_right( $free_dao->db, $workflow );
     Registry::DAO::WorkflowStep->create( $free_dao->db, {
         workflow_id => $workflow->id, slug => 'dashboard-overview',
         class => 'Registry::DAO::WorkflowSteps::AdminDashboardOverview',

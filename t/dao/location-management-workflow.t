@@ -7,6 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use experimental 'keyword_any';
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -47,6 +48,7 @@ my $workflow = Registry::DAO::Workflow->create($db, {
     description => 'Manage locations',
     first_step  => 'list-or-create',
 });
+own_run_right( $db, $workflow );
 $workflow->add_step($db, {
     slug        => 'list-or-create',
     description => 'List existing locations or start a new one',

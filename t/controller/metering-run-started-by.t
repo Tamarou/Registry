@@ -57,15 +57,20 @@ my $tdb = $dao->connect_schema('sbstudio')->db;
 for my $w ( [ 'sb-open', 'Registry::DAO::WorkflowStep' ], [ 'sb-dies', 'Registry::DAO::WorkflowSteps::CreateWorkflow' ] ) {
     my $wf = Registry::DAO::Workflow->create( $tdb, { slug => $w->[0], name => $w->[0], description => 'x', first_step => 'go', public => 1 } );
     $wf->add_step( $tdb, { slug => 'go', description => 'go', class => $w->[1] } );
+    # The studio wrote them, so each runs on the studio's own $0 right, metered in the studio's ledger.
+    Registry::DAO::Workflow->grant_own_run_right( $tdb, $studio, $wf );
 }
+
+# The studio's own ledger: what it authored is metered where its run right lives.
+sub studio_ledger () { $tdb->query(q{SELECT * FROM metering_events WHERE meter_key = 'workflow_runs'})->expand->hashes->to_array }
 
 # The events of workflow $wf in the studio, recorded by a request as $user with %headers.
 sub studio_events ( $wf, $user, $method = 'post_ok', $form = {} ) {
     my $t = Test::Registry::Mojo->new('Registry');
     authenticate_as( $t, $user ) if $user;
-    my %seen = map { $_->{id} => 1 } events_for( $db, meter_key => 'workflow_runs' )->@*;
+    my %seen = map { $_->{id} => 1 } studio_ledger()->@*;
     $t->$method( "/$wf" => { 'X-As-Tenant' => 'sbstudio' } => form => $form );
-    return [ grep { !$seen{ $_->{id} } && $_->{labels}{workflow} eq $wf } events_for( $db, meter_key => 'workflow_runs' )->@* ];
+    return [ grep { !$seen{ $_->{id} } && $_->{labels}{workflow} eq $wf } studio_ledger()->@* ];
 }
 
 subtest 'an operator acting as a studio starts runs as operator' => sub {

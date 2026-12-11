@@ -6,6 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( own_run_right );
 use Test::Registry::Fixtures;
 use Mojo::JSON qw(encode_json);
 use Registry::DAO::Workflow;
@@ -37,6 +38,7 @@ my $workflow = Registry::DAO::Workflow->create($db, {
     description => 'Manage program types',
     first_step  => 'list-or-create',
 });
+own_run_right( $db, $workflow );
 $workflow->add_step($db, {
     slug        => 'list-or-create',
     description => 'List existing or start a new program type',

@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( days_from_now );
+use Test::Registry::Helpers qw( days_from_now own_run_right );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::Async qw( settle );
@@ -53,6 +53,7 @@ my $workflow = Registry::DAO::Workflow->create($db, {
     slug        => 'injection-test-workflow',
     description => 'Landing passthrough followed by the session cart payment step',
 });
+own_run_right( $db, $workflow );
 
 # The landing step is a bare WorkflowStep with no outcome definition, so
 # validate() is a no-op and process() persists whatever the client posted.

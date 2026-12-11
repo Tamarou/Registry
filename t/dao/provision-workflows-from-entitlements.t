@@ -61,8 +61,9 @@ subtest 'a tenant made by signup holds exactly the workflows its entitlements gr
 
     my $tdao = $dao->connect_schema('granted_set');
     for my $slug (@$granted) {
-        ok Registry::DAO::Entitlement->tenant_may_run( $db, 'granted_set', $slug ), "$slug passes the run gate";
-        ok $tdao->find( Workflow => { slug => $slug } )->new_run( $tdao->db ), "$slug starts a run";
+        my $copy = $tdao->find( Workflow => { slug => $slug } );
+        ok( ( Workflow->can_run( $tdao->db, $copy, { tenant_id => $tenant->id, started_by => 'staff' } ) )[0], "$slug passes can_run" );
+        ok $copy->new_run( $tdao->db, { started_by => 'staff' } ), "$slug starts a run";
     }
 
     my $tdb  = $tdao->db;
@@ -96,8 +97,9 @@ subtest 'hand inserted tenant-signup copy still refused' => sub {
     my $tdao = $dao->connect_schema('hand_copy');
     Workflow->from_yaml( $tdao, Mojo::Home->new->child(qw( workflows tenant-signup.yml ))->slurp );
     ok $tdao->find( Workflow => { slug => 'tenant-signup' } ), 'the tenant holds a hand-made copy';
-    ok !Registry::DAO::Entitlement->tenant_may_run( $db, 'hand_copy', 'tenant-signup' ),
-      'the run gate refuses it: no entitlement grants it';
+    my $copy = $tdao->find( Workflow => { slug => 'tenant-signup' } );
+    is_deeply [ Workflow->can_run( $tdao->db, $copy, { tenant_id => $tenant->id } ) ], [ undef, 'no_right' ],
+      'can_run refuses it: it is the tenant\'s own and no right to it exists';
 };
 
 sub leaves_nothing ($slug) {
