@@ -221,6 +221,7 @@ subtest 'tenant without solo cannot charge' => sub {
     my $t = client();
     $t->get_ok( '/in-studio-booking' => { Host => 'no_solo.localhost' } );
     $t->status_is( 403, 'its booking page is refused' );
+    # import_all_workflows( rights => 0 ) puts copies into the schema with no right, which production forbids: a copy only arrives with its right.
     # The run itself is admitted by a $0 right to the workflow alone, which is not a platform offer.
     Test::Registry::OperatorRight::grant_in_schema( $dao, 'registry', $tenant->id, 'run:in-studio-booking' );
     Registry::DAO::Tenant->reconcile_granted_workflows($db);    # the app's boot had disabled the copy; the new right brings it back

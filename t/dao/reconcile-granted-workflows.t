@@ -116,4 +116,27 @@ subtest 'tenant-authored rows untouched' => sub {
     ok( Registry::DAO::Workflow->find( $tdb, { slug => 'my-own-flow' } )->disabled_at, 'nor is one it disabled re-enabled' );
 };
 
+subtest 're-accepting through accept_platform_offer enables the copy at once' => sub {
+    my ( $t, $e ) = studio();
+    lapse($e);
+    Registry::DAO::Tenant->reconcile_granted_workflows($db);
+    ok scalar @{ disabled($t) }, 'disabled after the lapse';
+    my $grant = { offer_version_id => $solo, payment_plan_id => 'revenue_share' };
+    Registry::DAO::Tenant->accept_platform_offer( $db, $t, $grant );
+    is_deeply disabled($t), [], 'enabled, with no reconcile of ours';
+    my $tdb = $dao->connect_schema( $t->slug )->db;
+    my $wf  = Registry::DAO::Workflow->find( $tdb, { slug => 'session-setup' } );
+    ok( ( Registry::DAO::Workflow->can_run( $tdb, $wf, { tenant_id => $t->id } ) )[0], 'and can_run admits it' );
+};
+
+subtest 'a failing tenant is named in the result' => sub {
+    my ( $t ) = studio();
+    $db->query( "ALTER TABLE @{[ $t->slug ]}.workflows RENAME COLUMN authored_by TO authored_by_x" );
+    my @w;
+    my $r = do { local $SIG{__WARN__} = sub { push @w, @_ }; Registry::DAO::Tenant->reconcile_granted_workflows($db) };
+    is_deeply $r->{failed}, [ $t->slug ], 'it is listed';
+    like $w[0], qr/reconcile.*\Q@{[ $t->slug ]}\E/, 'and warned about';
+    $db->query( "ALTER TABLE @{[ $t->slug ]}.workflows RENAME COLUMN authored_by_x TO authored_by" );
+};
+
 done_testing;

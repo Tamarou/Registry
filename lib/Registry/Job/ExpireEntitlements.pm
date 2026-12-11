@@ -43,6 +43,7 @@ class Registry::Job::ExpireEntitlements {
             ( my $reason = "$e" ) =~ s/\s+/ /g;
             $app->log->error("expire_entitlements: reconciling granted workflows failed: $reason");
         }
+        $app->log->error("expire_entitlements: reconcile failed for tenants @{ $reconciled->{failed} }") if $reconciled && @{ $reconciled->{failed} };
         return $job->finish( { tenants_covered => \@covered, tenants_skipped => \@skipped, expired => \%expired, no_expiry => \%no_expiry,
                                reconciled => $reconciled } );
     }
