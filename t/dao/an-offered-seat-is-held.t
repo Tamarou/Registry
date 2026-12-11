@@ -131,22 +131,19 @@ subtest 'a family that let its offer lapse cannot take the seat the next child w
     is $s->free_units($db), 0, 'and the seat is still the next child\'s';
 };
 
-subtest 'the waitlist offer runs with no live right, metered started_by system' => sub {
+subtest 'the waitlist offer is a system run, metered started_by system against the studio\'s right' => sub {
     my ( $s, $price, $booking ) = freed_session();
     my $child = a_child($parent);
     waiting( $s, $child );
     $booking->end( $db, 'refunded', 're_hold_sys' );
     my $me = $db->query(q{SELECT id FROM registry.tenants WHERE slug = current_schema()})->array->[0];
-    $_->end( $db, 'refunded', 're_hold_sys_right' )
-        for Registry::DAO::MeteringEvent->entitlements_for( $db, $me, 'run:session-checkout', 'workflow_runs', schema => 'registry' );
-    ok !Registry::DAO::MeteringEvent->entitlement_for( $db, $me, 'run:session-checkout', 'workflow_runs', schema => 'registry' ),
-        'the studio holds no live right to run session-checkout';
+    my $right = Registry::DAO::MeteringEvent->entitlement_for( $db, $me, 'run:session-checkout', 'workflow_runs', schema => 'registry' );
+    ok $right, 'the studio holds a live right to run session-checkout';
     my $offered = $WAIT->offer_next( $db, $s->id );
     is $offered->family_member_id, $child->id, 'the offer was made';
     my ($ev) = @{ events_for( $db, source_kind => 'workflow_run', source_id => $offered->workflow_run_id ) };
     is $ev->{labels}{started_by}, 'system', 'started_by system';
-    is $ev->{entitlement_id}, undef, 'against no entitlement';
-    is $ev->{reason}, 'no_entitlement', 'with the reason';
+    is $ev->{entitlement_id}, $right->id, 'against the studio\'s right';
 };
 
 done_testing;
