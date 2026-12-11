@@ -12,7 +12,7 @@ use Test::Registry::DB;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Async qw( settle );
-use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::Helpers qw( import_all_workflows own_run_right );
 
 use Registry::DAO;
 use Registry::DAO::Entitlement;
@@ -98,6 +98,7 @@ sub paid_entitlement ( $share = 3000, $cents = 5000 ) {
 my $workflow = Registry::DAO::Workflow->create( $tdb, {
     name => 'Refund policy live', slug => 'refund-policy-live',
     description => 'drives ApplyRefundPolicy', first_step => 'apply-refund-policy' } );
+own_run_right( $tdb, $workflow );
 Registry::DAO::WorkflowStep->create( $tdb, {
     workflow_id => $workflow->id, slug => 'apply-refund-policy', description => 'Apply the refund policy',
     class => 'Registry::DAO::WorkflowSteps::ApplyRefundPolicy' } );
