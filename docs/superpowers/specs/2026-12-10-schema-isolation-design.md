@@ -143,7 +143,7 @@ So a person whose own pack is spent falls back to the instance's right when that
 
 ### Runs the system starts (perigrin, 2026-12-11)
 
-Some runs are started by the system in reaction to Stripe or internal events, not by a person. Today these are the Stripe webhook's `entitlement-stripe-move` and the waitlist offer's `session-checkout`. They always proceed, even with no live right, and are still metered:
+Some runs are started by the system in reaction to Stripe or internal events, not by a person. Today these are the Stripe webhook's `entitlement-stripe-move` and the waitlist offer's `session-checkout`. The Stripe move always proceeds, even with no live right. The waitlist offer is made only when `can_run` passes for a parent (`started_by: parent`) at the instance; otherwise the entry keeps waiting and no email is sent (ruling at final review). Both are metered:
 - **Labels:** the event carries `started_by: system`.
 - **Entitlement:** the event is recorded against the right `can_run` would match for the instance (with no audience restriction) when there is one. Otherwise it is recorded unattributed, with `reason: no_entitlement`.
 

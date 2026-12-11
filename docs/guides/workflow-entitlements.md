@@ -173,7 +173,7 @@ gate asks the questions in this order, and the first "no" decides.
    - If the lookup itself fails, the answer is also 403, and the error is
      logged: the gate fails closed.
 
-Two more cases answer 404:
+Two more cases:
 
 - A step URL whose run does not belong to that workflow in this tenant is a
   **404**. A run of an admin-only workflow cannot be continued through a
@@ -187,8 +187,9 @@ Two more cases answer 404:
 Runs no person is waiting on are not gated. The `continue_workflow_run`
 Minion job, and the Stripe Connect webhook, drive a run without passing
 through these routes, and the job does not re-check run rights. A run the
-system starts (the Stripe move webhook, the waitlist offer) always proceeds
-and is metered as `started_by: system`. Neither does
+system starts (the Stripe move webhook, the waitlist offer) proceeds without
+an audience check and is metered as `started_by: system`; the waitlist offer
+is made only when a parent could run `session-checkout` at that studio. Neither does
 a workflow that a step starts internally: the entry to the outer workflow is
 its only gate.
 

@@ -150,7 +150,9 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   the tenant's own entitlement. The `workflow-creation` right covers creating
   only: losing it leaves the tenant's own workflows runnable.
 - **Runs the system starts** (the Stripe move webhook, the waitlist offer)
-  always proceed, and are metered as `started_by: system`.
+  proceed without an audience check, and are metered as `started_by: system`.
+  The waitlist offer is made only when `can_run` passes for a parent at that
+  studio; otherwise the entry keeps waiting and no email is sent.
 - **Lapse.** `Registry::DAO::Tenant->reconcile_granted_workflows` (run by the
   `expire_entitlements` job and when terms are accepted) sets `disabled_at` on
   a registry-authored copy whose right the tenant no longer holds, and clears
