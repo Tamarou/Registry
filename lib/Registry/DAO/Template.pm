@@ -147,4 +147,32 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
         
         return $template;
     }
+
+    # Carry registry's current templates into every tenant's copies. A copy is
+    # made with registry's row, stamp included, so a copy whose content still
+    # hashes to its stamp is unedited and follows registry; an edited one,
+    # an unstamped one (nothing says it is unedited) and one registry no
+    # longer has are left alone. Run after registry's own import, at boot and
+    # by `registry template import registry`. Returns how many copies moved.
+    sub refresh_tenant_copies ( $class, $db ) {
+        require Registry::DAO::Tenant;
+        my $sha = sub ($col) {"encode(sha256(convert_to($col, 'UTF8')), 'hex')"};
+        my $moved = 0;
+        for my $tenant ( Registry::DAO::Tenant->slugs_with_schema_presence($db) ) {
+            my $schema = $db->dbh->quote_identifier( $tenant->{slug} );
+            # A half-made tenant has no table to refresh, and boot must not stop for it.
+            next unless $tenant->{present} && $db->query( 'SELECT to_regclass(?)', "$schema.templates" )->array->[0];
+            $moved += $db->query( qq{
+                UPDATE $schema.templates t
+                   SET content    = r.content,
+                       metadata   = coalesce(t.metadata, '{}') || jsonb_build_object('imported_sha256', ${\ $sha->('r.content') }),
+                       updated_at = now()
+                  FROM registry.templates r
+                 WHERE r.name = t.name
+                   AND r.content IS DISTINCT FROM t.content
+                   AND t.metadata->>'imported_sha256' = ${\ $sha->('t.content') }
+            } )->rows;
+        }
+        return $moved;
+    }
 }
