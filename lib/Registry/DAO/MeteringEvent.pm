@@ -141,9 +141,11 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # The allowance of $entitlement's version on resource $resource_name that
     # events labelled \%labels fall under, as { units, used }; undef when it has
     # none or a lifting condition holds for the holder at $opt{at} (default now).
-    # used counts the holder's counting events across versions, and unless
-    # pending => 0 the bulk mail still queued or scheduled. With an undef
-    # $entitlement it is the resource's first limit.
+    # used counts the holder's counting events across versions (per holder, the
+    # default: the email allowance), or with per => 'entitlement' only those
+    # recorded against $entitlement, so each pack a holder buys is its own; and
+    # for a per-holder allowance, unless pending => 0, the bulk mail still queued
+    # or scheduled. With an undef $entitlement it is the resource's first limit.
     sub allowance ( $class, $db, $entitlement, $resource_name, $labels, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
         my $at   = $opt{at} // 'now';
@@ -157,7 +159,8 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         # The allowance is chosen and its labels used in SQL, from the stored jsonb, so a
         # Perl that decodes JSON true as a plain 1 cannot change what they match.
         my $found = $db->query( <<~"SQL", $entitlement->offer_version_id, $resource_name, to_json($labels) )->expand->hash
-            SELECT n - 1 AS idx, a->'units' AS units, coalesce(a->'lifted_by', '[]'::jsonb) AS lifted_by
+            SELECT n - 1 AS idx, a->'units' AS units, coalesce(a->'lifted_by', '[]'::jsonb) AS lifted_by,
+                   coalesce(a->>'per', 'holder') = 'entitlement' AS per_entitlement
               FROM $site.offer_versions v,
                    jsonb_array_elements(coalesce(v.policies->'allowances', '[]'::jsonb)) WITH ORDINALITY AS t(a, n)
              WHERE v.id = ? AND a->>'resource' = ? AND ?::jsonb @> coalesce(a->'labels', '{}'::jsonb)
@@ -172,15 +175,17 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
         # used and pending are one statement, so one snapshot: an email whose send commits
         # between two reads would be counted in neither.
         my @version = ( $found->{idx}, $entitlement->offer_version_id );
-        my ( $pending, @pending_binds ) = $holder && ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
+        my $per_entitlement = $found->{per_entitlement};
+        my ( $pending, @pending_binds ) = $holder && !$per_entitlement && ( $opt{pending} // 1 ) && $resource_name eq 'email sending'
             ? $class->_pending_sql( $db, $holder, @version, $site )
             : '0';
         # A tenant's uses are its own events; a user's are those against the user's rights, whose
         # events carry the instance tenant as holder.
         # A right a person holds carries the instance as its events' holder too: those events are hers, not the tenant's.
-        my $who = $holder ? "e.holder_tenant_id = ? AND NOT EXISTS (SELECT 1 FROM $site.entitlements ue WHERE ue.id = e.entitlement_id AND ue.holder_user_id IS NOT NULL)"
+        my $who = $per_entitlement ? 'e.entitlement_id = ?'
+            : $holder ? "e.holder_tenant_id = ? AND NOT EXISTS (SELECT 1 FROM $site.entitlements ue WHERE ue.id = e.entitlement_id AND ue.holder_user_id IS NOT NULL)"
             : "e.entitlement_id IN (SELECT id FROM $site.entitlements WHERE holder_user_id = ?)";
-        my @binds = ( @pending_binds, $holder // $user, $resource_name, @version );
+        my @binds = ( @pending_binds, $per_entitlement ? $entitlement->id : $holder // $user, $resource_name, @version );
         my $used = $db->query( <<~"SQL", @binds )->array->[0];
             SELECT coalesce(sum(e.quantity), 0) + $pending FROM $site.metering_events e
               JOIN $site.resources r ON r.id = e.resource_id

@@ -288,7 +288,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # registry.metering_limits_ok checks, and its lifting conditions known.
     sub _check_allowances ($allowances) {
         croak 'allowances must be a list' unless ref $allowances eq 'ARRAY';
-        my %known  = map { $_ => 1 } qw( resource labels units lifted_by );
+        my %known  = map { $_ => 1 } qw( resource labels units lifted_by per );
         my $scalar = sub ($v) { defined $v && ( !ref $v || ref $v eq 'JSON::PP::Boolean' ) };
         for my $a (@$allowances) {
             croak 'an allowance must be an object' unless ref $a eq 'HASH';
@@ -296,6 +296,11 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             croak 'allowance needs a resource' unless defined $a->{resource} && !ref $a->{resource} && length $a->{resource};
             croak "allowance for $a->{resource} needs units, a whole number"
                 unless $whole->( $a->{units} ) && length $a->{units} <= 9;
+            croak "allowance for $a->{resource} has per '" . ( $a->{per} // 'null' ) . "': holder or entitlement"
+                if exists $a->{per} && !( defined $a->{per} && !ref $a->{per} && $a->{per} =~ /\A(?:holder|entitlement)\z/ );
+            # Only a run is charged to the pack it chose; mail and the connector charge the first right.
+            croak "allowance for $a->{resource} is per entitlement, which only a run: resource can be"
+                if ( $a->{per} // '' ) eq 'entitlement' && $a->{resource} !~ /\Arun:/;
             croak "allowance for $a->{resource} has malformed labels"
                 if exists $a->{labels} && !( ref $a->{labels} eq 'HASH' && !grep { !$scalar->($_) } values $a->{labels}->%* );
             if ( exists $a->{lifted_by} ) {
