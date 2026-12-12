@@ -80,7 +80,7 @@ sub enqueue ($run) {
 # Performs a job and each of its retries straight away, not after Minion's backoff.
 sub retry_at_once ($id) {
     my $backoff = $minion->backoff;
-    $minion->backoff( sub ($retries) {0} );
+    $minion->backoff( sub ($retries, $task = undef) {0} );
     $minion->perform_jobs( { id => $id } );
     $minion->backoff($backoff);
 }
@@ -88,7 +88,7 @@ sub retry_at_once ($id) {
 # As retry_at_once, in this process, so what the job logs is read here.
 sub retry_in_foreground ($id) {
     my $backoff = $minion->backoff;
-    $minion->backoff( sub ($retries) {0} );
+    $minion->backoff( sub ($retries, $task = undef) {0} );
     $minion->perform_jobs_in_foreground( { id => $id } );
     $minion->backoff($backoff);
 }

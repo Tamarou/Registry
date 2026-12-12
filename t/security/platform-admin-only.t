@@ -215,15 +215,16 @@ subtest 'and is served to Alex' => sub {
 };
 
 subtest 'every route the dashboard mounts is behind the guard' => sub {
-    # Minion::Admin mounts six routes under the prefix it is given, and the
-    # entry page being refused says nothing about the other five. A data route
+    # Minion::Admin mounts its pages and its JSON API under the prefix it is
+    # given, and the entry page being refused says nothing about the rest. A data route
     # that escaped the `under` would hand a tenant admin -- or anyone -- the
     # whole platform's job queue, arguments included.
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $morgan );
 
-    for my $path (qw( / /stats /history /jobs /locks /workers )) {
+    for my $path (qw( / /jobs /locks /schedules /workers
+        /api/history /api/jobs /api/locks /api/schedules /api/stats /api/workers )) {
         $t->get_ok("/platform/jobs$path")
           ->status_is( 403, "a tenant admin is refused /platform/jobs$path" );
     }

@@ -1024,11 +1024,12 @@ class Registry :isa(Mojolicious) {
                 # WebAuthn endpoints have built-in origin validation via the protocol
                 return if $c->req->url->path =~ m{^/auth/webauthn/};
 
-                # Minion's dashboard is Minion's own templates, and its job
-                # form (retry, stop, remove) carries no CSRF token. Its posts are
-                # held to the other standard defence instead: they must come from
-                # this app's own origin, by Origin or else Referer. A request
-                # with neither is refused, as a cross-site one is.
+                # Minion's dashboard is Minion's own app, and Minion checks the
+                # CSRF token on its job and schedule changes itself. Here its
+                # requests are held to the other standard defence too: they must
+                # come from this app's own origin, by Origin or else Referer, or
+                # carry a token. A tokenless request with neither is refused, as
+                # a tokenless cross-site one is.
                 if ( $c->req->url->path =~ m{^/platform/jobs/} ) {
                     my $own  = $c->req->url->to_abs;
                     my $from = $c->req->headers->origin

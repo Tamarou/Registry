@@ -56,7 +56,7 @@ sub queued ( $task, $c = instalment_checkout( $tdb, slug => $slug, first_date =>
 
 sub run ($job) {
     my $backoff = $minion->backoff;
-    $minion->backoff( sub ($retries) { 0 } );
+    $minion->backoff( sub ($retries, $task = undef) {0} );
     $minion->perform_jobs_in_foreground( { id => $job->{id} } );
     $minion->backoff($backoff);
     return $minion->job( $job->{id} )->info;

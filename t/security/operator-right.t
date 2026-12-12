@@ -5,6 +5,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::DOM;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
@@ -133,13 +134,16 @@ subtest 'without the operator right a minion action that changes a job is refuse
     # From the app's own origin, as the dashboard's form is, so the CSRF hook
     # lets each request through and the refusals below are the operator guard's.
     my $own = { Origin => $t->ua->server->url->path('')->to_string =~ s{/\z}{}r };
+    # Minion::Admin checks its own CSRF token on a PATCH, so each request carries
+    # the session's, as the dashboard does.
+    my $token = Mojo::DOM->new( $t->ua->get('/')->res->body )->at('meta[name="csrf-token"]')->attr('content');
 
     my $held = revoke_operator($db);
 
-    $t->patch_ok( '/platform/jobs/jobs', $own, form => { id => $id, do => 'remove' } )
+    $t->patch_ok( '/platform/jobs/api/jobs', $own, form => { id => $id, do => 'remove', csrf_token => $token } )
       ->status_is( 403, 'removing a job is refused' );
     ok $minion->job($id), 'and the job is still there';
-    $t->patch_ok( '/platform/jobs/jobs', $own, form => { id => $id, do => 'retry' } )
+    $t->patch_ok( '/platform/jobs/api/jobs', $own, form => { id => $id, do => 'retry', csrf_token => $token } )
       ->status_is( 403, 'retrying a job is refused' );
     is $minion->job($id)->info->{retries}, 0, 'and it was not retried';
 
@@ -147,8 +151,8 @@ subtest 'without the operator right a minion action that changes a job is refuse
 
     # The control: the same request is one the dashboard accepts once the right
     # is back, so the refusal above was the guard and not the request's shape.
-    $t->patch_ok( '/platform/jobs/jobs', $own, form => { id => $id, do => 'remove' } )
-      ->status_is( 302, 'with the right the same request is handled' );
+    $t->patch_ok( '/platform/jobs/api/jobs', $own, form => { id => $id, do => 'remove', csrf_token => $token } )
+      ->status_is( 200, 'with the right the same request is handled' );
     ok !$minion->job($id), 'and removes the job';
 };
 
