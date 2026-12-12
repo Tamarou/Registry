@@ -211,7 +211,7 @@ sub run_refund_job ($intent) {
     my $job = $minion->jobs({ tasks => ['superseded_refund'], notes => [$intent] })->next
         or return undef;
     my $backoff = $minion->backoff;
-    $minion->backoff( sub ($retries) { 0 } );
+    $minion->backoff( sub ($retries, $task = undef) {0} );
     $minion->perform_jobs_in_foreground({ id => $job->{id} });
     $minion->backoff($backoff);
     return $minion->job( $job->{id} )->info;

@@ -83,7 +83,7 @@ sub drive_refunding ( $answer, $calls = [] ) {
     local *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) { push @$calls, $p; $answer->($p) };
     # Retried at once rather than after the backoff.
     my $backoff = $minion->backoff;
-    $minion->backoff( sub ($retries) { 0 } );
+    $minion->backoff( sub ($retries, $task = undef) {0} );
     drive($minion);
     $minion->backoff($backoff);
     return $calls;

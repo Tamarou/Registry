@@ -1843,10 +1843,10 @@ DISTRIBUTIONS
     requirements:
       ExtUtils::MakeMaker 0
       perl 5.006000
-  Mojo-Pg-4.27
-    pathname: S/SR/SRI/Mojo-Pg-4.27.tar.gz
+  Mojo-Pg-5.01
+    pathname: S/SR/SRI/Mojo-Pg-5.01.tar.gz
     provides:
-      Mojo::Pg 4.27
+      Mojo::Pg 5.01
       Mojo::Pg::Database undef
       Mojo::Pg::Migrations undef
       Mojo::Pg::PubSub undef
@@ -1855,9 +1855,19 @@ DISTRIBUTIONS
     requirements:
       DBD::Pg 3.007004
       ExtUtils::MakeMaker 0
+      Mojo::SQL 0.01
       Mojolicious 8.50
-      SQL::Abstract::Pg 1.0
-      perl 5.016
+      SQL::Abstract::Pg 1.01
+      perl 5.020
+  Mojo-SQL-0.02
+    pathname: S/SR/SRI/Mojo-SQL-0.02.tar.gz
+    provides:
+      Mojo::SQL 0.02
+      Mojo::SQL::Statement undef
+    requirements:
+      ExtUtils::MakeMaker 0
+      Mojolicious 9.41
+      perl 5.020
   Mojolicious-9.55
     pathname: S/SR/SRI/Mojolicious-9.55.tar.gz
     provides:
@@ -2233,10 +2243,10 @@ DISTRIBUTIONS
       Test::Deep 0.101
       Text::Balanced 2.00
       perl 5.006
-  SQL-Abstract-Pg-1.0
-    pathname: S/SR/SRI/SQL-Abstract-Pg-1.0.tar.gz
+  SQL-Abstract-Pg-1.01
+    pathname: S/SR/SRI/SQL-Abstract-Pg-1.01.tar.gz
     provides:
-      SQL::Abstract::Pg 1.0
+      SQL::Abstract::Pg 1.01
     requirements:
       ExtUtils::MakeMaker 0
       SQL::Abstract 2.0

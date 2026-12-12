@@ -11,4 +11,7 @@ use Test::More;
 require_ok 'Minion';
 cmp_ok Minion->VERSION, '>=', 13.0, 'Minion is 13.0 or later, the first release with migration 26';
 
+# Minion::Backend::Pg 13 needs Mojo::Pg 5, which Minion's metadata does not declare.
+require_ok 'Minion::Backend::Pg';
+
 done_testing;
