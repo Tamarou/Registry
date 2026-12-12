@@ -24,7 +24,9 @@ requires 'YAML::XS';
 requires 'Test::PostgreSQL';
 requires 'Test::MockObject';
 requires 'Capture::Tiny';    # tests capture stderr from failure paths they provoke
-requires 'Minion';
+# Production's minion schema is at migration 26, which Minion 13.0 added; an older
+# Minion refuses to start against it.
+requires 'Minion', '>= 13.0';
 requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';

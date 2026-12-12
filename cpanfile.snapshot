@@ -1714,20 +1714,22 @@ DISTRIBUTIONS
     requirements:
       ExtUtils::MakeMaker 0
       perl 5.006
-  Minion-10.31
-    pathname: S/SR/SRI/Minion-10.31.tar.gz
+  Minion-13.02
+    pathname: S/SR/SRI/Minion-13.02.tar.gz
     provides:
       LinkCheck undef
       LinkCheck::Controller::Links undef
       LinkCheck::Task::CheckLinks undef
-      Minion 10.31
+      Minion 13.02
       Minion::Backend undef
       Minion::Backend::Pg undef
       Minion::Command::minion undef
       Minion::Command::minion::job undef
+      Minion::Command::minion::schedule undef
       Minion::Command::minion::worker undef
       Minion::Iterator undef
       Minion::Job undef
+      Minion::Util undef
       Minion::Worker undef
       Mojolicious::Plugin::Minion undef
       Mojolicious::Plugin::Minion::Admin undef
@@ -1735,7 +1737,7 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       Mojolicious 9.0
       YAML::XS 0.67
-      perl 5.016
+      perl 5.020
   Module-Build-0.4234
     pathname: L/LE/LEONT/Module-Build-0.4234.tar.gz
     provides:
