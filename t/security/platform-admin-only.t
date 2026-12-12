@@ -233,12 +233,12 @@ subtest 'every route the dashboard mounts is behind the guard' => sub {
 subtest 'the dashboard assets are static, and carry no data' => sub {
     # The plugin pushes its own directory onto the app's static paths, and
     # static files bypass routes entirely -- so these are served to anyone.
-    # Asserted rather than assumed: what is in there is bootstrap, d3, a logo
-    # and the dashboard's own css/js. No job data, nothing tenant-specific.
+    # Asserted rather than assumed: what is in there is the dashboard's own
+    # css/js and its fonts. No job data, nothing tenant-specific.
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
 
-    $t->get_ok('/minion/app.css')->status_is( 200,
+    $t->get_ok('/minion/app/minion.css')->status_is( 200,
         'an asset is served without signing in, which is what static means' );
 
     # The plugin resolves this as path(__FILE__)->sibling('resources'), so the
