@@ -225,6 +225,16 @@ A version may limit a metered use:
   `counts_toward_allowance`, whatever entitlement (or none) they were recorded
   against, so moving holders to a new version, or publishing v6, does not reset
   it (my call, from the builder check).
+- **Per entitlement (perigrin, 2026-12-12).** An allowance may say
+  `per: 'entitlement'`: it then counts only the uses recorded against that
+  entitlement, so each run pack a holder buys is its own allowance and a
+  second pack of the same version starts full. `can_run` already tries the
+  holder's next unspent right. Absent, `per` is `'holder'`, the rule above;
+  the email allowance keeps it. Only a `run:` resource may be per
+  entitlement: a run is charged to the right `can_run` chose, while mail
+  and the connector charge the holder's first right, so a second pack of
+  mail would never be spent. Queued bulk mail counts only toward a
+  per-holder allowance.
 - `holder_has_verified_domain` reads `registry.tenant_domains.status = 'verified'`
   for the holder. It joins the condition vocabulary the step-8 conditions use.
 - Changing the number or the waiver is a new version, never a setting.

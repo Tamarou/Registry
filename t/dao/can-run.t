@@ -257,4 +257,62 @@ subtest 'a stored run_audience that is not a list covers no one' => sub {
     is_deeply [ can_run( $tdb, $w, $t, undef, 'staff' ) ], [ undef, 'no_right' ], 'refused, not an error';
 };
 
+subtest 'a second run pack is a fresh allowance when the allowance is per entitlement' => sub {
+    my ( $t, $tdb ) = studio();
+    my $user = Registry::DAO::User->create( $tdb, { username => 'cr_pack', name => 'P', email => 'pack@cr.test', user_type => 'parent' } );
+    my $run = sub ($w) {
+        my ($ent) = can_run( $tdb, $w, $t, $user->id, 'parent' );
+        Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:' . $w->slug,
+            source_kind => 'workflow_run', source_id => uuid(), labels => {}, entitlement_id => $ent->id }, schema => $t->slug );
+        return $ent;
+    };
+    my $pack = sub ( $slug, %per ) {
+        version( $tdb, $slug, undef, undef, allowances => [ { resource => "run:$slug", units => 2, %per } ] );
+    };
+
+    my $packed = workflow( $tdb, 'pack-flow', $t->slug );
+    my $ten    = $pack->( 'pack-flow', per => 'entitlement' );
+    my $first  = hold( $tdb, $ten, holder_user_id => $user->id );
+    is $run->($packed)->id, $first->id, 'the first pack pays for a run' for 1 .. 2;
+    is_deeply [ can_run( $tdb, $packed, $t, $user->id, 'parent' ) ], [ undef, 'allowance_spent' ], 'two runs spend a pack of two';
+    my $second = hold( $tdb, $ten, holder_user_id => $user->id );
+    is( ( can_run( $tdb, $packed, $t, $user->id, 'parent' ) )[0]->id, $second->id, 'a second pack of the same version has its own two' );
+    is $run->($packed)->id, $second->id, 'and pays for the next run';
+    is( Registry::DAO::MeteringEvent->remaining( $tdb, $second, 'run:pack-flow', {}, schema => $t->slug ), 1, 'with one left' );
+    is( Registry::DAO::MeteringEvent->remaining( $tdb, $first,  'run:pack-flow', {}, schema => $t->slug ), 0, 'the first stays spent' );
+
+    my $pooled = workflow( $tdb, 'pool-flow', $t->slug );
+    my $two    = $pack->('pool-flow');
+    hold( $tdb, $two, holder_user_id => $user->id );
+    $run->($pooled) for 1 .. 2;
+    hold( $tdb, $two, holder_user_id => $user->id );
+    is_deeply [ can_run( $tdb, $pooled, $t, $user->id, 'parent' ) ], [ undef, 'allowance_spent' ],
+        'per holder (the default) still counts every use the holder made, as the email allowance does';
+};
+
+subtest 'an allowance says per holder or per entitlement' => sub {
+    my ( $t, $tdb ) = studio();
+    lives_ok { version( $tdb, 'per-ok', undef, undef, allowances => [ { resource => 'run:per-ok', units => 1, per => 'holder' } ] ) }
+        'per holder';
+    throws_ok { version( $tdb, 'per-bad', undef, undef, allowances => [ { resource => 'run:per-bad', units => 1, per => 'pack' } ] ) }
+        qr/allowance for run:per-bad has per 'pack': holder or entitlement/, 'nothing else';
+    throws_ok { version( $tdb, 'per-null', undef, undef, allowances => [ { resource => 'run:per-null', units => 1, per => undef } ] ) }
+        qr/has per 'null'/, 'a null per is refused, named, without a warning';
+    throws_ok { version( $tdb, 'per-mail', undef, undef, allowances => [ { resource => 'email sending', units => 1, per => 'entitlement' } ] ) }
+        qr/only a run: resource can be/, 'mail charges the first right, so it cannot count per entitlement';
+    my $r     = Registry::DAO::Resource->find( $tdb, { name => 'run:per-ok' } );
+    my $draft = Registry::DAO::Offer->create( $tdb, { name => 'Run per-db' } )->draft( $tdb, {
+        resource_id => $r->id, price_cents => 0, units_per_acceptance => 1, per_booking_cap => 1, conditions => [],
+        policies => { refund => { kind => 'none' }, allowances => [ { resource => 'run:per-ok', units => 1 } ] },
+        meters => [], payment_plans => [ { id => 'one_time', kind => 'one_time' } ],
+    } );
+    for my $per ( '"pack"', '"entitlement"' ) {
+        my $resource = $per eq '"pack"' ? 'run:per-ok' : 'email sending';
+        throws_ok {
+            $tdb->query( q{UPDATE offer_versions SET policies = jsonb_set(jsonb_set(policies, '{allowances,0,per}', ?::jsonb),
+                            '{allowances,0,resource}', to_jsonb(?::text)) WHERE id = ?}, $per, $resource, $draft->id )
+        } qr/offer_versions_allowances_shape/, "the database refuses per $per on $resource too, past the Perl check";
+    }
+};
+
 done_testing;

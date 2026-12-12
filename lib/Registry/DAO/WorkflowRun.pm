@@ -72,9 +72,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             resource       => "run:$slug",
             source_kind    => 'workflow_run',
             source_id      => $run->id,
-            ( $right ? ( entitlement_id => $right->id ) : ( unattributed => 1 ) ),
+            ( $right ? ( entitlement_id => $right->id ) : () ),
             labels         => { workflow => $slug, provenance => $schema, started_by => $started_by },
-        }, schema => $schema );
+        }, schema => $schema, ( $right ? () : ( unattributed => 1 ) ) );
         $tx->commit if $tx;
         return $run;
     }
