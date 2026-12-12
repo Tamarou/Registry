@@ -14,7 +14,8 @@ requires 'CBOR::XS';           # WebAuthn attestation object and COSE key decodi
 requires 'CryptX';             # Crypt::PK::ECC (ES256), Crypt::PK::RSA (RS256), Crypt::PK::Ed25519 (EdDSA)
 requires 'Crypt::URandom';     # Cryptographic random bytes for challenges and tokens
 requires 'DBD::Pg';
-requires 'Mojo::Pg';
+# Minion::Backend::Pg 13 loads Mojo::Pg 5 without declaring it.
+requires 'Mojo::Pg', '>= 5.0';
 requires 'Mojolicious', '>= 9.41';
 requires 'MCP', '== 0.15';
 requires 'Module::Runtime';    # loads workflow step classes without a string eval
@@ -24,7 +25,9 @@ requires 'YAML::XS';
 requires 'Test::PostgreSQL';
 requires 'Test::MockObject';
 requires 'Capture::Tiny';    # tests capture stderr from failure paths they provoke
-requires 'Minion';
+# Production's minion schema is at migration 26, which Minion 13.0 added; an older
+# Minion refuses to start against it.
+requires 'Minion', '>= 13.0';
 requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';
