@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Playwright test helper for passkey journeys: a platform admin, or a tenant's staff member with an OAuth client.
+# ABOUTME: Playwright test helper for passkey journeys: a platform admin, or a tenant's staff member with a loopback OAuth client.
 # ABOUTME: Prints JSON with the email, a login token, and for a tenant its slug and the client id.
 use 5.42.0;
 use experimental 'signatures';
@@ -29,7 +29,7 @@ if ( ( $ARGV[0] // '' ) eq 'tenant' ) {
     my $member = connector_tenant( $dao, $slug );
     my $tdb    = $dao->connect_schema($slug)->db;
     my $client = Registry::DAO::OAuthClient->register( $tdb,
-        { client_name => 'Claude', redirect_uris => ['https://claude.ai/api/mcp/auth_callback'] } );
+        { client_name => 'Claude', redirect_uris => ['http://127.0.0.1:3001/mcp-callback'] } );
     print encode_json( {
         tenant    => $slug,
         email     => $member->{staff}->email,

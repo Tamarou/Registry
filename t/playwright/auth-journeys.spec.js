@@ -81,15 +81,15 @@ test.describe('Login page structure', () => {
     await expect(form).toHaveAttribute('action', '/auth/magic/request');
   });
 
-  test('passkey section is present but hidden by default', async ({ registryPage }) => {
+  test('passkey section is shown only where passkeys are supported', async ({ registryPage }) => {
     await registryPage.goto('/auth/login');
 
     const passkeySection = registryPage.locator('#passkey-section');
     await expect(passkeySection).toBeAttached();
 
-    // The section is hidden via inline style="display:none;"
-    const display = await passkeySection.evaluate(el => el.style.display);
-    expect(display).toBe('none');
+    const supported = await registryPage.evaluate(() => !!window.PublicKeyCredential);
+    if (supported) await expect(passkeySection).toBeVisible();
+    else await expect(passkeySection).toBeHidden();
   });
 });
 
