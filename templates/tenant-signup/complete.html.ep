@@ -142,7 +142,7 @@
         <p>Passkeys are the safest way to sign in — no passwords to remember or lose.</p>
         <div class="passkey-setup-card">
             <p>Set up a passkey now to get instant, secure access to your dashboard using your device's biometrics or PIN.</p>
-            <a href="<%= $url %>/auth/passkey/register"
+            <a href="<%= $url %>/auth/register-passkey"
                class="btn btn-primary passkey-setup-btn" target="_blank">
                 Set Up Passkey Now
             </a>
