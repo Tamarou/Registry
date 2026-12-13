@@ -1,0 +1,76 @@
+#!/usr/bin/env perl
+# ABOUTME: Runs a real passkey ceremony over the endpoints: register while signed in, then sign in with it.
+# ABOUTME: Served on a non-default port, as a development server is, so the origin must keep the port.
+use 5.42.0;
+use warnings;
+
+use lib qw(lib t/lib);
+use Test::More;
+use Test::Registry::Mojo;
+use Test::Registry::DB;
+use Test::Registry::Passkey;
+
+use Registry::DAO::User;
+use Registry::DAO::Passkey;
+use Registry::DAO::MagicLinkToken;
+
+my $tdb = Test::Registry::DB->new;
+my $db  = $tdb->db;
+
+my $user = Registry::DAO::User->create( $db->db, {
+    username => 'ceremony_user',
+    email    => 'ceremony@example.com',
+    name     => 'Ceremony User',
+    password => 'test_password',
+} );
+
+my $host = 'localhost:3001';
+my %json = ( Host => $host, Accept => 'application/json' );
+
+sub browser {
+    my $b = Test::Registry::Mojo->new('Registry');
+    $b->app->helper( dao => sub { $db } );
+    return $b;
+}
+
+sub signed_in_browser {
+    my $b = browser();
+    my ( undef, $plaintext ) = Registry::DAO::MagicLinkToken->generate( $db->db, { user_id => $user->id, purpose => 'login' } );
+    $b->get_ok( "/auth/magic/$plaintext" => { Host => $host } )->status_is(200);
+    $b->post_ok( "/auth/magic/$plaintext/complete" => { Host => $host } )->status_is(302);
+    return $b;
+}
+
+sub sign_in_with ( $b, $authenticator ) {
+    $b->post_ok( '/auth/webauthn/auth/begin' => \%json => json => { email => $user->email } )->status_is(200);
+    return $b->post_ok( '/auth/webauthn/auth/complete' => \%json => json => $authenticator->assertion( $b->tx->res->json ) );
+}
+
+my $key = Test::Registry::Passkey->new( origin => "http://$host", rp_id => 'localhost' );
+
+subtest 'a passkey registers and then signs in' => sub {
+    my $b = signed_in_browser();
+    $b->post_ok( '/auth/webauthn/register/begin' => \%json )->status_is(200);
+    $b->post_ok( '/auth/webauthn/register/complete' => \%json => json => $key->attestation( $b->tx->res->json ) )
+      ->status_is(200)->json_has('/id');
+    diag $b->tx->res->body unless $b->tx->res->code == 200;
+
+    my $fresh = browser();
+    sign_in_with( $fresh, $key )->status_is(200)->json_is( '/ok' => 1 );
+    diag $fresh->tx->res->body unless $fresh->tx->res->code == 200;
+    is $fresh->tx->res->json('/redirect_to'), '/', 'and lands home';
+};
+
+subtest 'the sign count is stored' => sub {
+    sign_in_with( browser(), $key )->status_is(200);
+    my ($passkey) = Registry::DAO::Passkey->for_user( $db->db, $user->id );
+    is $passkey->sign_count, 2, 'two sign-ins, count two';
+};
+
+subtest 'an assertion from another origin is refused' => sub {
+    my $evil = Test::Registry::Passkey->new( origin => 'http://evil.localhost:3001', rp_id => 'localhost' );
+    $evil->{id} = $key->{id};    # claims the registered credential
+    sign_in_with( browser(), $evil )->status_is(400);
+};
+
+done_testing;

@@ -14,6 +14,7 @@ use Test::Registry::DB;
 
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
+use Registry::DAO::Passkey;
 
 use CBOR::XS     qw(encode_cbor);
 use Crypt::PK::ECC;
@@ -93,19 +94,17 @@ subtest 'passkey completion returns redirect_to' => sub {
     $pk->generate_key('secp256r1');
     my $raw = $pk->export_key_raw('public');    # 0x04 || x || y
     my $cred_id = 'return_to_cred_' . ++$n;
-    # Hex-decoded in SQL: the DAO's plain insert does not carry arbitrary bytes into bytea.
     my $cose = encode_cbor( { 1 => 2, 3 => -7, -1 => 1, -2 => substr( $raw, 1, 32 ), -3 => substr( $raw, 33, 32 ) } );
-    $db->db->query( q{INSERT INTO passkeys (user_id, credential_id, public_key) VALUES (?, decode(?, 'hex'), decode(?, 'hex'))},
-        $user->id, unpack( 'H*', $cred_id ), unpack( 'H*', $cose ) );
+    Registry::DAO::Passkey->create( $db->db, { user_id => $user->id, credential_id => $cred_id, public_key => $cose } );
 
     $t->get_ok("/auth/login?return_to=$enc")->status_is(200);
     $t->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $user->email } )
       ->status_is(200);
     my ( $challenge, $rp_id ) = ( $t->tx->res->json->{challenge}, $t->tx->res->json->{rpId} );
 
-    my $client_data = encode_json( { type => 'webauthn.get', challenge => $challenge, origin => "http://$rp_id" } );
+    my $client_data = encode_json( { type => 'webauthn.get', challenge => $challenge, origin => 'http://' . $t->tx->req->url->to_abs->host_port } );
     my $auth_data   = sha256($rp_id) . pack( 'C N', 0x01, 1 );
-    my $sig         = $pk->sign_message_rfc7518( $auth_data . sha256($client_data), 'SHA256' );
+    my $sig         = $pk->sign_message( $auth_data . sha256($client_data), q{SHA256} );
     $t->post_ok( '/auth/webauthn/auth/complete', { Accept => 'application/json' }, json => {
         id       => encode_base64url($cred_id),
         response => {

@@ -146,7 +146,8 @@ class Registry::Auth::WebAuthn {
 
         my $valid;
         if ($alg eq 'ES256') {
-            $valid = $pk->verify_message_rfc7518($signature, $signed_data, 'SHA256');
+            # WebAuthn ES256 signatures are ASN.1 DER, not the raw r||s of JOSE.
+            $valid = $pk->verify_message($signature, $signed_data, 'SHA256');
         }
         elsif ($alg eq 'RS256') {
             $valid = $pk->verify_message($signature, $signed_data, 'SHA256', 'v1.5');
