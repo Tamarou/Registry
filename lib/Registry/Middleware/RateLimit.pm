@@ -23,6 +23,7 @@ our @AUTH_PATHS = qw(
     magic/request
     oauth/token
     oauth/register
+    webauthn/auth
 );
 
 # Route prefixes that bypass rate limiting entirely. The asset prefixes are
