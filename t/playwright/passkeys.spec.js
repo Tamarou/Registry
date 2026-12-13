@@ -111,3 +111,29 @@ test('the MCP connector consent is reached by passkey', async ({ page, testDB })
   expect(query.get('code')).toBeTruthy();
   expect(query.get('state')).toBe('xyz');
 });
+
+test.describe('a browser without passkeys', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => { delete window.PublicKeyCredential; });
+  });
+
+  test('the login page offers only the magic link, and it still works', async ({ page, testDB }) => {
+    const user = seed(testDB);
+    await page.goto(`${ORIGIN}/auth/login`);
+    await expect(page.locator('#passkey-section')).toBeHidden();
+    await page.fill('#email', user.email);
+    await page.click('form[action="/auth/magic/request"] button[type="submit"]');
+    await expect(page).toHaveURL(/\/auth\/magic\/request/);
+  });
+
+  test('the register page says passkeys are unsupported instead of failing', async ({ page, testDB }) => {
+    const user = seed(testDB);
+    const asked = [];
+    page.on('request', (r) => { if (r.url().includes('/auth/webauthn/')) asked.push(r.url()); });
+    await loginWithToken(page, user.token, ORIGIN);
+    await page.goto(`${ORIGIN}/auth/register-passkey`);
+    await expect(page.locator('#register-passkey-btn')).toBeDisabled();
+    await expect(page.locator('#passkey-message')).toHaveText('This browser does not support passkeys.');
+    expect(asked).toEqual([]);
+  });
+});

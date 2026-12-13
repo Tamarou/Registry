@@ -36,7 +36,13 @@
         return json;
     }
 
-    document.getElementById('register-passkey-btn').addEventListener('click', async function () {
+    var registerBtn = document.getElementById('register-passkey-btn');
+    if (!window.PublicKeyCredential) {
+        registerBtn.disabled = true;
+        document.getElementById('passkey-status').style.display = 'block';
+        document.getElementById('passkey-message').textContent = 'This browser does not support passkeys.';
+    }
+    registerBtn.addEventListener('click', async function () {
         var msgEl = document.getElementById('passkey-message');
         document.getElementById('passkey-status').style.display = 'block';
         try {
