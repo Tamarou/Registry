@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Unit tests for the Passkey DAO — CRUD, sign count tracking,
-# ABOUTME: cascade delete, and multi-passkey-per-user support.
+# ABOUTME: cascade delete, multi-passkey-per-user support, and arbitrary credential bytes.
 use 5.42.0;
 use warnings;
 use utf8;
@@ -40,6 +40,17 @@ subtest 'Create a passkey' => sub {
     is($passkey->device_name, 'Test MacBook', 'Device name stored');
     ok($passkey->created_at, 'Has created_at timestamp');
     ok(!$passkey->last_used_at, 'No last_used_at initially');
+};
+
+subtest q{credential bytes survive the round trip, NULs and backslashes included} => sub {
+    my $cred = "\x00\\x41\x5c\x00\xff" . join( q{}, map { chr } 0 .. 255 );
+    my $key  = "\xa5\x01\x02\x00\\\x5c" . chr(0) x 8;
+    my $owner = Registry::DAO::User->create( $db, { username => 'passkey_bytes_user', email => 'bytes@example.com', name => 'Bytes' } );
+    my $made  = Registry::DAO::Passkey->create( $db, { user_id => $owner->id, credential_id => $cred, public_key => $key } );
+    is unpack( q{H*}, $made->credential_id ), unpack( q{H*}, $cred ), q{the credential id comes back as stored};
+    is unpack( q{H*}, $made->public_key ),    unpack( q{H*}, $key ),  q{and the public key};
+    my ($found) = Registry::DAO::Passkey->find( $db, { credential_id => $cred } );
+    ok $found && $found->id eq $made->id, q{and it is found by those bytes};
 };
 
 subtest 'Find passkey by credential_id' => sub {
