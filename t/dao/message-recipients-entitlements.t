@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Message recipients are the payers of active entitlements holding units of the addressed program or session.
+# ABOUTME: Message recipients are the payers of active entitlements holding units of the addressed program, session or location.
 # ABOUTME: A payer is listed once, past due counts, and an ended booking, a make-up credit alone or another program does not.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -113,6 +113,20 @@ subtest 'another program payers are not recipients' => sub {
         'another tenant cannot address this tenant session';
     is_deeply Registry::DAO::Message->recipients_for( $other_db, { scope => 'tenant' } ), [], 'and its tenant scope is its own';
 };
+
+subtest q{a location reaches the payers of its sessions, and no one else} => sub {
+    my $here  = $db->select( q{events}, q{location_id}, { session_resource_id => $session->id } )->hash->{location_id};
+    my $there = make_session( $db, teacher_id => $teacher->id );
+    my $there_at = $db->select( q{events}, q{location_id}, { session_resource_id => $there->id } )->hash->{location_id};
+    isnt $there_at, $here, q{the second session is at another location};
+    my $them = parent(q{Other Location Payer});
+    book_child( $db, $there, session_offer( $db, $there, policies => $policies->() ), $them->id, child( $them, q{Jo} )->id );
+
+    is_deeply ids( recipients( location => $here ) ),     who( $ada_mum, $dad ), q{the location reaches each payer of its session once};
+    is_deeply ids( recipients( location => $there_at ) ), who($them),             q{the other location reaches only its own payer};
+    is_deeply ids( recipients( location => q{00000000-0000-0000-0000-000000000000} ) ), [], q{an unknown location reaches nobody};
+};
+
 
 subtest 'a payer with no email is still a recipient' => sub {
     # A user with no profile row has no email on file.
