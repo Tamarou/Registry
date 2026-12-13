@@ -7,6 +7,7 @@ use utf8;
 
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::File;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 
@@ -59,6 +60,12 @@ subtest 'invite magic link lands on a passkey page that renders' => sub {
         'Page contains the passkey registration control' )
       ->content_like( qr/Register a Passkey/,
         'Page shows the passkey registration heading' );
+};
+
+subtest q{the signup page links to passkey registration where it is served} => sub {
+    my $page = Mojo::File->new(q{templates/tenant-signup/complete.html.ep})->slurp;
+    like   $page, qr{href="<%= \$url %>/auth/register-passkey"}, q{the link goes to /auth/register-passkey};
+    unlike $page, qr{/auth/passkey/register}, q{not to a route that does not exist};
 };
 
 done_testing();

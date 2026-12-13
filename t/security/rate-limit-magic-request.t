@@ -31,8 +31,8 @@ subtest '_limit_for_path returns GENERAL_LIMIT for unrelated auth paths' => sub 
     is $poll_limit, $Registry::Middleware::RateLimit::GENERAL_LIMIT,
         '/auth/magic/poll/... does not match the magic/request auth pattern';
 
-    # Other /auth/ paths that are not login, password, or magic/request
-    my $other_limit = $rl->_limit_for_path('/auth/webauthn/auth/begin');
+    # Other /auth/ paths that are not login, password, magic/request or passkey sign-in
+    my $other_limit = $rl->_limit_for_path('/auth/register-passkey');
     is $other_limit, $Registry::Middleware::RateLimit::GENERAL_LIMIT,
         'non-auth-sensitive /auth/... paths still get GENERAL_LIMIT';
 };

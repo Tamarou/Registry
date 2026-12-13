@@ -15,6 +15,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use Registry::Auth::WebAuthn::Challenge;
     use Registry::Utility::ReturnTo;
     use MIME::Base64 qw(decode_base64url);
+    use Digest::SHA qw(hmac_sha256);
 
     method login {
         # Where to come back to after signing in: a same-host path or nothing, held
@@ -359,7 +360,14 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                       : $self->req->url->to_abs->host;
         my $rp_name = ($tenant && $tenant->name) ? $tenant->name : 'Registry';
         my $scheme  = $self->req->url->to_abs->scheme // 'https';
-        my $origin  = "$scheme://$rp_id";
+        # A browser's origin carries a non-default port, so one served on
+        # :3001 is not the same origin as the bare host, and never carries a
+        # default one, even when a proxy forwards Host with :80 or :443.
+        my $abs     = $self->req->url->to_abs;
+        my $port    = $abs->port;
+        my $origin  = ($tenant && $tenant->canonical_domain) ? "$scheme://$rp_id"
+                    : defined $port && $port != ($scheme eq 'https' ? 443 : 80) ? "$scheme://" . $abs->host . ":$port"
+                    :                                                            "$scheme://" . $abs->host;
 
         return Registry::Auth::WebAuthn->new(
             rp_id   => $rp_id,
@@ -476,12 +484,16 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $db   = $dao->db;
         my $user = Registry::DAO::User->find($db, { email => $email });
 
-        # Return empty allowCredentials if user not found (anti-enumeration)
         my @cred_ids;
         if ($user) {
             my @passkeys = Registry::DAO::Passkey->for_user($db, $user->id);
             @cred_ids = map { $_->credential_id } @passkeys;
         }
+        # An email with no passkey, or no account, is offered one credential
+        # id all the same, fixed per email, so the answer does not say which
+        # addresses have a passkey. No authenticator holds it, so it signs
+        # nobody in.
+        @cred_ids = ( hmac_sha256( lc $email, $self->app->secrets->[0] ) ) unless @cred_ids;
 
         my $wa      = $self->$build_webauthn($db);
         my $options = $wa->generate_authentication_options(

@@ -18,6 +18,26 @@ class Registry::DAO::Passkey :isa(Registry::DAO::Object) {
 
     sub table { 'passkeys' }
 
+    # Credential ids and keys are arbitrary bytes. Bound as text, a NUL ends them
+    # and a high byte is stored UTF-8 encoded, so they are bound as bytea.
+    my @BYTES = qw( credential_id public_key );
+    sub _bytea ($value) { \[ '?', { type => DBD::Pg::PG_BYTEA(), value => $value } ] }
+
+    sub create ( $class, $db, $data ) {
+        my %data = %$data;
+        $data{$_} = _bytea( $data{$_} ) for grep { defined $data{$_} && !ref $data{$_} } @BYTES;
+        return $class->SUPER::create( $db, \%data );
+    }
+
+    sub find ( $class, $db, $filter = {}, @rest ) {
+        my %filter = %$filter;
+        for ( grep { defined $filter{$_} && !ref $filter{$_} } @BYTES ) {
+            my $bytes = _bytea( $filter{$_} );
+            $filter{$_} = \[ '= ?', $$bytes->[1] ];
+        }
+        return $class->SUPER::find( $db, \%filter, @rest );
+    }
+
     method update_sign_count ($db, $new_count) {
         # Only check for regression when stored count is non-zero.
         # Some authenticators always report sign_count=0 and never increment.

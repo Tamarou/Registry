@@ -227,4 +227,27 @@ subtest 'POST /auth/webauthn/auth/complete requires authentication' => sub {
       ->status_isnt( 501, 'Endpoint is implemented (not 501)' );
 };
 
+subtest 'auth/begin answers an email with no passkey as it answers one with a passkey' => sub {
+    my $ask = sub ($email) {
+        my $t_anon = Test::Registry::Mojo->new('Registry');
+        $t_anon->app->helper( dao => sub { $db } );
+        $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $email } )->status_is(200);
+        return [ map { $_->{id} } $t_anon->tx->res->json->{allowCredentials}->@* ];
+    };
+    my $nobody = $ask->('nobody-here@example.com');
+    is scalar @$nobody, 1, 'an unknown email is offered one credential, as a user with one passkey is';
+    is length( decode_base64url( $nobody->[0] ) ), 32, 'of a plausible length';
+    is_deeply $ask->('nobody-here@example.com'), $nobody, 'the same one each time, so asking twice reveals nothing';
+    isnt $ask->('someone-else@example.com')->[0], $nobody->[0], 'and a different one for a different email';
+
+    my $bare = Registry::DAO::User->create( $db->db, { username => 'no_passkey_user', email => 'no_passkey@example.com', name => 'No Passkey' } );
+    is scalar $ask->( $bare->email )->@*, 1, 'a real user with no passkey looks the same';
+};
+
+subtest 'passkey sign-in is held to the sign-in rate limit' => sub {
+    require Registry::Middleware::RateLimit;
+    is( Registry::Middleware::RateLimit->_limit_for_path($_), $Registry::Middleware::RateLimit::AUTH_LIMIT, "$_ is an auth path" )
+        for '/auth/webauthn/auth/begin', '/auth/webauthn/auth/complete';
+};
+
 done_testing();

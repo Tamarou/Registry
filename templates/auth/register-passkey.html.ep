@@ -16,11 +16,52 @@
 </div>
 
 <script>
-    // WebAuthn passkey registration will be wired up in a future task
-    document.getElementById('register-passkey-btn').addEventListener('click', async function() {
-        var statusEl = document.getElementById('passkey-status');
+    // The server speaks base64url; the browser's credential API speaks bytes.
+    function b64urlToBuf(s) {
+        var b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+        return Uint8Array.from(b, function (c) { return c.charCodeAt(0); }).buffer;
+    }
+    function bufToB64url(buf) {
+        var s = String.fromCharCode.apply(null, new Uint8Array(buf));
+        return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    async function postJson(url, body) {
+        var res = await fetch(url, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(body || {})
+        });
+        var json = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(json.error || 'The server refused the request.');
+        return json;
+    }
+
+    var registerBtn = document.getElementById('register-passkey-btn');
+    if (!window.PublicKeyCredential) {
+        registerBtn.disabled = true;
+        document.getElementById('passkey-status').style.display = 'block';
+        document.getElementById('passkey-message').textContent = 'This browser does not support passkeys.';
+    }
+    registerBtn.addEventListener('click', async function () {
         var msgEl = document.getElementById('passkey-message');
-        statusEl.style.display = 'block';
-        msgEl.textContent = 'Passkey registration is not yet available.';
+        document.getElementById('passkey-status').style.display = 'block';
+        try {
+            var options = await postJson('/auth/webauthn/register/begin');
+            options.challenge = b64urlToBuf(options.challenge);
+            // The user id is sent as text, not base64url.
+            options.user.id = new TextEncoder().encode(options.user.id);
+            (options.excludeCredentials || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
+            var cred = await navigator.credentials.create({ publicKey: options });
+            await postJson('/auth/webauthn/register/complete', {
+                id: cred.id, rawId: bufToB64url(cred.rawId), type: cred.type,
+                response: {
+                    clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+                    attestationObject: bufToB64url(cred.response.attestationObject)
+                }
+            });
+            msgEl.textContent = 'Passkey registered.';
+        } catch (e) {
+            msgEl.textContent = 'Could not register a passkey: ' + e.message;
+        }
     });
 </script>
