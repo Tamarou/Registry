@@ -361,10 +361,13 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $rp_name = ($tenant && $tenant->name) ? $tenant->name : 'Registry';
         my $scheme  = $self->req->url->to_abs->scheme // 'https';
         # A browser's origin carries a non-default port, so one served on
-        # :3001 is not the same origin as the bare host.
-        my $origin  = ($tenant && $tenant->canonical_domain)
-                      ? "$scheme://$rp_id"
-                      : "$scheme://" . $self->req->url->to_abs->host_port;
+        # :3001 is not the same origin as the bare host, and never carries a
+        # default one, even when a proxy forwards Host with :80 or :443.
+        my $abs     = $self->req->url->to_abs;
+        my $port    = $abs->port;
+        my $origin  = ($tenant && $tenant->canonical_domain) ? "$scheme://$rp_id"
+                    : defined $port && $port != ($scheme eq 'https' ? 443 : 80) ? "$scheme://" . $abs->host . ":$port"
+                    :                                                            "$scheme://" . $abs->host;
 
         return Registry::Auth::WebAuthn->new(
             rp_id   => $rp_id,

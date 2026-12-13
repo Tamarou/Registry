@@ -73,4 +73,18 @@ subtest 'an assertion from another origin is refused' => sub {
     sign_in_with( browser(), $evil )->status_is(400);
 };
 
+subtest q{a Host naming the default port is the bare origin, as the browser sends it} => sub {
+    # A proxy may forward Host with :80 or :443; the browser's origin never carries a default port.
+    my $saved = $host;
+    $host = q{localhost:80};
+    $json{Host} = $host;
+    my $plain = Test::Registry::Passkey->new( origin => q{http://localhost}, rp_id => q{localhost} );
+    my $b = signed_in_browser();
+    $b->post_ok( q{/auth/webauthn/register/begin} => \%json )->status_is(200);
+    $b->post_ok( q{/auth/webauthn/register/complete} => \%json => json => $plain->attestation( $b->tx->res->json ) )->status_is(200);
+    sign_in_with( browser(), $plain )->status_is(200)->json_is( q{/ok} => 1 );
+    $host = $saved;
+    $json{Host} = $host;
+};
+
 done_testing;
