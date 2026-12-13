@@ -2477,10 +2477,6 @@ footer {
   overflow-x: auto;
 }
 
-.is-inactive {
-  opacity: 0.75;
-}
-
 /* Status badges (pill) */
 .badge-green,
 .badge-red,
