@@ -84,9 +84,7 @@ record of what was decided, this spec of how it is built.
 
 A new table, `registry.tenant_brands`, one row per tenant (`tenant_id` primary key),
 all fields nullable. Not new columns on `registry.tenants`: `Registry::DAO::Object::find`
-selects `*` and hands every column to `new`, and Object::Pad refuses parameters a class
-does not declare, so a column added there breaks `Tenant->find` in the release still
-serving while the migration deploys. Every tenant listing would also carry logo bytes.
+selects `*`, so every tenant listing would carry the logo bytes.
 
 - `display_name text`. Falls back to `tenants.name`.
 - `logo bytea`, `logo_type text` (CHECK in `image/svg+xml`, `image/png`, `image/webp`),
@@ -96,8 +94,9 @@ serving while the migration deploys. Every tenant listing would also carry logo 
 The verify script checks that the table and its CHECKs exist and that no row violates the CHECKs.
 
 `Registry::DAO::Tenant` gains `brand` (a plain hash: display name, logo URL or undef,
-accent or undef) and `set_brand`. `set_brand` refuses an accent whose contrast against
-the light and dark card backgrounds (`--card-bg` in `theme.css`) is below 4.5:1, and an
+accent or undef) and `set_brand`. `set_brand` refuses an accent that misses 4.5:1
+against the light card or under white text, or whose derived dark-mode variant misses
+4.5:1 against the dark card (ADR 008 decision 3, as amended). It also refuses an
 SVG that fails sanitising (no `script`, `foreignObject`, event-handler attributes, or
 external `href`). The sanitiser lives with the DAO, not in a controller.
 
@@ -156,20 +155,10 @@ refuse:
 cached on the stash for the request. It contains no SQL; every question goes through
 DAO methods (`t/unit/no-sql-outside-dao.t` holds).
 
-What this yields with today's data (checked against the audit crawl):
-
-| Group / item | Platform admin | Tenant admin | Tenant staff | Parent, student |
-|---|---|---|---|---|
-| Platform: Tenants, Revenue, Usage, Runbook, Settings, Jobs | yes | | | |
-| Platform: Return a platform fee | yes (holds operator) | | | |
-| Today: Day view, Attendance, Make-up bookings | if it runs sessions | yes | yes | |
-| Programs: Sessions, Classes, Schedule, Offers | if it runs sessions | when it can run them | Day view only (others are admin-only) | |
-| Requests to decide | | yes | | |
-| People: People, Add a user | yes | yes | yes | |
-| Money: Payments | yes | yes | | |
-| Settings: Brand, Domains, Templates, Connected apps | yes | yes | Connected apps | |
-| Messages | | yes | yes | yes |
-| Home, Book, Waitlist, Account | | | | yes |
+The expected items for each persona are the oracle table in the plan's Task 2.4
+(`docs/superpowers/plans/2026-12-14-tenant-driven-navigation-and-brand.md`), so that
+one table, not two, decides what the persona test asserts. There is no Account item;
+no account page exists.
 
 The platform tenant gets studio items only if it can run those workflows. Today every
 tenant receives a copy of every registry workflow, so part of this work is making the

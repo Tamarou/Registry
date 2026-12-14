@@ -47,14 +47,15 @@ The audit crawled 260 pages on a real tenant host, as every role:
      fields. There is no special case for the platform.
 3. **A brand is a display name, a logo and one accent colour.** Unset fields
    fall back to the tenant's `name` and the design system's palette.
-   - The accent replaces the primary token, and only after passing a 4.5:1
-     contrast check against both card backgrounds.
+   - The accent replaces the primary token. It must reach 4.5:1 against the
+     light card and carry white text at 4.5:1. A lighter variant for dark mode
+     is derived and must reach 4.5:1 against the dark card. (Amended
+     2026-12-14 during assessment: the first rule, 4.5:1 against both cards,
+     has no solution, because the two cards are about 19:1 apart.)
    - The logo is stored in the database: SVG (cleaned) or PNG/WebP, at most
      256KB. It is served under a content-hash URL.
-   - The brand is kept in its own table, `registry.tenant_brands`. New columns on
-     `registry.tenants` would break `Tenant->find`, which passes every
-     `SELECT *` column to an Object::Pad constructor, in the release still
-     serving during a deploy.
+   - The brand is kept in its own table, `registry.tenant_brands`, so that the
+     logo bytes are not read by every `SELECT *` over `registry.tenants`.
 4. **One page shell for every audience.**
    - Under 768px: a slim top bar and a Menu button that opens a full-screen
      sheet of grouped sections.
