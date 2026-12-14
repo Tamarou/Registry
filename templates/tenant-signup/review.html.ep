@@ -205,31 +205,24 @@
         </div>
     </div>
 
-    <!-- Terms, Confirmation, and Action Buttons -->
+    <!-- Agreement and Action Buttons -->
     % unless ($unavailable) {
-        <div class="confirmation-section">
-            <div class="terms-acceptance">
-                <label class="checkbox-container">
-                    <input type="checkbox" id="terms-accepted" name="terms_accepted" value="1" required>
-                    <span class="checkmark"></span>
-                    <span class="terms-text">
-                        I agree to the <a href="/terms" target="_blank">Terms of Service</a>
-                        and <a href="/privacy" target="_blank">Privacy Policy</a>
-                    </span>
-                </label>
-            </div>
-
-        </div>
-
         <div class="form-actions">
             <div class="support-info">
                 <p>Questions? <a href="mailto:support@tinyartempire.com">Contact Support</a></p>
             </div>
-            
+
+            %# Agreement is taken by the button: the sentence beside it says what
+            %# pressing it accepts, and the form records that it was accepted.
+            <input type="hidden" name="terms_accepted" value="1">
+            <p class="terms-text">
+                By creating your studio, you agree to the
+                <a href="/terms" target="_blank">Terms of Service</a>.
+            </p>
+
             <button type="submit"
                     class="btn btn-primary btn-large"
-                    id="create-studio"
-                    disabled>
+                    id="create-studio">
                 <span class="btn-text">Create My Studio</span>
                 <span class="btn-arrow">&rarr;</span>
             </button>
@@ -756,35 +749,3 @@
 }
 </style>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const termsCheckbox = document.getElementById('terms-accepted');
-    const proceedButton = document.getElementById('create-studio');
-    if (!termsCheckbox) return; // signup unavailable: nothing to submit
-
-    // Enable/disable button based on terms acceptance
-    function updateButtonState() {
-        proceedButton.disabled = !termsCheckbox.checked;
-    }
-    
-    termsCheckbox.addEventListener('change', updateButtonState);
-    
-    // Initial state
-    updateButtonState();
-    
-    // Handle form submission
-    proceedButton.addEventListener('click', function(e) {
-        if (!termsCheckbox.checked) {
-            e.preventDefault();
-            alert('Please accept the Terms of Service and Privacy Policy to continue.');
-            return;
-        }
-        
-        // Add terms acceptance to the request
-        const formData = new FormData();
-        formData.append('terms_accepted', '1');
-        
-        // HTMX will handle the actual submission
-    });
-});
-</script>

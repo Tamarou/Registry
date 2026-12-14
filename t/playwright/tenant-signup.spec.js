@@ -168,10 +168,8 @@ test.describe('Tenant signup workflow', () => {
       await registryPage.waitForLoadState('networkidle');
     }
 
-    // Review - accept terms and create
-    const termsCheckbox = registryPage.locator('input[name="terms_accepted"]');
-    await expect(termsCheckbox).toBeVisible({ timeout: 5000 });
-    await termsCheckbox.check();
+    // Review - the button accepts the terms and creates
+    await expect(registryPage.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service', { timeout: 5000 });
     const createBtn = registryPage.locator('#create-studio');
     await expect(createBtn).toBeEnabled({ timeout: 5000 });
     await createBtn.click();
@@ -225,11 +223,9 @@ test.describe('Tenant signup workflow', () => {
       await registryPage.waitForLoadState('networkidle');
     }
 
-    // Review — the terms checkbox must be checked before #create-studio is
-    // enabled (via JavaScript), and that button is what provisions the tenant.
-    const termsInput = registryPage.locator('input[name="terms_accepted"]');
-    await expect(termsInput).toBeVisible({ timeout: 5000 });
-    await termsInput.check();
+    // Review — the sentence beside #create-studio says pressing it accepts the
+    // terms, and that button is what provisions the tenant.
+    await expect(registryPage.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service', { timeout: 5000 });
     const createBtn = registryPage.locator('#create-studio');
     await expect(createBtn).toBeEnabled({ timeout: 5000 });
 
