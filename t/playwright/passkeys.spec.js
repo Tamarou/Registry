@@ -1,6 +1,7 @@
 // ABOUTME: Passkey journeys in a real browser, with Chromium's virtual authenticator standing in for the device.
 // ABOUTME: Registers a passkey while signed in, then signs in with it, on the platform and for the MCP connector.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execFileSync } = require('child_process');
 const { loginWithToken, execSql } = require('./journey_helpers');
 
@@ -45,7 +46,7 @@ async function signInWithPasskey(page, origin, email) {
   await page.click('#passkey-login-btn');
 }
 
-test('a registered passkey signs in', async ({ page, testDB }) => {
+test('a registered passkey signs in', async ({ page, testDB }, testInfo) => {
   const user = seed(testDB);
   await addVirtualAuthenticator(page);
   await registerPasskey(page, ORIGIN, user.token);
@@ -54,6 +55,7 @@ test('a registered passkey signs in', async ({ page, testDB }) => {
   await page.waitForURL((url) => !url.pathname.startsWith('/auth/'));
   await page.goto(`${ORIGIN}/auth/register-passkey`);
   await expect(page.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
+  await captureScreens(page, 'auth/register-passkey', testInfo);
 });
 
 test('passkey sign-in with no email asks for one', async ({ page }) => {
@@ -88,7 +90,7 @@ test('a deactivated account is refused', async ({ page, testDB }) => {
   expect(new URL(page.url()).pathname).toBe('/auth/login');
 });
 
-test('the MCP connector consent is reached by passkey', async ({ page, testDB }) => {
+test('the MCP connector consent is reached by passkey', async ({ page, testDB }, testInfo) => {
   const staff = seed(testDB, 'tenant');
   const origin = `http://${staff.tenant}.localhost:3001`;
   // A loopback callback, as a local MCP client registers (RFC 8252), so the redirect stays on the test server.
@@ -105,6 +107,8 @@ test('the MCP connector consent is reached by passkey', async ({ page, testDB })
   await expect(page).toHaveURL(/\/auth\/login/);
   await page.fill('#email', staff.email);
   await page.click('#passkey-login-btn');
+  await expect(page.locator('button[name="decision"][value="approve"]')).toBeVisible();
+  await captureScreens(page, 'oauth/mcp-connector-consent', testInfo);
   await page.locator('button[name="decision"][value="approve"]').click();
   await page.waitForURL((url) => url.href.startsWith(callback));
   const query = new URL(page.url()).searchParams;

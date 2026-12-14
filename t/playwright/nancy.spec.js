@@ -1,6 +1,7 @@
 // ABOUTME: Nancy's user journey: find a program, register her child, see the enrolment afterwards.
 // ABOUTME: Every step asserts the screen offered the control before using it.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 const { loginToken, loginWithToken, queryJson, daysFromNow } = require('./journey_helpers');
 
@@ -36,7 +37,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   // Discovery. A program nobody can find is not for sale, so this asserts the
   // screen renders what Nancy needs to decide -- the program, a session with
   // dates and the price she can get -- and then that it offers her a way in.
-  test('the storefront shows a program Nancy can register for', async ({ registryPage }) => {
+  test('the storefront shows a program Nancy can register for', async ({ registryPage }, testInfo) => {
     // The default host: the platform's own storefront.
     await registryPage.goto('/tenant-storefront');
     await registryPage.waitForLoadState('networkidle');
@@ -53,12 +54,13 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await expect(session, 'and whether there is still room').toContainText(/\b\d+ spots? left\b/i);
     await expect(session.locator('a.landing-cta-button'), 'and offers the way in into session-checkout')
       .toHaveAttribute('href', '/session-checkout');
+    await captureScreens(registryPage, 'tenant-storefront/program-list', testInfo);
   });
 
   // Every purchase crosses the same screens. Entering from the storefront,
   // signed in, she is taken past the account step to choosing children, and her
   // existing child has to be offered by name.
-  async function walkToCart(page) {
+  async function walkToCart(page, testInfo) {
     await page.goto('/tenant-storefront');
     await page.waitForLoadState('networkidle');
     await page.locator('article')
@@ -73,6 +75,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     // Account step: signed in, she continues rather than making a second account.
     const continueForm = page.locator('form:has(input[name="action"][value="continue_logged_in"])');
     await expect(continueForm).toBeVisible({ timeout: 5000 });
+    if (testInfo) await captureScreens(page, 'session-checkout/account-logged-in', testInfo);
     await continueForm.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
@@ -81,16 +84,18 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await expect(page).toHaveURL(/\/children/, { timeout: 10000 });
     await expect(page.locator('body')).toContainText(data.returning_parent.child_name);
     const chooseForm = page.locator('form:has(input[name="action"][value="continue"])');
+    if (testInfo) await captureScreens(page, 'session-checkout/children', testInfo);
     await chooseForm.locator('input[type="checkbox"]').first().check();
     await chooseForm.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page).toHaveURL(/\/cart/, { timeout: 10000 });
+    if (testInfo) await captureScreens(page, 'session-checkout/cart', testInfo);
   }
 
-  test('Nancy registers her child through session-checkout to payment', async ({ registryPage, testDB }) => {
+  test('Nancy registers her child through session-checkout to payment', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, data.returning_parent.token);
-    await walkToCart(registryPage);
+    await walkToCart(registryPage, testInfo);
 
     // Cart: the session she chose, offered at its price; add it, agree, go on.
     const line = registryPage.locator(
@@ -102,6 +107,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText('In your cart');
+    await captureScreens(registryPage, 'session-checkout/cart-with-line', testInfo);
 
     await registryPage.check('input[name="agree_to_terms"]');
     await registryPage.locator('form:has(input[name="action"][value="checkout"]) button[type="submit"]').click();
@@ -111,10 +117,12 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     // Hold: a seat is held for her child while she pays.
     await expect(registryPage).toHaveURL(/\/hold/, { timeout: 10000 });
     await expect(registryPage.locator('body')).toContainText(data.returning_parent.child_name);
+    await captureScreens(registryPage, 'session-checkout/hold', testInfo);
     await registryPage.getByRole('button', { name: /Hold the seats/ }).click();
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage).toHaveURL(/\/payment/, { timeout: 10000 });
+    await captureScreens(registryPage, 'session-checkout/payment', testInfo);
 
     // Asserted off the row: taking the card is Stripe's page, which this
     // journey does not drive. A held seat is the session's, for her child.
@@ -125,7 +133,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
 
   // The week Nancy wanted is full. She should be able to wait for it rather
   // than be told to pick a different one.
-  test('Nancy joins the waitlist for a session that is full', async ({ registryPage, testDB }) => {
+  test('Nancy joins the waitlist for a session that is full', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(
       registryPage,
       loginToken(testDB, 'registry', data.returning_parent.user_id)
@@ -141,6 +149,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(/in line for this session/i);
+    await captureScreens(registryPage, 'session-checkout/waitlist-joined', testInfo);
 
     // Asserted off the row, not the page.
     const rows = queryJson(testDB, 'registry',
@@ -154,7 +163,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   // see what she bought. The dashboard reads bookings (entitlements), which the
   // registration screens above do not yet write, so her child is booked into a
   // session out of band and the dashboard is checked for it.
-  test('her dashboard shows the child she enrolled', async ({ registryPage, testDB }) => {
+  test('her dashboard shows the child she enrolled', async ({ registryPage, testDB }, testInfo) => {
     const booked = JSON.parse(execSync(
       `carton exec perl t/playwright/setup_dashboard_booking.pl ${data.returning_parent.user_id} ${data.returning_parent.child_id}`,
       { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl }, encoding: 'utf8' }
@@ -174,5 +183,6 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(data.returning_parent.child_name);
     await expect(registryPage.locator('body')).toContainText(booked.session_name);
+    await captureScreens(registryPage, 'parent-dashboard/after-enrolment', testInfo);
   });
 });

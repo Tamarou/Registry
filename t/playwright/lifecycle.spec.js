@@ -16,6 +16,7 @@
 // The relay is the point, not an accident of how it was written. Splitting it
 // would leave the seams untested and look like a tidy-up while doing it.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execFileSync } = require('child_process');
 // These four were duplicated here, verbatim, from the module whose own first
 // line says "one copy, because four copies of a login helper drift and only one
@@ -38,7 +39,7 @@ const state = {
 test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
 
 
-  test('Leg 0: Morgan signs up and her tenant is provisioned', async ({ registryPage, testDB }) => {
+  test('Leg 0: Morgan signs up and her tenant is provisioned', async ({ registryPage, testDB }, testInfo) => {
     // Clear session so we always get a fresh workflow run
     await registryPage.context().clearCookies();
 
@@ -97,6 +98,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // ----------------------------------------------------------------
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
+    await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
 
     // ----------------------------------------------------------------
     // Capture state.slug from the DB (do not derive in JS)
@@ -132,7 +134,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a free program in her tenant
   // ==========================================================================
-  test('Leg 1: Morgan creates a program, location, assigns + publishes, storefront shows it', async ({ page, testDB }) => {
+  test('Leg 1: Morgan creates a program, location, assigns + publishes, storefront shows it', async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -383,12 +385,13 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(card, 'at the price anyone can get').toContainText(/From \$25(\.00)?\b/);
     await expect(card.locator('a.landing-cta-button[href*="session-checkout"]'), 'with a Register link into session-checkout')
       .toHaveCount(1);
+    await captureScreens(page, 'tenant-storefront/new-tenant-program', testInfo);
   });
 
   // ==========================================================================
   // Leg 2: Nancy discovers Morgan's program and puts her child in the session
   // ==========================================================================
-  test('Leg 2: Nancy puts her child in the session and reaches payment', async ({ page, testDB }) => {
+  test('Leg 2: Nancy puts her child in the session and reaches payment', async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -419,6 +422,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     const createForm = page.locator('form:has(input[name="action"][value="create_account"])');
     await expect(createForm).toBeVisible({ timeout: 5000 });
+    await captureScreens(page, 'session-checkout/account-new-parent', testInfo);
     await createForm.locator('input[name="name"]').fill(`Nancy Parent ${state.nancyUsername}`);
     await createForm.locator('input[name="email"]').fill(state.nancyEmail);
     await createForm.locator('input[name="username"]').fill(state.nancyUsername);
@@ -450,6 +454,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // Should show the "already logged in" continue form.
     const continueForm = page.locator('form:has(input[name="action"][value="continue_logged_in"])');
     await expect(continueForm).toBeVisible({ timeout: 5000 });
+    await captureScreens(page, 'session-checkout/account-logged-in', testInfo);
     await continueForm.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
@@ -462,6 +467,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // Add Nancy's child via the add-child form.
     const addChildForm = page.locator('form:has(input[name="action"][value="add_child"])');
     await expect(addChildForm).toBeVisible({ timeout: 5000 });
+    await captureScreens(page, 'session-checkout/children-add-child', testInfo);
     await addChildForm.locator('input[name="new_child_name"]').fill(state.childName);
     // Birth date: a child aged ~8 years
     await addChildForm.locator('input[name="new_birth_date"]').fill('2017-06-01');
@@ -473,6 +479,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
 
     // After add_child the page stays on select-children. Check the child appeared.
     await expect(page.locator('body')).toContainText(state.childName, { timeout: 5000 });
+    await captureScreens(page, 'session-checkout/children-child-added', testInfo);
 
     // Now select the child checkbox and continue.
     const continueChildForm = page.locator('form:has(input[name="action"][value="continue"])');
@@ -491,6 +498,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     await expect(page).toHaveURL(/\/cart/, { timeout: 10000 });
     await expect(page.locator('body')).toContainText(state.offerName);
+    await captureScreens(page, 'session-checkout/cart', testInfo);
     await page.getByRole('button', { name: 'Add to cart' }).first().click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
@@ -504,10 +512,12 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     await expect(page).toHaveURL(/\/hold/, { timeout: 10000 });
     await expect(page.locator('body')).toContainText(state.childName);
+    await captureScreens(page, 'session-checkout/hold', testInfo);
     await page.getByRole('button', { name: /Hold the seats/ }).click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page).toHaveURL(/\/payment/, { timeout: 10000 });
+    await captureScreens(page, 'session-checkout/payment', testInfo);
 
     // The seat is held in the TENANT schema. Taking the card is Stripe's page,
     // which this journey does not drive: payment-smoke and the controller
@@ -534,7 +544,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   // taught by Amara, started already, that Nancy's child holds a place in.
   // Everything after is the UI.
   // ==========================================================================
-  test('Leg 3: Amara marks attendance for Nancy\'s child', async ({ page, testDB }) => {
+  test('Leg 3: Amara marks attendance for Nancy\'s child', async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -572,6 +582,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
     await expect(page).toHaveTitle(/Teacher Dashboard/);
+    await captureScreens(page, 'teacher-dashboard/overview', testInfo);
 
     // -----------------------------------------------------------------------
     // Step 2: Open the register and find Nancy's child on it.
@@ -582,6 +593,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page).toHaveTitle(/Take Attendance/);
     await expect(page.locator('body')).toContainText(state.childName, { timeout: 5000 });
+    await captureScreens(page, 'teacher-dashboard/attendance-register', testInfo);
 
     // -----------------------------------------------------------------------
     // Step 3: Mark present through the form, as Amara does.
@@ -604,6 +616,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await page.goto(registerUrl);
     await expect(page.locator(`[data-entitlement-id="${planted.entitlement_id}"] input:checked`))
       .toHaveValue('present');
+    await captureScreens(page, 'teacher-dashboard/attendance-saved', testInfo);
   });
 
 });

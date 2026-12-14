@@ -2,6 +2,7 @@
 // ABOUTME: Covers access control, add-domain flow, status indicators, verify, remove, and validation.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync }     = require('child_process');
 
 // Run tests serially to share a single test database instance
@@ -61,7 +62,7 @@ async function loginAndGoToDomains(page, testDB, role = 'admin') {
 // 1. Access control
 // ===========================================================================
 test.describe('Access control', () => {
-  test('unauthenticated request redirects to login', async ({ registryPage, testDB }) => {
+  test('unauthenticated request redirects to login', async ({ registryPage, testDB }, testInfo) => {
     // Seed tenant so the app can resolve it, but do not authenticate.
     const data = seedDomainTestData(testDB, 'admin');
     await registryPage.setExtraHTTPHeaders({ 'X-As-Tenant': data.tenant_slug });
@@ -72,25 +73,28 @@ test.describe('Access control', () => {
     // require_auth redirects browsers to /auth/login
     expect(registryPage.url()).toContain('/auth/login');
     expect(response.status()).toBeLessThan(400); // redirect itself is not an error
+    await captureScreens(registryPage, 'custom-domains/unauthenticated-redirect-to-login', testInfo);
   });
 
-  test('staff user receives 403 Forbidden', async ({ registryPage, testDB }) => {
+  test('staff user receives 403 Forbidden', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'staff');
 
     // require_role('admin') renders text => 'Forbidden', status => 403
     expect(registryPage.url()).not.toContain('/auth/login');
     await expect(registryPage.locator('body')).toContainText('Forbidden');
+    await captureScreens(registryPage, 'custom-domains/staff-forbidden-403', testInfo);
 
     // Playwright follows redirects automatically; a 403 lands here directly.
     const response = await registryPage.goto('/admin/domains');
     expect(response.status()).toBe(403);
   });
 
-  test('admin user sees the Custom Domains page (200)', async ({ registryPage, testDB }) => {
+  test('admin user sees the Custom Domains page (200)', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');
     expect(registryPage.url()).not.toContain('/auth/login');
+    await captureScreens(registryPage, 'custom-domains/empty-list-add-form', testInfo);
   });
 });
 
@@ -113,16 +117,17 @@ test.describe('Add domain flow', () => {
     await expect(submitBtn).toContainText('Add Domain');
   });
 
-  test('passkey warning is shown in the add-domain form', async ({ registryPage, testDB }) => {
+  test('passkey warning is shown in the add-domain form', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     // The warning is inside the add-domain card, above the form.
     const warning = registryPage.locator('.alert-warning');
     await expect(warning).toBeVisible();
     await expect(warning).toContainText('passkeys');
+    await captureScreens(registryPage, 'custom-domains/passkey-warning', testInfo);
   });
 
-  test('submitting a valid domain shows DNS setup instructions', async ({ registryPage, testDB }) => {
+  test('submitting a valid domain shows DNS setup instructions', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     const domain = uniqueDomain('e2e-test');
@@ -143,6 +148,7 @@ test.describe('Add domain flow', () => {
 
     // The submitted domain name appears in the instructions
     await expect(registryPage.locator('body')).toContainText(domain);
+    await captureScreens(registryPage, 'custom-domains/dns-setup-instructions', testInfo);
   });
 
   test('DNS instructions include passkey re-registration warning', async ({ registryPage, testDB }) => {
@@ -167,7 +173,7 @@ test.describe('Add domain flow', () => {
 // 3. Status indicators
 // ===========================================================================
 test.describe('Status indicators', () => {
-  test('newly-added domain shows yellow pending badge', async ({ registryPage, testDB }) => {
+  test('newly-added domain shows yellow pending badge', async ({ registryPage, testDB }, testInfo) => {
     // Add a domain first, then navigate back to the list.
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
@@ -184,6 +190,7 @@ test.describe('Status indicators', () => {
     const badge = registryPage.locator('span.status-pill.is-warning');
     await expect(badge).toBeVisible();
     await expect(badge).toContainText('Waiting for DNS verification');
+    await captureScreens(registryPage, 'custom-domains/domain-pending', testInfo);
   });
 });
 
@@ -318,7 +325,7 @@ test.describe('Validation errors', () => {
     expect(status).toBe(422);
   });
 
-  test('submitting an invalid domain format shows an error message', async ({ registryPage, testDB }) => {
+  test('submitting an invalid domain format shows an error message', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     const form = registryPage.locator('form[action="/admin/domains"]');
@@ -329,9 +336,10 @@ test.describe('Validation errors', () => {
     // The controller re-renders the index template with an error in stash
     const errorBanner = registryPage.locator('.alert-error');
     await expect(errorBanner).toBeVisible();
+    await captureScreens(registryPage, 'custom-domains/error-invalid-domain', testInfo);
   });
 
-  test('submitting tinyartempire.com is rejected as a reserved domain', async ({ registryPage, testDB }) => {
+  test('submitting tinyartempire.com is rejected as a reserved domain', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     // Remove any existing domain so the add form is visible
@@ -351,5 +359,6 @@ test.describe('Validation errors', () => {
 
     const errorBanner = registryPage.locator('.alert-error');
     await expect(errorBanner).toBeVisible();
+    await captureScreens(registryPage, 'custom-domains/error-reserved-domain', testInfo);
   });
 });

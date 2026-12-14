@@ -2,6 +2,7 @@
 // ABOUTME: Covers the account step, the returning parent's children and cart, and coming back to a run.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 // Run tests serially to share a single test database instance.
@@ -43,7 +44,7 @@ async function loginWithToken(page, token) {
 // 1. Account step
 // ===========================================================================
 test.describe('Account step', () => {
-  test('shows login and create account options', async ({ registryPage, testDB }) => {
+  test('shows login and create account options', async ({ registryPage, testDB }, testInfo) => {
     seedRegistrationData(testDB);
 
     // The workflow opens on its account step.
@@ -55,6 +56,8 @@ test.describe('Account step', () => {
 
     // Shows account setup heading
     await expect(registryPage.locator('h1, h2').first()).toContainText(/account/i);
+
+    await captureScreens(registryPage, 'session-checkout/account', testInfo);
 
     // Has login form
     const loginForm = registryPage.locator('form:has(input[value="login"])');
@@ -70,7 +73,7 @@ test.describe('Account step', () => {
 // 2. Returning parent - logged in flow
 // ===========================================================================
 test.describe('Returning parent registration', () => {
-  test('logged-in parent continues to choose her existing child, then sees the sessions', async ({ registryPage, testDB }) => {
+  test('logged-in parent continues to choose her existing child, then sees the sessions', async ({ registryPage, testDB }, testInfo) => {
     const testData = seedRegistrationData(testDB);
 
     // Authenticate as returning parent via magic link
@@ -89,6 +92,7 @@ test.describe('Returning parent registration', () => {
     // Children: existing child Emma is offered, with a checkbox for selection
     await expect(registryPage).toHaveURL(/\/children/, { timeout: 10000 });
     await expect(registryPage.locator('body')).toContainText('Emma Johnson');
+    await captureScreens(registryPage, 'session-checkout/children', testInfo);
     const chooseForm = registryPage.locator('form:has(input[name="action"][value="continue"])');
     const childCheckbox = chooseForm.locator('input[type="checkbox"]').first();
     await expect(childCheckbox).toBeVisible();
@@ -113,6 +117,7 @@ test.describe('Returning parent registration', () => {
       ),
       'the full session offers the waitlist'
     ).toBeVisible();
+    await captureScreens(registryPage, 'session-checkout/cart-sessions-and-waitlist', testInfo);
   });
 });
 

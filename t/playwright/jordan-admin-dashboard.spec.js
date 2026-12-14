@@ -2,6 +2,7 @@
 // ABOUTME: Tests navigation, program overview, data export, and tool access.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -88,7 +89,7 @@ test.describe('Jordan admin dashboard journey', () => {
     await expect(registryPage).toHaveTitle(/Admin Dashboard/);
   });
 
-  test('Jordan sees navigation with admin tools', async ({ registryPage, testDB }) => {
+  test('Jordan sees navigation with admin tools', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
@@ -98,9 +99,10 @@ test.describe('Jordan admin dashboard journey', () => {
     await expect(nav.locator('a[href="/admin/templates"]')).toBeVisible();
     await expect(nav.locator('a[href="/admin/domains"]')).toBeVisible();
     await expect(nav.locator('a[href="/teacher/"]')).toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
-  test('Jordan can navigate to program creation', async ({ registryPage, testDB }) => {
+  test('Jordan can navigate to program creation', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
@@ -110,9 +112,10 @@ test.describe('Jordan admin dashboard journey', () => {
 
     // Should be on the program creation page
     await expect(registryPage).toHaveURL(/program-creation/);
+    await captureScreens(registryPage, 'program-creation/program-type-selection', testInfo);
   });
 
-  test('Jordan can navigate to template editor', async ({ registryPage, testDB }) => {
+  test('Jordan can navigate to template editor', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
@@ -120,9 +123,10 @@ test.describe('Jordan admin dashboard journey', () => {
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage).toHaveURL(/admin\/templates/);
+    await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
   });
 
-  test('Jordan can export enrollment data', async ({ registryPage, testDB }) => {
+  test('Jordan can export enrollment data', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
     await registryPage.waitForLoadState('networkidle');
@@ -135,6 +139,7 @@ test.describe('Jordan admin dashboard journey', () => {
 
     const link = registryPage.locator('#export-dropdown a', { hasText: 'Enrollments (CSV)' });
     await expect(link, 'the dropdown offers a CSV of enrolments').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/export-dropdown-open', testInfo);
 
     // Followed rather than guessed: the href the screen carries is the one that
     // must work, so a link pointing at the wrong type or format fails here.

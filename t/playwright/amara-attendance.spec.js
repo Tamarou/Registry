@@ -2,6 +2,7 @@
 // ABOUTME: Tests dashboard access, the register of a session day, and marking present or absent on it.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { queryJson } = require('./journey_helpers');
 const { execSync } = require('child_process');
 
@@ -82,13 +83,14 @@ test.describe('Amara teacher attendance journey', () => {
       .toBeVisible({ timeout: 10000 });
   });
 
-  test('Amara sees the teacher dashboard', async ({ registryPage, testDB }) => {
+  test('Amara sees the teacher dashboard', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto('/teacher/');
 
     // Dashboard renders with navigation and teacher-specific content
     await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
     await expect(registryPage).toHaveTitle(/Teacher Dashboard/);
+    await captureScreens(registryPage, 'teacher-dashboard/overview', testInfo);
   });
 
   test('Amara sees navigation with staff links', async ({ registryPage, testDB }) => {
@@ -103,11 +105,12 @@ test.describe('Amara teacher attendance journey', () => {
     await expect(nav.locator('a[href="/admin/domains"]')).toHaveCount(0);
   });
 
-  test('Amara can view attendance page for her event', async ({ registryPage, testDB }) => {
+  test('Amara can view attendance page for her event', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
     await expect(registryPage).toHaveTitle(/Take Attendance/);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-register', testInfo);
   });
 
   test('Amara can navigate from dashboard to attendance', async ({ registryPage, testDB }) => {
@@ -130,12 +133,13 @@ test.describe('Amara teacher attendance journey', () => {
   // The bug this test exists for: a form that looks submitted and records
   // nothing. This one presses the real button, reads the rows back out of the
   // database, and then reopens the register the way Amara does after lunch.
-  test('Amara marks attendance on the real screen and it is recorded', async ({ registryPage, testDB }) => {
+  test('Amara marks attendance on the real screen and it is recorded', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
     const rows = registryPage.locator('[data-entitlement-id]');
     await expect(rows).toHaveCount(testData.entitlement_ids.length);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-roster', testInfo);
 
     // Pick a mark per child, taking the ids from the screen rather than the
     // fixture, and mixing present with absent so a server that recorded one
@@ -179,6 +183,7 @@ test.describe('Amara teacher attendance journey', () => {
     // come back carrying the mark she made.
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
     await expect(rows).toHaveCount(ids.length);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-marked-reopened', testInfo);
 
     for (const id of ids) {
       const checked = registryPage.locator(`[data-entitlement-id="${id}"] input:checked`);

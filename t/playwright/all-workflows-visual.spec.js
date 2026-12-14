@@ -2,6 +2,7 @@
 // ABOUTME: Ensures layout consistency across different workflow implementations
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 const { loginToken, loginWithToken } = require('./journey_helpers');
 
@@ -48,9 +49,11 @@ test.describe('All Workflows Visual Consistency', () => {
   });
 
   for (const workflowSlug of WORKFLOWS_TO_TEST) {
-    test(`${workflowSlug} workflow has proper layout structure`, async ({ registryPage }) => {
+    test(`${workflowSlug} workflow has proper layout structure`, async ({ registryPage }, testInfo) => {
       // Navigate to workflow
       await registryPage.goto(`/${workflowSlug}`);
+      await registryPage.waitForLoadState('networkidle');
+      await captureScreens(registryPage, `${workflowSlug}/first-step`, testInfo);
 
       // Verify layout consistency across all workflows
       await registryPage.expectWorkflowLayout();

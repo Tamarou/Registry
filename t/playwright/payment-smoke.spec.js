@@ -2,6 +2,7 @@
 // ABOUTME: Self-skips without STRIPE_SECRET_KEY; live run requires pk_test_ STRIPE_PUBLISHABLE_KEY.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync, spawnSync } = require('child_process');
 
 // ---------------------------------------------------------------------------
@@ -70,7 +71,7 @@ test.describe('Payment happy path', () => {
   test.describe.configure({ mode: 'serial', timeout: 420000 });
 
   test('card payment charges Stripe and books the child in the tenant schema',
-    async ({ registryPage, testDB }) => {
+    async ({ registryPage, testDB }, testInfo) => {
       // Self-skip unless BOTH keys are test keys -- the same predicate
       // global-setup.js uses to decide what the server may see.
       //
@@ -143,6 +144,7 @@ test.describe('Payment happy path', () => {
 
       // Page should show the cart's one charge, $150.
       await expect(registryPage.locator('body')).toContainText(/150/);
+      await captureScreens(registryPage, 'session-checkout/payment-summary', testInfo);
 
       // -----------------------------------------------------------------------
       // 5. Submit the pay form to trigger Stripe intent creation.
@@ -191,6 +193,7 @@ test.describe('Payment happy path', () => {
       await expect(registryPage.locator('#payment-form'),
         'the payment form names the seeded connected account'
       ).toHaveAttribute('data-stripe-account', seededConnectAccount);
+      await captureScreens(registryPage, 'session-checkout/payment-element-mounted', testInfo);
 
       // -----------------------------------------------------------------------
       // 7. Fill the Stripe test card (4242... instant approval, no 3DS) inside
@@ -239,6 +242,7 @@ test.describe('Payment happy path', () => {
       await expect(
         registryPage.locator('h1:has-text("You are booked")')
       ).toBeVisible({ timeout: 45000 });
+      await captureScreens(registryPage, 'session-checkout/booked', testInfo);
 
       // -----------------------------------------------------------------------
       // 9. Assert the workflow reached the booked page.

@@ -4,6 +4,7 @@
 const { test, expect } = require('./fixtures/base');
 const { execFileSync } = require('child_process');
 const { contrastFailures, horizontalOverflow, focusFailures } = require('./fixtures/ui-checks');
+const { captureScreens } = require('./fixtures/screens');
 
 const SCHEMES = ['light', 'dark'];
 const SIZES = { phone: { width: 375, height: 812 }, desktop: { width: 1280, height: 800 } };
@@ -73,7 +74,7 @@ for (const scheme of SCHEMES) {
   for (const [size, viewport] of Object.entries(SIZES)) {
     test.describe(`${scheme} ${size}`, () => {
       for (const { role, path, name } of PAGES) {
-        test(`${name} reads and fits`, async ({ browser, baseURL }) => {
+        test(`${name} reads and fits`, async ({ browser, baseURL }, testInfo) => {
           const ctx = await browser.newContext({ baseURL, viewport, colorScheme: scheme, storageState: states[role] });
           const page = await ctx.newPage();
           // Sampled before any DOMContentLoaded handler of the page's own runs: a theme applied from there is a flash.
@@ -98,6 +99,8 @@ for (const scheme of SCHEMES) {
           }
 
           expect(await focusFailures(page), `controls with no focus indicator on ${path}`).toEqual([]);
+          // After the checks: the capture switches scheme and width, which the checks must not see.
+          if (scheme === SCHEMES[0] && size === 'phone') await captureScreens(page, name, testInfo);
           await ctx.close();
         });
       }

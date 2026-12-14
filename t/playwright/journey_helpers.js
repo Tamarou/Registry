@@ -94,12 +94,14 @@ function daysFromNow(n) {
 // to a published offer version at $cents with a one-time payment, no refund,
 // no change and optional attendance. Leaves the page on session-setup's last
 // screen.
-async function priceSession(page, { offerName, cents }) {
+// onStep(step), when given, is awaited once each step has rendered (and on the last one), so a caller can capture it.
+async function priceSession(page, { offerName, cents, onStep }) {
   const { expect } = require('@playwright/test');
   await page.getByRole('button', { name: /Price this session in session setup/ }).first().click();
   await page.waitForLoadState('networkidle');
   for (let hops = 0; hops < 20; hops++) {
     const step = new URL(page.url()).pathname.split('/').pop();
+    if (onStep) await onStep(step);
     if (step === 'complete') return;
     await expect(page.locator('body'), `session-setup ${step} renders`).not.toContainText('Internal Server Error');
     switch (step) {

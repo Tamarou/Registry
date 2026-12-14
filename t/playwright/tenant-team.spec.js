@@ -1,6 +1,7 @@
 // ABOUTME: The acquisition seam: Alex's funnel hands a working tenant to Jordan, who
 // ABOUTME: invited Morgan -- and Morgan, who never signed up, has to be able to work in it.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const {
   loginToken, queryJson, loginWithToken,
 } = require('./journey_helpers');
@@ -24,7 +25,7 @@ const state = {
 };
 
 test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', () => {
-  test('Jordan signs up and his tenant is provisioned with Morgan on the team', async ({ registryPage, testDB }) => {
+  test('Jordan signs up and his tenant is provisioned with Morgan on the team', async ({ registryPage, testDB }, testInfo) => {
     // Clear session so we always get a fresh workflow run
     await registryPage.context().clearCookies();
 
@@ -40,6 +41,7 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     // Profile step
     // ----------------------------------------------------------------
     await expect(registryPage.locator('input[name="name"]')).toBeVisible({ timeout: 5000 });
+    await captureScreens(registryPage, 'tenant-signup/profile', testInfo);
     await registryPage.fill('input[name="name"]', state.orgName);
     await registryPage.fill('input[name="billing_email"]', state.jordanEmail);
     await registryPage.click('button[type="submit"]');
@@ -62,6 +64,7 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     await registryPage.fill('input[name="team_members[0][email]"]', state.morganEmail);
     // Role select defaults to "staff"; ensure it is set explicitly
     await registryPage.selectOption('select[name="team_members[0][user_type]"]', 'admin');
+    await captureScreens(registryPage, 'tenant-signup/users-with-admin-team-member', testInfo);
 
     await registryPage.click('button[type="submit"]');
     await registryPage.waitForLoadState('networkidle');
@@ -83,6 +86,7 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     // ----------------------------------------------------------------
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
+    await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
 
     // ----------------------------------------------------------------
     // Capture state.slug from the DB (do not derive in JS)
@@ -144,7 +148,7 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
   // ==========================================================================
 
   // The owner, on the subdomain he was just sold.
-  test('Jordan can reach his own dashboard', async ({ page, testDB }) => {
+  test('Jordan can reach his own dashboard', async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     await loginWithToken(page, loginToken(testDB, state.slug, state.jordanId), SUB);
@@ -153,11 +157,12 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
 
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).toContainText(/dashboard/i);
+    await captureScreens(page, 'admin-dashboard/overview-owner', testInfo);
   });
 
   // Morgan never signed up. She was named on someone else's form, and the
   // product's claim is that she can then run programs in their tenant.
-  test('Morgan, who was invited, can work in the tenant', async ({ page, testDB }) => {
+  test('Morgan, who was invited, can work in the tenant', async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     await page.context().clearCookies();
@@ -175,5 +180,6 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('form button[type="submit"], form input[type="submit"]').first(),
       'and the program-creation screen offers her a way in').toBeVisible({ timeout: 10000 });
+    await captureScreens(page, 'program-creation/program-type-selection-invited-admin', testInfo);
   });
 });
