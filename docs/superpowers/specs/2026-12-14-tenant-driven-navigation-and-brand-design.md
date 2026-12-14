@@ -72,21 +72,25 @@ Today none of that is true:
 | Which setup flows the nav links | The newer ones (session-setup, in-studio-class-setup, in-studio-schedule, offer-publishing), each only when the tenant can run it. The older program-creation, program-type-management, program-location-assignment and program-setup leave the nav and get a removal issue; no journeys are written for them. |
 | CSS approach | Mobile-first layers for the shell and its components. Each template moving to the shell swaps its helper classes in the same PR; a test stops moved templates regressing; the helpers are deleted once unused. |
 | Instructor | A teacher is staff. Remove the dead `instructor` checks (Messages controller, `started_by`). Staff who teach see Today first, chosen from their assignments (`events.teacher_id`), not from a role. |
-| Logo storage | Bytes on the tenant row, served at `/brand/logo` under a content-hash URL with long cache headers. SVG (sanitised) or PNG/WebP, at most 256KB. |
+| Logo storage | Bytes in the database, one brand row per tenant, served at `/brand/logo` under a content-hash URL with long cache headers. SVG (sanitised) or PNG/WebP, at most 256KB. |
 | Students | The parent shell and dashboard, scoped to their own bookings; Messages opens to students. Route role checks change; the schema does not. |
 
 ## Design
 
 ### Brand
 
-Expand-only migration on `registry.tenants`, all nullable:
+A new table, `registry.tenant_brands`, one row per tenant (`tenant_id` primary key),
+all fields nullable. Not new columns on `registry.tenants`: `Registry::DAO::Object::find`
+selects `*` and hands every column to `new`, and Object::Pad refuses parameters a class
+does not declare, so a column added there breaks `Tenant->find` in the release still
+serving while the migration deploys. Every tenant listing would also carry logo bytes.
 
-- `display_name text`. Falls back to `name`.
+- `display_name text`. Falls back to `tenants.name`.
 - `logo bytea`, `logo_type text` (CHECK in `image/svg+xml`, `image/png`, `image/webp`),
   `logo_sha256 text`.
 - `accent_color text` (CHECK `^#[0-9a-f]{6}$`).
 
-The verify script checks that the columns exist and that no row violates the CHECKs.
+The verify script checks that the table and its CHECKs exist and that no row violates the CHECKs.
 
 `Registry::DAO::Tenant` gains `brand` (a plain hash: display name, logo URL or undef,
 accent or undef) and `set_brand`. `set_brand` refuses an accent whose contrast against
