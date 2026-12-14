@@ -3,7 +3,7 @@
 
 # ADR 008: Tenant-Configured Navigation and Brand
 
-**Status:** Proposed (under crochet:assess; revised after its round 1)
+**Status:** Accepted 2026-12-14, at revision `aa9ef01`, through crochet:assess (converged in round 8). Minute: `docs/assessments/008-tenant-driven-navigation-and-brand.md`.
 
 **Date:** 2026-12-14
 
