@@ -59,12 +59,16 @@ The primitives needed already exist:
   (and its metering event) starts only when the person acts on it
   (`Controller/Workflows.pm`, the index path; `user-creation` and
   `tenant-signup` work this way).
-- **Workflows, steps (with `metadata`) and templates are per-tenant data**:
-  registry holds the defaults and each tenant schema gets copies. Tenants cannot
-  edit them: saving a template is operator-only, because `.ep` compiles as Perl
+- **Workflows and their steps (with `metadata`) are per-tenant data**:
+  registry holds the defaults and each tenant schema gets a copy of each
+  workflow it is granted (`copy_workflow`); workflow copies are not refreshed.
+  Templates mostly are not copied: a tenant receives a template only when it
+  is linked to a copied step, and under the boot import order (templates
+  before workflows) no step is linked, so tenants hold no template rows and
+  render the template file; no layout is ever copied. Tenants cannot edit
+  either: saving a template is operator-only, because `.ep` compiles as Perl
   on the server (`WorkflowSteps/TemplateEditor.pm`, commit `f29d4ef`), and
-  nothing edits a held workflow's step metadata. Unedited template copies are
-  refreshed; workflow copies are not.
+  nothing edits a held workflow's step metadata.
 - **HTMX fragments**: a workflow step requested by HTMX renders without its
   layout only when its template uses `% layout` (`lib/Registry.pm:183-190`
   wraps that helper). A step template that uses `% extends`, and every page
@@ -157,10 +161,11 @@ The primitives needed already exist:
   gate ask one question.
 - **Operator-only workflows are declared** with `requires_holding`, enforced by
   the run gate.
-- **Tenant copies are data the operator changes.** Removed layouts reach
-  tenants through template refresh and a data migration; a home's changed
-  defaults reach them only through a data migration that leaves
-  operator-edited copies alone.
+- **Tenant copies are data the operator changes.** A home's changed defaults
+  (step metadata) reach tenants only through a data migration that leaves
+  operator-edited copies alone. A tenant that needs its own template row is
+  given one by the operator; tenants hold no layout rows, so a removed layout
+  is removed from the files and registry's row only.
 - **No per-tenant theming beyond the three brand fields.**
 
 ## Revisit when
