@@ -116,12 +116,16 @@ The primitives needed already exist:
      enough only for a page whose authority is the tenant's own.
    - A page whose authority is not the tenant's (the platform's screens,
      anything that reads across tenants) keeps a check no tenant row can
-     supply: in its step, as `f29d4ef` ruled for template saving ("the check
-     is in the step, so it holds if the step is composed into another
-     workflow"), and in its route while it has one.
-   - A tenant-authored workflow never takes a slug registry publishes. Today
-     one can, and it then renders that slug's shipped landing page; closing
-     that is part of this work.
+     supply, in the code that produces the page and told who is asking: its
+     landing page's data as well as its step (a landing `GET` runs no step),
+     and its route while it has one. This extends `f29d4ef`'s rule ("the
+     check is in the step, so it holds if the step is composed into another
+     workflow") to the landing page.
+   - So a tenant-authored workflow under the same slug gains nothing, and slugs
+     are not made to mean anything (ADR 004(b): slug matching against
+     registry decides nothing). Today a shipped landing page renders for
+     whoever reaches it, including through such a workflow; closing that is
+     part of this work.
 4. **The way back.** The shell's home link is always the way back, and a
    finished task returns the person to their home. A run started by callcc
    returns to its parent, as today; a run that completes with no
