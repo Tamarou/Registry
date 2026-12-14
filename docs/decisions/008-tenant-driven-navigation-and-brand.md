@@ -74,9 +74,9 @@ The primitives needed already exist:
    - A **home** is a single-step workflow. Its step's `metadata` names the roles
      it is home for (`home_for`) and lists its **menu**: entries naming other
      workflows, with labels and groups.
-   - Its landing page lays out the home, embedding other workflows' landing
-     pages and existing fragment routes as HTMX panels. Making a landing page
-     render as a fragment is part of this work.
+   - Its page lays out the home, embedding other workflows' landing pages and
+     existing fragment routes as HTMX panels. Making a landing page render as
+     a fragment is part of this work.
    - Sign-in lands each person on the first home their tenant has for their
      role that they may start.
    - **Who configures:** for now, the platform operator, per tenant, through
@@ -89,12 +89,15 @@ The primitives needed already exist:
      changed default reaches a tenant only through a data migration that
      updates copies still equal to the previous default, so an edited copy is
      never overwritten.
-2. **Every menu entry is a workflow's landing page.** An entry is a plain link
-   to `/<slug>`; following it creates no run. An existing page that is not yet
-   a workflow (people, payments, messages, the platform screens) becomes the
-   landing page of the workflow it fronts (people is `user-creation`'s landing
-   page, payments the Stripe Connect flow's, and so on), and its old route
-   redirects there. No wrapper workflows.
+2. **Every menu entry is a plain link to a workflow.** An entry links to
+   `/<slug>`.
+   - A workflow that is a **task** starts its run there, as it does today.
+   - A workflow that is a **page** has a landing page (an `index` template),
+     so following the link creates no run. An existing page becomes the
+     landing page of a workflow: of the workflow it already fronts where one
+     exists (people is `user-creation`'s), otherwise of a thin single-step
+     workflow whose landing page is that page ("the landing page for a
+     workflow [is] the thin page for it"). Its old route redirects there.
 3. **One gate, and configuration cannot grant.** A menu entry is shown only
    when the run gate would admit this person to that workflow's landing page:
    the same check, asked without rendering. Once a page is a landing page, the
@@ -102,10 +105,11 @@ The primitives needed already exist:
    order; who may enter is the workflow's own `roles`, run right and
    `requires_holding`, which tenants cannot edit. So configuration can hide or
    arrange, and nothing it holds can grant.
-4. **The way back.** The shell's home link is always the way back. A task
-   started from inside a home run opens as a callcc continuation and returns
-   to the home when it completes; a landing page reached by a plain link does
-   not need to.
+4. **The way back.** The shell's home link is always the way back, and a
+   finished task returns the person to their home. A run started by callcc
+   returns to its parent, as today; a run that completes with no
+   continuation redirects to the person's home instead of answering a bare
+   `201 DONE`.
 5. **The host decides whose brand a page shows.** On a tenant's host every
    page carries that tenant's brand, with a small "Powered by Registry" credit.
    The platform host carries the platform tenant's brand through the same
