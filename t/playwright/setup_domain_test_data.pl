@@ -108,6 +108,15 @@ unless ($existing_staff_link) {
     });
 }
 
+# The spec signs in on the platform host and then switches with X-As-Tenant, and
+# signing in needs a role where it happens: the same role there, nothing more.
+my $platform = Registry::DAO::Tenant->platform($db);
+for ( [ $admin_user, q{admin} ], [ $staff_user, q{staff} ] ) {
+    my ( $who, $role ) = @$_;
+    $platform->add_user( $db, $who, 0, $role )
+        unless defined Registry::DAO::Tenant->role_in( $db, $platform->slug, $who->id );
+}
+
 # Copy both users into the tenant schema so the app can resolve current_user
 # when requests arrive with X-As-Tenant pointing at this tenant's schema.
 $db->query('SELECT copy_user(?, ?)', $tenant_slug, $admin_user->id);

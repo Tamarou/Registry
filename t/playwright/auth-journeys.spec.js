@@ -21,6 +21,7 @@ async function createUserWithMagicToken(testDB, opts = {}) {
     use Registry::DAO;
     use Registry::DAO::User;
     use Registry::DAO::MagicLinkToken;
+    use Registry::DAO::Tenant;
 
     my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
     my \\$db   = \\$dao->db;
@@ -34,6 +35,10 @@ async function createUserWithMagicToken(testDB, opts = {}) {
             user_type => 'parent',
         });
     }
+
+    my \\$platform = Registry::DAO::Tenant->platform(\\$db);
+    \\$platform->add_user(\\$db, \\$user, 0, 'parent')
+        unless defined Registry::DAO::Tenant->role_in(\\$db, \\$platform->slug, \\$user->id);
 
     my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
         user_id    => \\$user->id,
@@ -169,6 +174,7 @@ test.describe('Magic link consumption', () => {
       use Registry::DAO;
       use Registry::DAO::User;
       use Registry::DAO::MagicLinkToken;
+      use Registry::DAO::Tenant;
 
       my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
       my \\$db   = \\$dao->db;
@@ -179,6 +185,8 @@ test.describe('Magic link consumption', () => {
           name      => 'Admin Magic User',
           user_type => 'admin',
       });
+
+      Registry::DAO::Tenant->platform(\\$db)->add_user(\\$db, \\$user, 0, 'admin');
 
       my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
           user_id    => \\$user->id,

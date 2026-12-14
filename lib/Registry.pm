@@ -1234,6 +1234,7 @@ class Registry :isa(Mojolicious) {
             cb => sub ($c) { $c->require_role( 'staff', 'admin' ) }
         );
         $teacher->get('/')->to('teacher_dashboard#dashboard')->name('teacher_dashboard');
+        $teacher->get('/dashboard')->to('teacher_dashboard#dashboard');
         $teacher->get('/attendance/:event_id')->to('teacher_dashboard#attendance')->name('teacher_attendance');
         $teacher->post('/attendance/:event_id')->to('teacher_dashboard#mark_attendance')->name('teacher_mark_attendance');
 

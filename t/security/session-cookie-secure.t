@@ -17,6 +17,7 @@ use Mojo::File qw(path);
 
 use Registry;
 use Registry::DAO::User;
+use Registry::DAO::Tenant;
 use Registry::DAO::MagicLinkToken;
 
 my $tdb = Test::Registry::DB->new;
@@ -31,6 +32,7 @@ my $user = Registry::DAO::User->create( $db->db, {
     name      => 'Cookie Secure User',
     password  => 'test_password',
 } );
+Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 
 sub app_in ( $mode, $scheme = 'http' ) {
     my $t = Test::Registry::Mojo->new( Registry->new( mode => $mode ) );

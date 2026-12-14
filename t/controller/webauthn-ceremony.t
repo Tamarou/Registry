@@ -12,6 +12,7 @@ use Test::Registry::Passkey;
 
 use Registry::DAO::User;
 use Registry::DAO::Passkey;
+use Registry::DAO::Tenant;
 use Registry::DAO::MagicLinkToken;
 
 my $tdb = Test::Registry::DB->new;
@@ -23,6 +24,7 @@ my $user = Registry::DAO::User->create( $db->db, {
     name     => 'Ceremony User',
     password => 'test_password',
 } );
+Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );    # sign-in needs a role here
 
 my $host = 'localhost:3001';
 my %json = ( Host => $host, Accept => 'application/json' );
@@ -58,7 +60,7 @@ subtest 'a passkey registers and then signs in' => sub {
     my $fresh = browser();
     sign_in_with( $fresh, $key )->status_is(200)->json_is( '/ok' => 1 );
     diag $fresh->tx->res->body unless $fresh->tx->res->code == 200;
-    is $fresh->tx->res->json('/redirect_to'), '/', 'and lands home';
+    is $fresh->tx->res->json(q{/redirect_to}), q{/admin/dashboard}, q{and lands on their dashboard};
 };
 
 subtest 'the sign count is stored' => sub {

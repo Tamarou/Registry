@@ -8,6 +8,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::Transaction::HTTP;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as );
@@ -104,12 +105,13 @@ subtest 'a passkey outlives the account and must not admit it' => sub {
     $leaver->deactivate($db);
 
     require Registry::Controller::Auth;
-    my $c = Registry::Controller::Auth->new( app => $t->app );
-    ok !$c->_login_allowed( $db, $leaver->id ),
+    my $tx = Mojo::Transaction::HTTP->new;    # a controller holds its transaction weakly
+    my $c  = Registry::Controller::Auth->new( app => $t->app, tx => $tx );
+    ok $c->_login_refusal( $db, $leaver->id ),
         'login is refused for a deactivated account';
 
     my $working = make_user( 'stayer_passkey', 'staff' );
-    ok $c->_login_allowed( $db, $working->id ),
+    ok !$c->_login_refusal( $db, $working->id ),
         'and allowed for one that is still active';
 };
 
