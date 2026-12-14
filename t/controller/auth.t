@@ -16,6 +16,7 @@ use Test::Registry::DB;
 use Email::Sender::Simple;
 
 use Registry::DAO::User;
+use Registry::DAO::Tenant;
 use Registry::DAO::MagicLinkToken;
 
 my $tdb = Test::Registry::DB->new;
@@ -37,6 +38,7 @@ subtest 'POST /auth/magic/request shows confirmation' => sub {
         name     => 'Magic Ctrl User',
         password => 'test_password',
     });
+    Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 
     $t->post_ok('/auth/magic/request' => form => {
         email => 'magic_ctrl@example.com',
@@ -148,7 +150,7 @@ subtest 'POST /auth/magic/request does not send email for unknown address' => su
     is(scalar @deliveries, 0, 'No email sent for unknown address');
 };
 
-subtest 'GET /auth/magic/:token with consumed token shows already-signed-in' => sub {
+subtest q{GET /auth/magic/:token with a consumed token, in a browser with no session, says it was used} => sub {
     my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
@@ -160,7 +162,8 @@ subtest 'GET /auth/magic/:token with consumed token shows already-signed-in' => 
 
     $t->get_ok("/auth/magic/$plaintext")
       ->status_is(200)
-      ->content_like(qr/already.*signed.?in/i, 'Shows already-signed-in message');
+      ->content_like( qr/already been used/i, q{Says the link was used} )
+      ->content_unlike( qr/already.*signed.?in/i, q{and does not claim a session it does not have} );
 };
 
 subtest 'POST /auth/magic/:token/complete establishes session' => sub {

@@ -38,11 +38,33 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     }
 
     # Where a completed sign-in lands: the stored return_to once, checked again
-    # because the session cookie is data the browser holds, else the home page.
+    # because the session cookie is data the browser holds, else the home for
+    # the person's role in this tenant.
     method _landing () {
         my ( $path, $tenant ) = delete $self->session->@{qw(return_to return_to_tenant)};
-        return '/' unless defined $tenant && $tenant eq $self->tenant;
-        return Registry::Utility::ReturnTo::safe($path) // '/';
+        my $returned = defined $tenant && $tenant eq $self->tenant ? Registry::Utility::ReturnTo::safe($path) : undef;
+        return $returned // $self->_home;
+    }
+
+    # The membership's role, not the global user_type (ADR 005, ruling 4), so the
+    # platform's own operators land as any tenant's would. No role is the front page.
+    my %HOME = ( admin => '/admin/dashboard', staff => '/teacher/dashboard', parent => '/parent/dashboard' );
+    method _home () {
+        my $user_id = $self->session('user_id') // return '/';
+        my $role = Registry::DAO::Tenant->role_in( $self->dao('registry')->db, $self->tenant, $user_id ) // '';
+        return $HOME{$role} // '/';
+    }
+
+    # A link opened after it was used. Only a browser that holds a session is
+    # told it is signed in; any other is told the link is spent, not that it
+    # is in.
+    method _used_link () {
+        if ( $self->session('user_id') ) {
+            $self->stash( already_signed_in => 1, home => $self->_home );
+            return $self->render( template => 'auth/magic-link-confirm' );
+        }
+        $self->stash( error => 'This link has already been used. Request a new one to sign in.' );
+        return $self->render( template => 'auth/magic-link-error' );
     }
 
     # Is this account still allowed to sign in?
@@ -57,9 +79,17 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     # cookies and API keys already issued. This one exists so a deactivated person
     # is TOLD, rather than appearing to sign in and then finding every page
     # anonymous.
-    method _login_allowed ($db, $user_id) {
+    #
+    # Returns why the account may not sign in here, or nothing when it may. An
+    # account with no role in this tenant has nowhere to land and nothing it may
+    # see, so it is refused as a deactivated one is.
+    method _login_refusal ($db, $user_id) {
         my $user = Registry::DAO::User->find( $db, { id => $user_id } );
-        return $user && $user->is_active;
+        return 'This account is no longer active. Please contact your administrator.'
+            unless $user && $user->is_active;
+        return 'This account does not have access here. Please contact your administrator.'
+            unless defined Registry::DAO::Tenant->role_in( $self->dao('registry')->db, $self->tenant, $user_id );
+        return;
     }
 
     method request_magic_link {
@@ -138,8 +168,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         }
 
         if ($token->consumed_at) {
-            $self->stash(already_signed_in => 1);
-            return $self->render(template => 'auth/magic-link-confirm');
+            return $self->_used_link;
         }
 
         if ($token->is_expired) {
@@ -151,9 +180,8 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # the confirmation page -- the session is established by the POST that
         # follows -- so without this guard a deactivated person gets a cheerful
         # "confirm your sign-in" button and the refusal only on pressing it.
-        unless ( $self->_login_allowed( $db, $token->user_id ) ) {
-            $self->stash( error =>
-                'This account is no longer active. Please contact your administrator.' );
+        if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
+            $self->stash( error => $refused );
             return $self->render( template => 'auth/magic-link-error' );
         }
 
@@ -191,9 +219,8 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # plainly, unlike the request step -- whoever holds this token has already
         # proved they control the address, so there is no enumeration left to
         # protect and silence would just look broken.
-        unless ( $self->_login_allowed( $db, $token->user_id ) ) {
-            $self->stash( error =>
-                'This account is no longer active. Please contact your administrator.' );
+        if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
+            $self->stash( error => $refused );
             return $self->render( template => 'auth/magic-link-error' );
         }
 
@@ -215,8 +242,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         }
         catch ($e) {
             if ($e =~ /already consumed/i) {
-                $self->stash(already_signed_in => 1);
-                return $self->render(template => 'auth/magic-link-confirm');
+                return $self->_used_link;
             }
             if ($e =~ /not yet verified/i) {
                 $self->stash(error => 'Please click the magic link in your email first.');
@@ -273,9 +299,8 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # plainly, unlike the request step -- whoever holds this token has already
         # proved they control the address, so there is no enumeration left to
         # protect and silence would just look broken.
-        unless ( $self->_login_allowed( $db, $token->user_id ) ) {
-            $self->stash( error =>
-                'This account is no longer active. Please contact your administrator.' );
+        if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
+            $self->stash( error => $refused );
             return $self->render( template => 'auth/magic-link-error' );
         }
 
@@ -569,9 +594,9 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # staff member would otherwise sign in with a device they still hold. This
         # path never touches a magic link, which is what makes it the easy one to
         # forget.
-        unless ( $self->_login_allowed( $db, $passkey->user_id ) ) {
+        if ( my $refused = $self->_login_refusal( $db, $passkey->user_id ) ) {
             return $self->render(
-                json   => { error => 'This account is no longer active.' },
+                json   => { error => $refused },
                 status => 403,
             );
         }

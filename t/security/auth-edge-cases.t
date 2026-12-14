@@ -15,6 +15,7 @@ use Test::Registry::DB;
 
 use Registry::DAO;
 use Registry::DAO::User;
+use Registry::DAO::Tenant;
 use Registry::DAO::MagicLinkToken;
 
 my $test_db = Test::Registry::DB->new;
@@ -29,6 +30,7 @@ my $user = Registry::DAO::User->create($dao->db, {
     email     => 'auth_test@example.com',
     user_type => 'parent',
 });
+Registry::DAO::Tenant->platform( $dao->db )->add_user( $dao->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 
 my $user2 = Registry::DAO::User->create($dao->db, {
     username  => 'auth_test_user2',
@@ -36,6 +38,7 @@ my $user2 = Registry::DAO::User->create($dao->db, {
     email     => 'auth_test2@example.com',
     user_type => 'parent',
 });
+Registry::DAO::Tenant->platform( $dao->db )->add_user( $dao->db, $user2, 0, $user2->user_type // q{parent} );    # sign-in needs a role here
 
 # ============================================================
 # Test: Magic link with valid token works

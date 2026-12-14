@@ -13,6 +13,7 @@ use Test::Registry::DB;
 
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
+use Registry::DAO::Tenant;
 
 my $tdb = Test::Registry::DB->new;
 my $db  = $tdb->db;
@@ -36,6 +37,8 @@ subtest 'invite magic link lands on a passkey page that renders' => sub {
         user_type => 'staff',
         password  => 'test_password',
     } );
+    # An invitee is a member before the link is sent: People#invite only reaches listed members.
+    Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{staff} );
 
     my ( $token, $plaintext ) = Registry::DAO::MagicLinkToken->generate( $db->db, {
         user_id    => $user->id,

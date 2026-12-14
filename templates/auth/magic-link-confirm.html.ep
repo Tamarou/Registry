@@ -6,7 +6,7 @@
 <div class="card">
 % if (stash('already_signed_in')) {
     <h2>You're already signed in</h2>
-    <p><a href="/">Go to your dashboard</a></p>
+    <p><a href="<%= stash('home') // '/' %>">Go to your dashboard</a></p>
 % } else {
     <h2>Click to sign in</h2>
     <p>Your identity has been verified. Click the button below to complete sign-in.</p>

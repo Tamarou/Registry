@@ -20,6 +20,8 @@ use Registry::DAO::MagicLinkToken;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Entitlement;
 
+local $ENV{REGISTRY_BASE_DOMAINS} = q{localhost};
+
 my $tdb = Test::Registry::DB->new;
 my $db  = $tdb->db;
 
@@ -45,6 +47,8 @@ my $nancy = Registry::DAO::User->create( $db->db, {
     email     => 'nancy@family.example',
     user_type => 'parent',
 } );
+# A parent of this studio: signing in needs a role where she signs in.
+$tenant->add_user( $db->db, $nancy, 0, q{parent} );
 
 subtest 'Nancy parent account was created' => sub {
     ok( $nancy,                          'Nancy user created' );
@@ -64,12 +68,14 @@ subtest 'Nancy authenticates via magic link' => sub {
     ok( $plaintext, 'Plaintext token returned' );
 
     # Phase 1: GET /auth/magic/:token (verify)
-    $t->get_ok("/auth/magic/$plaintext")
+    # On her studio's host, as a parent signs in: her account is the studio's.
+    my %studio = ( Host => q{nancy_enroll.localhost} );
+    $t->get_ok( "/auth/magic/$plaintext" => \%studio )
       ->status_is(200, 'Verification page renders')
       ->content_like( qr/sign.?in/i, 'Confirmation page has sign-in content' );
 
     # Phase 2: POST /auth/magic/:token/complete (consume + establish session)
-    $t->post_ok("/auth/magic/$plaintext/complete")
+    $t->post_ok( "/auth/magic/$plaintext/complete" => \%studio )
       ->status_is(302, 'Redirects after successful login');
 };
 

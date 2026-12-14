@@ -14,6 +14,7 @@ use Test::Registry::DB;
 
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
+use Registry::DAO::Tenant;
 use Registry::DAO::Passkey;
 
 use CBOR::XS     qw(encode_cbor);
@@ -33,6 +34,11 @@ my $user = Registry::DAO::User->create( $db->db, {
     name     => 'Return To',
     password => 'test_password',
 } );
+
+# Sign-in needs a role here (the platform), and an admin with nowhere to return to
+# lands on the admin dashboard.
+Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );
+my $home = q{/admin/dashboard};
 
 # A browser. A test may set the session's return_to behind the controller's back
 # with these headers, as a tampered or stale cookie would.
@@ -85,7 +91,7 @@ subtest 'a browser that never asked is not sent anywhere else' => sub {
     my ( $tok, $plaintext ) = token();
     $other->get_ok("/auth/login?return_to=$enc");
     $t->get_ok("/auth/magic/$plaintext")->status_is(200);
-    $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => '/' );
+    $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => $home );
 };
 
 subtest 'passkey completion returns redirect_to' => sub {
@@ -115,7 +121,7 @@ subtest 'passkey completion returns redirect_to' => sub {
     } )->status_is(200)->json_is( '/ok' => 1 )->json_is( '/redirect_to' => $return_to );
 };
 
-subtest 'an off-host or absolute return_to falls back to /' => sub {
+subtest 'an off-host or absolute return_to falls back to their home' => sub {
     my @bad = (
         'https://evil.com/', '//evil.com/', '/\\evil.com', '\\\\evil.com', 'javascript:alert(1)',
         '/%2F%2Fevil.com', '/%2fevil.com', '/%5Cevil.com', "/x%0d%0aSet-Cookie:a", '/x%09y', '/a://evil.com',
@@ -128,7 +134,7 @@ subtest 'an off-host or absolute return_to falls back to /' => sub {
           ->header_is( 'X-Session-Return-To' => '(none)', 'nothing unsafe was stored' );
         $t->get_ok("/auth/magic/$plaintext")->status_is(200);
         $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)
-          ->header_is( Location => '/', 'refused: ' . substr( $bad, 0, 30 ) =~ s/([^\x20-\x7e])/?/gr );
+          ->header_is( Location => $home, 'refused: ' . substr( $bad, 0, 30 ) =~ s/([^\x20-\x7e])/?/gr );
     }
     # CR, LF and tab literally, which a URL can carry only encoded
     for my $bad ( "/x\r\nSet-Cookie: a", "/x\ty" ) {
@@ -137,7 +143,7 @@ subtest 'an off-host or absolute return_to falls back to /' => sub {
         $t->get_ok( '/auth/login?return_to=' . url_escape($bad) )->status_is(200)
           ->header_is( 'X-Session-Return-To' => '(none)', 'nothing unsafe was stored' );
         $t->get_ok("/auth/magic/$plaintext");
-        $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => '/', 'control character refused' );
+        $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => $home, 'control character refused' );
     }
 };
 
@@ -148,7 +154,7 @@ subtest 'a session return_to altered after login is checked again when used' => 
         $t->get_ok("/auth/login?return_to=$enc");
         $t->get_ok("/auth/magic/$plaintext");
         $t->post_ok( "/auth/magic/$plaintext/complete", { 'X-Set-Return-To' => $bad } )
-          ->status_is(302)->header_is( Location => '/', "tampered $bad" );
+          ->status_is(302)->header_is( Location => $home, "tampered $bad" );
     }
     # and through the by-hash completion
     my $t = browser();
@@ -156,7 +162,7 @@ subtest 'a session return_to altered after login is checked again when used' => 
     $t->get_ok("/auth/login?return_to=$enc");
     $t->get_ok("/auth/magic/$plaintext");
     $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete', { 'X-Set-Return-To' => '//evil.com' } )
-      ->status_is(302)->header_is( Location => '/' );
+      ->status_is(302)->header_is( Location => $home );
 };
 
 subtest 'return_to asked of another tenant is not used here' => sub {
@@ -165,7 +171,7 @@ subtest 'return_to asked of another tenant is not used here' => sub {
     $t->get_ok("/auth/login?return_to=$enc");
     $t->get_ok("/auth/magic/$plaintext");
     $t->post_ok( "/auth/magic/$plaintext/complete", { 'X-Set-Return-To-Tenant' => 'another_studio' } )
-      ->status_is(302)->header_is( Location => '/' );
+      ->status_is(302)->header_is( Location => $home );
 };
 
 subtest 'an invite still goes to passkey registration' => sub {
@@ -194,7 +200,7 @@ subtest 'return_to is used once' => sub {
     $t->get_ok("/auth/magic/$p1");
     $t->post_ok("/auth/magic/$p1/complete")->status_is(302)->header_is( Location => $return_to );
     $t->get_ok("/auth/magic/$p2");
-    $t->post_ok("/auth/magic/$p2/complete")->status_is(302)->header_is( Location => '/' );
+    $t->post_ok("/auth/magic/$p2/complete")->status_is(302)->header_is( Location => $home );
 };
 
 subtest 'a later login without return_to clears an earlier one' => sub {
@@ -203,7 +209,7 @@ subtest 'a later login without return_to clears an earlier one' => sub {
     $t->get_ok("/auth/login?return_to=$enc");
     $t->get_ok('/auth/login?return_to=https%3A%2F%2Fevil.com%2F');
     $t->get_ok("/auth/magic/$plaintext");
-    $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => '/' );
+    $t->post_ok("/auth/magic/$plaintext/complete")->status_is(302)->header_is( Location => $home );
 };
 
 done_testing;

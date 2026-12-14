@@ -128,6 +128,12 @@ $db->insert('tenant_users', {
     is_primary => 0,
 });
 
+# The spec signs in on the platform host, and signing in needs a role where it
+# happens: a parent there too, nothing more.
+my $platform = Registry::DAO::Tenant->platform($db);
+$platform->add_user( $db, $parent, 0, 'parent' )
+    unless defined Registry::DAO::Tenant->role_in( $db, $platform->slug, $parent->id );
+
 # ---------------------------------------------------------------------------
 # Child (tenant schema) -- bookings are created in the tenant schema
 # ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 
 use Registry::DAO::User;
+use Registry::DAO::Tenant;
 use Registry::DAO::MagicLinkToken;
 
 my $tdb = Test::Registry::DB->new;
@@ -25,6 +26,7 @@ my $user = Registry::DAO::User->create($db, {
     user_type => 'admin',
     password  => 'test_password',
 });
+Registry::DAO::Tenant->platform( $db )->add_user( $db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 
 subtest 'Full magic link login flow (same-device: verify then complete)' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
