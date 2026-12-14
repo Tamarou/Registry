@@ -359,7 +359,12 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                       ? $tenant->canonical_domain
                       : $self->req->url->to_abs->host;
         my $rp_name = ($tenant && $tenant->name) ? $tenant->name : 'Registry';
-        my $scheme  = $self->req->url->to_abs->scheme // 'https';
+        # A browser offers passkeys only over https, or on localhost, so that is
+        # the scheme its origin carries -- whatever a TLS-terminating proxy in
+        # front of us (Render's) made the request look like.
+        my $scheme  = $rp_id =~ /(?:\A|\.)localhost\z|\A127\.0\.0\.1\z/
+                    ? ( $self->req->url->to_abs->scheme // 'http' )
+                    : 'https';
         # A browser's origin carries a non-default port, so one served on
         # :3001 is not the same origin as the bare host, and never carries a
         # default one, even when a proxy forwards Host with :80 or :443.

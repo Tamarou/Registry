@@ -87,4 +87,19 @@ subtest q{a Host naming the default port is the bare origin, as the browser send
     $json{Host} = $host;
 };
 
+subtest q{behind a TLS-terminating proxy the origin is https} => sub {
+    # Render ends TLS at its proxy, so the app sees http; a browser only offers
+    # passkeys over https (or on localhost), so that is the origin it reports.
+    my $saved = $host;
+    $host = q{studio.example.test};
+    $json{Host} = $host;
+    my $secure = Test::Registry::Passkey->new( origin => q{https://studio.example.test}, rp_id => q{studio.example.test} );
+    my $b = signed_in_browser();
+    $b->post_ok( q{/auth/webauthn/register/begin} => \%json )->status_is(200);
+    $b->post_ok( q{/auth/webauthn/register/complete} => \%json => json => $secure->attestation( $b->tx->res->json ) )
+      ->status_is( 200, q{an https origin registers} );
+    $host = $saved;
+    $json{Host} = $host;
+};
+
 done_testing;
