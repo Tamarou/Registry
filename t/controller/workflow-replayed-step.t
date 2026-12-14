@@ -33,10 +33,10 @@ my $admin = $dao->create( User => {
 join_tenant( $dao, $admin );
 authenticate_as( $t, $admin );
 
-my ($workflow) = $dao->find( Workflow => { slug => 'location-creation' } );
-ok $workflow, 'location-creation workflow exists' or BAIL_OUT('no workflow');
+my ($workflow) = $dao->find( Workflow => { slug => 'user-creation' } );
+ok $workflow, 'user-creation workflow exists' or BAIL_OUT('no workflow');
 
-$t->post_ok( '/location-creation' => form => {} )->status_is(302);
+$t->post_ok( '/user-creation' => form => {} )->status_is(302);
 my $run      = $workflow->latest_run( $dao->db );
 my ($next)   = $run->next_step( $dao->db );
 my $before   = $run->data;
@@ -45,9 +45,9 @@ my $before   = $run->data;
 my @steps = $workflow->get_ordered_steps( $dao->db )->@*;
 my $other = ( grep { $_->{slug} ne $next->slug } @steps )[-1]{slug};
 
-$t->post_ok( "/location-creation/${\$run->id}/$other" => form => {} )
+$t->post_ok( "/user-creation/${\$run->id}/$other" => form => {} )
   ->status_is( 302, 'a replayed POST redirects, not a 500' )
-  ->header_like( Location => qr{/location-creation/${\$run->id}/${\$next->slug}$},
+  ->header_like( Location => qr{/user-creation/${\$run->id}/${\$next->slug}$},
     'to the run\'s current step' );
 
 my $after = Registry::DAO::WorkflowRun->find( $dao->db, { id => $run->id } );

@@ -282,13 +282,6 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
                 die "Missing required field: $field" unless $step->{$field};
             }
 
-            # Handle template if present
-            if ( my $template_slug = delete $step->{template} ) {
-                my $template = Registry::DAO::Template->find( $db,
-                    { slug => $template_slug } );
-                $step->{template_id} = $template->id if $template;
-            }
-
             # Handle outcome definition references if present
             if (my $outcome_name = $step->{'outcome-definition'}) {
                 # No regex extraction needed - just use the name directly

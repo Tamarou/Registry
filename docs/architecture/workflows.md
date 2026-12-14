@@ -34,19 +34,20 @@ steps:
   - name: Initial Application
     slug: initial-application
     description: Student application form
-    template: application-form
 
   - name: Teacher Review
     slug: teacher-review
     description: Review of student application
-    template: review-form
 
   - name: Confirmation
     slug: confirmation
     description: Final confirmation of enrollment
-    template: confirmation-form
     class: Registry::DAO::WorkflowSteps::RegistrationComplete
 ```
+
+A step has no `template:` key. Its page is the template named
+`<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
+`template import` links the step to its template row by that name.
 
 ## Workflow Components
 
@@ -228,9 +229,7 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
 A key feature of Registry's workflow system is the ability to create specialized workflow step classes. These classes inherit from `Registry::DAO::WorkflowStep` and override the `process` method to implement custom logic.
 
 Examples of specialized workflow steps include:
-- `Registry::DAO::WorkflowSteps::CreateProject` - Creates a project and adds it to the workflow data
 - `Registry::DAO::WorkflowSteps::CreateUser` - Creates a user account
-- `Registry::DAO::WorkflowSteps::CreateEvent` - Creates an event
 - `Registry::DAO::WorkflowSteps::RegisterTenant` - Sets up a new tenant in the system
 
 Specialized workflow steps allow for complex business logic to be encapsulated within a workflow step, making workflows more powerful while keeping their definition simple.
@@ -434,9 +433,9 @@ class Registry::DAO::InitiateProjectWorkflow :isa(Registry::DAO::WorkflowStep) {
         my ($workflow) = $self->workflow($db);
         my $run        = $workflow->latest_run($db);
 
-        # Find the project creation workflow
+        # Find the program creation workflow
         my $project_workflow = Registry::DAO::Workflow->find(
-            $db, { slug => 'project-creation' }
+            $db, { slug => 'program-creation' }
         );
 
         # Create a new run of that workflow
@@ -480,26 +479,17 @@ Every difference names the field and both values. `registry` itself is never a s
 ### Basic Workflow
 
 ```yaml
-name: Event Creation
-description: Create a new event in the system
-slug: event-creation
+name: Teacher Onboarding
+description: Collect a teacher's details and create the account
+slug: teacher-onboarding
 
 steps:
-  - slug: event-details
-    description: Enter basic event information
-    template: event-details-form
+  - slug: teacher-details
+    description: Enter the teacher's details
 
-  - slug: location-selection
-    description: Select a location for the event
-    template: location-selection-form
-
-  - slug: teacher-assignment
-    description: Assign a teacher to the event
-    template: teacher-selection-form
-
-  - slug: create-event
-    description: Create the event in the system
-    class: Registry::DAO::WorkflowSteps::CreateEvent
+  - slug: create-teacher
+    description: Create the teacher's account
+    class: Registry::DAO::WorkflowSteps::CreateUser
 ```
 
 ### Workflow With Continuations
@@ -512,7 +502,6 @@ slug: session-creation
 steps:
   - slug: session-details
     description: Enter basic session information
-    template: session-details-form
 
   - slug: create-events
     description: Start event creation workflow
@@ -520,7 +509,6 @@ steps:
 
   - slug: review-events
     description: Review created events
-    template: event-review-form
 
   - slug: create-session
     description: Create the session with events
@@ -537,7 +525,6 @@ slug: user-creation
 steps:
   - slug: user-details
     description: Enter user information
-    template: user-details-form
 
   - slug: create-user
     description: Create the user account
@@ -545,7 +532,6 @@ steps:
 
   - slug: confirmation
     description: Confirm user creation
-    template: user-confirmation-form
 ```
 
 ## Implementation

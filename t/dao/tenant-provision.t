@@ -38,7 +38,7 @@ is $tenant->slug, 'provision1', 'tenant slug as requested';
 
 my $tenant_dao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $tenant->slug);
 my @slugs = map { $_->{slug} } $tenant_dao->db->select('workflows', ['slug'])->hashes->each;
-for my $need (qw(program-creation program-location-assignment tenant-storefront session-setup event-creation user-creation)) {
+for my $need (qw(program-creation program-location-assignment tenant-storefront session-setup user-creation)) {
     ok( (any { $_ eq $need } @slugs), "tenant has '$need' workflow" );
 }
 ok( !(any { $_ eq 'tenant-signup' } @slugs), 'tenant does NOT have tenant-signup' );

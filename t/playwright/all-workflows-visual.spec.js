@@ -14,10 +14,6 @@ const { loginToken, loginWithToken } = require('./journey_helpers');
 //
 // Other workflows stay out, and the reasons are about the templates rather
 // than the guard:
-//   event-creation has a hand-written standalone index.html.ep document that
-//     uses no layout at all -- hence no lang attribute and no htmx. (An older
-//     comment here blamed an authentication gate page; signing in does not
-//     change it, because the layout is not what it is missing.)
 //   session-checkout is public and is not walked here.
 const WORKFLOWS_TO_TEST = [
   'tenant-signup',

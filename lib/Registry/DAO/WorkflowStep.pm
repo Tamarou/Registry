@@ -200,12 +200,6 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         $json->{label} = $label if $label;
         $json->{class} = $class if $class;
         
-        # Get template information if it exists
-        if ($template_id) {
-            my $template_obj = $self->template($db);
-            $json->{template} = $template_obj->slug if $template_obj;
-        }
-        
         # Get outcome definition information if it exists
         if ($outcome_definition_id) {
             my $outcome_obj = Registry::DAO::OutcomeDefinition->find($db, { id => $outcome_definition_id });

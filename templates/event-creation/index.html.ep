@@ -1,6 +1,0 @@
-% layout 'workflow';
-% title 'Create an Event';
-
-<form method="POST" action="<%= $action %>">
-        <button type="submit" class="btn btn-primary">Start Here</button>
-    </form>

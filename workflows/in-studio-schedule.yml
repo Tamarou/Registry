@@ -10,11 +10,9 @@ steps:
   - slug: schedule
     label: Schedule
     description: Choose the class, teacher, weekdays, local start time, length and dates
-    template: in-studio-schedule/schedule
     class: Registry::DAO::WorkflowSteps::GenerateOccurrences
 
   - slug: complete
     label: Done
     description: What the run created, skipped and shifted
-    template: in-studio-schedule/complete
     class: Registry::DAO::WorkflowStep

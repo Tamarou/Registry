@@ -36,6 +36,8 @@ for my $file (@files) {
 
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper(dao => sub { $dao });
+# The pages of the throwaway workflows below live with the tests, not in templates/.
+push $t->app->renderer->paths->@*, Mojo::Home->new->child('t', 'templates')->to_string;
 
 # ============================================================
 # Create a test workflow with two steps for stay semantics testing

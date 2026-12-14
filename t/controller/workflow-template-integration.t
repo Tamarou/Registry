@@ -66,8 +66,8 @@ subtest 'Web Component File Exists' => sub {
 
 subtest 'Test Templates Exist' => sub {
     my @test_templates = (
-        'templates/test-workflow/step1.html.ep',
-        'templates/test-workflow/step2.html.ep'
+        't/templates/test-workflow/step1.html.ep',
+        't/templates/test-workflow/step2.html.ep'
     );
     
     for my $template (@test_templates) {

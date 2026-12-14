@@ -72,8 +72,7 @@ subtest 'tenant signup creates schema with workflows' => sub {
 
     # Copy workflows to tenant schema (what RegisterTenant does)
     for my $slug (qw(
-        user-creation event-creation location-creation
-        project-creation location-management
+        user-creation location-management
         tenant-storefront admin-dashboard program-creation
     )) {
         my $workflow = Registry::DAO::Workflow->find($dao->db, { slug => $slug });
@@ -91,10 +90,10 @@ subtest 'tenant signup creates schema with workflows' => sub {
     my $tenant_dao = Registry::DAO->new(url => $test_db->uri, schema => 'super_awesome_cool');
 
     my ($storefront) = $tenant_dao->find(Workflow => { slug => 'tenant-storefront' });
-    my ($prog_creation) = $tenant_dao->find(Workflow => { slug => 'project-creation' });
+    my ($prog_creation) = $tenant_dao->find(Workflow => { slug => 'program-creation' });
 
     ok $storefront, 'Tenant has tenant-storefront workflow';
-    ok $prog_creation, 'Tenant has project-creation workflow';
+    ok $prog_creation, 'Tenant has program-creation workflow';
 
     # Verify program_types were copied
     my $pt_count = $tenant_dao->db->select('program_types', 'COUNT(*)')->array->[0];

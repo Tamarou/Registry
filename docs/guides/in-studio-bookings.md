@@ -60,8 +60,8 @@ re-created (see `sql/seed/README.md` for SACP in a development database).
 ## 2. The studio's time zone
 
 Each location records an IANA time zone, such as `America/New_York`. Choose
-it on the **Time zone** field when you create a location (`/location-creation`)
-or edit one (`/location-management`). The field is required and has no
+it on the **Time zone** field when you create or edit a location
+(`/location-management`). The field is required and has no
 default: a missing zone would put every class at the wrong hour. SACP's two
 existing locations were set to `America/New_York` when the field was added.
 

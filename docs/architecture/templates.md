@@ -57,13 +57,13 @@ The `metadata` field can include:
 Example template path:
 ```
 /templates/
-  ├── location-creation/
+  ├── user-creation/
   │   ├── index.html.ep
   │   ├── info.html.ep
   │   └── complete.html.ep
-  └── event-creation/
+  └── program-creation/
       ├── index.html.ep
-      └── details.html.ep
+      └── ...
 ```
 
 ### Template Structure

@@ -153,7 +153,7 @@ my $dao = $test_db->db;
     # Create a workflow for creating a project
     my $project_workflow = $dao->create(
         Workflow => {
-            slug => 'project-creation',
+            slug => 'project-flow',
         name => "Project Creation Workflow",
         }
     );
@@ -238,7 +238,7 @@ my $dao = $test_db->db;
         $dao->db,
         $create_step,
         {
-# The CreateProject step will use this data from the workflow run
+# The create-project step uses the data already on the workflow run
 # We don't need to pass new data here because we've already set it in the previous step
         }
     );

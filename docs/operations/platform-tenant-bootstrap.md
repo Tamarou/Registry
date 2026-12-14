@@ -455,7 +455,6 @@ bought by its own $0 one-time offer from the platform to itself
 | `run:program-creation` | `00000000-0000-0000-0003-000000000012` | `00000000-0000-0000-0004-000000000012` |
 | `run:program-setup` | `00000000-0000-0000-0003-000000000013` | `00000000-0000-0000-0004-000000000013` |
 | `run:session-creation` | `00000000-0000-0000-0003-000000000014` | `00000000-0000-0000-0004-000000000014` |
-| `run:event-creation` | `00000000-0000-0000-0003-000000000015` | `00000000-0000-0000-0004-000000000015` |
 
 Step 6's workflow gate reads these: it admits a workflow the tenant holds an
 entitlement to run (ADR 004, ruling b). No code reads them yet.
@@ -472,7 +471,8 @@ SELECT r.name, e.state
  ORDER BY r.name;
 ```
 
-Expect five `active` rows.
+Expect four `active` rows. (`bootstrap-platform-offers` also seeded `run:event-creation`;
+`retire-stale-workflows` deleted that offer and the platform's entitlement to it when it retired the workflow.)
 
 ---
 

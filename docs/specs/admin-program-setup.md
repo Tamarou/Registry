@@ -35,7 +35,6 @@ These workflows already exist and have step classes + templates:
 | Program Location Assignment | `program-location-assignment` | Steps + templates exist, needs testing |
 | Pricing Plan Creation | `pricing-plan-creation` | Steps + templates exist, needs testing |
 | Session Creation | `session-creation` | Old template naming convention, needs update |
-| Event Creation | `event-creation` | Old template naming convention, needs update |
 
 ### New Workflows Needed
 

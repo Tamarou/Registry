@@ -73,7 +73,11 @@ published it. Its stored set is:
 - `payment processing`;
 - a run right for each non-draft workflow in `workflows/` when that migration
   was written, except `tenant-signup` and `registry-storefront`. That is 35
-  workflows, `__default__` and `tenant-storefront` among them.
+  workflows, `tenant-storefront` among them. `retire-stale-workflows` later
+  retired `__default__`, `event-creation`, `location-creation`,
+  `outcome-definition-creation`, `program-creation-enhanced`,
+  `project-creation` and `workflow-step-creation`, and Solo v6 lists no run
+  right for them.
 
 `tenant-signup` and `registry-storefront` are `registry`'s alone: accepting
 never copies them, even under an offer that granted them.

@@ -10,5 +10,4 @@ steps:
   - slug: day
     label: Day
     description: The chosen day's occurrences at one location, in its local time
-    template: in-studio-day-view/day
     class: Registry::DAO::WorkflowSteps::DayView
