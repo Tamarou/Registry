@@ -1,19 +1,27 @@
 # ABOUTME: Architecture Decision Record for how a tenant shapes its own UI and whose brand a page shows.
-# ABOUTME: Records perigrin's rulings from the 2026-12-14 UX audit: tenant-configured homes from existing primitives, host brand, one mobile shell.
+# ABOUTME: Records perigrin's rulings from the 2026-12-14 UX audit: operator-configured homes and landing pages from existing primitives, host brand, one mobile shell.
 
 # ADR 008: Tenant-Configured Navigation and Brand
 
-**Status:** Proposed (revised 2026-12-14 after round 2 of the plan's assessment; to be assessed before the plan)
+**Status:** Proposed (under crochet:assess; revised after its round 1)
 
 **Date:** 2026-12-14
 
 **Asked:** the UX audit of 2026-12-14
-(https://claude.ai/artifact/CK72WQkfbtRyFwCjru21Pe). perigrin's principle: "the
-UX is driven by each tenant's needs, not one menu for everyone." His later
-rulings: the UI is configurable by each tenant, "not hard coded into specific
-types"; the existing primitives are mostly right; single-step workflows serve
-as dashboards and can serve as menus; existing pages embed in other pages
-through HTMX.
+(https://claude.ai/artifact/CK72WQkfbtRyFwCjru21Pe).
+
+**perigrin's rulings** (2026-12-14, his words where quoted):
+- "the UX is driven by each tenant's needs, not one menu for everyone";
+- the UI is configurable for the tenants, "not hard coded into specific types";
+- the existing primitives "are mostly ok";
+- "single step workflows as Dashboards ... we can design menus that way as well";
+- "embedding pages in other pages should be straightforward" with HTMX;
+- for now the operator configures each tenant's UI;
+- "the landing page for a workflow [is] the thin page for it";
+- the amended accent rule (decision 6) and brand by host (decision 5).
+
+Everything else here is the author's design built on those rulings, and is
+open to the assessment.
 
 Design: `docs/superpowers/specs/2026-12-14-tenant-driven-navigation-and-brand-design.md`.
 Plan: `docs/superpowers/plans/2026-12-14-tenant-driven-navigation-and-brand.md`.
@@ -45,12 +53,19 @@ The primitives needed already exist:
   template, `roles`, run rights, HTMX panels, and callcc into other workflows.
 - **callcc returns**: a continuation that completes redirects to its parent
   run's step, single-step parents included (`Controller/Workflows.pm`).
-- **Workflows, steps (with `metadata`) and templates are tenant data**: registry
-  holds the defaults, each tenant schema gets copies, a tenant may edit its own,
-  and unedited template copies are refreshed (workflow copies are not
-  refreshed; a held copy is the tenant's).
-- **HTMX fragments**: a page requested by HTMX renders without its layout, so it
-  can be embedded in another page.
+- **A workflow's landing page creates no run**: a workflow with a
+  `<slug>/index` template answers `GET /<slug>` by rendering that page, and a run
+  (and its metering event) starts only when the person acts on it
+  (`Controller/Workflows.pm`, the index path; `user-creation`, `tenant-signup`
+  and `parent_dashboard` work this way).
+- **Workflows, steps (with `metadata`) and templates are per-tenant data**:
+  registry holds the defaults and each tenant schema gets copies. Tenants cannot
+  edit them: saving a template is operator-only, because `.ep` compiles as Perl
+  on the server (`WorkflowSteps/TemplateEditor.pm`, commit `f29d4ef`), and
+  nothing edits a held workflow's step metadata. Unedited template copies are
+  refreshed; workflow copies are not.
+- **HTMX fragments**: a workflow step requested by HTMX renders without its
+  layout. Other pages do not yet; they return their full layout.
 
 ## Decisions
 
@@ -59,25 +74,38 @@ The primitives needed already exist:
    - A **home** is a single-step workflow. Its step's `metadata` names the roles
      it is home for (`home_for`) and lists its **menu**: entries naming other
      workflows, with labels and groups.
-   - Its template lays out the page, embedding existing pages as HTMX panels.
+   - Its landing page lays out the home, embedding other workflows' landing
+     pages and existing fragment routes as HTMX panels. Making a landing page
+     render as a fragment is part of this work.
    - Sign-in lands each person on the first home their tenant has for their
-     role that they may start. A tenant changes its UI by editing its copies
-     of these workflows and templates, as it edits templates today.
+     role that they may start.
+   - **Who configures:** for now, the platform operator, per tenant, through
+     operator-only tools or data migrations. Tenant admins do not edit
+     templates, step classes, `roles` or `requires_holding`. A tenant-facing
+     editor, if one comes, edits only menu data (which of the tenant's
+     workflows to list, labels, groups, order), never code or authority.
    - Registry ships default homes (a tenant admin home, a staff home, a family
      home, and the platform's own home). A tenant's copies are its own: a
      changed default reaches a tenant only through a data migration that
      updates copies still equal to the previous default, so an edited copy is
      never overwritten.
-2. **Everything in a menu is a workflow.** An existing page that is not a
-   workflow (people, payments, messages, the platform screens) is reached
-   through a thin single-step workflow whose template embeds that page by
-   HTMX. One primitive carries roles, run rights, tenant configuration and the
-   way back.
-3. **A shown link cannot refuse.** The nav shows a menu entry only when the
-   run gate would admit this person to start it: the same check, asked without
-   rendering. Configuration can hide or arrange; it cannot grant.
-4. **The way back is callcc.** A menu entry opens as a continuation of the
-   viewer's home run, so finishing a task returns home.
+2. **Every menu entry is a workflow's landing page.** An entry is a plain link
+   to `/<slug>`; following it creates no run. An existing page that is not yet
+   a workflow (people, payments, messages, the platform screens) becomes the
+   landing page of the workflow it fronts (people is `user-creation`'s landing
+   page, payments the Stripe Connect flow's, and so on), and its old route
+   redirects there. No wrapper workflows.
+3. **One gate, and configuration cannot grant.** A menu entry is shown only
+   when the run gate would admit this person to that workflow's landing page:
+   the same check, asked without rendering. Once a page is a landing page, the
+   run gate is its only check. Menu data names workflows, labels, groups and
+   order; who may enter is the workflow's own `roles`, run right and
+   `requires_holding`, which tenants cannot edit. So configuration can hide or
+   arrange, and nothing it holds can grant.
+4. **The way back.** The shell's home link is always the way back. A task
+   started from inside a home run opens as a callcc continuation and returns
+   to the home when it completes; a landing page reached by a plain link does
+   not need to.
 5. **The host decides whose brand a page shows.** On a tenant's host every
    page carries that tenant's brand, with a small "Powered by Registry" credit.
    The platform host carries the platform tenant's brand through the same
@@ -109,20 +137,22 @@ The primitives needed already exist:
 
 ## Consequences
 
-- **Adding a page means adding a workflow** (or a thin one around an existing
-  page) and naming it in a home's menu. The planned route-coverage test asks
+- **Adding a page means adding a workflow with a landing page**, or giving an
+  existing workflow one, and naming it in a home's menu. The planned route-coverage test asks
   every workflow and page for a journey or a listed exclusion.
 - **New default workflows need run rights for tenants.** Under ADR 004 a
-  tenant reaches a workflow through a platform offer that grants it, so the
-  thin page workflows and the default homes ship in a new Solo version.
+  tenant reaches a workflow through a platform offer that grants it, so any
+  new workflow a default home lists (the new homes themselves included) ships
+  in a new Solo version.
   The platform's own home is not in Solo; the platform holds it by import.
-- **Guards are split** into a predicate and its 403, so the nav, the run gate
-  and the route agree.
+- **Guards are split** into a predicate and its 403, so the nav and the run
+  gate ask one question.
 - **Operator-only workflows are declared** with `requires_holding`, enforced by
   the run gate.
-- **Tenant copies are data.** Removed layouts reach tenants through template
-  refresh and a data migration; a home's changed defaults reach them only
-  through a data migration that leaves edited copies alone.
+- **Tenant copies are data the operator changes.** Removed layouts reach
+  tenants through template refresh and a data migration; a home's changed
+  defaults reach them only through a data migration that leaves
+  operator-edited copies alone.
 - **No per-tenant theming beyond the three brand fields.**
 
 ## Revisit when
