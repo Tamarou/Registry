@@ -56,8 +56,8 @@ The primitives needed already exist:
 - **A workflow's landing page creates no run**: a workflow with a
   `<slug>/index` template answers `GET /<slug>` by rendering that page, and a run
   (and its metering event) starts only when the person acts on it
-  (`Controller/Workflows.pm`, the index path; `user-creation`, `tenant-signup`
-  and `parent_dashboard` work this way).
+  (`Controller/Workflows.pm`, the index path; `user-creation` and
+  `tenant-signup` work this way).
 - **Workflows, steps (with `metadata`) and templates are per-tenant data**:
   registry holds the defaults and each tenant schema gets copies. Tenants cannot
   edit them: saving a template is operator-only, because `.ep` compiles as Perl
@@ -65,7 +65,9 @@ The primitives needed already exist:
   nothing edits a held workflow's step metadata. Unedited template copies are
   refreshed; workflow copies are not.
 - **HTMX fragments**: a workflow step requested by HTMX renders without its
-  layout. Other pages do not yet; they return their full layout.
+  layout only when its template uses `% layout` (`lib/Registry.pm:183-190`
+  wraps that helper). A step template that uses `% extends`, and every page
+  outside a workflow, still returns its full layout.
 
 ## Decisions
 
