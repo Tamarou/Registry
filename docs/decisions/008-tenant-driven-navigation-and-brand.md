@@ -20,8 +20,8 @@
 - "the landing page for a workflow [is] the thin page for it";
 - the amended accent rule (decision 6) and brand by host (decision 5).
 
-Everything else here is the author's design built on those rulings, and is
-open to the assessment.
+Everything else here is the author's design built on those rulings, accepted
+through the assessment.
 
 Design: `docs/superpowers/specs/2026-12-14-tenant-driven-navigation-and-brand-design.md`.
 Plan: `docs/superpowers/plans/2026-12-14-tenant-driven-navigation-and-brand.md`.
@@ -173,13 +173,23 @@ The primitives needed already exist:
 - **Guards are split** into a predicate and its 403, so the nav and the run
   gate ask one question.
 - **Operator-only workflows are declared** with `requires_holding`, enforced by
-  the run gate, and keep their own check in their steps (decision 3).
+  the run gate, and keep their own check in the code that produces their pages
+  (decision 3).
 - **Tenant copies are data the operator changes.** A home's changed defaults
   (step metadata) reach tenants only through a data migration that leaves
   operator-edited copies alone. A tenant that needs its own template row is
   given one by the operator; tenants hold no layout rows, so a removed layout
   is removed from the files and registry's row only.
 - **No per-tenant theming beyond the three brand fields.**
+
+## Erratum (2026-12-14, after acceptance)
+
+Wording only; no decision changed. Two stale lines from before acceptance were
+corrected (the header's "open to the assessment", and the Consequences line
+that still placed operator-only checks "in their steps", narrower than
+decision 3), as residuals H13, N5 and H4/J8/L9/M10/F5 in the minute record.
+The Design and Plan documents linked above are being revised to match this
+decision.
 
 ## Revisit when
 
