@@ -63,6 +63,9 @@ Today none of that is true:
 
 ## Decisions (perigrin, 2026-12-14)
 
+Recorded as `docs/decisions/008-tenant-driven-navigation-and-brand.md`; the ADR is the
+record of what was decided, this spec of how it is built.
+
 | Question | Answer |
 |---|---|
 | What a tenant brand is | Display name, uploaded logo, one accent colour. The accent replaces the primary design token, after a contrast check; everything else stays vaporwave. |

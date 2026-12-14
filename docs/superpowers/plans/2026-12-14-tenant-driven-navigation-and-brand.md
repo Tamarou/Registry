@@ -4,7 +4,7 @@
 
 **Goal:** Every signed-in page is navigable on a 375px phone and shows the tenant whose host it is. The nav is computed from what the tenant can do and what the person's role allows, so no link can 403.
 
-**Spec:** `docs/superpowers/specs/2026-12-14-tenant-driven-navigation-and-brand-design.md`. Audit evidence: https://claude.ai/artifact/CK72WQkfbtRyFwCjru21Pe.
+**Decision:** `docs/decisions/008-tenant-driven-navigation-and-brand.md`. **Spec:** `docs/superpowers/specs/2026-12-14-tenant-driven-navigation-and-brand-design.md`. Audit evidence: https://claude.ai/artifact/CK72WQkfbtRyFwCjru21Pe.
 
 **Architecture:** Five PRs, each off `main`, each merged with a merge commit before the next starts.
 
