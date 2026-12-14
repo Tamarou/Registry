@@ -41,8 +41,10 @@ and menus for now.
 
 ### Homes
 
-A home is a single-step workflow whose step uses `Registry::DAO::WorkflowSteps::Home`
-and carries in `metadata`:
+A home is a single-step workflow whose step carries the following in `metadata`. The
+step keeps its own class (`AdminDashboardOverview`, `ProgramListing`); only a home with
+no class of its own (`platform-dashboard`) uses a new `Registry::DAO::WorkflowSteps::Home`.
+A home's URL is `/<slug>`, except the storefront's, which is `/`.
 
 ```yaml
 metadata:
@@ -60,9 +62,19 @@ metadata:
 - **Sign-in** uses it in place of `%HOME` (`Controller/Auth.pm`).
 - **The menu** is that home's `menu`, each entry shown only if `may_start_workflow`
   admits the viewer, in listed order and groups.
-- **Defaults** (registry): `platform-dashboard` (rank 0, `requires_holding: operator`,
-  not in Solo), `admin-dashboard` (rank 10; exists, metadata added by data migration),
-  `staff-home`, `family-home`.
+- **Defaults** are held workflows wherever one fits, so tenants need no new run right
+  (ADR 004: a new right means a new Solo version):
+  - `admin-dashboard` is the tenant admin **and staff** home (`home_for: [admin, staff]`,
+    rank 10). Its `roles` are already `[admin, staff]`. Its menu lists both audiences'
+    entries; the gate hides what staff may not start, and its template shows a panel only
+    when the viewer's role admits the panel's route.
+  - The tenant's **storefront** workflow (`tenant-storefront` by default, whichever
+    `storefront_workflow` serves `/`) is the **family** home (`home_for: [parent,
+    student]`). Signed out it is the program listing it is today; signed in as a parent or
+    student it adds the family panels (today's `/parent/dashboard` fragments, waitlist
+    status, messages) above the listing.
+  - `platform-dashboard` (rank 0, `requires_holding: operator`) is new, and needs no
+    Solo version: the platform holds every workflow at import.
 - **Operator configuration.** Data migrations, plus `registry home show|set <tenant>
   <workflow>` (operator-only CLI, writes a held copy's step metadata through a DAO method
   that validates it: known roles, workflow slugs only, labels as text). Changed defaults
@@ -73,15 +85,27 @@ metadata:
 - A **task** is any workflow without an `index` template: `GET /<slug>` starts its run.
 - A **page** is a workflow with an `index` template: `GET /<slug>` renders the landing
   page and starts no run.
-- Pages that front a workflow: People -> `user-creation`'s landing page (it lists people
-  and offers "Add a user").
-- Thin page workflows (single step, `index` template is the page, `roles` as the page's
-  route admits today): `payments` (`/admin/billing`), `domains`, `connected-apps`,
-  `messages`, `waitlist`, `brand` (`/admin/brand`), `attendance` (`/teacher/`),
-  `parent-dashboard` (`/parent/dashboard`), and `platform-tenants`, `platform-revenue`,
-  `platform-usage`, `platform-runbook`, `platform-settings`. Each old route redirects to
-  `/<slug>`. Minion's `/platform/jobs` cannot be a landing page; the platform home links
-  to it.
+Pages go to held workflows first; a thin new workflow is the last resort, because each
+one a tenant needs is a run right in a new Solo version.
+
+| Page today | Becomes | Why it fits |
+|---|---|---|
+| `/admin/people` | `user-creation`'s landing page | Lists people, offers "Add a user" (ADR 008's own example) |
+| `/admin/billing` (Stripe Connect) | `offer-publishing`'s landing page | Selling needs a connected account: account status, the tenant's offers, "Publish an offer" |
+| `/parent/dashboard` | the family home (the storefront, signed in) | It was the family's home already |
+| `/teacher/` | a panel on the staff home (today's events, each linking to `/teacher/attendance/:event_id`) | Attendance is per event; the list is a home panel, not a page |
+| waitlist (admin and parent) | panels: `admin_dashboard_waitlist_management` on the admin home, waitlist status on the family home | Already fragments |
+| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/messages` | **no held workflow fronts these**; thin workflows `domains`, `connected-apps`, `brand`, `messages` | See "Open" below |
+| `/platform/*` | thin workflows `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings` | Platform only; no Solo version needed |
+
+Each old route redirects to its new home. Minion's `/platform/jobs` cannot be a landing
+page; the platform home links to it.
+
+**Open (owner's call):** the four tenant pages no held workflow fronts either become thin
+workflows (four new run rights, so a new Solo version), or stay routes reached from an
+admin-home "Settings" panel and the home's message panel rather than the menu (no new
+workflow, so no Solo version, but ADR 008 decision 2 would need an amendment, since it
+makes every existing page a landing page).
 
 ### Authority in the page (decision 3; issue #566)
 
@@ -137,16 +161,17 @@ As ADR 008 decisions 7-10: `layouts/app` (bar <= 56px under 768px, Menu sheet of
 menu, dropdowns from 768px, "Powered by Registry" on tenant hosts, 403 page in the shell);
 `app.css` section "Page shell" base-first; section-13 helpers retired by
 `t/unit/no-utility-classes.t`; `.hidden` (section 14) stays; `instructor` removed;
-students on `family-home`, scoped to entitlements they hold (`holder_user_id`).
+students on the family home (the storefront, signed in), scoped to entitlements they hold (`holder_user_id`).
 
 ## Sequence
 
 1. Brand (with edge-cached logos and the CSP change).
 2. Gates and authority: guard predicates, `requires_holding`, `may_start_workflow`,
-   `landing_data` told the requester, the #566 audit and fix, the fragment hook, the
-   redirect home on completion.
-3. Pages as landing pages: the thin page workflows and redirects.
-4. Homes: the home step, resolution, defaults, the Solo version, sign-in, operator CLI.
+   `landing_data` told the requester, the #566 audit and fix, the fragment hook.
+3. Pages as landing pages: held workflows first, then the platform's thin workflows,
+   and redirects.
+4. Homes: resolution, the defaults on held workflows, sign-in, the operator CLI, the
+   redirect home on completion, and a Solo version only if the open question needs one.
 5. The shell and every template moved onto it.
 6. Students.
 7. Coverage test and tenant-host journeys.
