@@ -50,7 +50,8 @@ what a tenant is.
 The primitives needed already exist:
 
 - A **single-step workflow is a page**. `admin-dashboard` is one: its own
-  template, `roles`, run rights, HTMX panels, and callcc into other workflows.
+  template, `roles`, run rights and HTMX panels. (`program-setup`'s overview is
+  the single-step page that opens other workflows by callcc.)
 - **callcc returns**: a continuation that completes redirects to its parent
   run's step, single-step parents included (`Controller/Workflows.pm`).
 - **A workflow's landing page creates no run**: a workflow with a
