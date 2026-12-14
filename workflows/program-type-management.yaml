@@ -10,15 +10,12 @@ first_step: list-or-create
 steps:
   - slug: list-or-create
     description: Select an existing program type to edit or create a new one
-    template: program-type-management/list-or-create
     class: Registry::DAO::WorkflowSteps::ProgramTypeList
 
   - slug: type-details
     description: Program type details
-    template: program-type-management/type-details
     class: Registry::DAO::WorkflowSteps::ProgramTypeDetails
 
   - slug: complete
     description: Program type saved
-    template: program-type-management/complete
     class: Registry::DAO::WorkflowStep

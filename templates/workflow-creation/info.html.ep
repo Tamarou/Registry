@@ -40,17 +40,10 @@
             </div>
             
             <div class="form-group">
-                <label for="step-0-template">Template:</label>
-                <input type="text" id="step-0-template" name="steps[0][template]" placeholder="workflow-slug-step-slug" />
-            </div>
-            
-            <div class="form-group">
                 <label for="step-0-class">Step Class:</label>
                 <select id="step-0-class" name="steps[0][class]">
                     <option value="Registry::DAO::WorkflowStep">Registry::DAO::WorkflowStep (Standard)</option>
                     <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
-                    <option value="Registry::DAO::WorkflowSteps::CreateProject">Registry::DAO::WorkflowSteps::CreateProject</option>
-                    <option value="Registry::DAO::WorkflowSteps::CreateEvent">Registry::DAO::WorkflowSteps::CreateEvent</option>
                 </select>
             </div>
         </div>
@@ -89,17 +82,10 @@
                 </div>
                 
                 <div class="form-group">
-                    <label for="step-${stepIndex}-template">Template:</label>
-                    <input type="text" id="step-${stepIndex}-template" name="steps[${stepIndex}][template]" placeholder="workflow-slug-step-slug" />
-                </div>
-                
-                <div class="form-group">
                     <label for="step-${stepIndex}-class">Step Class:</label>
                     <select id="step-${stepIndex}-class" name="steps[${stepIndex}][class]">
                         <option value="Registry::DAO::WorkflowStep">Registry::DAO::WorkflowStep (Standard)</option>
                         <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
-                        <option value="Registry::DAO::WorkflowSteps::CreateProject">Registry::DAO::WorkflowSteps::CreateProject</option>
-                        <option value="Registry::DAO::WorkflowSteps::CreateEvent">Registry::DAO::WorkflowSteps::CreateEvent</option>
                     </select>
                 </div>
                 

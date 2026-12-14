@@ -1,7 +1,7 @@
 # ABOUTME: The continue_workflow_run job is safe to retry and to run twice at once: one driver per run,
 # ABOUTME: each failure recorded on the run under __driver, and the last failed attempt marks it halted.
-# The step that fails is CreateProject: it dies on a run that names no project,
-# and creates one project when it does. No gateway is involved.
+# The step that fails is CreateWorkflow: it dies on a run that names no workflow,
+# and creates one workflow when it does. No gateway is involved.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -44,7 +44,7 @@ sub requiring ( $db, $field ) {
     } )->id;
 }
 
-# step-1 -> step-2 (needs only_once) -> CreateProject -> step-4.
+# step-1 -> step-2 (needs only_once) -> CreateWorkflow -> step-4.
 my $wf_n = 0;
 sub payment_workflow ($db = $adb) {
     $wf_n++;
@@ -54,7 +54,7 @@ sub payment_workflow ($db = $adb) {
     $wf->add_step( $db, { slug => 'step-1', class => 'Registry::DAO::WorkflowStep' } );
     $wf->add_step( $db, { slug => 'step-2', class => 'Registry::DAO::WorkflowStep',
                           outcome_definition_id => requiring( $db, 'only_once' ) } );
-    $wf->add_step( $db, { slug => 'payment', class => 'Registry::DAO::WorkflowSteps::CreateProject' } );
+    $wf->add_step( $db, { slug => 'payment', class => 'Registry::DAO::WorkflowSteps::CreateWorkflow' } );
     $wf->add_step( $db, { slug => 'step-4', class => 'Registry::DAO::WorkflowStep' } );
     return $wf;
 }
@@ -68,8 +68,8 @@ sub parked_run ( $wf, $data ) {
 sub reload ($run) { Registry::DAO::WorkflowRun->find( $adb, { id => $run->id } ) }
 sub at ($run)     { reload($run)->latest_step($adb)->slug }
 
-sub projects ($name) {
-    $adb->query( 'SELECT count(*) FROM projects WHERE name = ?', $name )->array->[0];
+sub workflows_named ($name) {
+    $adb->query( 'SELECT count(*) FROM workflows WHERE name = ?', $name )->array->[0];
 }
 
 sub enqueue ($run) {
@@ -93,7 +93,7 @@ sub retry_in_foreground ($id) {
     $minion->backoff($backoff);
 }
 
-# CreateProject dies on a run that names no project.
+# CreateWorkflow dies on a run that names no workflow.
 my %dies_at_payment = ( unrelated => 'x' );
 
 subtest 'non-final failure does not halt run' => sub {
@@ -107,7 +107,7 @@ subtest 'non-final failure does not halt run' => sub {
     my $driver = reload($run)->data->{__driver};
     is $driver->{step}, 'payment', 'the failure names the failing step';
     is $driver->{attempt}, 1, 'and the attempt';
-    like $driver->{error}, qr/null value in column "name"/, 'and the error';
+    like $driver->{error}, qr/Missing required field: name/, 'and the error';
     ok $driver->{at}, 'and when';
     ok !exists $driver->{state}, 'but the run is not halted';
     is at($run), 'step-2', 'the run is parked at the last persisted step';
@@ -126,7 +126,7 @@ subtest 'exhausted attempts mark run halted' => sub {
     is $driver->{state}, 'halted', 'the run is marked halted';
     is $driver->{step}, 'payment', 'at the failing step';
     is $driver->{attempt}, 3, 'on the last attempt';
-    like $driver->{error}, qr/null value in column "name"/, 'with its error';
+    like $driver->{error}, qr/Missing required field: name/, 'with its error';
     is at($run), 'step-2', 'latest_step_id is unchanged';
 };
 
@@ -170,7 +170,7 @@ subtest 'a failing alert keeps the step error, and a halt nobody can be told of 
     retry_in_foreground($id);
     $adb->query('ALTER TABLE notifications DROP CONSTRAINT cwrr_refuses_alerts');
     my $result = $minion->job($id)->info->{result};
-    like $result, qr/null value in column "name"/, "the job fails with the step's own error";
+    like $result, qr/Missing required field: name/, "the job fails with the step's own error";
     unlike $result, qr/cwrr_refuses_alerts/, 'not the alert\'s';
     is reload($run)->data->{__driver}{state}, 'halted', 'and the run is halted';
     ok scalar( grep {/cwrr_refuses_alerts/} @logged ), 'the alert that failed is logged';
@@ -193,7 +193,7 @@ subtest 'halted run resumes at halted step' => sub {
 
     # An admin fixes what the step died on. Step 2 would now refuse to run again.
     $adb->query( q{UPDATE workflow_runs SET data = data - 'only_once' || ?::jsonb WHERE id = ?},
-                 Mojo::JSON::encode_json( { name => "Resumed $$" } ), $run->id );
+                 Mojo::JSON::encode_json( { name => "Resumed $$", slug => "resumed-$$", steps => [ { slug => 'only' } ] } ), $run->id );
 
     my $again = enqueue($run);
     $minion->perform_jobs( { id => $again } );
@@ -231,7 +231,7 @@ sub perform_in_child ($id) {
 }
 
 subtest 'concurrent drivers run a step once' => sub {
-    my $run    = parked_run( payment_workflow(), { name => "Once $$" } );
+    my $run    = parked_run( payment_workflow(), { name => "Once $$", slug => "once-$$", steps => [ { slug => 'only' } ] } );
     my ( $j1, $j2 ) = ( enqueue($run), enqueue($run) );
 
     # Hold the run's row so the first driver stops at the run.
@@ -254,7 +254,7 @@ subtest 'concurrent drivers run a step once' => sub {
 
     is $minion->job($_)->info->{state}, 'finished', "job $_ finished"
         or diag explain $minion->job($_)->info->{result} for $j1, $j2;
-    is projects("Once $$"), 1, 'the step ran once';
+    is workflows_named("Once $$"), 1, 'the step ran once';
     is at($run), 'step-4', 'and the run completed';
 };
 

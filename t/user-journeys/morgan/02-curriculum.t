@@ -1,5 +1,5 @@
 # ABOUTME: Morgan (program administrator) user journey test for curriculum development.
-# ABOUTME: Tests the CurriculumDetails workflow step class directly with program-creation-enhanced.
+# ABOUTME: Tests the CurriculumDetails workflow step class directly with program-creation.
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
@@ -27,8 +27,8 @@ for my $file (@files) {
 }
 
 my ($workflow) =
-  $dao->find( Workflow => { slug => 'program-creation-enhanced' } );
-ok $workflow, 'program-creation-enhanced workflow found';
+  $dao->find( Workflow => { slug => 'program-creation' } );
+ok $workflow, 'program-creation workflow found';
 
 # Look up the seeded afterschool program type
 require Registry::DAO::ProgramType;

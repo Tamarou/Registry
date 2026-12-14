@@ -69,7 +69,7 @@ subtest 'a tenant made by signup holds exactly the workflows its entitlements gr
     my $tdb  = $tdao->db;
     my $ids = sub ($sql) { [ sort map { $_->[0] } $tdb->query($sql)->arrays->each ] };
     my $used = $ids->('SELECT DISTINCT outcome_definition_id FROM workflow_steps WHERE outcome_definition_id IS NOT NULL');
-    cmp_ok scalar @$used, '>', 0, 'its workflows use outcome definitions';
+    # No shipped workflow uses one today; accept-workflow-offer-brings-copy.t covers the copy of one that does.
     is_deeply $ids->('SELECT id FROM outcome_definitions'), $used,
       'it holds exactly the outcome definitions its workflows use';
 };

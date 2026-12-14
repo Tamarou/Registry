@@ -30,6 +30,9 @@ my @SHIPPED = sort grep { !Registry::WorkflowDivergence::never_copied($_) && !$V
 # Workflows this change listed that retire-old-workflows later deleted from workflows/.
 push @SHIPPED, qw( summer-camp-registration pricing-plan-creation session-creation parent-drop-request
     parent-transfer-request admin-drop-approval admin-transfer-approval drop-request-processing transfer-request-processing );
+# And those retire-stale-workflows deleted (workflow-step-creation was a draft, so never listed).
+push @SHIPPED, qw( __default__ event-creation location-creation outcome-definition-creation
+    program-creation-enhanced project-creation );
 @SHIPPED = sort @SHIPPED;
 
 my $sqitch = App::Sqitch->new();

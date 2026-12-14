@@ -1,5 +1,5 @@
 # ABOUTME: Morgan (program administrator) user journey test for program management.
-# ABOUTME: Creates programs via the project-creation workflow and manages them via DAO calls.
+# ABOUTME: Creates programs via the program-creation workflow and manages them via DAO calls.
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
@@ -47,44 +47,46 @@ my $acting_user = $dao->create(
     }
 );
 
-{    # Journey: Create a new educational program via the project-creation workflow
+{    # Journey: Create a new educational program via the program-creation workflow
     my $t = Test::Registry::Mojo->new('Registry');
     join_tenant( $dao, $acting_user );
     authenticate_as( $t, $acting_user );
 
     my ($workflow) =
-      $dao->find( Workflow => { slug => 'project-creation' } );
-    ok $workflow, 'project-creation workflow found';
+      $dao->find( Workflow => { slug => 'program-creation' } );
+    ok $workflow, 'program-creation workflow found';
 
-    # Start the workflow run by POSTing to the workflow start URL
-    my $next_url =
-      $t->post_ok( workflow_url($workflow) => form => {} )->status_is(302)
-      ->header_like( Location => qr/info$/ )->tx->res->headers->location;
-
+    # A GET starts the run and shows the first step
+    $t->get_ok( workflow_url($workflow) )->status_is(200);
     my $run = $workflow->latest_run( $dao->db );
     ok $run, 'workflow run created for program creation';
 
-    # Fill in project info - name and notes represent the program
-    $next_url =
-      $t->get_ok($next_url)->status_is(200)
-      ->element_exists('form[action]')
-      ->tx->res->dom->at('form[action]')->{action};
+    my @steps = (
+        { program_type_slug => 'afterschool' },
+        {
+            name        => 'STEM Explorers',
+            description => 'Hands-on science and technology activities',
+        },
+        {
+            min_age                  => 6,
+            max_age                  => 12,
+            pattern_type             => 'weekly',
+            duration_weeks           => 8,
+            sessions_per_week        => 1,
+            session_duration_minutes => 60,
+            default_start_time       => '15:00',
+        },
+        { confirm => 1 },
+    );
+    for my $form (@steps) {
+        ($run) = $dao->find( WorkflowRun => { id => $run->id } );
+        my $step = $run->next_step( $dao->db );
+        $t->post_ok( workflow_process_step_url( $workflow, $run, $step ) => form => $form )->status_is(302);
+    }
 
-    $next_url = $t->post_ok(
-        $next_url => form => {
-            name  => 'STEM Explorers',
-            notes => 'Hands-on science and technology activities',
-        }
-    )->status_is(302)->header_like( Location => qr/complete$/ )
-      ->tx->res->headers->location;
-
-    # Confirm creation on the complete step
-    $next_url =
-      $t->get_ok($next_url)->status_is(200)
-      ->element_exists('form[action]')
-      ->tx->res->dom->at('form[action]')->{action};
-
-    $t->post_ok( $next_url => form => {} )->status_is(201);
+    ($run) = $dao->find( WorkflowRun => { id => $run->id } );
+    $t->post_ok( workflow_process_step_url( $workflow, $run, $run->next_step( $dao->db ) ) => form => {} )
+      ->status_is(201);
 
     # Verify the program (project) was created in the database
     my ($project) = $dao->find( Project => { name => 'STEM Explorers' } );

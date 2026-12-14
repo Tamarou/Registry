@@ -128,10 +128,11 @@ $PAGE = 100;
         my @rows = grep { $_->{stripe_price_id} } v5_meters()->@*;
         is scalar @rows, 2, 'both meter rows linked';
         like $_->{stripe_meter_id}, qr/^mtr_/, 'meter id stored' for @rows;
-        is $info->{result}{meters_linked}, 2, 'reported';
+        # Solo v5 (superseded) and v6 (current) each carry the two meters, so four rows are linked.
+        is $info->{result}{meters_linked}, 4, 'reported';
         run_task('meter_billing_setup');
         is scalar @meters, 2, 'a second run creates no meter';
-        is scalar @prices, 2, 'and no price';
+        is scalar @prices, 4, 'and no price';
     };
 
     subtest 'prices are found or made by lookup key; no idempotency key goes to Stripe for a meter or price' => sub {

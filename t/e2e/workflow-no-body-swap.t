@@ -14,7 +14,6 @@ my @checked_files;
 my @template_dirs = map { $root->child($_) } qw(
     templates/tenant-signup
     templates/program-creation
-    templates/program-creation-enhanced
     templates/offer-publishing
 );
 

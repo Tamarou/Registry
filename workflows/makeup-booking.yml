@@ -10,17 +10,14 @@ steps:
   - slug: credit
     label: Credit
     description: Find a child and choose the make-up credit to spend
-    template: makeup-booking/credit
     class: Registry::DAO::WorkflowSteps::ChooseMakeupCredit
 
   - slug: occurrence
     label: Class
     description: Choose a class the credit buys, starting before the credit ends
-    template: makeup-booking/occurrence
     class: Registry::DAO::WorkflowSteps::BookMakeup
 
   - slug: done
     label: Booked
     description: The make-up class is booked
-    template: makeup-booking/done
     class: Registry::DAO::WorkflowStep

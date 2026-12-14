@@ -65,37 +65,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $dao = $self->dao;
         confess "Missing workflow parameter" unless $workflow;
         
-        # Make sure the workflow has all necessary steps before creating a run
-        my $first_step_slug = $workflow->first_step_slug($dao->db) || 'landing';
-        my $first_step = $workflow->first_step($dao->db);
-        
-        # If first step doesn't exist, create it automatically (important for YAML-defined workflows)
-        if (!$first_step) {
-            warn "Creating missing first step '$first_step_slug' for workflow ${\ $workflow->slug}";
-            $first_step = Registry::DAO::WorkflowStep->create(
-                $dao->db,
-                {
-                    workflow_id => $workflow->id,
-                    slug => $first_step_slug,
-                    description => "Auto-created first step",
-                    class => 'Registry::DAO::WorkflowStep'
-                }
-            );
-            
-            # Update workflow's first_step if it wasn't set
-            unless ($workflow->first_step_slug($dao->db)) {
-                $dao->db->update(
-                    'workflows',
-                    { first_step => $first_step_slug },
-                    { id => $workflow->id }
-                );
-            }
-        }
-        
+        my $first_step = $workflow->first_step($dao->db)
+          or confess "Workflow ${\ $workflow->slug} has no first step";
+
         my $run = $workflow->new_run( $dao->db, { %$config, system => undef, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
-        # Kept for start_workflow's repair: if the first step dies, this run
-        # and its event exist already and must not be made twice.
-        $self->stash( created_run => $run );
         # Bound before its first step runs: a signed-in starter by the `user`
         # written below, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
@@ -358,92 +331,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return unless $self->require_workflow_role($workflow_slug);
         my $workflow = $self->workflow($workflow_slug);
         
-        # Now try to start the run with auto-repair in the new_run method
-        my $run;
-        
-        # Catch any DB errors during run creation/step processing
-        eval {
-            $run = $self->new_run($workflow);
-        };
-        if ( my $error = $@ ) {
-            # A step whose class the allowlist refuses is a refusal, not a
-            # lookup glitch: the repair below would build a run around the
-            # refused step, so it propagates instead.
-            die $error
-              if $error =~ /is not an allowed workflow step class|is not a workflow step/
-              || ( ref $error && $error isa Registry::DAO::WorkflowRun::NotIncluded );
+        # A first step that fails (a refused class, a dying process) surfaces as the error it is.
+        my $run = $self->new_run($workflow);
 
-            # TODO: Replace with proper logging
-            # warn "Error during new_run: $@";
-
-            # Manual repair approach if normal workflow fails
-            my $first_step_slug = $workflow->first_step_slug($dao->db) || 'landing';
-            
-            # Direct DB check if the step exists (bypassing object layer)
-            my $exists = $dao->db->select(
-                'workflow_steps', 
-                'id', 
-                { workflow_id => $workflow->id, slug => $first_step_slug }
-            )->rows;
-            
-            # Step exists in DB but lookup failed - force create the run
-            my $step_id;
-            if ($exists) {
-                # Get the step ID directly
-                $step_id = $dao->db->select(
-                    'workflow_steps',
-                    'id',
-                    { workflow_id => $workflow->id, slug => $first_step_slug }
-                )->hash->{id};
-                
-                # TODO: Replace with proper logging
-                # warn "Found existing step '$first_step_slug' with ID $step_id using direct DB query";
-            }
-            else {
-                # Step genuinely doesn't exist - create it with trapping
-                eval {
-                    my $step = Registry::DAO::WorkflowStep->create(
-                        $dao->db,
-                        {
-                            workflow_id => $workflow->id,
-                            slug => $first_step_slug,
-                            description => "Emergency auto-created step",
-                            class => 'Registry::DAO::WorkflowStep'
-                        }
-                    );
-                    $step_id = $step->id;
-                };
-                if ($@) {
-                    # If creation failed, try one more direct lookup
-                    # TODO: Replace with proper logging
-                    # warn "Step creation failed: $@";
-                    $step_id = $dao->db->select(
-                        'workflow_steps',
-                        'id',
-                        { workflow_id => $workflow->id, slug => $first_step_slug }
-                    )->hash->{id};
-                    
-                    # If still can't find it, we have to fail
-                    unless ($step_id) {
-                        die "Cannot find or create workflow step '$first_step_slug'";
-                    }
-                }
-            }
-            
-            # Create the run manually with the step ID we found/created
-            $run = $self->stash('created_run')
-                // $workflow->new_run( $dao->db, { started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
-            $self->_bind_to_session($run);
-            
-            # Process the run with the step ID directly
-            my $data = $self->req->params->to_hash;
-            $dao->db->update(
-                'workflow_runs',
-                { latest_step_id => $step_id },
-                { id => $run->id }
-            );
-        }
-        
         # Get the next step
         my $next_step = $run->next_step($dao->db);
         unless ($next_step) {
@@ -967,7 +857,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             my $step_name = $step->{label};
             $step_name = $step->{description}
               unless defined $step_name && $step_name =~ /\S/;
-            if (!$step_name || $step_name eq 'Auto-created first step' || $step_name eq 'Emergency auto-created step') {
+            if (!$step_name) {
                 $step_name = $self->_generate_step_name($step->{slug});
             }
 

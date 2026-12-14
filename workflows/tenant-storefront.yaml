@@ -9,5 +9,4 @@ first_step: program-listing
 steps:
   - slug: program-listing
     description: Browse Available Programs
-    template: tenant-storefront/program-listing
     class: Registry::DAO::WorkflowSteps::ProgramListing

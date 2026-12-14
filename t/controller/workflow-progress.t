@@ -113,7 +113,7 @@ subtest 'Progress with Auto-generated Step Names' => sub {
     
     my $step1 = $workflow->add_step( $db, {
         slug => 'user-registration',
-        description => 'Auto-created first step',  # Should be replaced
+        description => undef,  # No description: the name comes from the slug
         
         class => 'Registry::DAO::WorkflowStep'
     });

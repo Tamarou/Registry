@@ -16,8 +16,6 @@
             <li>
                 <strong><%= $step->{slug} %></strong>: <%= $step->{description} %>
                 <br>
-                Template: <%= $step->{template} %>
-                <br>
                 Class: <%= $step->{class} %>
             </li>
         <% } %>
@@ -27,6 +25,6 @@
     <div class="next-actions">
         <p>What would you like to do next?</p>
         <a href="/" class="btn btn-primary">Return to Dashboard</a>
-        <a href="/workflows/<%= $run->data->{slug} %>/run" class="btn btn-primary">Test This Workflow</a>
-        <a href="/workflow-creation/start" class="btn btn-primary">Create Another Workflow</a>
+        <a href="<%= url_for('workflow_start', workflow => $run->data->{slug}) %>" class="btn btn-primary">Test This Workflow</a>
+        <a href="<%= url_for('workflow_start', workflow => 'workflow-creation') %>" class="btn btn-primary">Create Another Workflow</a>
     </div>

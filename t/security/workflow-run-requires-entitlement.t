@@ -94,8 +94,8 @@ subtest 'the callcc leg starts a run of a workflow the tenant holds the run enti
     my $t      = app_as($solo_admin);
     my $source = start_run( $t, $solo_dao->db,
       $solo_dao->find( 'Registry::DAO::Workflow', { slug => 'program-creation' } ), $SOLO );
-    $t->post_ok( "/program-creation/@{[ $source->id ]}/callcc/location-creation" => $SOLO => form => {} )
-      ->status_is(302)->header_like( Location => qr{^/location-creation/} );
+    $t->post_ok( "/program-creation/@{[ $source->id ]}/callcc/location-management" => $SOLO => form => {} )
+      ->status_is(302)->header_like( Location => qr{^/location-management/} );
     is children_of( $solo_dao, $source ), 1, 'one child run continues the source run';
 };
 

@@ -47,8 +47,8 @@ my $dao = $test_db->db;
       'description serialized correctly';
 
     is $data->{steps}[0]{slug}, 'step-one', 'step slug serialized correctly';
-    is $data->{steps}[0]{template}, $template->slug,
-      'template serialized correctly';
+    ok !exists $data->{steps}[0]{template},
+      'no template key is exported: a page is found by its workflow and step slugs';
 }
 
 {    # round trip serialization
@@ -59,7 +59,6 @@ description: Testing round trip serialization
 steps:
   - slug: step-one
     description: A test step
-    template: test-template
     class: Registry::DAO::WorkflowStep
 END_YAML
 
@@ -79,10 +78,6 @@ END_YAML
     }
 
     is_deeply $output_data, $input_data, 'round trip preserves YAML structure';
-
-    # Verify database relationships were created correctly
-    is $workflow->first_step( $dao->db )->template( $dao->db )->slug,
-      'test-template', 'template association created correctly';
 }
 
 {    # error handling
@@ -187,11 +182,6 @@ subtest 'exporting a public workflow keeps the public mark' => sub {
             for my $i (0..$#{$original->{steps} || []}) {
             if (!exists $original->{steps}[$i]{class} && exists $from_db->{steps}[$i]{class}) {
             delete $from_db->{steps}[$i]{class};
-            }
-            # If template is missing from from_db but present in original, remove it for comparison
-            # This indicates the template field is not being preserved during serialization
-            if (exists $original->{steps}[$i]{template} && !exists $from_db->{steps}[$i]{template}) {
-            delete $original->{steps}[$i]{template};
             }
             }
     

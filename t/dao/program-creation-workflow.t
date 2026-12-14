@@ -84,8 +84,8 @@ my $morgan = Registry::DAO::User->create($db, {
 
 # Create workflow
 my $workflow = Registry::DAO::Workflow->create($db, {
-    name => 'Program Creation (Enhanced)',
-    slug => 'program-creation-enhanced',
+    name => 'Program Creation',
+    slug => 'program-creation',
     description => 'Workflow for creating new educational programs',
     first_step => 'program-type-selection'
 });
@@ -121,8 +121,8 @@ $workflow->add_step($db, {
 subtest 'Basic Workflow Test' => sub {
     # Just test that workflow was created correctly
     ok($workflow, 'Workflow created successfully');
-    is($workflow->slug, 'program-creation-enhanced', 'Workflow has correct slug');
-    is($workflow->name, 'Program Creation (Enhanced)', 'Workflow has correct name');
+    is($workflow->slug, 'program-creation', 'Workflow has correct slug');
+    is($workflow->name, 'Program Creation', 'Workflow has correct name');
 
     # Test that we can create a run
     my $run = $workflow->new_run($db);
