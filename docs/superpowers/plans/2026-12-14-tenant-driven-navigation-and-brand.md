@@ -167,7 +167,6 @@ COMMIT;
   - Each field falls back on its own: display name set, accent unset.
 - [ ] **Step 2: Implement** `TenantBrand` as a `Registry::DAO::Object` with `table 'registry.tenant_brands'`. `set` upserts with `INSERT ... ON CONFLICT (tenant_id) DO UPDATE`, inside the DAO.
   - The accent goes through `Registry::Brand::Contrast::accent_ok`; the dark variant it returns is stored in an `accent_dark` value computed on read, not in a column.
-  - `TenantBrand` has no `id` or `created_at`, so it does not use `Object::find`'s default order or `update`. Give it its own `for_tenant` and `set` methods.
   - PNG and WebP are checked by magic bytes and size. SVG goes through `Registry::Brand::Svg`.
 - [ ] **Step 3:** `Tenant->brand($db)` and `Tenant->set_brand($db, $fields, $user_id)` delegate to `TenantBrand`. `brand` never selects the `logo` column; `logo_bytes($db, $sha)` does, for the logo route only.
 - [ ] **Step 4: Run** `carton exec prove -lv t/dao/tenant-brand.t t/unit/no-sql-outside-dao.t`. Expected: PASS.
@@ -251,14 +250,14 @@ Branch from `main` after PR 1 merges.
   2. backfill by slug: `UPDATE %I.workflows SET requires_holding = 'operator' WHERE slug = 'platform-fee-refund-exception'`;
   3. replace `registry.copy_workflow` (`CREATE OR REPLACE`, the same body) with `requires_holding` added to both column lists of its INSERT, so every future copy carries it.
 
-  **Verify** fails unless every `platform-fee-refund-exception` row, in `registry` and in every tenant schema that has one, has `requires_holding = 'operator'`. It also fails unless `copy_workflow`'s definition (`pg_get_functiondef`) names `requires_holding`. **Revert** restores the previous `copy_workflow` body and drops the column. Add the change to `@CHANGES` in `t/database/revert-round-trip.t`, in plan order. Regenerate the test dump.
+  **Verify** fails unless every `platform-fee-refund-exception` row, in `registry` and in every tenant schema that has one, has `requires_holding = 'operator'`. It also fails unless `copy_workflow`'s definition (`pg_get_functiondef`) names `requires_holding`. **Revert** restores the previous `copy_workflow` body and drops the column. Regenerate the test dump.
 - [ ] **Step 2: Failing test** `t/dao/workflow-requires-holding.t`:
   - after the migration, a tenant provisioned afterwards (`Tenant->provision`, which copies through `copy_workflow`) has `requires_holding = 'operator'` on its copy;
   - `from_yaml` on a new slug accepts `requires_holding: operator` and stores it, and refuses a value that names no resource in `registry.resources` (looked up through a DAO method);
   - `find` returns the field.
-- [ ] **Step 3: Implement.** Add `field $requires_holding :param :reader = undef;` to `Workflow`, and parse it in `from_yaml` next to `roles` and `public` (`lib/Registry/DAO/Workflow.pm:248-263`). Add it to `to_yaml` beside `roles` (`Workflow.pm:216-217`), so an export keeps it.
+- [ ] **Step 3: Implement.** Add `field $requires_holding :param :reader = undef;` to `Workflow`, and parse it in `from_yaml` next to `roles` and `public` (`lib/Registry/DAO/Workflow.pm:248-263`).
 - [ ] **Step 4:** Add `requires_holding: operator` to `workflows/platform-fee-refund-exception.yml`, so a fresh import of a new schema has it.
-- [ ] **Step 5: Run the test**, `t/security/workflow-roles-cover-every-workflow.t`, `t/database/revert-round-trip.t` and `t/database/migration-verification.t`. Expected: PASS.
+- [ ] **Step 5: Run the test**, `t/security/workflow-roles-cover-every-workflow.t` and `t/database/migration-verification.t`. Expected: PASS.
 
 ### Task 2.3: The run gate honours `requires_holding`
 
@@ -316,7 +315,7 @@ class Registry::Navigation {
         [ People   => 'Add a user', workflow => 'user-creation' ],
         [ People   => 'Messages',  route => 'messages_index', audience => [qw(admin staff)], tenant_does => 'session-checkout' ],
         [ Money    => 'Payments',  route => 'admin_billing', tenant_does => 'session-checkout' ],
-        [ Settings => 'Brand',     route => 'admin_brand' ],     # the route Task 1.5 adds; name it admin_brand there
+        [ Settings => 'Brand',     route => 'admin_brand' ],     # named in Task 1.5
         [ Settings => 'Domains',   route => 'admin_domains' ],
         [ Settings => 'Templates', workflow => 'template-editor', href => 'admin_templates' ],
         [ Settings => 'Connected apps', route => 'admin_connections' ],
@@ -330,7 +329,7 @@ class Registry::Navigation {
 ```
 
   - **No student items in PR 2.** Students reach `/parent` and `/messages` only in PR 4, which adds `student` to those audiences and routes together.
-  - **Older program-* flows.** `program-creation`, `program-type-management`, `program-location-assignment` and `program-setup` are deliberately absent (ADR 008 decision 5).
+  - **Older program-* flows.** `program-creation`, `program-type-management`, `program-location-assignment` and `program-setup` are deliberately absent (spec decision).
   - **Teaching staff.** For staff who teach, `Today` sorts first. Ask `Registry::DAO::Event` (add `teaches_soon($db, $user_id, 14)` if no such method exists) whether the user is `teacher_id` of an event in the next 14 days. Ordering only; it grants nothing.
 
 - [ ] **Step 2: Visibility rule**, in `for($c)`:
@@ -343,7 +342,7 @@ class Registry::Navigation {
     Extract the shared part of `require_workflow_role` into a non-rendering predicate, `$c->may_start_workflow($slug)`, and have the gate call it. One rule, two callers, as in Task 2.1.
   - **Route item:** visible when the route's `nav_guard` predicate is true (for a `path` item, the guard of the route the path resolves to). A route with no `nav_guard` is public.
   - **Narrowing:** then `audience`, if given, must contain the person's tenant role, and `tenant_does`, if given, must pass `may_start_workflow` for that slug, ignoring the person's role. It asks what the tenant offers, so it uses the tenant's right only.
-  - A lookup that dies hides that item and logs at warn; the page still renders. Cache the result in the stash for the request. Empty groups are dropped.
+  - Cache the result in the stash for the request. Empty groups are dropped.
 - [ ] **Step 3: Unit test** `t/unit/navigation-items.t`:
   - every `route` and `href` names a route that exists (`$app->routes->find`);
   - every `path` resolves to a route;
@@ -501,7 +500,7 @@ Branch from `main` after PR 2 merges. This PR is the largest. Commit it task by 
 ### Task 3.8: Tenant copies of templates
 
 - [ ] **Step 1:** Task 3.0 must have run clean.
-- [ ] **Step 2:** Removed layouts must not survive as tenant rows that still render. Add a data migration that deletes the unedited `layouts/dashboard`, `layouts/default` and `layouts/teacher` rows from registry and every tenant schema, following `sql/deploy/retire-stale-workflows.sql`'s loop. Its verify checks that no such rows remain. The release still serving during deploy falls back to its own layout files when the row is gone (`DBTemplates.pm:44-63`); state that in the migration's comment.
+- [ ] **Step 2:** Removed layouts must not survive as tenant rows that still render. Add a data migration that deletes the unedited `layouts/dashboard`, `layouts/default` and `layouts/teacher` rows from registry and every tenant schema, following `sql/deploy/retire-stale-workflows.sql`'s loop. Its verify checks that no such rows remain.
 - [ ] **Step 3: Run** the wide run and the full Playwright suite (`npx playwright test --project=chromium --trace off`). Expected: all pass. Commit and push. PR 3 is done when perigrin merges it.
 
 ---
