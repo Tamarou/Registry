@@ -62,10 +62,10 @@ The primitives needed already exist:
 - **Workflows and their steps (with `metadata`) are per-tenant data**:
   registry holds the defaults and each tenant schema gets a copy of each
   workflow it is granted (`copy_workflow`); workflow copies are not refreshed.
-  Templates mostly are not copied: a tenant receives a template only when it
-  is linked to a copied step, and under the boot import order (templates
-  before workflows) no step is linked, so tenants hold no template rows and
-  render the template file; no layout is ever copied. Tenants cannot edit
+  A template reaches a tenant only when it is linked to a step of a copied
+  workflow, and whether it is linked depends on import order, so a tenant
+  may or may not hold a row for a given template; with none it renders the
+  file. Layouts are never linked to a step, so no tenant holds a layout row. Tenants cannot edit
   either: saving a template is operator-only, because `.ep` compiles as Perl
   on the server (`WorkflowSteps/TemplateEditor.pm`, commit `f29d4ef`), and
   nothing edits a held workflow's step metadata.
@@ -108,11 +108,20 @@ The primitives needed already exist:
 3. **One gate, and configuration cannot grant.** A menu entry is shown only
    when the run gate would admit this person to that workflow (to its landing
    page, or to start it):
-   the same check, asked without rendering. Once a page is a landing page, the
-   run gate is its only check. Menu data names workflows, labels, groups and
-   order; who may enter is the workflow's own `roles`, run right and
-   `requires_holding`, which tenants cannot edit. So configuration can hide or
-   arrange, and nothing it holds can grant.
+   the same check, asked without rendering. Menu data names workflows,
+   labels, groups and order, so configuration can hide or arrange and cannot
+   grant.
+   - The run gate reads the workflow row in the request tenant's own schema,
+     and a tenant admin can author a row (`workflow-creation`). So the gate is
+     enough only for a page whose authority is the tenant's own.
+   - A page whose authority is not the tenant's (the platform's screens,
+     anything that reads across tenants) keeps a check no tenant row can
+     supply: in its step, as `f29d4ef` ruled for template saving ("the check
+     is in the step, so it holds if the step is composed into another
+     workflow"), and in its route while it has one.
+   - A tenant-authored workflow never takes a slug registry publishes. Today
+     one can, and it then renders that slug's shipped landing page; closing
+     that is part of this work.
 4. **The way back.** The shell's home link is always the way back, and a
    finished task returns the person to their home. A run started by callcc
    returns to its parent, as today; a run that completes with no
@@ -160,7 +169,7 @@ The primitives needed already exist:
 - **Guards are split** into a predicate and its 403, so the nav and the run
   gate ask one question.
 - **Operator-only workflows are declared** with `requires_holding`, enforced by
-  the run gate.
+  the run gate, and keep their own check in their steps (decision 3).
 - **Tenant copies are data the operator changes.** A home's changed defaults
   (step metadata) reach tenants only through a data migration that leaves
   operator-edited copies alone. A tenant that needs its own template row is
