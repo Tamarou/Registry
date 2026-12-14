@@ -1,16 +1,19 @@
-# ABOUTME: Architecture Decision Record for how Registry decides what nav a person sees and whose brand a page shows.
-# ABOUTME: Records perigrin's rulings from the 2026-12-14 UX audit: computed nav, host-chosen brand, one shell, mobile first.
+# ABOUTME: Architecture Decision Record for how a tenant shapes its own UI and whose brand a page shows.
+# ABOUTME: Records perigrin's rulings from the 2026-12-14 UX audit: tenant-configured homes from existing primitives, host brand, one mobile shell.
 
-# ADR 008: Tenant-Driven Navigation and Brand
+# ADR 008: Tenant-Configured Navigation and Brand
 
-**Status:** Accepted
+**Status:** Proposed (revised 2026-12-14 after round 2 of the plan's assessment; to be assessed before the plan)
 
 **Date:** 2026-12-14
 
 **Asked:** the UX audit of 2026-12-14
 (https://claude.ai/artifact/CK72WQkfbtRyFwCjru21Pe). perigrin's principle: "the
-UX is driven by each tenant's needs, not one menu for everyone." The rulings
-below are his answers to the audit's open questions.
+UX is driven by each tenant's needs, not one menu for everyone." His later
+rulings: the UI is configurable by each tenant, "not hard coded into specific
+types"; the existing primitives are mostly right; single-step workflows serve
+as dashboards and can serve as menus; existing pages embed in other pages
+through HTMX.
 
 Design: `docs/superpowers/specs/2026-12-14-tenant-driven-navigation-and-brand-design.md`.
 Plan: `docs/superpowers/plans/2026-12-14-tenant-driven-navigation-and-brand.md`.
@@ -22,84 +25,108 @@ Plan: `docs/superpowers/plans/2026-12-14-tenant-driven-navigation-and-brand.md`.
 The audit crawled 260 pages on a real tenant host, as every role:
 
 - One `role` check in `layouts/dashboard.html.ep` chose the links. Staff saw two
-  links that answer 403, and the platform admin got the studio's whole menu.
+  links that answer 403, and the platform admin got a studio's whole menu.
+- Sign-in sends each role to a hard-coded page (`%HOME` in
+  `lib/Registry/Controller/Auth.pm`).
 - The admin menu was 450px tall and sticky on an 812px phone.
 - Workflow steps, messages and sign-in had no way onward or back.
 - Every signed-in page said "Tiny Art Empire", even on a tenant's own host.
-  `registry.tenants` had nothing to brand with but `name`.
-- `app.css` was desktop-first, and carried the Tailwind-style helpers the design
-  system forbids.
+
+The first version of this ADR answered the first two points by computing the nav
+from a fixed list of items, filtered by role and run right. The assessment
+showed why that fails: the platform tenant holds the run right to every default
+workflow (it owns and publishes them), so a nav computed from rights cannot tell
+Alex's business from a tenant's. Any rule that sorts tenants into kinds hard-codes
+what a tenant is.
+
+The primitives needed already exist:
+
+- A **single-step workflow is a page**. `admin-dashboard` is one: its own
+  template, `roles`, run rights, HTMX panels, and callcc into other workflows.
+- **callcc returns**: a continuation that completes redirects to its parent
+  run's step, single-step parents included (`Controller/Workflows.pm`).
+- **Workflows, steps (with `metadata`) and templates are tenant data**: registry
+  holds the defaults, each tenant schema gets copies, a tenant may edit its own,
+  and unedited template copies are refreshed (workflow copies are not
+  refreshed; a held copy is the tenant's).
+- **HTMX fragments**: a page requested by HTMX renders without its layout, so it
+  can be embedded in another page.
 
 ## Decisions
 
-1. **The nav is computed, never written per role.**
-   - An item shows only if following it would succeed for this person, in this
-     tenant: the same predicate its route's guard uses. For a workflow, that is
-     the workflow's `roles`, `Workflow->can_run`, and any `requires_holding`
-     right the tenant must hold.
-   - `Registry::Navigation` holds the one list of items. Templates render it;
-     they never list links.
-   - A link that 403s is a bug, and a test catches it.
-2. **The host decides whose brand a page shows.**
-   - On a tenant's host, every page carries that tenant's brand, with a small
-     "Powered by Registry" credit.
-   - The platform host carries the platform tenant's brand, through the same
-     fields. There is no special case for the platform.
-3. **A brand is a display name, a logo and one accent colour.** Unset fields
+1. **A tenant's UI is its own configured homes.** No tenant kinds, no
+   hard-coded menu, no new tables.
+   - A **home** is a single-step workflow. Its step's `metadata` names the roles
+     it is home for (`home_for`) and lists its **menu**: entries naming other
+     workflows, with labels and groups.
+   - Its template lays out the page, embedding existing pages as HTMX panels.
+   - Sign-in lands each person on the first home their tenant has for their
+     role that they may start. A tenant changes its UI by editing its copies
+     of these workflows and templates, as it edits templates today.
+   - Registry ships default homes (a tenant admin home, a staff home, a family
+     home, and the platform's own home). A tenant's copies are its own: a
+     changed default reaches a tenant only through a data migration that
+     updates copies still equal to the previous default, so an edited copy is
+     never overwritten.
+2. **Everything in a menu is a workflow.** An existing page that is not a
+   workflow (people, payments, messages, the platform screens) is reached
+   through a thin single-step workflow whose template embeds that page by
+   HTMX. One primitive carries roles, run rights, tenant configuration and the
+   way back.
+3. **A shown link cannot refuse.** The nav shows a menu entry only when the
+   run gate would admit this person to start it: the same check, asked without
+   rendering. Configuration can hide or arrange; it cannot grant.
+4. **The way back is callcc.** A menu entry opens as a continuation of the
+   viewer's home run, so finishing a task returns home.
+5. **The host decides whose brand a page shows.** On a tenant's host every
+   page carries that tenant's brand, with a small "Powered by Registry" credit.
+   The platform host carries the platform tenant's brand through the same
+   fields.
+6. **A brand is a display name, a logo and one accent colour.** Unset fields
    fall back to the tenant's `name` and the design system's palette.
-   - The accent replaces the primary token. It must reach 4.5:1 against the
-     light card and carry white text at 4.5:1. A lighter variant for dark mode
-     is derived and must reach 4.5:1 against the dark card. (Amended
-     2026-12-14 during assessment: the first rule, 4.5:1 against both cards,
-     has no solution, because the two cards are about 19:1 apart.)
+   - The accent must reach 4.5:1 against the light card and carry white text at
+     4.5:1; it fills buttons in both schemes.
+   - A lighter variant is derived for dark mode, must reach 4.5:1 against the
+     dark card, and is used only for text and links there (amended during
+     assessment: one colour cannot pass against both cards, and the dark
+     variant cannot carry white text).
    - The logo is stored in the database: SVG (cleaned) or PNG/WebP, at most
-     256KB. It is served under a content-hash URL.
-   - The brand is kept in its own table, `registry.tenant_brands`, so that the
-     logo bytes are not read by every `SELECT *` over `registry.tenants`.
-4. **One page shell for every audience.**
+     256KB, served under a content-hash URL with its own strict CSP.
+   - The brand is kept in its own table, `registry.tenant_brands`, so logo bytes
+     are not read by every `SELECT *` over `registry.tenants`.
+7. **One page shell for every audience**, mobile first.
    - Under 768px: a slim top bar and a Menu button that opens a full-screen
-     sheet of grouped sections.
-   - From 768px: the same groups as top-bar dropdowns.
-   - Parents and students use the same shell with their own short list.
-   - Workflows add a back link to where the run started.
+     sheet of the viewer's home menu.
+   - From 768px: the same menu as top-bar dropdowns.
    - A refusal renders a styled 403 in the shell.
-5. **The nav links the newer setup workflows.** session-setup, the in-studio
-   flows and offer-publishing are linked, each only when the tenant can run it.
-   program-creation, program-type-management, program-location-assignment and
-   program-setup leave the nav, and their removal is a separate issue.
-6. **CSS is mobile-first, retired by layers.**
-   - The shell and its components are written base-first, with min-width layers
-     at 768px and 1280px.
-   - A template moving to the shell drops the helper classes in the same change,
-     and a test keeps moved templates clean.
-   - The helper classes are deleted once no template uses them.
-7. **A teacher is staff.**
-   - There is no `instructor` role. `check_tenant_user_role` never allowed one,
-     and the code that tested for it is removed.
-   - Staff who teach see Today first. That is decided by their event
-     assignments, and grants nothing.
-8. **Students get the family surface:** the parent dashboard, limited to their
-   own bookings, plus their own messages.
+8. **CSS is mobile-first, retired by layers.** The shell and its components are
+   written base-first; a template moving to the shell drops the helper classes
+   (`app.css` section 13) in the same change; the helpers are deleted once
+   unused.
+9. **A teacher is staff.** There is no `instructor` role; the code that tested
+   for one is removed.
+10. **Students get the family home**, limited to bookings they hold themselves.
 
 ## Consequences
 
-- **Adding a page means adding a nav item.** It needs a guard predicate, and a
-  route-coverage test (planned) requires a Playwright journey or a listed
-  exclusion for it.
-- **Guards are split.** Each `require_*` helper becomes a predicate plus its 403,
-  so the nav and the route cannot disagree.
-- **Operator-only workflows are declared, not inferred.** A workflow that crosses
-  tenants carries `requires_holding` in its YAML, and the run gate enforces it as
-  well as the nav.
-- **Tenant copies of removed layouts are deleted.** Templates are also stored in
-  tenant schemas, so a removed layout needs a data migration.
-- **No per-tenant theming beyond the three brand fields.** Fonts, secondary
-  colours and dark-theme overrides stay the platform's.
+- **Adding a page means adding a workflow** (or a thin one around an existing
+  page) and naming it in a home's menu. The planned route-coverage test asks
+  every workflow and page for a journey or a listed exclusion.
+- **New default workflows need run rights for tenants.** Under ADR 004 a
+  tenant reaches a workflow through a platform offer that grants it, so the
+  thin page workflows and the default homes ship in a new Solo version.
+  The platform's own home is not in Solo; the platform holds it by import.
+- **Guards are split** into a predicate and its 403, so the nav, the run gate
+  and the route agree.
+- **Operator-only workflows are declared** with `requires_holding`, enforced by
+  the run gate.
+- **Tenant copies are data.** Removed layouts reach tenants through template
+  refresh and a data migration; a home's changed defaults reach them only
+  through a data migration that leaves edited copies alone.
+- **No per-tenant theming beyond the three brand fields.**
 
 ## Revisit when
 
+- A tenant needs a UI arrangement a home's menu and template cannot express.
 - A tenant needs more brand control than name, logo and accent.
-- A real teacher-only role is wanted, with less access than staff.
-- A nav item needs a visibility rule that no route guard or workflow field can
-  express. That means the item belongs behind a new guard, not a template
-  condition.
+- A real teacher-only role is wanted.
