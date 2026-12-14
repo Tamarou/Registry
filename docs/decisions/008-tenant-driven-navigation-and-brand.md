@@ -99,7 +99,8 @@ The primitives needed already exist:
      workflow whose landing page is that page ("the landing page for a
      workflow [is] the thin page for it"). Its old route redirects there.
 3. **One gate, and configuration cannot grant.** A menu entry is shown only
-   when the run gate would admit this person to that workflow's landing page:
+   when the run gate would admit this person to that workflow (to its landing
+   page, or to start it):
    the same check, asked without rendering. Once a page is a landing page, the
    run gate is its only check. Menu data names workflows, labels, groups and
    order; who may enter is the workflow's own `roles`, run right and
