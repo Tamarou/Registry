@@ -81,12 +81,10 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await registryPage.waitForLoadState('networkidle');
 
     // ----------------------------------------------------------------
-    // Review step — the last page. Checking terms enables the button, and the
-    // button provisions: nobody picks a plan and nobody is asked for a card.
+    // Review step — the last page. The sentence beside the button says pressing it
+    // accepts the terms, and the button provisions: nobody picks a plan and nobody is asked for a card.
     // ----------------------------------------------------------------
-    const termsInput = registryPage.locator('input[name="terms_accepted"]');
-    await expect(termsInput).toBeVisible({ timeout: 5000 });
-    await termsInput.check();
+    await expect(registryPage.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service', { timeout: 5000 });
     const proceedBtn = registryPage.locator('#create-studio');
     await expect(proceedBtn).toBeEnabled({ timeout: 5000 });
     await proceedBtn.click();
