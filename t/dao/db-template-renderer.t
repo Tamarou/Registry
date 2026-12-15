@@ -109,7 +109,7 @@ subtest 'DB template layout directives work' => sub {
       ->status_is(200);
 
     # The title from the DB template should be in the HTML
-    $t->content_like(qr/<title>Custom DB Template<\/title>/, 'Title from DB template is rendered');
+    $t->content_like(qr/<title>Custom DB Template\b/, 'Title from DB template is rendered');
 };
 
 # ============================================================

@@ -1,0 +1,7 @@
+%# ABOUTME: The host tenant's brand as a page header shows it: the logo, when one is set, then the display name.
+%# ABOUTME: Layouts and landing pages put it inside their [data-brand] element.
+% my $brand = brand;
+% if ( my $logo = $brand->{logo_url} ) {
+<img class="brand-logo" src="<%= $logo %>" alt="<%= $brand->{display_name} %>">
+% }
+<span class="brand-name"><%= $brand->{display_name} %></span>

@@ -10,6 +10,7 @@ use Test::Registry::Mojo;
 defer { done_testing };
 
 use Registry::DAO;
+use Registry::DAO::Tenant;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 
@@ -18,10 +19,11 @@ my $dao = $test_db->db();
 my $db = $dao->db;
 my $t = Test::Registry::Mojo->new('Registry');
 
-# Start tenant signup workflow
+# Start tenant signup workflow, welcomed by the platform's display name
+my $platform_name = Registry::DAO::Tenant->find( $db, { slug => 'registry' } )->brand($db)->{display_name};
 $t->get_ok('/tenant-signup')
     ->status_is(200)
-    ->content_like(qr/Welcome to Tiny Art Empire/);
+    ->content_like(qr/Welcome to \Q$platform_name\E/);
 
 # Start the workflow
 $t->post_ok('/tenant-signup')

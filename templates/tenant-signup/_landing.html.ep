@@ -107,7 +107,7 @@
         </div>
         % }
         <h3>Ready to Build Your Empire?</h3>
-        <p>Tiny Art Empire handles enrollment, payments, scheduling, and attendance so you can focus on teaching art.</p>
+        <p><%= brand->{display_name} %> handles enrollment, payments, scheduling, and attendance so you can focus on teaching art.</p>
 
         <form method="POST" action="<%= $action %>" class="start-form">
             % if (stash 'place_held') {

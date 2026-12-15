@@ -1,7 +1,8 @@
+%# ABOUTME: The layout every workflow step and landing page renders in: brand bar, heading, progress and content.
+%# ABOUTME: Head, brand and footer come from the host tenant's brand (templates/brand/).
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <title><%= title || 'Tiny Art Empire' %></title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
@@ -15,6 +16,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => title %>
 
     <!-- Note: All styles in /css/theme.css (tokens) and /css/app.css (components) -->
     <meta name="csrf-token" content="<%= csrf_token %>">
@@ -23,7 +25,7 @@
 <body data-layout="workflow">
     <!-- Navigation bar -->
     <nav class="workflow-nav">
-        <div class="workflow-logo">TINY ART EMPIRE</div>
+        <div class="workflow-logo" data-brand><%= include 'brand/_mark' %></div>
         <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
             <span id="theme-icon">&#x1F319;</span>
         </button>
@@ -37,7 +39,7 @@
           data-completed-steps="<%= stash('completed_steps') || '[]' %>">
 
         <header data-component="workflow-header">
-            <h1><%= title || 'Registry Workflow' %></h1>
+            <h1><%= title || brand->{display_name} %></h1>
             % if (my $description = stash 'description') {
                 <p><%= $description %></p>
             % }
@@ -75,6 +77,7 @@
             </footer>
         % }
     </main>
+    <%= include 'brand/_footer' %>
 
     <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
     <script src="<%= static_url %>/js/components/workflow-progress.js"></script>

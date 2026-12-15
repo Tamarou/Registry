@@ -1,10 +1,9 @@
 % layout 'default';
-% title 'Tiny Art Empire';
 % stash no_container => 1, enable_background_effects => 1;
 
 <div class="landing-page">
   <nav class="landing-nav">
-    <div class="landing-logo">Tiny Art Empire</div>
+    <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
   </nav>
 
   <!-- Hero: The Why -->

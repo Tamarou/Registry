@@ -2898,6 +2898,23 @@ pre {
   max-width: 16rem;
 }
 
+/* The tenant's logo beside its display name in a page header ([data-brand]) */
+.brand-logo {
+  display: inline-block;
+  max-height: 2rem;
+  max-width: 8rem;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}
+
+/* The line a tenant's host carries under its own brand */
+.brand-footer {
+  padding: var(--space-4);
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
 /* A choice among records: radio or checkbox beside the record's details */
 .choice-card {
   display: flex;

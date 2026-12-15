@@ -1,7 +1,8 @@
+%# ABOUTME: The default layout: a container with the brand and page heading, or the bare page when no_container.
+%# ABOUTME: Head, brand and footer come from the host tenant's brand (templates/brand/).
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <title><%= title || 'Tiny Art Empire' %></title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
@@ -15,6 +16,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => title %>
 
     <meta name="csrf-token" content="<%= csrf_token %>">
     <%= content 'head' %>
@@ -34,13 +36,15 @@
     <% } else { %>
         <div class="container">
             <header class="mb-8">
-                <h1><%= title || 'Registry' %></h1>
+                <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
+                <h1><%= title || brand->{display_name} %></h1>
             </header>
             <main>
                 <%= content %>
             </main>
         </div>
     <% } %>
+    <%= include 'brand/_footer' %>
 
     <script>
         // Inject CSRF token as a hidden field into every HTML form on this page.

@@ -1,10 +1,11 @@
 % layout 'default';
-% title 'Tiny Art Empire - Streamline Your Art Teaching Business';
+% my $name = brand->{display_name};
+% title "$name - Streamline Your Art Teaching Business";
 % stash no_container => 1;
 
 % content_for 'head' => begin
   <!-- SEO Meta Tags -->
-  <meta name="description" content="Build your Tiny Art Empire. Manage enrollment, payments, scheduling, and attendance for your after-school art programs so you can get back to the studio.">
+  <meta name="description" content="Build your <%= $name %>. Manage enrollment, payments, scheduling, and attendance for your after-school art programs so you can get back to the studio.">
   <meta name="keywords" content="after-school art programs, art teaching business, ceramics classes, pottery workshops, art education, enrollment management, NCECA, program management">
   <meta name="robots" content="index, follow">
   <meta name="language" content="en-US">
@@ -13,17 +14,17 @@
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="<%= url_for('/')->to_abs %>">
-  <meta property="og:title" content="Tiny Art Empire - Streamline Your Art Teaching Business">
+  <meta property="og:title" content="<%= $name %> - Streamline Your Art Teaching Business">
   <meta property="og:description" content="You're an artist who wants to teach. Streamline the business so you can focus more time on the art.">
   <meta property="og:image" content="<%= url_for('/images/social-preview.png')->to_abs %>">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:site_name" content="Tiny Art Empire">
+  <meta property="og:site_name" content="<%= $name %>">
 
   <!-- Twitter -->
   <meta property="twitter:card" content="summary_large_image">
   <meta property="twitter:url" content="<%= url_for('/')->to_abs %>">
-  <meta property="twitter:title" content="Tiny Art Empire - More Studio Time, Less Paperwork">
+  <meta property="twitter:title" content="<%= $name %> - More Studio Time, Less Paperwork">
   <meta property="twitter:description" content="Manage enrollment, payments, and attendance for your art programs. Built for working artists.">
   <meta property="twitter:image" content="<%= url_for('/images/social-preview.png')->to_abs %>">
 
@@ -37,7 +38,7 @@
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    "name": "Tiny Art Empire",
+    "name": <%== Mojo::JSON::to_json($name) %>,
     "description": "Program management software for art educators running after-school programs",
     "url": "<%= url_for('/')->to_abs %>",
     "applicationCategory": "BusinessApplication",
@@ -75,7 +76,7 @@
 
   <!-- Navigation -->
   <nav class="landing-nav">
-    <div class="landing-logo">Tiny Art Empire</div>
+    <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
     <button class="landing-theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
       <span id="landing-theme-icon">&#x1F319;</span>
     </button>
@@ -83,14 +84,14 @@
 
   <!-- Hero Section -->
   <section class="landing-hero" role="banner" aria-labelledby="hero-title">
-    <h1 id="hero-title">Build Your Tiny Art Empire</h1>
+    <h1 id="hero-title">Build Your <%= $name %></h1>
     <p class="landing-hero-subtitle">
       You're an artist who wants to teach. Streamline the business -- enrollment,
       payments, scheduling, attendance -- so you can focus more time on the art.
     </p>
     <div class="landing-cta-container">
       <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button" data-variant="success">
-        Start Your Tiny Art Empire
+        Start Your <%= $name %>
       </a>
     </div>
     <p class="landing-trial-info">Free to start &#x2022; We only earn when you do &#x2022; Setup in 5 minutes</p>
@@ -100,7 +101,7 @@
   <section style="padding: 2rem; text-align: center;">
     <div style="max-width: 500px; margin: 0 auto;">
       <img src="<%= static_url %>/images/product-screenshot.png"
-           alt="Tiny Art Empire signup - set up your art teaching business in minutes"
+           alt="<%= $name %> signup - set up your art teaching business in minutes"
            style="width: 100%; border-radius: 16px; box-shadow: 0 20px 60px rgba(157, 78, 221, 0.3); border: 2px solid var(--landing-glow-color);"
            loading="lazy">
       <p style="margin-top: 1rem; font-size: 0.95rem; color: var(--landing-text-secondary); font-style: italic;">
@@ -112,7 +113,7 @@
   <!-- Features Section -->
   <section id="features" class="landing-features" role="main" aria-labelledby="features-title">
     <div class="landing-features-container">
-      <h2 id="features-title">What Tiny Art Empire Handles For You</h2>
+      <h2 id="features-title">What <%= $name %> Handles For You</h2>
       <div class="landing-features-grid">
         <article class="landing-feature-card">
           <span class="landing-feature-icon" aria-hidden="true">&#x1F4CB;</span>
@@ -157,12 +158,12 @@
       <p style="max-width: 700px; margin: 0 auto 2rem; font-size: 1.25rem; line-height: 1.8; color: var(--landing-text-secondary);">
         You got into teaching art because you love it. But the business side --
         enrollment spreadsheets, payment reminders, attendance tracking -- eats
-        into your studio time. Tiny Art Empire handles all of that so you can
+        into your studio time. <%= $name %> handles all of that so you can
         get back to making art.
       </p>
       <div class="landing-cta-container">
         <a href="<%= url_for('workflow_start', workflow => 'tenant-signup') %>" class="landing-cta-button" data-variant="success">
-          Start Your Tiny Art Empire
+          Start Your <%= $name %>
         </a>
       </div>
     </div>
