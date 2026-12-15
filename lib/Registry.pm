@@ -30,6 +30,7 @@ class Registry :isa(Mojolicious) {
     our $VERSION = v0.001;
     use Sys::Hostname            qw( hostname );
     use Mojo::Util               qw( steady_time );
+    use Registry::Guard          qw( guarded );
     use YAML::XS                 qw(Load);
     use Registry::Utility::Logger;
     use Registry::DAO::Entitlement;
@@ -814,103 +815,86 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Helper: require an authenticated session AND one of the given roles.
-        # Calls require_auth first, then checks the user's role in the current
-        # tenant -- their membership's, not the global user_type (ADR 005,
-        # ruling 4) -- against allowed roles.
-        # Sends 403 to wrong-role browser requests; 403 JSON to API clients.
+        # Who is asking, as the guard predicates read it: the signed-in user
+        # (or undef), their role in this request's tenant, and that tenant's
+        # slug. See Registry::Guard.
+        $self->helper(
+            requester => sub ($c) {
+                my $user = $c->stash('current_user');
+                return {
+                    user   => ref $user ? $user : undef,
+                    role   => ref $user ? $c->tenant_role : undef,
+                    tenant => $c->tenant,
+                };
+            }
+        );
+
+        # The guard predicates, asked for this request's requester unless one
+        # is passed. They answer 1 or 0 and never render.
+        $self->helper( allows => sub ( $c, $name, $requester = $c->requester ) {
+            return Registry::Guard::predicate($name)->( $c->dao('registry')->db, $requester );
+        } );
+        $self->helper( has_role => sub ( $c, @roles ) {
+            return Registry::Guard::has_role( $c->dao('registry')->db, $c->requester, @roles );
+        } );
+        $self->helper( is_platform_admin   => sub ($c) { $c->allows('platform_admin') } );
+        $self->helper( is_operator         => sub ($c) { $c->allows('operator') } );
+        $self->helper( request_on_platform => sub ($c) { $c->allows('request_on_platform') } );
+
+        # The refusal every guard renders for a signed-in requester it does not
+        # admit: 403, as JSON to a JSON or XHR client, plain Forbidden otherwise.
+        # 403 rather than 404 on the platform's screens too: hiding a route from
+        # a signed-in tenant admin buys nothing, since they can read the same
+        # refusal from the status code either way. Returns 0.
+        $self->helper(
+            render_forbidden => sub ($c) {
+                if (   $c->req->headers->header('X-Requested-With')
+                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
+                {
+                    $c->render( json => { error => 'Forbidden' }, status => 403 );
+                }
+                else {
+                    $c->render( text => 'Forbidden', status => 403 );
+                }
+                return 0;
+            }
+        );
+
+        # The rendering wrapper around the named guard $name: sign-in first
+        # (require_auth), then the predicate, rendering the refusal on false.
+        # An unknown name dies rather than admits. guarded('name') is this as
+        # an `under` callback.
+        $self->helper(
+            require_guard => sub ( $c, $name ) {
+                my $predicate = Registry::Guard::predicate($name);
+                return 0 unless $c->require_auth;
+                return 1 if $predicate->( $c->dao('registry')->db, $c->requester );
+                return $c->render_forbidden;
+            }
+        );
+
+        # require_auth, then one of the given roles in the current tenant --
+        # the membership's, not the global user_type (ADR 005, ruling 4).
         $self->helper(
             require_role => sub ( $c, @allowed_roles ) {
                 return 0 unless $c->require_auth;
-
-                my $user_role = $c->tenant_role // '';
-
-                for my $allowed (@allowed_roles) {
-                    return 1 if $user_role eq $allowed;
-                }
-
-                # Wrong role - send 403
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render(
-                        json   => { error => 'Forbidden' },
-                        status => 403
-                    );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
+                return 1 if $c->has_role(@allowed_roles);
+                return $c->render_forbidden;
             }
         );
 
-        # Helper: is this Alex?
-        #
-        # #426's blocker: the app could ask "what role does this user have in
-        # this tenant" and could not ask "is this the platform's owner". Those
-        # are different questions and the second had no answer, which is why
-        # there is no platform surface at all -- nothing could be put behind
-        # anything.
-        #
-        # Deliberately not a user_type. check_user_type caps that column at
-        # parent/student/staff/admin, and Morgan running a studio is every bit
-        # as much an 'admin' as Alex; what distinguishes them is membership of
-        # the platform tenant with the admin role. See
-        # Registry::DAO::Tenant::is_platform_admin.
-        $self->helper(
-            require_platform_admin => sub ($c) {
-                return 0 unless $c->require_auth;
+        # Is this Alex? Membership of the platform tenant with the admin role,
+        # not a user_type: Morgan running a tenant is every bit as much an
+        # 'admin' as Alex. See Registry::DAO::Tenant::is_platform_admin.
+        $self->helper( require_platform_admin => sub ($c) { $c->require_guard('platform_admin') } );
 
-                my $user = $c->stash('current_user');
-                require Registry::DAO::Tenant;
-                return 1 if Registry::DAO::Tenant->is_platform_admin(
-                    $c->dao->db, ref $user ? $user->{id} : undef );
-
-                # 403 rather than 404: hiding the route from a signed-in tenant
-                # admin buys nothing -- they can read the same refusal from the
-                # status code either way -- and a plain Forbidden is what
-                # require_role already answers, so the two surfaces agree.
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render( json => { error => 'Forbidden' }, status => 403 );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
-            }
-        );
-
-        # Helper: may this user use the operator right?
-        #
-        # The surfaces that cross tenants -- the job queue, every tenant's
-        # arguments included, and the cross-tenant revenue view -- are one
-        # resource held by a tenant like any other, and usable by that
-        # tenant's admins. Asked of the data, never of the platform's slug or
-        # id, so removing the platform's holding refuses even Alex. See
-        # Registry::DAO::Tenant::admin_of_holder.
-        $self->helper(
-            require_operator => sub ($c) {
-                return 0 unless $c->require_auth;
-
-                my $user = $c->stash('current_user');
-                require Registry::DAO::Tenant;
-                return 1 if Registry::DAO::Tenant->admin_of_holder(
-                    $c->dao->db, ref $user ? $user->{id} : undef, 'operator' );
-
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render( json => { error => 'Forbidden' }, status => 403 );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
-            }
-        );
+        # May this user use the operator right? The surfaces that cross tenants
+        # -- the job queue, every tenant's arguments included, and the
+        # cross-tenant revenue view -- are one resource held by a tenant like
+        # any other, usable by that tenant's admins. Asked of the data, never of
+        # the platform's slug or id, so removing the platform's holding refuses
+        # even Alex. See Registry::DAO::Tenant::admin_of_holder.
+        $self->helper( require_operator => sub ($c) { $c->require_guard('operator') } );
 
         # Who the request's run is for, on the meter and for can_run's audience: the signed-in user's role in
         # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
@@ -991,17 +975,7 @@ class Registry :isa(Mojolicious) {
                     return 0 if $roles && @$roles && !$c->require_role(@$roles);
                     undef $workflow unless $roles && @$roles;
                 }
-                unless ($workflow) {
-                    if (   $c->req->headers->header('X-Requested-With')
-                        || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                    {
-                        $c->render( json => { error => 'Forbidden' }, status => 403 );
-                    }
-                    else {
-                        $c->render( text => 'Forbidden', status => 403 );
-                    }
-                    return 0;
-                }
+                return $c->render_forbidden unless $workflow;
 
                 my ( $right, $why ) = eval {
                     my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } )
@@ -1281,10 +1255,8 @@ class Registry :isa(Mojolicious) {
 
         my $r = $self->routes;
 
-        # Teacher routes: requires staff or admin role (staff and admin can also access)
-        my $teacher = $r->under('/teacher')->to(
-            cb => sub ($c) { $c->require_role( 'staff', 'admin' ) }
-        );
+        # Teacher routes: staff and admin.
+        my $teacher = $r->under('/teacher')->to( cb => guarded('admin_or_staff') );
         $teacher->get('/')->to('teacher_dashboard#dashboard')->name('teacher_dashboard');
         $teacher->get('/dashboard')->to('teacher_dashboard#dashboard');
         $teacher->get('/attendance/:event_id')->to('teacher_dashboard#attendance')->name('teacher_attendance');
@@ -1292,9 +1264,7 @@ class Registry :isa(Mojolicious) {
 
         # Parent Dashboard routes: requires parent role
         # Must be declared before workflow routes to avoid conflicts
-        my $parent = $r->under('/parent')->to(
-            cb => sub ($c) { $c->require_role( 'parent', 'admin', 'staff' ) }
-        );
+        my $parent = $r->under('/parent')->to( cb => guarded('parent_admin_staff') );
         $parent->get('/dashboard')->to('parent_dashboard#index')->name('parent_dashboard');
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
@@ -1302,9 +1272,7 @@ class Registry :isa(Mojolicious) {
 
         # Admin Dashboard routes: requires admin or staff role
         # Must be declared before workflow routes to avoid conflicts
-        my $admin = $r->under('/admin')->to(
-            cb => sub ($c) { $c->require_role( 'admin', 'staff' ) }
-        );
+        my $admin = $r->under('/admin')->to( cb => guarded('admin_or_staff') );
         $admin->get('/dashboard')->to('workflows#index' => { workflow => 'admin-dashboard' })->name('admin_dashboard');
         $admin->get('/dashboard/program_overview')->to('admin_dashboard#program_overview')->name('admin_dashboard_program_overview');
         $admin->get('/dashboard/todays_events')->to('admin_dashboard#todays_events')->name('admin_dashboard_todays_events');
@@ -1355,8 +1323,7 @@ class Registry :isa(Mojolicious) {
         # Under its own `under` rather than $admin_only: that group asks
         # require_role('admin'), which Morgan satisfies -- and these are the
         # platform's screens, not a tenant admin's to read.
-        my $platform = $r->under('/platform')->to(
-            cb => sub ($c) { $c->require_platform_admin } );
+        my $platform = $r->under('/platform')->to( cb => guarded('platform_admin') );
         $platform->get('/')->to( cb => sub ($c) {
             $c->redirect_to('/platform/tenants');
         } )->name('platform_index');
@@ -1365,8 +1332,7 @@ class Registry :isa(Mojolicious) {
         # than platform-admin-ness: a sibling `under` on the same prefix, not
         # one nested inside $platform, because the right belongs to whichever
         # tenant holds it and its admins need not be the platform's.
-        my $operator = $r->under('/platform')->to(
-            cb => sub ($c) { $c->require_operator } );
+        my $operator = $r->under('/platform')->to( cb => guarded('operator') );
 
         # Minion's own dashboard. #426's first step, and the cheapest: the job
         # queue is the answer to "is the automation running" and it was
@@ -1503,9 +1469,7 @@ class Registry :isa(Mojolicious) {
         # Domain management routes: admin-only (staff cannot access)
         # This is a separate under() group from $admin so that staff cannot reach
         # these routes even though staff can reach other /admin/* routes.
-        my $admin_only = $r->under('/admin')->to(
-            cb => sub ($c) { $c->require_role('admin') }
-        );
+        my $admin_only = $r->under('/admin')->to( cb => guarded('admin') );
         # Stripe Connect onboarding: admin-only, like domains. It decides where
         # the money lands and it is the tenant's own Stripe identity, so staff
         # who can otherwise reach /admin/* do not get to start or change it.
@@ -1567,19 +1531,24 @@ class Registry :isa(Mojolicious) {
         # Tenant signup validation routes
         $r->post('/tenant-signup/validate-subdomain')->to('workflows#validate_subdomain')->name('tenant_signup.validate_subdomain');
 
-        # Message routes -- must be declared before the /:workflow catch-all
-        $r->get('/messages')->to('messages#index')->name('messages_index');
-        $r->post('/messages')->to('messages#create')->name('messages_create');
-        $r->get('/messages/preview_recipients')->to('messages#preview_recipients')->name('messages_preview_recipients');
-        $r->get('/messages/unread_count')->to('messages#unread_count')->name('messages_unread_count');
-        $r->get('/messages/:id')->to('messages#show')->name('messages_show');
-        $r->post('/messages/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
-        $r->post('/messages/:id/cancel')->to('messages#cancel')->name('messages_cancel');
+        # Message routes -- must be declared before the /:workflow catch-all.
+        # The guard admits the roles the controller serves at all; each action
+        # still checks which of them it serves.
+        my $messages = $r->under('/messages')->to( cb => guarded('message_center') );
+        $messages->get('/')->to('messages#index')->name('messages_index');
+        $messages->post('/')->to('messages#create')->name('messages_create');
+        $messages->get('/preview_recipients')->to('messages#preview_recipients')->name('messages_preview_recipients');
+        $messages->get('/unread_count')->to('messages#unread_count')->name('messages_unread_count');
+        $messages->get('/:id')->to('messages#show')->name('messages_show');
+        $messages->post('/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
+        $messages->post('/:id/cancel')->to('messages#cancel')->name('messages_cancel');
 
         # Waitlist routes -- must be declared before the /:workflow catch-all
         # /waitlist/status must be declared before /waitlist/:id, or the literal
         # is captured as an :id and cast to a uuid.
-        $r->get('/waitlist/status')->to('waitlist#parent_status')->name('waitlist_status');
+        # Any signed-in user's own entries, as the controller serves them.
+        $r->under('/waitlist/status')->to( cb => guarded('signed_in') )
+          ->get('/')->to('waitlist#parent_status')->name('waitlist_status');
         $r->get('/waitlist/:id')->to('waitlist#show')->name('waitlist_show');
         $r->post('/waitlist/:id/accept')->to('waitlist#accept')->name('waitlist_accept');
         $r->post('/waitlist/:id/decline')->to('waitlist#decline')->name('waitlist_decline');
