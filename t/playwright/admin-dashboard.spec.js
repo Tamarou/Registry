@@ -2,6 +2,7 @@
 // ABOUTME: Covers the program overview with its seats and revenue, the approval queue, and the HTMX sections.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 // Run tests serially to share state.
@@ -41,7 +42,7 @@ async function loginWithToken(page, token) {
 // Admin Dashboard Tests
 // ===========================================================================
 test.describe('Admin dashboard', () => {
-  test('dashboard renders with program overview section', async ({ registryPage, testDB }) => {
+  test('dashboard renders with program overview section', async ({ registryPage, testDB }, testInfo) => {
     const data = seedAdminData(testDB);
     await loginWithToken(registryPage, data.token);
 
@@ -49,6 +50,7 @@ test.describe('Admin dashboard', () => {
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
 
     // Dashboard should show some content
     const bodyText = await registryPage.locator('body').textContent();
@@ -56,7 +58,7 @@ test.describe('Admin dashboard', () => {
   });
 
   // The numbers the dashboard exists to show, against what the seed paid and booked.
-  test('the dashboard shows the seeded session, its seat and what it took', async ({ registryPage, testDB }) => {
+  test('the dashboard shows the seeded session, its seat and what it took', async ({ registryPage, testDB }, testInfo) => {
     const data = seedAdminData(testDB);
     await loginWithToken(registryPage, data.token);
 
@@ -67,9 +69,10 @@ test.describe('Admin dashboard', () => {
     await expect(row, 'the session is listed under its program').toBeVisible({ timeout: 15000 });
     await expect(row, 'with the seat held').toContainText('1/16 held');
     await expect(row.locator('.session-revenue'), 'and what it was paid, in its currency').toHaveText('USD 300.00');
+    await captureScreens(registryPage, 'admin-dashboard/session-seats-and-revenue', testInfo);
   });
 
-  test('a pending request is in the approval queue and links to its decision', async ({ registryPage, testDB }) => {
+  test('a pending request is in the approval queue and links to its decision', async ({ registryPage, testDB }, testInfo) => {
     const data = seedAdminData(testDB);
     await loginWithToken(registryPage, data.token);
 
@@ -82,6 +85,7 @@ test.describe('Admin dashboard', () => {
       .toContainText(data.child_name);
     await expect(queue.locator(`a[href="/entitlement-decision?request_id=${data.request_id}"]`),
       'with the link that opens it for a decision').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/approval-queue', testInfo);
   });
 
   test('HTMX program overview endpoint loads', async ({ registryPage, testDB }) => {
@@ -125,7 +129,7 @@ test.describe('Admin dashboard', () => {
       'at least one panel fetches a section').toBeTruthy();
   });
 
-  test('unauthenticated access redirects to login', async ({ registryPage, testDB }) => {
+  test('unauthenticated access redirects to login', async ({ registryPage, testDB }, testInfo) => {
     seedAdminData(testDB);
 
     // Access without login
@@ -138,5 +142,6 @@ test.describe('Admin dashboard', () => {
     // served, so that is the assertion.
     await expect(registryPage.locator('nav.dashboard-nav')).toHaveCount(0);
     await expect(registryPage).not.toHaveTitle(/Admin Dashboard/);
+    await captureScreens(registryPage, 'auth/admin-dashboard-unauthenticated-redirect', testInfo);
   });
 });

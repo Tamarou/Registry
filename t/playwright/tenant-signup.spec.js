@@ -2,6 +2,7 @@
 // ABOUTME: Covers landing, profile with subdomain validation, team, review-and-create, and completion.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 
 // Run tests serially -- each test builds on the prior step.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -10,7 +11,7 @@ test.describe.configure({ mode: 'serial', timeout: 120000 });
 // 1. Landing page
 // ===========================================================================
 test.describe('Tenant signup workflow', () => {
-  test('landing page renders with begin button', async ({ registryPage, testDB }) => {
+  test('landing page renders with begin button', async ({ registryPage, testDB }, testInfo) => {
     await registryPage.goto('/tenant-signup');
     await registryPage.waitForLoadState('networkidle');
 
@@ -22,12 +23,13 @@ test.describe('Tenant signup workflow', () => {
     // Has a begin/start/continue button
     const submitBtn = registryPage.locator('button[type="submit"], a:has-text("Begin"), a:has-text("Start")');
     await expect(submitBtn.first()).toBeVisible();
+    await captureScreens(registryPage, 'tenant-signup/landing', testInfo);
   });
 
   // ===========================================================================
   // 2. Profile step with subdomain validation
   // ===========================================================================
-  test('profile step accepts organization name and shows subdomain preview', async ({ registryPage, testDB }) => {
+  test('profile step accepts organization name and shows subdomain preview', async ({ registryPage, testDB }, testInfo) => {
     // Navigate to tenant-signup and start the workflow
     await registryPage.goto('/tenant-signup');
     await registryPage.click('button[type="submit"]');
@@ -61,6 +63,8 @@ test.describe('Tenant signup workflow', () => {
     await expect(subdomainPreview.first(), 'and shows the address derived from the name')
       .toContainText(/super_awesome/i);
 
+    await captureScreens(registryPage, 'tenant-signup/profile-subdomain-preview', testInfo);
+
     // Billing email field
     const emailInput = registryPage.locator('input[name="billing_email"]');
     await expect(emailInput).toBeVisible();
@@ -78,7 +82,7 @@ test.describe('Tenant signup workflow', () => {
   // ===========================================================================
   // 3. The review page lists the published plan, preselected
   // ===========================================================================
-  test('review step lists the published plan, preselected', async ({ registryPage, testDB }) => {
+  test('review step lists the published plan, preselected', async ({ registryPage, testDB }, testInfo) => {
     // Start workflow and advance through profile
     await registryPage.goto('/tenant-signup');
     await registryPage.click('button[type="submit"]');
@@ -92,6 +96,7 @@ test.describe('Tenant signup workflow', () => {
     // Users step
     const adminName = registryPage.locator('input[name="admin_name"]');
     if (await adminName.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await captureScreens(registryPage, 'tenant-signup/users', testInfo);
       await registryPage.fill('input[name="admin_name"]', 'Jordan Owner');
       await registryPage.fill('input[name="admin_email"]', 'jordan@pottery.com');
       await registryPage.fill('input[name="admin_username"]', 'jordan.owner');
@@ -110,6 +115,7 @@ test.describe('Tenant signup workflow', () => {
     await expect(registryPage.locator('input[name="offer_version"]:checked')).toHaveCount(1);
     // The page must not promise a trial: Solo is free and stays free.
     expect(bodyText).not.toMatch(/free trial/i);
+    await captureScreens(registryPage, 'tenant-signup/review', testInfo);
   });
 
   // ===========================================================================
@@ -147,7 +153,7 @@ test.describe('Tenant signup workflow', () => {
   // ===========================================================================
   // 5. Review is the last page before completion
   // ===========================================================================
-  test('accepting terms on review goes straight to completion', async ({ registryPage, testDB }) => {
+  test('accepting terms on review goes straight to completion', async ({ registryPage, testDB }, testInfo) => {
     await registryPage.goto('/tenant-signup');
     await registryPage.click('button[type="submit"]');
     await registryPage.waitForLoadState('networkidle');
@@ -182,6 +188,7 @@ test.describe('Tenant signup workflow', () => {
     expect(registryPage.url()).toContain('/complete');
     const bodyText = await registryPage.locator('body').textContent();
     expect(bodyText).toMatch(/your studio is live/i);
+    await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
     expect(bodyText).not.toMatch(/free trial/i);
   });
 

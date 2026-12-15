@@ -40,7 +40,12 @@ module.exports = defineConfig({
       // playwright.deploy.config.js -- never the PR e2e gate, or every PR goes
       // red whenever prod is unhealthy.
       testIgnore: 'deploy-validation.spec.js',
-      use: { ...devices['Desktop Chrome'] },
+      // PW_CHROMIUM_PATH runs on a machine whose Chromium is not the one this
+      // Playwright version downloads (a sandbox with a preinstalled browser).
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(process.env.PW_CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } } : {}),
+      },
     },
     {
       name: 'firefox',

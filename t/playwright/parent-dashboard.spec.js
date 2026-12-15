@@ -2,6 +2,7 @@
 // ABOUTME: Seeds PriceOps bookings (not the old enrollments) and checks another family's child never shows.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execFileSync } = require('child_process');
 
 // Run tests serially to share a single test database instance.
@@ -26,7 +27,7 @@ async function loginWithToken(page, token) {
 }
 
 test.describe('Parent dashboard', () => {
-  test('shows each child with its booking and its place in line', async ({ registryPage, testDB }) => {
+  test('shows each child with its booking and its place in line', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDashboardData(testDB);
     await loginWithToken(registryPage, data.token);
     await registryPage.goto('/parent/dashboard');
@@ -41,9 +42,10 @@ test.describe('Parent dashboard', () => {
     await expect(body).toContainText('number 1 in line');
     await expect(body).not.toContainText(data.stranger.child);
     await expect(body).not.toContainText(data.stranger.session);
+    await captureScreens(registryPage, 'parent-dashboard/children-bookings-waitlist', testInfo);
   });
 
-  test('Drop and Transfer start the entitlement workflows on the booking', async ({ registryPage, testDB }) => {
+  test('Drop and Transfer start the entitlement workflows on the booking', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDashboardData(testDB);
     await loginWithToken(registryPage, data.token);
     await registryPage.goto('/parent/dashboard');
@@ -56,10 +58,11 @@ test.describe('Parent dashboard', () => {
 
     await expect(registryPage).toHaveURL(/\/entitlement-refund\?entitlement_id=[0-9a-f-]{36}$/);
     await expect(registryPage.locator('#workflow-content form')).toBeVisible();
+    await captureScreens(registryPage, 'entitlement-refund/refund-terms', testInfo);
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
   });
 
-  test('shows unread messages count', async ({ registryPage, testDB }) => {
+  test('shows unread messages count', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDashboardData(testDB);
     await loginWithToken(registryPage, data.token);
     await registryPage.goto('/parent/dashboard');
@@ -69,6 +72,7 @@ test.describe('Parent dashboard', () => {
     const messagesLink = registryPage.locator('a[href="/messages"]').first();
     await expect(messagesLink, 'the dashboard links to messages').toBeVisible();
     await expect(messagesLink, 'and shows the unread count on it').toContainText('1 unread');
+    await captureScreens(registryPage, 'parent-dashboard/unread-messages', testInfo);
   });
 
   test('another family never sees this one', async ({ registryPage, testDB }) => {

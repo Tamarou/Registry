@@ -2,6 +2,7 @@
 // ABOUTME: Tests parent dashboard drop/change buttons and the admin approval queue and its decision.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 // Run tests serially.
@@ -41,7 +42,7 @@ async function loginWithToken(page, token) {
 // Parent dashboard has drop/transfer actions
 // ===========================================================================
 test.describe('Drop and transfer from parent dashboard', () => {
-  test('parent dashboard shows the booked child with action options', async ({ registryPage, testDB }) => {
+  test('parent dashboard shows the booked child with action options', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -51,13 +52,14 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(data.child_name);
     await expect(registryPage.locator('body')).toContainText(data.session_name);
+    await captureScreens(registryPage, 'parent-dashboard/booked-child-actions', testInfo);
   });
 
   // Pressed from the dashboard, which is the only way in that exists: the Drop
   // link carries the booking's entitlement_id, and the choosing step completes
   // on arrival, leaving the parent at the refund terms. The offer's policy is
   // "no refunds", so asking ends at the done page saying so.
-  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }) => {
+  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -74,6 +76,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body'), "the offer's refund terms are shown")
       .toContainText(/all sales are final/i);
+    await captureScreens(registryPage, 'entitlement-refund/refund-terms', testInfo);
 
     const ask = registryPage.locator('#workflow-content form button[type="submit"]').first();
     await expect(ask, 'the terms offer a way to ask').toBeVisible({ timeout: 10000 });
@@ -83,9 +86,10 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body'), 'and the answer is the policy\'s')
       .toContainText(/all sales are final: it gives no refunds/i);
+    await captureScreens(registryPage, 'entitlement-refund/done-no-refund', testInfo);
   });
 
-  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }) => {
+  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -104,6 +108,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
       .toHaveURL(new RegExp(`/entitlement-change\\?entitlement_id=${data.entitlement_id}`));
     await expect(registryPage.locator('#workflow-content'), 'and it is at the choose-a-place step')
       .toContainText(/Move to|There is no other place with room for this booking/);
+    await captureScreens(registryPage, 'entitlement-change/choose-a-place', testInfo);
   });
 });
 
@@ -111,7 +116,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
 // Admin approval: one queue, one decision workflow
 // ===========================================================================
 test.describe('Admin approval', () => {
-  test('admin can view the dashboard', async ({ registryPage, testDB }) => {
+  test('admin can view the dashboard', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.admin_token);
 
@@ -123,9 +128,10 @@ test.describe('Admin approval', () => {
     // Admin dashboard should render
     const bodyText = await registryPage.locator('body').textContent();
     expect(bodyText).toMatch(/dashboard|admin|overview/i);
+    await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
   });
 
-  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }) => {
+  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB, 'pending-request');
     await loginWithToken(registryPage, data.admin_token);
 
@@ -136,6 +142,7 @@ test.describe('Admin approval', () => {
     const row = registryPage.locator(`tr[data-request-id="${data.request_id}"]`);
     await expect(row, 'the request is queued for a decision').toBeVisible({ timeout: 10000 });
     await expect(row).toContainText(data.child_name);
+    await captureScreens(registryPage, 'admin-dashboard/pending-requests', testInfo);
 
     // Opening the link decides nothing; the decision workflow offers the choice.
     await row.getByRole('link', { name: /Approve or decline/ }).click();
@@ -146,6 +153,7 @@ test.describe('Admin approval', () => {
       .toContainText(/Approve/);
     await expect(registryPage.locator('#workflow-content'), 'or decline it')
       .toContainText(/Decline/);
+    await captureScreens(registryPage, 'entitlement-decision/decide', testInfo);
   });
 });
 
@@ -153,7 +161,7 @@ test.describe('Admin approval', () => {
 // Transfer workflow pages
 // ===========================================================================
 test.describe('Transfer request', () => {
-  test('change workflow page lists the parent\'s booking', async ({ registryPage, testDB }) => {
+  test('change workflow page lists the parent\'s booking', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -163,5 +171,6 @@ test.describe('Transfer request', () => {
     // The chooser lists the parent's own bookings.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText(data.session_name);
+    await captureScreens(registryPage, 'entitlement-change/list-bookings', testInfo);
   });
 });

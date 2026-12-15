@@ -1,6 +1,7 @@
 // ABOUTME: Jordan's user journey: running the business day from the admin dashboard.
 // ABOUTME: Every assertion is about what the screen offers him, not what the route returns.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 const { loginToken, loginWithToken, queryJson } = require('./journey_helpers');
 
@@ -30,31 +31,34 @@ test.describe('Jordan: running the business day', () => {
 
   // What he opens the dashboard to find out. Asserting the page renders proves
   // the route works; asserting his program is on it proves the dashboard does.
-  test('the dashboard tells him what is happening today', async ({ registryPage, testDB }) => {
+  test('the dashboard tells him what is happening today', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     await registryPage.goto('/admin/dashboard');
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
+    await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
 
     // The seed's studio is in America/New_York: ask for its today, not the machine's.
     const studioToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     await registryPage.goto(`/admin/dashboard/todays_events?date=${studioToday}`);
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).toContainText(data.session_name);
+    await captureScreens(registryPage, 'admin-dashboard/todays-events', testInfo);
   });
 
   // The queue has to fill and empty. Only checking that it fills proves half a
   // feature: a list that never empties is as useless as one that never fills.
   // The seed leaves a refund request waiting, raised by the parent out of band --
   // this is Jordan's journey, not hers.
-  test('a request reaches his queue, links to its decision, and leaves once decided', async ({ registryPage, testDB }) => {
+  test('a request reaches his queue, links to its decision, and leaves once decided', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     await registryPage.goto('/admin/dashboard/pending_requests');
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body'), 'the queue fills')
       .toContainText(data.child_name);
+    await captureScreens(registryPage, 'admin-dashboard/pending-requests', testInfo);
     await expect(
       registryPage.locator(`a[href="/entitlement-decision?request_id=${data.request_id}"]`),
       'and each request links to the workflow that decides it'
@@ -84,7 +88,7 @@ test.describe('Jordan: running the business day', () => {
   // The row is read back rather than the page re-read, because the form is
   // hx-swap="none" -- after the click the screen looks identical, which is
   // #181.
-  test('he can take a program off sale and put it back', async ({ registryPage, testDB }) => {
+  test('he can take a program off sale and put it back', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     const statusOf = () => queryJson(
@@ -105,6 +109,7 @@ test.describe('Jordan: running the business day', () => {
 
     const unpublish = card.locator('form.publish-toggle').getByRole('button', { name: /unpublish/i });
     await expect(unpublish, 'and offers a way to take it off sale').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/program-card-published', testInfo);
     await unpublish.click();
     await expect.poll(statusOf, { timeout: 10000 }).toBe('draft');
 
@@ -116,6 +121,7 @@ test.describe('Jordan: running the business day', () => {
       .toHaveText(/draft/i, { timeout: 10000 });
     const publish = card.locator('form.publish-toggle').getByRole('button', { name: /^publish$/i });
     await expect(publish, 'and the button now offers the opposite action').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/program-card-draft', testInfo);
 
     // Reloaded anyway, to prove the row and the database agree rather than
     // only the card having been rewritten; then put back.
@@ -132,7 +138,7 @@ test.describe('Jordan: running the business day', () => {
   // gate from #366 seen from the owner's chair rather than the parent's --
   // the whole point of moving it to publish time was that Jordan finds out
   // here instead of a parent finding out at checkout.
-  test('he can take a session off sale, and a paid one stays off until it can be paid for', async ({ registryPage, testDB }) => {
+  test('he can take a session off sale, and a paid one stays off until it can be paid for', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     const statusOf = () => queryJson(
@@ -151,6 +157,7 @@ test.describe('Jordan: running the business day', () => {
 
     const unpublish = sessionRow.getByRole('button', { name: /unpublish/i });
     await expect(unpublish, 'and offers a way to take it off sale').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/session-row-published', testInfo);
     await unpublish.click();
     await expect.poll(statusOf, { timeout: 10000 }).toBe('draft');
 
@@ -179,5 +186,6 @@ test.describe('Jordan: running the business day', () => {
     await expect(feedback, 'the refusal reaches the screen').toBeVisible({ timeout: 10000 });
     await expect(feedback, 'and says what is actually wrong')
       .toContainText(/stripe connect/i);
+    await captureScreens(registryPage, 'admin-dashboard/publish-refused-stripe-connect', testInfo);
   });
 });

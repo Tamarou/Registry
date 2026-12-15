@@ -2,6 +2,7 @@
 // ABOUTME: The offer is a session-checkout run made for the payer; the waitlist page lets them accept it, decline it, or follow it.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execFileSync } = require('child_process');
 
 // Run tests serially to share a single test database instance.
@@ -25,7 +26,7 @@ async function loginWithToken(page, token) {
 }
 
 test.describe('Open a waitlist offer', () => {
-  test('the payer sees the held place and the offered line in the cart', async ({ registryPage, testDB }) => {
+  test('the payer sees the held place and the offered line in the cart', async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.payer_token);
 
@@ -44,22 +45,24 @@ test.describe('Open a waitlist offer', () => {
     const offered = registryPage.locator(`h3:text-is("${data.session_name}") + p`);
     await expect(offered).toHaveText('In your cart.');
     await expect(registryPage.locator('button:has-text("Continue")')).toBeVisible();
+    await captureScreens(registryPage, 'session-checkout/cart-waitlist-offer', testInfo);
   });
 });
 
 test.describe('Open someone else\'s waitlist offer', () => {
-  test('another signed-in parent gets a 404', async ({ registryPage, testDB }) => {
+  test('another signed-in parent gets a 404', async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.stranger_token);
 
     const response = await registryPage.goto(`/session-checkout/${data.run_id}/cart`);
     expect(response.status()).toBe(404);
+    await captureScreens(registryPage, 'session-checkout/offer-cart-not-found-404', testInfo);
     await expect(registryPage.locator('body')).not.toContainText(data.child_name);
   });
 });
 
 test.describe('Accept or decline a waitlist offer', () => {
-  test('the offer page shows both choices, and accept goes to the offer cart', async ({ registryPage, testDB }) => {
+  test('the offer page shows both choices, and accept goes to the offer cart', async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.payer_token);
     await registryPage.goto(`/waitlist/${data.waitlist_id}`);
@@ -70,6 +73,7 @@ test.describe('Accept or decline a waitlist offer', () => {
     await expect(registryPage.locator('body')).toContainText(data.child_name);
     await expect(registryPage.locator('body')).toContainText(/\(America\/New_York\)/);
     await expect(registryPage.locator('button:has-text("Decline")')).toBeVisible();
+    await captureScreens(registryPage, 'waitlist/offer', testInfo);
 
     await registryPage.click('button:has-text("Accept")');
     await registryPage.waitForLoadState('networkidle');
@@ -77,7 +81,7 @@ test.describe('Accept or decline a waitlist offer', () => {
     await expect(registryPage.locator('body')).toContainText('In your cart');
   });
 
-  test('decline gives the place up and says so', async ({ registryPage, testDB }) => {
+  test('decline gives the place up and says so', async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.payer_token);
     await registryPage.goto(`/waitlist/${data.waitlist_id}`);
@@ -88,16 +92,19 @@ test.describe('Accept or decline a waitlist offer', () => {
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('body')).toContainText('You have declined the offer');
+    await captureScreens(registryPage, 'waitlist/offer-declined', testInfo);
     // The entry has left the queue: the status page no longer lists the child.
     await registryPage.goto('/waitlist/status');
+    await captureScreens(registryPage, 'waitlist/status', testInfo);
     await expect(registryPage.locator('body')).not.toContainText(data.child_name);
   });
 
-  test('another signed-in parent gets a 404 for the entry', async ({ registryPage, testDB }) => {
+  test('another signed-in parent gets a 404 for the entry', async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.stranger_token);
     const response = await registryPage.goto(`/waitlist/${data.waitlist_id}`);
     expect(response.status()).toBe(404);
+    await captureScreens(registryPage, 'waitlist/entry-not-found-404', testInfo);
     await expect(registryPage.locator('body')).not.toContainText(data.child_name);
   });
 });

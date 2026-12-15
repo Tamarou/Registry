@@ -2,6 +2,7 @@
 // ABOUTME: Covers magic link login, email verification, logout, and login page structure
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 // ---------------------------------------------------------------------------
@@ -65,8 +66,10 @@ async function createUserWithMagicToken(testDB, opts = {}) {
 // 1. Login page structure
 // ===========================================================================
 test.describe('Login page structure', () => {
-  test('has email input form posted to /auth/magic/request', async ({ registryPage }) => {
+  test('has email input form posted to /auth/magic/request', async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/login');
+
+    await captureScreens(registryPage, 'auth/login', testInfo);
 
     // Page title and heading
     await expect(registryPage).toHaveTitle(/Sign In/i);
@@ -102,7 +105,7 @@ test.describe('Login page structure', () => {
 // 2. Magic link request -- confirmation page
 // ===========================================================================
 test.describe('Magic link request flow', () => {
-  test('submitting email shows check-your-email confirmation', async ({ registryPage, testDB }) => {
+  test('submitting email shows check-your-email confirmation', async ({ registryPage, testDB }, testInfo) => {
     // Create a real user so the controller sends an email (captured by the
     // Email::Sender::Transport::Test transport -- nothing actually goes out).
     const ts    = Date.now();
@@ -126,6 +129,7 @@ test.describe('Magic link request flow', () => {
     // Should land on the magic-link-sent page
     await expect(registryPage.locator('h1')).toContainText('Check Your Email');
     await expect(registryPage.locator('body')).toContainText('magic link');
+    await captureScreens(registryPage, 'auth/magic-link-sent', testInfo);
   });
 
   test('submitting unknown email still shows check-your-email (anti-enumeration)', async ({ registryPage }) => {
@@ -143,7 +147,7 @@ test.describe('Magic link request flow', () => {
 // 3. Magic link consumption -- successful login
 // ===========================================================================
 test.describe('Magic link consumption', () => {
-  test('valid token authenticates user and redirects to /', async ({ registryPage, testDB }) => {
+  test('valid token authenticates user and redirects to /', async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `valid_magic_${Date.now()}@example.com`,
       username: `valid_magic_user_${Date.now()}`,
@@ -152,6 +156,7 @@ test.describe('Magic link consumption', () => {
     await registryPage.goto(`/auth/magic/${plaintext}`);
     // New flow: GET renders a confirmation page, not a redirect
     await registryPage.waitForSelector('button[type="submit"]');
+    await captureScreens(registryPage, 'auth/magic-link-confirm', testInfo);
     await registryPage.click('button[type="submit"]');
     await registryPage.waitForLoadState('networkidle');
 
@@ -220,16 +225,17 @@ test.describe('Magic link consumption', () => {
 // 4. Invalid and expired magic links
 // ===========================================================================
 test.describe('Invalid magic links', () => {
-  test('completely invalid token shows error page', async ({ registryPage }) => {
+  test('completely invalid token shows error page', async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/magic/this_is_not_a_real_token_at_all');
 
     await expect(registryPage.locator('h1')).toContainText('Invalid Link');
     await expect(registryPage.locator('body')).toContainText('invalid');
     // Page should offer a link back to the login page
     await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
+    await captureScreens(registryPage, 'auth/magic-link-invalid', testInfo);
   });
 
-  test('already-consumed token shows already-used error', async ({ registryPage, testDB }) => {
+  test('already-consumed token shows already-used error', async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `consumed_magic_${Date.now()}@example.com`,
       username: `consumed_magic_${Date.now()}`,
@@ -247,6 +253,7 @@ test.describe('Invalid magic links', () => {
 
     await expect(registryPage.locator('h2')).toContainText('already signed in', { ignoreCase: true });
     await expect(registryPage.locator('body')).not.toContainText('Invalid Link');
+    await captureScreens(registryPage, 'auth/magic-link-already-used', testInfo);
   });
 });
 
@@ -254,7 +261,7 @@ test.describe('Invalid magic links', () => {
 // 5. Logout
 // ===========================================================================
 test.describe('Logout flow', () => {
-  test('logout clears session and redirects', async ({ registryPage, testDB }) => {
+  test('logout clears session and redirects', async ({ registryPage, testDB }, testInfo) => {
     // First authenticate via magic link using two-phase flow
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `logout_user_${Date.now()}@example.com`,
@@ -300,6 +307,7 @@ test.describe('Logout flow', () => {
     const afterLogout = await registryPage.goto('/admin/dashboard');
     // After logout, require_auth redirects browsers to /auth/login
     expect(afterLogout.url()).toContain('/auth/login');
+    await captureScreens(registryPage, 'auth/login-after-logout-redirect', testInfo);
   });
 });
 
@@ -307,7 +315,7 @@ test.describe('Logout flow', () => {
 // 6. Email verification
 // ===========================================================================
 test.describe('Email verification flow', () => {
-  test('valid verify_email token shows success message', async ({ registryPage, testDB }) => {
+  test('valid verify_email token shows success message', async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `verify_user_${Date.now()}@example.com`,
       username: `verify_user_${Date.now()}`,
@@ -318,15 +326,17 @@ test.describe('Email verification flow', () => {
 
     await expect(registryPage.locator('h2')).toContainText('Email Verified');
     await expect(registryPage.locator('body')).toContainText('confirmed');
+    await captureScreens(registryPage, 'auth/email-verified', testInfo);
     // Should offer a sign-in link
     await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
   });
 
-  test('invalid verification token shows failure message', async ({ registryPage }) => {
+  test('invalid verification token shows failure message', async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/verify-email/not_a_real_verify_token_123');
 
     await expect(registryPage.locator('h2')).toContainText('Verification Failed');
     await expect(registryPage.locator('body')).toContainText('invalid');
+    await captureScreens(registryPage, 'auth/email-verification-failed', testInfo);
   });
 
   test('already-consumed verification token shows expired/used message', async ({ registryPage, testDB }) => {

@@ -2,6 +2,7 @@
 // ABOUTME: Verifies the registry tenant storefront renders correctly and the CTA flows into tenant-signup.
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -23,7 +24,7 @@ test.describe("Jordan's landing page journey", () => {
   // ===========================================================================
   // 1. Landing page renders with vaporwave design
   // ===========================================================================
-  test('landing page renders with vaporwave styling', async ({ registryPage, testDB }) => {
+  test('landing page renders with vaporwave styling', async ({ registryPage, testDB }, testInfo) => {
     seedRegistryStorefront(testDB.dbUrl);
 
     await registryPage.goto('/');
@@ -32,6 +33,8 @@ test.describe("Jordan's landing page journey", () => {
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await expect(registryPage.locator('.landing-page')).toBeVisible();
     await expect(registryPage.locator('.landing-hero')).toBeVisible();
+
+    await captureScreens(registryPage, 'registry-storefront/landing', testInfo);
 
     const cssLinks = await registryPage.locator('link[rel="stylesheet"][href*="theme.css"]').count();
     expect(cssLinks).toBeGreaterThan(0);
@@ -114,7 +117,7 @@ test.describe("Jordan's landing page journey", () => {
   // ===========================================================================
   // 6. CTA clicks through to tenant-signup workflow
   // ===========================================================================
-  test('Get Started CTA navigates to tenant-signup', async ({ registryPage, testDB }) => {
+  test('Get Started CTA navigates to tenant-signup', async ({ registryPage, testDB }, testInfo) => {
     seedRegistryStorefront(testDB.dbUrl);
 
     await registryPage.goto('/');
@@ -126,6 +129,7 @@ test.describe("Jordan's landing page journey", () => {
 
     const url = registryPage.url();
     expect(url).toContain('tenant-signup');
+    await captureScreens(registryPage, 'tenant-signup/landing-from-cta', testInfo);
 
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
   });
