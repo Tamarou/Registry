@@ -67,9 +67,9 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         return {} unless $self->is_full( $db, $resource );
 
         # Today is full: the page asks for a place in the line.
-        my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email studio );
-        my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', studio => "Please enter your studio's name." };
-        for my $field (qw( name email studio )) {
+        my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email tenant );
+        my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', tenant => "Please enter your tenant's name." };
+        for my $field (qw( name email tenant )) {
             $given{$field} = ( $given{$field} // '' ) =~ s/\A\s+|\s+\z//gr;
             return { stay => 1, waitlist_error => $ask->{$field} } unless length $given{$field};
         }
@@ -77,7 +77,7 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         return { stay => 1, waitlist_error => 'Please enter a valid email address.' }
             unless Registry::DAO::Notification::plain_address( $given{email} );
         try {
-            $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{studio} } );
+            $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{tenant} } );
         }
         catch ($e) {
             die $e unless $e isa Registry::DAO::Entitlement::Refused;

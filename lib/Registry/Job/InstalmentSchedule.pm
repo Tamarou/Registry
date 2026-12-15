@@ -25,7 +25,7 @@ class Registry::Job::InstalmentSchedule {
             live    => 'Registry could not record the remaining instalments of entitlement %s '
                      . '(tenant %s), and could not cancel what Stripe had made (%s), so the '
                      . 'family may still be charged by Stripe for them. Cancel that schedule in '
-                     . "the studio's Stripe dashboard before collecting anything by hand.",
+                     . "the tenant's Stripe dashboard before collecting anything by hand.",
         },
         cancel_instalment_schedule => {
             act     => 'cancel_instalment_schedule',
@@ -34,7 +34,7 @@ class Registry::Job::InstalmentSchedule {
             subject => 'Instalments could not be cancelled',
             told    => 'Registry could not cancel the remaining instalments of entitlement %s '
                      . '(tenant %s) at Stripe%s, so the family may still be charged for them. '
-                     . "Cancel the schedule in the studio's Stripe dashboard, or ask Registry "
+                     . "Cancel the schedule in the tenant's Stripe dashboard, or ask Registry "
                      . 'support to cancel it.',
         },
     );
@@ -85,7 +85,7 @@ class Registry::Job::InstalmentSchedule {
                 Registry::DAO::Notification->alert_admins( $app->dao('registry')->connect_schema($slug)->db,
                     'Instalments were not cancelled',
                     "Registry ended entitlement $eid for a missed payment but could not queue the cancel of its "
-                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the tenant's Stripe "
                     . "dashboard, or ask Registry support. ($e)", { entitlement_id => $eid } );
             }
             catch ($e2) { $app->log->error("could not alert the admins of tenant $slug about entitlement $eid: $e2") }

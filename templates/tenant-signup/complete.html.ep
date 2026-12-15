@@ -1,5 +1,5 @@
 % extends 'layouts/default';
-% title 'Your studio is live';
+% title 'Your tenant is live';
 % my $plan = stash('plan') || {};
 % my $url  = stash('tenant_url') || '';
 

@@ -14,13 +14,13 @@ steps:
 - class: Registry::DAO::WorkflowStep
   description: Tenant profile page
   slug: profile
-  label: Your studio
+  label: Your tenant
 - class: Registry::DAO::WorkflowStep
   description: Tenant users page
   slug: users
   label: Your account
 - class: Registry::DAO::WorkflowSteps::TenantPayment
-  description: Review and create your studio
+  description: Review and create your tenant
   slug: review
   label: Review and create
 - class: Registry::DAO::WorkflowSteps::RegisterTenant

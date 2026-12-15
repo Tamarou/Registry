@@ -37,7 +37,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     field $place_day :param :reader = undef;    # the day whose place the offer holds
     field $offer_expires_at :param :reader = undef;
     field $offer_token_hash :param :reader = undef;
-    field $tenant_id :param :reader = undef;    # the studio it became
+    field $tenant_id :param :reader = undef;    # the tenant it became
 
     sub table { 'waitlist_entries' }
 
@@ -253,7 +253,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         require Registry::DAO::Notification;
         Registry::DAO::Notification->create( $db, {
             to_email => $entry->email, to_name => $entry->name, type => 'signup_waitlist_joined', channel => 'email',
-            subject  => 'You are on the waitlist for a new studio place',
+            subject  => 'You are on the waitlist for a new tenant place',
             message  => 'We have added you to the waitlist.',
             metadata => { studio_name => $entry->studio_name },
         } );

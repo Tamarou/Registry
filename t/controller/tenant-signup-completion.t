@@ -24,7 +24,7 @@ subtest 'Enhanced completion step template exists' => sub {
     my $content = do { local $/; <$fh> };
     close $fh;
     
-    like($content, qr/Your studio is live/, 'Template contains welcome message');
+    like($content, qr/Your tenant is live/, 'Template contains welcome message');
     like($content, qr/organization_name/, 'Template uses organization_name variable');
     like($content, qr/subdomain/, 'Template uses subdomain variable');
     like($content, qr/admin_email/, 'Template uses admin_email variable');

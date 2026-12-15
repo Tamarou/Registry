@@ -80,4 +80,4 @@
      derives it with Registry::DAO::Tenant->slug_for_name -- the same function
      that provisions it. A second derivation in JavaScript used to live here,
      joining with hyphens where provisioning used underscores, so the applicant
-     was shown a URL nobody would ever be able to reach their studio at. -->
+     was shown a URL nobody would ever be able to reach their tenant at. -->

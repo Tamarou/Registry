@@ -151,10 +151,10 @@
     </div>
   </section>
 
-  <!-- Studio Time Section -->
-  <section class="landing-features" aria-labelledby="studio-title">
+  <!-- More Time Section -->
+  <section class="landing-features" aria-labelledby="more-time-title">
     <div class="landing-features-container" style="text-align: center;">
-      <h2 id="studio-title">More Time in the Studio</h2>
+      <h2 id="more-time-title">More Time in the Studio</h2>
       <p style="max-width: 700px; margin: 0 auto 2rem; font-size: 1.25rem; line-height: 1.8; color: var(--landing-text-secondary);">
         You got into teaching art because you love it. But the business side --
         enrollment spreadsheets, payment reminders, attendance tracking -- eats

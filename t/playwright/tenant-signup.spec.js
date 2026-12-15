@@ -178,7 +178,7 @@ test.describe('Tenant signup workflow', () => {
     const termsCheckbox = registryPage.locator('input[name="terms_accepted"]');
     await expect(termsCheckbox).toBeVisible({ timeout: 5000 });
     await termsCheckbox.check();
-    const createBtn = registryPage.locator('#create-studio');
+    const createBtn = registryPage.locator('#create-tenant');
     await expect(createBtn).toBeEnabled({ timeout: 5000 });
     await createBtn.click();
     await registryPage.waitForLoadState('networkidle', { timeout: 15000 });
@@ -187,7 +187,7 @@ test.describe('Tenant signup workflow', () => {
     // No card was collected on the way here, and none is asked for now.
     expect(registryPage.url()).toContain('/complete');
     const bodyText = await registryPage.locator('body').textContent();
-    expect(bodyText).toMatch(/your studio is live/i);
+    expect(bodyText).toMatch(/your tenant is live/i);
     await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
     expect(bodyText).not.toMatch(/free trial/i);
   });
@@ -232,12 +232,12 @@ test.describe('Tenant signup workflow', () => {
       await registryPage.waitForLoadState('networkidle');
     }
 
-    // Review — the terms checkbox must be checked before #create-studio is
+    // Review — the terms checkbox must be checked before #create-tenant is
     // enabled (via JavaScript), and that button is what provisions the tenant.
     const termsInput = registryPage.locator('input[name="terms_accepted"]');
     await expect(termsInput).toBeVisible({ timeout: 5000 });
     await termsInput.check();
-    const createBtn = registryPage.locator('#create-studio');
+    const createBtn = registryPage.locator('#create-tenant');
     await expect(createBtn).toBeEnabled({ timeout: 5000 });
 
     // Capture the POST response to debug any errors
@@ -253,7 +253,7 @@ test.describe('Tenant signup workflow', () => {
 
     // Should now be on the complete page.
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
+    await expect(registryPage.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
 
     // --- Verify tenant was actually created in the DB ---
     // Use psql to query the shared test DB (no node pg driver needed).

@@ -38,7 +38,7 @@ $dao->current_tenant('registry');
 my $WAIT      = 'Registry::DAO::WaitlistEntry';
 my $METER     = 'Registry::DAO::MeteringEvent';
 my $signup_id = Registry::DAO::Resource->find( $db, { name => 'new studio signup' } )->id;
-my $COPY      = q{We're welcoming a limited number of new studios each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
+my $COPY      = q{We're welcoming a limited number of new tenants each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
 my $log       = Mojo::Log->new( level => 'fatal' );
 
 sub remaining () { $METER->remaining( $db, undef, 'new studio signup', {} ) }
@@ -93,7 +93,7 @@ subtest 'when today is full the first page is the waitlist form' => sub {
     $t->get_ok('/tenant-signup')->status_is(200)->text_is( '#signup-waitlist p', $COPY )->element_exists('h1')
       ->element_exists_not('.start-form', 'and the way into the signup is not offered');
     $t->post_ok( '/tenant-signup' => form => {
-        waitlist_name => '  Ana  ', waitlist_email => "  ana\@x.test \t", waitlist_studio => ' Ana Ceramics ' } )->status_is(302);
+        waitlist_name => '  Ana  ', waitlist_email => "  ana\@x.test \t", waitlist_tenant => ' Ana Ceramics ' } )->status_is(302);
     $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/on the waitlist/i );
     is $WAIT->waiting_count( $db, $signup_id ), 1, 'one person waits';
     my $e = $WAIT->find( $db, { email => 'ana@x.test' }, 'id' );
@@ -111,8 +111,8 @@ subtest 'a walk-in with no details is told, and goes no further' => sub {
 
 subtest 'the other fields are asked for in plain words' => sub {
     for my $case ( [ { waitlist_name => 'Di' }, qr/Please enter your email address\./ ],
-                   [ { waitlist_name => 'Di', waitlist_email => 'di@x.test' }, qr/Please enter your studio&#39;s name\./ ],
-                   [ { waitlist_name => 'Di', waitlist_email => 'not an address', waitlist_studio => 'S' }, qr/valid email address/ ] ) {
+                   [ { waitlist_name => 'Di', waitlist_email => 'di@x.test' }, qr/Please enter your tenant&#39;s name\./ ],
+                   [ { waitlist_name => 'Di', waitlist_email => 'not an address', waitlist_tenant => 'S' }, qr/valid email address/ ] ) {
         $t->post_ok( '/tenant-signup' => form => $case->[0] )->status_is(302);
         $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( $case->[1] );
     }
@@ -162,7 +162,7 @@ subtest 'the review refuses a walk-in who lost the race' => sub {
     set_free(0);
     press_review($review);
     $t->status_is(302)->header_like( Location => qr{/review\z} );
-    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/places for new studios have just been taken\. Leave your details on the first page/ );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_like( qr/places for new tenants have just been taken\. Leave your details on the first page/ );
     is tenant_count('Late Kiln'), 0, 'no studio was made';
 };
 
@@ -176,7 +176,7 @@ sub offered_run ( $n, $name ) {
     like $review, qr{/review\z}, "$name reached the review with a place";
     return ( $review, $token );
 }
-my $TAKEN_RE = qr/places for new studios have just been taken\. Leave your details on the first page/;
+my $TAKEN_RE = qr/places for new tenants have just been taken\. Leave your details on the first page/;
 
 subtest 'the review refuses a place a second run already used' => sub {
     my ( $first, $token ) = offered_run( 1, 'Twin One' );

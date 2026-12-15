@@ -74,11 +74,11 @@
             </p>
             % }
             % if ($b->{makeup_credits}) {
-            <p class="text-sm"><%= $b->{makeup_credits} %> make-up class credit<%= $b->{makeup_credits} == 1 ? '' : 's' %> to use. Ask the studio to book one.</p>
+            <p class="text-sm"><%= $b->{makeup_credits} %> make-up class credit<%= $b->{makeup_credits} == 1 ? '' : 's' %> to use. Ask the tenant to book one.</p>
             % }
 
             % if ($b->{pending_request}) {
-            <p class="text-sm">Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the studio's decision.</p>
+            <p class="text-sm">Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
             % } elsif ($b->{state} eq 'active') {
             <p>
                 <a class="btn btn-outline btn-sm" href="/entitlement-change?entitlement_id=<%= $b->{entitlement_id} %>">Transfer</a>

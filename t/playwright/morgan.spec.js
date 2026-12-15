@@ -102,7 +102,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await expect(termsInput).toBeVisible({ timeout: 5000 });
     await captureScreens(registryPage, 'tenant-signup/review', testInfo);
     await termsInput.check();
-    const proceedBtn = registryPage.locator('#create-studio');
+    const proceedBtn = registryPage.locator('#create-tenant');
     await expect(proceedBtn).toBeEnabled({ timeout: 5000 });
     await proceedBtn.click();
     await registryPage.waitForLoadState('networkidle', { timeout: 15000 });
@@ -111,7 +111,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // Completion — assert welcome page rendered
     // ----------------------------------------------------------------
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
+    await expect(registryPage.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
     await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
 
     // ----------------------------------------------------------------

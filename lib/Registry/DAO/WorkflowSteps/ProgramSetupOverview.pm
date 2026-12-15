@@ -61,7 +61,7 @@ method prepare_template_data ($db, $run, $params = {}) {
         {
             key            => 'locations',
             label          => 'Locations',
-            description    => 'Add the schools and studios where programs are held.',
+            description    => 'Add the schools and other places where programs are held.',
             callcc_target  => 'location-management',
             count          => $location_count,
             status         => $location_count > 0 ? 'done' : 'todo',

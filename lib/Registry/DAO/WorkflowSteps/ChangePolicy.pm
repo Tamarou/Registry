@@ -69,7 +69,7 @@ class Registry::DAO::WorkflowSteps::ChangePolicy :isa(Registry::DAO::WorkflowSte
         }
         return 'Choose how a change to a different price is paid'
             unless ( $policy->{price_difference} // '' ) =~ /\A(?:charge_and_refund|charge_only|same_price_only)\z/;
-        return "Say whether a change needs the studio's approval"
+        return "Say whether a change needs the tenant's approval"
             unless ( $policy->{approval} // '' ) =~ /\A(?:required|none)\z/;
 
         return if Registry::DAO::WorkflowSteps::OfferBasics->bound( $db, $data );

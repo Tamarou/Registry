@@ -74,7 +74,7 @@
     % if (stash 'waitlist') {
     <div class="getting-started" id="signup-waitlist">
         <h3>Join the waitlist</h3>
-        <p>We're welcoming a limited number of new studios each day. Leave your details and we'll email you when a place opens. You'll have <%= stash('hold_hours') // 48 %> hours to use it.</p>
+        <p>We're welcoming a limited number of new tenants each day. Leave your details and we'll email you when a place opens. You'll have <%= stash('hold_hours') // 48 %> hours to use it.</p>
         % if (stash 'waitlist_joined') {
         <div class="alert" role="status"><p>You're on the waitlist. We've emailed you to say so.</p></div>
         % } else {
@@ -91,8 +91,8 @@
                 <input class="form-input" type="email" id="waitlist_email" name="waitlist_email" required>
             </div>
             <div class="form-group">
-                <label class="form-label required" for="waitlist_studio">Your studio's name</label>
-                <input class="form-input" type="text" id="waitlist_studio" name="waitlist_studio" required>
+                <label class="form-label required" for="waitlist_tenant">Your tenant's name</label>
+                <input class="form-input" type="text" id="waitlist_tenant" name="waitlist_tenant" required>
             </div>
             <button type="submit" class="btn btn-primary btn-xl">Join the waitlist</button>
         </form>

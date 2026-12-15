@@ -21,7 +21,7 @@
 <section class="card">
   <p>Due today: $<%= $amount %></p>
   % if ($saves_card) {
-  <p>Your card is kept on file with the studio to pay the later instalments on their due dates.</p>
+  <p>Your card is kept on file with the tenant to pay the later instalments on their due dates.</p>
   % }
   % if (my $message = $step_data->{message}) {
   <p><%= $message %></p>

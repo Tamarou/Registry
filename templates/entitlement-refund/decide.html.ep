@@ -15,7 +15,7 @@
   % } elsif ($kind eq 'full_until_cutoff') {
   <p>A full refund until <%= $refund->{cutoff_at} %>.</p>
   % } elsif ($kind eq 'keep_fee_with_admin_exception') {
-  <p>A refund keeps the platform fee; the studio's admin can return it through the fee-refund exception.</p>
+  <p>A refund keeps the platform fee; the tenant's admin can return it through the fee-refund exception.</p>
   % } else {
   <p>This offer states no refund terms.</p>
   % }

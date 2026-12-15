@@ -1,6 +1,6 @@
 % extends 'layouts/workflow';
 % title 'Review Your Setup';
-% stash description => 'Last look before we create your studio. Edit any section that needs it -- nothing is created until you press the button.';
+% stash description => 'Last look before we create your tenant. Edit any section that needs it -- nothing is created until you press the button.';
 
 % my $profile = stash('profile') || {};
 % my $team = stash('team') || {};
@@ -173,7 +173,7 @@
                         <div class="timeline-icon">1</div>
                         <div class="timeline-content">
                             <h4>Instant Access</h4>
-                            <p>Your studio goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
+                            <p>Your tenant goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
                         </div>
                     </div>
                     
@@ -228,9 +228,9 @@
             
             <button type="submit"
                     class="btn btn-primary btn-large"
-                    id="create-studio"
+                    id="create-tenant"
                     disabled>
-                <span class="btn-text">Create My Studio</span>
+                <span class="btn-text">Create My Tenant</span>
                 <span class="btn-arrow">&rarr;</span>
             </button>
 
@@ -759,7 +759,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const termsCheckbox = document.getElementById('terms-accepted');
-    const proceedButton = document.getElementById('create-studio');
+    const proceedButton = document.getElementById('create-tenant');
     if (!termsCheckbox) return; // signup unavailable: nothing to submit
 
     // Enable/disable button based on terms acceptance

@@ -88,7 +88,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const termsInput = registryPage.locator('input[name="terms_accepted"]');
     await expect(termsInput).toBeVisible({ timeout: 5000 });
     await termsInput.check();
-    const proceedBtn = registryPage.locator('#create-studio');
+    const proceedBtn = registryPage.locator('#create-tenant');
     await expect(proceedBtn).toBeEnabled({ timeout: 5000 });
     await proceedBtn.click();
     await registryPage.waitForLoadState('networkidle', { timeout: 15000 });
@@ -97,7 +97,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // Completion — assert welcome page rendered
     // ----------------------------------------------------------------
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
+    await expect(registryPage.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
     await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
 
     // ----------------------------------------------------------------

@@ -711,7 +711,7 @@ subtest 'a change whose refund cannot be covered is refused before anything is c
     my $e = booking( $v, $session );
     $studio->query( 'UPDATE payments SET refund_owed_cents = 29000 WHERE id = ?', $e->payment_id );
     my ( $run, $decision ) = decided( $e, $target );
-    is_deeply $decision->{errors}, ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the studio.'],
+    is_deeply $decision->{errors}, ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the tenant.'],
         'decide refuses, in words';
     ok !reload($run)->data->{change_outcome}, 'and records no outcome';
     $run->update_data( $studio, { change_outcome => { target_occurrence_id => $target->id } } );

@@ -57,7 +57,7 @@ my $WAIT      = 'Registry::DAO::WaitlistEntry';
 my $registry  = Registry::DAO::Tenant->find( $db, { slug => 'registry' } );
 my $alex      = Registry::DAO::Tenant->platform($db)->primary_user($db);
 my $signup_id = Registry::DAO::Resource->find( $db, { name => 'new studio signup' } )->id;
-my $LIMITED   = q{We're welcoming a limited number of new studios each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
+my $LIMITED   = q{We're welcoming a limited number of new tenants each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
 my $VERIFY    = 'Verify your domain to remove the limit.';
 
 sub signup_used () { $METER->allowance( $db, undef, 'new studio signup', {} )->{used} }
@@ -123,7 +123,7 @@ subtest 'two studios sign up; the third visitor meets the waitlist form and join
        ->element_exists_not( '.start-form', 'and the way in is not offered' );
     for my $who ( [ $CY, 'cy@acceptance.example' ], [ $DI, 'di@acceptance.example' ] ) {
         client()->post_ok( '/tenant-signup' => form => { waitlist_name => $who->[0], waitlist_email => $who->[1],
-            waitlist_studio => $who->[0] } )->status_is(302);
+            waitlist_tenant => $who->[0] } )->status_is(302);
     }
     is $WAIT->waiting_count( $db, $signup_id ), 2, 'two people wait';
     ok !tenant_named($_), "nothing is provisioned for $_" for $CY, $DI;

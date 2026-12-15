@@ -181,7 +181,7 @@ subtest 'get_program with another tenant\'s program id finds nothing' => sub {
     for my $id ( $theirs->id, '00000000-0000-4000-8000-000000000000' ) {
         my $r = tool( 'get_program', $admin_at, { program_id => $id } )->{result};
         ok $r->{isError}, 'an error result';
-        is $r->{content}[0]{text}, 'No program with that id in this studio.', 'with the one sentence';
+        is $r->{content}[0]{text}, 'No program with that id in this tenant.', 'with the one sentence';
         ok !$r->{structuredContent}, 'and no data';
         unlike $buf, qr/\Q$id\E/, 'the id is not logged';
     }
