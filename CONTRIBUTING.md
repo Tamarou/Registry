@@ -219,7 +219,7 @@ Registry/
 Architecture decisions are recorded in `docs/decisions/`. A decision is accepted through an assessment, whose minute is kept in `docs/assessments/`:
 
 - [ADR 008 assessment](docs/assessments/008-tenant-driven-navigation-and-brand.md): tenant-configured navigation and brand, accepted 2026-12-14.
-- [ADR 008 plan assessment](docs/assessments/008-tenant-driven-navigation-and-brand-plan.md): the implementation plan for ADR 008, accepted 2026-12-15.
+- [ADR 008 plan assessment (milestone `tenant-nav-and-brand`)](docs/assessments/tenant-nav-and-brand.md): the implementation plan for ADR 008, accepted 2026-12-15.
 
 ## Development Workflow
 
