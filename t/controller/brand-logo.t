@@ -163,6 +163,13 @@ subtest 'svg keeps its own CSP and nosniff' => sub {
     $t->header_is( 'Content-Type' => 'image/svg+xml' )->header_is( 'X-Content-Type-Options' => 'nosniff' );
 };
 
+subtest 'png logo is served with nosniff' => sub {
+    my $t = client();
+    $t->get_ok( $b_url => \%B )->status_is(200)
+      ->header_is( 'Content-Type'           => 'image/png', 'the stored type' )
+      ->header_is( 'X-Content-Type-Options' => 'nosniff',   'nosniff, so a polyglot PNG is never sniffed as markup' );
+};
+
 subtest 'logo never crosses hosts' => sub {
     my $t = client();
     refused( $t->get_ok( $url => { Host => 'localhost' } ),        'platform host' );
