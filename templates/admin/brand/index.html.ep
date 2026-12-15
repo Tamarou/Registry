@@ -11,7 +11,7 @@
         <div class="admin-header-content">
             <div class="admin-title-section">
                 <h1>Brand</h1>
-                <p class="text-secondary">How your pages name and colour this tenant.</p>
+                <p>How your pages name and colour this tenant.</p>
             </div>
         </div>
     </div>
