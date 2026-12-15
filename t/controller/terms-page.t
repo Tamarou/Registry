@@ -105,7 +105,9 @@ subtest 'terms served with stale session cookie' => sub {
 
 subtest 'terms on one tenant host show no other tenant terms' => sub {
     $t->get_ok( '/terms' => { Host => 'acme.localhost' } )->status_is(200);
+    # The layout's brand names the host tenant; the terms themselves name none.
     my $body = $t->tx->res->text;
     unlike $body, qr/Bravo/i, 'no other tenant is named';
-    unlike $body, qr/Acme Pottery/, 'not even this tenant: the page states the platform terms only';
+    my $terms = $t->tx->res->dom->at('main')->all_text;
+    unlike $terms, qr/Acme Pottery/, 'not even this tenant: the page states the platform terms only';
 };
