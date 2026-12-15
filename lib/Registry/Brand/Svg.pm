@@ -107,6 +107,9 @@ sub _check_attribute ($tag, $attr) {
     _refuse('attribute ' . $attr->nodeName . "= on <$tag>") unless $name && $ATTRIBUTES{$name};
 
     my $value = $attr->value;
+    # Presentation attributes are parsed as CSS, where an escape such as \75rl( spells url(
+    # past the check below; no attribute a logo needs has a backslash in it.
+    _refuse(qq{a backslash in $name="$value" on <$tag>; CSS escapes are not allowed}) if $value =~ /\\/;
     if ($local eq 'href') {
         _refuse(qq{href "$value" on <$tag>; it must start with #}) unless $value =~ /\A#/;
     }

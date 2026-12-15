@@ -92,6 +92,26 @@ subtest 'refuses allowlist evasions' => sub {
     refused qq{<svg viewBox="0 0 10 10"><rect/></svg>}, qr/root .*SVG namespace/, 'an svg root with no namespace';
 };
 
+subtest 'refuses CSS-escaped url()' => sub {
+    # Presentation attributes are parsed as CSS, where a backslash escape can spell url(.
+    refused svg('<rect fill="\75rl(https://example.com/x.svg#g)"/>'), qr/backslash in fill=.* on <rect>/,
+        'a hex-escaped u';
+    refused svg('<rect fill="\000075rl(https://example.com/x.svg#g)"/>'), qr/backslash in fill=.* on <rect>/,
+        'a six-digit hex-escaped u';
+    refused svg('<rect fill="u\rl(https://example.com/x.svg#g)"/>'), qr/backslash in fill=.* on <rect>/,
+        'an escaped literal r';
+    refused svg('<rect stroke="\55 RL(https://example.com/x.svg#g)"/>'), qr/backslash in stroke=.* on <rect>/,
+        'an upper-case escape with its terminating space';
+    refused svg('<g clip-path="\75rl(https://example.com/x.svg#c)"/>'), qr/backslash in clip-path=.* on <g>/,
+        'an escape in clip-path';
+    refused svg('<text font-family="a\,b">A</text>'), qr/backslash in font-family=.* on <text>/,
+        'a backslash in font-family';
+    refused svg('<rect fill="&#92;75rl(https://example.com/x.svg#g)"/>'), qr/backslash in fill=.* on <rect>/,
+        'a backslash written as a character reference';
+    my $fragment = svg('<defs><linearGradient id="grad"/></defs><rect fill="url(#grad)"/>');
+    is clean($fragment), $fragment, 'a fragment url(#grad) still passes';
+};
+
 subtest 'refuses malformed and non-svg input' => sub {
     refused substr(svg('<rect/>'), 0, -4), qr/not well-formed/, 'truncated XML';
     refused qq{<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>}, qr/root element <html>/, 'an <html> root';
