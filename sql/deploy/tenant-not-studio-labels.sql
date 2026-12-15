@@ -35,7 +35,7 @@ BEGIN
             IF c.step IS NULL THEN
                 EXECUTE format('UPDATE %1$I.workflows SET %2$I = $2 WHERE slug = $1 AND %2$I = $3', s, c.col)
                   USING c.wf, c.new, c.old;
-                FOR kept IN EXECUTE format('SELECT %2$I AS text FROM %1$I.workflows WHERE slug = $1 AND %2$I IS DISTINCT FROM $2', s, c.col)
+                FOR kept IN EXECUTE format('SELECT %2$I AS text FROM %1$I.workflows WHERE slug = $1 AND %2$I IS NOT NULL AND %2$I <> $2', s, c.col)
                   USING c.wf, c.new
                 LOOP
                     RAISE NOTICE 'tenant-not-studio-labels: kept %.% % (%), edited from the default', s, c.wf, c.col, kept.text;
@@ -48,7 +48,7 @@ BEGIN
                 $f$, s, c.col) USING c.wf, c.step, c.new, c.old;
                 FOR kept IN EXECUTE format($f$
                     SELECT st.%2$I AS text FROM %1$I.workflow_steps st JOIN %1$I.workflows w ON w.id = st.workflow_id
-                     WHERE w.slug = $1 AND st.slug = $2 AND st.%2$I IS DISTINCT FROM $3
+                     WHERE w.slug = $1 AND st.slug = $2 AND st.%2$I IS NOT NULL AND st.%2$I <> $3
                 $f$, s, c.col) USING c.wf, c.step, c.new
                 LOOP
                     RAISE NOTICE 'tenant-not-studio-labels: kept %.%/% % (%), edited from the default', s, c.wf, c.step, c.col, kept.text;

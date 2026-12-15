@@ -77,6 +77,12 @@ $db->query( q{CREATE SCHEMA ts_bare} );
 $db->query( q{CREATE TABLE ts_bare.workflows (LIKE registry.workflows INCLUDING DEFAULTS)} );
 $db->query( q{INSERT INTO ts_bare.workflows (name, slug, description) VALUES ('In-studio Day View', 'in-studio-day-view', ?)}, $OLD{dayview} );
 
+# A schema whose copy of the columns is NULL: nothing a tenant edited.
+tenant('ts_null');
+my $null_signup = $db->query( q{INSERT INTO ts_null.workflows (name, slug) VALUES ('Tenant Onboarding', 'tenant-signup') RETURNING id} )->array->[0];
+$db->query( q{INSERT INTO ts_null.workflow_steps (workflow_id, slug, label) VALUES (?, 'review', 'Review and create')}, $null_signup );
+$db->query( q{INSERT INTO ts_null.workflows (name, slug) VALUES ('In-studio Day View', 'in-studio-day-view')} );
+
 my ( $deployed, $deploy_out ) = sqitch_captured( 'deploy', '-t', $pg->uri, '--to', $CHANGE );
 
 subtest 'schemas without the workflow deploy' => sub {
@@ -99,6 +105,8 @@ subtest 'edited copies are skipped' => sub {
     is step( 'ts_edited', 'profile', 'label' ), 'Your school', 'the edited profile label is kept';
     like $deploy_out, qr/NOTICE:.*kept ts_edited\.tenant-signup\/profile label \(Your school\)/, 'and a NOTICE names the schema and step';
     unlike $deploy_out, qr/kept (?:registry|ts_default)\b/, 'no NOTICE for a row the deploy changed';
+    unlike $deploy_out, qr/kept ts_null\b/, 'no NOTICE for a NULL column, which no tenant edited';
+    is workflow( 'ts_null', 'in-studio-day-view', 'description' ), undef, 'and the NULL is left as it was';
 };
 
 subtest 'in-studio labels untouched' => sub {
