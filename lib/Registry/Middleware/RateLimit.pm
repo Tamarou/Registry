@@ -170,7 +170,8 @@ sub limited ($class_or_self, $c) {
     my $class = $limit == $AUTH_LIMIT ? 'auth' : 'general';
 
     if ( $class eq 'general'
-        && ( ( $c->req->headers->header('Authorization') // '' ) =~ /^Bearer\s/i || $c->session('user_id') ) )
+        && ( ( $c->req->headers->header('Authorization') // '' ) =~ /^Bearer\s/i
+            || ( !$c->stash('registry.sessionless') && $c->session('user_id') ) ) )
     {
         my $retry = $class_or_self->_exhausted("badcred:$key", $BAD_CREDENTIAL_LIMIT);
         return $class_or_self->_refuse($c, $retry) if $retry;

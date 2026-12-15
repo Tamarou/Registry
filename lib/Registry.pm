@@ -346,7 +346,9 @@ class Registry :isa(Mojolicious) {
                 my $header_tenant;
                 # Never on a connector path: consent, codes and tokens bind to the
                 # host's tenant, not to whichever one an operator is acting as.
+                # Nor on a sessionless request (the logo): it is the host's tenant's, whoever asks.
                 if ( !$explicit_tenant
+                    && !$c->stash('registry.sessionless')
                     && !is_connector_path( $c->req->url->path->to_route )  # the decoded path, as the router matches
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
                     my $cookie    = $c->req->cookie('as-tenant');
@@ -461,6 +463,20 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # The request tenant's brand (Registry::DAO::TenantBrand->brand), read once per request.
+        # A host with no tenant row is the platform's, named as the sign-in mail names it.
+        $self->helper(
+            brand => sub ($c) {
+                return $c->stash->{'registry.brand'} //= do {
+                    my $registry = $c->dao('registry');
+                    my $tenant   = Registry::DAO::Tenant->find( $registry->db, { slug => $c->tenant } );
+                    $tenant
+                        ? $tenant->brand( $registry->db )
+                        : { display_name => 'Registry', logo_url => undef, accent => undef, accent_dark => undef };
+                };
+            }
+        );
+
         # Render.com Custom Domains API client, injected as a helper so tests
         # can replace it with a mock without touching production code.
         $self->helper(
@@ -511,6 +527,20 @@ class Registry :isa(Mojolicious) {
             return $stashed;
         };
 
+        # A logo is served to anyone and held by Render's edge cache, which holds
+        # no response that sets a cookie. Mojolicious writes the session cookie
+        # back whenever anything reads the session (rolling its expiry), and
+        # hooks read it before any route is chosen, so route order cannot keep
+        # it out. The request is marked here, in the outermost hook this app
+        # registers (before the rate limiter's), and every hook that reads the
+        # session skips a marked request.
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                $c->stash( 'registry.sessionless' => 1 ) if $c->req->url->path->to_route =~ m{\A/brand/logo/};
+                $next->();
+            }
+        );
+
         $self->hook(
             before_dispatch => sub ($c) {
                 # 0. HTTPS redirect in production
@@ -523,6 +553,9 @@ class Registry :isa(Mojolicious) {
                         return;
                     }
                 }
+
+                # Public and sessionless (above): no user to load.
+                return if $c->stash('registry.sessionless');
 
                 # 1. Bearer token auth (API keys)
                 my $auth_header = $c->req->headers->authorization // '';
@@ -643,7 +676,7 @@ class Registry :isa(Mojolicious) {
 
                 $c->app->log->set_context({
                     request_id => $c->req->request_id,
-                    user_id    => $c->session('user_id'),
+                    user_id    => $c->stash('registry.sessionless') ? undef : $c->session('user_id'),
                     tenant_id  => $c->tenant,
                 }) if $c->app->log->can('set_context');
             }
@@ -1007,6 +1040,10 @@ class Registry :isa(Mojolicious) {
                 # An earlier hook (a refused bearer token) has answered already; rendering again dies.
                 return if $c->stash('mojo.finished');
 
+                # The logo path: its route accepts no state-changing request and refuses it without
+                # reading the session, which checking a token here would read and write back.
+                return if $c->stash('registry.sessionless');
+
                 # Webhook endpoints use their own authentication scheme
                 return if $c->req->url->path =~ m{^/webhooks/};
 
@@ -1079,7 +1116,9 @@ class Registry :isa(Mojolicious) {
                 $headers->header( 'X-Frame-Options'        => 'DENY' );
                 $headers->header( 'X-Content-Type-Options' => 'nosniff' );
                 $headers->header( 'X-XSS-Protection'       => '0' );
-                $headers->header( 'Content-Security-Policy' => $csp );
+                # A route may set a stricter policy of its own (the logo does); it is kept, never joined.
+                $headers->header( 'Content-Security-Policy' => $csp )
+                    unless defined $headers->header('Content-Security-Policy');
 
                 # The URL of the page is itself a secret on two routes:
                 # /auth/magic/:token and /auth/verify-email/:token carry a
@@ -1114,6 +1153,7 @@ class Registry :isa(Mojolicious) {
             after_render => sub ($c, $output, $format) {
                 return unless $format && $format eq 'html';
                 return unless ref $output eq 'SCALAR';
+                return if $c->stash('registry.sessionless');
 
                 my $token = $c->csrf_token;
                 my $hidden = qq{<input type="hidden" name="csrf_token" value="$token">};
@@ -1214,6 +1254,10 @@ class Registry :isa(Mojolicious) {
         $self->routes->get('/terms')->to( cb => sub ($c) {
             $c->render( 'terms', terms_version => Registry::Terms::VERSION );
         } )->name('terms');
+
+        # A tenant's logo by content hash, public on every host (Registry::Controller::Brand). Every
+        # method and name under the path comes here, so none falls through to the workflow catch-all.
+        $self->routes->any('/brand/logo/*file')->to('brand#logo')->name('brand_logo');
 
         # Webhook routes (no auth required)
         $self->routes->post('/webhooks/stripe')->to('webhooks#stripe')
