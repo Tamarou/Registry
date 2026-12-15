@@ -70,8 +70,12 @@ class Registry::Controller::Brand :isa(Registry::Controller) {
 
         if ( !$error && %$data ) {
             my $db = $self->dao('registry')->db;
-            eval { $tenant->set_brand( $db, $data, $self->stash('current_user')->{id} ); 1 }
-                or $error = $@ =~ s/ at \S+ line \d+\.?\s*\z//r;
+            # Only a refusal of a value is the form's to show; anything else is a 500.
+            eval { $tenant->set_brand( $db, $data, $self->stash('current_user')->{id} ); 1 } or do {
+                my $err = $@;
+                die $err unless $err isa Registry::DAO::TenantBrand::Refused;
+                $error = $err->message =~ s/\s+\z//r;
+            };
         }
         return $self->_form( $tenant, 400, error => $error, typed => $data ) if $error;
 

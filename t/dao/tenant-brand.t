@@ -63,6 +63,7 @@ subtest 'a failing accent dies naming the surface and the ratio' => sub {
     eval { $tenant->set_brand( $db, { accent_color => '#f7e8f2' }, $admin->id ) };
     like $@, qr/light card/, 'names the surface';
     like $@, qr/\d+\.\d\d:1/, 'names the ratio';
+    isa_ok $@, 'Registry::DAO::TenantBrand::Refused', 'the refusal';
     ok !row($tenant), 'nothing stored';
 };
 

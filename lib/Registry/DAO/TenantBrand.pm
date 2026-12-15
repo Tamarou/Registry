@@ -73,23 +73,28 @@ class Registry::DAO::TenantBrand {
         croak "unknown brand field(s): @unknown" if @unknown;
         croak 'logo_type was given without a logo' if exists $data->{logo_type} && !exists $data->{logo};
 
+        # The checks touch nothing but the values, so whatever dies in them is a refusal of a
+        # value, thrown as Refused for a form to show; a database error stays a plain die.
         my %set;
-        if ( exists $data->{display_name} ) {
-            my $name = $data->{display_name} // '';
-            $name =~ s/\A\s+|\s+\z//g;
-            croak 'display name contains control characters' if $name =~ /\p{Cc}/;
-            croak 'display name is longer than ' . MAX_NAME_CHARS . ' characters' if length $name > MAX_NAME_CHARS;
-            $set{display_name} = length $name ? $name : undef;
-        }
-        if ( exists $data->{accent_color} ) {
-            $set{accent_color} = defined $data->{accent_color} ? accent_ok( lc $data->{accent_color} )->{accent} : undef;
-        }
-        if ( exists $data->{logo} ) {
-            my ( $bytes, $type ) = defined $data->{logo} ? _checked_logo( $data->{logo}, $data->{logo_type} ) : ();
-            $set{logo}        = $bytes;
-            $set{logo_type}   = $type;
-            $set{logo_sha256} = defined $bytes ? sha256_hex($bytes) : undef;
-        }
+        eval {
+            if ( exists $data->{display_name} ) {
+                my $name = $data->{display_name} // '';
+                $name =~ s/\A\s+|\s+\z//g;
+                croak 'display name contains control characters' if $name =~ /\p{Cc}/;
+                croak 'display name is longer than ' . MAX_NAME_CHARS . ' characters' if length $name > MAX_NAME_CHARS;
+                $set{display_name} = length $name ? $name : undef;
+            }
+            if ( exists $data->{accent_color} ) {
+                $set{accent_color} = defined $data->{accent_color} ? accent_ok( lc $data->{accent_color} )->{accent} : undef;
+            }
+            if ( exists $data->{logo} ) {
+                my ( $bytes, $type ) = defined $data->{logo} ? _checked_logo( $data->{logo}, $data->{logo_type} ) : ();
+                $set{logo}        = $bytes;
+                $set{logo_type}   = $type;
+                $set{logo_sha256} = defined $bytes ? sha256_hex($bytes) : undef;
+            }
+            1;
+        } or Registry::DAO::TenantBrand::Refused->throw( $@ =~ s/ at \S+ line \d+\.?\s*\z//r . "\n" );
 
         my @cols = sort keys %set;
         my @values = map { $_ eq 'logo' ? { type => PG_BYTEA, value => $set{$_} } : $set{$_} } @cols;
@@ -170,5 +175,8 @@ class Registry::DAO::TenantBrand {
         return $pos == $len;
     }
 }
+
+# What set refuses a value with: a message for the form that sent it, never a database error.
+package Registry::DAO::TenantBrand::Refused { use Mojo::Base 'Mojo::Exception' }
 
 1;

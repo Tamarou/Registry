@@ -234,6 +234,22 @@ subtest 'admin of another tenant cannot save' => sub {
     is_deeply row_of( $B->{tenant} ), $before, "B's row is unchanged";
 };
 
+subtest 'an internal error is not shown as a form error' => sub {
+    my $before = known_brand();
+    my $t = as( $A->{admin} );
+    $t->post_ok( '/admin/brand' => \%HA => form => { display_name => 'x' x 81 } )->status_is( 400, 'a refusal is a 400' )
+      ->text_like( '.alert-error p' => qr/display name is longer than 80 characters/, "the DAO's message" )
+      ->text_unlike( '.alert-error p' => qr/ at \S+ line \d+/, 'without the file and line' );
+
+    # A rule the database holds and the DAO does not check: breaking it is a database error, not a refusal.
+    $db->query(q{ALTER TABLE registry.tenant_brands ADD CONSTRAINT internal_error_probe CHECK (display_name <> 'Probe Name')});
+    $t->post_ok( '/admin/brand' => \%HA => form => { display_name => 'Probe Name' } )->status_is( 500, 'a database error is a 500' )
+      ->element_exists_not( '.alert-error', 'not shown as a form error' )
+      ->element_exists_not( 'form[action="/admin/brand"]', 'the form is not re-rendered' );
+    $db->query('ALTER TABLE registry.tenant_brands DROP CONSTRAINT internal_error_probe');
+    is_deeply row_of( $A->{tenant} ), $before, 'nothing saved';
+};
+
 subtest 'empty post changes nothing' => sub {
     my $before = known_brand();
     my $t = as( $A->{admin} );
