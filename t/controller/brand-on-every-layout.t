@@ -200,4 +200,30 @@ subtest 'platform and fallback brand' => sub {
     }
 };
 
+# Last, because it drops the brand table out from under the app.
+subtest 'error page renders when the brand cannot be read' => sub {
+    local $ENV{MOJO_SECRET} = 'brand-error-page-test-secret';
+    my $prod = Test::Registry::Mojo->new( Registry->new( mode => 'production' ) );
+    $prod->app->routes->get( '/test-only/boom' => sub { die "boom\n" } );
+    my $log = '';
+    open my $fh, '>', \$log or die "cannot open scalar handle: $!";
+    $prod->app->log->handle($fh);
+    $prod->app->log->level('error');    # Test::Registry::DB quiets the log to fatal
+
+    $db->query('DROP TABLE registry.tenant_brands CASCADE');
+
+    my $host = 'audita.localhost';
+    my $name = $T{audita}{tenant}->name;
+    for my $case ( [ '/no-such-page', 404, 'Not found' ], [ '/test-only/boom', 500, 'Something went wrong' ] ) {
+        my ( $path, $status, $title ) = @$case;
+        $prod->get_ok( $path => { Host => $host } )->status_is( $status, "$path answers $status" );
+        my $dom = Mojo::DOM->new( $prod->tx->res->text );
+        ok $dom->at('.error-page'), "$path: Registry's own error page, not Mojolicious's built-in one";
+        like $dom->at('title')->text, qr/\Q$title\E/, "$path: the page's title";
+        like $dom->at('title')->text, qr/\Q$name\E/, "$path: the tenant's name stands in for the brand";
+        like squish( brand_element($dom)->all_text ), qr/\Q$name\E/, "$path: and in the brand element";
+    }
+    like $log, qr/brand/i, 'the failed brand read is logged';
+};
+
 done_testing;

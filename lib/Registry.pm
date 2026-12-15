@@ -465,14 +465,22 @@ class Registry :isa(Mojolicious) {
 
         # The request tenant's brand (Registry::DAO::TenantBrand->brand), read once per request.
         # A host with no tenant row is the platform's, named as the sign-in mail names it.
+        # A failed read is logged and falls back to the tenant's name (or the platform's),
+        # because every page needs a brand, error pages included.
         $self->helper(
             brand => sub ($c) {
                 return $c->stash->{'registry.brand'} //= do {
-                    my $registry = $c->dao('registry');
-                    my $tenant   = Registry::DAO::Tenant->find( $registry->db, { slug => $c->tenant } );
-                    $tenant
-                        ? $tenant->brand( $registry->db )
-                        : { display_name => 'Registry', logo_url => undef, accent => undef, accent_dark => undef };
+                    my %unset = ( logo_url => undef, accent => undef, accent_dark => undef );
+                    my $tenant;
+                    my $brand = eval {
+                        my $db = $c->dao('registry')->db;
+                        $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
+                        $tenant ? $tenant->brand($db) : { display_name => 'Registry', %unset };
+                    };
+                    $brand // do {
+                        $c->app->log->error("Brand read failed; using the fallback name: $@");
+                        { display_name => $tenant ? $tenant->name : 'Registry', %unset };
+                    };
                 };
             }
         );
