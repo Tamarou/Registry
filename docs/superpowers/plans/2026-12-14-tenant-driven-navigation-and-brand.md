@@ -10,8 +10,8 @@
 
 1. Brand, with edge-cached logos.
 2. Gates and authority: guard predicates, `requires_holding`, `may_start_workflow`, the requester passed to landing pages, the #566 fix, HTMX fragments.
-3. Pages as landing pages of held workflows first, thin workflows only where none fits, and old routes redirected.
-4. Homes: resolution, the defaults on workflows tenants already hold, sign-in, the operator CLI, the way back, and a Solo version only if Task 3.4 adds tenant workflows.
+3. Pages as landing pages of held workflows, the platform's thin workflows, and old routes redirected.
+4. Homes: resolution, the defaults on workflows tenants already hold, sign-in, the operator CLI, the way back. No Solo version.
 5. The shell: one mobile-first layout whose menu is the viewer's home menu, the 403 page, every template moved onto it.
 6. Students on the family home.
 7. The coverage test and the missing tenant-host journeys.
@@ -50,11 +50,11 @@ Every task implicitly includes these.
 
 ## Owner rulings this plan depends on
 
-All are recorded in ADR 008: the UI configured from existing primitives; the operator configuring it for now; menu entries as plain links to landing pages; the host choosing the brand; the amended accent rule; the shell; teacher as staff; students on the family home.
+All are recorded in ADR 008: the UI configured from existing primitives; the operator configuring it for now; pages on held workflows, with domains, connected apps, brand and messages left as routes reached from home panels (amendment, 2026-12-15); menu entries as plain links to landing pages; the host choosing the brand; the amended accent rule; the shell; teacher as staff; students on the family home.
 
 **Two points are the author's reading, which perigrin may overrule:**
 - a student's own bookings are the entitlements they hold (Task 6.2);
-- the default homes live on workflows tenants already hold (`admin-dashboard` for admin and staff, the storefront for families), so they need no Solo version (Task 4.3). Task 4.4 publishes one only if the open question in Task 3.4 adds tenant workflows, and stops for his go-ahead.
+- the default homes live on workflows tenants already hold (`admin-dashboard` for admin and staff, the storefront for families), so this plan publishes no Solo version.
 
 ---
 
@@ -155,7 +155,7 @@ COMMIT;
 
 **Files:** `lib/Registry.pm` (`$admin_only` group, route name `admin_brand`), `lib/Registry/Controller/Brand.pm`, `templates/admin/brand/index.html.ep`, `t/controller/admin-brand.t`
 
-It starts as a route so PR 1 ships alone. Whether PR 3 makes it a `brand` workflow's landing page or leaves it a route reached from the admin home depends on the open question in Task 3.4.
+It stays a route (ADR 008 amendment), reached from the admin home's Settings panel (Task 4.3).
 
 - [ ] **Step 1: Failing test.**
   - Admin GET answers 200; staff get 403.
@@ -264,7 +264,7 @@ The gate reads the tenant's own row, and a tenant admin can author a row under a
 
 A menu entry is a plain link to `/<slug>`. A page is a workflow with an `index` template: its landing page renders and no run starts (ADR 008 decision 2).
 
-**Held workflows first.** Every new workflow a tenant needs is a run right, and under ADR 004 a new right means a new Solo version. So a page becomes the landing page of a workflow tenants already hold wherever one fits (spec, "Tasks and pages"). A thin new workflow is the last resort.
+**Held workflows only, for tenants.** Every new workflow a tenant needs is a run right, and under ADR 004 a new right means a new Solo version. So a page becomes the landing page of a workflow tenants already hold; a tenant page no held workflow fronts (domains, connected apps, brand, messages) stays a route, reached from a home panel (ADR 008 amendment, 2026-12-15). Only the platform gets thin new workflows.
 
 ### Task 3.1: People becomes `user-creation`'s landing page
 
@@ -288,16 +288,15 @@ A menu entry is a plain link to `/<slug>`. A page is a workflow with an `index` 
 
 The teacher page (`/teacher/`), the parent dashboard (`/parent/dashboard`) and the waitlist pages are not menu pages: they become panels of the homes PR 4 configures (today's events with links to `/teacher/attendance/:event_id`; the parent dashboard's fragments; `admin_dashboard_waitlist_management` and waitlist status). Their redirects ship with the homes in Task 4.3, so no route points nowhere in between.
 
-### Task 3.4: Thin page workflows, where no held workflow fits
+### Task 3.4: The platform's thin page workflows
 
-**Files:** `workflows/{platform-tenants,platform-revenue,platform-usage,platform-runbook,platform-settings}.yml`, and, per perigrin's answer to the open question, `workflows/{domains,connected-apps,brand,messages}.yml`; `templates/<slug>/index.html.ep` for each, a `landing_data` per page, `lib/Registry.pm` (redirects), `t/controller/page-workflows.t`
+**Files:** `workflows/{platform-tenants,platform-revenue,platform-usage,platform-runbook,platform-settings}.yml`, `templates/<slug>/index.html.ep` for each, a `landing_data` per page, `lib/Registry.pm` (redirects), `t/controller/page-workflows.t`
 
-- [ ] **Step 0: Open question.** The spec leaves to perigrin whether domains, connected apps, brand and messages become thin workflows (four new run rights, so Task 4.4's Solo version) or stay routes reached from home panels (no Solo version; ADR 008 decision 2 amended). Build the tenant four only as he rules.
 - [ ] **Step 1: Write each YAML.** One step; `roles` match the roles its current route admits; the platform pages carry `requires_holding: operator`. A step that needs page data gets a `landing_data` that fetches it through the DAO the current controller uses, and checks the requester where the page's authority is not the tenant's (all `platform-*`).
 - [ ] **Step 2: Move each page.** The current template's body becomes `templates/<slug>/index.html.ep`, rendering only `landing_data`'s values. Forms on the page post to their existing routes; those stay.
-- [ ] **Step 3: Redirect the old GET routes** (`/platform/*` → `/platform-*`, and for the tenant pages built, `/admin/domains` → `/domains`, `/admin/connections` → `/connected-apps`, `/admin/brand` → `/brand`, `/messages` → its landing). `/platform/jobs` (Minion) stays a route.
+- [ ] **Step 3: Redirect the old GET routes** (`/platform/*` → `/platform-*`). `/platform/jobs` (Minion) stays a route. `/admin/domains`, `/admin/connections`, `/admin/brand` and `/messages` stay routes, unchanged here.
 - [ ] **Step 4: Failing test.** For each page workflow: every role its `roles` admit gets 200 and no run is created; a role it refuses gets 403; with `HX-Request` it returns a fragment; the old route redirects. For each `platform-*` page, a tenant admin who authors a row under its slug gets 403 (Task 2.4's test gains these slugs).
-- [ ] **Step 5: Import.** These are new slugs, so `workflow import registry` creates them; the platform holds them through `registry-run-right-at-import`. Tenants get any tenant page only through Task 4.4.
+- [ ] **Step 5: Import.** These are new slugs, so `workflow import registry` creates them; the platform holds them through `registry-run-right-at-import`. Tenants never get them.
 - [ ] **Step 6: Update the tests that request the old routes** to follow the redirect or request the new path; each keeps its intent. Run the test and the wide run. Expected: PASS. Commit, push. PR 3 is done when perigrin merges it.
 
 ---
@@ -331,8 +330,8 @@ The teacher page (`/teacher/`), the parent dashboard (`/parent/dashboard`) and t
 The tenant homes are workflows every Solo holder already has, so they reach tenants by data migration alone.
 
 - [ ] **Step 1: `platform-dashboard`** (`home_for: [admin]`, `home_rank: 0`, `requires_holding: operator`), new, with a menu of the `platform-*` slugs. Its template embeds the platform panels and links to `/platform/jobs`. The platform holds it at import.
-- [ ] **Step 2: `admin-dashboard` is the admin and staff home.** A data migration sets its first step's metadata (`home_for: [admin, staff]`, `home_rank: 10`, the menu) in `registry` and every tenant schema, skipping copies whose metadata differs from today's. Its template shows each panel only when the viewer's role admits the panel's route (the Task 2.1 predicates), and gains today's events with links to `/teacher/attendance/:event_id`. `/teacher/` and `/teacher/dashboard` redirect to `/admin-dashboard`.
-- [ ] **Step 3: The storefront is the family home.** The same migration sets `tenant-storefront`'s first step's metadata (`home_for: [parent, student]`, `home_rank: 10`, the family menu: bookings-related workflows the family may start, e.g. `session-checkout`, `in-studio-booking`, `entitlement-refund`, `entitlement-change`). Signed out, `/` renders as today. Signed in as a parent, it adds the family panels above the listing: the `/parent/dashboard/*` fragments, waitlist status and unread messages, each embedded with `hx-get`. `/parent/dashboard` and `/waitlist/status` redirect to `/`. A tenant whose storefront is another workflow (`storefront_workflow`) gets the metadata by operator CLI (Task 4.2), not by migration.
+- [ ] **Step 2: `admin-dashboard` is the admin and staff home.** A data migration sets its first step's metadata (`home_for: [admin, staff]`, `home_rank: 10`, the menu) in `registry` and every tenant schema, skipping copies whose metadata differs from today's. Its template shows each panel only when the viewer's role admits the panel's route (the Task 2.1 predicates), and gains: today's events with links to `/teacher/attendance/:event_id`; a messages panel (unread count, recent, a link to `/messages`); and, for admins only, a Settings panel linking `/admin/domains`, `/admin/connections` and `/admin/brand`. `/teacher/` and `/teacher/dashboard` redirect to `/admin-dashboard`.
+- [ ] **Step 3: The storefront is the family home.** The same migration sets `tenant-storefront`'s first step's metadata (`home_for: [parent, student]`, `home_rank: 10`, the family menu: bookings-related workflows the family may start, e.g. `session-checkout`, `in-studio-booking`, `entitlement-refund`, `entitlement-change`). Signed out, `/` renders as today. Signed in as a parent, it adds the family panels above the listing: the `/parent/dashboard/*` fragments, waitlist status and a messages panel linking `/messages`, each embedded with `hx-get`. `/parent/dashboard` and `/waitlist/status` redirect to `/`. A tenant whose storefront is another workflow (`storefront_workflow`) gets the metadata by operator CLI (Task 4.2), not by migration.
 - [ ] **Step 4:** Its verify checks the metadata in each unskipped schema. Update both YAML files too, so a fresh database matches. Every home's template uses the shared `home/_menu` partial.
 - [ ] **Step 5: Failing test.** On a tenant that holds Solo (no new version), and on the platform:
   - each default home renders, for its own roles only, each menu entry `may_start_workflow` admits, and no other;
@@ -340,18 +339,11 @@ The tenant homes are workflows every Solo holder already has, so they reach tena
   - each embedded panel answers 200 as a fragment;
   - an operator-edited menu survives a re-run of the default-menu migration;
   - staff see no admin-only panel, and an anonymous visitor to `/` sees no family panel;
-  - each redirect lands where Step 2 and Step 3 say.
+  - each redirect lands where Step 2 and Step 3 say;
+  - each Settings and messages panel link answers below 400 for the roles that see it, and staff see no Settings panel.
 - [ ] **Step 6: Run.** Expected: PASS.
 
-### Task 4.4: Tenants get any new workflows (only if Task 3.4 built tenant pages)
-
-Under ADR 004 a tenant reaches a workflow only through a platform offer that grants it. After Tasks 3.1-3.3 and 4.3, the only possible new tenant workflows are the four in Task 3.4's open question. If perigrin ruled them out, skip this task: no Solo version is published.
-
-- [ ] **Step 1: Stop and ask perigrin** to approve publishing a new Solo version that adds these run rights and moves current holders onto it. It changes what every tenant holds. Do not continue without his go-ahead.
-- [ ] **Step 2: Migration**, following `sql/deploy/retire-stale-workflows.sql`: publish Solo's next version (the current terms plus the new run rights), move active holders onto it, reconcile tenant copies. Its verify fails unless every active Solo holder holds each new right and has a copy of each new workflow.
-- [ ] **Step 3: Run** `t/database/`, Task 4.3's test and the wide run. Expected: PASS.
-
-### Task 4.5: Sign-in lands on the home; a finished task returns home
+### Task 4.4: Sign-in lands on the home; a finished task returns home
 
 **Files:** `lib/Registry/Controller/Auth.pm` (`%HOME`, `_home`), `lib/Registry/Controller/Workflows.pm` (the three `render(text => 'DONE', status => 201)` sites), `t/lib/Test/Registry/Helpers.pm` (`submit_form`), `t/controller/sign-in-lands-on-home.t`, `t/controller/finished-run-goes-home.t`
 

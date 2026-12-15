@@ -95,17 +95,15 @@ one a tenant needs is a run right in a new Solo version.
 | `/parent/dashboard` | the family home (the storefront, signed in) | It was the family's home already |
 | `/teacher/` | a panel on the staff home (today's events, each linking to `/teacher/attendance/:event_id`) | Attendance is per event; the list is a home panel, not a page |
 | waitlist (admin and parent) | panels: `admin_dashboard_waitlist_management` on the admin home, waitlist status on the family home | Already fragments |
-| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/messages` | **no held workflow fronts these**; thin workflows `domains`, `connected-apps`, `brand`, `messages` | See "Open" below |
+| `/admin/domains`, `/admin/connections`, `/admin/brand` | stay routes, linked from a "Settings" panel on the admin home (admin only) | No held workflow fronts them; rarely visited (ADR 008 amendment, 2026-12-15) |
+| `/messages` | stays a route, linked from a messages panel (unread count, recent) on the admin and family homes | Same |
 | `/platform/*` | thin workflows `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings` | Platform only; no Solo version needed |
 
-Each old route redirects to its new home. Minion's `/platform/jobs` cannot be a landing
-page; the platform home links to it.
+Each moved page's old route redirects to its new place. Minion's `/platform/jobs`
+cannot be a landing page; the platform home links to it. Pages that stay routes keep
+their route guards, are never menu entries, and get the shell like every page.
 
-**Open (owner's call):** the four tenant pages no held workflow fronts either become thin
-workflows (four new run rights, so a new Solo version), or stay routes reached from an
-admin-home "Settings" panel and the home's message panel rather than the menu (no new
-workflow, so no Solo version, but ADR 008 decision 2 would need an amendment, since it
-makes every existing page a landing page).
+**No new tenant workflow, so no new Solo version** (ADR 008 amendment, 2026-12-15).
 
 ### Authority in the page (decision 3; issue #566)
 
@@ -171,7 +169,7 @@ students on the family home (the storefront, signed in), scoped to entitlements 
 3. Pages as landing pages: held workflows first, then the platform's thin workflows,
    and redirects.
 4. Homes: resolution, the defaults on held workflows, sign-in, the operator CLI, the
-   redirect home on completion, and a Solo version only if the open question needs one.
+   redirect home on completion. No Solo version.
 5. The shell and every template moved onto it.
 6. Students.
 7. Coverage test and tenant-host journeys.

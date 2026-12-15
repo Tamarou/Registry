@@ -191,6 +191,31 @@ decision 3), as residuals H13, N5 and H4/J8/L9/M10/F5 in the minute record.
 The Design and Plan documents linked above are being revised to match this
 decision.
 
+## Amendment (2026-12-15): pages on held workflows, the rest as home panels
+
+Asked while revising the plan: a new tenant workflow needs a run right, and
+under ADR 004 a new right means a new Solo version and moving its holders,
+a rule ADR 004 left undecided. Pages were first moved onto workflows tenants
+already hold (people on `user-creation`, payments on `offer-publishing`, the
+admin and staff home on `admin-dashboard`, the family home on the
+storefront). Four pages had no held workflow to front: domains, connected
+apps, brand and messages. Offered thin workflows (a new Solo version) or
+leaving them as routes reached from home panels (no new workflow), perigrin
+ruled:
+
+Ruling: routes reached from home panels.
+Source: "Option 2" (this session, 2026-12-15).
+
+Decision 2 is amended: an existing page becomes a workflow's landing page
+when a menu lists it. A page no menu lists may stay a route, reached from a
+panel on a home (decision 1 already lets homes embed existing fragment
+routes), and keeps its route guard. The menu still names only workflows.
+
+Consequences: this work adds no tenant workflow, so it publishes no Solo
+version; the "new default workflows need run rights" consequence applies to
+any later one. A route-only page still needs a journey or a listed exclusion
+in the route-coverage test.
+
 ## Revisit when
 
 - A tenant needs a UI arrangement a home's menu and template cannot express.
