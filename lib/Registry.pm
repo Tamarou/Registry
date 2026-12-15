@@ -1514,6 +1514,10 @@ class Registry :isa(Mojolicious) {
         $admin_only->post('/domains/:id/primary')->to('TenantDomains#set_primary')->name('admin_domains_primary');
         $admin_only->post('/domains/:id/remove')->to('TenantDomains#remove')->name('admin_domains_remove');
 
+        # The tenant's brand: display name, accent and logo (ADR 008 amendment keeps it a route).
+        $admin_only->get('/brand')->to('Brand#edit')->name('admin_brand');
+        $admin_only->post('/brand')->to('Brand#save')->name('admin_brand_save');
+
         # Auth routes (unprotected -- no require_auth)
         my $auth = $r->under('/auth');
         $auth->get('/login')->to('Auth#login');

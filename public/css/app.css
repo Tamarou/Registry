@@ -2891,6 +2891,13 @@ pre {
   margin-top: var(--space-8);
 }
 
+/* The saved logo on /admin/brand, at the size a page header shows it */
+.brand-logo-preview {
+  display: block;
+  max-height: 4rem;
+  max-width: 16rem;
+}
+
 /* A choice among records: radio or checkbox beside the record's details */
 .choice-card {
   display: flex;

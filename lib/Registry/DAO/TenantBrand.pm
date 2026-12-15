@@ -49,6 +49,13 @@ class Registry::DAO::TenantBrand {
     # The URL extension a stored logo type is served under, or '' for a type never stored.
     sub extension_for ( $class, $type ) { $EXTENSION{ $type // '' } // '' }
 
+    # The type a file name's extension names, or undef for any other extension.
+    sub type_for_filename ( $class, $filename ) {
+        my ($ext) = lc( $filename // '' ) =~ /\.([a-z]+)\z/ or return undef;
+        my %type = reverse %EXTENSION;
+        return $type{$ext};
+    }
+
     method logo_url () {
         return undef unless defined $logo_sha256;
         return "/brand/logo/$logo_sha256.$EXTENSION{$logo_type}";
