@@ -191,3 +191,4 @@ allowance-per-entitlement [metering-events-holder-in-registry] 2026-12-12T09:00:
 drop-stale-admin-task-selection [allowance-per-entitlement] 2026-12-14T09:00:00Z Chris Prather <chris.prather@tamarou.com> # Remove the admin dashboard's leftover step naming the deleted AdminTaskSelection class
 rebuild-stale-location-management [drop-stale-admin-task-selection] 2026-12-14T09:30:00Z Chris Prather <chris.prather@tamarou.com> # Remove the location-management stored before its YAML grew to four steps, so import rebuilds it
 retire-stale-workflows [drop-stale-admin-task-selection] 2026-12-14T10:00:00Z Chris Prather <chris.prather@tamarou.com> # Seven dead or superseded workflows are deleted; Solo v6 lists no run right for them
+tenant-brands [retire-stale-workflows] 2026-12-15T09:00:00Z Chris Prather <chris.prather@tamarou.com> # registry.tenant_brands: one brand row per tenant (display name, accent, logo), seeded with the platform's
