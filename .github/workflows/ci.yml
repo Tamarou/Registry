@@ -56,6 +56,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
@@ -136,6 +137,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
@@ -430,6 +432,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential
 
@@ -508,7 +511,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential
+        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential
 
     - name: Install dependencies and tools
       run: |
@@ -608,7 +611,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential libssl-dev libz-dev
+        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     - name: Install cpanm and Carton
       run: |
@@ -709,7 +712,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential libssl-dev libz-dev
+        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     - name: Install cpanm and Carton
       run: |

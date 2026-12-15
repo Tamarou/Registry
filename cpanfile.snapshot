@@ -18,6 +18,131 @@ DISTRIBUTIONS
       perl 5.010001
       strict 0
       warnings 0
+  Alien-Build-2.88
+    pathname: P/PL/PLICEASE/Alien-Build-2.88.tar.gz
+    provides:
+      Alien::Base 2.88
+      Alien::Base::PkgConfig 2.88
+      Alien::Base::Wrapper 2.88
+      Alien::Build 2.88
+      Alien::Build::CommandSequence 2.88
+      Alien::Build::Helper 2.88
+      Alien::Build::Interpolate 2.88
+      Alien::Build::Interpolate::Default 2.88
+      Alien::Build::Interpolate::Helper 2.88
+      Alien::Build::Log 2.88
+      Alien::Build::Log::Abbreviate 2.88
+      Alien::Build::Log::Default 2.88
+      Alien::Build::MM 2.88
+      Alien::Build::Meta 2.88
+      Alien::Build::Plugin 2.88
+      Alien::Build::Plugin::Build::Autoconf 2.88
+      Alien::Build::Plugin::Build::CMake 2.88
+      Alien::Build::Plugin::Build::Copy 2.88
+      Alien::Build::Plugin::Build::MSYS 2.88
+      Alien::Build::Plugin::Build::Make 2.88
+      Alien::Build::Plugin::Build::SearchDep 2.88
+      Alien::Build::Plugin::Core::CleanInstall 2.88
+      Alien::Build::Plugin::Core::Download 2.88
+      Alien::Build::Plugin::Core::FFI 2.88
+      Alien::Build::Plugin::Core::Gather 2.88
+      Alien::Build::Plugin::Core::Legacy 2.88
+      Alien::Build::Plugin::Core::Override 2.88
+      Alien::Build::Plugin::Core::Setup 2.88
+      Alien::Build::Plugin::Core::Tail 2.88
+      Alien::Build::Plugin::Decode::DirListing 2.88
+      Alien::Build::Plugin::Decode::DirListingFtpcopy 2.88
+      Alien::Build::Plugin::Decode::HTML 2.88
+      Alien::Build::Plugin::Decode::Mojo 2.88
+      Alien::Build::Plugin::Digest::Negotiate 2.88
+      Alien::Build::Plugin::Digest::SHA 2.88
+      Alien::Build::Plugin::Digest::SHAPP 2.88
+      Alien::Build::Plugin::Download::Negotiate 2.88
+      Alien::Build::Plugin::Extract::ArchiveTar 2.88
+      Alien::Build::Plugin::Extract::ArchiveZip 2.88
+      Alien::Build::Plugin::Extract::CommandLine 2.88
+      Alien::Build::Plugin::Extract::Directory 2.88
+      Alien::Build::Plugin::Extract::File 2.88
+      Alien::Build::Plugin::Extract::Negotiate 2.88
+      Alien::Build::Plugin::Fetch::CurlCommand 2.88
+      Alien::Build::Plugin::Fetch::HTTPTiny 2.88
+      Alien::Build::Plugin::Fetch::LWP 2.88
+      Alien::Build::Plugin::Fetch::Local 2.88
+      Alien::Build::Plugin::Fetch::LocalDir 2.88
+      Alien::Build::Plugin::Fetch::NetFTP 2.88
+      Alien::Build::Plugin::Fetch::Wget 2.88
+      Alien::Build::Plugin::Gather::IsolateDynamic 2.88
+      Alien::Build::Plugin::PkgConfig::CommandLine 2.88
+      Alien::Build::Plugin::PkgConfig::LibPkgConf 2.88
+      Alien::Build::Plugin::PkgConfig::MakeStatic 2.88
+      Alien::Build::Plugin::PkgConfig::Negotiate 2.88
+      Alien::Build::Plugin::PkgConfig::PP 2.88
+      Alien::Build::Plugin::Prefer::BadVersion 2.88
+      Alien::Build::Plugin::Prefer::GoodVersion 2.88
+      Alien::Build::Plugin::Prefer::SortVersions 2.88
+      Alien::Build::Plugin::Probe::CBuilder 2.88
+      Alien::Build::Plugin::Probe::CommandLine 2.88
+      Alien::Build::Plugin::Probe::Vcpkg 2.88
+      Alien::Build::Plugin::Test::Mock 2.88
+      Alien::Build::PluginMeta 2.88
+      Alien::Build::Temp 2.88
+      Alien::Build::TempDir 2.88
+      Alien::Build::Util 2.88
+      Alien::Build::Version::Basic 2.88
+      Alien::Build::rc 2.88
+      Alien::Role 2.88
+      Alien::Util 2.88
+      Test::Alien 2.88
+      Test::Alien::Build 2.88
+      Test::Alien::CanCompile 2.88
+      Test::Alien::CanPlatypus 2.88
+      Test::Alien::Diag 2.88
+      Test::Alien::Run 2.88
+      Test::Alien::Synthetic 2.88
+      alienfile 2.88
+    requirements:
+      Capture::Tiny 0.17
+      Digest::SHA 0
+      ExtUtils::CBuilder 0
+      ExtUtils::MakeMaker 6.64
+      ExtUtils::ParseXS 3.30
+      FFI::CheckLib 0.11
+      File::Which 1.10
+      File::chdir 0
+      JSON::PP 0
+      List::Util 1.33
+      Path::Tiny 0.130
+      Test2::API 1.302096
+      Text::ParseWords 3.26
+      parent 0
+      perl 5.008004
+  Alien-Build-Plugin-Download-GitLab-0.01
+    pathname: P/PL/PLICEASE/Alien-Build-Plugin-Download-GitLab-0.01.tar.gz
+    provides:
+      Alien::Build::Plugin::Download::GitLab 0.01
+    requirements:
+      Alien::Build::Plugin 0
+      ExtUtils::MakeMaker 0
+      JSON::PP 0
+      Path::Tiny 0
+      URI 0
+      URI::Escape 0
+      perl 5.008004
+  Alien-Libxml2-0.20
+    pathname: P/PL/PLICEASE/Alien-Libxml2-0.20.tar.gz
+    provides:
+      Alien::Libxml2 0.20
+    requirements:
+      Alien::Base 2.37
+      Alien::Build 2.37
+      Alien::Build::MM 2.37
+      Alien::Build::Plugin::Build::SearchDep 0.35
+      Alien::Build::Plugin::Download::GitLab 0
+      Alien::Build::Plugin::Prefer::BadVersion 1.05
+      Alien::Build::Plugin::Probe::Vcpkg 0
+      ExtUtils::CBuilder 0
+      ExtUtils::MakeMaker 6.52
+      perl 5.006
   App-Sqitch-v1.5.2
     pathname: D/DW/DWHEELER/App-Sqitch-v1.5.2.tar.gz
     provides:
@@ -1089,6 +1214,22 @@ DISTRIBUTIONS
       perl 5.008004
       strict 0
       warnings 0
+  Devel-FindPerl-0.016
+    pathname: L/LE/LEONT/Devel-FindPerl-0.016.tar.gz
+    provides:
+      Devel::FindPerl 0.016
+    requirements:
+      Carp 0
+      Cwd 0
+      Exporter 5.57
+      ExtUtils::MakeMaker 0
+      File::Basename 0
+      File::Spec::Functions 0
+      IPC::Open2 0
+      Scalar::Util 0
+      perl 5.006
+      strict 0
+      warnings 0
   Devel-StackTrace-2.05
     pathname: D/DR/DROLSKY/Devel-StackTrace-2.05.tar.gz
     provides:
@@ -1360,6 +1501,7 @@ DISTRIBUTIONS
     requirements:
       Carp 0
       Data::Dumper 0
+      Devel::FindPerl 0
       Exporter 5.57
       ExtUtils::Config 0
       ExtUtils::Config::MakeMaker 0
@@ -1489,6 +1631,15 @@ DISTRIBUTIONS
       perl 5.008
       strict 0
       warnings 0
+  FFI-CheckLib-0.31
+    pathname: P/PL/PLICEASE/FFI-CheckLib-0.31.tar.gz
+    provides:
+      FFI::CheckLib 0.31
+    requirements:
+      ExtUtils::MakeMaker 0
+      File::Which 0
+      List::Util 1.33
+      perl 5.006
   Feature-Compat-Try-0.05
     pathname: P/PE/PEVANS/Feature-Compat-Try-0.05.tar.gz
     provides:
@@ -1541,6 +1692,21 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       base 0
       perl 5.006
+  File-chdir-0.1011
+    pathname: D/DA/DAGOLDEN/File-chdir-0.1011.tar.gz
+    provides:
+      File::chdir 0.1011
+      File::chdir::ARRAY 0.1011
+      File::chdir::SCALAR 0.1011
+    requirements:
+      Carp 0
+      Cwd 3.16
+      Exporter 0
+      ExtUtils::MakeMaker 6.17
+      File::Spec::Functions 3.27
+      perl 5.006
+      strict 0
+      vars 0
   Function-Parameters-2.002006
     pathname: M/MA/MAUKE/Function-Parameters-2.002006.tar.gz
     provides:
@@ -2208,6 +2374,33 @@ DISTRIBUTIONS
       overload 0
       parent 0
       strict 0
+  Path-Tiny-0.150
+    pathname: D/DA/DAGOLDEN/Path-Tiny-0.150.tar.gz
+    provides:
+      Path::Tiny 0.150
+      Path::Tiny::Error 0.150
+    requirements:
+      Carp 0
+      Cwd 0
+      Digest 1.03
+      Digest::SHA 5.45
+      Encode 0
+      Exporter 5.57
+      ExtUtils::MakeMaker 6.17
+      Fcntl 0
+      File::Compare 0
+      File::Copy 0
+      File::Glob 0
+      File::Path 2.07
+      File::Spec 0.86
+      File::Temp 0.19
+      File::stat 0
+      constant 0
+      overload 0
+      perl 5.008001
+      strict 0
+      warnings 0
+      warnings::register 0
   PerlIO-utf8_strict-0.010
     pathname: L/LE/LEONT/PerlIO-utf8_strict-0.010.tar.gz
     provides:
@@ -2912,6 +3105,108 @@ DISTRIBUTIONS
       XSLoader 0
       base 0
       lib 0
+      perl 5.008
+  XML-LibXML-2.0213
+    pathname: T/TO/TODDR/XML-LibXML-2.0213.tar.gz
+    provides:
+      XML::LibXML 2.0213
+      XML::LibXML::Attr 2.0213
+      XML::LibXML::AttributeHash 2.0213
+      XML::LibXML::Boolean 2.0213
+      XML::LibXML::CDATASection 2.0213
+      XML::LibXML::Comment 2.0213
+      XML::LibXML::Common 2.0213
+      XML::LibXML::Devel 2.0213
+      XML::LibXML::Document 2.0213
+      XML::LibXML::DocumentFragment 2.0213
+      XML::LibXML::Dtd 2.0213
+      XML::LibXML::Element 2.0213
+      XML::LibXML::ErrNo 2.0213
+      XML::LibXML::Error 2.0213
+      XML::LibXML::InputCallback 2.0213
+      XML::LibXML::Literal 2.0213
+      XML::LibXML::NamedNodeMap 2.0213
+      XML::LibXML::Namespace 2.0213
+      XML::LibXML::Node 2.0213
+      XML::LibXML::NodeList 2.0213
+      XML::LibXML::Number 2.0213
+      XML::LibXML::PI 2.0213
+      XML::LibXML::Pattern 2.0213
+      XML::LibXML::Reader 2.0213
+      XML::LibXML::RegExp 2.0213
+      XML::LibXML::RelaxNG 2.0213
+      XML::LibXML::SAX 2.0213
+      XML::LibXML::SAX::AttributeNode 2.0213
+      XML::LibXML::SAX::Builder 2.0213
+      XML::LibXML::SAX::Generator 2.0213
+      XML::LibXML::SAX::Parser 2.0213
+      XML::LibXML::Schema 2.0213
+      XML::LibXML::Text 2.0213
+      XML::LibXML::XPathContext 2.0213
+      XML::LibXML::XPathExpression 2.0213
+      XML::LibXML::_SAXParser 2.0213
+    requirements:
+      Alien::Base::Wrapper 0
+      Alien::Libxml2 0.14
+      Carp 0
+      Config 0
+      DynaLoader 0
+      Encode 0
+      Exporter 5.57
+      ExtUtils::MakeMaker 0
+      IO::Handle 0
+      Scalar::Util 0
+      Tie::Hash 0
+      XML::NamespaceSupport 1.07
+      XML::SAX 0.11
+      XML::SAX::Base 0
+      XML::SAX::DocumentLocator 0
+      XML::SAX::Exception 0
+      base 0
+      constant 0
+      overload 0
+      parent 0
+      perl 5.008001
+      strict 0
+      warnings 0
+  XML-NamespaceSupport-1.12
+    pathname: P/PE/PERIGRIN/XML-NamespaceSupport-1.12.tar.gz
+    provides:
+      XML::NamespaceSupport 1.12
+    requirements:
+      ExtUtils::MakeMaker 6.17
+      constant 0
+      perl 5.006
+      strict 0
+      vars 0
+      warnings 0
+  XML-SAX-1.02
+    pathname: G/GR/GRANTM/XML-SAX-1.02.tar.gz
+    provides:
+      XML::SAX 1.02
+      XML::SAX::DocumentLocator undef
+      XML::SAX::ParserFactory 1.02
+      XML::SAX::PurePerl 1.02
+      XML::SAX::PurePerl::DebugHandler undef
+      XML::SAX::PurePerl::Exception undef
+      XML::SAX::PurePerl::Productions undef
+      XML::SAX::PurePerl::Reader undef
+      XML::SAX::PurePerl::Reader::Stream undef
+      XML::SAX::PurePerl::Reader::String undef
+      XML::SAX::PurePerl::Reader::URI undef
+    requirements:
+      ExtUtils::MakeMaker 0
+      File::Temp 0
+      XML::NamespaceSupport 0.03
+      XML::SAX::Base 1.05
+  XML-SAX-Base-1.09
+    pathname: G/GR/GRANTM/XML-SAX-Base-1.09.tar.gz
+    provides:
+      XML::SAX::Base 1.09
+      XML::SAX::Base::NoHandler 1.09
+      XML::SAX::Exception 1.09
+    requirements:
+      ExtUtils::MakeMaker 0
       perl 5.008
   XS-Parse-Keyword-0.51
     pathname: P/PE/PEVANS/XS-Parse-Keyword-0.51.tar.gz
