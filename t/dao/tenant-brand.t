@@ -187,6 +187,33 @@ subtest 'logo size boundary' => sub {
     is row($tenant)->{logo_sha256}, sha256_hex($max), 'the previous logo stays';
 };
 
+subtest 'oversized SVG is refused before cleaning' => sub {
+    my $tenant = fresh_tenant();
+    # A script the allowlist would refuse: the size message proves clean never ran.
+    my $open  = q{<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><!-- };
+    my $close = q{ --></svg>};
+    my $over  = $open . ( 'x' x ( 262145 - length($open) - length($close) ) ) . $close;
+    is length $over, 262145, 'fixture is one byte over 256KB';
+    eval { $tenant->set_brand( $db, { logo => $over, logo_type => 'image/svg+xml' }, $admin->id ) };
+    like $@, qr/logo is larger than 262144 bytes/, 'refused by size';
+    unlike $@, qr/SVG logo refused|once cleaned/, 'not by the allowlist';
+    ok !row($tenant), 'nothing stored';
+};
+
+subtest 'display name refuses control characters' => sub {
+    my $tenant = fresh_tenant();
+    $tenant->set_brand( $db, { display_name => 'Before' }, $admin->id );
+    my $before = row($tenant);
+    for my $bad ( "Nul\0Arts", "Bell\aArts", "Tab\tArts", "Line\nArts", "Escape\e[31mArts", "Del\x7fArts", "C1\x{85}Arts" ) {
+        my $label = $bad =~ s/([^\x20-\x7e])/sprintf '\\x{%x}', ord $1/ger;
+        my $ok = eval { $tenant->set_brand( $db, { display_name => $bad }, $admin->id ); 1 };
+        ok !$ok, "$label refused";
+        like $@, qr/display name contains control characters/, "$label: the DAO's message";
+        unlike $@, qr/DBD::Pg/, "$label: not a database error";
+        is_deeply row($tenant), $before, "$label: the row is unchanged";
+    }
+};
+
 subtest 'refuses logos whose bytes contradict their type' => sub {
     my $tenant = fresh_tenant();
     my %cases = (
