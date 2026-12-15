@@ -195,7 +195,7 @@ test.describe('Tenant signup workflow', () => {
   // ===========================================================================
   // 6. Complete signup: tenant is actually created (real browser, real DB check)
   // ===========================================================================
-  test('creating the studio provisions a tenant with a schema', async ({ registryPage, testDB }) => {
+  test('creating the tenant provisions it with a schema', async ({ registryPage, testDB }) => {
     const { spawnSync } = require('child_process');
     // Unique per run: CI runs chromium AND firefox against the SAME shared DB,
     // so a fixed slug collides on tenants_slug_key. The suffix keeps each run's
