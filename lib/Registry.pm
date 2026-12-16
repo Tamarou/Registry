@@ -929,12 +929,13 @@ class Registry :isa(Mojolicious) {
         # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
         # tenant -> operator (support work); any other signed-in user -> parent; nobody -> anonymous.
         # Derived from the session alone, never from a parameter: a parent who posts started_by=staff is
-        # still a parent.
+        # still a parent. A requester the server built (see the requester helper) is asked instead of the
+        # stash when passed: sign-in resolves a home before it stashes anyone.
         $self->helper(
-            started_by => sub ($c) {
-                my $user = $c->stash('current_user');
+            started_by => sub ( $c, $requester = undef ) {
+                my $user = $requester ? $requester->{user} : $c->stash('current_user');
                 return 'anonymous' unless ref $user;
-                my $role = $user->{role} // '';
+                my $role = ( $requester ? $requester->{role} : $user->{role} ) // '';
                 return 'staff' if $role =~ /\A(?:admin|staff|instructor)\z/;
                 return 'operator' if $role eq ''
                     && Registry::DAO::Tenant->admin_of_holder( $c->dao('registry')->db, $user->{id}, 'operator' );
@@ -1007,19 +1008,20 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # The holding and the run right of may_start_workflow, as its answer.
-        my $may_run_here = sub ( $c, $workflow ) {
+        # The holding and the run right of may_start_workflow, as its answer, for $requester or, when
+        # undef, the signed-in user.
+        my $may_run_here = sub ( $c, $workflow, $requester = undef ) {
             my $answer = eval {
                 my $registry = $c->dao('registry')->db;
                 my $tenant   = Registry::DAO::Tenant->find( $registry, { slug => $c->tenant } )
                     or die "no tenant '@{[ $c->tenant // '' ]}'\n";
                 my $held = $workflow->requires_holding;
                 return [ 0, 'holding' ] if defined $held && !Registry::DAO::Tenant->holds( $registry, $tenant->id, $held );
-                my $user = $c->stash('current_user');
+                my $user = $requester ? $requester->{user} : $c->stash('current_user');
                 my ( $right, $why ) = Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
                     tenant_id  => $tenant->id,
                     user_id    => ref $user ? $user->{id} : undef,
-                    started_by => $c->started_by,
+                    started_by => $c->started_by($requester),
                 } );
                 $right ? [1] : [ 0, $why // 'no_right' ];
             };
@@ -1043,22 +1045,33 @@ class Registry :isa(Mojolicious) {
         #                   row, and whatever its classes: the slug picks the pages, so their authority
         #                   holds before any step runs. Public does not bypass it.
         # Any lookup that errors refuses as no_right. In scalar context, true or false. The answer is
-        # remembered per slug for the rest of this request only, in the stash.
+        # remembered per slug (and per $requester when one is passed) for the rest of this request
+        # only, in the stash.
+        # $requester (see the requester helper) asks for someone other than the signed-in user, in
+        # this request's tenant: sign-in, before it stashes them. A requester for any other tenant is
+        # refused as role.
         $self->helper(
-            may_start_workflow => sub ( $c, $slug ) {
-                my $memo = $c->stash->{'registry.may_start_workflow'} //= {};
+            may_start_workflow => sub ( $c, $slug, $requester = undef ) {
+                my $who = !$requester ? '' : join "\0", 'requester',
+                    map { $_ // '' } ( ref $requester->{user} eq 'HASH' ? $requester->{user}{id} : undef ),
+                    $requester->{role}, $requester->{tenant};
+                my $memo = $c->stash->{'registry.may_start_workflow'}{$who} //= {};
                 my $key  = $slug // '';
                 my $answer = $memo->{$key} //= do {
-                    my $workflow = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
-                    my $roles    = $workflow && $workflow->roles;
+                    my $asker     = $requester // $c->requester;
+                    my $elsewhere = ( $asker->{tenant} // '' ) ne ( $c->tenant // '' );
+                    my $workflow  = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
+                    my $roles     = $workflow && $workflow->roles;
                     my $run = !$workflow                                    ? [ 0, 'unknown' ]
                       : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
-                      : !$workflow->public && !$c->has_role(@$roles)  ? [ 0, 'role' ]
+                      : $elsewhere                                    ? [ 0, 'role' ]
+                      : !$workflow->public && !Registry::Guard::has_role( $c->dao('registry')->db, $asker, @$roles )
+                                                                      ? [ 0, 'role' ]
                       : $workflow->disabled_at                        ? [ 0, 'disabled' ]
-                      :                                                 $c->$may_run_here($workflow);
+                      :                                                 $c->$may_run_here( $workflow, $requester );
                     # Asked of a spent allowance too, which a run already started gets past.
                     ( $run->[0] || $run->[1] eq 'allowance_spent' )
-                        && grep( { !$c->allows($_) } Registry::Guard::slug_authority($key) )
+                        && grep( { !$c->allows( $_, $asker ) } Registry::Guard::slug_authority($key) )
                         ? [ 0, 'authority' ] : $run;
                 };
                 return wantarray ? @$answer : $answer->[0];
@@ -1087,6 +1100,40 @@ class Registry :isa(Mojolicious) {
                 }
                 $c->render_not_included;
                 return 0;
+            }
+        );
+
+        # The requester's home: the first of this tenant's homes for their role
+        # (Workflow->homes_for_role, read from the request tenant's schema only) that
+        # may_start_workflow admits, as a Workflow, or undef. A home's metadata only
+        # claims a role; the gate decides, so configuration grants nothing. $requester
+        # defaults to the signed-in user's (the requester helper); sign-in passes one
+        # before it stashes anyone. Nobody signed in, or a requester for another
+        # tenant, has no home.
+        $self->helper(
+            home_for => sub ( $c, $requester = undef ) {
+                my $asker = $requester // $c->requester;
+                return undef unless Registry::Guard::predicate('signed_in')->( undef, $asker );
+                return undef unless ( $asker->{tenant} // '' ) eq ( $c->tenant // '' );
+                require Registry::DAO::Workflow;
+                my @homes = eval { Registry::DAO::Workflow->homes_for_role( $c->dao->db, $asker->{role} ) };
+                $c->app->log->error("home lookup failed: $@") if $@;
+                for my $home (@homes) {
+                    return $home if $c->may_start_workflow( $home->slug, $requester );
+                }
+                return undef;
+            }
+        );
+
+        # Where the requester's home is: /<slug>, or / when the home is the workflow
+        # this tenant serves at / for them (storefront_workflow), and / with no home.
+        $self->helper(
+            home_url => sub ( $c, $requester = undef ) {
+                my $home = $c->home_for($requester) // return '/';
+                my $user = ( $requester // $c->requester )->{user};
+                my $root = $c->app->storefront_workflow( $c->dao('registry')->db, $c->tenant,
+                    started_by => $c->started_by($requester), user_id => ref $user ? $user->{id} : undef );
+                return defined $root && $root eq $home->slug ? '/' : '/' . $home->slug;
             }
         );
 

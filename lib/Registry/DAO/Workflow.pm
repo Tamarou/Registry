@@ -49,9 +49,28 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         } )->hashes->each;
     }
 
+    # The workflows in the schema $db is on whose first step's metadata claims $role as a home:
+    # home_for is a list naming it. Ordered by home_rank, lowest first, then slug; a missing or
+    # non-numeric rank sorts after every ranked home, and a home_for that is not a list claims
+    # nothing. Whether the requester may start one is the caller's question (may_start_workflow).
+    sub homes_for_role ( $class, $db, $role ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return () unless defined $role && length $role;
+        return $db->query( q{
+            SELECT w.*
+              FROM workflows w
+              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+             WHERE jsonb_typeof(s.metadata -> 'home_for') = 'array'
+               AND s.metadata -> 'home_for' @> jsonb_build_array(?::text)
+             ORDER BY CASE WHEN jsonb_typeof(s.metadata -> 'home_rank') = 'number'
+                           THEN (s.metadata ->> 'home_rank')::numeric END NULLS LAST,
+                      w.slug
+        }, $role )->expand->hashes->map( sub { $class->new( $_->%* ) } )->to_array->@*;
+    }
+
     sub create ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
-        
+
         my %data =
           $db->insert( $class->table, $data, { returning => '*' } )->hash->%*;
 
