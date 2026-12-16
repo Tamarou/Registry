@@ -195,6 +195,14 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return $class->find( $db, { slug => 'registry' } );
     }
 
+    # The slug of the tenant whose schema $db is in: the first schema on its
+    # search_path, which is the tenant a step or page answers to whatever its
+    # run's data says.
+    sub schema_slug ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query('SELECT current_schema()')->array->[0];
+    }
+
     # Write Tamarou's Stripe account and readiness onto the platform row, and
     # the address of its first admin onto that admin's profile, from
     # deployment configuration, the way STRIPE_SECRET_KEY reaches the app.

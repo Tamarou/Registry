@@ -28,6 +28,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
 
     method process($db, $form_data, $run = undef) {
+        Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
         my $error_handler = Registry::Utility::ErrorHandler->new();
 
@@ -474,6 +475,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
 
     # Provide data for the review page on GET requests.
     method prepare_template_data($db, $run, $params = {}) {
+        Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         my $raw = $run->data || {};
         my @offers = map { $self->_offer_config($_) } platform_offers_to_tenants($db)->@*;
 

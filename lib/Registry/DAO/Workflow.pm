@@ -22,6 +22,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     field $roles :param :reader = undef;
     field $public :param :reader = 0;
 
+    # A registry resource the running tenant must hold (Tenant->holds), or undef for no requirement.
+    field $requires_holding :param :reader = undef;
+
     # The tenant slug that wrote it ('registry' is the platform), and when it was switched off.
     field $authored_by :param :reader;
     field $disabled_at :param :reader = undef;
@@ -215,6 +218,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
 
         $workflow->{roles}  = $roles if $roles;
         $workflow->{public} = builtin::true if $public;
+        $workflow->{requires_holding} = $requires_holding if defined $requires_holding;
 
 
         # Start with the first step and traverse
@@ -261,6 +265,17 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             require Registry::DAO::User;
             my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;
             $known{$_} or die "$data->{slug}: unknown role $_\n" for @$roles;
+        }
+
+        # One registry resource, named exactly: a typo or a case variant would
+        # store a requirement no tenant meets, and an empty one must never read
+        # as "no requirement". Absent is no requirement.
+        if ( exists $data->{requires_holding} ) {
+            my $held = $data->{requires_holding};
+            die "$data->{slug}: requires_holding must name one resource\n"
+              unless defined $held && !ref $held && length $held;
+            Registry::DAO::Resource->in_registry( $db, $held )
+              or die "$data->{slug}: requires_holding names no resource: $held\n";
         }
 
         if ( my $workflow =

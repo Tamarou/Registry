@@ -118,6 +118,11 @@ their route guards, are never menu entries, and get the shell like every page.
   call in an `index` template.
 - **Audit first** (issue #566): list every shipped `index` template and step class a
   tenant-authored row could reach, and what each reads; the list sets the scope.
+- **The template's declaration is the primary control.** A platform or cross-tenant
+  template's first line is `% page_requires('<guard>')`, and `Registry::Guard::%PAGE_AUTHORITY`
+  names the same guard for it, so the renderer refuses it (a typed `Registry::Refusal`
+  that `around_action` renders as 403) and the run gate refuses its slug, whatever row,
+  class or stored copy a tenant supplies.
 
 ### The way back
 

@@ -15,6 +15,7 @@ A workflow consists of:
 - A series of ordered steps
 - A designated first step
 - Who may run it: a `roles` list, or the `public` mark
+- Optionally, a registry resource the running tenant must hold (`requires_holding`)
 
 Workflows are usually defined by users via a Workflow construction workflow through the Registry Web UI. The system is bootstrapped using serialized workflows in YAML format for better readability and familiarity with other workflow systems (like Kubernetes, Ansible, or GitHub Actions).
 
@@ -29,6 +30,8 @@ slug: student-registration
 # Who may run it. One of:
 roles: [parent, admin, staff]
 # public: true
+# Optional: the tenant running it must hold this registry resource.
+# requires_holding: operator
 
 steps:
   - name: Initial Application
@@ -70,6 +73,15 @@ neither.
 schema. A row with neither has no entry, and the gate refuses it (see "Who
 may run a workflow" below).
 
+A workflow may also declare `requires_holding`: the name of one of registry's
+resources (for example `operator`) that the tenant running it must hold
+(`Registry::DAO::Tenant->holds`). Import refuses a value that is empty, not a
+single string, or names no resource in `registry.resources` exactly (so
+`Operator` is refused). Absent means no requirement: the row stores NULL,
+`to_yaml` round-trips it, and `copy_workflow` carries it into a tenant's
+schema beside `authored_by`. `platform-fee-refund-exception` requires
+`operator`.
+
 ### Who may run a workflow
 
 The gate (`require_workflow_role` in `lib/Registry.pm`) guards every entry to
@@ -78,34 +90,74 @@ the route rather than the URL (`/`, `/admin/dashboard`, the drop and transfer
 approvals, `/admin/templates`), and the callcc leg, which names its target
 workflow in another placeholder.
 
-It reads the workflow row in the request's schema, applies the role checks
-below, and then asks `Registry::DAO::Workflow->can_run`, which refuses a
-disabled (`disabled_at`) row, whether the runner holds a live right to
-`run:<slug>` from the workflow's author (see "Run rights", below). A runner
-without one is refused 403 ("This workflow is not included in your plan.")
+The decision for a fresh start is `$c->may_start_workflow($slug)`, which
+renders nothing: the gate calls it and renders its refusal, and menus call it
+per entry. In list context it answers `(1)` or `(0, $reason)`; in scalar
+context, true or false. The answer is memoised in the stash per slug, for the
+rest of that request only. It asks, in order:
+
+1. Does the current tenant's own `workflows` row for the slug say who may run
+   it?
+   - the public mark admits anyone, signed in or not;
+   - roles admit a user whose role in this tenant is one of them (an
+     anonymous visitor is sent to log in, a signed-in user with another role
+     gets 403; reason `role`);
+   - anything else is refused 403 Forbidden, for everyone, admins included
+     (reason `unknown`): a row with no roles (or an empty list) and no public
+     mark, or no row at all in this tenant's schema. The gate never falls back
+     to `registry`'s row, so `tenant-signup`, which no tenant is granted or
+     copied, is refused on a tenant host, and one tenant's public copy never
+     opens another's.
+2. Is the row enabled? A `disabled_at` row is refused (reason `disabled`).
+3. If the row sets `requires_holding`, does the request's tenant hold that
+   resource (`Registry::DAO::Tenant->holds`)? If not, it is refused (reason
+   `holding`), whoever asks: the public mark does not bypass it, and neither
+   does an admin role in a tenant without the holding.
+   `platform-fee-refund-exception` requires `operator`, so a tenant admin,
+   or the platform admin acting as a tenant, is refused at the `GET`.
+4. Does the runner hold a live right to `run:<slug>` from the workflow's
+   author (`Registry::DAO::Workflow->can_run`; see "Run rights", below)? If
+   not, it is refused (reason `no_right` or `allowance_spent`).
+5. Everything above admitting, do the shipped pages under the slug declare an
+   authority the requester lacks? `Registry::Guard::%PAGE_AUTHORITY` names a
+   guard for each template whose authority is not the request tenant's own
+   (`tenant-signup/*`:
+   `request_on_platform`; `platform-fee-refund-exception/*` and
+   `platform/revenue`, `platform/usage`: `operator`; the other `platform/*`
+   screens: `platform_admin`). A requester failing any guard of a
+   `<slug>/...` template is refused 403 Forbidden (reason `authority`),
+   whoever authored the row and whatever classes it names: a tenant admin who
+   authors a `tenant-signup` row through `workflow-creation` gains nothing
+   (#566). The public mark does not bypass it.
+
+Refusals 2 to 4 answer 403 with "This workflow is not included in your plan."
 and no run is created. This holds for an admin, an anonymous visitor to a
 public workflow such as the storefront, a step POST on a run parked before the
-right ended, and a callcc into the slug alike. The tenant is the one the
-request resolves to (`$c->tenant`), so a form `__tenant_slug`, an
-`X-As-Tenant` header or an `as-tenant` cookie naming another tenant borrows
-nothing. A lookup that errors refuses and is logged: the gate fails closed.
-The platform tenant `registry` passes the same way, by holding its own run
-rights, never by a slug check. `t/security/workflow-run-requires-entitlement.t`
-proves each case.
-
-Then it reads the current tenant's own `workflows` row for the slug:
-
-- the public mark admits anyone, signed in or not;
-- roles admit a user whose role in this tenant is one of them (an anonymous
-  visitor is sent to log in, a signed-in user with another role gets 403);
-- anything else is refused 403, for everyone, admins included: a row with no
-  roles (or an empty list) and no public mark, or no row at all in this
-  tenant's schema. The gate never falls back to `registry`'s row, so
-  `tenant-signup`, which no tenant is granted or copied, is refused on a
-  tenant host, and one tenant's public copy never opens another's.
+right ended, and a callcc into the slug alike. A request inside a run already
+started (a step URL, or a GET that resumes the visitor's own run) is not
+refused for the allowance its own start spent; every other refusal still
+applies to it. The tenant is the one the request resolves to (`$c->tenant`),
+so a form `__tenant_slug`, an `X-As-Tenant` header or an `as-tenant` cookie
+naming another tenant borrows nothing. A lookup that errors refuses and is
+logged: the gate fails closed. The platform tenant `registry` passes the same
+way, by holding its own run rights and resources, never by a slug check.
+`t/security/workflow-run-requires-entitlement.t` and
+`t/security/operator-workflows-need-the-holding.t` prove each case.
 
 A slug with no row and no legacy `{slug}/index` template is a 404 before the
 gate runs. A refused request creates no run.
+
+A `{slug}/index` template is the workflow's landing page: it renders with no
+run, from the first step's `landing_data`, which `Workflows#index` tells who is
+asking (`requester => { user, role, tenant }`). A page whose authority is not
+the tenant's answers 403 from its `landing_data` (a `Registry::Refusal`, with no
+data) even when the gate admits the slug, and its template declares the same
+guard on its first line, `% page_requires('<guard>')`, which throws the refusal
+for `around_action` to render as 403 before any of the page renders. The
+renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
+the declaration is still refused. The step classes behind those pages
+(`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
+refuse in a schema that is not the platform's before they read anything.
 
 The gate checks the slug, not the run. A step URL (`/:workflow/:run/:step`,
 including Stripe's return to it) and a callcc's source run are served only

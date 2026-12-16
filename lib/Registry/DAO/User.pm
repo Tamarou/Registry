@@ -155,6 +155,14 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         return [ map { $class->new( $_->%* ) } $db->query( $query, @bind_params )->hashes->@* ];
     }
 
+    # The people page's list: the admins and staff in $db's schema, sorted by
+    # the name each is shown under. Parents belong to families and are reached
+    # through their family, not through an operator's staff list.
+    sub people ( $class, $db ) {
+        return sort { lc( $a->name || $a->username ) cmp lc( $b->name || $b->username ) }
+          @{ $class->list( $db, { user_type => [ 'admin', 'staff' ] } ) };
+    }
+
     sub create ( $class, $db, $data //= carp "must provide data" ) {
         $db = $db->db if $db isa Registry::DAO;
         

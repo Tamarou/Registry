@@ -1,7 +1,7 @@
 % layout 'default';
 % title 'Not included in your plan';
 
-%# The gate's refusal (require_workflow_role): the runner holds no live right to this workflow, or has spent it.
+%# The gate's refusal (require_workflow_role): the copy is disabled, the tenant lacks the holding it requires, or the runner holds no live right or has spent it.
 <div class="error-page">
     <p><%= $message %></p>
 

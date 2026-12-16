@@ -147,35 +147,61 @@ a workflow:
 - the routes that name their workflow in the route rather than the URL (`/`,
   `/admin/dashboard`, `/admin/templates`, the drop and transfer approvals).
 
-A refused request creates no run. Work through this checklist in order. The
-gate asks the questions in this order, and the first "no" decides.
+A refused request creates no run. The decision for a fresh start is
+`$c->may_start_workflow($slug)`, which renders nothing and answers `(1)` or
+`(0, $reason)`; the gate renders its refusal. Work through this checklist in
+order. The gate asks the questions in this order, and the first "no" decides.
 
 1. **Is there anything at that slug?** A slug with no workflow row in this
    tenant's schema and no `<slug>/index` template is a **404**, before the
    gate runs.
-2. **Is it enabled?** A row with `disabled_at` set (a platform copy whose
-   right lapsed) is refused **403** for everyone.
-3. **Does the tenant's own copy say who may run it?** The gate reads the
+2. **Does the tenant's own copy say who may run it?** The gate reads the
    workflow row in this tenant's schema, never `registry`'s.
-   - If the row has the public mark, anyone is admitted.
-   - If the row has a non-empty `roles` list, go to step 4.
+   - If the row has the public mark, anyone is admitted to step 4.
+   - If the row has a non-empty `roles` list, go to step 3.
    - If the row has neither, or there is no row at all, the answer is
-     **403** for everyone. `tenant-signup` on a studio's host is refused this
-     way.
-4. **Does the visitor hold one of those roles?** The gate reads the visitor's
+     **403** for everyone (reason `unknown`). `tenant-signup` on a studio's
+     host is refused this way.
+3. **Does the visitor hold one of those roles?** The gate reads the visitor's
    role in this tenant, from their membership (ADR 005, ruling 4).
    - An anonymous visitor is sent to `/auth/login`. A request that asks for
      JSON or sends `X-Requested-With` gets a 401 instead.
-   - A signed-in user with another role gets **403**.
-5. **Does the runner hold the run right?** `can_run` must find a live right to
+   - A signed-in user with another role gets **403** (reason `role`).
+4. **Is it enabled?** A row with `disabled_at` set (a platform copy whose
+   right lapsed) is refused **403**, with "This workflow is not included in
+   your plan." (reason `disabled`).
+5. **Does the tenant hold what the workflow requires?** If the row sets
+   `requires_holding`, the tenant the host resolves to must hold that
+   resource (`Registry::DAO::Tenant->holds`), or the answer is **403**, with
+   the same copy, for everyone (reason `holding`). The public mark does not
+   bypass it. `platform-fee-refund-exception` requires `operator`, which only
+   the platform tenant holds, so a tenant admin, or the platform admin acting
+   as a tenant, is refused at the `GET`.
+6. **Does the runner hold the run right?** `can_run` must find a live right to
    `run:<slug>` from the workflow's author (section 1), or the answer is
    **403** for everyone, with "This workflow is not included in your plan."
-   That includes admins, anonymous visitors to a public workflow, and a step
-   POST on a run started before the right ended.
+   (reason `no_right` or `allowance_spent`). That includes admins, anonymous
+   visitors to a public workflow, and a step POST on a run started before the
+   right ended. A step URL, or a GET that resumes the visitor's own run, is
+   not refused for the allowance its own start spent.
    - The tenant is the one the host resolves to. A form field, header or
      cookie naming another tenant borrows nothing.
    - If the lookup itself fails, the answer is also 403, and the error is
      logged: the gate fails closed.
+7. **Does the visitor hold the authority the slug's pages declare?** A shipped
+   page whose authority is not the tenant's own names a guard in
+   `Registry::Guard::%PAGE_AUTHORITY`, and declares it on its template's first
+   line (`% page_requires('operator')`). A visitor failing the guard of any
+   `<slug>/...` page gets **403** (reason `authority`), whoever authored the
+   tenant's row and whatever classes it names. A tenant admin who authors a
+   `tenant-signup` row through `workflow-creation` is refused this way (#566);
+   the public mark does not bypass it.
+
+A landing page (`<slug>/index`) renders with no run, from its first step's
+`landing_data`, which is told who is asking. A page whose authority is not the
+tenant's answers **403** from its `landing_data` even when the gate admits the
+slug, and its template's declaration refuses it again as it renders, from the
+file or from any stored row, with none of the page.
 
 Two more cases:
 

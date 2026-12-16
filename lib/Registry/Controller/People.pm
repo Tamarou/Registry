@@ -11,20 +11,10 @@ class Registry::Controller::People :isa(Registry::Controller) {
     method index {
         my $dao = $self->dao;
 
-        # Staff and admins only. Parents belong to families and are reached
-        # through the family they are part of, not through an operator's staff
-        # list -- putting them here would make the common case (find a colleague)
-        # the needle in the uncommon one.
-        #
-        # One call with a list, now that User::list honours one (#434). It used to
-        # be a call per role: an arrayref was bound straight into `u.$key = ?` and
-        # matched nothing, silently.
-        #
-        # Sorted by the name a person is actually shown under, so the list reads
-        # like a staff list rather than like insertion order.
-        my @people =
-          sort { lc( $a->name || $a->username ) cmp lc( $b->name || $b->username ) }
-          @{ Registry::DAO::User->list( $dao->db, { user_type => [ 'admin', 'staff' ] } ) };
+        # Staff and admins only, by the name each is shown under. Parents are
+        # left out so the common case (find a colleague) is not the needle in
+        # the uncommon one.
+        my @people = Registry::DAO::User->people( $dao->db );
 
         # The role the DAO decides on, which is the membership's where there is one.
         my %role = map { $_->id => Registry::DAO::Tenant->role_in( $dao->db, $self->tenant, $_->id ) } @people;

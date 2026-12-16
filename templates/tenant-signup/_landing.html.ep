@@ -1,5 +1,6 @@
 %# ABOUTME: The body of signup's first page: the welcome, then the waitlist form, a held place, or the way in.
 %# ABOUTME: Shared by the page that starts a run (index) and the first step once a run exists (landing).
+% page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
 <div class="welcome-section">
 
     <div class="process-overview">
