@@ -9,7 +9,6 @@ use experimental qw(signatures);
 use lib qw(lib t/lib);
 
 use Test::More;
-use Test::Exception;
 use Mojo::DOM;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
@@ -647,6 +646,23 @@ subtest "the dashboard layout's family link resolves the home" => sub {
     }
 };
 
+# Every first step in $sdb's schema with metadata, as slug => the validator's complaint ('' when
+# valid). A first step's metadata is its home, so the whole of it is validated: a misspelled
+# top-level key (hom_for) fails rather than being sliced away or leaving its row unselected.
+sub stored_homes ($sdb) {
+    my $rows = $sdb->query( q{
+        SELECT w.slug, s.metadata
+          FROM workflows w
+          JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+         WHERE coalesce(s.metadata, '{}'::jsonb) <> '{}'::jsonb
+         ORDER BY w.slug
+    } )->expand->hashes;
+    return { map {
+        my $row = $_;
+        ( $row->{slug} => eval { Registry::DAO::Workflow->validate_home( $sdb, $row->{metadata} ); 1 } ? '' : "$@" )
+    } @$rows };
+}
+
 subtest 'every shipped home passes the home validator in every schema' => sub {
     # The shipped homes reach the database through YAML import and migrations, never through
     # set_home, so the same validator is run over what they stored, schema by schema.
@@ -654,21 +670,31 @@ subtest 'every shipped home passes the home validator in every schema' => sub {
     my %seen;
     for my $schema (@schemas) {
         my $sdb   = Registry::DAO->new( url => $test_db->uri, schema => $schema )->db;
-        my $homes = $sdb->query( q{
-            SELECT w.slug, s.metadata
-              FROM workflows w
-              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
-             WHERE jsonb_exists_any(s.metadata, array['home_for', 'home_rank', 'menu'])
-             ORDER BY w.slug
-        } )->expand->hashes;
-        for my $row (@$homes) {
-            my $home = { map { exists $row->{metadata}{$_} ? ( $_ => $row->{metadata}{$_} ) : () } @Registry::DAO::Workflow::HOME_KEYS };
-            lives_ok { Registry::DAO::Workflow->validate_home( $sdb, $home ) } "$schema: $row->{slug} is a valid home";
-            $seen{$schema}{ $row->{slug} } = 1;
-        }
+        my $homes = stored_homes($sdb);
+        is $homes->{$_}, '', "$schema: $_ is a valid home" for sort keys %$homes;
+        $seen{$schema} = [ sort keys %$homes ] if %$homes;
     }
-    ok $seen{registry}{$_}, "registry ships the $_ home" for qw( platform-dashboard admin-dashboard tenant-storefront );
-    ok $seen{$slug}{$_}, "a provisioned tenant holds the $_ home" for qw( admin-dashboard tenant-storefront );
+    is_deeply \%seen, {
+        registry    => [qw( admin-dashboard platform-dashboard tenant-storefront )],
+        $slug       => [qw( admin-dashboard tenant-storefront )],
+        $other_slug => [qw( admin-dashboard tenant-storefront )],
+    }, 'the shipped homes are exactly these, in registry and each provisioned tenant';
+};
+
+subtest 'a misspelled top-level home key fails the shipped-home check' => sub {
+    my $sdb = Registry::DAO->new( url => $test_db->uri, schema => $slug )->db;
+    my $tx  = $sdb->begin;    # rolled back when it leaves scope
+    my $id  = $sdb->query( q{INSERT INTO workflows (name, slug, description, first_step, roles, authored_by)
+                             VALUES ('Typo home', 'typo-home', 'fixture', 'landing', '{admin}', 'registry') RETURNING id} )->array->[0];
+    $sdb->query( q{INSERT INTO workflow_steps (workflow_id, slug, description, class, metadata)
+                   VALUES (?, 'landing', 'x', 'Registry::DAO::WorkflowStep', ?::jsonb)}, $id,
+        '{"hom_for": ["admin"], "home_rank": 5, "menu": []}' );
+    my $homes = stored_homes($sdb);
+    ok exists $homes->{'typo-home'}, 'the row is checked, not skipped';
+    like $homes->{'typo-home'}, qr/home takes no key: hom_for/, 'and fails on the misspelled key';
+
+    $sdb->query( q{UPDATE workflow_steps SET metadata = '{"hom_for": ["admin"]}' WHERE workflow_id = ?}, $id );
+    like stored_homes($sdb)->{'typo-home'}, qr/home takes no key: hom_for/, 'even with no correctly spelled key beside it';
 };
 
 done_testing;
