@@ -1,5 +1,5 @@
 # ABOUTME: Single-step admin dashboard workflow step with section-aware data loading.
-# ABOUTME: Loads full dashboard or individual sections based on params; stays on page.
+# ABOUTME: Loads the full dashboard, or one named section (an unknown one is not found); stays on page.
 use 5.42.0;
 use Object::Pad;
 use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
@@ -167,8 +167,9 @@ method _load_section ($db, $section, $params, $finances = 0) {
         };
     }
 
-    # Unknown section -- return full dashboard
-    return { %{ $self->_load_full_dashboard($db, $finances) }, can_see_finances => $finances };
+    # An unknown section is not found: the whole dashboard would land in the
+    # requesting panel's target.
+    return { _not_found => 1 };
 }
 
 }

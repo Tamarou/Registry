@@ -286,6 +286,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # narrowed at all.
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
@@ -422,6 +423,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        # A step answers _not_found for a request it has nothing for (an unknown section).
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
 
         # If the step returned a _section key, render that section's
