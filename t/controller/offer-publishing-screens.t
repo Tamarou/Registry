@@ -43,6 +43,16 @@ sub client ( $user = undef ) {
     return $t;
 }
 
+# Starts a run as the payments page does: its "Publish an offer" form, then
+# on to the run's first screen.
+sub start_offer_run ($t) {
+    $t->get_ok('/offer-publishing')->status_is(200);
+    my $start = $t->tx->res->dom->find('form')->first( sub { ( $_->at('button') // return 0 )->text =~ /Publish an offer/ } );
+    ok $start, 'the payments page offers "Publish an offer"' or return;
+    $t->post_ok( $start->attr('action') => form => {} )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+}
+
 # Every class a design-system template may use is defined in our CSS; a
 # Tailwind-style utility is not, and renders as nothing.
 my $css = join '', map { path( 'public/css', $_ )->slurp } qw( theme.css app.css );
@@ -72,7 +82,7 @@ my %PRICE  = ( price_cents => 4000, currency => 'USD', units_per_acceptance => 1
 
 subtest 'admin completes offer publishing over http' => sub {
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     check_screen( $t, 'resource' );
     like submit_step( $t, 'resource', resource_mode => 'existing' ), qr{/offer-basics\z}, 'on to the offer';
     $t->content_like(qr/Studio seats/);
@@ -116,7 +126,7 @@ subtest 'admin completes offer publishing over http' => sub {
 subtest 'the review shows the percentage plan, policy names and the change fee in plain words' => sub {
     my $class = $db->insert( 'projects', { name => 'Figure class', slug => 'figure-class' }, { returning => 'id' } )->hash->{id};
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'class', class_project_id => $class );
     submit_step( $t, 'offer-basics', offer_name => 'Figure nights' );
     submit_step( $t, 'offer-price', %PRICE );
@@ -173,7 +183,7 @@ subtest 'a new version pre-fills every payment and policy screen from the curren
     my @screens = qw( one-time-payment percentage-of-sales-payment refund-policy change-policy use-policy expiry-policy );
 
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'class', class_project_id => $class );
     submit_step( $t, 'offer-basics', offer_name => 'Clay nights' );
     submit_step( $t, 'offer-price', %PRICE );
@@ -182,7 +192,7 @@ subtest 'a new version pre-fills every payment and policy screen from the curren
     my $offer = $db->query( q{SELECT id FROM offers WHERE name = 'Clay nights'} )->hash->{id};
 
     $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'class', class_project_id => $class );
     submit_step( $t, 'offer-basics', offer_id => $offer );
     submit_step( $t, 'offer-price', prefilled($t) );
@@ -256,7 +266,7 @@ sub answer_basics_again ( $t, %fields ) {
 
 subtest 'choosing another offer replaces every copied term, clearing those it lacks' => sub {
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     submit_step( $t, 'offer-basics', resource_id => $solo_sells, offer_id => $solo );
     walk_terms( $t, \%SOLO );
@@ -272,7 +282,7 @@ subtest 'choosing another offer replaces every copied term, clearing those it la
 
 subtest 'choosing a new offer after a version clears every copied term' => sub {
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     submit_step( $t, 'offer-basics', resource_id => $solo_sells, offer_id => $solo );
     walk_terms( $t, \%SOLO );
@@ -284,7 +294,7 @@ subtest 'choosing a new offer after a version clears every copied term' => sub {
 subtest 'offer name is escaped' => sub {
     my $t    = client($admin);
     my $name = '<script>alert("offer")</script>';
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     submit_step( $t, 'offer-basics', %BASICS, offer_name => $name );
     submit_step( $t, 'offer-price', %PRICE );
@@ -301,7 +311,7 @@ subtest 'offer name is escaped' => sub {
 
 subtest 'staff post to an admins offer run refused' => sub {
     my $t = client($admin);
-    $t->get_ok('/offer-publishing')->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     my $price_url = submit_step( $t, 'offer-basics', %BASICS );
     my ($run_id)  = $price_url =~ m{/offer-publishing/([^/]+)/offer-price};

@@ -76,7 +76,7 @@ subtest 'a fresh tenant is offered the way to switch payments on' => sub {
     join_tenant( $dao, $admin );
     authenticate_as( $t, $admin );
 
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->status_is(200)
       ->content_like(qr/Set up payments/i,
           'the screen offers the action, rather than describing a step with no door')
@@ -85,7 +85,7 @@ subtest 'a fresh tenant is offered the way to switch payments on' => sub {
 
     # Not "you are all set". A tenant with no account cannot take a payment, and
     # the page that says otherwise is worse than no page.
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->content_unlike(qr/You can take payments/i,
           'and does not claim payments already work');
 };
@@ -102,7 +102,7 @@ subtest 'the state the screen reports follows the tenant row' => sub {
             stripe_charges_enabled = FALSE, stripe_details_submitted = FALSE
          WHERE slug = ?', 'acct_probe_incomplete', 'registry' );
 
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->status_is(200)
       ->content_like(qr/Stripe still needs something from you/i,
           'a started-but-unapproved account reads as unfinished')
@@ -112,7 +112,7 @@ subtest 'the state the screen reports follows the tenant row' => sub {
         'UPDATE registry.tenants SET stripe_charges_enabled = TRUE,
             stripe_details_submitted = TRUE WHERE slug = ?', 'registry' );
 
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->status_is(200)
       ->content_like(qr/You can take payments/i, 'an approved account reads as ready');
 
@@ -140,7 +140,7 @@ subtest 'onboarding readiness arrives through connect endpoint' => sub {
             charges_enabled => Mojo::JSON::true, details_submitted => Mojo::JSON::true } },
     } )->status_is(200);
 
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->status_is(200)
       ->content_like(qr/You can take payments/i, "Stripe's account event made the tenant ready");
 
@@ -170,8 +170,8 @@ subtest 'starting onboarding is admin-only' => sub {
     is $t_staff->tx->res->code, 200,
         'the staff session is real -- staff do reach other /admin routes';
 
-    $t_staff->get_ok('/admin/billing');
-    isnt $t_staff->tx->res->code, 200, 'but not the billing screen';
+    $t_staff->get_ok('/offer-publishing');
+    isnt $t_staff->tx->res->code, 200, 'but not the payments screen';
 
     $t_staff->post_ok('/admin/billing/connect');
     isnt $t_staff->tx->res->code, 302, 'and cannot start onboarding';
@@ -195,7 +195,7 @@ subtest 'the publish refusal names the screen that fixes it' => sub {
     $t->post_ok( '/admin/sessions/' . $session->id . '/status' => form => { status => 'published' } )
       ->status_is(409)
       ->json_has('/action_url', 'the refusal carries somewhere to go')
-      ->json_is('/action_url', '/admin/billing',
+      ->json_is('/action_url', '/offer-publishing',
           'and it is the onboarding screen');
 };
 

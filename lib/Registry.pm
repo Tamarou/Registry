@@ -1567,7 +1567,9 @@ class Registry :isa(Mojolicious) {
         # Stripe Connect onboarding: admin-only, like domains. It decides where
         # the money lands and it is the tenant's own Stripe identity, so staff
         # who can otherwise reach /admin/* do not get to start or change it.
-        $admin_only->get('/billing')->to('StripeConnect#index')->name('admin_billing');
+        # The payments page is offer-publishing's landing page. A fixed
+        # same-host path: nothing in the request chooses where this goes.
+        $admin_only->get('/billing' => sub ($c) { $c->redirect_to('/offer-publishing') })->name('admin_billing');
         $admin_only->post('/billing/connect')->to('StripeConnect#start')->name('admin_billing_connect');
         $admin_only->get('/billing/refresh')->to('StripeConnect#refresh')->name('admin_billing_refresh');
         $admin_only->get('/billing/return')->to('StripeConnect#finish')->name('admin_billing_return');

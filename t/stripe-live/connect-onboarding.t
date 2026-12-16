@@ -13,7 +13,8 @@ use Test::More;
 use Test::Registry::StripeConnect;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
-use Test::Registry::Helpers qw(authenticate_as);
+use Test::Registry::Helpers qw(authenticate_as import_all_workflows);
+use Test::Registry::SoloVersion qw(accept_solo);
 
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -37,9 +38,12 @@ $t->app->helper( dao => sub { $dao } );
 # Tamarou's own, written from deployment configuration, and is never onboarded
 # through this button. The admin is that studio's admin-role member, which is
 # what authority in a tenant reads (ADR 005, ruling 4).
+# Provisioned holding Solo, as signup leaves a studio, so its payments page
+# (offer-publishing's landing page) is one its admin may open.
+import_all_workflows($dao);
 my $admin = $dao->create( User => { username => 'live_connect_admin', user_type => 'admin' } );
-Registry::DAO::Tenant->provision( $dao->db, {
-    name => 'Live Connect Studio', slug => 'live_connect', users => [$admin] } );
+accept_solo( $dao->db, Registry::DAO::Tenant->provision( $dao->db, {
+    name => 'Live Connect Studio', slug => 'live_connect', users => [$admin] } ) );
 my $HOST = { Host => 'live_connect.localhost' };
 authenticate_as( $t, $admin );
 
@@ -128,7 +132,8 @@ subtest 'the return URL reads the real account rather than assuming' => sub {
     my $account_id = $tenant->stripe_connect_account_id
         or plan skip_all => 'no account was created';
 
-    $t->get_ok( '/admin/billing/return' => $HOST )->status_is(200);
+    $t->get_ok( '/admin/billing/return' => $HOST )->status_is(302)
+      ->header_is( Location => '/offer-publishing', 'the return goes back to the payments page' );
 
     my $after = studio();
     my $live  = Registry::Service::Stripe->from_env->retrieve_account($account_id);
@@ -139,7 +144,7 @@ subtest 'the return URL reads the real account rather than assuming' => sub {
         'details_submitted likewise';
 
     # The screen must say the true thing about an unfinished account.
-    $t->content_like(qr/Stripe still needs something from you/i,
+    $t->get_ok( '/offer-publishing' => $HOST )->status_is(200)->content_like(qr/Stripe still needs something from you/i,
         'and the screen reports it as unfinished, not ready');
 };
 

@@ -23,7 +23,7 @@ const PAGES = [
   { role: 'anon', path: '/tenant-storefront', name: 'storefront' },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-dashboard' },
   { role: 'admin', path: '/admin/connections', name: 'admin-connections' },
-  { role: 'admin', path: '/admin/billing', name: 'admin-billing' },
+  { role: 'admin', path: '/offer-publishing', name: 'workflow-offer-publishing' }, // the payments page, also /admin/billing's target
   { role: 'admin', path: '/admin/domains', name: 'admin-domains' },
   { role: 'admin', path: '/admin/brand', name: 'admin-brand' },
   { role: 'admin', path: '/program-setup', name: 'program-setup' },

@@ -720,6 +720,15 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             && $stripe_details_submitted ? 1 : 0;
     }
 
+    # not_started -> in_progress -> ready. The middle state is real and common:
+    # Stripe onboarding can be abandoned halfway, and an account that exists but
+    # has not submitted details still cannot take a payment.
+    method connect_status {
+        return 'not_started' unless $stripe_connect_account_id;
+        return 'ready'       if $self->stripe_connect_ready;
+        return 'in_progress';
+    }
+
     method slug_exists :common ($db, $slug) {
         my $result = $db->query('SELECT COUNT(*) FROM registry.tenants WHERE slug = ?', $slug);
         return $result->array->[0] > 0;
