@@ -3028,3 +3028,310 @@ pre {
 fieldset { min-width: 0; }
 select, input, textarea { max-width: 100%; }
 .form-group { min-width: 0; }
+
+
+/* ============================================================================
+   18. PAGE SHELL
+   One shell for every audience, written base-first: the base rules are the
+   phone, and min-width layers at 768px and 1280px add to them. Tokens only, so
+   the shell follows both schemes and the host tenant's accent (--color-primary
+   for fills, --color-link for text). Anatomy: docs/design-system.md "Page shell".
+   ============================================================================ */
+
+:root {
+  --shell-bar-height: 56px;
+  --shell-touch-target: 44px;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+}
+
+/* The bar: brand at the start, Menu button at the end, sticky at the top */
+.shell-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  block-size: var(--shell-bar-height);
+  padding-inline: var(--space-4);
+  background: var(--card-bg);
+  backdrop-filter: blur(10px);
+  border-bottom: 2px solid var(--glow-color);
+}
+
+/* The brand links home; a long display name is cut short, never wrapped */
+.shell-brand {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  min-block-size: var(--shell-touch-target);
+  font-family: var(--font-family-heading);
+  font-size: var(--font-size-lg);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.shell-brand .brand-logo {
+  max-block-size: 2rem;
+  margin-right: 0;
+}
+
+.shell-brand .brand-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-menu-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--shell-touch-target);
+  min-inline-size: var(--shell-touch-target);
+  padding-inline: var(--space-4);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  background: transparent;
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.shell-menu-button:hover,
+.shell-menu-button[aria-expanded="true"] {
+  background: var(--color-primary-light);
+}
+
+.shell-bar :is(a, button, summary):focus-visible,
+.shell-sheet :is(a, button, summary):focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The sheet is a <dialog> holding the viewer's home menu. Opened with
+   showModal() it fills the screen; left open without script it drops below
+   the bar as a panel, so the bar keeps its height. */
+.shell-sheet {
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - var(--shell-bar-height));
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 0;
+  border-bottom: 2px solid var(--glow-color);
+}
+
+.shell-sheet:modal {
+  position: fixed;
+  inset: 0;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  border: 0;
+}
+
+.shell-sheet::backdrop {
+  background: var(--bg-primary);
+  opacity: 0.8;
+}
+
+.shell-sheet > nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A menu group is a <details>: its <summary> names the group, its list holds the links */
+.shell-group {
+  border-bottom: 1px solid var(--color-border);
+  padding-block-end: var(--space-2);
+}
+
+.shell-group > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--shell-touch-target);
+  padding-inline: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  list-style: none;
+  cursor: pointer;
+}
+
+.shell-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.shell-group > summary::after {
+  content: "\25BE";
+  margin-inline-start: var(--space-2);
+  transition: transform var(--transition-fast);
+}
+
+.shell-group[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.shell-group > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-link {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--shell-touch-target);
+  padding-inline: var(--space-4);
+  color: var(--color-link);
+  text-decoration: none;
+  border-inline-start: 4px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.shell-link:hover {
+  color: var(--color-link-hover);
+  background: var(--color-primary-light);
+}
+
+.shell-link[aria-current="page"] {
+  font-weight: var(--font-weight-bold);
+  border-inline-start-color: var(--color-primary);
+}
+
+.shell-main {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 1200px;
+  margin-inline: auto;
+  padding: var(--space-4);
+  min-inline-size: 0;
+}
+
+/* Long unbroken text (a URL, a token) wraps instead of widening the page */
+.shell-main :is(code, kbd, samp) {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.shell-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  border-top: 1px solid var(--color-border);
+}
+
+/* Radio and checkbox labels sit inline beside their control in workflow
+   fieldsets, instead of taking the full-width text-field look */
+section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+section[data-component="workflow-content"] fieldset > div:has(> :is(input[type="checkbox"], input[type="radio"])),
+section[data-component="workflow-content"] fieldset label:has(> :is(input[type="checkbox"], input[type="radio"])) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--shell-touch-target);
+  margin-bottom: 0;
+}
+
+section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], input[type="radio"]) + label {
+  display: inline;
+  margin: 0;
+}
+
+@media (min-width: 768px) {
+  /* The menu sits in the bar; each group is a dropdown */
+  .shell-bar {
+    block-size: auto;
+    min-block-size: var(--shell-bar-height);
+    padding-inline: var(--space-6);
+  }
+
+  .shell-brand {
+    flex: 0 1 auto;
+  }
+
+  .shell-menu-button {
+    display: none;
+  }
+
+  .shell-sheet,
+  .shell-sheet:not([open]) {
+    position: static;
+    display: block;
+    flex: 1 1 auto;
+    inline-size: auto;
+    max-block-size: none;
+    padding: 0;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+  }
+
+  .shell-sheet > nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-1);
+  }
+
+  .shell-group {
+    position: relative;
+    padding-block-end: 0;
+    border-bottom: 0;
+  }
+
+  .shell-group > ul {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 110;
+    min-inline-size: 14rem;
+    padding: var(--space-2);
+    background: var(--bg-primary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .shell-main {
+    padding: var(--space-6);
+  }
+}
+
+@media (min-width: 1280px) {
+  .shell-bar {
+    padding-inline: var(--space-8);
+  }
+
+  .shell-main {
+    padding: var(--space-8);
+  }
+}

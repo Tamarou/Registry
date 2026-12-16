@@ -298,22 +298,104 @@ line-height: 1.6;
 ```
 
 ### 4.4 Responsive Breakpoints
-```css
-/* Mobile */
-@media (max-width: 768px) {
-    /* Adjustments for mobile */
-}
 
-/* Tablet */
-@media (min-width: 769px) and (max-width: 1024px) {
-    /* Tablet-specific styles */
-}
+CSS is written base-first: the base rules are the phone, and `min-width`
+layers add to them. There are two layers, and no `max-width` queries in new
+CSS:
+
+```css
+/* Base: phones, under 768px. No query. */
+.shell-bar { block-size: var(--shell-bar-height); }
+
+/* Tablet and up */
+@media (min-width: 768px) { /* the menu moves into the bar */ }
 
 /* Desktop */
-@media (min-width: 1025px) {
-    /* Desktop-specific styles */
-}
+@media (min-width: 1280px) { /* more room, wider gutters */ }
 ```
+
+The older sections of `app.css` still carry `max-width` queries (768px and
+640px); they are retired with the layouts that use them. `t/css/shell.t`
+holds the page shell (section 18) to these two layers.
+
+### 4.5 Page Shell
+
+Every page renders in one shell (`app.css` section 18, "PAGE SHELL"),
+whoever is viewing: the tenant's people, its staff and the platform operator.
+
+#### Anatomy
+
+```html
+<div class="shell">
+  <header class="shell-bar">
+    <a class="shell-brand" href="<viewer's home>" data-brand>
+      <img class="brand-logo" ...> <span class="brand-name">Display name</span>
+    </a>
+    <button class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet">Menu</button>
+    <dialog class="shell-sheet" id="shell-sheet">
+      <nav aria-label="Main">
+        <details class="shell-group">
+          <summary>Group label</summary>
+          <ul>
+            <li><a class="shell-link" href="/<slug>" aria-current="page">Entry</a></li>
+          </ul>
+        </details>
+      </nav>
+    </dialog>
+  </header>
+  <main class="shell-main">...</main>
+  <footer class="shell-footer">Powered by Registry</footer>
+</div>
+```
+
+| Class | Role |
+|-------|------|
+| `.shell` | The page: a column at least the viewport's height |
+| `.shell-bar` | Sticky top bar; at most 56px (`--shell-bar-height`) under 768px |
+| `.shell-brand` | Logo and display name, linking to the viewer's home (`/` signed out); a long name is cut with an ellipsis |
+| `.shell-menu-button` | Opens the sheet; hidden from 768px |
+| `.shell-sheet` | A `<dialog>`. Opened with `showModal()` it fills the screen; left `open` without script it drops below the bar as a panel. From 768px it is shown in the bar whether open or not |
+| `.shell-group` | A `<details>` per menu group: an accordion in the sheet, a dropdown from 768px |
+| `.shell-link` | One menu entry; `aria-current="page"` marks the current one with an accent bar |
+| `.shell-main` | The page's content, centred, at most 1200px wide |
+| `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |
+
+Every control in the bar and the sheet is a touch target of at least 44px
+(`--shell-touch-target`). Code, `kbd` and `samp` text in `.shell-main` wraps
+anywhere, so a long URL (the connected-apps connector URL) never widens the
+page. Inside workflow fieldsets (`section[data-component="workflow-content"]`),
+radio buttons and checkboxes keep their native size and sit inline beside
+their labels.
+
+#### Breakpoints
+
+- **Base (under 768px):** a slim bar with the brand and the Menu button; the
+  menu is the full-screen sheet.
+- **768px:** the Menu button goes; the groups sit in the bar as dropdowns.
+- **1280px:** wider gutters in the bar and the main column.
+
+#### Brand tokens
+
+The shell uses tokens only (no colour literals), so it follows both schemes
+and the host tenant's brand without any per-tenant CSS. A tenant's brand
+(`templates/brand/_head.html.ep`) overrides:
+
+- `--color-primary`: the accent, used for fills and borders (the Menu button's
+  outline, the current entry's bar, focus rings). It carries white text at
+  4.5:1 in both schemes.
+- `--color-link` in the dark scheme only: the lighter accent variant, used for
+  the menu's link text there.
+
+Everything else (`--bg-primary`, `--card-bg`, `--text-primary`,
+`--color-border`, `--glow-color`) comes from the scheme.
+
+#### The menu comes from the viewer's home
+
+The menu is not written into the layout. It is the `menu` in the metadata of
+the viewer's home (the workflow whose `home_for` names the viewer), each entry a plain link to `/<slug>`, shown only if
+`may_start_workflow` admits the viewer. Configuration can hide and arrange
+entries but never grant one. A page never adds its own links to the bar; a page
+that needs one belongs in a home's menu.
 
 ## 5. Animation & Effects
 
