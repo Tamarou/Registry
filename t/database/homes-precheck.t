@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: homes-precheck stops the deploy on every edited copy of a home template and names each schema whose home metadata differs.
-# ABOUTME: A clean database deploys; schemas without the tables pass; deploy and revert change no data.
+# ABOUTME: A clean database deploys; schemas without the tables pass; deploy and revert change no data; homes-precheck-remedy's advice stamps one copy.
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
@@ -226,6 +226,54 @@ subtest 'restored copies deploy' => sub {
     my ( $dok, $dout ) = deploy();
     ok $dok, 'deploys' or diag $dout;
     ok deployed(), 'and the change is recorded';
+};
+
+# homes-precheck's advice, a bare `registry template import <tenant>`, overwrites every unstamped
+# copy in the tenant that differs from its file. homes-precheck-remedy, deployed after the homes,
+# names the same copies again with the command that stamps the named one alone.
+my $REMEDY = 'homes-precheck-remedy';
+
+sub templates_only ($snap) { +{ map { $_ => $snap->{$_} } grep {/\.templates\z/} keys %$snap } }
+
+subtest 'the remedy stamps the named copy alone' => sub {
+    $db->query( q{UPDATE hp_other.templates SET metadata = NULL WHERE name = 'admin-dashboard/dashboard-overview'} );
+    $db->query( q{UPDATE hp_empty.templates SET metadata = jsonb_build_object('imported_sha256', 'stale')
+                   WHERE name = 'tenant-storefront/program-listing'} );
+    # A JSON null stamp: import_from_file reads it as no stamp and stamps the copy directly.
+    $db->query( q{UPDATE hp_stale.templates SET metadata = '{"imported_sha256": null}'
+                   WHERE name = 'tenant-storefront/program-listing'} );
+    # The tenant's own unstamped edit, which a bare import would overwrite: no remedy names it.
+    $db->query( q{UPDATE hp_copy.templates SET metadata = NULL WHERE name = 'session-checkout/payment'} );
+    # A home copy edited since homes-precheck ran is the tenant's: a named import would overwrite it.
+    $db->query( q{UPDATE hp_other.templates SET content = '<ul>our events</ul>', metadata = NULL
+                   WHERE name = 'admin-dashboard/todays_events'} );
+    my $snap = templates_only( snapshot() );
+
+    my ( $dok, $dout ) = sqitch_captured( 'deploy', '-t', $pg->uri, '--to', $REMEDY );
+    ok $dok, 'deploys' or diag $dout;
+    like $dout,
+        qr/homes-precheck-remedy: hp_other\.admin-dashboard\/dashboard-overview is unstamped, so no refresh will move it; run `registry template import hp_other admin-dashboard\/dashboard-overview` to stamp this copy alone \(a bare `registry template import hp_other` would also overwrite every unstamped copy in hp_other that differs from its file\)/,
+        'an unstamped copy gets the named import, and the bare import\'s wider effect is stated';
+    like $dout,
+        qr/homes-precheck-remedy: hp_empty\.tenant-storefront\/program-listing has a stamp naming other content, so no refresh will move it; remove its imported_sha256, then run `registry template import hp_empty tenant-storefront\/program-listing` to stamp this copy alone/,
+        'a copy whose stamp names other content has the stamp removed first';
+    like $dout,
+        qr/homes-precheck-remedy: hp_stale\.tenant-storefront\/program-listing is unstamped.*`registry template import hp_stale tenant-storefront\/program-listing`/,
+        'a JSON null stamp is advised like an absent one';
+    unlike $dout, qr/homes-precheck-remedy: hp_stale\.tenant-storefront\/program-listing has a stamp/,
+        'not told to remove a stamp it does not have';
+    unlike $dout, qr/homes-precheck-remedy: [^\n]*session-checkout/, 'a template outside the homes is not named';
+    unlike $dout, qr/homes-precheck-remedy: hp_other\.admin-dashboard\/todays_events/, 'nor a home copy edited since';
+    unlike $dout, qr/homes-precheck-remedy: (?:registry|hp_copy)\./, 'nor any stamped copy, nor registry';
+    my @named = $dout =~ /homes-precheck-remedy: (\S+)/g;
+    is scalar @named, 3, 'naming exactly the three copies';
+    is_deeply templates_only( snapshot() ), $snap, 'having changed no template';
+    my ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $REMEDY, '--to', $REMEDY );
+    ok $vok, 'which verifies' or diag $vout;
+
+    my ( $rok, $rout ) = sqitch_captured( 'revert', '-y', '-t', $pg->uri, '--to', "$REMEDY^" );
+    ok $rok, 'reverts' or diag $rout;
+    is_deeply templates_only( snapshot() ), $snap, 'and the revert changes no template';
 };
 
 done_testing;
