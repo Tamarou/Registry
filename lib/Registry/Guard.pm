@@ -92,9 +92,9 @@ our %PAGE_AUTHORITY = (
     ( map { ( "tenant-signup/$_" => 'request_on_platform' ) } qw( index _landing landing profile users review complete ) ),
     # The fee-refund exception reads and refunds another tenant's payment.
     ( map { ( "platform-fee-refund-exception/$_" => 'operator' ) } qw( find-payment confirm apply complete ) ),
-    # The platform's own screens, served by the /platform routes under the same guards.
-    ( map { ( "platform/$_" => 'platform_admin' ) } qw( tenants runbook settings ) ),
-    ( map { ( "platform/$_" => 'operator' ) } qw( revenue usage ) ),
+    # The platform's own screens, each a page workflow keeping its old /platform route's guard.
+    ( map { ( "platform-$_/index" => 'platform_admin' ) } qw( tenants runbook settings ) ),
+    ( map { ( "platform-$_/index" => 'operator' ) } qw( revenue usage ) ),
 );
 
 # The guard the template $name (as 'slug/step', no format or handler) declares, or undef.

@@ -8,7 +8,7 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::Fixtures;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -19,6 +19,8 @@ use Test::Registry::PlatformCliAudit;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+# The platform screens are page workflows, served from registry's rows.
+import_all_workflows($dao);
 
 my $platform = Registry::DAO::Tenant->platform($db);
 my $alex     = $platform->primary_user($db);
@@ -45,7 +47,7 @@ subtest 'a platform admin sees every platform setting on the settings screen' =>
     ok scalar @$settings, 'there are platform settings to show';
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200)
+    $t->get_ok('/platform-settings')->status_is(200)
       ->content_like( qr/id="platform-nav"/, 'the screen carries the platform nav' );
 
     for my $s (@$settings) {
@@ -66,13 +68,13 @@ subtest 'a platform admin sets a setting from the screen and the change is recor
     Registry::DAO::PlatformSetting->set( $db, 'inert_tenant_days', undef );
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200);
+    $t->get_ok('/platform-settings')->status_is(200);
     ok $t->tx->res->dom->at('form[action="/platform/settings/inert_tenant_days"]'),
         'the screen has a form for the setting';
 
     # Test::Registry::Mojo carries the page's CSRF token on the POST.
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { value => '45' } )
-      ->status_is(302)->header_is( Location => '/platform/settings' );
+      ->status_is(302)->header_is( Location => '/platform-settings' );
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), '45',
         'the new value is stored';
@@ -80,7 +82,7 @@ subtest 'a platform admin sets a setting from the screen and the change is recor
         { key => 'inert_tenant_days' } )->hash->{updated_by}, $alex->id,
         'and updated_by records who changed it';
 
-    $t->get_ok('/platform/settings');
+    $t->get_ok('/platform-settings');
     is row_text( $t, 'inert_tenant_days', 'value' ), '45', 'and the screen shows it';
 };
 
@@ -88,14 +90,14 @@ subtest 'a platform admin unsets a setting from the screen' => sub {
     Registry::DAO::PlatformSetting->set( $db, 'inert_tenant_days', '30' );
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200);
+    $t->get_ok('/platform-settings')->status_is(200);
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { unset => 1 } )
       ->status_is(302);
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), undef,
         'the key is back to NULL';
 
-    $t->get_ok('/platform/settings');
+    $t->get_ok('/platform-settings');
     is row_text( $t, 'inert_tenant_days', 'value' ), '(not set)',
         'and the screen shows (not set)';
 };
@@ -153,7 +155,7 @@ subtest 'a subcommand with no admin screen fails the audit' => sub {
 sub refused_both_ways ( $t, $status, $who ) {
     Registry::DAO::PlatformSetting->set( $db, 'inert_tenant_days', '60' );
 
-    $t->get_ok('/platform/settings')->status_is( $status, "$who is refused the screen" )
+    $t->get_ok('/platform-settings')->status_is( $status, "$who is refused the screen" )
       ->content_unlike( qr/inert_tenant_days/, 'and is not shown the settings' );
 
     # Test::Registry::Mojo supplies a valid CSRF token, so a refusal here is
@@ -199,7 +201,7 @@ subtest 'an unknown setting key is refused by name and creates no row' => sub {
     my $rows_before = $db->select( 'registry.platform_settings', 'COUNT(*)' )->array->[0];
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200);
+    $t->get_ok('/platform-settings')->status_is(200);
     $t->post_ok( '/platform/settings/no_such_key', form => { value => '5' } )
       ->status_is(400)
       ->text_is( '#settings-error' => q{'no_such_key' is not a platform setting},
@@ -218,7 +220,7 @@ subtest 'a blank value is refused rather than stored' => sub {
     Registry::DAO::PlatformSetting->set( $db, 'inert_tenant_days', '60' );
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200);
+    $t->get_ok('/platform-settings')->status_is(200);
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { value => '  ' } )
       ->status_is(400)->content_like( qr/needs a value/, 'with the reason' );
 
@@ -230,7 +232,7 @@ subtest 'a settings change without the csrf token is refused' => sub {
     Registry::DAO::PlatformSetting->set( $db, 'inert_tenant_days', '60' );
 
     my $t = signed_in_as($alex);
-    $t->get_ok('/platform/settings')->status_is(200);
+    $t->get_ok('/platform-settings')->status_is(200);
 
     # An empty token is supplied so Test::Registry::Mojo does not add the real
     # one.

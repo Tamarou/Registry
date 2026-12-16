@@ -1,3 +1,5 @@
+%# ABOUTME: platform-settings' page: every platform setting, with Set and Unset posting to /platform/settings/:key.
+%# ABOUTME: Renders only PlatformSettings' landing_data, and the POST's error when it re-renders; a platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
 % layout 'default';
 % title 'Platform settings';
@@ -8,7 +10,7 @@
 %# for these keys nothing and 0 mean opposite things.
 % my @settings = @{ stash('settings') || [] };
 
-<div class="container">
+<div class="container" data-platform-page="platform-settings">
     %= include 'platform/_nav'
 
     % if (my $error = stash('error')) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Every platform screen carries the nav, so none of them is reachable only by typing a URL.
-# ABOUTME: The routes are walked rather than listed, so a new screen that forgets the nav fails here.
+# ABOUTME: The /platform routes are walked rather than listed and followed to the page each lands on, so a new screen that forgets the nav fails here.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -8,12 +8,14 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Registry::DAO::Tenant;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+# The platform screens are page workflows, served from registry's rows.
+import_all_workflows($dao);
 
 my $alex = Registry::DAO::Tenant->platform($db)->primary_user($db);
 ok $alex, 'the platform tenant came with its owner';
@@ -67,6 +69,8 @@ subtest 'every platform screen carries the nav, with every destination on it' =>
         # half that is ours, and the nav below is asserted to do it.
         next if $screen->{name} eq 'platform_jobs';
 
+        # Each old GET redirects to its page workflow; the page is what must carry the nav.
+        $t->ua->max_redirects(1);
         $t->get_ok( $screen->{path} )->status_is( 200, "$screen->{path} renders" )
           ->content_like( qr/id="platform-nav"/,
               "$screen->{path} carries the platform nav" )
@@ -86,7 +90,8 @@ subtest 'every platform screen carries the nav, with every destination on it' =>
 subtest 'the screen you are on is marked, and only that one' => sub {
     # Without this a nav is four identical links and the operator cannot tell
     # where they are.
-    $t->get_ok('/platform/revenue')->status_is(200)
+    $t->ua->max_redirects(0);
+    $t->get_ok('/platform-revenue')->status_is(200)
       ->content_like( qr/data-nav="platform_revenue"[^>]*\bactive\b|\bactive\b[^>]*data-nav="platform_revenue"/,
           'the current screen is marked active' )
       ->content_like( qr/aria-current="page"/, 'and marked for a screen reader' );

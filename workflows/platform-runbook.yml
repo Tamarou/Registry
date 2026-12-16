@@ -1,0 +1,12 @@
+# ABOUTME: The runbook queue as a one-step page workflow: GET /platform-runbook is the page, and no run starts.
+# ABOUTME: A platform-admin page: served to admins of the platform tenant; never copied to a tenant.
+
+name: Runbook
+description: Payments with money owed back to families, and shares awaiting a decision
+slug: platform-runbook
+roles: [admin]
+steps:
+  - slug: landing
+    label: Runbook
+    description: Payments with money owed back to families, and shares awaiting a decision
+    class: Registry::DAO::WorkflowSteps::PlatformRunbook

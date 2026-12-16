@@ -9,7 +9,7 @@ use Test::Exception;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Mojo;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::OperatorRight qw( revoke_operator restore_operator grant_in_schema );
 use Registry::DAO::Tenant;
 use Registry::DAO::Entitlement;
@@ -17,6 +17,8 @@ use Registry::DAO::Entitlement;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+# The platform screens are page workflows, served from registry's rows.
+import_all_workflows($dao);
 
 my $platform = Registry::DAO::Tenant->platform($db);
 
@@ -108,7 +110,7 @@ subtest 'ending the entitlement closes operator surfaces' => sub {
         'an ended entitlement is not the right';
     isnt acting_as( $t, $alex, $studio->slug ), $studio->slug, 'Alex may no longer act as the studio';
     $t->get_ok('/platform/jobs')->status_is( 403, 'the job queue is refused' );
-    $t->get_ok('/platform/revenue')->status_is( 403, 'the revenue view is refused' );
+    $t->get_ok('/platform-revenue')->status_is( 403, 'the revenue view is refused' );
 };
 
 # The published version in registry that buys resource $name.

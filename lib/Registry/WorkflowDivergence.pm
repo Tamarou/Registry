@@ -11,8 +11,12 @@ use Mojo::File;
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
 
-# Accepting an offer never copies these to a tenant, so their absence is expected.
-my %NOT_COPIED = map { $_ => 1 } qw( tenant-signup registry-storefront );
+# Accepting an offer never copies these to a tenant, so their absence is expected:
+# signup, the platform's storefront, and the platform's own screens and home.
+my %NOT_COPIED = map { $_ => 1 } qw(
+    tenant-signup registry-storefront
+    platform-tenants platform-revenue platform-usage platform-runbook platform-settings platform-dashboard
+);
 
 # Is workflow $slug the platform's alone, never copied to a tenant? The list
 # accepting the platform's offer reads, whatever the offer grants.

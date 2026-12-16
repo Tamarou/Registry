@@ -1412,14 +1412,15 @@ class Registry :isa(Mojolicious) {
             ->to('admin_dashboard#update_session')
             ->name('admin_session_settings');
 
-        # The platform tenant's own admin screens: the fleet and the runbook.
+        # The platform tenant's own admin screens' routes: the redirects to its
+        # page workflows and the POSTs those pages make.
         #
         # Under its own `under` rather than $admin_only: that group asks
         # require_role('admin'), which Morgan satisfies -- and these are the
         # platform's screens, not a tenant admin's to read.
         my $platform = $r->under('/platform')->to( cb => guarded('platform_admin') );
         $platform->get('/')->to( cb => sub ($c) {
-            $c->redirect_to('/platform/tenants');
+            $c->redirect_to('/platform-tenants');
         } )->name('platform_index');
 
         # The surfaces that cross tenants, behind the operator right rather
@@ -1437,102 +1438,48 @@ class Registry :isa(Mojolicious) {
         # route => the mount point, so links inside the dashboard stay under it.
         $self->plugin( 'Minion::Admin' => { route => $operator->any('/jobs') } );
 
-        # The tenant fleet: #426's step 2, and the screen everything else about
-        # a customer hangs off. "Is this customer actually working" took four
-        # psql checks per tenant -- the row, the schema, the imports, and
-        # whether the owner is resident in both schemas -- which is why a
-        # half-provisioned tenant stayed invisible until somebody complained.
-        $platform->get('/tenants')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            my $fleet = Registry::DAO::Tenant->fleet( $c->dao->db );
-            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
-              for grep { $_->{terms_error} } @$fleet;
-            $c->render( template => 'platform/tenants', fleet => $fleet );
-        } )->name('platform_tenants');
+        # The platform's screens are page workflows (workflows/platform-*.yml):
+        # the fleet (#426 step 2), revenue (step 3), usage, the runbook (step 4)
+        # and settings. Each old GET answers a fixed same-host 302 to its page,
+        # behind the guard it always had; the POSTs below stay routes.
+        for my $page (qw( tenants runbook settings )) {
+            $platform->get( "/$page" => sub ($c) { $c->redirect_to("/platform-$page") } )->name("platform_$page");
+        }
+        for my $page (qw( revenue usage )) {
+            $operator->get( "/$page" => sub ($c) { $c->redirect_to("/platform-$page") } )->name("platform_$page");
+        }
 
-        # Revenue: #426 step 3, as a screen rather than a digest.
-        #
-        # It reports what payments.platform_fee_cents recorded -- what Stripe
-        # said it took -- and states how many charges it could not account for.
-        # Deriving the figure from amount x rate would look exactly as
-        # authoritative and disagree with every rate change (#277) and every
-        # fee-returning refund.
-        $operator->get('/revenue')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            my $revenue = Registry::DAO::Tenant->platform_revenue( $c->dao->db );
-            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
-              for grep { $_->{terms_error} } @{ $revenue->{tenants} };
-            $c->render( template => 'platform/revenue', revenue => $revenue );
-        } )->name('platform_revenue');
-
-        # Metered uses per tenant and meter, with what Stripe has not been told.
-        $operator->get('/usage')->to( cb => sub ($c) {
-            require Registry::DAO::MeteringEvent;
-            $c->render(
-                template => 'platform/usage',
-                usage    => Registry::DAO::MeteringEvent->usage_by_tenant( $c->dao->db ),
-                limits   => Registry::DAO::MeteringEvent->resource_limits( $c->dao->db ),
-            );
-        } )->name('platform_usage');
+        # A kept POST that refuses its input answers 400 on its page: the page
+        # workflow's landing template, with its step's landing_data and the error.
+        my $platform_page = sub ( $c, $slug, $class, %extra ) {
+            my $data = $class->landing_data( $c->dao->db, {}, requester => $c->requester, log => $c->app->log );
+            return $c->render_forbidden if $data isa Registry::Refusal;
+            $c->render( template => "$slug/index", workflow => $slug, status => 400, %$data, %extra );
+        };
 
         # The operator changes a resource limit's units, e.g. studios per day.
         # A refused value answers on the page with the DAO's own message.
         $operator->post('/usage/limits/:resource_id/:meter_key')->to( cb => sub ($c) {
-            require Registry::DAO::MeteringEvent;
             require Registry::DAO::Resource;
+            require Registry::DAO::WorkflowSteps::PlatformUsage;
             my $db = $c->dao->db;
             my $ok = eval {
                 Registry::DAO::Resource->set_limit_units( $db, $c->stash('resource_id'), $c->stash('meter_key'), scalar $c->param('units') );
                 1;
             };
-            return $c->redirect_to('platform_usage') if $ok;
-            $c->render(
-                template => 'platform/usage',
-                status   => 400,
-                # Only the DAO's own messages reach the page; anything else is not ours to show.
-                error    => ( $@ =~ s/ at \S+ line \d+\.?\s*\z//sr ) =~ /\A(?:units must|no such resource|no limit on )/
-                              ? $@ =~ s/ at \S+ line \d+\.?\s*\z//sr
-                              : 'That limit could not be changed.',
-                usage    => Registry::DAO::MeteringEvent->usage_by_tenant($db),
-                limits   => Registry::DAO::MeteringEvent->resource_limits($db),
-            );
+            return $c->redirect_to('/platform-usage') if $ok;
+            my $error = $@ =~ s/ at \S+ line \d+\.?\s*\z//sr;
+            # Only the DAO's own messages reach the page; anything else is not ours to show.
+            $c->$platform_page( 'platform-usage', 'Registry::DAO::WorkflowSteps::PlatformUsage',
+                error => $error =~ /\A(?:units must|no such resource|no limit on )/ ? $error : 'That limit could not be changed.' );
         } )->name('platform_usage_limit');
-
-        # The runbook queue: #426 step 4. Payments with an unpaid obligation.
-        #
-        # The increment writer said outright that "the runbook clears it
-        # by hand; there is no automated reader", so a family could be demoted
-        # to the waitlist, be owed their money back, and appear nowhere. The
-        # debt was recorded correctly and read by nothing.
-        #
-        # No sweep section here: #470 made the sweeps finish with what they
-        # covered and skipped, and Minion::Admin at /platform/jobs already
-        # renders a job's result. A second place to look would be worse than
-        # the one that works.
-        $platform->get('/runbook')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/runbook',
-                queue    => Registry::DAO::Tenant->unpaid_obligations( $c->dao->db ),
-            );
-        } )->name('platform_runbook');
-
-        # Platform settings: the screen for what `registry platform settings`
-        # lists, so changing one needs no shell on the server. The same DAO the
-        # CLI calls; there is no second write path.
-        $platform->get('/settings')->to( cb => sub ($c) {
-            require Registry::DAO::PlatformSetting;
-            $c->render(
-                template => 'platform/settings',
-                settings => Registry::DAO::PlatformSetting->all( $c->dao->db ),
-            );
-        } )->name('platform_settings');
 
         # `registry platform set` and `unset` as one screen action: `unset=1`
         # returns the key to NULL, otherwise `value` is stored. The acting
         # user is passed as the actor, so updated_by records who changed it.
         $platform->post('/settings/:key')->to( cb => sub ($c) {
             require Registry::DAO::PlatformSetting;
+            require Registry::DAO::WorkflowSteps::PlatformSettings;
             my $user  = $c->stash('current_user');
             my $key   = $c->stash('key');
             my $value = $c->param('unset') ? undef : $c->param('value');
@@ -1551,13 +1498,8 @@ class Registry :isa(Mojolicious) {
                 } or $error = $@ =~ s/ at \S+ line \d+\.?\s*\z//r;
             }
 
-            return $c->redirect_to('/platform/settings') unless $error;
-            $c->render(
-                template => 'platform/settings',
-                status   => 400,
-                error    => $error,
-                settings => Registry::DAO::PlatformSetting->all( $c->dao->db ),
-            );
+            return $c->redirect_to('/platform-settings') unless $error;
+            $c->$platform_page( 'platform-settings', 'Registry::DAO::WorkflowSteps::PlatformSettings', error => $error );
         } )->name('platform_settings_update');
 
         # Domain management routes: admin-only (staff cannot access)

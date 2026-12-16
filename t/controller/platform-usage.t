@@ -136,7 +136,7 @@ subtest 'a limit shows what was used in its own window' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
-    $t->get_ok('/platform/usage')
+    $t->get_ok('/platform-usage')
       ->text_like( 'tr[data-limit-resource="email sending"] .used', qr/^\d+$/ )
       ->content_like(qr/<th>Used<\/th>/)->content_unlike(qr/Used today/);
 
@@ -176,7 +176,7 @@ subtest 'the page' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
-    $t->get_ok('/platform/usage')->status_is(200)->element_exists('#platform-nav')
+    $t->get_ok('/platform-usage')->status_is(200)->element_exists('#platform-nav')
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .total', qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ )
@@ -188,7 +188,7 @@ subtest 'a user without the operator right gets 403' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $owner );
-    $t->get_ok('/platform/usage')->status_is(403);
+    $t->get_ok('/platform-usage')->status_is(403);
 };
 
 subtest 'the operator changes the daily signup limit' => sub {
@@ -198,12 +198,12 @@ subtest 'the operator changes the daily signup limit' => sub {
     my $t      = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
-    $t->get_ok('/platform/usage')->status_is(200)
+    $t->get_ok('/platform-usage')->status_is(200)
       ->text_like( 'tr[data-limit-resource="new studio signup"][data-limit-meter="tenant_signups"] .units', qr/^10$/ )
       ->text_like( 'tr[data-limit-resource="new studio signup"] .period', qr/day/ )
       ->element_exists( 'tr[data-limit-resource="new studio signup"] .used' );
     $t->post_ok( $url => form => { units => 12 } )->status_is(302);
-    $t->get_ok('/platform/usage')
+    $t->get_ok('/platform-usage')
       ->text_like( 'tr[data-limit-resource="new studio signup"] .units', qr/^12$/ );
     $t->post_ok( $url => form => { units => -1 } )->status_is(400)
       ->content_like( qr/whole number/ )->content_unlike( qr/ at \S+ line \d+/ );

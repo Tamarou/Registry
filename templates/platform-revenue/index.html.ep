@@ -1,3 +1,5 @@
+%# ABOUTME: platform-revenue's page: the revenue share recorded per tenant, with what it cannot account for.
+%# ABOUTME: Renders only PlatformRevenue's landing_data; an operator page.
 % page_requires('operator') if app->renderer->get_helper('page_requires');
 % layout 'default';
 % title 'Revenue';
@@ -10,7 +12,7 @@
 % my @tenants = @{ $revenue->{tenants} || [] };
 % my $money = sub { sprintf '$%.2f', ( $_[0] // 0 ) / 100 };
 
-<div class="container">
+<div class="container" data-platform-page="platform-revenue">
     %= include 'platform/_nav'
 
     <div class="stats-grid mb-8">
