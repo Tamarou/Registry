@@ -1,4 +1,4 @@
-# ABOUTME: Shell front end to the platform settings the platform tenant's admins change at /platform/settings.
+# ABOUTME: Shell front end to the platform settings the platform tenant's admins change at /platform-settings.
 # ABOUTME: Same PlatformSetting DAO, no CLI-only path; only `bootstrap` and its `check` are CLI-only, as the deploy-time root.
 use 5.42.0;
 use utf8;

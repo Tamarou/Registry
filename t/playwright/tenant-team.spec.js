@@ -119,7 +119,7 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     // team-member address is whatever the person filling in the form typed, so
     // mailing it made the form an outbound mailer for recipients the caller
     // chose -- our sending domain, a working magic link, a tenant the recipient
-    // never asked to join (#438). Jordan sends it from /admin/people once he
+    // never asked to join (#438). Jordan sends it from the people page (/user-creation) once he
     // has signed in, which is proof he holds the address he signed up with.
     const invites = queryJson(testDB, state.slug,
       "SELECT metadata FROM notifications WHERE user_id = ? AND type = ?",

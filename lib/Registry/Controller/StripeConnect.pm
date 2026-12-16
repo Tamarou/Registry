@@ -1,5 +1,5 @@
-# ABOUTME: Admin screen and routes for Stripe Connect onboarding, which is how a
-# ABOUTME: tenant becomes able to take money and therefore how the platform earns.
+# ABOUTME: Stripe Connect onboarding's actions, which are how a tenant becomes able to take money and so how the platform earns.
+# ABOUTME: Each returns to the payments page, /offer-publishing, which shows the account's status and any error as a flash.
 use 5.42.0;
 use utf8;
 use Object::Pad;
@@ -16,6 +16,10 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
     # charges with on_behalf_of and an application_fee_amount work the same way.
     use constant ACCOUNT_TYPE => 'standard';
 
+    # Where every action here returns: the payments page, offer-publishing's
+    # landing page. A fixed same-host path; nothing in the request chooses it.
+    use constant PAYMENTS => '/offer-publishing';
+
     # tenant_domains and tenants live in the registry schema; the dao helper is
     # used rather than a direct connection so tests can override it.
     method _registry_dao { return $self->dao('registry') }
@@ -29,24 +33,6 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
     # the account belongs to.
     method _url_for_tenant ($path) {
         return Registry::Utility::BaseDomain::tenant_url( $self->tenant, $path );
-    }
-
-    # GET /admin/billing
-    method index {
-        my $db = $self->_registry_dao->db;
-        my $tenant = $self->_tenant($db)
-            or return $self->render( text => 'Tenant not found', status => 404 );
-
-        return $self->_render_status($tenant);
-    }
-
-    # not_started -> in_progress -> ready. The middle state is real and common:
-    # Stripe onboarding can be abandoned halfway, and an account that exists but
-    # has not submitted details still cannot take a payment.
-    method _status ($tenant) {
-        return 'not_started' unless $tenant->stripe_connect_account_id;
-        return 'ready'       if $tenant->stripe_connect_ready;
-        return 'in_progress';
     }
 
     # POST /admin/billing/connect -- create the account if there is not one yet,
@@ -67,7 +53,7 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
         if ( $tenant->stripe_connect_account_id
             && $platform && $tenant->id eq $platform->id )
         {
-            return $self->redirect_to('admin_billing');
+            return $self->redirect_to(PAYMENTS);
         }
 
         if ( my $account_id = $tenant->stripe_connect_account_id ) {
@@ -92,8 +78,7 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
         })->catch( sub ($error) {
             $self->log->error("Stripe Connect account creation failed for "
                 . $tenant->slug . ": $error");
-            $self->_render_error($tenant,
-                'Stripe could not be reached. Please try again in a moment.');
+            $self->_return_error('Stripe could not be reached. Please try again in a moment.');
         });
     }
 
@@ -105,7 +90,7 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
             or return $self->render( text => 'Tenant not found', status => 404 );
 
         my $account_id = $tenant->stripe_connect_account_id
-            or return $self->redirect_to('admin_billing');
+            or return $self->redirect_to(PAYMENTS);
 
         return $self->_redirect_to_onboarding( $tenant, $account_id );
     }
@@ -124,13 +109,14 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
         })->catch( sub ($error) {
             $self->log->error("Stripe Connect account link failed for "
                 . $tenant->slug . ": $error");
-            $self->_render_error($tenant,
-                'Stripe could not be reached. Please try again in a moment.');
+            $self->_return_error('Stripe could not be reached. Please try again in a moment.');
         });
     }
 
     # GET /admin/billing/return -- Stripe sends the tenant back here when they
-    # finish or abandon onboarding.
+    # finish or abandon onboarding, and this returns them to the payments page.
+    # Only the tenant row's own account is read: nothing in the request names
+    # an account or where to go.
     #
     # The account.updated webhook mirrors capabilities too, but arrives whenever
     # it arrives, and a developer running without a webhook endpoint never sees
@@ -142,23 +128,24 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
             or return $self->render( text => 'Tenant not found', status => 404 );
 
         my $account_id = $tenant->stripe_connect_account_id
-            or return $self->_render_status($tenant);
+            or return $self->redirect_to(PAYMENTS);
 
         my $stripe = $self->_stripe($tenant) or return;
 
         $self->render_later;
         return $stripe->retrieve_account_async($account_id)->then( sub ($account) {
-            my $updated = $tenant->update( $db, {
+            $tenant->update( $db, {
                 stripe_charges_enabled   => $account->{charges_enabled}   ? 1 : 0,
                 stripe_details_submitted => $account->{details_submitted} ? 1 : 0,
             } );
-            $self->_render_status($updated);
+            $self->redirect_to(PAYMENTS);
         })->catch( sub ($error) {
             # A failed read is not evidence about the account, so the row is left
-            # alone and the page reports what is on it.
+            # alone and the page reports what is on it, saying it could not check.
             $self->log->error("Stripe Connect account retrieval failed for "
                 . $tenant->slug . ": $error");
-            $self->_render_status($tenant);
+            $self->_return_error(
+                'Stripe could not be reached, so this is the account as last recorded. Please try again in a moment.');
         });
     }
 
@@ -180,26 +167,13 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
         }
 
         $self->log->error("Stripe client unavailable for " . $tenant->slug . ": $@");
-        $self->_render_error($tenant,
-            'Payments are not configured on this server yet.');
+        $self->_return_error('Payments are not configured on this server yet.');
         return undef;
     }
 
-    method _render_status ($tenant) {
-        return $self->render(
-            template => 'admin/billing/index',
-            tenant   => $tenant,
-            status_  => $self->_status($tenant),
-        );
-    }
-
-    method _render_error ( $tenant, $message ) {
-        return $self->render(
-            template => 'admin/billing/index',
-            tenant   => $tenant,
-            status_  => $self->_status($tenant),
-            error    => $message,
-            status   => 502,
-        );
+    # Back to the payments page, which shows $message beside the account status.
+    method _return_error ($message) {
+        $self->flash( error => $message );
+        return $self->redirect_to(PAYMENTS);
     }
 }

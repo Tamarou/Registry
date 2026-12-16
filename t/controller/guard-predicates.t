@@ -126,8 +126,10 @@ subtest 'require_* render todays refusals' => sub {
     $t->get_ok( '/platform/tenants', { Host => $host } )->status_is( 403, 'a tenant admin is refused the platform group' );
     $t->get_ok( '/platform/revenue', { Host => $host } )->status_is( 403, 'and the operator group' );
     $t = app_as($alex);
-    $t->get_ok('/platform/tenants')->status_is( 200, 'the platform admin is served the platform group' );
-    $t->get_ok('/platform/revenue')->status_is( 200, 'and the operator group' );
+    $t->get_ok('/platform/tenants')->status_is( 302, 'the platform admin passes the platform group' )
+      ->header_is( Location => '/platform-tenants', 'to its page' );
+    $t->get_ok('/platform/revenue')->status_is( 302, 'and the operator group' )
+      ->header_is( Location => '/platform-revenue', 'to its page' );
     $t = app_as();
     $t->get_ok( '/admin/people', { Host => $host } )->status_is(302)->header_like( Location => qr{/auth/login\z} );
     $t->get_ok( '/admin/people', { Host => $host, Accept => 'application/json' } )->status_is(401);

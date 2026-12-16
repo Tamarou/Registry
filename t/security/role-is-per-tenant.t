@@ -8,7 +8,8 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
@@ -16,13 +17,15 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
+# The people screen is user-creation's landing page: each tenant holds Solo, which brings its copy.
+import_all_workflows($dao);
 
 # Two real tenants with real schemas, so `Host: <slug>.localhost` resolves to
 # each and the user is loaded from that tenant's own copy of the users table.
 for my $slug (qw( role_alpha role_beta )) {
-    Registry::DAO::Tenant->provision( $db, {
+    accept_solo( $db, Registry::DAO::Tenant->provision( $db, {
         name => "Role \u$slug", slug => $slug, users => [],
-    } );
+    } ) );
 }
 my $alpha = Registry::DAO::Tenant->find( $db, { slug => 'role_alpha' } );
 my $beta  = Registry::DAO::Tenant->find( $db, { slug => 'role_beta' } );
@@ -65,7 +68,7 @@ subtest 'an admin of one tenant is staff in another' => sub {
     $t->get_ok( '/admin/domains' => { Host => $HOST{beta} } )
       ->status_is( 403, 'and is refused the admin-only action where she is staff' );
 
-    $t->get_ok( '/admin/people' => { Host => $HOST{beta} } )
+    $t->get_ok( '/user-creation' => { Host => $HOST{beta} } )
       ->status_is( 200, 'while what staff may do there is still served' );
 };
 
@@ -83,10 +86,10 @@ subtest 'an admin of one tenant cannot grant administrator in another' => sub {
     like $err, qr/Only an administrator/, 'the DAO refuses the grant in beta';
 
     my $t = app_as($morgan);
-    $t->get_ok( '/admin/people' => { Host => $HOST{beta} } )->status_is(200)
+    $t->get_ok( '/user-creation' => { Host => $HOST{beta} } )->status_is(200)
       ->element_exists_not( qq{select#role-@{[ $target->id ]} option[value="admin"]},
         'the people screen does not offer administrator' );
-    $t->get_ok( '/admin/people' => { Host => $HOST{alpha} } )->status_is(200);
+    $t->get_ok( '/user-creation' => { Host => $HOST{alpha} } )->status_is(200);
 };
 
 subtest 'a user with no membership of a tenant has no role there' => sub {
@@ -98,7 +101,7 @@ subtest 'a user with no membership of a tenant has no role there' => sub {
     my $t = app_as($pat);
     $t->get_ok( '/admin/domains' => { Host => $HOST{beta} } )
       ->status_is( 403, 'an admin elsewhere is refused admin-only actions' );
-    $t->get_ok( '/admin/people' => { Host => $HOST{beta} } )
+    $t->get_ok( '/user-creation' => { Host => $HOST{beta} } )
       ->status_is( 403, 'and the staff surfaces' );
 };
 
@@ -108,7 +111,7 @@ subtest 'a parent member cannot reach staff pages' => sub {
     resident( $sam, $beta );
 
     my $t = app_as($sam);
-    $t->get_ok( '/admin/people' => { Host => $HOST{beta} } )
+    $t->get_ok( '/user-creation' => { Host => $HOST{beta} } )
       ->status_is( 403, 'the staff people screen is refused' );
     $t->get_ok( '/teacher/' => { Host => $HOST{beta} } )
       ->status_is( 403, 'as is the teacher dashboard' );
@@ -126,7 +129,7 @@ subtest 'an account local to one tenant has the role that tenant recorded' => su
         'the account exists only in the tenant schema';
 
     my $t = app_as($local);
-    $t->get_ok( '/admin/people' => { Host => $HOST{beta} } )
+    $t->get_ok( '/user-creation' => { Host => $HOST{beta} } )
       ->status_is( 200, 'staff surfaces are served' );
     $t->get_ok( '/admin/domains' => { Host => $HOST{beta} } )
       ->status_is( 403, 'admin-only actions are not' );
@@ -141,9 +144,9 @@ subtest 'everyone a tenant is provisioned with is a member in the role chosen fo
         username => 'role_gamma_staff', name => 'Gamma Staff', user_type => 'staff',
         email => 'gamma-staff@role-per-tenant.test',
     } );
-    Registry::DAO::Tenant->provision( $db, {
+    accept_solo( $db, Registry::DAO::Tenant->provision( $db, {
         name => 'Role Gamma', slug => 'role_gamma', users => [ $owner, $staff ],
-    } );
+    } ) );
 
     is Registry::DAO::Tenant->role_in( $db, 'role_gamma', $owner->id ), 'admin',
         'the owner is an admin member';
@@ -151,7 +154,7 @@ subtest 'everyone a tenant is provisioned with is a member in the role chosen fo
         'the team member is a staff member';
 
     my $t = app_as($staff);
-    $t->get_ok( '/admin/people' => { Host => 'role_gamma.localhost' } )
+    $t->get_ok( '/user-creation' => { Host => 'role_gamma.localhost' } )
       ->status_is( 200, 'and is served the staff surfaces of their tenant' );
 };
 
@@ -170,7 +173,7 @@ subtest 'the platform tenant is a tenant like any other' => sub {
     $t = app_as($support);
     $t->get_ok('/admin/domains')
       ->status_is( 403, 'a staff member of the platform is refused admin-only actions' );
-    $t->get_ok('/admin/people')
+    $t->get_ok('/user-creation')
       ->status_is( 200, 'and served the staff surfaces' );
 };
 

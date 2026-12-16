@@ -15,14 +15,15 @@ use Test::More;
 use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
-use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Registry::DAO::User;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
 my $db = $dao->db;
+# The people screen is user-creation's landing page.
+import_all_workflows($dao);
 
 my $n = 0;
 # Each account is a member of the platform tenant, whose schema these run
@@ -132,7 +133,7 @@ subtest 'the people screen offers the control and applies it' => sub {
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $admin );
 
-    $t->get_ok('/admin/people')->status_is(200)
+    $t->get_ok('/user-creation')->status_is(200)
       ->content_like( qr/name="user_type"/,
           'the screen offers a role control, not just a list' );
 

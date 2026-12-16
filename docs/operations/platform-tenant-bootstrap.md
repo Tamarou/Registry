@@ -324,14 +324,14 @@ a boot failed.
 5. Sign in as the platform admin. Go to `<BASE_URL>/auth/login`, enter
    `PLATFORM_ADMIN_EMAIL`, and follow the magic link sent to it.
 
-   Verify: the link signs you in, and `/platform/tenants` loads.
+   Verify: the link signs you in, and `/platform-tenants` loads (`/platform/tenants` redirects there).
 
-6. Open `<BASE_URL>/admin/billing`.
+6. Open `<BASE_URL>/offer-publishing` (Payments; `/admin/billing` redirects there).
 
    Verify: with `PLATFORM_STRIPE_READY=true` it shows **You can take
    payments.** With `false` it shows **Stripe still needs something from
    you.** In neither case does its button send you to Stripe: for the platform
-   tenant, `POST /admin/billing/connect` redirects back to `/admin/billing`
+   tenant, `POST /admin/billing/connect` redirects back to `/offer-publishing`
    and never creates a Stripe account.
 
 ---
@@ -398,7 +398,9 @@ lets its admins:
 - act as another tenant (the `X-As-Tenant` header or the `as-tenant` cookie),
   provided the requested tenant exists;
 - use `/platform/jobs`, Minion's job dashboard;
-- read `/platform/revenue`, the cross-tenant revenue view.
+- read `/platform-revenue`, the cross-tenant revenue view, and `/platform-usage`,
+  the metered uses per tenant (`/platform/revenue` and `/platform/usage`
+  redirect there).
 
 Two conditions both apply. The tenant must hold the right, and the user must be
 a member of that tenant whose membership role is `admin`. `users.user_type` is

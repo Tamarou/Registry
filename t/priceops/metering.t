@@ -108,7 +108,7 @@ my ( $ALPHA, $BETA, $CY, $DI ) = ( 'Alpha Clay', 'Beta Kiln', 'Cy Glaze', 'Di Sl
 subtest 'alex sets the daily signup limit to two on the usage view' => sub {
     my $t = client($alex);
     $t->post_ok( "/platform/usage/limits/$signup_id/tenant_signups" => form => { units => 2 } )->status_is(302);
-    $t->get_ok('/platform/usage')->status_is(200)
+    $t->get_ok('/platform-usage')->status_is(200)
       ->text_like( 'tr[data-limit-resource="new studio signup"][data-limit-meter="tenant_signups"] .units', qr/^2$/ );
     is $METER->remaining( $db, undef, 'new studio signup', {} ), 2, 'two places today';
 };
@@ -356,7 +356,7 @@ subtest 'another studio is isolated' => sub {
     is dashboard_line($one), '', 'and alpha\'s verified domain is alpha\'s alone';
 
     my $t = client($alex);
-    $t->get_ok('/platform/usage')->status_is(200);
+    $t->get_ok('/platform-usage')->status_is(200);
     for my $s ( $one, $two ) {
         my $slug = $s->{tenant}->slug;
         for my $meter (qw( email_sends workflow_runs )) {

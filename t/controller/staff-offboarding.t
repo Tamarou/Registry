@@ -11,8 +11,7 @@ use Test::More;
 use Mojo::Transaction::HTTP;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
-use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
@@ -21,6 +20,8 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
 my $db = $dao->db;
+# The people screen is user-creation's landing page.
+import_all_workflows($dao);
 
 my $t = Test::Registry::Mojo->new('Registry');
 
@@ -177,7 +178,7 @@ subtest 'the people screen lists staff and offers deactivation' => sub {
     my $t3 = Test::Registry::Mojo->new('Registry');
     authenticate_as( $t3, $admin );
 
-    $t3->get_ok('/admin/people')->status_is(200)
+    $t3->get_ok('/user-creation')->status_is(200)
       ->content_like( qr/people_keeper|People Keeper/, 'the staff member is listed' )
       ->content_like( qr/Deactivate/, 'and there is a control to deactivate them' );
 
@@ -200,7 +201,7 @@ subtest 'pressing Deactivate revokes access and says so' => sub {
     ok !Registry::DAO::User->find( $db, { id => $leaver->id } )->is_active,
         'the account is deactivated';
 
-    $t4->get_ok('/admin/people')->status_is(200)
+    $t4->get_ok('/user-creation')->status_is(200)
       ->content_like( qr/Deactivated/, 'the screen shows the new state' )
       ->content_like( qr/Reactivate/, 'and offers a way back' );
 };
@@ -222,7 +223,7 @@ subtest 'the screen refuses what the DAO refuses, and explains' => sub {
     ok Registry::DAO::User->find( $db, { id => $only_admin->id } )->is_active,
         'the last active administrator is still active';
 
-    $t5->get_ok('/admin/people')->status_is(200)
+    $t5->get_ok('/user-creation')->status_is(200)
       ->content_like( qr/own account|last active administrator/i,
           'and the operator is told why, rather than the action silently doing nothing' );
 };

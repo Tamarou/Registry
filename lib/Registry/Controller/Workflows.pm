@@ -238,7 +238,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             # told of; it answers a requester it refuses with a refusal alone.
             my $first = $workflow->first_step($dao->db);
             my $landing = $first && $first->can('landing_data')
-                ? $first->landing_data( $dao->db, $self->req->params->to_hash, requester => $self->requester ) : {};
+                ? $first->landing_data( $dao->db, $self->req->params->to_hash, requester => $self->requester, log => $self->app->log ) : {};
             return $self->render_forbidden if $landing isa Registry::Refusal;
             return $self->render(
                 template => $index_template,
@@ -333,7 +333,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Same gate as index(), for the same routes.
         return unless $self->require_workflow_role($workflow_slug);
         my $workflow = $self->workflow($workflow_slug);
-        
+
+        # A page and nothing more (the platform's screens): its GET is all
+        # there is, so a POST starts no run and changes nothing.
+        my $first = $workflow->first_step( $dao->db );
+        if ( $first && $first->can('page_only') && $first->page_only ) {
+            $self->res->headers->allow('GET');
+            return $self->render( text => 'Method Not Allowed', status => 405 );
+        }
+
         # A first step that fails (a refused class, a dying process) surfaces as the error it is.
         my $run = $self->new_run($workflow);
 

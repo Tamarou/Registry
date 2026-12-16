@@ -96,7 +96,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         # Join users and user_profiles tables to get complete user data
         my $query = q{
             SELECT u.id, u.username, u.passhash, u.birth_date, u.user_type, u.grade, u.created_at,
-                   u.email_verified_at, u.invite_pending, u.deactivated_at,
+                   u.email_verified_at, u.invite_pending, u.deactivated_at, u.finances,
                    up.email, up.name
             FROM users u
             LEFT JOIN user_profiles up ON u.id = up.user_id
@@ -132,7 +132,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
 
         my $query = q{
             SELECT u.id, u.username, u.passhash, u.birth_date, u.user_type, u.grade, u.created_at,
-                   u.email_verified_at, u.invite_pending, u.deactivated_at,
+                   u.email_verified_at, u.invite_pending, u.deactivated_at, u.finances,
                    up.email, up.name
             FROM users u
             LEFT JOIN user_profiles up ON u.id = up.user_id

@@ -66,7 +66,7 @@ subtest 'the dashboard warns the tenant that a paid session cannot sell' => sub 
         'the dashboard is told that payments are not set up';
     is $data->{payments_blocked}{sessions}, 1,
         'and how many published sessions cannot take money';
-    like $data->{payments_blocked}{action_url}, qr{/admin/billing},
+    like $data->{payments_blocked}{action_url}, qr{/offer-publishing},
         'and where to go about it';
 };
 

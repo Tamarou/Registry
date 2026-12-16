@@ -146,7 +146,9 @@ subtest 'every first-step class is refused' => sub {
 };
 
 subtest 'every audited page refuses every class' => sub {
-    ok exists $audited_slug{$_}, "the code list marks $_" for qw( tenant-signup platform-fee-refund-exception platform );
+    ok exists $audited_slug{$_}, "the code list marks $_"
+        for qw( tenant-signup platform-fee-refund-exception
+                platform-tenants platform-revenue platform-usage platform-runbook platform-settings );
     for my $wf ( sort keys %audited_slug ) {
         # A tenant whose plan copied the platform's row has it under another slug, as a tenant
         # without the copy would: the slug is then free for the tenant to author.

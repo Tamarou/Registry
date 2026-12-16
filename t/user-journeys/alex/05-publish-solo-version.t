@@ -96,6 +96,10 @@ subtest 'alex publishes a later solo version' => sub {
     # resource it already sells, so offer-publishing does not offer Solo.
     my $t = client($alex);
     $t->get_ok('/offer-publishing')->status_is(200);
+    my $start = $t->tx->res->dom->find('form')->first( sub { ( $_->at('button') // return 0 )->text =~ /Publish an offer/ } );
+    ok $start, 'the payments page offers "Publish an offer"' or return;
+    $t->post_ok( $start->attr('action') => form => {} )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     ok !$t->tx->res->dom->at(qq{#workflow-content input[name="offer_id"][value="$SOLO"]}),
         'offer-basics does not offer a new version of Solo, whose version buys a set';

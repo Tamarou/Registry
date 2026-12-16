@@ -32,7 +32,7 @@ subtest 'Enhanced completion step template exists' => sub {
 
     # A tenant who never finds the payments screen cannot be paid, and the
     # refusal they eventually hit is on a different page entirely (#439).
-    like($content, qr{/admin/billing},
+    like($content, qr{/offer-publishing},
         'Template points the new tenant at Stripe Connect onboarding');
     like($content, qr/success-container/, 'Template has success container CSS class');
 

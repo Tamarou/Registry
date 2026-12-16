@@ -1,3 +1,5 @@
+%# ABOUTME: platform-tenants' page: the fleet, problems first, each tenant's plan, payments and provisioning.
+%# ABOUTME: Renders only PlatformTenants' landing_data; a platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
 % layout 'default';
 % title 'Tenants';
@@ -5,7 +7,7 @@
 %# Alex's one screen for "is this customer actually working". Every field here
 %# was a psql query: the tenant row, the schema, the imports, and whether the
 %# owner is resident in both schemas (#426).
-<div class="container">
+<div class="container" data-platform-page="platform-tenants">
     %= include 'platform/_nav'
 
     % my @fleet = @{ stash('fleet') || [] };

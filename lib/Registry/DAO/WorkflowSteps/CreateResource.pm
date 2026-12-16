@@ -1,16 +1,37 @@
 # ABOUTME: offer-publishing's first step: use an existing resource, create one in the run's schema, or cover a class.
-# ABOUTME: A finite resource has a capacity and may be bound to one occurrence; an unbounded one has neither.
+# ABOUTME: Its landing data is the payments page: the tenant's Stripe account status and published offers, for its admins.
 use 5.42.0;
 use utf8;
 
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowStep) {
+    use Registry::DAO::Offer;
     use Registry::DAO::Project;
     use Registry::DAO::Resource;
     use Registry::DAO::Tenant;
+    use Registry::Guard;
+
+    # offer-publishing's roles: the tenant's admins.
+    use constant AUTHORITY => 'admin';
 
     my $UUID = qr/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i;
+
+    # The payments page: the request tenant's Stripe account status (read from
+    # the tenant row Stripe's webhook and the onboarding return keep; Stripe is
+    # not asked) and its offers with a current published version. Named:
+    # requester (see Registry::Guard). A requester who is not this tenant's
+    # admin, or none, gets a Registry::Refusal and nothing read.
+    sub landing_data ( $class, $db, $params = {}, %opt ) {
+        if ( my $refusal = Registry::Guard::step_refusal( $db, $opt{requester}, AUTHORITY ) ) { return $refusal }
+        my $tenant = Registry::DAO::Tenant->find( $db, { slug => $opt{requester}{tenant} } );
+        my @offers = map {
+            my $current = $_->current_version($db);
+            $current ? +{ name => $_->name, version => $current->version, price_cents => $current->price_cents,
+                          currency => $current->currency } : ()
+        } Registry::DAO::Offer->find( $db, {}, { -asc => 'name' } );
+        return { account_status => $tenant ? $tenant->connect_status : 'not_started', offers => \@offers };
+    }
 
     method process ( $db, $form_data, $run = undef ) {
         my %f = map { $_ => ( ref $form_data->{$_} ? '' : $form_data->{$_} // '' ) }

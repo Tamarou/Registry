@@ -92,7 +92,7 @@ method _payments_blocked ( $db, $tenant_slug ) {
 
     return {
         sessions     => 0 + $priced,
-        action_url   => '/admin/billing',
+        action_url   => '/offer-publishing',
         action_label => 'Set up payments',
     };
 }

@@ -1,0 +1,13 @@
+# ABOUTME: The cross-tenant revenue screen as a one-step page workflow: GET /platform-revenue is the page, and no run starts.
+# ABOUTME: An operator page: served to admins of the tenant holding the operator right; never copied to a tenant.
+
+name: Revenue
+description: The revenue share each tenant's charges recorded
+slug: platform-revenue
+roles: [admin]
+requires_holding: operator
+steps:
+  - slug: landing
+    label: Revenue
+    description: The revenue share each tenant's charges recorded
+    class: Registry::DAO::WorkflowSteps::PlatformRevenue

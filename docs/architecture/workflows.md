@@ -123,8 +123,9 @@ rest of that request only. It asks, in order:
    guard for each template whose authority is not the request tenant's own
    (`tenant-signup/*`:
    `request_on_platform`; `platform-fee-refund-exception/*` and
-   `platform/revenue`, `platform/usage`: `operator`; the other `platform/*`
-   screens: `platform_admin`). A requester failing any guard of a
+   `platform-revenue/index`, `platform-usage/index`: `operator`;
+   `platform-tenants/index`, `platform-runbook/index` and
+   `platform-settings/index`: `platform_admin`). A requester failing any guard of a
    `<slug>/...` template is refused 403 Forbidden (reason `authority`),
    whoever authored the row and whatever classes it names: a tenant admin who
    authors a `tenant-signup` row through `workflow-creation` gains nothing
@@ -158,6 +159,21 @@ renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
 the declaration is still refused. The step classes behind those pages
 (`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
 refuse in a schema that is not the platform's before they read anything.
+
+The platform's screens are page workflows of one step each, a subclass of
+`PlatformPage`: `platform-tenants`, `platform-runbook` and `platform-settings`
+(roles `[admin]`, guard `platform_admin`) and `platform-revenue` and
+`platform-usage` (roles `[admin]`, `requires_holding: operator`, guard
+`operator`). Each `landing_data` reads through the DAO its old `/platform/*`
+route read, for a requester its guard admits. A page step says `page_only`, so
+`POST /<slug>` answers 405 with `Allow: GET`, creates no run and changes
+nothing. The old GETs redirect (`/platform/tenants` to `/platform-tenants`, and
+so on) behind the guards they always had; the POSTs (`/platform/settings/:key`,
+`/platform/usage/limits/:resource_id/:meter_key`) stay routes, return to the
+page, and answer a refused value 400 on the page itself. `/platform/jobs`
+(Minion) stays a route. These pages are served only where the workflow row is,
+the platform's schema, so an admin of another tenant holding `operator` is not
+served revenue or usage on its own host, as the old routes would have.
 
 The gate checks the slug, not the run. A step URL (`/:workflow/:run/:step`,
 including Stripe's return to it) and a callcc's source run are served only
@@ -513,7 +529,7 @@ A tenant that already holds a copy of the slug:
 - has it replaced by the platform's definition only under a `Ruling: replace <tenant>/<slug>` line in `docs/reviews/tenant-workflow-divergence.md`, perigrin's recorded rulings;
 - otherwise keeps it: under a `Ruling: merge <tenant>/<slug>` line, which needs a hand merge, or with no ruling. The accept's result names each kept copy, why, and its differences.
 
-So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two to a studio, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
+So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two, or the platform's screens (`platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`) and its home (`platform-dashboard`), to a studio, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
 
 ```bash
 carton exec ./registry workflow divergence registry
@@ -521,7 +537,7 @@ carton exec ./registry workflow divergence registry
 
 It compares every tenant schema in `registry.tenants` with `registry`, and is read-only: it only runs `SELECT`s. For each tenant it reports:
 
-- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup` and `registry-storefront` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
+- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens and `platform-dashboard` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
 - for a shared slug, the step order (the `first_step`/`depends_on` walk), and for each shared step its `class`, its template by name, and its template by exact content (no whitespace normalising; content is shown as a sha256 prefix and byte length). One template difference is expected and not reported: provisioning unlinks the tenant's `tenant-storefront` `program-listing` template on purpose (#173, #229), because registry's is the platform's marketing page and a tenant must fall back to its catalog on disk. Only the tenant having no template there is excused; a tenant step linked to some other template is still reported.
 
 Every difference names the field and both values. `registry` itself is never a section, and a tenant whose schema is missing or unreadable gets an error line while the others are still compared. The output is Markdown, one section per tenant in slug order, and is what `docs/reviews/tenant-workflow-divergence.md` records.

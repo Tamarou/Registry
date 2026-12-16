@@ -15,7 +15,7 @@ class Registry::DAO::WorkflowSteps::PeopleLanding :isa(Registry::DAO::WorkflowSt
 
     # What a person's row shows. Named, so a field added to the user object
     # (a hash, a token) reaches the page only by being listed here.
-    use constant FIELDS => qw( id username name email user_type invite_pending email_verified_at deactivated_at );
+    use constant FIELDS => qw( id username name email user_type invite_pending email_verified_at deactivated_at finances );
 
     # The people page's list, as plain hashes with each person's role in the
     # request's tenant. Named: requester (see Registry::Guard). A requester

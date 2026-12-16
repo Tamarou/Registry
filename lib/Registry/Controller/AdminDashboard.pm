@@ -371,12 +371,12 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
                 my $tenant = Registry::DAO::Tenant->find( $db, { slug => $self->tenant } );
 
                 unless ( $tenant && $tenant->stripe_connect_ready ) {
-                    # Name the door: the onboarding screen is /admin/billing (#439).
+                    # Name the door: the onboarding screen is the payments page (#439).
                     return $self->render(
                         json => {
                             error => 'this organization must finish Stripe Connect '
                                    . 'onboarding before publishing a paid session',
-                            action_url   => $self->url_for('admin_billing')->to_string,
+                            action_url   => '/offer-publishing',
                             action_label => 'Set up payments',
                         },
                         status => 409,

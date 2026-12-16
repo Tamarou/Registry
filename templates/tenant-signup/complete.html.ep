@@ -60,7 +60,7 @@
                     <h3>Connect Your Stripe Account</h3>
                     <p>So families can pay you online. A program with a price cannot be
                        published until this is done &mdash; free programs work without it.</p>
-                    <a href="<%= $url %>/admin/billing" class="btn btn-primary" target="_blank">Set Up Payments &rarr;</a>
+                    <a href="<%= $url %>/offer-publishing" class="btn btn-primary" target="_blank">Set Up Payments &rarr;</a>
                 </div>
             </article>
 

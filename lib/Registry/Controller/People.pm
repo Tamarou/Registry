@@ -1,4 +1,4 @@
-# ABOUTME: Admin screen listing the tenant's people, with deactivation for those who leave.
+# ABOUTME: The people page's actions (invite, role, finances, deactivate, reactivate); each returns to /user-creation.
 # ABOUTME: Deactivation is the offboarding path: the row stays because its history does.
 use 5.42.0;
 use utf8;
@@ -7,24 +7,6 @@ use Object::Pad;
 class Registry::Controller::People :isa(Registry::Controller) {
     use Registry::DAO::User;
     use Registry::DAO::Tenant;
-
-    method index {
-        my $dao = $self->dao;
-
-        # Staff and admins only, by the name each is shown under. Parents are
-        # left out so the common case (find a colleague) is not the needle in
-        # the uncommon one.
-        my @people = Registry::DAO::User->people( $dao->db );
-
-        # The role the DAO decides on, which is the membership's where there is one.
-        my %role = map { $_->id => Registry::DAO::Tenant->role_in( $dao->db, $self->tenant, $_->id ) } @people;
-
-        $self->render(
-            template => 'admin/people/index',
-            people   => \@people,
-            roles    => \%role,
-        );
-    }
 
     # POST /admin/people/:id/invite
     #
@@ -39,14 +21,14 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($user) {
             $self->flash( error => 'That account no longer exists.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         unless ( $user->email ) {
             $self->flash( error => sprintf(
                 '%s has no email address on file, so there is nowhere to send an invitation.',
                 $user->name || $user->username ) );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         # Reached through the registry schema, because that is where the tenants
@@ -56,7 +38,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($tenant) {
             $self->flash( error => 'This organization could not be resolved.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         my $acting = $self->stash('current_user') // {};
@@ -76,7 +58,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
                 $user->email ) );
         }
 
-        return $self->redirect_to('admin_people');
+        return $self->redirect_to('/user-creation');
     }
 
     method role {
@@ -85,7 +67,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($user) {
             $self->flash( error => 'That account no longer exists.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         my $acting = $self->stash('current_user') // {};
@@ -107,7 +89,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
             $self->flash( error => $why );
         }
 
-        return $self->redirect_to('admin_people');
+        return $self->redirect_to('/user-creation');
     }
 
     # POST /admin/people/:id/finances
@@ -120,7 +102,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($user) {
             $self->flash( error => 'That account no longer exists.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         my $on = ( $self->every_param('finances')->[-1] // '' ) eq '1' ? 1 : 0;   # the checkbox, after its hidden 0
@@ -135,7 +117,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
             $self->flash( error => $why );
         }
 
-        return $self->redirect_to('admin_people');
+        return $self->redirect_to('/user-creation');
     }
 
     method deactivate {
@@ -144,7 +126,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($user) {
             $self->flash( error => 'That account no longer exists.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         my $acting = $self->stash('current_user') // {};
@@ -167,7 +149,7 @@ class Registry::Controller::People :isa(Registry::Controller) {
             $self->flash( error => $why );
         }
 
-        return $self->redirect_to('admin_people');
+        return $self->redirect_to('/user-creation');
     }
 
     method reactivate {
@@ -176,13 +158,13 @@ class Registry::Controller::People :isa(Registry::Controller) {
 
         unless ($user) {
             $self->flash( error => 'That account no longer exists.' );
-            return $self->redirect_to('admin_people');
+            return $self->redirect_to('/user-creation');
         }
 
         $user->reactivate( $dao->db );
         $self->flash( success =>
             sprintf( '%s can sign in again.', $user->name || $user->username ) );
 
-        return $self->redirect_to('admin_people');
+        return $self->redirect_to('/user-creation');
     }
 }

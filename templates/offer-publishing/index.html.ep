@@ -1,0 +1,89 @@
+%# ABOUTME: offer-publishing's landing page, Payments: the Stripe account's status with its actions, the tenant's published offers,
+%# ABOUTME: and "Publish an offer" to start the run. Renders only CreateResource's landing_data and the actions' flash.
+% extends 'layouts/workflow';
+% title 'Payments';
+
+% my $state  = stash('account_status') // 'not_started';
+% my @offers = @{ stash('offers') || [] };
+
+<article class="workflow-start">
+    <header class="workflow-header">
+        <p>Take payments through your own Stripe account, and publish the offers families buy.</p>
+        %# The first form on the page: "Publish an offer" starts the run.
+        <form method="post" action="<%= $action %>" class="registry-form">
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Publish an offer</button>
+            </div>
+        </form>
+    </header>
+
+    <section class="card" data-account-status>
+        <h2>Stripe account</h2>
+
+        % if (my $error = flash('error')) {
+            <div class="alert alert-error mb-4" role="alert"><p><%= $error %></p></div>
+        % }
+
+        % if ($state eq 'ready') {
+            <div class="alert alert-success mb-4">
+                <p><strong>You can take payments.</strong>
+                   Stripe has approved this account, so priced programs can be published
+                   and families can pay for them.</p>
+            </div>
+            <p class="text-secondary">
+                Payouts, disputes and tax documents live in your own Stripe dashboard &mdash;
+                the account is yours, not ours.
+            </p>
+            <form method="POST" action="<%= url_for 'admin_billing_connect' %>" class="mt-4">
+                <button type="submit" class="btn btn-secondary">Update payment details</button>
+            </form>
+        % } elsif ($state eq 'in_progress') {
+            <div class="alert alert-warning mb-4">
+                <p><strong>Stripe still needs something from you.</strong>
+                   Onboarding was started but not finished, so payments are not switched on
+                   yet and priced programs cannot be published.</p>
+            </div>
+            <form method="POST" action="<%= url_for 'admin_billing_connect' %>">
+                <button type="submit" class="btn btn-primary">Finish setting up payments &rarr;</button>
+            </form>
+            <p class="text-secondary mt-4">
+                Did an onboarding link expire?
+                <a href="<%= url_for 'admin_billing_refresh' %>" class="btn-link">Get a new one</a>
+            </p>
+        % } else {
+            <p>
+                Registry does not hold your money. You connect your own Stripe account,
+                families pay into it, and our share is taken as a fee on each payment.
+            </p>
+            <p class="text-secondary">
+                Free programs work without this. A program with a price cannot be published
+                until Stripe has approved the account.
+            </p>
+            <form method="POST" action="<%= url_for 'admin_billing_connect' %>" class="mt-4">
+                <button type="submit" class="btn btn-primary">Set up payments &rarr;</button>
+            </form>
+        % }
+    </section>
+
+    <section class="card mt-4">
+        <h2>Published offers</h2>
+        % if (!@offers) {
+            <p class="text-secondary">No offers yet. Publish an offer to sell a resource or a class.</p>
+        % } else {
+            <table class="admin-table" data-offers>
+                <thead>
+                    <tr><th>Offer</th><th>Version</th><th>Price</th></tr>
+                </thead>
+                <tbody>
+                    % for my $offer (@offers) {
+                        <tr>
+                            <td><strong><%= $offer->{name} %></strong></td>
+                            <td><%= $offer->{version} %></td>
+                            <td><%= sprintf '%.2f %s', $offer->{price_cents} / 100, uc $offer->{currency} %></td>
+                        </tr>
+                    % }
+                </tbody>
+            </table>
+        % }
+    </section>
+</article>

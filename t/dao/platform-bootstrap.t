@@ -178,7 +178,7 @@ subtest 'the billing page shows the platform tenant as ready' => sub {
     join_tenant( $dao, $admin );
     authenticate_as( $t, $admin );
 
-    $t->get_ok('/admin/billing')
+    $t->get_ok('/offer-publishing')
       ->status_is(200)
       ->content_like(qr/You can take payments/i, 'the platform reads as ready')
       ->content_unlike(qr/Set up payments/i, 'and is not offered a connect it does not need');
@@ -609,8 +609,8 @@ subtest 'the connect action mints no second stripe account' => sub {
     my $before = platform_row($db);
 
     # With no key no Stripe client can be built, so any path that would call
-    # Stripe -- to create an account or anything else -- renders "Payments
-    # are not configured" (502) instead of returning.
+    # Stripe -- to create an account or anything else -- returns to the
+    # payments page with "Payments are not configured" as its error.
     local $ENV{STRIPE_SECRET_KEY};
     delete $ENV{STRIPE_SECRET_KEY};
 
@@ -621,8 +621,10 @@ subtest 'the connect action mints no second stripe account' => sub {
     authenticate_as( $t, $admin );
 
     $t->post_ok('/admin/billing/connect')
-      ->status_is( 302, 'the platform is sent back to its billing page without asking Stripe' )
-      ->header_like( Location => qr{/admin/billing$} );
+      ->status_is( 302, 'the platform is sent back to its payments page without asking Stripe' )
+      ->header_like( Location => qr{/offer-publishing$} );
+    $t->get_ok('/offer-publishing')->status_is(200)
+      ->content_unlike( qr/Payments are not configured/, 'with no error, because Stripe was never needed' );
 
     is_deeply platform_row($db), $before,
         'stripe_connect_account_id and the readiness flags are unchanged';
