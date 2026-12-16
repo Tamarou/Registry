@@ -105,6 +105,7 @@ my @CHANGES = qw(
     retire-stale-workflows
     tenant-brands
     tenant-not-studio-labels
+    workflow-requires-holding
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
