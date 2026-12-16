@@ -85,14 +85,12 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return { map { exists $metadata->{$_} ? ( $_ => $metadata->{$_} ) : () } @HOME_KEYS };
     }
 
-    # Make $slug, in the schema $db is on, the home $home describes: { home_for => [roles],
-    # home_rank => integer, menu => [ { slug, label, group? } ] }, home_for required. The home
-    # keys replace those on the first step's metadata, an omitted one removed; every other
-    # key stays. A menu entry names a workflow of this schema by slug, with a text label and
-    # an optional text group, and nothing else, so configuration arranges and never grants or
-    # injects markup. Refuses (dies) with the reason and writes nothing on any fault.
-    # Returns the first step's metadata as stored.
-    sub set_home ( $class, $db, $slug, $home ) {
+    # Dies with the reason unless $home is a valid home for the schema $db is on:
+    # { home_for => [roles], home_rank => integer, menu => [ { slug, label, group? } ] },
+    # home_for required. A menu entry names a workflow of this schema by slug, with a text
+    # label and an optional text group, and nothing else, so configuration arranges and never
+    # grants or injects markup. Every home, operator-set or shipped, is held to this rule.
+    sub validate_home ( $class, $db, $home ) {
         $db = $db->db if $db isa Registry::DAO;
         my $is_text = sub ($v) { defined $v && !ref $v && builtin::created_as_string($v) && $v =~ /\S/ };
 
@@ -131,6 +129,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
                   or die "menu entry names no workflow here: $target\n";
             }
         }
+        return;
+    }
+
+    # Make $slug, in the schema $db is on, the home $home describes (validate_home). The home
+    # keys replace those on the first step's metadata, an omitted one removed; every other
+    # key stays. Refuses (dies) with the reason and writes nothing on any fault.
+    # Returns the first step's metadata as stored.
+    sub set_home ( $class, $db, $slug, $home ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $class->validate_home( $db, $home );
 
         # One statement: the step is written whole or not at all.
         my $stored = $db->query( q{

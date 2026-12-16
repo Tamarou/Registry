@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Workflow->set_home validates a home's roles, rank and menu, then writes them to the first step's metadata.
+# ABOUTME: Workflow->validate_home judges a home's roles, rank and menu; set_home validates through it, then writes them to the first step's metadata.
 # ABOUTME: A refused home writes nothing, other metadata keys survive, and one tenant's home never touches another's rows.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -145,6 +145,16 @@ subtest 'unknown slug writes nothing' => sub {
         'a workflow the schema lacks';
     is_deeply { a => all_metadata($adb), b => all_metadata($bdb) }, \%before, 'and wrote nothing';
     is +Registry::DAO::Workflow->home_of( $adb, 'no-such-home' ), undef, 'home_of has no home for it';
+};
+
+subtest 'validate_home judges a home without writing it' => sub {
+    my %before = ( a => all_metadata($adb), b => all_metadata($bdb) );
+    lives_ok { Registry::DAO::Workflow->validate_home( $adb, $valid ) } 'a valid home passes';
+    throws_ok { Registry::DAO::Workflow->validate_home( $adb, with_entry( { slug => 'people', lable => 'People' } ) ) }
+        qr/menu entry takes no key: lable/, 'a typo in a menu entry is refused';
+    throws_ok { Registry::DAO::Workflow->validate_home( $bdb, with_entry( { slug => 'no-such-flow', label => 'x' } ) ) }
+        qr/names no workflow here: no-such-flow/, 'a slug the schema lacks is refused';
+    is_deeply { a => all_metadata($adb), b => all_metadata($bdb) }, \%before, 'and nothing is written';
 };
 
 subtest 'one tenant sets its home and no other' => sub {

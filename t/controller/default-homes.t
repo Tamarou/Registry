@@ -9,6 +9,7 @@ use experimental qw(signatures);
 use lib qw(lib t/lib);
 
 use Test::More;
+use Test::Exception;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
@@ -613,6 +614,30 @@ subtest 'a platform parent lands on a family home that answers' => sub {
     cmp_ok $t->tx->res->code, '<', 400, "$url answers below 400 (@{[ $t->tx->res->code ]})";
     $t->element_exists( '[data-home="tenant-storefront"]', 'the family home' );
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'with every family panel';
+};
+
+subtest 'every shipped home passes the home validator in every schema' => sub {
+    # The shipped homes reach the database through YAML import and migrations, never through
+    # set_home, so the same validator is run over what they stored, schema by schema.
+    my @schemas = ( 'registry', $db->query(q{SELECT slug FROM registry.tenants WHERE slug != 'registry' ORDER BY slug})->arrays->map( sub { $_->[0] } )->to_array->@* );
+    my %seen;
+    for my $schema (@schemas) {
+        my $sdb   = Registry::DAO->new( url => $test_db->uri, schema => $schema )->db;
+        my $homes = $sdb->query( q{
+            SELECT w.slug, s.metadata
+              FROM workflows w
+              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+             WHERE jsonb_exists_any(s.metadata, array['home_for', 'home_rank', 'menu'])
+             ORDER BY w.slug
+        } )->expand->hashes;
+        for my $row (@$homes) {
+            my $home = { map { exists $row->{metadata}{$_} ? ( $_ => $row->{metadata}{$_} ) : () } @Registry::DAO::Workflow::HOME_KEYS };
+            lives_ok { Registry::DAO::Workflow->validate_home( $sdb, $home ) } "$schema: $row->{slug} is a valid home";
+            $seen{$schema}{ $row->{slug} } = 1;
+        }
+    }
+    ok $seen{registry}{$_}, "registry ships the $_ home" for qw( platform-dashboard admin-dashboard tenant-storefront );
+    ok $seen{$slug}{$_}, "a provisioned tenant holds the $_ home" for qw( admin-dashboard tenant-storefront );
 };
 
 done_testing;
