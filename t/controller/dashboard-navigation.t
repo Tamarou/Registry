@@ -42,11 +42,16 @@ subtest 'admin sees full navigation on dashboard' => sub {
       ->element_exists('nav.dashboard-nav a[href="/admin/domains"]', 'Nav has domain management link');
 };
 
-subtest 'teacher sees limited navigation on teacher dashboard' => sub {
+subtest 'teacher sees limited navigation on their home' => sub {
     join_tenant( $dao, $staff );
+    # Its own client: authenticate_as keeps the first user a client's session names.
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper(dao => sub { $dao });
     authenticate_as($t, $staff);
 
-    $t->get_ok('/teacher/')
+    $t->get_ok('/teacher/')->status_is( 302, 'the teacher page is their home now' )
+      ->header_is( Location => '/admin-dashboard', 'the admin and staff home' );
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->element_exists('nav.dashboard-nav', 'Dashboard has navigation bar')
       ->element_exists('nav.dashboard-nav a[href="/admin/dashboard"]', 'Nav has admin dashboard link')

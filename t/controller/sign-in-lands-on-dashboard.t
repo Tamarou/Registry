@@ -8,6 +8,8 @@ use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Connector qw( connector_tenant );
+use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::MagicLinkToken;
 use Registry::DAO::User;
 
@@ -16,7 +18,10 @@ local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
+# The workflows first, so the tenant is provisioned with its homes, and Solo for the right to run them.
+import_all_workflows($dao);
 my $member = connector_tenant( $dao, 'landing' );
+accept_solo( $dao->db, $member->{tenant} );
 my $tdb    = $dao->connect_schema('landing')->db;
 my $h      = { Host => 'landing.localhost' };
 
@@ -40,10 +45,13 @@ subtest 'a stored return_to still wins' => sub {
     signed_in_as( 'admin', '/admin/people' )->header_is( Location => '/admin/people', 'the page that sent them to sign in' );
 };
 
-subtest 'the teacher dashboard answers at /teacher/dashboard' => sub {
+subtest 'the teacher paths send staff on to their home' => sub {
     my $t = signed_in_as('staff');
-    $t->get_ok( '/teacher/dashboard' => $h )->status_is( 200, 'served to staff' );
-    $t->get_ok( '/teacher/' => $h )->status_is( 200, 'and still at /teacher/ for existing links' );
+    for my $url (qw( /teacher/dashboard /teacher/ )) {
+        $t->get_ok( $url => $h )->status_is( 302, "$url redirects staff" )
+          ->header_is( Location => '/admin-dashboard', 'to the admin and staff home' );
+    }
+    $t->get_ok( '/admin-dashboard' => $h )->status_is( 200, 'which is served to staff' );
 };
 
 subtest q{a person with no role here cannot sign in} => sub {

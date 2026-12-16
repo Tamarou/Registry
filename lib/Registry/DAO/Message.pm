@@ -319,6 +319,27 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return $db->query($sql, $parent_id)->array->[0] || 0;
     }
     
+    # The home's messages panel: of the sent messages user $user_id is a recipient of (as any
+    # recipient type), how many are unread, and the $limit most recent with their sender and
+    # whether each is read. Only the schema $db is on, so only this tenant's.
+    sub inbox_summary ( $class, $db, $user_id, $limit = 5 ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $unread = $db->query( q{
+            SELECT count(*) FROM message_recipients mr JOIN messages m ON m.id = mr.message_id
+             WHERE mr.recipient_id = ? AND mr.read_at IS NULL AND m.sent_at IS NOT NULL
+        }, $user_id )->array->[0];
+        my $recent = $db->query( q{
+            SELECT m.id, m.subject, m.message_type, m.sent_at, mr.read_at, up.name AS sender_name
+              FROM message_recipients mr
+              JOIN messages m ON m.id = mr.message_id
+              LEFT JOIN user_profiles up ON up.user_id = m.sender_id
+             WHERE mr.recipient_id = ? AND m.sent_at IS NOT NULL
+             ORDER BY m.sent_at DESC, m.id
+             LIMIT ?
+        }, $user_id, $limit )->hashes->to_array;
+        return { unread => 0 + $unread, recent => $recent };
+    }
+
     # Schedule a message for later sending
     method schedule_for_later ($db, $send_time) {
         $self->update($db, { scheduled_for => $send_time });

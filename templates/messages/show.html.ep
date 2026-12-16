@@ -1,6 +1,13 @@
 % layout 'default';
 % title $message->subject;
 % stash no_container => 1;
+%# Timestamps arrive as Postgres renders them (an epoch from older callers is still read).
+% require DateTime::Format::Pg;
+% my $when = sub {
+%     my ( $ts, $format ) = @_;
+%     my $dt = $ts =~ /\A\d+\z/ ? DateTime->from_epoch( epoch => $ts ) : DateTime::Format::Pg->parse_timestamptz($ts);
+%     return $dt->strftime($format);
+% };
 
 <main class="container container-md page-block">
     <header class="page-header">
@@ -35,9 +42,9 @@
                 <div>
                     <strong>Sent:</strong>
                     % if ($message->sent_at) {
-                        <%= DateTime->from_epoch(epoch => $message->sent_at)->strftime('%B %d, %Y at %I:%M %p') %>
+                        <%= $when->($message->sent_at, '%B %d, %Y at %I:%M %p') %>
                     % } elsif ($message->scheduled_for) {
-                        Scheduled for <%= DateTime->from_epoch(epoch => $message->scheduled_for)->strftime('%B %d, %Y at %I:%M %p') %>
+                        Scheduled for <%= $when->($message->scheduled_for, '%B %d, %Y at %I:%M %p') %>
                     % } else {
                         Draft
                     % }
@@ -66,12 +73,12 @@
                             </div>
                             % if ($recipient->{delivered_at}) {
                                 <div class="item-meta">
-                                    ✓ Delivered: <%= DateTime->from_epoch(epoch => $recipient->{delivered_at})->strftime('%m/%d/%y %I:%M %p') %>
+                                    ✓ Delivered: <%= $when->($recipient->{delivered_at}, '%m/%d/%y %I:%M %p') %>
                                 </div>
                             % }
                             % if ($recipient->{read_at}) {
                                 <div class="item-meta">
-                                    👁 Read: <%= DateTime->from_epoch(epoch => $recipient->{read_at})->strftime('%m/%d/%y %I:%M %p') %>
+                                    👁 Read: <%= $when->($recipient->{read_at}, '%m/%d/%y %I:%M %p') %>
                                 </div>
                             % } elsif ($recipient->{delivered_at}) {
                                 <div class="item-meta">

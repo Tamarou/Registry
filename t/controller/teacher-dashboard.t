@@ -78,16 +78,17 @@ $t->get_ok("/auth/magic/$teacher_token")->status_is(200);
 $t->post_ok("/auth/magic/$teacher_token/complete")->status_is(302);
 
 # ============================================================
-# Test 1: GET /teacher/ renders dashboard
+# Test 1: GET /teacher/ lands on the home, whose events panel links the register
 # ============================================================
-subtest 'GET /teacher/ renders dashboard' => sub {
-    $t->get_ok('/teacher/')
-      ->status_is(200);
+subtest 'GET /teacher/ lands on the home with today\'s register' => sub {
+    $t->get_ok('/teacher/')->status_is(302)->header_is( Location => '/admin-dashboard', 'the teacher page is the home now' );
+    $t->get_ok('/admin-dashboard')->status_is(200)
+      ->element_exists( '[data-home-panel="todays_events"][hx-get="/admin/dashboard/todays_events"]', 'with the events panel' );
 
+    $t->get_ok( '/admin/dashboard/todays_events?date=' . DateTime->today->ymd => { 'HX-Request' => 'true' } )->status_is(200);
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
-    $t->content_like(qr/dashboard|teacher|event/i, 'Dashboard content present');
     $t->element_exists( 'a[href="/teacher/attendance/' . $event->{id} . '"]', "today's day links to its register" );
-    $t->content_like(qr/<strong>Students:<\/strong>\s*2\b/, 'and counts the children holding places, not enrollments');
+    $t->content_like(qr{\b2/12 enrolled}, 'and counts the children holding places, not enrollments');
 };
 
 # ============================================================

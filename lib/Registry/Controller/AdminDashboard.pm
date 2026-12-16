@@ -28,16 +28,36 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         $self->render(template => 'admin-dashboard/program_overview', layout => undef);
     }
 
-    # Today's events with attendance (HTMX endpoint)
+    # The day's events with attendance (HTMX endpoint). An admin sees every event on the date;
+    # staff see their own, and their own for the week after it, as the teacher page showed them.
     method todays_events () {
         my $dao = $self->dao($self->stash('tenant'));
-        my $date = $self->param('date') || DateTime->now->ymd; # YYYY-MM-DD format
+        # YYYY-MM-DD; anything that is not a calendar date asks for today.
+        my $day = eval {
+            my ( $y, $m, $d ) = ( $self->param('date') // '' ) =~ /\A(\d{4})-(\d\d)-(\d\d)\z/ or die;
+            DateTime->new( year => $y, month => $m, day => $d );
+        } // DateTime->now;
+        my $date = $day->ymd;
 
         require Registry::DAO::Event;
-        my $events = Registry::DAO::Event->get_events_for_date($dao->db, $date);
+        my %own   = $self->has_role('admin') ? () : ( teacher_id => $self->stash('current_user')->{id} );
+        my $events = Registry::DAO::Event->get_events_for_date( $dao->db, $date, %own );
+        my $week   = %own
+            ? Registry::DAO::Event->get_events_for_date( $dao->db, $day->clone->add( days => 1 )->ymd,
+                %own, to => $day->clone->add( days => 7 )->ymd )
+            : undef;
 
-        $self->stash(events => $events, selected_date => $date);
+        $self->stash( events => $events, selected_date => $date, week_ahead => $week );
         $self->render(template => 'admin-dashboard/todays_events', layout => undef);
+    }
+
+    # The home's messages panel (HTMX endpoint): the signed-in member's own unread count and most
+    # recent messages in this tenant.
+    method messages () {
+        require Registry::DAO::Message;
+        my $summary = Registry::DAO::Message->inbox_summary( $self->dao( $self->stash('tenant') )->db,
+            $self->stash('current_user')->{id} );
+        $self->render( template => 'admin-dashboard/messages', layout => undef, %$summary );
     }
 
     # Waitlist management data (HTMX endpoint)

@@ -140,7 +140,9 @@ subtest 'refused homes fall through to slash' => sub {
     my $off     = home( $tdb, 'disabled-home', rank => 0 );
     home( $tdb, 'no-right-home', rank => 1, right => 0 );
     home( $tdb, 'operator-only-home', rank => 2, holding => 'operator' );
-    $tdb->update( 'workflows', { disabled_at => \'now()' }, { id => $off->id } );
+    # The default admin home, admin-dashboard at rank 10, disabled as well.
+    $tdb->update( 'workflows', { disabled_at => \'now()' }, { id => $_ } )
+        for $off->id, $tdb->select( 'workflows', 'id', { slug => 'admin-dashboard' } )->array->[0];
     my $c = controller_for( $t->{host}, $t->{users}{admin} );
     is home_slug($c), undef, 'a disabled home, one with no run right and one without its holding are all skipped';
     is $c->home_url, '/', 'with none left the URL is /';

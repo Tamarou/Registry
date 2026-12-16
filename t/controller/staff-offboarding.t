@@ -69,7 +69,7 @@ subtest 'a link minted before the deactivation stops working' => sub {
           'the link says the account is closed rather than failing silently' );
 
     # And no session was established by the attempt.
-    $t->get_ok('/teacher/')->status_isnt( 200,
+    $t->get_ok('/admin/connections')->status_isnt( 200,
         'and the protected page is still refused' );
 };
 
@@ -87,14 +87,14 @@ subtest 'a session already in a browser dies on the next request' => sub {
     $t2->get_ok("/auth/magic/$plaintext")->status_is(200);
     $t2->post_ok("/auth/magic/$plaintext/complete")->status_is(302);
 
-    $t2->get_ok('/teacher/')->status_is( 200, 'signed in and working' );
+    $t2->get_ok('/admin/connections')->status_is( 200, 'signed in and working' );
 
     # Deactivated mid-session, by somebody else.
     $leaver->deactivate($db);
 
     # The next request, not the next login. Someone walked out cannot be left
     # holding a working cookie until it expires.
-    $t2->get_ok('/teacher/')->status_isnt( 200,
+    $t2->get_ok('/admin/connections')->status_isnt( 200,
         'the very next request is refused' );
 };
 

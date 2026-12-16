@@ -29,10 +29,13 @@ method prepare_template_data ($db, $run, $params = {}) {
         return $self->_load_section($db, $section, $params, $finances);
     }
 
-    # Full page load: get everything
+    # Full page load: get everything, and the home's menu from this step's
+    # metadata for home/_menu (which asks the run gate of each entry).
     my $bulk = $self->_bulk_allowance( $db, $slug );
+    my $menu = $self->metadata->{menu};
     return {
         %{ $self->_load_full_dashboard($db, $finances) },
+        menu             => ref $menu eq 'ARRAY' ? $menu : [],
         can_see_finances => $finances,
         payments_blocked => $self->_payments_blocked( $db, $slug ),
         ( $bulk ? ( bulk_allowance => $bulk ) : () ),
@@ -106,7 +109,6 @@ method _load_full_dashboard ($db, $finances) {
 
     # Load each section independently so one failure doesn't block the page
     my $programs      = eval { $self->_load_section($db, 'program_overview', {}, $finances)->{programs} } || [];
-    my $events        = eval { $self->_load_section($db, 'todays_events', {})->{events} } || [];
     my $waitlist_data = eval { $self->_load_section($db, 'waitlist_management', {})->{waitlist_data} } || [];
     my $pending_requests = eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [];
     my $notifications = eval { $self->_load_section($db, 'recent_notifications', {})->{notifications} } || [];
@@ -120,8 +122,6 @@ method _load_full_dashboard ($db, $finances) {
         programs          => $programs,
         program_summary   => $programs,   # alias for bulk message modal
         time_range        => 'current',
-        events            => $events,
-        selected_date     => DateTime->now->ymd,
         waitlist_data     => $waitlist_data,
         pending_requests  => $pending_requests,
         status_filter     => 'all',

@@ -1394,10 +1394,12 @@ class Registry :isa(Mojolicious) {
 
         my $r = $self->routes;
 
-        # Teacher routes: staff and admin.
+        # Teacher routes: staff and admin. The teacher page is the viewer's home now
+        # (admin-dashboard's today's events link each register), so its old paths
+        # send them there: to their resolved home, which a tenant may configure.
         my $teacher = $r->under('/teacher')->to( cb => guarded('admin_or_staff') );
-        $teacher->get('/')->to('teacher_dashboard#dashboard')->name('teacher_dashboard');
-        $teacher->get('/dashboard')->to('teacher_dashboard#dashboard');
+        $teacher->get( '/' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('teacher_dashboard');
+        $teacher->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } );
         $teacher->get('/attendance/:event_id')->to('teacher_dashboard#attendance')->name('teacher_attendance');
         $teacher->post('/attendance/:event_id')->to('teacher_dashboard#mark_attendance')->name('teacher_mark_attendance');
 
@@ -1422,6 +1424,7 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
         $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
+        $admin->get('/dashboard/messages')->to('admin_dashboard#messages')->name('admin_dashboard_messages');
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
