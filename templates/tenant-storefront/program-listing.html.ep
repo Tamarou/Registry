@@ -1,10 +1,10 @@
 % layout 'default';
-% title stash('page_title') || 'Programs';
+% title 'Programs';
 % stash no_container => 1, enable_background_effects => 1;
 
 <div class="landing-page">
   <nav class="landing-nav">
-    <div class="landing-logo"><%= title %></div>
+    <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
   </nav>
 
   <!-- Filter bar: plain form (GET) with HTMX progressive enhancement -->

@@ -1,0 +1,101 @@
+%# ABOUTME: The tenant admin's brand form: display name, accent colour and logo, saved in one POST.
+%# ABOUTME: Previews the saved accent on a sample button and link in the light and dark schemes.
+% layout 'dashboard';
+% title 'Brand';
+% stash active_nav => 'brand';
+% my $saved = stash('saved');
+% my $form  = stash('form');
+
+<div class="container">
+    <div class="admin-header">
+        <div class="admin-header-content">
+            <div class="admin-title-section">
+                <h1>Brand</h1>
+                <p>How your pages name and colour this tenant.</p>
+            </div>
+        </div>
+    </div>
+
+    % if (my $error = stash('error')) {
+        <div class="alert alert-error" role="alert">
+            <p><%= $error %></p>
+        </div>
+    % }
+    % if (my $success = flash('success')) {
+        <div class="alert alert-success" role="status">
+            <p><%= $success %></p>
+        </div>
+    % }
+
+    <div class="dashboard-card">
+        <div class="dashboard-card-header">
+            <h2>Your brand</h2>
+        </div>
+        <div class="dashboard-card-content">
+            <form method="post" action="/admin/brand" enctype="multipart/form-data">
+                <div class="form-group">
+                    <label for="display_name">Display name</label>
+                    <input type="text" id="display_name" name="display_name" maxlength="80"
+                           value="<%= $form->{display_name} // '' %>">
+                    <small class="form-help">Shown in page titles and beside the logo. Leave it blank to use the tenant's name.</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="accent_color">Accent colour</label>
+                    <input type="text" id="accent_color" name="accent_color" placeholder="#bf349a"
+                           value="<%= $form->{accent_color} // '' %>">
+                    <small class="form-help">
+                        A <code>#rrggbb</code> colour for buttons and links. It must be readable on a card and
+                        under white button text; a darker one is chosen for links in the dark scheme.
+                        Leave it blank for the standard colours.
+                    </small>
+                </div>
+
+                <div class="form-group">
+                    <label for="logo">Logo</label>
+                    <input type="file" id="logo" name="logo" accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp">
+                    <small class="form-help">SVG, PNG or WebP, up to 256KB. Leave it empty to keep the current logo.</small>
+                </div>
+
+                % if ($saved->{logo_url}) {
+                    <div class="form-group">
+                        <img class="brand-logo-preview" src="<%= $saved->{logo_url} %>" alt="<%= $saved->{display_name} %>">
+                        <label class="choice-card">
+                            <input type="checkbox" name="remove_logo" value="1"> Remove the logo
+                        </label>
+                    </div>
+                % }
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save brand</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    % if (my $accent = $saved->{accent}) {
+        %# Only a saved accent reaches this <style>: TenantBrand has checked it is #rrggbb.
+        <style>
+            .brand-preview { --color-primary: <%= $accent %>; --color-primary-hover: <%= $accent %>; --color-link: <%= $accent %>; }
+            [data-theme="dark"] .brand-preview { --color-link: <%= $saved->{accent_dark} %>; }
+        </style>
+    % }
+    <div class="dashboard-card">
+        <div class="dashboard-card-header">
+            <h2>Preview</h2>
+        </div>
+        <div class="dashboard-card-content">
+            <div class="brand-preview">
+                <p><button type="button" class="btn btn-primary">Sample button</button></p>
+                <p><a href="#brand-preview">A sample link</a> in a sentence of body text.</p>
+            </div>
+            <p class="form-help">
+                % if ($saved->{accent}) {
+                    The saved accent, as it shows in this scheme. Use the theme toggle to see the other one.
+                % } else {
+                    No accent is saved, so these are the standard colours.
+                % }
+            </p>
+        </div>
+    </div>
+</div>

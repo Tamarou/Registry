@@ -22,6 +22,7 @@ requires 'Module::Runtime';    # loads workflow step classes without a string ev
 requires 'Object::Pad';
 requires 'Sub::Identify';
 requires 'YAML::XS';
+requires 'XML::LibXML';      # parses uploaded SVG logos with network and entity expansion off
 requires 'Test::PostgreSQL';
 requires 'Test::MockObject';
 requires 'Capture::Tiny';    # tests capture stderr from failure paths they provoke

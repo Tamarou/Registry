@@ -144,9 +144,9 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
                 user_id => $payer, type => 'general', channel => 'email',
                 subject => $line->( "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ) ),
                 message => $to eq 'approved'
-                    ? "The studio approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
+                    ? "The tenant approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
                         . ( $pay ? " Pay what it costs to finish the change: $pay" : '' )
-                    : "The studio declined your request for $what$says",
+                    : "The tenant declined your request for $what$says",
                 metadata => $mail } );
         }
         Registry::DAO::Notification->alert_admins( $db,

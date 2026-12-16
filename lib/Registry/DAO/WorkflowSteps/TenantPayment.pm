@@ -22,7 +22,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::Utility::BaseDomain ();
 
     use constant PLACE_TAKEN =>
-        q{Today's places for new studios have just been taken. Leave your details on the first page and we'll email you when one opens.};
+        q{Today's places for new tenants have just been taken. Leave your details on the first page and we'll email you when one opens.};
 
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
@@ -210,7 +210,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         ( my $v = $raw ) =~ s/^\s+|\s+$//g;
         return $v + 0 if $v =~ /\A[0-9]+\z/;
 
-        warn "TenantPayment: $key is '$raw', which is not a number of studios; using $default\n";
+        warn "TenantPayment: $key is '$raw', which is not a number of tenants; using $default\n";
         return $default;
     }
 
@@ -251,7 +251,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
                AND created_at > now() - interval '24 hours'
         }, $ip )->hash->{n};
 
-        return 'A studio has already been created from this connection today. '
+        return 'A tenant has already been created from this connection today. '
              . 'Please try again tomorrow, or contact support if you need more than one set up.'
             if $n >= $limit;
 
@@ -438,7 +438,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         try { ( $minion = Registry::Job::MeterBillingSetup->minion )->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
         catch ($e) {
             $minion && $minion->app->log->warn(
-                'TenantPayment: could not queue meter_billing_setup for the new studio; the next sweep will: ' . ( $e =~ s/\s+\z//r ) );
+                'TenantPayment: could not queue meter_billing_setup for the new tenant; the next sweep will: ' . ( $e =~ s/\s+\z//r ) );
         }
 
         return { next_step => 'complete', tenant_created => 1, %$result };

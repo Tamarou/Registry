@@ -27,7 +27,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
         my $policy = $entitlement->offer_version($db)->policies->{refund} // {};
         my $kind   = $policy->{kind} // '';
         return "This booking's offer says all sales are final: it gives no refunds" if $kind eq 'none';
-        return "This booking's offer keeps the platform fee on a refund: ask the studio's admin, "
+        return "This booking's offer keeps the platform fee on a refund: ask the tenant's admin, "
             . 'who can return it through the fee-refund exception'
             if $kind eq 'keep_fee_with_admin_exception';
         # Anything else is refused, never read as a full refund.
@@ -148,7 +148,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             catch ($err) {
                 Registry::DAO::Notification->alert_admins( $db, 'Instalments were not cancelled',
                     'Registry is refunding entitlement ' . $e->id . " (tenant $slug) but could not queue the cancel of its "
-                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the studio's Stripe "
+                    . "Stripe schedule, so Stripe may keep billing the family. Cancel it in the tenant's Stripe "
                     . "dashboard, or ask Registry support. ($err)", { entitlement_id => $e->id } );
             }
         }
@@ -225,7 +225,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
                     'Registry asked to refund ' . sprintf( '%.2f', $cents / 100 ) . ' of payment ' . $payment->id
                     . " for entitlement " . $entitlement->id . ', but Stripe shows only ' . sprintf( '%.2f', $left / 100 )
                     . ' of its charge not yet refunded. ' . ( $left > 0 ? 'That much was refunded.' : 'Nothing was refunded.' )
-                    . ' Check the charge in the studio\'s Stripe dashboard.', { entitlement_id => $entitlement->id, payment_id => $payment->id } );
+                    . ' Check the charge in the tenant\'s Stripe dashboard.', { entitlement_id => $entitlement->id, payment_id => $payment->id } );
             }
             return $left < $cents ? ( $left > 0 ? $left : 0 ) : $cents;
         } );

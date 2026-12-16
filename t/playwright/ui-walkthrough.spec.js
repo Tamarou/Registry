@@ -26,6 +26,7 @@ const PAGES = [
   { role: 'admin', path: '/admin/connections', name: 'admin-connections' },
   { role: 'admin', path: '/admin/billing', name: 'admin-billing' },
   { role: 'admin', path: '/admin/domains', name: 'admin-domains' },
+  { role: 'admin', path: '/admin/brand', name: 'admin-brand' },
   { role: 'admin', path: '/program-setup', name: 'program-setup' },
   { role: 'admin', path: '/teacher/', name: 'teacher' },
   { role: 'admin', path: '/messages', name: 'admin-messages' },

@@ -427,7 +427,7 @@ their failures. It keeps its units and stays in effect while past due.
         if ( $kind eq 'end' && ( $invoice->{attempt_count} // 0 ) <= 1 ) {
             $tell->( 'first_attempt', 'A missed instalment was not ended',
                 "Stripe stopped after one attempt at the $what, so Registry did not end the place: "
-                . 'check the studio Stripe retry settings (not Automations), then end it by hand if it is owed.' );
+                . 'check the tenant\'s Stripe retry settings (not Automations), then end it by hand if it is owed.' );
             return undef;
         }
 
@@ -914,7 +914,7 @@ their failures. It keeps its units and stays in effect while past due.
             ? Registry::DAO::FamilyMember->find( $db, { id => $holder_family_member_id } )->child_name
             : 'You';
         $self->_tell_payer( $db, 'A make-up class credit',
-            sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the studio to book it.',
+            sprintf( '%s missed a class and has a make-up class credit, good for %d days. Call the tenant to book it.',
                 $who, $use->{credit_days} ), $credit->id );
         return $credit->id;
     }
@@ -1113,7 +1113,7 @@ their failures. It keeps its units and stays in effect while past due.
             Registry::DAO::Notification->alert_admins( $db,
                 "A non-refundable change fee was " . ( $what->{noun} eq 'refund' ? 'refunded' : 'lost to a dispute' ),
                 "Stripe $what->{noun} $sid took back $fee cents of the change fee on payment $payment->{id}, which is non-refundable. "
-                . "The booking is unchanged. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                . "The booking is unchanged. Check the charge in the tenant's Stripe dashboard.", { payment_id => $payment->{id} } )
                 if $first;
             if ( $amount - $total - $fee > 0 ) {
                 # Stripe holds the record: it stands there, and the admins hear that Registry's books differ.
@@ -1123,7 +1123,7 @@ their failures. It keeps its units and stays in effect while past due.
                    . "entitlements' remaining $total cents; $total applied";
                 warn "$message\n";
                 Registry::DAO::Notification->alert_admins( $db, "Stripe and Registry disagree on a $what->{noun}",
-                    "$message. Check the charge in the studio's Stripe dashboard.", { payment_id => $payment->{id} } )
+                    "$message. Check the charge in the tenant's Stripe dashboard.", { payment_id => $payment->{id} } )
                     if Registry::DAO::Payment->claim_disagreement( $db, $payment->{id} );
             }
             $amount = $total;

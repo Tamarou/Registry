@@ -80,7 +80,7 @@ for my $tool ( tool_names()->@* ) {
 subtest 'asking B for A\'s program says there is none' => sub {
     my $r = call_tool( $hb, $b_fin, 'get_program', $seed->{program_id} );
     ok $r->{result}{isError}, 'refused';
-    is $r->{result}{content}[0]{text}, 'No program with that id in this studio.', 'in the one sentence, saying nothing of A';
+    is $r->{result}{content}[0]{text}, 'No program with that id in this tenant.', 'in the one sentence, saying nothing of A';
 };
 
 subtest 'a token from tenant A is refused at tenant B and at B\'s custom domain' => sub {

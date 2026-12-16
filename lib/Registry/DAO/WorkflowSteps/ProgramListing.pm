@@ -158,27 +158,12 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
             map { { slug => $_->slug, name => $_->name } } grep { defined } values %program_types ];
 
-        # Resolve the tenant's human-readable name for the storefront title.
-        # The search_path on $db is set to the tenant schema, so current_schema()
-        # returns the slug.  A registry.tenants lookup then yields the name.
-        # This populates stash('page_title') which the template uses as the nav logo.
-        my $current_slug = $db->query('SELECT current_schema()')->array->[0];
-        my $tenant_name;
-        if ($current_slug) {
-            my $row = $db->query(
-                q{SELECT name FROM registry.tenants WHERE slug = ?},
-                $current_slug
-            )->hash;
-            $tenant_name = $row->{name} if $row;
-        }
-
         return {
             programs             => \@sorted,
             grouped_programs     => \%grouped,
             filter_locations     => $filter_locations,
             filter_program_types => $filter_program_types,
             run                  => $run,
-            page_title           => $tenant_name,
         };
     }
 }

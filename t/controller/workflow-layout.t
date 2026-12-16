@@ -15,6 +15,7 @@ use Test::Registry::Fixtures;
 use Registry;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
+use Registry::DAO::Tenant;
 
 # Setup test database
 my $t_db = Test::Registry::DB->new;
@@ -51,7 +52,8 @@ subtest 'Workflow index page includes layout' => sub {
       ->content_like(qr/<!DOCTYPE html>/i, 'Has DOCTYPE declaration');
 
     # Verify content is wrapped in layout
-    $t->text_is('title', 'Welcome to Tiny Art Empire', 'Title is rendered correctly')
+    my $platform_name = Registry::DAO::Tenant->find( $db->db, { slug => 'registry' } )->brand( $db->db )->{display_name};
+    $t->text_is('title', "Welcome to $platform_name", "Title names the platform's display name")
       ->element_exists('.welcome-section', 'Welcome section content exists within layout');
 };
 

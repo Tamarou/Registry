@@ -151,6 +151,14 @@ The blueprint creates:
    - Main application server
    - Handles HTTP requests
    - Auto-scaling enabled
+   - Edge caching is a manual step, set once per service: Render dashboard ->
+     `registry-app` -> Edge Caching, and turn it on for static file types. It
+     is not set in `render.yaml` because the Blueprint spec could not be
+     confirmed to support it. It lets Render's edge hold tenant logos
+     (`/brand/logo/<sha>.<ext>`), which answer `Cache-Control: public,
+     max-age=31536000, immutable` and set no cookie. A deploy purges the
+     cache, and a changed logo has a new sha and so a new URL, so nothing
+     else is needed to invalidate it.
 
 2. **Worker Service** (`registry-worker`)  
    - Background job processing

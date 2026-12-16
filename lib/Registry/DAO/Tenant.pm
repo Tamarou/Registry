@@ -12,6 +12,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::PriceOps::PlatformTerms ();
     use Registry::PriceOps::RevenueShare ();
     use Registry::WorkflowDivergence ();
+    use Registry::DAO::TenantBrand;
     field $id :param :reader = undef;
     field $name :param :reader;
     field $slug :param :reader //= __PACKAGE__->slug_for_name($name);
@@ -148,6 +149,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         $data->{slug} //= $class->slug_for_name( $data->{name} );
         $class->SUPER::create( $db, $data );
     }
+
+    # The tenant's display name, logo URL and accent with its dark variant, each falling back
+    # on its own (the name to the tenant's name, the others to undef). Never the logo bytes.
+    method brand ($db) { Registry::DAO::TenantBrand->brand( $db, $id, $name ) }
+
+    # $data as Registry::DAO::TenantBrand->set takes it; $user_id may be a tenant-local admin.
+    method set_brand ( $db, $data, $user_id ) {
+        Registry::DAO::TenantBrand->set( $db, $id, $data, $user_id );
+        return $self->brand($db);
+    }
+
+    # { bytes, type } when $sha is this tenant's current logo, else undef.
+    method logo_bytes ( $db, $sha ) { Registry::DAO::TenantBrand->logo_bytes( $db, $id, $sha ) }
 
     method dao($db = undef) { 
         # If we have a db handle that's part of a Registry::DAO object, get the URL from there
@@ -1130,7 +1144,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             next if Registry::WorkflowDivergence::never_copied( $wf->{slug} );    # the platform's alone, granted or not
             my $schema = $db->dbh->quote_identifier( $tenant->slug );
             my $held   = $db->query( "SELECT id, authored_by FROM $schema.workflows WHERE slug = ?", $wf->{slug} )->array;
-            if ( $held && $held->[1] ne 'registry' ) {    # the studio's own workflow: never dropped or replaced
+            if ( $held && $held->[1] ne 'registry' ) {    # the tenant's own workflow: never dropped or replaced
                 $workflows{ $wf->{slug} } = 'kept: authored by the tenant';
                 next;
             }

@@ -46,7 +46,7 @@ class Registry::DAO::WorkflowSteps::AwaitApproval :isa(Registry::DAO::WorkflowSt
             $request->moot($db) if !$booking || $booking->state ne 'active';
         }
         return { stay => 1 } if $request->state eq 'pending';
-        return { "${kind}_refused" => 'This booking ended before the studio decided, so nothing was ' . ( $kind eq 'change' ? 'moved.' : 'refunded.' ) }
+        return { "${kind}_refused" => 'This booking ended before the tenant decided, so nothing was ' . ( $kind eq 'change' ? 'moved.' : 'refunded.' ) }
             if $request->state eq 'moot';
         return { "${kind}_declined" => $request->note // '' } if $request->state eq 'declined';
         # A payment that fell behind while it waited is refused as it would have been at the start; the

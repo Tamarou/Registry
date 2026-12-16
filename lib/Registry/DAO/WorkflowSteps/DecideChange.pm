@@ -25,7 +25,7 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
         # Asked twice (a double submit), the run keeps the request it has; the place it asked about
         # stays the place an admin approves.
         if ( my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id ) ) {
-            return { stay => 1, errors => ['A request for another place is already with the studio'] }
+            return { stay => 1, errors => ['A request for another place is already with the tenant'] }
                 if ( $asked->outcome->{target_occurrence_id} // '' ) ne $decided->{change_outcome}{target_occurrence_id};
             return $decided;
         }
@@ -88,11 +88,11 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
         my $mode = Registry::DAO::OfferVersion->price_difference_for($policy);
         return { errors => ['This booking can move only to the same price'] } if $mode eq 'same_price_only' && $difference;
         my $settle = $instalments && $moving ? Registry::DAO::Payment->instalment_settlement( $db, $entitlement->id, $difference ) : undef;
-        return { errors => ['This booking has no instalments left to settle a dearer price against. Ask the studio.'] }
+        return { errors => ['This booking has no instalments left to settle a dearer price against. Ask the tenant.'] }
             if $settle && $difference > 0 && !@{ $settle->{rows} };
         my $refund = $mode ne 'charge_and_refund' || $difference >= 0 ? 0 : $settle ? $settle->{excess_cents} : -$difference;
         # Refused before any charge, not after the move: Stripe is asked only for what the card can give back.
-        return { errors => ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the studio.'] }
+        return { errors => ['This booking cannot move to a cheaper price: what it paid cannot be refunded the difference. Ask the tenant.'] }
             if $refund && List::Util::sum0( map { $_->{cents} } $entitlement->refund_sources( $db, $refund )->@* ) < $refund;
         return {
             difference_cents => $difference,

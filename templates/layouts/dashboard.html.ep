@@ -3,7 +3,6 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <title><%= title || 'Dashboard' %> - Tiny Art Empire</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
@@ -17,6 +16,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => title || 'Dashboard' %>
 
     <meta name="csrf-token" content="<%= csrf_token %>">
     <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
@@ -27,8 +27,8 @@
     <% my $user = stash('current_user') || {}; %>
     <% my $role = $user->{role} || 'parent'; %>
     <nav class="dashboard-nav">
-        <div class="dashboard-nav-brand">
-            <a href="/">TINY ART EMPIRE</a>
+        <div class="dashboard-nav-brand" data-brand>
+            <a href="/"><%= include 'brand/_mark' %></a>
         </div>
         <div class="dashboard-nav-links">
             <% if ($role eq 'admin' || $role eq 'staff') { %>
@@ -103,6 +103,7 @@
     <main class="dashboard-content">
         <%= content %>
     </main>
+    <%= include 'brand/_footer' %>
 
     <script>
         // Inject CSRF token into forms (including dynamically loaded ones)

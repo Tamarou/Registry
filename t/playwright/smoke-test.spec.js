@@ -9,8 +9,9 @@ test.describe('Playwright Smoke Tests', () => {
     await registryPage.goto('/');
 
     // A non-empty title is true of the error page too, so the assertion names the
-    // product. If the landing page is replaced this fails and should -- a smoke
-    // test that cannot tell the homepage from a stack trace is not a smoke test.
+    // platform's display name, which the tenant-brands migration seeds. If the
+    // landing page is replaced this fails and should -- a smoke test that cannot
+    // tell the homepage from a stack trace is not a smoke test.
     await expect(registryPage).toHaveTitle(/Tiny Art Empire/);
     await expect(registryPage.locator('body')).toBeAttached();
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');

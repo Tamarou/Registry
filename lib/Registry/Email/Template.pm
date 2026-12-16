@@ -303,14 +303,14 @@ END
         my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">You Are on the Waitlist</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
-<p style="color:#333333;line-height:1.6;">We are welcoming a limited number of new studios each day. We have added <strong>$studio</strong> to the waitlist, and we will email you when a place opens. You will have 48 hours to use it.</p>
+<p style="color:#333333;line-height:1.6;">We are welcoming a limited number of new tenants each day. We have added <strong>$studio</strong> to the waitlist, and we will email you when a place opens. You will have 48 hours to use it.</p>
 END
         my $text = <<"END";
 You Are on the Waitlist
 
 Hello $v{name},
 
-We are welcoming a limited number of new studios each day. We have added
+We are welcoming a limited number of new tenants each day. We have added
 $v{studio_name} to the waitlist, and we will email you when a place opens.
 You will have 48 hours to use it.
 END
@@ -327,7 +327,7 @@ END
 <h2 style="color:#2c5f8a;margin-top:0;">A Place Is Open</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
 <p style="color:#333333;line-height:1.6;">A place has opened for <strong>$studio</strong>, and we are holding it for you until <strong>$deadline</strong>.</p>
-<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign up your studio</a></p>
+<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign up your tenant</a></p>
 <p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$url</p>
 <p style="color:#333333;line-height:1.6;">If you do not use it by then, it goes to the next person waiting.</p>
 END

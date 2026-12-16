@@ -1,9 +1,10 @@
+%# ABOUTME: The teacher layout: one card with the brand, a heading and a theme toggle.
+%# ABOUTME: Head, brand and footer come from the host tenant's brand (templates/brand/).
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><%= title || 'Teacher Dashboard' %> - Registry</title>
 
     <!-- Theme: blocking, so <html> carries the theme before first paint -->
     <script src="<%= static_url %>/js/theme.js"></script>
@@ -11,6 +12,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
     <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => title || 'Teacher Dashboard' %>
 
     <!-- HTMX for dynamic interactions -->
     <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
@@ -29,6 +31,7 @@
         <article class="teacher-card">
             <header class="teacher-header">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div class="workflow-logo" data-brand><%= include 'brand/_mark' %></div>
                     <h1><%= title || 'Teacher Dashboard' %></h1>
                     <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
                         <span id="theme-icon">&#x1F319;</span>
@@ -43,6 +46,7 @@
             </main>
         </article>
     </div>
+    <%= include 'brand/_footer' %>
 
     <script>
         // Show loading spinner during HTMX requests

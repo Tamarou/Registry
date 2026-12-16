@@ -48,7 +48,7 @@ $t->app->helper( dao => sub { $dao } );
 $t->ua->server->url('https');
 $dao->current_tenant('registry');
 
-my $PER_IP_MSG = 'A studio has already been created from this connection today. '
+my $PER_IP_MSG = 'A tenant has already been created from this connection today. '
     . 'Please try again tomorrow, or contact support if you need more than one set up.';
 
 my $step = Registry::DAO::WorkflowSteps::TenantPayment->new(
@@ -147,7 +147,7 @@ subtest 'a setting that is not a number warns and falls back to the default' => 
     my @w = warnings_from( sub { $got = verdict('203.0.113.1') } );
     ok !$got, 'it does not close signup: an address with no studio today is let through';
     is scalar @w, 1, 'with one warning' or diag @w;
-    like $w[0], qr/signups_per_ip_per_day is '1 or so', which is not a number of studios; using 1/,
+    like $w[0], qr/signups_per_ip_per_day is '1 or so', which is not a number of tenants; using 1/,
         'that names the key, the value and the default';
 
     seed('203.0.113.1');
@@ -262,7 +262,7 @@ subtest 'a second signup from one address is refused at the commit' => sub {
     # the page the applicant lands on rather than in the POST response.
     $t->status_is(302);
     $t->get_ok($review)->status_is(200)
-      ->content_like( qr/A studio has already been created from this connection today/,
+      ->content_like( qr/A tenant has already been created from this connection today/,
           'and the applicant is told why, rather than seeing a dead button' );
 };
 

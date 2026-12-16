@@ -62,6 +62,8 @@ An `after_dispatch` hook appends the following headers to every response:
   either directly (`$c->req->is_secure`) or via a trusted reverse proxy
   (`X-Forwarded-Proto: https`).
 
+A route may set a stricter Content-Security-Policy of its own (the tenant logo at `/brand/logo/<sha>.<ext>` does); the hook then leaves it in place rather than replacing or joining it.
+
 The Content-Security-Policy value is built once at startup and shared across
 all requests (as originally decided; since 2026-11-25 htmx and chart.js are self-hosted and `unpkg.com` and `cdn.jsdelivr.net` are no longer in `script-src`, see issue 01a2141b):
 

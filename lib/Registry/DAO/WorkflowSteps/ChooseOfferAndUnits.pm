@@ -53,8 +53,8 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
     }
 
     my %REVIEWED = (
-        refund => 'Refunds are reviewed by the studio before they are made.',
-        change => 'Changes are reviewed by the studio.',
+        refund => 'Refunds are reviewed by the tenant before they are made.',
+        change => 'Changes are reviewed by the tenant.',
     );
     my %PRICE_DIFFERENCE = (
         charge_and_refund => 'Moving to a different price charges or refunds the difference.',
@@ -73,7 +73,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
                     ? "Full refund up to $r->{cutoff_hours} hours before."
                     : "Full refund until $r->{cutoff_at}.";
             },
-            keep_fee_with_admin_exception => sub { 'Refunds keep the fee unless the studio makes an exception.' },
+            keep_fee_with_admin_exception => sub { 'Refunds keep the fee unless the tenant makes an exception.' },
         );
         my %change = (
             none   => sub { 'Bookings cannot be rescheduled.' },

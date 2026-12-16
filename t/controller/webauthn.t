@@ -12,6 +12,7 @@ use Test::Registry::DB;
 
 use Registry::DAO::User;
 use Registry::DAO::Passkey;
+use Registry::Middleware::RateLimit;
 
 use Digest::SHA    qw(sha256);
 use MIME::Base64   qw(encode_base64url decode_base64url);
@@ -245,7 +246,6 @@ subtest 'auth/begin answers an email with no passkey as it answers one with a pa
 };
 
 subtest 'passkey sign-in is held to the sign-in rate limit' => sub {
-    require Registry::Middleware::RateLimit;
     is( Registry::Middleware::RateLimit->_limit_for_path($_), $Registry::Middleware::RateLimit::AUTH_LIMIT, "$_ is an auth path" )
         for '/auth/webauthn/auth/begin', '/auth/webauthn/auth/complete';
 };

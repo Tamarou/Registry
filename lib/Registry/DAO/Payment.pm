@@ -931,7 +931,7 @@ field $_stripe_client = undef;
         my $tell = sub ( $subject, $why ) {
             Registry::DAO::Notification->alert_admins( $db, $subject,
                 "A change of place moved entitlement $eid, which was to settle $difference cents against its instalments, but $why. "
-              . 'Check the schedule in the studio\'s Stripe dashboard and settle the difference with the family by hand.',
+              . 'Check the schedule in the tenant\'s Stripe dashboard and settle the difference with the family by hand.',
                 { entitlement_id => $eid } );
         };
         # Only for a schedule that was settled: on one Stripe has ended nothing was forgiven.

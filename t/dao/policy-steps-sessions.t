@@ -163,8 +163,8 @@ subtest 'an in-studio publish still writes approval none' => sub {
 
 subtest 'policy words describe approval, price difference and make-ups' => sub {
     my $words = sub ($key) { join ' ', Registry::DAO::WorkflowSteps::ChooseOfferAndUnits->policy_words( $version{$key} )->@* };
-    like $words->('refund'), qr/\QRefunds are reviewed by the studio before they are made.\E/, 'refund approval';
-    like $words->('change_charge_and_refund'), qr/\QChanges are reviewed by the studio.\E/, 'change approval';
+    like $words->('refund'), qr/\QRefunds are reviewed by the tenant before they are made.\E/, 'refund approval';
+    like $words->('change_charge_and_refund'), qr/\QChanges are reviewed by the tenant.\E/, 'change approval';
     like $words->('change_charge_and_refund'), qr/\QMoving to a different price charges or refunds the difference.\E/,
         'charge and refund';
     like $words->('change_charge_only'), qr/\QMoving to a different price charges the difference.\E/, 'charge only';
@@ -210,7 +210,7 @@ subtest 'offer_ids naming an unknown offer is refused' => sub {
 };
 
 subtest 'a refund of none needing approval is refused' => sub {
-    my $why = 'With no refund there is nothing for the studio to approve';
+    my $why = 'With no refund there is nothing for the tenant to approve';
     my ( $run, $result ) = walk( 'offer-publishing', 'refund-policy' => { refund => 'none', approval => 'required' } );
     is errors_of( $result->{'refund-policy'} ), $why, 'the step refuses it';
     ok !published($run), 'and nothing is published';
