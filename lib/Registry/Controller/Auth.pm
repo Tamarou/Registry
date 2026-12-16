@@ -46,13 +46,15 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         return $returned // $self->_home;
     }
 
-    # The membership's role, not the global user_type (ADR 005, ruling 4), so the
-    # platform's own operators land as any tenant's would. No role is the front page.
-    my %HOME = ( admin => '/admin/dashboard', staff => '/teacher/dashboard', parent => '/parent/dashboard' );
+    # The URL of the session's person's home in this tenant (home_url), or / with
+    # none. Asked for them explicitly: at sign-in nobody is stashed yet, and the
+    # stash would make this an anonymous requester's question. The role is the
+    # membership's, not the global user_type (ADR 005, ruling 4), so the
+    # platform's own operators land as any tenant's would.
     method _home () {
         my $user_id = $self->session('user_id') // return '/';
-        my $role = Registry::DAO::Tenant->role_in( $self->dao('registry')->db, $self->tenant, $user_id ) // '';
-        return $HOME{$role} // '/';
+        my $role = Registry::DAO::Tenant->role_in( $self->dao('registry')->db, $self->tenant, $user_id ) // return '/';
+        return $self->home_url( { user => { id => $user_id }, role => $role, tenant => $self->tenant } );
     }
 
     # A link opened after it was used. Only a browser that holds a session is

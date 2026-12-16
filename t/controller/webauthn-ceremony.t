@@ -60,7 +60,7 @@ subtest 'a passkey registers and then signs in' => sub {
     my $fresh = browser();
     sign_in_with( $fresh, $key )->status_is(200)->json_is( '/ok' => 1 );
     diag $fresh->tx->res->body unless $fresh->tx->res->code == 200;
-    is $fresh->tx->res->json(q{/redirect_to}), q{/admin/dashboard}, q{and lands on their dashboard};
+    is $fresh->tx->res->json(q{/redirect_to}), q{/platform-dashboard}, q{and lands on their home};
 };
 
 subtest 'the sign count is stored' => sub {
