@@ -107,6 +107,7 @@ my @CHANGES = qw(
     tenant-not-studio-labels
     workflow-requires-holding
     user-creation-people-landing
+    homes-precheck
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
@@ -172,7 +173,7 @@ my $sqitch = App::Sqitch->new();
 # that introduced it.  Verified against live Postgres -- clone_schema('default')
 # succeeds and pg_dump renders it "default".enrollments, so the quoted assertion
 # below matches.
-my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user all any current_timestamp localtimestamp current_role intersect from current_catalog for do not except into session_user and );
+my @SLUGS = qw( order user group default table check select where having limit offset fetch union lateral window returning using references constraint primary foreign natural grant cross column inner unique leading trailing distinct collate both asymmetric only placing variadic array case cast analyse bigint boolean deferrable initially authorization desc some symmetric then analyze to with localtime end right when else false true current_date current_time current_user all any current_timestamp localtimestamp current_role intersect from current_catalog for do not except into session_user and or );
 @CHANGES <= @SLUGS
     or die sprintf 'revert-round-trip needs one reserved-word slug per change: %d changes, %d slugs',
         scalar @CHANGES, scalar @SLUGS;
