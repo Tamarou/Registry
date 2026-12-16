@@ -1,5 +1,5 @@
 %# ABOUTME: A day's events with their attendance, each linking its register; for staff, their own and the week ahead.
-%# ABOUTME: Rendered as the home's events panel (GET /admin/dashboard/todays_events) and as the step's section.
+%# ABOUTME: Rendered as the home's events panel by GET /admin/dashboard/todays_events, which filters staff to their own.
 % if (@$events) {
     <div class="item-list">
         % for my $event (@$events) {

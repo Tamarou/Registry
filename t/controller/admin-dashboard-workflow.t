@@ -121,13 +121,13 @@ subtest 'non-HTMX GET with section returns section content' => sub {
 # HTMX GET for different sections
 # ============================================================
 
-subtest 'HTMX sections: todays_events, waitlist, notifications, pending requests' => sub {
+subtest 'HTMX sections: waitlist, notifications, pending requests' => sub {
     my ($workflow) = $dao->find(Workflow => { slug => 'admin-dashboard' });
     my $run = $workflow->latest_run($dao->db);
     my $step = $run->latest_step($dao->db) || $workflow->first_step($dao->db);
     my $base = "/admin-dashboard/${\$run->id}/${\$step->slug}";
 
-    for my $section (qw(todays_events waitlist_management recent_notifications pending_requests)) {
+    for my $section (qw(waitlist_management recent_notifications pending_requests)) {
         $t->get_ok("$base?section=$section" => { 'HX-Request' => 'true' })
           ->status_is(200);
         $t->content_unlike(qr/<html/i, "$section returns fragment");
@@ -136,6 +136,35 @@ subtest 'HTMX sections: todays_events, waitlist, notifications, pending requests
     $t->get_ok("$base?section=pending_requests" => { 'HX-Request' => 'true' })
       ->content_like(qr/Queued Kid/, 'the queue names the child')
       ->content_like(qr{/entitlement-decision\?request_id=\Q${\$request->id}\E}, 'and links to the decision');
+};
+
+# The step once listed every event on a date under ?section=todays_events, to staff as well as
+# admins. The home's events panel is /admin/dashboard/todays_events, which shows staff only their
+# own; the step's section is gone, so neither role reaches the unfiltered listing through it.
+subtest 'the step has no todays_events section, for staff or admin' => sub {
+    my $staff = Registry::DAO::User->create( $dao->db, {
+        name => 'Staff User', username => "dashboard_workflow_staff_$$",
+        email => "dashboard_workflow_staff_$$\@example.com", user_type => 'staff',
+    } );
+    join_tenant( $dao, $staff, 'staff' );
+    my $as_staff = Test::Registry::Mojo->new('Registry');
+    $as_staff->app->helper( dao => sub { $dao } );
+    $as_staff->app->helper( require_auth => sub { 1 } );
+    $as_staff->app->helper( require_role => sub { 1 } );
+    authenticate_as( $as_staff, $staff );
+
+    # Session 1 meets on 2027-06-07, taught by someone else: the listing would name it with its zone.
+    my ($workflow) = $dao->find( Workflow => { slug => 'admin-dashboard' } );
+    for my $who ( [ admin => $t ], [ staff => $as_staff ] ) {
+        my ( $role, $client ) = @$who;
+        $client->get_ok('/admin/dashboard')->status_is(200);
+        my $run  = $workflow->latest_run( $dao->db );
+        my $step = $run->latest_step( $dao->db ) || $workflow->first_step( $dao->db );
+        $client->get_ok( "/admin-dashboard/${\$run->id}/${\$step->slug}?section=todays_events&date=2027-06-07"
+                => { 'HX-Request' => 'true' } )
+          ->content_unlike( qr{\(America/New_York\)}, "$role gets no event listing from the step" )
+          ->content_unlike( qr{\d+/\d+ enrolled}, "$role gets no event's enrolment from the step" );
+    }
 };
 
 done_testing;

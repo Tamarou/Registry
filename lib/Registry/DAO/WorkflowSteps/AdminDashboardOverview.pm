@@ -140,15 +140,6 @@ method _load_section ($db, $section, $params, $finances = 0) {
             _section   => 'program_overview',
         };
     }
-    elsif ($section eq 'todays_events') {
-        require Registry::DAO::Event;
-        my $date = $params->{date} || DateTime->now->ymd;
-        return {
-            events        => eval { Registry::DAO::Event->get_events_for_date($db, $date) } || [],
-            selected_date => $date,
-            _section      => 'todays_events',
-        };
-    }
     elsif ($section eq 'waitlist_management') {
         require Registry::DAO::AdminDashboard;
         my $status = $params->{status} || 'all';
