@@ -10,6 +10,7 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Registry::DAO::Tenant;
+use Mojo::DOM;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -97,8 +98,12 @@ subtest 'the screen you are on is marked, and only that one' => sub {
       ->content_like( qr/aria-current="page"/, 'and marked for a screen reader' );
 
     my $body = $t->tx->res->text;
-    my @active = $body =~ /class="dashboard-nav-link active"/g;
+    my @links  = Mojo::DOM->new($body)->find('#platform-nav a[data-nav]')->each;
+    ok scalar @links, 'the platform nav has its links';
+    my @active = grep { ( $_->attr('class') // '' ) =~ /\bactive\b/ } @links;
     is scalar @active, 1, 'exactly one link is active';
+    is $active[0] && $active[0]->attr('data-nav'), 'platform_revenue', 'and it is the current screen';
+    ok !( grep { ( $_->attr('class') // '' ) =~ /dashboard-nav-link\b/ } @links ), 'no link carries the unstyled dashboard-nav-link class';
 };
 
 done_testing;

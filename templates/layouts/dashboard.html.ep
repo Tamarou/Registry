@@ -33,23 +33,23 @@
         <div class="dashboard-nav-links">
             <% if ($role eq 'admin' || $role eq 'staff') { %>
                 <a href="/admin/dashboard"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'admin' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'admin' ? 'active' : '' %>">
                     Dashboard
                 </a>
                 <a href="/program-setup"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'program-setup' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'program-setup' ? 'active' : '' %>">
                     Setup
                 </a>
                 <a href="/program-creation"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'programs' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'programs' ? 'active' : '' %>">
                     New Program
                 </a>
                 <a href="/program-type-management"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'program-types' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'program-types' ? 'active' : '' %>">
                     Program Types
                 </a>
                 <a href="/location-management"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'locations' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'locations' ? 'active' : '' %>">
                     Locations
                 </a>
                 <a href="/user-creation"
@@ -65,23 +65,23 @@
                     Payments
                 </a>
                 <a href="/teacher/"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'teacher' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'teacher' ? 'active' : '' %>">
                     Attendance
                 </a>
                 <a href="/admin/templates"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'templates' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'templates' ? 'active' : '' %>">
                     Templates
                 </a>
             <% } %>
             <% if ($role eq 'admin') { %>
                 <a href="/admin/domains"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'domains' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'domains' ? 'active' : '' %>">
                     Domains
                 </a>
             <% } %>
             <% if ($role eq 'parent') { %>
                 <a href="<%= home_url %>"
-                   class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'parent' ? ' active' : '' %>">
+                   class="<%= (stash('active_nav') // '') eq 'parent' ? 'active' : '' %>">
                     My home
                 </a>
             <% } %>

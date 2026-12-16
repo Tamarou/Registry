@@ -33,7 +33,7 @@
             %#   <%= %> comes out HTML-escaped. The string is a literal here,
             %#   not user data.
             <a href="<%= $path %>" data-nav="<%= $name %>"
-               class="dashboard-nav-link<%= $here eq $path ? ' active' : '' %>"<%== $here eq $path ? ' aria-current="page"' : '' %>><%= $label %></a>
+               class="<%= $here eq $path ? 'active' : '' %>"<%== $here eq $path ? ' aria-current="page"' : '' %>><%= $label %></a>
         % }
     </div>
 </nav>
