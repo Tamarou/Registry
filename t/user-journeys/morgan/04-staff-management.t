@@ -112,7 +112,7 @@ my $acting_user = $dao->create(
       ->element_exists('form[action]')
       ->tx->res->dom->at('form[action]')->{action};
 
-    $t->post_ok( $next_url => form => {} )->status_is(201);
+    $t->post_ok( $next_url => form => {} )->status_is(302)->header_is( Location => '/admin-dashboard', 'the finished run sends Morgan home' );
 
     ($run) = $dao->find( WorkflowRun => { id => $run->id } );
     ok $run->completed( $dao->db ), 'workflow run is completed';
@@ -195,7 +195,7 @@ my $acting_user = $dao->create(
       ->element_exists('form[action]')
       ->tx->res->dom->at('form[action]')->{action};
 
-    $t->post_ok( $next_url => form => {} )->status_is(201);
+    $t->post_ok( $next_url => form => {} )->status_is(302)->header_is( Location => '/admin-dashboard', 'the finished run sends Morgan home' );
 
     my ($sarah) = $dao->find( User => { username => 'sarah.instructor' } );
     ok $sarah, 'second teacher account created';

@@ -408,6 +408,15 @@ Workflow steps are connected in a linear sequence using the `depends_on` field. 
 - Get the next step after a given step
 - Get the last step of a workflow
 
+When a run finishes, a continuation still redirects to its parent run. A run
+with no continuation redirects (302) to the person's home (`home_url`), or to
+`/` when they have no home the run gate admits or nobody is signed in. An HTMX
+post is answered with `HX-Redirect` to the same place instead, since HTMX would
+follow a 302 and swap the whole home into the form's target. Posting to a run
+that already finished answers the same way and changes nothing. The target is
+never read from the request (a `Referer`, `HX-Current-URL` or form field), and a
+finished run never answers `201 DONE`.
+
 ### Runs no person is waiting on
 
 Some steps happen after the person has left: a refund settling, the second half

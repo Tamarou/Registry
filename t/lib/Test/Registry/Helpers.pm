@@ -60,18 +60,12 @@ package Test::Registry::Helpers {
         return [ $action, \@fields, \@workflows, \%hidden ];
     }
 
+    # Post a step's form; every answer is a redirect. One to a run's step is where
+    # the walk goes next. Any other is the run finished and its person sent home,
+    # which ends the walk: undef.
     my sub submit_form ( $t, $url, $headers, %data ) {
-        my $req = $t->post_ok( $url, $headers, form => \%data );
-        if ( $req->tx->res->code == 302 ) {
-            return $req->status_is(302)->tx->res->headers->location;
-        }
-        if ( $req->tx->res->code == 201 ) {
-            $req->status_is(201);
-            return;
-        }
-        else {
-            die "Unexpected response code: " . $req->tx->res->code;
-        }
+        my $location = $t->post_ok( $url, $headers, form => \%data )->status_is(302)->tx->res->headers->location;
+        return $location =~ m{/[0-9a-f]{8}-[0-9a-f-]{27}/[^/]+\z} ? $location : undef;
     }
 
     # platform_solo_offer_version_id($dao)
