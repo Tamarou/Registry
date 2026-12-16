@@ -333,6 +333,15 @@ subtest 'messages panel is scoped to the viewer' => sub {
       ->element_exists_not( '[data-message-id]', 'and lists none of Sam\'s' );
 };
 
+subtest 'the messages card links all messages once' => sub {
+    my $t = app_as($morgan);
+    tenant_get( $t, '/admin-dashboard' )->status_is(200);
+    my $card = $t->tx->res->dom->find('#home-messages a[href="/messages"]')->size;
+    tenant_get( $t, '/admin/dashboard/messages', 'HX-Request' => 'true' )->status_is(200);
+    my $panel = $t->tx->res->dom->find('a[href="/messages"]')->size;
+    is $card + $panel, 1, 'one link to /messages between the card and the panel it loads';
+};
+
 subtest "today's events link their registers; staff see their own and the week ahead" => sub {
     my $mine   = make_session( $tdb, teacher_id => $sam->id, days => [qw( 2027-06-07 2027-06-09 )] );
     my $theirs = make_session( $tdb, days => [qw( 2027-06-07 2027-06-10 )] );

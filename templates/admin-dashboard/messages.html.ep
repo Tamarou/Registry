@@ -1,5 +1,5 @@
 %# ABOUTME: The home's messages panel: the viewer's own unread count and most recent messages in this tenant.
-%# ABOUTME: GET /admin/dashboard/messages; each message links its page, and the panel links the message center.
+%# ABOUTME: GET /admin/dashboard/messages; each message links its page; the card around it links the message center.
 % my @recent = @{ stash('recent') || [] };
 <div class="dashboard-section" data-messages-unread="<%= stash('unread') // 0 %>">
     <p>
@@ -22,5 +22,4 @@
     % } else {
         <p class="text-secondary">No messages yet.</p>
     % }
-    <p><a href="/messages">All messages &rarr;</a></p>
 </div>
