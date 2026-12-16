@@ -15,6 +15,7 @@ A workflow consists of:
 - A series of ordered steps
 - A designated first step
 - Who may run it: a `roles` list, or the `public` mark
+- Optionally, a registry resource the running tenant must hold (`requires_holding`)
 
 Workflows are usually defined by users via a Workflow construction workflow through the Registry Web UI. The system is bootstrapped using serialized workflows in YAML format for better readability and familiarity with other workflow systems (like Kubernetes, Ansible, or GitHub Actions).
 
@@ -29,6 +30,8 @@ slug: student-registration
 # Who may run it. One of:
 roles: [parent, admin, staff]
 # public: true
+# Optional: the tenant running it must hold this registry resource.
+# requires_holding: operator
 
 steps:
   - name: Initial Application
@@ -69,6 +72,15 @@ neither.
 `to_yaml` round-trips it, and `copy_workflow` carries it into a tenant's
 schema. A row with neither has no entry, and the gate refuses it (see "Who
 may run a workflow" below).
+
+A workflow may also declare `requires_holding`: the name of one of registry's
+resources (for example `operator`) that the tenant running it must hold
+(`Registry::DAO::Tenant->holds`). Import refuses a value that is empty, not a
+single string, or names no resource in `registry.resources` exactly (so
+`Operator` is refused). Absent means no requirement: the row stores NULL,
+`to_yaml` round-trips it, and `copy_workflow` carries it into a tenant's
+schema beside `authored_by`. `platform-fee-refund-exception` requires
+`operator`.
 
 ### Who may run a workflow
 

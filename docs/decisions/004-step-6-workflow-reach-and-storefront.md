@@ -98,6 +98,7 @@ SPEC ("Rulings", "Design", "Who an instance's right covers" and
   would match, or unattributed (`no_entitlement`) when there is none.
 - **Operators** count as staff for audience, but keep their own `operator`
   label for metering, so support runs do not spend staff allowances.
+- **A required holding (2026-12-16).** `requires_holding` is a second rule in the run gate: a workflow may require that the tenant hold a named registry resource (`Tenant->holds`), as `platform-fee-refund-exception` requires `operator`; NULL is no requirement.
 
 SPEC is [the schema-isolation design](../superpowers/specs/2026-12-10-schema-isolation-design.md). The source for each ruling is the quotes it records,
 perigrin, 2026-12-10, and his two rulings of 2026-12-11 (the audience and the
