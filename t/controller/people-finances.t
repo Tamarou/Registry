@@ -7,7 +7,8 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::SoloVersion qw( accept_solo );
 use Test::Registry::Connector qw( connector_tenant );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -16,8 +17,11 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
+# The people screen is user-creation's landing page: the tenant holds Solo, which brings its copy.
+import_all_workflows($dao);
 my $slug = 'finctl';
 my $p    = connector_tenant( $dao, $slug );
+accept_solo( $db, $p->{tenant} );
 my $op = Registry::DAO::User->create( $db, { username => 'finctl_op', name => 'Op', user_type => 'admin', email => 'op@connector.test' } );
 Test::Registry::Helpers::join_tenant( $db, $op, 'admin', 'registry' );
 $p->{platform_admin} = $op;
@@ -43,7 +47,7 @@ subtest 'an admin grants and revokes finances on the people screen' => sub {
     $t->post_ok( "/admin/people/$pid/finances" => $host => form => { finances => 1 } )->status_is(302);
     is sees( $p->{parent} ), 0, 'a parent cannot be granted it';
     is $db->query( "SELECT finances FROM $slug.users WHERE id = ?", $pid )->array->[0], 0, 'the column stayed false';
-    $t->get_ok( '/admin/people' => $host )->content_like( qr/Finances is a permission for staff/, 'and the refusal was flashed' );
+    $t->get_ok( '/user-creation' => $host )->content_like( qr/Finances is a permission for staff/, 'and the refusal was flashed' );
 };
 
 subtest 'staff are refused the finances route' => sub {
@@ -55,13 +59,13 @@ subtest 'staff are refused the finances route' => sub {
 
 subtest 'the finances control is shown to admins on staff rows only' => sub {
     my $t = app_as( $p->{admin} );
-    $t->get_ok( '/admin/people' => $host )->status_is(200);
+    $t->get_ok( '/user-creation' => $host )->status_is(200);
     my ( $sid, $aid ) = ( $p->{staff}->id, $p->{admin}->id );
     $t->element_exists( qq{form[action\$="/admin/people/$sid/finances"] input[name="finances"]}, 'on a staff row' )
       ->element_exists_not( qq{form[action\$="/admin/people/$aid/finances"]}, 'not on an admin row' )
       ->text_like( 'label[for="finances-' . $sid . '"]', qr/Can see finances/ );
 
-    app_as( $p->{staff} )->get_ok( '/admin/people' => $host )->status_is(200)
+    app_as( $p->{staff} )->get_ok( '/user-creation' => $host )->status_is(200)
       ->element_exists_not( 'form[action$="/finances"]', 'staff are not shown it' );
 };
 

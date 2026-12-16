@@ -1379,7 +1379,9 @@ class Registry :isa(Mojolicious) {
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
         # entitlement_uses.recorded_by are references to their row.
-        $admin->get('/people')->to('people#index')->name('admin_people');
+        # The people page is user-creation's landing page. A fixed same-host
+        # path: nothing in the request chooses where this goes.
+        $admin->get('/people' => sub ($c) { $c->redirect_to('/user-creation') })->name('admin_people');
         $admin->get('/connections')->to('connections#index')->name('admin_connections');
         $admin->post('/connections/:grant_id/revoke')->to('connections#revoke')->name('admin_connections_revoke');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');

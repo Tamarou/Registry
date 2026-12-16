@@ -416,7 +416,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # #289 said this became real "the day that TODO is implemented". It did.
         #
         # The people are still created, marked invite_pending, and the admin
-        # sends their invitations from /admin/people once signed in -- which is
+        # sends their invitations from the people page once signed in -- which is
         # itself proof they hold the address the tenant was created with. Nothing
         # leaves the building on an anonymous request.
 

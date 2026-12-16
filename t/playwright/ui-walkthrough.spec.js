@@ -22,7 +22,6 @@ const PAGES = [
   { role: 'anon', path: '/session-checkout', name: 'checkout' },
   { role: 'anon', path: '/tenant-storefront', name: 'storefront' },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-dashboard' },
-  { role: 'admin', path: '/admin/people', name: 'admin-people' },
   { role: 'admin', path: '/admin/connections', name: 'admin-connections' },
   { role: 'admin', path: '/admin/billing', name: 'admin-billing' },
   { role: 'admin', path: '/admin/domains', name: 'admin-domains' },
@@ -38,7 +37,7 @@ const PAGES = [
   { role: 'admin', path: '/session-setup', name: 'workflow-session-setup' },
   { role: 'admin', path: '/program-creation', name: 'workflow-program-creation' },
   { role: 'admin', path: '/location-management', name: 'workflow-location-management' },
-  { role: 'admin', path: '/user-creation', name: 'workflow-user-creation' },
+  { role: 'admin', path: '/user-creation', name: 'workflow-user-creation' }, // the people page, also /admin/people's target
   { role: 'parent', path: '/parent/dashboard', name: 'parent-dashboard' },
   { role: 'parent', path: '/messages', name: 'parent-messages' },
 ];
