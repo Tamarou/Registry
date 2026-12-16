@@ -94,6 +94,8 @@ our %PAGE_AUTHORITY = (
     ( map { ( "platform-fee-refund-exception/$_" => 'operator' ) } qw( find-payment confirm apply complete ) ),
     # The platform's own screens, each a page workflow keeping its old /platform route's guard.
     ( map { ( "platform-$_/index" => 'platform_admin' ) } qw( tenants runbook settings ) ),
+    # The platform admin's home.
+    'platform-dashboard/index' => 'platform_admin',
     ( map { ( "platform-$_/index" => 'operator' ) } qw( revenue usage ) ),
 );
 

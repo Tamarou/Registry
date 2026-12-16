@@ -1,0 +1,23 @@
+# ABOUTME: The platform admin's home as a one-step page workflow: GET /platform-dashboard is the page, and no run starts.
+# ABOUTME: A platform-admin page, never copied to a tenant; its menu lists the platform pages, each shown only if the run gate admits it.
+
+name: Platform dashboard
+description: The platform admin's home, with the platform's pages and panels
+slug: platform-dashboard
+roles: [admin]
+steps:
+  - slug: landing
+    label: Platform dashboard
+    description: The platform admin's home, with the platform's pages and panels
+    class: Registry::DAO::WorkflowSteps::Home
+    metadata:
+      home_for: [admin]
+      home_rank: 0
+      menu:
+        - { slug: platform-tenants, label: Tenants, group: Platform }
+        - { slug: platform-revenue, label: Revenue, group: Platform }
+        - { slug: platform-usage, label: Usage, group: Platform }
+        - { slug: platform-runbook, label: Runbook, group: Platform }
+        - { slug: platform-settings, label: Settings, group: Platform }
+        - { slug: user-creation, label: People, group: Platform tenant }
+        - { slug: offer-publishing, label: Payments, group: Platform tenant }
