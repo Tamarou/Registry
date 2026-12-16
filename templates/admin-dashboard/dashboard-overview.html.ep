@@ -1,9 +1,17 @@
+%# ABOUTME: admin-dashboard's page: the admin and staff home, its menu, overview, panels, messages and Settings.
+%# ABOUTME: Each panel and Settings link shows only when the viewer passes its route's guard; panels refresh from their fragment routes.
 % layout 'dashboard';
 % title 'Admin Dashboard';
 % stash active_nav => 'admin';
 % my $step_url = url_for('workflow_step', workflow => 'admin-dashboard', run => $run->id, step => 'dashboard-overview');
+%# The tenant's own settings pages, each shown to the roles its route admits.
+% my @settings = grep { allows( $_->[2] ) } (
+%     [ '/admin/domains',     'Domains',        'admin' ],
+%     [ '/admin/connections', 'Connected apps', 'admin_or_staff' ],
+%     [ '/admin/brand',       'Brand',          'admin' ],
+% );
 
-<div class="admin-dashboard">
+<div class="admin-dashboard" data-home="admin-dashboard">
     <!-- Header -->
     <div class="admin-header">
         <div class="container">
@@ -47,6 +55,7 @@
     </div>
 
     <div class="container">
+        %= include 'home/_menu'
         %= include 'admin-dashboard/_bulk_allowance'
         %# A published, priced session the tenant cannot be paid for. The publish
         %# gate refuses this state, and the checkout refuses the charge -- but a
@@ -158,6 +167,7 @@
         </div>
 
         <!-- Approval queue: refund and change requests waiting for an admin -->
+        % if (allows('admin_or_staff')) {
         <div class="mb-8" id="approval-queue">
             <div class="dashboard-card">
                 <div class="dashboard-card-header">
@@ -165,20 +175,23 @@
                     <span class="badge <%= $overview_stats->{pending_requests} ? 'badge-red' : 'badge-gray' %>"><%= $overview_stats->{pending_requests} %> pending</span>
                 </div>
                 <div class="dashboard-card-content">
-                    <div id="pending-requests-content">
+                    <div id="pending-requests-content" data-home-panel="pending_requests"
+                         hx-get="/admin/dashboard/pending_requests" hx-trigger="refresh" hx-swap="innerHTML">
                         %= include 'admin-dashboard/pending_requests'
                     </div>
                 </div>
-                % if ( ( ( stash('current_user') || {} )->{role} // '' ) eq 'admin' ) {
+                % if ( may_start_workflow('entitlement-decision') ) {
                     <div class="dashboard-card-footer">
                         <a href="/entitlement-decision">Open the approval queue &rarr;</a>
                     </div>
                 % }
             </div>
         </div>
+        % }
 
         <!-- Main Content Grid -->
         <div class="dashboard-grid">
+            % if (allows('admin_or_staff')) {
             <!-- Program Overview -->
             <div class="dashboard-card dashboard-card-large">
                 <div class="dashboard-card-header">
@@ -204,10 +217,12 @@
                 %# the one handler in the script at the foot of this page,
                 %# because every publish control should behave the same way.
                 <div id="publish-feedback" class="alert alert-error" role="alert" hidden></div>
-                <div id="program-overview-content" class="dashboard-card-content">
+                <div id="program-overview-content" class="dashboard-card-content" data-home-panel="program_overview"
+                     hx-get="/admin/dashboard/program_overview" hx-trigger="refresh" hx-swap="innerHTML">
                     %= include 'admin-dashboard/program_overview'
                 </div>
             </div>
+            % }
 
             <!-- Enrollment Trends Chart -->
             <div class="dashboard-card">
@@ -224,23 +239,27 @@
                 </div>
             </div>
 
-            <!-- Today's Events -->
-            <div class="dashboard-card">
+            % if (allows('admin_or_staff')) {
+            <!-- Today's Events: every event for an admin; staff's own, with their week ahead -->
+            <div class="dashboard-card" id="home-events">
                 <div class="dashboard-card-header">
-                    <h2>Today's Events</h2>
+                    <h2><%= has_role('admin') ? "Today's Events" : 'My Classes' %></h2>
                     <input type="date" id="event-date" name="date" value="<%= DateTime->now->ymd %>"
-                           hx-get="<%= $step_url %>?section=todays_events"
+                           hx-get="/admin/dashboard/todays_events"
                            hx-target="#todays-events-content"
                            hx-trigger="change"
                            hx-include="this"
                            class="form-input"
                            style="width: auto; min-height: 32px; font-size: var(--font-size-sm);">
                 </div>
-                <div id="todays-events-content" class="dashboard-card-content">
-                    %= include 'admin-dashboard/todays_events'
+                <div id="todays-events-content" class="dashboard-card-content" data-home-panel="todays_events"
+                     hx-get="/admin/dashboard/todays_events" hx-trigger="load, refresh" hx-swap="innerHTML">
+                    <p class="text-secondary">Loading events…</p>
                 </div>
             </div>
+            % }
 
+            % if (allows('admin_or_staff')) {
             <!-- Waitlist Management -->
             <div class="dashboard-card">
                 <div class="dashboard-card-header">
@@ -261,11 +280,14 @@
                         </button>
                     </div>
                 </div>
-                <div id="waitlist-content" class="dashboard-card-content">
+                <div id="waitlist-content" class="dashboard-card-content" data-home-panel="waitlist_management"
+                     hx-get="/admin/dashboard/waitlist_management" hx-trigger="refresh" hx-swap="innerHTML">
                     %= include 'admin-dashboard/waitlist_management'
                 </div>
             </div>
+            % }
 
+            % if (allows('admin_or_staff')) {
             <!-- Recent Notifications -->
             <div class="dashboard-card">
                 <div class="dashboard-card-header">
@@ -285,10 +307,57 @@
                         </button>
                     </div>
                 </div>
-                <div id="notifications-content" class="dashboard-card-content">
+                <div id="notifications-content" class="dashboard-card-content" data-home-panel="recent_notifications"
+                     hx-get="/admin/dashboard/recent_notifications" hx-trigger="refresh" hx-swap="innerHTML">
                     %= include 'admin-dashboard/recent_notifications'
                 </div>
             </div>
+            % }
+
+            % if (allows('finances')) {
+            <!-- What families still owe on instalment plans: money, so for those who may see it -->
+            <div class="dashboard-card dashboard-card-large" id="home-instalments">
+                <div class="dashboard-card-header">
+                    <h2>Payment Plans</h2>
+                </div>
+                <div class="dashboard-card-content" data-home-panel="outstanding_instalments"
+                     hx-get="/admin/dashboard/outstanding_instalments" hx-trigger="load, refresh" hx-swap="innerHTML">
+                    <p class="text-secondary">Loading payment plans…</p>
+                </div>
+            </div>
+            % }
+
+            % if (allows('admin_or_staff')) {
+            <!-- The viewer's own messages -->
+            <div class="dashboard-card" id="home-messages">
+                <div class="dashboard-card-header">
+                    <h2>Messages</h2>
+                </div>
+                <div class="dashboard-card-content" data-home-panel="messages"
+                     hx-get="/admin/dashboard/messages" hx-trigger="load, refresh" hx-swap="innerHTML">
+                    <p class="text-secondary">Loading messages…</p>
+                </div>
+                <div class="dashboard-card-footer">
+                    <a href="/messages">Open messages &rarr;</a>
+                </div>
+            </div>
+            % }
+
+            % if (@settings) {
+            <!-- The tenant's settings pages: routes no menu entry fronts -->
+            <div class="dashboard-card" id="home-settings">
+                <div class="dashboard-card-header">
+                    <h2>Settings</h2>
+                </div>
+                <div class="dashboard-card-content">
+                    <ul class="item-list">
+                        % for my $link (@settings) {
+                        <li><a href="<%= $link->[0] %>"><%= $link->[1] %></a></li>
+                        % }
+                    </ul>
+                </div>
+            </div>
+            % }
         </div>
 
         <!-- Enrollment Alerts -->

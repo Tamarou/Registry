@@ -38,7 +38,7 @@ const PAGES = [
   { role: 'admin', path: '/program-creation', name: 'workflow-program-creation' },
   { role: 'admin', path: '/location-management', name: 'workflow-location-management' },
   { role: 'admin', path: '/user-creation', name: 'workflow-user-creation' }, // the people page, also /admin/people's target
-  { role: 'parent', path: '/parent/dashboard', name: 'parent-dashboard' },
+  { role: 'parent', path: '/tenant-storefront', name: 'family-home' }, // a platform parent's home; /parent/dashboard redirects here
   { role: 'parent', path: '/messages', name: 'parent-messages' },
 ];
 

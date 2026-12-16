@@ -36,10 +36,13 @@ my $admin = $dao->create(
 join_tenant( $dao, $admin );
 authenticate_as( $t, $admin );
 
+# The admin is the platform's, so a finished run sends them to the platform's home.
+my $ADMIN_HOME = '/platform-dashboard';
+
 # Walk the workflow the way the browser does: start it, fill the info step,
-# confirm on the last step. Returns nothing; the caller reads the account back
-# out of the database.
-my sub create_user_through_workflow ( $form, $t = $t, $final_status = 201 ) {
+# confirm on the last step, which redirects to $lands_on (a pattern). Returns
+# nothing; the caller reads the account back out of the database.
+my sub create_user_through_workflow ( $form, $t = $t, $lands_on = qr{\A\Q$ADMIN_HOME\E\z} ) {
     my $url =
       $t->get_ok('/user-creation')->status_is(200)->tx->res->dom->at('form[action]')
       ->{action};
@@ -53,7 +56,7 @@ my sub create_user_through_workflow ( $form, $t = $t, $final_status = 201 ) {
 
     $url = $t->get_ok($url)->status_is(200)->tx->res->dom->at('form[action]')->{action};
 
-    $t->post_ok( $url => form => {} )->status_is($final_status);
+    $t->post_ok( $url => form => {} )->status_is(302)->header_like( Location => $lands_on );
 }
 
 subtest 'admin navigation links to user creation' => sub {
@@ -144,7 +147,7 @@ subtest 'a staff member cannot create an administrator' => sub {
             user_type => 'admin',
         },
         $st,
-        302,    # refused, so the run redirects back instead of creating
+        qr{/user-creation/[^/]+/complete\z},    # refused, so the run redirects back instead of creating
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.escalated' } );
@@ -189,7 +192,7 @@ subtest 'a forged caller identity does not satisfy the gate' => sub {
             user_id           => $staffer->id,
         },
         $st,
-        302,
+        qr{/user-creation/[^/]+/complete\z},
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.forged' } );

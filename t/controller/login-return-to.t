@@ -35,10 +35,10 @@ my $user = Registry::DAO::User->create( $db->db, {
     password => 'test_password',
 } );
 
-# Sign-in needs a role here (the platform), and an admin with nowhere to return to
-# lands on the admin dashboard.
+# Sign-in needs a role here (the platform), and a platform admin with nowhere to
+# return to lands on their home, the platform dashboard.
 Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );
-my $home = q{/admin/dashboard};
+my $home = q{/platform-dashboard};
 
 # A browser. A test may set the session's return_to behind the controller's back
 # with these headers, as a tampered or stale cookie would.

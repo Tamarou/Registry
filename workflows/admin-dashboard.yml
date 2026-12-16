@@ -1,4 +1,6 @@
 ---
+# ABOUTME: The admin and staff home: one step with section-aware panels, whose metadata makes it the home for both roles.
+# ABOUTME: Its menu lists the admin task workflows; each entry shows only when the run gate admits the viewer.
 name: Admin Dashboard
 slug: admin-dashboard
 roles: [admin, staff]
@@ -12,3 +14,19 @@ steps:
   - slug: dashboard-overview
     description: Admin dashboard with sections and callcc into admin tools
     class: Registry::DAO::WorkflowSteps::AdminDashboardOverview
+    # The home: sql/deploy/admin-dashboard-home.sql writes the same value onto
+    # stored rows, and t/database/admin-dashboard-home.t holds the two equal.
+    metadata:
+      home_for: [admin, staff]
+      home_rank: 10
+      menu:
+        - { slug: in-studio-day-view, label: Day view, group: Today }
+        - { slug: makeup-booking, label: Make-up booking, group: Today }
+        - { slug: program-setup, label: Program setup, group: Programs }
+        - { slug: in-studio-class-setup, label: Class setup, group: Programs }
+        - { slug: in-studio-schedule, label: Class schedule, group: Programs }
+        - { slug: location-management, label: Locations, group: Programs }
+        - { slug: user-creation, label: People, group: People }
+        - { slug: offer-publishing, label: Payments, group: Money }
+        - { slug: entitlement-decision, label: Requests, group: Money }
+        - { slug: template-editor, label: Templates, group: Site }

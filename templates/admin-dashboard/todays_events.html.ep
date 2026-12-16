@@ -1,3 +1,5 @@
+%# ABOUTME: A day's events with their attendance, each linking its register; for staff, their own and the week ahead.
+%# ABOUTME: Rendered as the home's events panel by GET /admin/dashboard/todays_events, which filters staff to their own.
 % if (@$events) {
     <div class="item-list">
         % for my $event (@$events) {
@@ -60,12 +62,11 @@
                             % }
                         % }
                         
-                        % if ($event->{attendance_status} eq 'missing' || $event->{attendance_status} eq 'pending') {
-                            <a href="/teacher/attendance/<%= $event->{event_id} %>" 
-                               class="item-meta item-action">
-                                Take Attendance
-                            </a>
-                        % }
+                        %# Every day links its register: to mark it, or to see and correct the marks.
+                        <a href="/teacher/attendance/<%= $event->{event_id} %>" data-register="<%= $event->{event_id} %>"
+                           class="item-meta item-action">
+                            <%= $event->{attendance_status} eq 'completed' ? 'View Register' : 'Take Attendance' %>
+                        </a>
                     </div>
                 </div>
             </div>
@@ -78,4 +79,30 @@
         </svg>
         <p>No events for selected date</p>
     </div>
+% }
+% if ( my $week = stash('week_ahead') ) {
+    <h3 class="mt-4">The week ahead</h3>
+    % if (@$week) {
+        <div class="item-list" id="week-ahead">
+            % for my $event (@$week) {
+                <div class="item-card">
+                    <div class="item-row">
+                        <div class="item-main">
+                            <h4 class="item-title"><%= $event->{event_name} || $event->{session_name} %></h4>
+                            <p class="item-meta">
+                                <%= $event->{local_date} %> &middot; <%= $event->{local_start} %> - <%= $event->{local_end} %>
+                                &middot; <%= $event->{location_name} || 'Location TBD' %>
+                            </p>
+                        </div>
+                        <div class="item-side">
+                            <a href="/teacher/attendance/<%= $event->{event_id} %>" data-register="<%= $event->{event_id} %>"
+                               class="item-meta item-action">Register</a>
+                        </div>
+                    </div>
+                </div>
+            % }
+        </div>
+    % } else {
+        <p class="text-secondary">Nothing scheduled in the next seven days.</p>
+    % }
 % }

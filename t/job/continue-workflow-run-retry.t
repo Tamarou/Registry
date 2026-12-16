@@ -276,7 +276,7 @@ subtest 'client driver key is stripped' => sub {
     ok !exists $data->{__driver}, 'not on the first step';
     is $data->{kept}, 'yes', 'while the rest of the form is kept';
 
-    $t->post_ok( "/driver-key-$$/$run_id/complete" => form => \%planted )->status_is(201);
+    $t->post_ok( "/driver-key-$$/$run_id/complete" => form => \%planted )->status_is(302)->header_is( Location => '/', 'nobody signed in, so the finished run goes to /' );
     $data = Registry::DAO::WorkflowRun->find( $rdb, { id => $run_id } )->data;
     ok !exists $data->{__driver}, 'nor on a later step';
 };

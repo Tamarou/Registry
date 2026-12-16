@@ -73,18 +73,28 @@ authenticate_as($t, $amara);
 
 # === Amara's Teaching Journey ===
 
-subtest 'Amara can access teacher dashboard' => sub {
+subtest 'Amara reaches her home from the teacher page' => sub {
     $t->get_ok('/teacher/')
+      ->status_is(302)
+      ->header_is( Location => '/admin-dashboard', 'the teacher page sends her to her home' );
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
-      ->content_like(qr/Teacher Dashboard/, 'Dashboard title rendered')
+      ->element_exists('[data-home="admin-dashboard"]', 'the admin and staff home rendered')
       ->element_exists('nav.dashboard-nav', 'Navigation bar present');
 };
 
 subtest 'Amara sees navigation with appropriate links' => sub {
-    $t->get_ok('/teacher/')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->element_exists('nav.dashboard-nav a[href="/teacher/"]', 'Attendance link in nav')
       ->element_exists('nav.dashboard-nav a[href="/admin/dashboard"]', 'Admin dashboard link in nav');
+};
+
+subtest "Amara's classes list today's register" => sub {
+    my $today = $session->session_days($db)->[1]{id};
+    $t->get_ok( '/admin/dashboard/todays_events?date=' . DateTime->today->ymd => { 'HX-Request' => 'true' } )
+      ->status_is(200)
+      ->element_exists( qq{a[href="/teacher/attendance/$today"]}, "today's class links its register" );
 };
 
 subtest 'Amara can view attendance page for an event' => sub {

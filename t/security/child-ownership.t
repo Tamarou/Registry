@@ -99,10 +99,10 @@ subtest 'another parent child never appears' => sub {
     is_deeply [ map { $_->{session} } $theirs->{children}[0]{bookings}->@* ], [ 'Their Secret Chess' ],
         'the stranger sees their own booking, not the payer\'s, nor the crossed ones';
 
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like( qr/Own Pottery/, 'the payer sees their own booking' )
       ->content_unlike( qr/Child stranger|Their Secret Chess|Their Waiting Art|Crossed Wires|in_stranger_1|Instalment child/,
-        'nothing of the stranger\'s is on the page' );
+        'nothing of the stranger\'s is in the bookings panel' );
     $t->get_ok('/parent/dashboard/upcoming_events?days=999')->status_is(200)
       ->content_unlike( qr/Child stranger|Crossed Wires/, 'nor in the upcoming events' );
     $t->get_ok('/parent/dashboard/recent_attendance?limit=100')->status_is(200)

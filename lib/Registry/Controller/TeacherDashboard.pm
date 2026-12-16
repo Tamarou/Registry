@@ -1,8 +1,7 @@
-# ABOUTME: Controller for teacher-facing dashboard pages and attendance management
+# ABOUTME: Controller for a day's attendance register: who is on it, and marking each child present or absent
 # ABOUTME: Route-level authentication is handled by under() guards in Registry.pm
 use 5.42.0;
 use Object::Pad;
-use DateTime;
 
 class Registry::Controller::TeacherDashboard :isa(Registry::Controller) {
     use Registry::DAO::Event;
@@ -86,34 +85,6 @@ class Registry::Controller::TeacherDashboard :isa(Registry::Controller) {
         push @results, { error => 1, text => 'No marks were sent.' } unless @results;
 
         $self->_render_register( $event, \@results );
-    }
-
-    method dashboard {
-        my $current_user = $self->stash('current_user');
-        my $user_id      = $current_user ? $current_user->{id} : $self->session('user_id');
-        my $dao = $self->dao;
-
-        # Get today's events for this teacher - use class method
-        my $today_events = Registry::DAO::Event->get_teacher_events_for_date(
-            $dao->db,
-            $user_id,
-            DateTime->today->ymd,
-            tenant => $self->stash('tenant')
-        );
-
-        # Get upcoming events (next 7 days) - use class method
-        my $upcoming_events = Registry::DAO::Event->get_teacher_upcoming_events(
-            $dao->db,
-            $user_id,
-            7,
-            tenant => $self->stash('tenant')
-        );
-
-        $self->render(
-            template        => 'teacher/dashboard',
-            today_events    => $today_events,
-            upcoming_events => $upcoming_events,
-        );
     }
 }
 

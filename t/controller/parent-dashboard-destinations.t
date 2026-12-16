@@ -1,4 +1,4 @@
-# ABOUTME: Controller tests that every link the parent dashboard offers reaches a real page.
+# ABOUTME: Controller tests that every link the family home's bookings panel offers reaches a real page.
 # ABOUTME: Follows the hrefs the templates actually render: browse programs, and Drop and Transfer into the entitlement workflows.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -63,7 +63,7 @@ sub dispatch_of ($href) {
 }
 
 subtest 'empty dashboard sends a parent to the storefront, not the removed /school' => sub {
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like(qr/No Active Bookings/, 'parent has nothing booked yet');
 
     my $href = link_named('Browse Programs');
@@ -114,7 +114,7 @@ sub latest_run_for ($slug) {
 # routing table: the first step of either workflow reads the acting user off the
 # run, which nothing but the controller can put there.
 subtest 'drop and transfer lead to the entitlement workflows' => sub {
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like(qr/Wheel Week 1/, 'dashboard lists the booking')
       ->content_like(qr/Destination Kid/, 'under the child');
 
@@ -150,7 +150,7 @@ subtest 'a booking with a request waiting offers neither link' => sub {
         entitlement_id => $booking->id, kind => 'refund', workflow_run_id => latest_run_for('entitlement-refund')->id,
         outcome => {}, requested_by => $parent->id,
     } );
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like(qr/drop request is waiting/, 'the parent is told it waits');
     is link_named('Drop'),     undef, 'no Drop link';
     is link_named('Transfer'), undef, 'no Transfer link';
@@ -159,7 +159,7 @@ subtest 'a booking with a request waiting offers neither link' => sub {
 subtest 'a past due booking renders without a pay link when Stripe gives none' => sub {
     my $ic = instalment_checkout( $db, parent => $parent->id );
     $ic->{entitlement}->mark_past_due( $db, 'in_dest_1' );
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like(qr/payment has been missed/, 'the missed payment is shown')
       ->content_like(qr/pay link in the email/, 'with no link, the parent is pointed at the email');
 };

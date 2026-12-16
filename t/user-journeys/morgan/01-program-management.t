@@ -86,7 +86,7 @@ my $acting_user = $dao->create(
 
     ($run) = $dao->find( WorkflowRun => { id => $run->id } );
     $t->post_ok( workflow_process_step_url( $workflow, $run, $run->next_step( $dao->db ) ) => form => {} )
-      ->status_is(201);
+      ->status_is(302)->header_is( Location => '/admin-dashboard', 'the finished run sends Morgan home' );
 
     # Verify the program (project) was created in the database
     my ($project) = $dao->find( Project => { name => 'STEM Explorers' } );

@@ -76,9 +76,9 @@ subtest 'plain staff see no program or session revenue in the program overview' 
     }
 };
 
-subtest 'an unknown section answers 200 with no money for plain staff' => sub {
+subtest 'an unknown section answers 404 with no money for plain staff' => sub {
     my $t = as( $p->{staff} );
-    $t->get_ok( reload( $t, 'no_such_section' ) => { %$host, 'HX-Request' => 'true' } )->status_is(200)
+    $t->get_ok( reload( $t, 'no_such_section' ) => { %$host, 'HX-Request' => 'true' } )->status_is(404)
       ->element_exists_not('#monthly-revenue')->content_unlike(qr/USD \d|Revenue:/);
 };
 

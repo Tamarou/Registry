@@ -129,7 +129,7 @@ subtest 'a later step cannot plant them either' => sub {
     $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
         __tenant_slug => 'victim_tenant',
         user_id       => $other_user->id,
-    })->status_is(201);
+    })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     my $data = data_for($run->id);
     is $data->{__tenant_slug}, 'registry',
@@ -152,7 +152,7 @@ subtest 'on a tenant host a later step gets the host tenant, not the posted one'
     $t->post_ok("/run-data-test/${\ $run->id}/complete"
         => { Host => 'hosttenant.localhost' }
         => form => { __tenant_slug => 'victim_tenant' }
-    )->status_is(201);
+    )->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     is data_for($run->id)->{__tenant_slug}, 'hosttenant',
         'run data carries the tenant the request actually arrived at';
@@ -175,7 +175,7 @@ subtest 'a posted seller slug on a later step does not change the stored seller'
 
     $t->post_ok("/run-data-test/${\ $run->id}/complete"
         => form => { __tenant_slug => 'hosttenant' }
-    )->status_is(201);
+    )->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     is data_for($run->id)->{__tenant_slug}, 'registry',
         'the stored seller is still the platform, not the posted hosttenant';
@@ -198,7 +198,7 @@ subtest 'a bracketed variant cannot smuggle a structure into a server-owned key'
     $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
         'user_id[!=]'       => $other_user->id,
         '__tenant_slug[!=]' => 'victim_tenant',
-    })->status_is(201);
+    })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     my $data = data_for($run->id);
     ok !ref $data->{user_id},
@@ -216,7 +216,7 @@ subtest 'selected_offer_version cannot be planted by a client' => sub {
     # the version it names, so a planted one picks the terms the tenant gets.
     $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
         'selected_offer_version[id]' => '00000000-0000-0000-0003-000000000002',
-    })->status_is(201);
+    })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     ok !exists data_for($run->id)->{selected_offer_version},
         'a posted selected_offer_version is not stored';
@@ -227,7 +227,7 @@ subtest 'selected_offer_version cannot be planted by a client' => sub {
     $run = run_on_second_step();
     $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
         selected_offer_version => '00000000-0000-0000-0003-000000000002',
-    })->status_is(201);
+    })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     ok !exists data_for($run->id)->{selected_offer_version},
         'a posted selected_offer_version is not stored';
@@ -243,11 +243,11 @@ subtest 'a change and its targets cannot be planted by a client' => sub {
         $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
             "${key}[fee_cents]" => 0,
             "${key}[hold_id]"   => '00000000-0000-0000-0000-000000000099',
-        })->status_is(201);
+        })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{$key}, "a bracketed posted $key is not stored";
 
         $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => { $key => 'planted' })->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => { $key => 'planted' })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{$key}, "a flat posted $key is not stored";
     }
 };
@@ -258,7 +258,7 @@ subtest 'a booking hold cannot be planted by a client' => sub {
     for my $form ( { booking_hold => 'planted' },
                    { 'booking_hold[hold_id]' => '00000000-0000-0000-0000-000000000099' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{booking_hold}, 'a posted booking_hold is not stored';
     }
 };
@@ -269,7 +269,7 @@ subtest 'a refund target cannot be planted by a client' => sub {
     for my $form ( { refund_entitlement_id => '00000000-0000-0000-0000-000000000099' },
                    { 'refund_entitlement_id[id]' => '00000000-0000-0000-0000-000000000099' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{refund_entitlement_id}, 'a posted refund_entitlement_id is not stored';
     }
 };
@@ -280,7 +280,7 @@ subtest 'a refund approval cannot be planted by a client' => sub {
     for my $key (qw( refund_approved refund_declined refund_refused refund_outcome )) {
         for my $form ( { $key => '1' }, { "${key}[x]" => '1' } ) {
             my $run = run_on_second_step();
-            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
             ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
         }
     }
@@ -292,7 +292,7 @@ subtest 'a decision cannot be planted by a client' => sub {
     for my $key (qw( decision_state decision_run_id )) {
         for my $form ( { $key => '00000000-0000-0000-0000-000000000099' }, { "${key}[x]" => '1' } ) {
             my $run = run_on_second_step();
-            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
             ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
         }
     }
@@ -303,7 +303,7 @@ subtest 'an agreed terms version cannot be planted by a client' => sub {
     # Registry::Terms::record_agreement writes it, as the version /terms serves.
     for my $form ( { agreed_terms_version => 'planted' }, { 'agreed_terms_version[v]' => 'planted' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{agreed_terms_version}, 'a posted agreed_terms_version is not stored';
     }
     $t->post_ok('/run-data-test' => form => { agreed_terms_version => 'planted' })->status_is(302);
@@ -316,7 +316,7 @@ subtest 'a booking refund cannot be planted by a client' => sub {
     # it, for the run's own payment, when the paid booking cannot be made.
     for my $form ( { booking_refund => 'planted' }, { 'booking_refund[payment_id]' => 'planted' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{booking_refund}, 'a posted booking_refund is not stored';
     }
     $t->post_ok('/run-data-test' => form => { booking_refund => 'planted' })->status_is(302);
@@ -334,7 +334,7 @@ subtest 'a session cart and its owed charge cannot be planted by a client' => su
     for my $key (qw( cart_lines owed_payment cart_holds checkout_outcome waitlist_entry_id offered_line checkout_requeued )) {
         for my $form ( { $key => 'planted' }, { "${key}[amount_cents]" => 1 }, { "${key}[0][offer_version_id]" => 'planted' } ) {
             my $run = run_on_second_step();
-            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
             ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
         }
         $t->post_ok('/run-data-test' => form => { $key => 'planted' })->status_is(302);
@@ -350,7 +350,7 @@ subtest 'a subscription or card setup cannot be planted by a client' => sub {
     for my $key (qw( subscription setup_intent_id payment_method_id )) {
         for my $form ( { $key => 'planted' }, { "${key}[x]" => 'planted' } ) {
             my $run = run_on_second_step();
-            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+            $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
             ok !exists data_for($run->id)->{$key}, "a posted $key is not stored";
         }
         $t->post_ok('/run-data-test' => form => { $key => 'planted' })->status_is(302);
@@ -364,7 +364,7 @@ subtest 'a stored Stripe event cannot be named by a client' => sub {
     # run applies; only the Connect endpoint sets it, when it creates the run.
     for my $form ( { stripe_event_id => 'evt_planted' }, { 'stripe_event_id[x]' => 'evt_planted' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{stripe_event_id}, 'a posted stripe_event_id is not stored';
     }
     $t->post_ok('/run-data-test' => form => { stripe_event_id => 'evt_planted' })->status_is(302);
@@ -377,7 +377,7 @@ subtest 'a step result signal cannot be planted in run data' => sub {
     # would make every later driver attempt fail and halt the run.
     for my $form ( { retry => 'Not your call' }, { 'retry[x]' => 'Not your call' } ) {
         my $run = run_on_second_step();
-        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(201);
+        $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => $form)->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
         ok !exists data_for($run->id)->{retry}, 'a posted retry is not stored';
     }
 };
@@ -418,7 +418,7 @@ subtest 'user_id comes from the session, not the request' => sub {
 
     $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
         user_id => $other_user->id,
-    })->status_is(201);
+    })->status_is(302)->header_unlike( Location => qr{/run-data-test/}, 'the run finished, so it leaves the workflow' );
 
     is data_for($run->id)->{user_id}, $session_user->id,
         'the authenticated user wins over the posted user_id';

@@ -10,7 +10,11 @@
 %# The active link is the page workflow being shown (the route's :workflow,
 %# or what a kept POST re-rendering its page names), so a new screen gets its
 %# highlight by being linked, not by remembering to set a key.
+%#
+%# A page asked for as an HTMX fragment is embedded in another page (the
+%# platform home's panels), which carries its own menu: no second nav there.
 % my $here = '/' . ( stash('workflow') // '' );
+% unless ( stash('_htmx_fragment') ) {
 <nav class="dashboard-nav" id="platform-nav" aria-label="Platform">
     <div class="dashboard-nav-brand"><strong>Platform</strong></div>
     <div class="dashboard-nav-links">
@@ -33,3 +37,4 @@
         % }
     </div>
 </nav>
+% }

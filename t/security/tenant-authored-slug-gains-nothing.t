@@ -164,6 +164,22 @@ subtest 'every audited page refuses every class' => sub {
     }
 };
 
+subtest 'tenant-authored platform-dashboard is refused' => sub {
+    ok exists $audited_slug{'platform-dashboard'}, 'the code list marks the platform home';
+    my ($row) = Registry::DAO::Workflow->find( $tdb, { slug => 'platform-dashboard' } );
+    $row //= author( 'platform-dashboard', [ landing => 'Registry::DAO::WorkflowSteps::Home' ] );
+    is $row->authored_by, $slug, 'a tenant-authored platform-dashboard row';
+    set_first_class( $row, 'Registry::DAO::WorkflowSteps::Home' );
+    # Claiming the tenant's admins as a home, with a menu, as the platform's row does.
+    $tdb->query( q{UPDATE workflow_steps SET metadata = ?::jsonb WHERE workflow_id = ? AND slug = ?},
+        { json => { home_for => ['admin'], home_rank => -1, menu => [ { slug => 'user-creation', label => 'People' } ] } },
+        $row->id, $row->first_step($tdb)->slug );
+    my $tx = $as_admin->ua->get( '/platform-dashboard' => $host );
+    refused_ok( $tx, 'platform-dashboard with Home' );
+    unlike $tx->res->body, qr/data-home|home-menu|data-home-panel/, 'none of the home';
+    is runs_of($row), 0, 'no run of it';
+};
+
 # Stores $content as the template $name in $schema, as an operator's edit or an old copy would.
 sub store_row ( $schema, $name, $content ) {
     my $q = $db->dbh->quote_identifier($schema);

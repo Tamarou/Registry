@@ -1,0 +1,25 @@
+%# ABOUTME: The family home's messages panel: the unread count and the parent's recent messages, each linking its page.
+%# ABOUTME: Always links /messages, the parent's inbox.
+<p data-messages-unread="<%= $unread_message_count %>">
+    <a class="btn btn-primary btn-sm" href="/messages">
+        Messages<%= $unread_message_count > 0 ? " ($unread_message_count unread)" : '' %>
+    </a>
+</p>
+% if (@$recent_messages) {
+<ul>
+    % for my $message (@$recent_messages) {
+    <li data-message-id="<%= $message->{id} %>">
+        <a href="/messages/<%= $message->{id} %>"><%= $message->{subject} %></a>
+        % if (!$message->{read_at}) {
+        <strong>(new)</strong>
+        % }
+        <br><span class="text-sm text-muted"><%= substr($message->{body}, 0, 60) %><%= length($message->{body}) > 60 ? '...' : '' %></span>
+        % if ($message->{sent_at}) {
+        <span class="text-xs text-muted"><%= DateTime->from_epoch(epoch => $message->{sent_at})->strftime('%b %d, %I:%M %p') %> UTC</span>
+        % }
+    </li>
+    % }
+</ul>
+% } else {
+<p class="text-muted">No recent messages</p>
+% }

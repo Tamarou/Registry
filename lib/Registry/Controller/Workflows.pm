@@ -286,6 +286,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # narrowed at all.
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
@@ -349,10 +350,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $next_step = $run->next_step($dao->db);
         unless ($next_step) {
             # If there's no next step but we have a step, we might be at the end already
-            if ($run->latest_step($dao->db)) {
-                $self->render(text => 'DONE', status => 201);
-                return;
-            }
+            return $self->_go_home if $run->latest_step($dao->db);
             
             die "Workflow (${\ $workflow->slug}) unable to process";
         }
@@ -425,6 +423,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        # A step answers _not_found for a request it has nothing for (an unknown section).
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
 
         # If the step returned a _section key, render that section's
@@ -463,9 +463,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run = $self->run() or return $self->reply->not_found;
 
         # if we're done, stop now
-        if ( $run->completed( $dao->db ) ) {
-            return $self->render( text => 'DONE', status => 201 );
-        }
+        return $self->_go_home if $run->completed( $dao->db );
 
         # we're not done so process the next step
         my ($step) = $run->next_step( $dao->db );
@@ -722,7 +720,18 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             return $self->redirect_to($url);
         }
 
-        return $self->render( text => 'DONE', status => 201 );
+        return $self->_go_home;
+    }
+
+    # A finished run with nowhere to return to sends its person home (home_url: their
+    # home, or / with none or nobody signed in), never anywhere the request names. An
+    # HTMX post is told with HX-Redirect, since it would follow a 302 and swap the
+    # whole home into the form's target.
+    method _go_home () {
+        my $home = $self->home_url;
+        return $self->redirect_to($home) unless $self->is_htmx_request;
+        $self->htmx->res->redirect($home);
+        return $self->rendered(204);
     }
 
     method get_outcome_definition {

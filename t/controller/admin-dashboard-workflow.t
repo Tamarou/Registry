@@ -121,13 +121,13 @@ subtest 'non-HTMX GET with section returns section content' => sub {
 # HTMX GET for different sections
 # ============================================================
 
-subtest 'HTMX sections: todays_events, waitlist, notifications, pending requests' => sub {
+subtest 'HTMX sections: waitlist, notifications, pending requests' => sub {
     my ($workflow) = $dao->find(Workflow => { slug => 'admin-dashboard' });
     my $run = $workflow->latest_run($dao->db);
     my $step = $run->latest_step($dao->db) || $workflow->first_step($dao->db);
     my $base = "/admin-dashboard/${\$run->id}/${\$step->slug}";
 
-    for my $section (qw(todays_events waitlist_management recent_notifications pending_requests)) {
+    for my $section (qw(waitlist_management recent_notifications pending_requests)) {
         $t->get_ok("$base?section=$section" => { 'HX-Request' => 'true' })
           ->status_is(200);
         $t->content_unlike(qr/<html/i, "$section returns fragment");
@@ -136,6 +136,57 @@ subtest 'HTMX sections: todays_events, waitlist, notifications, pending requests
     $t->get_ok("$base?section=pending_requests" => { 'HX-Request' => 'true' })
       ->content_like(qr/Queued Kid/, 'the queue names the child')
       ->content_like(qr{/entitlement-decision\?request_id=\Q${\$request->id}\E}, 'and links to the decision');
+};
+
+# Clients signed in as an admin and as staff, behind the real guards (no stubbed helpers).
+my $staff = Registry::DAO::User->create( $dao->db, {
+    name => 'Staff User', username => "dashboard_workflow_staff_$$",
+    email => "dashboard_workflow_staff_$$\@example.com", user_type => 'staff',
+} );
+join_tenant( $dao, $staff, 'staff' );
+my %guarded;
+for my $who ( [ admin => $admin ], [ staff => $staff ] ) {
+    my $client = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $client, $who->[1] );
+    $guarded{ $who->[0] } = $client;
+}
+
+# The step URL the dashboard $client is shown names for its sections; a known section
+# on it answers 200, so a refusal later is the section's, not the run's.
+sub step_url_for ( $role, $client ) {
+    $client->get_ok('/admin-dashboard')->status_is( 200, "$role: the dashboard renders through the real guard" );
+    my $section = $client->tx->res->dom->at('[hx-get*="?section="]');
+    my ($base) = ( $section ? $section->attr('hx-get') : '' ) =~ m{\A(/admin-dashboard/[^?]+)\?};
+    ok $base, "$role: the page names its run's step URL";
+    $client->get_ok( "$base?section=pending_requests" => { 'HX-Request' => 'true' } )
+      ->status_is( 200, "$role: a known section answers on the run" );
+    return $base;
+}
+
+# The step once listed every event on a date under ?section=todays_events, to staff as well as
+# admins. The home's events panel is /admin/dashboard/todays_events, which shows staff only their
+# own; the step's section is gone, so neither role reaches the unfiltered listing through it.
+subtest 'the step has no todays_events section, for staff or admin' => sub {
+    # Session 1 meets on 2027-06-07, taught by someone else: the listing would name it with its zone.
+    for my $role (qw( admin staff )) {
+        my $client = $guarded{$role};
+        my $base   = step_url_for( $role, $client );
+        $client->get_ok( "$base?section=todays_events&date=2027-06-07" => { 'HX-Request' => 'true' } )
+          ->status_is( 404, "$role: the step answers no todays_events section" )
+          ->content_unlike( qr{\(America/New_York\)}, "$role gets no event listing from the step" )
+          ->content_unlike( qr{\d+/\d+ enrolled}, "$role gets no event's enrolment from the step" );
+    }
+};
+
+subtest 'an unknown section under HTMX answers 404' => sub {
+    for my $role (qw( admin staff )) {
+        my $client = $guarded{$role};
+        my $base   = step_url_for( $role, $client );
+        $client->get_ok( "$base?section=no_such_section" => { 'HX-Request' => 'true' } )
+          ->status_is( 404, "$role: an unknown section is not found" )
+          ->element_exists_not( '[data-home]', 'no dashboard is swapped into the target' )
+          ->content_unlike( qr/data-home-panel/, 'nor any of its panels' );
+    }
 };
 
 done_testing;

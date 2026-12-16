@@ -1,4 +1,4 @@
-// ABOUTME: End-to-end browser tests for the parent dashboard: bookings, waitlist places, Drop and Transfer, unread messages.
+// ABOUTME: End-to-end browser tests for the family home's panels: bookings, waitlist places, Drop and Transfer, unread messages.
 // ABOUTME: Seeds PriceOps bookings (not the old enrollments) and checks another family's child never shows.
 
 const { test, expect } = require('./fixtures/base');
@@ -26,6 +26,8 @@ async function loginWithToken(page, token) {
   await page.waitForLoadState('networkidle');
 }
 
+// /parent/dashboard redirects to the parent's home: on the platform host, where these
+// families are, that is tenant-storefront at its own slug, with the panels loaded over HTMX.
 test.describe('Parent dashboard', () => {
   test('shows each child with its booking and its place in line', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDashboardData(testDB);
@@ -35,13 +37,16 @@ test.describe('Parent dashboard', () => {
 
     const body = registryPage.locator('body');
     await expect(body).not.toContainText('Internal Server Error');
-    await expect(body).toContainText(data.booked.child);
-    await expect(body).toContainText(data.booked.session);
-    await expect(body).toContainText(data.waiting.child);
-    await expect(body).toContainText(data.waiting.session);
-    await expect(body).toContainText('number 1 in line');
+    // The listing below the panels shows every session on sale, the stranger's
+    // included; what this family holds is the bookings panel's.
+    const bookings = registryPage.locator('[data-home-panel="bookings"]');
+    await expect(bookings).toContainText(data.booked.child);
+    await expect(bookings).toContainText(data.booked.session);
+    await expect(bookings).toContainText(data.waiting.child);
+    await expect(bookings).toContainText(data.waiting.session);
+    await expect(bookings).toContainText('number 1 in line');
     await expect(body).not.toContainText(data.stranger.child);
-    await expect(body).not.toContainText(data.stranger.session);
+    await expect(bookings).not.toContainText(data.stranger.session);
     await captureScreens(registryPage, 'parent-dashboard/children-bookings-waitlist', testInfo);
   });
 
@@ -68,8 +73,8 @@ test.describe('Parent dashboard', () => {
     await registryPage.goto('/parent/dashboard');
     await registryPage.waitForLoadState('networkidle');
 
-    // The dashboard's affordance is a link to /messages carrying the number unread.
-    const messagesLink = registryPage.locator('a[href="/messages"]').first();
+    // The messages panel's affordance is a link to /messages carrying the number unread.
+    const messagesLink = registryPage.locator('[data-home-panel="messages"] a[href="/messages"]').first();
     await expect(messagesLink, 'the dashboard links to messages').toBeVisible();
     await expect(messagesLink, 'and shows the unread count on it').toContainText('1 unread');
     await captureScreens(registryPage, 'parent-dashboard/unread-messages', testInfo);

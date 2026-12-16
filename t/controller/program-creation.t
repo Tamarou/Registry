@@ -179,7 +179,7 @@ subtest 'happy path: create a program through all steps' => sub {
     $t->post_ok(
         workflow_process_step_url($workflow, $run, $step5) =>
         form => {}
-    )->status_is(201);
+    )->status_is(302)->header_is( Location => '/platform-dashboard', 'the finished run sends the platform admin home' );
 
     ($run) = $dao->find(WorkflowRun => { id => $run->id });
     my $project = Registry::DAO::Project->find($dao->db, { id => $run->data->{created_project_id} });

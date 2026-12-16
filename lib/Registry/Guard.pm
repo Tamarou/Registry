@@ -59,8 +59,15 @@ our %GUARD = (
     admin              => sub ( $db, $r ) { has_role( $db, $r, 'admin' ) },
     admin_or_staff     => sub ( $db, $r ) { has_role( $db, $r, 'admin', 'staff' ) },
     parent_admin_staff => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff' ) },
+    # A family's own pages: their bookings and messages, which no one else's role reaches.
+    parent => sub ( $db, $r ) { has_role( $db, $r, 'parent' ) },
     # The roles Registry::Controller::Messages serves: a parent's inbox, staff's compose page.
     message_center => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff', 'instructor' ) },
+    # Who may see money: an admin, or staff granted finances (Registry::DAO::Tenant::can_see_finances).
+    finances => sub ( $db, $r ) {
+        has_role( $db, $r, 'admin', 'staff' )
+          && Registry::DAO::Tenant->can_see_finances( $db, $r->{tenant}, _user_id($r) ) ? 1 : 0;
+    },
     platform_admin      => \&is_platform_admin,
     operator            => \&is_operator,
     request_on_platform => \&request_on_platform,
@@ -94,6 +101,8 @@ our %PAGE_AUTHORITY = (
     ( map { ( "platform-fee-refund-exception/$_" => 'operator' ) } qw( find-payment confirm apply complete ) ),
     # The platform's own screens, each a page workflow keeping its old /platform route's guard.
     ( map { ( "platform-$_/index" => 'platform_admin' ) } qw( tenants runbook settings ) ),
+    # The platform admin's home.
+    'platform-dashboard/index' => 'platform_admin',
     ( map { ( "platform-$_/index" => 'operator' ) } qw( revenue usage ) ),
 );
 

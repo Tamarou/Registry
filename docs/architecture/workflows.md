@@ -52,6 +52,12 @@ A step has no `template:` key. Its page is the template named
 `<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
 `template import` links the step to its template row by that name.
 
+A step may carry `metadata`, a mapping that home resolution and background
+workflows read. It is stored in the step's `jsonb` column with its YAML types
+(numbers stay numbers, booleans stay booleans) and `to_yaml` emits it back; a
+step without it exports no `metadata` key. Metadata that is not a mapping is
+refused at import with a message naming the workflow and the step.
+
 ## Workflow Components
 
 ### Roles and the Public Mark
@@ -401,6 +407,15 @@ Workflow steps are connected in a linear sequence using the `depends_on` field. 
 - Get the first step of a workflow
 - Get the next step after a given step
 - Get the last step of a workflow
+
+When a run finishes, a continuation still redirects to its parent run. A run
+with no continuation redirects (302) to the person's home (`home_url`), or to
+`/` when they have no home the run gate admits or nobody is signed in. An HTMX
+post is answered with `HX-Redirect` to the same place instead, since HTMX would
+follow a 302 and swap the whole home into the form's target. Posting to a run
+that already finished answers the same way and changes nothing. The target is
+never read from the request (a `Referer`, `HX-Current-URL` or form field), and a
+finished run never answers `201 DONE`.
 
 ### Runs no person is waiting on
 

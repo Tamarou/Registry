@@ -144,9 +144,9 @@ TEMPLATE
     #
     # Every real workflow opens with a landing step, and the engine redirects
     # from it to the NEXT step. This fixture had one step which was also the
-    # first, so starting the run processed it and completed the workflow: POST
-    # returned 201 DONE and there was no form to submit to. Another rot the
-    # file could not report while it never ran.
+    # first, so starting the run processed it and completed the workflow: there
+    # was no form to submit to. Another rot the file could not report while it
+    # never ran.
     my $landing_step = Registry::DAO::WorkflowStep->create($dao->db, {
         workflow_id => $form_workflow->id,
         slug        => 'landing',
@@ -191,7 +191,7 @@ TEMPLATE
     $t->post_ok("/test-utf8-form/$run_id/input", form => {
         name => $utf8_name,
         description => $utf8_description,
-    })->status_is(201, 'Form submission successful');
+    })->status_is(302, 'Form submission successful')->header_is( Location => '/', 'nobody signed in, so the finished run goes to /' );
 
     # Verify data was stored correctly
     my $run = ($dao->find('WorkflowRun' => { id => $run_id }))[0];

@@ -104,6 +104,15 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     sub create ( $class, $db, $data ) {
         $data->{class} //= $class;
         Registry::DAO::WorkflowStep->refuse_unless_allowed( $data->{class} );
+
+        # metadata is a jsonb mapping. A hashref binds only through -json,
+        # and anything else would store a value no reader expects.
+        if ( defined( my $metadata = $data->{metadata} ) ) {
+            confess sprintf 'step %s: metadata must be a mapping',
+              $data->{slug} // '(unnamed)'
+              unless ref $metadata eq 'HASH';
+            $data = { %$data, metadata => { -json => $metadata } };
+        }
         $class->SUPER::create( $db, $data );
     }
 
@@ -199,6 +208,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         $json->{description} = $description if $description;
         $json->{label} = $label if $label;
         $json->{class} = $class if $class;
+        $json->{metadata} = _yaml_values($metadata) if %$metadata;
         
         # Get outcome definition information if it exists
         if ($outcome_definition_id) {
@@ -209,6 +219,17 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         }
         
         return $json;
+    }
+
+    # jsonb decodes true and false to JSON::PP::Boolean objects, which YAML
+    # dumps as tagged Perl objects; the file says true and false.
+    sub _yaml_values ($value) {
+        return { map { $_ => _yaml_values( $value->{$_} ) } keys %$value }
+          if ref $value eq 'HASH';
+        return [ map { _yaml_values($_) } @$value ] if ref $value eq 'ARRAY';
+        return $value ? builtin::true : builtin::false
+          if ref $value && $value isa JSON::PP::Boolean;
+        return $value;
     }
 
     method set_template ( $db, $template_id ) {
