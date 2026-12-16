@@ -581,7 +581,8 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
-    await expect(page).toHaveTitle(/Teacher Dashboard/);
+    // The teacher page is her home now: the admin and staff home.
+    await expect(page).toHaveTitle(/Admin Dashboard/);
     await captureScreens(page, 'teacher-dashboard/overview', testInfo);
 
     // -----------------------------------------------------------------------

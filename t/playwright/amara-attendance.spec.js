@@ -83,13 +83,15 @@ test.describe('Amara teacher attendance journey', () => {
       .toBeVisible({ timeout: 10000 });
   });
 
-  test('Amara sees the teacher dashboard', async ({ registryPage, testDB }, testInfo) => {
+  test('Amara lands on her home from the teacher page', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto('/teacher/');
 
-    // Dashboard renders with navigation and teacher-specific content
+    // The teacher page is the admin and staff home now, with her classes on it.
+    await expect(registryPage).toHaveURL(/\/admin-dashboard$/);
     await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
-    await expect(registryPage).toHaveTitle(/Teacher Dashboard/);
+    await expect(registryPage).toHaveTitle(/Admin Dashboard/);
+    await expect(registryPage.locator('#home-events')).toContainText('My Classes');
     await captureScreens(registryPage, 'teacher-dashboard/overview', testInfo);
   });
 
