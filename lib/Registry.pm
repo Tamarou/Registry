@@ -952,47 +952,75 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Helper: enforce who may run a workflow, as the current tenant's own
-        # row says: its roles, or the public mark. Shared by the /:workflow
-        # guard and by the callcc leg, which starts a run of a workflow the URL
-        # names in a different placeholder. Closed by default: a slug with no
-        # row in this tenant's schema (never registry's row instead), or a row
-        # with no roles and no public mark, is refused 403 for everyone.
-        # The public set stays open-ended without a list here: a workflow is
-        # reachable by anyone because its YAML carries the public mark
-        # (session-checkout does; it creates the visitor's account partway
-        # through, so even a login would be wrong).
-        # Then, whoever is asking, the instance must be able to run it: Workflow->can_run, one rule for
-        # every author (a disabled copy, a lapsed or spent right, no right at all refuse with the plan
-        # copy), and so is any lookup that errors. A request inside a run already started (a step URL) is
-        # not refused for the allowance its own start spent; a lapse still refuses it. Returns true when
-        # the request may proceed.
+        # The holding and the run right of may_start_workflow, as its answer.
+        my $may_run_here = sub ( $c, $workflow ) {
+            my $answer = eval {
+                my $registry = $c->dao('registry')->db;
+                my $tenant   = Registry::DAO::Tenant->find( $registry, { slug => $c->tenant } )
+                    or die "no tenant '@{[ $c->tenant // '' ]}'\n";
+                my $held = $workflow->requires_holding;
+                return [ 0, 'holding' ] if defined $held && !Registry::DAO::Tenant->holds( $registry, $tenant->id, $held );
+                my $user = $c->stash('current_user');
+                my ( $right, $why ) = Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
+                    tenant_id  => $tenant->id,
+                    user_id    => ref $user ? $user->{id} : undef,
+                    started_by => $c->started_by,
+                } );
+                $right ? [1] : [ 0, $why // 'no_right' ];
+            };
+            return $answer if $answer;
+            $c->app->log->error("run entitlement lookup for '@{[ $workflow->slug ]}' failed: $@");
+            return [ 0, 'no_right' ];
+        };
+
+        # May this request start a run of $slug? The fresh-start decision, asked without rendering, so
+        # the gate below and every menu entry ask the same thing. In list context (1), or (0, $why):
+        #   unknown         no row in this tenant's own schema (never registry's row instead), or a row
+        #                   with no roles and no public mark: closed by default;
+        #   role            the row's roles do not admit the requester's role here, and it is not public;
+        #   disabled        the tenant's copy is disabled;
+        #   holding         the row requires_holding a resource this request's tenant does not hold.
+        #                   Public does not bypass it;
+        #   no_right, allowance_spent
+        #                   Workflow->can_run refuses: no live right, or one whose allowance is spent.
+        # Any lookup that errors refuses as no_right. In scalar context, true or false. The answer is
+        # remembered per slug for the rest of this request only, in the stash.
+        $self->helper(
+            may_start_workflow => sub ( $c, $slug ) {
+                my $memo = $c->stash->{'registry.may_start_workflow'} //= {};
+                my $key  = $slug // '';
+                my $answer = $memo->{$key} //= do {
+                    my $workflow = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
+                    my $roles    = $workflow && $workflow->roles;
+                    !$workflow                                        ? [ 0, 'unknown' ]
+                      : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
+                      : !$workflow->public && !$c->has_role(@$roles)  ? [ 0, 'role' ]
+                      : $workflow->disabled_at                        ? [ 0, 'disabled' ]
+                      :                                                 $c->$may_run_here($workflow);
+                };
+                return wantarray ? @$answer : $answer->[0];
+            }
+        );
+
+        # The gate: may_start_workflow, rendering its refusal as each always has been. An unknown or
+        # closed workflow is 403 Forbidden for everyone; a role not admitted asks a signed-out visitor
+        # to sign in (require_auth) and refuses anyone else 403; a disabled copy, a missing holding, and
+        # a lapsed, spent or absent right answer 403 with the plan copy. Shared by the /:workflow routes
+        # and by the callcc leg, which starts a run of a workflow the URL names in a different
+        # placeholder. The public set stays open-ended without a list here: a workflow is reachable by
+        # anyone because its YAML carries the public mark (session-checkout does; it creates the
+        # visitor's account partway through, so even a login would be wrong). A request inside a run
+        # already started (a step URL, or a GET resuming one) is not refused for the allowance its own
+        # start spent; a lapse still refuses it. Returns true when the request may proceed.
         $self->helper(
             require_workflow_role => sub ( $c, $slug, %opt ) {
-                my $workflow = defined $slug && length $slug && $c->dao->find( 'Registry::DAO::Workflow', { slug => $slug } );
-                my $roles    = $workflow && $workflow->roles;
-                if ( $workflow && !$workflow->public ) {
-                    return 0 if $roles && @$roles && !$c->require_role(@$roles);
-                    undef $workflow unless $roles && @$roles;
+                my ( $ok, $why ) = $c->may_start_workflow($slug);
+                return 1 if $ok || ( $opt{continuing} && $why eq 'allowance_spent' );
+                return $c->render_forbidden if $why eq 'unknown';
+                if ( $why eq 'role' ) {
+                    return 0 unless $c->require_auth;
+                    return $c->render_forbidden;
                 }
-                return $c->render_forbidden unless $workflow;
-
-                my ( $right, $why ) = eval {
-                    my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } )
-                        or die "no tenant '@{[ $c->tenant // '' ]}'\n";
-                    my $user = $c->stash('current_user');
-                    my $started_by = $c->started_by;
-                    Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
-                        tenant_id  => $tenant->id,
-                        user_id    => ref $user ? $user->{id} : undef,
-                        started_by => $started_by,
-                    } );
-                };
-                if ( my $error = $@ ) {
-                    $c->app->log->error("run entitlement lookup for '@{[ $slug // '' ]}' failed: $error");
-                    ( $right, $why ) = ( undef, 'no_right' );
-                }
-                return 1 if $right || ( $opt{continuing} && ( $why // '' ) eq 'allowance_spent' );
                 $c->render_not_included;
                 return 0;
             }
