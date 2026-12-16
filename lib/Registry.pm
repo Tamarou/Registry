@@ -572,9 +572,23 @@ class Registry :isa(Mojolicious) {
         # it out. The request is marked here, in the outermost hook this app
         # registers (before the rate limiter's), and every hook that reads the
         # session skips a marked request.
+        #
+        # A file under public/, served to a GET or HEAD, is marked too. Its
+        # response would otherwise write back the session the request carried,
+        # and a request sent before sign-in and answered after it (the sign-in
+        # page's favicon, queued behind the sign-in POST) would put back the
+        # signed-out session over the one the sign-in just set.
+        my $static_file = sub ($c) {
+            my $req = $c->req;
+            return 0 unless $req->method eq 'GET' || $req->method eq 'HEAD';
+            my @parts = @{ $req->url->path->clone->canonicalize->parts };
+            return 0 if !@parts || $parts[0] eq '..';
+            return $c->app->static->file( join '/', @parts ) ? 1 : 0;
+        };
         $self->hook(
             around_dispatch => sub ( $next, $c ) {
-                $c->stash( 'registry.sessionless' => 1 ) if $c->req->url->path->to_route =~ m{\A/brand/logo/};
+                $c->stash( 'registry.sessionless' => 1 )
+                    if $c->req->url->path->to_route =~ m{\A/brand/logo/} || $c->$static_file;
                 $next->();
             }
         );
