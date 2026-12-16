@@ -31,6 +31,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
 
     sub table { 'workflows' }
 
+    # The first-step metadata keys that make a workflow a home (set_home, home_of).
+    our @HOME_KEYS = qw( home_for home_rank menu );
+
     # Every workflow in $schema (already quoted), as rows of id, slug,
     # first_step, roles and public (Registry::WorkflowDivergence).
     sub rows_in_schema ( $class, $db, $schema ) {
@@ -66,6 +69,80 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
                            THEN (s.metadata ->> 'home_rank')::numeric END NULLS LAST,
                       w.slug
         }, $role )->expand->hashes->map( sub { $class->new( $_->%* ) } )->to_array->@*;
+    }
+
+    # The home keys of $slug's first step's metadata (home_for, home_rank, menu, those present),
+    # in the schema $db is on; undef when the schema has no workflow $slug.
+    sub home_of ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{
+            SELECT COALESCE(s.metadata, '{}'::jsonb) AS metadata
+              FROM workflows w
+              LEFT JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+             WHERE w.slug = ?
+        }, $slug )->expand->hash or return;
+        my $metadata = ref $row->{metadata} eq 'HASH' ? $row->{metadata} : {};
+        return { map { exists $metadata->{$_} ? ( $_ => $metadata->{$_} ) : () } @HOME_KEYS };
+    }
+
+    # Make $slug, in the schema $db is on, the home $home describes: { home_for => [roles],
+    # home_rank => integer, menu => [ { slug, label, group? } ] }, home_for required. The home
+    # keys replace those on the first step's metadata, an omitted one removed; every other
+    # key stays. A menu entry names a workflow of this schema by slug, with a text label and
+    # an optional text group, and nothing else, so configuration arranges and never grants or
+    # injects markup. Refuses (dies) with the reason and writes nothing on any fault.
+    # Returns the first step's metadata as stored.
+    sub set_home ( $class, $db, $slug, $home ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $is_text = sub ($v) { defined $v && !ref $v && builtin::created_as_string($v) && $v =~ /\S/ };
+
+        die "home must be a mapping\n" unless ref $home eq 'HASH';
+        my %own = map { $_ => 1 } @HOME_KEYS;
+        $own{$_} or die "home takes no key: $_\n" for sort keys %$home;
+
+        my $roles = $home->{home_for};
+        die "home_for must be a list of roles\n" unless ref $roles eq 'ARRAY';
+        require Registry::DAO::User;
+        my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;
+        for my $role (@$roles) {
+            die sprintf "unknown role %s\n", $is_text->($role) ? $role : '(not text)' unless $is_text->($role) && $known{$role};
+        }
+
+        if ( exists $home->{home_rank} ) {
+            my $rank = $home->{home_rank};
+            die "home_rank must be an integer\n"
+              unless defined $rank && !ref $rank && builtin::created_as_number($rank) && $rank == int $rank;
+        }
+
+        if ( exists $home->{menu} ) {
+            my $menu = $home->{menu};
+            die "menu must be a list\n" unless ref $menu eq 'ARRAY';
+            my %entry_key = map { $_ => 1 } qw( slug label group );
+            for my $entry (@$menu) {
+                die "menu entry must be a mapping\n" unless ref $entry eq 'HASH';
+                $entry_key{$_} or die "menu entry takes no key: $_\n" for sort keys %$entry;
+                my $target = $entry->{slug};
+                die sprintf "menu entry is not a workflow slug: %s\n", $target // '(none)'
+                  unless defined $target && !ref $target && $target =~ /\A[a-z0-9][a-z0-9_-]*\z/;
+                die "menu entry $target: label must be text\n" unless $is_text->( $entry->{label} );
+                die "menu entry $target: group must be text\n"
+                  if exists $entry->{group} && !$is_text->( $entry->{group} );
+                $db->select( 'workflows', 'id', { slug => $target } )->rows
+                  or die "menu entry names no workflow here: $target\n";
+            }
+        }
+
+        # One statement: the step is written whole or not at all.
+        my $stored = $db->query( q{
+            UPDATE workflow_steps s
+               SET metadata = (CASE WHEN jsonb_typeof(s.metadata) = 'object' THEN s.metadata ELSE '{}'::jsonb END
+                               - 'home_for' - 'home_rank' - 'menu') || ?::jsonb
+              FROM workflows w
+             WHERE w.id = s.workflow_id AND s.slug = w.first_step AND w.slug = ?
+         RETURNING s.metadata
+        }, { json => { map { $_ => $home->{$_} } grep { exists $home->{$_} } @HOME_KEYS } }, $slug )->expand->hash;
+        die "no workflow here: $slug\n" unless $stored;
+        return $stored->{metadata};
     }
 
     sub create ( $class, $db, $data ) {
