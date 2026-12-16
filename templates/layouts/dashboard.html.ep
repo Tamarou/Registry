@@ -80,7 +80,7 @@
                 </a>
             <% } %>
             <% if ($role eq 'parent') { %>
-                <a href="/"
+                <a href="<%= home_url %>"
                    class="dashboard-nav-link<%= stash('active_nav') && stash('active_nav') eq 'parent' ? ' active' : '' %>">
                     My home
                 </a>

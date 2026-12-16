@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 
 use Test::More;
 use Test::Exception;
+use Mojo::DOM;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
@@ -627,6 +628,23 @@ subtest 'a platform parent lands on a family home that answers' => sub {
     cmp_ok $t->tx->res->code, '<', 400, "$url answers below 400 (@{[ $t->tx->res->code ]})";
     $t->element_exists( '[data-home="tenant-storefront"]', 'the family home' );
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'with every family panel';
+};
+
+subtest "the dashboard layout's family link resolves the home" => sub {
+    # A family member's link in the dashboard layout goes where their home is, not to a literal /.
+    my %cases = (
+        'a platform parent' => [ 'localhost',       $member{parent}, '/tenant-storefront' ],
+        "a tenant's parent" => [ "$slug.localhost", $parent_a,       '/' ],
+    );
+    for my $who ( sort keys %cases ) {
+        my ( $host, $user, $home ) = $cases{$who}->@*;
+        my $c = app_as()->app->build_controller;
+        $c->req->headers->host($host);
+        $c->stash( current_user => { id => $user->id, name => $user->name, role => 'parent' } );
+        my $html = $c->render_to_string( template => 'layouts/dashboard' );
+        my $link = Mojo::DOM->new("$html")->at('.dashboard-nav-links a');
+        is $link && $link->attr('href'), $home, "$who: My home links $home";
+    }
 };
 
 subtest 'every shipped home passes the home validator in every schema' => sub {
