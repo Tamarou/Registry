@@ -89,9 +89,46 @@ subtest 'a stale static response cannot sign the browser out' => sub {
     $t->get_ok( '/parent/dashboard/messages' => { %H, 'HX-Request' => 'true' } )->status_is( 200, 'still signed in' );
 };
 
+# Whether the last request $t made was marked sessionless: a hook on $t's app records the mark.
+sub marks ($t) {
+    my $marked;
+    $t->app->hook( after_dispatch => sub ($c) { $marked = $c->stash('registry.sessionless') ? 1 : 0 } );
+    return sub { $marked };
+}
+
+subtest 'a backslash path is not sessionless' => sub {
+    # Mojolicious::Static refuses a path holding a backslash even when a file answers to it,
+    # so the request reaches the routes, which read the session.
+    my $t      = client();
+    my $marked = marks($t);
+    my $static = $t->app->static;
+    $static->extra->{'css\\app.css'} = $static->file('css/app.css')->path;
+    ok $static->file('css\\app.css'), 'a file answers to the backslash name';
+    $t->get_ok( '/css%5Capp.css' => { %H, Cookie => session_cookie( $t, user_id => $member->{admin}->id ) } )
+      ->status_isnt( 200, 'the dispatcher serves no file' );
+    is $marked->(), 0, 'so the request is not marked sessionless';
+    ok defined set_cookie($t), 'and its session was read and written back';
+};
+
+subtest 'the static prefix is honoured' => sub {
+    my $t      = client();
+    my $marked = marks($t);
+    $t->app->static->prefix('/static');
+    my $cookie = session_cookie( $t, user_id => $member->{admin}->id );
+    $t->get_ok( '/static/css/app.css' => { %H, Cookie => $cookie } )->status_is( 200, 'a file under the prefix is served' );
+    is $marked->(), 1, 'marked sessionless';
+    ok !defined set_cookie($t), 'with no Set-Cookie' or diag set_cookie($t);
+    $t->get_ok( '/css/app.css' => { %H, Cookie => $cookie } )->status_isnt( 200, 'the bare path is not a static file' );
+    is $marked->(), 0, 'so it is not marked sessionless';
+};
+
 subtest 'a write to a static path is not sessionless' => sub {
-    my $t = client();
-    $t->post_ok( '/favicon.svg' => \%H )->status_isnt( 200, 'a POST is not served a file' );
+    my $t      = client();
+    my $marked = marks($t);
+    $t->post_ok( '/favicon.svg' => \%H )->status_is( 403, 'a tokenless POST is refused' )
+      ->content_is( 'CSRF token validation failed', 'by the CSRF check, which reads the session' );
+    is $marked->(), 0, 'the request is not marked sessionless';
+    ok defined set_cookie($t), 'and the session the check read is written back';
 };
 
 done_testing;

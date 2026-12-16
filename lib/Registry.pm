@@ -578,12 +578,24 @@ class Registry :isa(Mojolicious) {
         # and a request sent before sign-in and answered after it (the sign-in
         # page's favicon, queued behind the sign-in POST) would put back the
         # signed-out session over the one the sign-in just set.
+        #
+        # The predicate is Mojolicious::Static::dispatch and serve's rule, step for
+        # step, so it marks exactly the requests the static dispatcher answers: GET
+        # or HEAD, the stash's path when one is set, canonicalised, no leading ../
+        # and no backslash, under the static prefix when one is set, naming a file.
         my $static_file = sub ($c) {
             my $req = $c->req;
             return 0 unless $req->method eq 'GET' || $req->method eq 'HEAD';
-            my @parts = @{ $req->url->path->clone->canonicalize->parts };
-            return 0 if !@parts || $parts[0] eq '..';
-            return $c->app->static->file( join '/', @parts ) ? 1 : 0;
+            my $static = $c->app->static;
+            my $path   = $c->stash->{path} ? $req->url->path->new( $c->stash->{path} ) : $req->url->path->clone;
+            my @parts  = @{ $path->canonicalize->parts } or return 0;
+            my $rel    = join '/', @parts;
+            return 0 if $rel =~ m{\A\.\./|\\};
+            if ( my $prefix = $static->prefix ) {
+                $rel = "/$rel";
+                return 0 unless $rel =~ s{\A\Q$prefix\E/}{};
+            }
+            return $static->file($rel) ? 1 : 0;
         };
         $self->hook(
             around_dispatch => sub ( $next, $c ) {
