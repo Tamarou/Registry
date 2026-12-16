@@ -3107,6 +3107,11 @@ select, input, textarea { max-width: 100%; }
   cursor: pointer;
 }
 
+/* Hidden until nav-sheet.js runs: without script the menu is inline and needs no button */
+.shell-menu-button[hidden] {
+  display: none;
+}
+
 .shell-menu-button:hover,
 .shell-menu-button[aria-expanded="true"] {
   background: var(--color-primary-light);
@@ -3188,7 +3193,9 @@ select, input, textarea { max-width: 100%; }
   transform: rotate(180deg);
 }
 
-.shell-group > ul {
+/* Entry lists: in a group, or entries with no group straight under the nav */
+.shell-group > ul,
+.shell-sheet > nav > ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3300,6 +3307,11 @@ section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], 
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-1);
+  }
+
+  .shell-sheet > nav > ul {
+    display: flex;
+    flex-wrap: wrap;
   }
 
   .shell-group {

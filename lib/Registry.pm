@@ -1163,6 +1163,28 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # The signed-in viewer's home menu as the shell shows it: the `menu` of their home's
+        # (home_for) first step's metadata, read from this request's tenant on every request, keeping
+        # only the entries whose slug may_start_workflow admits, in order, each { slug, label, group? }.
+        # An entry that is not a mapping, names no plain slug, or has a label or group that is not text
+        # is dropped, so a hand-edited row can neither grant nor inject. [] with no home.
+        $self->helper(
+            home_menu => sub ($c) {
+                my $home = $c->home_for // return [];
+                my $meta = eval { Registry::DAO::Workflow->home_of( $c->dao->db, $home->slug ) };
+                $c->app->log->error("home menu lookup failed: $@") if $@;
+                my $menu = ref $meta && ref $meta->{menu} eq 'ARRAY' ? $meta->{menu} : [];
+                my $text = sub ($v) { defined $v && !ref $v && length $v };
+                return [ grep {
+                    ref $_ eq 'HASH'
+                      && $text->( $_->{slug} ) && $_->{slug} =~ /\A[a-z0-9][a-z0-9_-]*\z/
+                      && $text->( $_->{label} )
+                      && ( !defined $_->{group} || $text->( $_->{group} ) )
+                      && $c->may_start_workflow( $_->{slug} )
+                } @$menu ];
+            }
+        );
+
         $self->hook(
             before_server_start => sub ( $server, @ ) {
                 $self->import_schemas;

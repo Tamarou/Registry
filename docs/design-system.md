@@ -331,8 +331,8 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
     <a class="shell-brand" href="<viewer's home>" data-brand>
       <img class="brand-logo" ...> <span class="brand-name">Display name</span>
     </a>
-    <button class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet">Menu</button>
-    <dialog class="shell-sheet" id="shell-sheet">
+    <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
+    <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
       <nav aria-label="Main">
         <details class="shell-group">
           <summary>Group label</summary>
@@ -366,6 +366,33 @@ anywhere, so a long URL (the connected-apps connector URL) never widens the
 page. Inside workflow fieldsets (`section[data-component="workflow-content"]`),
 radio buttons and checkboxes keep their native size and sit inline beside
 their labels.
+
+Signed out, the bar holds the brand and a `.shell-link` to `/auth/login`
+("Sign in") in place of the button and the sheet.
+
+#### Using the shell
+
+`templates/layouts/app.html.ep` renders the anatomy above; a page takes it
+with `% layout 'app';`, a layout with `% extends 'layouts/app';`. Its
+interface:
+
+| Name | Kind | Effect |
+|------|------|--------|
+| `title` | stash | The page's name; `<title>` reads "title - display name" |
+| `data_layout` | stash | `body[data-layout]`, `app` unless set; a layout extending the shell names itself |
+| `enable_background_effects` | stash | The grid background and floating shapes behind the page |
+| `no_container` | stash | The page in a bare `<main>`, full width, for pages that set their own width (storefronts) |
+| `own_main` | stash | The page brings its own `<main>` (the workflow layout); the shell adds none |
+| `head` | content block | More `<head>`, after the stylesheets, the brand and the CSRF meta |
+| `javascript` | content block | Scripts at the end of `<body>` |
+
+The menu is `templates/layouts/_menu.html.ep`, which reads the `home_menu`
+helper. `public/js/components/nav-sheet.js` drives the sheet: it removes the
+server-rendered `open`, shows the Menu button, opens the sheet with
+`showModal()` and keeps `aria-expanded` in step, closes it on Escape, a
+backdrop click or an entry click, and returns focus to the button. From 768px
+it keeps one dropdown open at a time and closes it on Escape or a click
+elsewhere. Without script the sheet stays open and the menu renders inline.
 
 #### Breakpoints
 
