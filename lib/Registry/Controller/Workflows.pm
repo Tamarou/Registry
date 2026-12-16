@@ -419,11 +419,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
         $self->_drive_waiting($template_data);
 
-        # HTMX: render fragment (no layout) for partial page updates
-        if ($self->is_htmx_request) {
-            $self->stash(_htmx_fragment => 1);
-        }
-
         # If the step returned a _section key, render that section's
         # sub-template instead of the main step template.
         my $section = delete $template_data->{_section};
@@ -582,8 +577,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $validation_errors = $result->{_validation_errors} || $result->{errors};
         if ($validation_errors) {
             if ($self->is_htmx_request) {
-                # HTMX: re-render current step as fragment with errors
-                $self->stash(_htmx_fragment => 1);
+                # HTMX: re-render current step (a fragment) with errors
                 my $workflow_slug = $self->param('workflow');
                 my $step_slug    = $self->param('step');
                 my $template_data = $step->prepare_template_data($dao->db, $run);
@@ -627,11 +621,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 $result->{errors} || $self->flash('validation_errors') || []
             );
             my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-            # HTMX: render fragment (no layout), no URL push for stay
-            if ($self->is_htmx_request) {
-                $self->stash(_htmx_fragment => 1);
-            }
 
             return $self->render(
                 template          => $workflow_slug . '/' . $step_slug,
@@ -683,8 +672,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             my $next_url = $self->url_for( step => $next->slug );
 
             if ($self->is_htmx_request) {
-                # HTMX: render next step as fragment, push URL
-                $self->stash(_htmx_fragment => 1);
+                # HTMX: render next step (a fragment), push URL
                 $self->htmx->res->push_url($next_url);
                 my $workflow_slug = $self->param('workflow');
                 my $template_data = $next->prepare_template_data($dao->db, $run);

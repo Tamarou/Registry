@@ -196,13 +196,28 @@ class Registry :isa(Mojolicious) {
             return $ep_handler->( $renderer, $c, $output, $options );
         } );
 
-        # Wrap the layout helper so templates' `% layout 'foo'` becomes a
-        # no-op when the controller sets _htmx_fragment in the stash.
-        my $original_layout = $self->renderer->helpers->{layout};
-        $self->renderer->helpers->{layout} = sub ($c, @args) {
-            return if $c->stash('_htmx_fragment');
-            $original_layout->($c, @args);
-        };
+        # An HTMX request answers with the page's body alone, for every page:
+        # HX-Request: true marks it, unless the request is boosted or restores
+        # history, which swap the answer in for the whole document.
+        $self->hook( before_dispatch => sub ($c) {
+            $c->stash( _htmx_fragment => 1 )
+                if $c->is_htmx_request
+                && !$c->htmx->req->boosted
+                && !$c->htmx->req->history_restore_request;
+        } );
+
+        # A fragment skips the page's wrapper, whichever way the template names
+        # it (`% layout 'foo'` or `% extends 'layouts/foo'`); the stash values
+        # given alongside (title and the like) are still set.
+        for my $name (qw( layout extends )) {
+            my $original = $self->renderer->helpers->{$name};
+            $self->renderer->helpers->{$name} = sub ( $c, @args ) {
+                return $original->( $c, @args ) unless @args && $c->stash('_htmx_fragment');
+                my ( undef, @values ) = @args;
+                $c->stash(@values) if @values;
+                return;
+            };
+        }
 
         # Register background jobs
         Registry::Job::AttendanceCheck->register($self);
