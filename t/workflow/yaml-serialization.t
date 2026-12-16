@@ -1,6 +1,6 @@
 use 5.42.0;
 use lib          qw(lib t/lib);
-use experimental qw(defer);
+use experimental qw(defer builtin);
 use Test::More import => [qw( done_testing ok is like is_deeply fail note subtest)];
 defer { done_testing };
 
@@ -117,6 +117,84 @@ subtest 'exporting a public workflow keeps the public mark' => sub {
         YAML
     my $exported = Load( $workflow->to_yaml( $dao->db ) );
     ok $exported->{public}, 'the export carries public: true';
+};
+
+# A YAML step's `metadata` survives export: home resolution and background
+# workflows declare it in the file, and an export that dropped it would
+# lose them.
+subtest 'round trip keeps step metadata' => sub {
+    my $input = <<~'YAML';
+        name: Metadata Round Trip
+        slug: metadata-round-trip
+        description: step metadata survives export
+        steps:
+          - slug: landing
+            description: the landing step
+            class: Registry::DAO::WorkflowStep
+            metadata:
+              home_for:
+                - admin
+                - staff
+              home_rank: 10
+          - slug: plain
+            description: a step with no metadata
+            class: Registry::DAO::WorkflowStep
+        YAML
+    my $workflow = Registry::DAO::Workflow->from_yaml( $dao, $input );
+    my $output   = Load( $workflow->to_yaml( $dao->db ) );
+    delete $output->{first_step};
+    is_deeply $output, Load($input), 'the export matches the file';
+    ok !exists $output->{steps}[1]{metadata},
+      'a step with no metadata gains no key';
+};
+
+subtest 'metadata keeps its types' => sub {
+    my $input = <<~'YAML';
+        name: Metadata Types
+        slug: metadata-types
+        description: metadata keeps numbers, booleans and unicode
+        steps:
+          - slug: nine
+            description: ranked nine
+            class: Registry::DAO::WorkflowStep
+            metadata:
+              home_rank: 9
+              pinned: true
+              hidden: false
+              label: "Caf\u00e9 \u2615 tenant"
+          - slug: ten
+            description: ranked ten
+            class: Registry::DAO::WorkflowStep
+            metadata:
+              home_rank: 10
+        YAML
+    my $workflow = Registry::DAO::Workflow->from_yaml( $dao, $input );
+
+    my $types = $dao->db->query(
+        q{SELECT jsonb_typeof(metadata->'home_rank') AS rank,
+                 jsonb_typeof(metadata->'pinned') AS pinned
+            FROM workflow_steps
+           WHERE workflow_id = ? AND slug = 'nine'}, $workflow->id
+    )->hash;
+    is $types->{rank},   'number',  'home_rank is a jsonb number';
+    is $types->{pinned}, 'boolean', 'pinned is a jsonb boolean';
+
+    my $order = $dao->db->query(
+        q{SELECT slug FROM workflow_steps
+           WHERE workflow_id = ? ORDER BY metadata->'home_rank'}, $workflow->id
+    )->arrays->map( sub { $_->[0] } )->to_array;
+    is_deeply $order, [qw(nine ten)], '9 sorts before 10';
+
+    my $output = Load( $workflow->to_yaml( $dao->db ) );
+    my $meta   = $output->{steps}[0]{metadata};
+    is $meta->{home_rank}, 9, 'the rank exports as 9';
+    ok builtin::is_bool( $meta->{pinned} ) && $meta->{pinned},
+      'pinned exports as a YAML true';
+    ok builtin::is_bool( $meta->{hidden} ) && !$meta->{hidden},
+      'hidden exports as a YAML false';
+    is $meta->{label}, "Caf\x{e9} \x{2615} tenant", 'the unicode label round-trips';
+    delete $output->{first_step};
+    is_deeply $output, Load($input), 'the export matches the file';
 };
 
 {

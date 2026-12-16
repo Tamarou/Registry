@@ -278,6 +278,15 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
               or die "$data->{slug}: requires_holding names no resource: $held\n";
         }
 
+        # A step's metadata is a mapping (WorkflowStep->create stores it as a
+        # jsonb object); refused here, where the workflow can be named.
+        for my $step (@$steps) {
+            next unless defined $step->{metadata};
+            die sprintf "%s: step %s: metadata must be a mapping\n",
+              $data->{slug}, $step->{slug} // '(unnamed)'
+              unless ref $step->{metadata} eq 'HASH';
+        }
+
         if ( my $workflow =
             $db->find( 'Registry::DAO::Workflow', { slug => $data->{slug} } ) )
         {

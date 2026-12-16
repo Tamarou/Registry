@@ -52,6 +52,12 @@ A step has no `template:` key. Its page is the template named
 `<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
 `template import` links the step to its template row by that name.
 
+A step may carry `metadata`, a mapping that home resolution and background
+workflows read. It is stored in the step's `jsonb` column with its YAML types
+(numbers stay numbers, booleans stay booleans) and `to_yaml` emits it back; a
+step without it exports no `metadata` key. Metadata that is not a mapping is
+refused at import with a message naming the workflow and the step.
+
 ## Workflow Components
 
 ### Roles and the Public Mark
