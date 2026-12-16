@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: The default homes render their listed menus, each entry the run gate admits and no other, for their own roles only.
-# ABOUTME: platform-dashboard for the platform admin; admin-dashboard for a tenant's admin and staff, with its panels, Settings and messages.
+# ABOUTME: platform-dashboard for the platform admin; admin-dashboard for admin and staff; the storefront at / for the family, with its panels.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -14,10 +14,14 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::OperatorRight qw( revoke_operator restore_operator );
 use Test::Registry::SoloVersion qw( accept_solo );
-use Test::Registry::Sessions qw( make_session );
+use Test::Registry::Sessions qw( make_session session_offer book_child );
+use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
+use Registry::DAO::Family;
+use Registry::DAO::Workflow;
+use Registry::Controller::ParentDashboard;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -367,6 +371,248 @@ subtest 'teacher redirect never grants admin home' => sub {
     my $anon = app_as();
     tenant_get( $anon, '/teacher/' )->status_is( 302, 'anonymous is sent to sign in' )
       ->header_like( Location => qr{/auth/login\z} );
+};
+
+# ---- The family's home: the storefront at / ----
+
+# The family home's menu, listed here rather than read from its metadata (D8). Each entry's bare
+# GET answers below 400 for a parent (measured; G12): refund and change open on the parent's own
+# chooser. Students see those their rows admit.
+my @PARENT_MENU  = qw( /session-checkout /in-studio-booking /entitlement-change /entitlement-refund );
+my @STUDENT_MENU = qw( /session-checkout /in-studio-booking );
+
+# The family panels, each the fragment route that serves it.
+my @FAMILY_PANELS = qw(
+    /parent/dashboard/bookings /parent/dashboard/upcoming_events /parent/dashboard/recent_attendance
+    /waitlist/status /parent/dashboard/messages
+);
+my $FAMILY_HX = qr{hx-get="(?:/parent/dashboard|/waitlist/status|/messages)};
+
+# Two families on the tenant, each with a child booked, and a third family on another tenant.
+my $parent_a = $on_tenant{parent};
+my $parent_b = Registry::DAO::User->create( $db,
+    { username => 'dh_t_parent_b', name => 'Bailey Otherfamily', user_type => 'parent', email => 'b@dh-tenant.test' } );
+$tenant->add_user( $db, $parent_b, 0, 'parent' );
+$db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $parent_b->id );
+
+my $family_session = make_session( $tdb, name => 'Clay Week' );
+my $family_offer   = session_offer( $tdb, $family_session );
+my %kid;
+for my $who ( [ a => $parent_a, 'Ada Homechild' ], [ b => $parent_b, 'Bea Otherchild' ] ) {
+    my ( $key, $payer, $name ) = @$who;
+    my $child = Registry::DAO::Family->add_child( $tdb, $payer->id,
+        { child_name => $name, birth_date => '2017-01-01', grade => '4', medical_info => {}, emergency_contact => { name => 'P', phone => '555' } } );
+    $kid{$key} = { name => $name, booking => book_child( $tdb, $family_session, $family_offer, $payer->id, $child->id ) };
+}
+
+my $other_slug   = 'dh_other';
+my $other_tenant = Registry::DAO::Tenant->provision( $db, { name => 'DH Other', slug => $other_slug, users => [] } );
+accept_solo( $db, $other_tenant );
+my $parent_c = Registry::DAO::User->create( $db,
+    { username => 'dh_o_parent', name => 'Casey Elsewhere', user_type => 'parent', email => 'c@dh-other.test' } );
+$other_tenant->add_user( $db, $parent_c, 0, 'parent' );
+$db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $other_slug, $parent_c->id );
+my $odb = Registry::DAO->new( url => $test_db->uri, schema => $other_slug )->db;
+{
+    my $session = make_session( $odb, name => 'Elsewhere Week' );
+    my $child   = Registry::DAO::Family->add_child( $odb, $parent_c->id,
+        { child_name => 'Cy Elsewhere', birth_date => '2017-01-01', grade => '4', medical_info => {}, emergency_contact => { name => 'P', phone => '555' } } );
+    book_child( $odb, $session, session_offer( $odb, $session ), $parent_c->id, $child->id );
+}
+my $other_host = { Host => "$other_slug.localhost" };
+
+sub family_names_unlike ( $t, $what, @names ) {
+    @names = ( 'Ada Homechild', 'Bea Otherchild', 'Cy Elsewhere', 'Bailey Otherfamily', 'Casey Elsewhere', 'Tenant Parent' )
+        unless @names;
+    $t->content_unlike( qr/\Q$_\E/, "$what: no $_" ) for @names;
+}
+
+subtest 'parent and student resolve the storefront at / as home' => sub {
+    for my $role (qw( parent student )) {
+        my $c = app_as()->app->build_controller;
+        $c->req->headers->host("$slug.localhost");
+        my $requester = { user => { id => $on_tenant{$role}->id }, role => $role, tenant => $slug };
+        my $home = $c->home_for($requester);
+        is $home && $home->slug, 'tenant-storefront', "$role: home is tenant-storefront";
+        is $c->home_url($requester), '/', "$role: at /";
+    }
+};
+
+subtest 'parent home shows every family panel' => sub {
+    my $t = app_as($parent_a);
+    tenant_get( $t, '/' )->status_is(200)
+      ->element_exists( '[data-home="tenant-storefront"]', 'the family home' )
+      ->element_exists( '#home-menu', 'with the shared home menu' )
+      ->element_exists( '#program-catalog', 'above the listing' );
+    is_deeply menu_hrefs($t), \@PARENT_MENU, 'parent: exactly the listed entries, in order';
+    is_deeply panel_urls($t), \@FAMILY_PANELS, 'parent: bookings, events, attendance, waitlist and messages';
+    $t->element_exists( 'a[href="/messages"]', 'the messages panel links /messages' );
+
+    for my $url (@FAMILY_PANELS) {
+        tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 200, "$url answers" )
+          ->content_unlike( qr/<html|<head/i, "$url: a fragment, without the layout" );
+    }
+    tenant_get( $t, '/parent/dashboard/bookings', 'HX-Request' => 'true' )
+      ->content_like( qr/Ada Homechild/, "the bookings panel lists the family's child" )
+      ->content_like( qr/Clay Week/,     'and the booking' )
+      ->element_exists( qq{a[href="/entitlement-change?entitlement_id=@{[ $kid{a}{booking}->id ]}"]}, 'with Transfer on its row' )
+      ->element_exists( qq{a[href="/entitlement-refund?entitlement_id=@{[ $kid{a}{booking}->id ]}"]}, 'and Drop' );
+
+    # /waitlist/status stays a route: a fragment for HX-Request, the full page without, never a redirect.
+    tenant_get( $t, '/waitlist/status', 'HX-Request' => 'true' )->status_is( 200, '/waitlist/status is no redirect' )
+      ->content_unlike( qr/<html/i, 'and answers HX-Request with a fragment' );
+    ok !$t->tx->res->headers->location, 'sending nobody anywhere';
+    tenant_get( $t, '/waitlist/status' )->status_is( 200, 'its full page still answers' )->content_like( qr/<html/i );
+
+    for my $url ( @PARENT_MENU, '/messages' ) {
+        my $p = app_as($parent_a);
+        tenant_get( $p, $url );
+        cmp_ok $p->tx->res->code, '<', 400, "parent: $url answers below 400 (@{[ $p->tx->res->code ]})";
+    }
+};
+
+subtest 'student home menu is exact' => sub {
+    my $t = app_as( $on_tenant{student} );
+    tenant_get( $t, '/' )->status_is(200)->element_exists('[data-home="tenant-storefront"]');
+    is_deeply menu_hrefs($t), \@STUDENT_MENU, 'student: exactly the entries that admit students, in order';
+    for my $url (@STUDENT_MENU) {
+        my $s = app_as( $on_tenant{student} );
+        tenant_get( $s, $url );
+        cmp_ok $s->tx->res->code, '<', 400, "student: $url answers below 400 (@{[ $s->tx->res->code ]})";
+    }
+};
+
+subtest 'anonymous sees no family panel' => sub {
+    my $t = app_as();
+    tenant_get( $t, '/' )->status_is( 200, 'the storefront renders as today' )
+      ->element_exists( '#program-catalog', 'with its listing' )
+      ->element_exists_not( '[data-home="tenant-storefront"]', 'and no family home' )
+      ->element_exists_not( '#home-menu', 'no menu' )
+      ->element_exists_not( '[data-home-panel]', 'no panel' )
+      ->content_unlike( $FAMILY_HX, 'no hx-get to a family panel' );
+    family_names_unlike( $t, 'anonymous' );
+};
+
+subtest 'admin sees no family panels' => sub {
+    for my $user ( $morgan, $sam ) {
+        my $t = app_as($user);
+        tenant_get( $t, '/' )->status_is(200)
+          ->element_exists( '#program-catalog', 'the listing' )
+          ->element_exists_not( '[data-home-panel]', 'and no family panel' )
+          ->element_exists_not( '#home-menu', 'no family menu' )
+          ->content_unlike( $FAMILY_HX, 'no hx-get to a family panel' );
+        family_names_unlike( $t, $user->username );
+    }
+};
+
+subtest 'parent dashboard redirects home' => sub {
+    my $t = app_as($parent_a);
+    tenant_get( $t, '/parent/dashboard' )->status_is( 302, 'the old dashboard redirects' )
+      ->header_is( Location => '/', 'to the family home' );
+    app_as()->get_ok( '/parent/dashboard' => $tenant_host )->status_is( 302, 'anonymous is sent to sign in' )
+      ->header_like( Location => qr{/auth/login\z} );
+};
+
+subtest 'bookings fragment refuses non-family' => sub {
+    my $anon = app_as();
+    tenant_get( $anon, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is( 302, 'anonymous is sent to sign in' )
+      ->header_like( Location => qr{/auth/login\z} );
+    family_names_unlike( $anon, 'anonymous' );
+    for my $user ( $morgan, $sam ) {
+        my $t = app_as($user);
+        tenant_get( $t, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is( 403, $user->username . ' is refused' );
+        family_names_unlike( $t, $user->username );
+        $t->content_unlike( qr/Clay Week/, $user->username . ': no booking' );
+    }
+};
+
+subtest 'bookings stay with their family' => sub {
+    my $a = app_as($parent_a);
+    tenant_get( $a, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is(200)
+      ->content_like( qr/Ada Homechild/, "parent A sees their own child" );
+    family_names_unlike( $a, 'parent A', 'Bea Otherchild', 'Cy Elsewhere' );
+    $a->element_exists_not( qq{[data-booking="@{[ $kid{b}{booking}->id ]}"]}, "and not B's booking" );
+
+    my $b = app_as($parent_b);
+    tenant_get( $b, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is(200)
+      ->content_like( qr/Bea Otherchild/, 'parent B sees their own child' );
+    family_names_unlike( $b, 'parent B', 'Ada Homechild', 'Cy Elsewhere' );
+
+    my $c = app_as($parent_c);
+    $c->get_ok( '/parent/dashboard/bookings' => { %$other_host, 'HX-Request' => 'true' } )->status_is(200)
+      ->content_like( qr/Cy Elsewhere/, "the other tenant's parent sees their own child" );
+    family_names_unlike( $c, 'parent C', 'Ada Homechild', 'Bea Otherchild' );
+};
+
+subtest 'booking actions refuse other families' => sub {
+    my $theirs = $kid{b}{booking}->id;
+    my $requests = sub { $tdb->query( 'SELECT count(*) FROM entitlement_requests WHERE entitlement_id = ?', $theirs )->array->[0] };
+    my $state    = sub { $tdb->query( 'SELECT state FROM entitlements WHERE id = ?', $theirs )->array->[0] };
+    my ( $before_requests, $before_state ) = ( $requests->(), $state->() );
+
+    for my $action ( [ 'entitlement-refund', 'refund_entitlement_id' ], [ 'entitlement-change', 'change_entitlement_id' ] ) {
+        my ( $wf, $key ) = @$action;
+        my $t = app_as($parent_a);
+        tenant_get( $t, "/$wf?entitlement_id=$theirs" );
+        cmp_ok $t->tx->res->code, '<', 500, "$wf on B's booking answers without an error";
+        my $run = Registry::DAO::Workflow->find( $tdb, { slug => $wf } )->latest_run($tdb);
+        isnt $run && $run->data->{$key}, $theirs, "$wf: the run is not positioned on B's booking";
+        family_names_unlike( $t, "$wf as parent A", 'Bea Otherchild' );
+    }
+
+    # A pay link is Stripe's, read for the asker's own past-due invoices only.
+    my $owed = instalment_checkout( $tdb, parent => $parent_b->id, slug => $slug );
+    $owed->{entitlement}->mark_past_due( $tdb, 'in_dh_b_owed' );
+    is_deeply Registry::DAO::Family->past_due_invoice_ids( $tdb, $parent_a->id ), [], "B's invoice is never asked for on A's behalf";
+    my $t = app_as($parent_a);
+    tenant_get( $t, "/parent/dashboard/bookings?entitlement_id=$theirs&invoice_id=in_dh_b_owed", 'HX-Request' => 'true' )->status_is(200)
+      ->content_unlike( qr/payment has been missed|in_dh_b_owed/, "A's panel shows nothing of B's missed payment" );
+    family_names_unlike( $t, 'parent A', 'Bea Otherchild', 'Instalment child' );
+
+    is $requests->(), $before_requests, "no request was opened on B's booking";
+    is $state->(),    $before_state,    "and B's booking is unchanged";
+};
+
+subtest 'bookings render without stripe' => sub {
+    my $owed = instalment_checkout( $tdb, parent => $parent_a->id, slug => $slug );
+    $owed->{entitlement}->mark_past_due( $tdb, 'in_dh_a_owed' );
+    local $Registry::Controller::ParentDashboard::PAY_LINK_WAIT = 1;
+
+    {
+        # No Stripe at all: the client cannot be built.
+        local $ENV{STRIPE_SECRET_KEY};
+        my $t = app_as($parent_a);
+        tenant_get( $t, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is( 200, 'renders without a Stripe key' )
+          ->content_like( qr/payment has been missed/, 'the missed payment is shown' )
+          ->content_unlike( qr/Pay now/, 'without "Pay now"' )
+          ->content_like( qr/pay link in the email/, 'pointing at the email' );
+    }
+
+    # A connected account Stripe cannot be asked about from here: the lookup fails or outlasts the wait.
+    $db->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_dhunreachable' WHERE slug = ?}, $slug );
+    my $t = app_as($parent_a);
+    tenant_get( $t, '/parent/dashboard/bookings', 'HX-Request' => 'true' )->status_is( 200, 'renders with Stripe unreachable' )
+      ->content_like( qr/payment has been missed/, 'the missed payment is shown' )
+      ->content_unlike( qr/Pay now/, 'without "Pay now"' );
+    $db->query( q{UPDATE registry.tenants SET stripe_connect_account_id = NULL WHERE slug = ?}, $slug );
+};
+
+subtest 'a platform parent lands on a family home that answers' => sub {
+    # On the platform host / serves registry-storefront, so the platform's tenant-storefront home
+    # (registry's row, which new tenants copy) is not at /: home_url names its own slug.
+    my $c = app_as()->app->build_controller;
+    $c->req->headers->host('localhost');
+    my $requester = { user => { id => $member{parent}->id }, role => 'parent', tenant => 'registry' };
+    my $home = $c->home_for($requester);
+    is $home && $home->slug, 'tenant-storefront', 'the platform parent resolves tenant-storefront';
+    my $url = $c->home_url($requester);
+    is $url, '/tenant-storefront', 'at its own slug, not /, which serves registry-storefront';
+
+    my $t = app_as( $member{parent} );
+    $t->get_ok($url);
+    cmp_ok $t->tx->res->code, '<', 400, "$url answers below 400 (@{[ $t->tx->res->code ]})";
+    $t->element_exists( '[data-home="tenant-storefront"]', 'the family home' );
+    is_deeply panel_urls($t), \@FAMILY_PANELS, 'with every family panel';
 };
 
 done_testing;

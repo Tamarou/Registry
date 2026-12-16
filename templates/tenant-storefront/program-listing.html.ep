@@ -1,3 +1,5 @@
+%# ABOUTME: The tenant storefront: the program listing anyone sees, and for a signed-in parent or student the family home above it.
+%# ABOUTME: The family's menu and panels (bookings, events, attendance, waitlist, messages) load from their fragment routes.
 % layout 'default';
 % title 'Programs';
 % stash no_container => 1, enable_background_effects => 1;
@@ -6,6 +8,42 @@
   <nav class="landing-nav">
     <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
   </nav>
+
+  %# The family home: its menu for a parent or student, and a parent's panels,
+  %# each fetched from the route that serves it. Nobody else sees any of it.
+  % if (has_role('parent', 'student')) {
+  <section class="landing-features" data-home="tenant-storefront" style="padding: var(--space-6) var(--space-4);">
+    <div class="landing-features-container">
+      %= include 'home/_menu'
+      % if (has_role('parent')) {
+      %# The default layout loads no HTMX; the panels need it.
+      % content_for head => begin
+      <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
+      % end
+      <div class="landing-features-grid" id="family-panels">
+        % for my $panel (
+        %     [ bookings          => 'My bookings',       '/parent/dashboard/bookings' ],
+        %     [ upcoming_events   => 'Upcoming events',   '/parent/dashboard/upcoming_events' ],
+        %     [ recent_attendance => 'Recent attendance', '/parent/dashboard/recent_attendance' ],
+        %     [ waitlist          => 'Waitlist',          '/waitlist/status' ],
+        %     [ messages          => 'Messages',          '/parent/dashboard/messages' ],
+        % ) {
+        %     my ( $name, $title, $url ) = @$panel;
+        <article class="card p-4" id="family-<%= $name %>">
+          <h2><%= $title %></h2>
+          <div data-home-panel="<%= $name %>" hx-get="<%= $url %>" hx-trigger="load, refresh" hx-swap="innerHTML">
+            <p class="text-muted">Loading…</p>
+          </div>
+          % if ($name eq 'messages') {
+          <p><a href="/messages">All messages</a></p>
+          % }
+        </article>
+        % }
+      </div>
+      % }
+    </div>
+  </section>
+  % }
 
   <!-- Filter bar: plain form (GET) with HTMX progressive enhancement -->
   <section class="landing-features" style="padding: var(--space-6) var(--space-4);">

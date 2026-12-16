@@ -695,7 +695,7 @@ subtest 'the teacher marks an absence and staff book the make-up' => sub {
 subtest 'the parent and admin dashboards show it all, the storefront lists what is on sale' => sub {
     # Pat's dashboard: each child's place as it now stands.
     my $pt = client($parent);
-    $pt->get_ok( '/parent/dashboard' => \%SACP )->status_is(200);
+    $pt->get_ok( '/parent/dashboard/bookings' => \%SACP )->status_is(200);
     my $dom  = $pt->tx->res->dom;
     my $text = sub ($selector) { my $n = $dom->at($selector); $n ? $n->all_text =~ s/\s+/ /gr : '' };
     like $text->( '[data-booking="' . $e_ada->id . '"]' ), qr/Camp week 1.*refunded/, 'Ada, who dropped, shows as refunded';
@@ -708,8 +708,8 @@ subtest 'the parent and admin dashboards show it all, the storefront lists what 
     like $text->( '[data-waitlist="' . $cy_entry->id . '"]' ), qr/A place is being held for Cy/, 'Cy shows his held seat';
     my $dee_text = $text->( '[data-booking="' . $e_dee->id . '"]' );
     like $dee_text, qr/After-school term.*absent/, "Dee's term shows her absence";
-    like $dom->at('.container')->all_text =~ s/\s+/ /gr, qr/Make-up wheel/, 'and the make-up class she is booked into';
-    like $dom->at('.container')->all_text =~ s/\s+/ /gr, qr/Waitlist Entries\s*1/, 'one child on the waitlist';
+    like $dom->all_text =~ s/\s+/ /gr, qr/Make-up wheel/, 'and the make-up class she is booked into';
+    like $dom->all_text =~ s/\s+/ /gr, qr/Waitlist Entries\s*1/, 'one child on the waitlist';
 
     # Victoria's dashboards.
     my $admin = client($victoria);
@@ -837,8 +837,8 @@ subtest 'another tenant sees none of it' => sub {
     ok $fall->on_sale($sdb), 'and the fall term is still on sale';
 
     my $pat = client($parent);
-    $pat->get_ok( '/parent/dashboard' => \%OTHER );
-    isnt $pat->tx->res->code, 200, "SACP's parent is not let in to the other tenant's dashboard";
+    $pat->get_ok( '/parent/dashboard/bookings' => \%OTHER );
+    isnt $pat->tx->res->code, 200, "SACP's parent is not let in to the other tenant's bookings";
     unlike $pat->tx->res->body, qr/Camp week|\bBen\b/, 'and sees none of her children there';
 };
 

@@ -108,7 +108,16 @@ subtest 'Unauthenticated access to upcoming events is rejected' => sub {
 
 subtest 'Authenticated parent can load the dashboard' => sub {
     $t->get_ok('/parent/dashboard')
-      ->status_is(200, 'Parent dashboard returns 200');
+      ->status_is(302, 'The old dashboard redirects to the family home');
+    # Nancy is a parent on the platform host, where / serves registry-storefront,
+    # so her family home is tenant-storefront at its own slug.
+    my $home = $t->tx->res->headers->location;
+    is $home, '/tenant-storefront', 'which is the storefront at its own slug';
+    $t->get_ok($home)
+      ->status_is(200, 'The family home returns 200')
+      ->element_exists('[data-home-panel="bookings"]', 'with the bookings panel');
+    $t->get_ok('/parent/dashboard/bookings')
+      ->status_is(200, 'Bookings panel returns 200');
 };
 
 subtest 'Authenticated parent can load upcoming events endpoint' => sub {
@@ -128,7 +137,7 @@ subtest 'Authenticated parent can load unread messages count' => sub {
 };
 
 subtest 'The dashboard shows the booking and its days' => sub {
-    $t->get_ok('/parent/dashboard')->status_is(200)
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like( qr/Fall 2025 Drama/, 'the session is on the dashboard' )
       ->content_like( qr/Mia Schedule/, 'under the child' );
     $t->get_ok('/parent/dashboard/upcoming_events?days=7')->status_is(200)
@@ -154,7 +163,7 @@ subtest 'Another family never appears' => sub {
     my $other = Registry::DAO::User->create( $db->db, { username => 'nancy.other', name => 'Other', email => 'nancy.other@family.example', user_type => 'parent' } );
     my $kid   = Registry::DAO::FamilyMember->create( $db->db, { family_id => $other->id, child_name => 'Zed Other', birth_date => '2015-01-01', grade => '4th' } );
     book_child( $db->db, $session, session_offer( $db->db, $session ), $other->id, $kid->id );
-    $t->get_ok('/parent/dashboard')->status_is(200)->content_unlike( qr/Zed Other/, 'the other family\'s child is not shown' );
+    $t->get_ok('/parent/dashboard/bookings')->status_is(200)->content_unlike( qr/Zed Other/, 'the other family\'s child is not shown' );
 };
 
 done_testing;

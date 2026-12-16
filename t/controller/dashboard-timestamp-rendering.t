@@ -91,8 +91,8 @@ subtest 'admin waitlist_management renders an offered entry (expires_at)' => sub
 join_tenant( $dao, $parent );
 authenticate_as($tp, $parent);
 
-subtest 'parent dashboard renders recent message (sent_at)' => sub {
-    $tp->get_ok('/parent/dashboard')
+subtest 'parent messages panel renders recent message (sent_at)' => sub {
+    $tp->get_ok('/parent/dashboard/messages')
       ->status_is(200)
       ->content_like(qr/Timestamp Notice/, 'shows the sent message');
 };
@@ -113,8 +113,8 @@ my $hold     = Registry::PriceOps::Hold->place( $db, {
 Registry::DAO::WaitlistEntry->join( $db, { resource_id => $queue->id, family_member_id => $child->id, payer_user_id => $parent->id } )
     ->offer( $db, $hold->id, $run );
 
-subtest 'parent dashboard renders a booking\'s days and an offer\'s deadline in the location\'s zone' => sub {
-    $tp->get_ok('/parent/dashboard')->status_is(200)
+subtest 'parent bookings panel renders a booking\'s days and an offer\'s deadline in the location\'s zone' => sub {
+    $tp->get_ok('/parent/dashboard/bookings')->status_is(200)
       ->content_like(qr/Auckland Booking/, 'shows the booking')
       ->content_like(qr/2027-06-07 to 2027-06-08/, 'its days are Auckland\'s, not the 6th UTC')
       ->content_like(qr/Auckland Queue/, 'shows the offered place')

@@ -1403,10 +1403,16 @@ class Registry :isa(Mojolicious) {
         $teacher->get('/attendance/:event_id')->to('teacher_dashboard#attendance')->name('teacher_attendance');
         $teacher->post('/attendance/:event_id')->to('teacher_dashboard#mark_attendance')->name('teacher_mark_attendance');
 
-        # Parent Dashboard routes: requires parent role
+        # The family's panels, which the family home (the storefront at /) embeds.
+        # The dashboard page itself is the viewer's home now, so it redirects there.
         # Must be declared before workflow routes to avoid conflicts
         my $parent = $r->under('/parent')->to( cb => guarded('parent_admin_staff') );
-        $parent->get('/dashboard')->to('parent_dashboard#index')->name('parent_dashboard');
+        $parent->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('parent_dashboard');
+        # A family's own bookings and messages: a parent's alone.
+        $parent->under('/dashboard/bookings')->to( cb => guarded('parent') )
+          ->get('/')->to('parent_dashboard#bookings')->name('parent_dashboard_bookings');
+        $parent->under('/dashboard/messages')->to( cb => guarded('parent') )
+          ->get('/')->to('parent_dashboard#messages')->name('parent_dashboard_messages');
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
         $parent->get('/dashboard/unread_messages_count')->to('parent_dashboard#unread_messages_count')->name('parent_dashboard_unread_messages_count');

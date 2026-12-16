@@ -1,4 +1,4 @@
-# ABOUTME: Controller for parent-facing dashboard pages and family management endpoints
+# ABOUTME: The family home's panels: bookings, upcoming events, recent attendance and messages, each an HTMX fragment.
 # ABOUTME: Route-level authentication is handled by under() guards in Registry.pm
 use 5.42.0;
 use utf8;
@@ -7,23 +7,36 @@ use Object::Pad;
 use Mojo::Promise;
 
 class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
-    # Seconds the dashboard waits for Stripe's pay links before showing the page without them.
+    # Seconds the bookings panel waits for Stripe's pay links before showing the panel without them.
     our $PAY_LINK_WAIT = 3;
 
-
-    # Main parent dashboard. A past due booking's pay link is Stripe's, asked
-    # for without blocking the event loop; with none past due nothing is asked.
-    method index {
+    # The bookings panel of the family home: each child's bookings and waiting
+    # places. A past due booking's pay link is Stripe's, asked for without
+    # blocking the event loop; with none past due nothing is asked.
+    method bookings {
         my $user = $self->stash('current_user');
         my $db   = $self->dao($self->stash('tenant'))->db;
 
         require Registry::DAO::Family;
         my $owed = Registry::DAO::Family->past_due_invoice_ids($db, $user->{id});
-        return $self->_show($db, $user->{id}, {}) unless @$owed;
+        return $self->_bookings($db, $user->{id}, {}) unless @$owed;
 
         $self->render_later;
-        $self->_pay_links_p($owed)->then(sub ($urls) { $self->_show($db, $user->{id}, $urls) })
+        $self->_pay_links_p($owed)->then(sub ($urls) { $self->_bookings($db, $user->{id}, $urls) })
             ->catch(sub ($err) { $self->reply->exception($err) });
+    }
+
+    # The messages panel of the family home: the unread count and recent messages.
+    method messages {
+        my $user = $self->stash('current_user');
+        my $db   = $self->dao($self->stash('tenant'))->db;
+
+        require Registry::DAO::Message;
+        $self->stash(
+            recent_messages      => Registry::DAO::Message->get_recent_for_parent($db, $user->{id}, 5),
+            unread_message_count => Registry::DAO::Message->get_unread_count($db, $user->{id}),
+        );
+        $self->render(template => 'parent_dashboard/messages', layout => undef);
     }
 
     # Get upcoming events calendar (HTMX endpoint)
@@ -65,9 +78,10 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
 
     # Private helper methods
 
-    method _show ($db, $parent_id, $pay_links) {
-        $self->stash(%{ $self->_get_dashboard_data($db, $parent_id, $pay_links) });
-        $self->render(template => 'parent_dashboard/index');
+    method _bookings ($db, $parent_id, $pay_links) {
+        require Registry::DAO::Family;
+        $self->stash(%{ Registry::DAO::Family->dashboard($db, $parent_id, $pay_links) });
+        $self->render(template => 'parent_dashboard/bookings', layout => undef);
     }
 
     # A promise of { invoice id => pay link } for the invoices Stripe still
@@ -81,7 +95,7 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
             or return Mojo::Promise->resolve({});
         return __PACKAGE__->links_within( $PAY_LINK_WAIT,
             { map { $_ => $stripe->retrieve_invoice_async($_) } @$invoice_ids },
-            sub ( $id, $err ) { $self->app->log->warn("parent dashboard: invoice $id not read: $err") } );
+            sub ( $id, $err ) { $self->app->log->warn("bookings panel: invoice $id not read: $err") } );
     }
 
     # A promise of { invoice id => pay link } from $lookups, { invoice id => promise of Stripe's
@@ -99,20 +113,5 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
         } keys %$lookups;
         return Mojo::Promise->race( Mojo::Promise->all(@settled), Mojo::Promise->timer($wait) )
             ->then( sub { +{%links} } );
-    }
-
-    # Get all dashboard data
-    method _get_dashboard_data ($db, $parent_id, $pay_links = {}) {
-        require Registry::DAO::Family;
-        require Registry::DAO::Event;
-        require Registry::DAO::Message;
-
-        return {
-            %{ Registry::DAO::Family->dashboard($db, $parent_id, $pay_links) },
-            upcoming_events => Registry::DAO::Event->get_upcoming_for_parent($db, $parent_id, 7),
-            recent_attendance => Registry::DAO::Family->recent_attendance($db, $parent_id, 5),
-            recent_messages => Registry::DAO::Message->get_recent_for_parent($db, $parent_id, 5),
-            unread_message_count => Registry::DAO::Message->get_unread_count($db, $parent_id),
-        };
     }
 }

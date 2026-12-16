@@ -1,5 +1,5 @@
 %# ABOUTME: The marks most recently taken for a parent's bookings, present or absent, in each location's own time.
-%# ABOUTME: Rendered inline on the dashboard and by its HTMX recent-attendance endpoint.
+%# ABOUTME: Rendered by its HTMX endpoint as a panel of the family home.
 % if (@$recent_attendance) {
 <ul>
     % for my $record (@$recent_attendance) {

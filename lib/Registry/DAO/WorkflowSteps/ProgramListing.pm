@@ -1,5 +1,5 @@
 # ABOUTME: Workflow step listing the programs whose sessions are on sale, with the price anyone can get.
-# ABOUTME: Powers the tenant storefront from session resources and their current offer versions.
+# ABOUTME: Powers the tenant storefront, the family's home, from session resources and their current offer versions.
 use 5.42.0;
 use utf8;
 
@@ -158,7 +158,12 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
             map { { slug => $_->slug, name => $_->name } } grep { defined } values %program_types ];
 
+        # The family home's menu, from this step's metadata, for home/_menu
+        # (which asks the run gate of each entry).
+        my $menu = $self->metadata->{menu};
+
         return {
+            menu                 => ref $menu eq 'ARRAY' ? $menu : [],
             programs             => \@sorted,
             grouped_programs     => \%grouped,
             filter_locations     => $filter_locations,
