@@ -1,0 +1,320 @@
+#!/usr/bin/env perl
+# ABOUTME: shell-precheck stops the deploy on every edited template copy that names a layout the shell removes or uses an app.css section 13 class.
+# ABOUTME: Seeds edited, skipped, unstamped and other-stamp copies across tenant schemas; a clean database deploys and nothing changes.
+use 5.42.0;
+use lib qw(lib t/lib);
+use Test::More;
+use App::Sqitch;
+use Test::Registry::Postgres;
+use Mojo::File qw( path tempfile );
+use Mojo::Pg;
+use experimental 'signatures';
+
+my $CHANGE = 'shell-precheck';
+my $sqitch = App::Sqitch->new();
+
+my $pg = test_postgresql() or die $Test::PostgreSQL::errstr;
+$sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
+my $db = Mojo::Pg->new( $pg->uri )->db;
+
+# Registry's templates as the old layouts have them: most name a layout the shell
+# removes and some use section 13's utility classes. Unedited copies of these are
+# what refresh_tenant_copies moves onto the shell, so they are no edit.
+my %TEMPLATE = (
+    'admin-dashboard/dashboard-overview' => <<~'EP',
+        % layout 'dashboard';
+        % title 'Dashboard';
+        <section class="dashboard-grid">
+          <div class="d-flex justify-between mb-4"><h1>Overview</h1></div>
+        </section>
+        EP
+    'teacher/attendance' => <<~'EP',
+        % layout 'teacher', title => 'Attendance';
+        <div class="attendance-list"><%= include 'teacher/_roster' %></div>
+        EP
+    'tenant-storefront/program-listing' => <<~'EP',
+        % layout 'default';
+        <div class="card"><h1>Programs</h1></div>
+        EP
+    'messages/index' => <<~'EP',
+        % layout 'default';
+        <ul class="message-list"></ul>
+        EP
+    'session-checkout/payment' => <<~'EP',
+        % extends 'layouts/workflow';
+        <form class="workflow-form">pay</form>
+        EP
+);
+
+my @TENANTS = qw( sp_north sp_south sp_east );
+
+sub tenant ($slug) {
+    $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES (?, ?)}, "Tenant $slug", $slug );
+    $db->query( q{SELECT registry.clone_schema(?)}, $slug );
+}
+
+# A template row stamped as imported from $content, holding $content: an unedited copy.
+# Registry's migrations already seed the storefront's template, which this replaces.
+sub template ( $schema, $name, $content = $TEMPLATE{$name} ) {
+    $db->query( qq{INSERT INTO "$schema".templates (name, slug, content, metadata)
+                   VALUES (?, ?, ?, jsonb_build_object('imported_sha256', encode(sha256(convert_to(?, 'UTF8')), 'hex')))
+                   ON CONFLICT (name) DO UPDATE SET content = excluded.content, metadata = excluded.metadata},
+        $name, $name =~ s{/}{_}gr, $content, $content );
+}
+
+# An edit leaves the import stamp naming the content it replaced.
+sub edit_template ( $schema, $name, $content ) {
+    $db->query( qq{UPDATE "$schema".templates SET content = ? WHERE name = ?}, $content, $name );
+}
+
+sub set_metadata ( $schema, $name, $json ) {
+    $db->query( qq{UPDATE "$schema".templates SET metadata = ?::jsonb WHERE name = ?}, $json, $name );
+}
+
+sub restore_template ( $schema, $name ) { template( $schema, $name ) }
+
+# Every row of templates in every schema the test made, and registry's.
+sub snapshot () {
+    my %rows;
+    for my $s ( @{ $db->query( q{SELECT nspname FROM pg_namespace WHERE nspname = 'registry' OR nspname LIKE 'sp\_%'
+                                 ORDER BY nspname} )->arrays } ) {
+        my $schema = $s->[0];
+        next unless $db->query( 'SELECT to_regclass(?)', qq{"$schema".templates} )->array->[0];
+        $rows{"$schema.templates"} = $db->query( qq{SELECT coalesce(json_agg(t ORDER BY t.id), '[]')::text FROM "$schema".templates t} )
+            ->array->[0];
+    }
+    return \%rows;
+}
+
+sub deployed () {
+    $db->query( q{SELECT count(*) FROM sqitch.changes WHERE change = ? AND project = 'registry'}, $CHANGE )->array->[0];
+}
+
+# Runs a sqitch command with its output captured: stderr is where psql prints
+# NOTICEs and errors, and stdout carries sqitch's own "not ok" on a failed
+# verify, which would otherwise read as TAP. Returns ( ok, output ).
+sub sqitch_captured (@args) {
+    my $file = tempfile;
+    open my $out, '>&', \*STDOUT or die $!;
+    open my $err, '>&', \*STDERR or die $!;
+    open STDOUT, '>', "$file" or die $!;
+    open STDERR, '>&', \*STDOUT or die $!;
+    my $ok    = eval { $sqitch->run( 'sqitch', @args ); 1 };
+    my $error = $@;
+    open STDOUT, '>&', $out or die $!;
+    open STDERR, '>&', $err or die $!;
+    return ( $ok, $file->slurp . ( $ok ? '' : "$error" ) );
+}
+
+sub deploy () { sqitch_captured( 'deploy', '-t', $pg->uri, '--to', $CHANGE ) }
+sub revert () { sqitch_captured( 'revert', '-y', '-t', $pg->uri, '--to', "$CHANGE^" ) }
+
+# Asserts a deploy stops, naming $row (schema.template) in its one raise, and leaves nothing behind.
+sub stops_naming ( $row, $why ) {
+    my $snap = snapshot();
+    my ( $ok, $out ) = deploy();
+    ok !$ok, 'stops the deploy';
+    like $out, qr/ERROR:.*shell-precheck:.*\Q$row\E \Q$why\E/, "naming $row $why";
+    ok !deployed(), 'the change is not recorded';
+    is_deeply snapshot(), $snap, 'no row changed in any schema';
+    return $out;
+}
+
+# ---- A realistic database: several tenants, each with its own history ----
+
+template( 'registry', $_ ) for sort keys %TEMPLATE;
+tenant($_) for @TENANTS, 'sp_none';
+for my $t (@TENANTS) { template( $t, $_ ) for sort keys %TEMPLATE }
+
+# Skipped: an edit that already left the old layout, keeping the stamp of what it replaced.
+edit_template( 'sp_north', 'tenant-storefront/program-listing', <<~'EP' );
+    % extends 'layouts/workflow';
+    <div class="card"><h1>Our programs</h1></div>
+    EP
+
+# Skipped: an edit of a template that names no removed layout and no section 13 class.
+edit_template( 'sp_north', 'session-checkout/payment', qq{% extends 'layouts/workflow';\n<form class="workflow-form">our pay</form>\n} );
+
+# Stale: an unedited copy of an older registry version, stamped as such; refresh moves it.
+template( 'sp_south', 'admin-dashboard/dashboard-overview', qq{% layout 'dashboard';\n<div class="d-flex"><h1>Old dashboard</h1></div>\n} );
+
+# The tenant's own template, which registry has no row for, on the workflow layout.
+template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome">Hello</p>\n} );
+set_metadata( 'sp_south', 'sp-south/welcome', undef );
+
+# Skipped: an unstamped edit (stamping predates it) off the old layout.
+edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n<ul class="message-list compact"></ul>\n} );
+set_metadata( 'sp_east', 'messages/index', undef );
+
+# An unstamped copy identical to registry's that uses no removed layout: nothing to name.
+set_metadata( 'sp_east', 'session-checkout/payment', undef );
+
+# A tenant whose schema has no tables, and sp_none's cloned schema with its templates table gone.
+$db->query( q{INSERT INTO registry.tenants (name, slug) VALUES ('Bare', 'sp_bare')} );
+$db->query( q{CREATE SCHEMA sp_bare} );
+$db->query( q{DROP TABLE sp_none.templates CASCADE} );
+
+my $before = snapshot();
+my ( $ok, $out ) = deploy();
+
+subtest 'a clean database deploys' => sub {
+    ok $ok, 'deploys' or diag $out;
+    ok deployed(), 'and the change is recorded';
+    unlike $out, qr/shell-precheck:/, 'reporting nothing';
+    is_deeply snapshot(), $before, 'having changed no row';
+    my ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $CHANGE, '--to', $CHANGE );
+    ok $vok, 'which verifies' or diag $vout;
+};
+
+subtest 'schemas without templates deploy' => sub {
+    ok $ok, 'with a schema lacking every table and one lacking templates' or diag $out;
+    unlike $out, qr/sp_(?:bare|none)/, 'neither is named';
+};
+
+subtest 'an unedited copy does not stop the deploy' => sub {
+    ok $ok, 'stamped copies, a stale stamped copy and skipped edits deploy' or diag $out;
+    unlike $out, qr/sp_south\.admin-dashboard/, 'the stale copy, which refresh moves, is not named';
+    unlike $out, qr/sp_north\.(?:tenant-storefront|session-checkout)/, 'nor an edit off the old layout';
+};
+
+subtest 'revert changes no data' => sub {
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'reverts' or diag $rout;
+    ok !deployed(), 'the change is no longer recorded';
+    is_deeply snapshot(), $before, 'every row is as it was';
+};
+
+subtest 'an unstamped copy identical to registry\'s deploys with a NOTICE naming it' => sub {
+    # refresh_tenant_copies moves only a copy whose stamp matches its content, so
+    # these would keep the old layout once registry's moves to the shell.
+    set_metadata( 'sp_south', 'teacher/attendance', undef );
+    set_metadata( 'sp_north', 'messages/index', '{"imported_sha256": null}' );
+    set_metadata( 'sp_east', 'admin-dashboard/dashboard-overview', '{"imported_sha256": "stale"}' );
+    my $snap = snapshot();
+    my ( $dok, $dout ) = deploy();
+    ok $dok, 'deploys: the copies are no edit' or diag $dout;
+    like $dout,
+        qr/NOTICE:.*shell-precheck: sp_south\.teacher\/attendance uses layout 'teacher' and is unstamped, so no refresh will move it onto the shell; run `registry template import sp_south teacher\/attendance` to stamp this copy alone \(a bare `registry template import sp_south` would also overwrite every unstamped copy in sp_south that differs from its file\)/,
+        'an unstamped copy gets the named import';
+    like $dout, qr/shell-precheck: sp_north\.messages\/index uses layout 'default' and is unstamped.*`registry template import sp_north messages\/index`/,
+        'a JSON null stamp is advised like an absent one';
+    like $dout,
+        qr/shell-precheck: sp_east\.admin-dashboard\/dashboard-overview uses layout 'dashboard'; classes d-flex, justify-between, mb-4 and has a stamp naming other content, so no refresh will move it onto the shell; remove its imported_sha256, then run `registry template import sp_east admin-dashboard\/dashboard-overview` to stamp this copy alone/,
+        'a copy whose stamp names other content has the stamp removed first';
+    unlike $dout, qr/sp_east\.session-checkout/, 'an unstamped copy on no removed layout is not named';
+    unlike $dout, qr/shell-precheck: registry\./, 'nor registry';
+    my @named = $dout =~ /shell-precheck: (\S+)/g;
+    is scalar @named, 3, 'naming exactly the three copies';
+    is_deeply snapshot(), $snap, 'having changed no row';
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'reverts' or diag $rout;
+    restore_template( 'sp_south', 'teacher/attendance' );
+    restore_template( 'sp_north', 'messages/index' );
+    restore_template( 'sp_east',  'admin-dashboard/dashboard-overview' );
+};
+
+subtest 'an edited copy naming layout \'dashboard\' stops the deploy' => sub {
+    edit_template( 'sp_north', 'admin-dashboard/dashboard-overview', qq{% layout 'dashboard';\n<h1>Our overview</h1>\n} );
+    my $dout = stops_naming( 'sp_north.admin-dashboard/dashboard-overview', q{(layout 'dashboard')} );
+    unlike $dout, qr/sp_(?:south|east)\.admin-dashboard/, 'and no unedited copy';
+    restore_template( 'sp_north', 'admin-dashboard/dashboard-overview' );
+};
+
+subtest 'an edited copy using a section 13 class stops the deploy' => sub {
+    edit_template( 'sp_north', 'tenant-storefront/program-listing', <<~'EP' );
+        % extends 'layouts/workflow';
+        <div class="card text-center"><h1>Our programs</h1></div>
+        <p class='lead sr-only'>Programs</p>
+        EP
+    stops_naming( 'sp_north.tenant-storefront/program-listing', q{(classes sr-only, text-center)} );
+    edit_template( 'sp_north', 'tenant-storefront/program-listing', <<~'EP' );
+        % extends 'layouts/workflow';
+        <%= link_to 'Programs' => '/programs', class => 'btn d-inline-block' %>
+        <script>document.querySelector('.card').classList.toggle('d-none')</script>
+        EP
+    stops_naming( 'sp_north.tenant-storefront/program-listing', q{(classes d-inline-block, d-none)} );
+    edit_template( 'sp_north', 'tenant-storefront/program-listing', qq{% extends 'layouts/workflow';\n<div class="card"><h1>Our programs</h1></div>\n} );
+};
+
+subtest 'catches layout spelling variants' => sub {
+    for my $variant (
+        [ qq{% layout "dashboard";\n}                     => 'dashboard' ],
+        [ qq{% layout('teacher');\n}                      => 'teacher' ],
+        [ qq{% extends 'layouts/default';\n}              => 'default' ],
+        [ qq{% extends "layouts/dashboard";\n}            => 'dashboard' ],
+        [ qq{% layout  'teacher', title => 'Roster';\n}   => 'teacher' ],
+        [ qq{% stash layout => 'default';\n}              => 'default' ],
+    ) {
+        my ( $line, $layout ) = @$variant;
+        edit_template( 'sp_east', 'messages/index', qq{$line<ul class="message-list compact"></ul>\n} );
+        subtest $line =~ s/\n//r => sub { stops_naming( 'sp_east.messages/index', "(layout '$layout')" ) };
+    }
+    edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n<ul class="message-list compact"></ul>\n} );
+};
+
+subtest 'no substring false positives' => sub {
+    edit_template( 'sp_east', 'messages/index', <<~'EP' );
+        % extends 'layouts/workflow';
+        % my $layout = 'default';
+        % layout 'dashboard-wide';
+        <body data-layout="dashboard">
+        <ul class="message-list mb-30 text-center-wide my-d-flex sr-only-focusable p-10"></ul>
+        <p>Rows use d-flex and mb-4 in the old layout.</p>
+        EP
+    my $snap = snapshot();
+    my ( $dok, $dout ) = deploy();
+    ok $dok, 'deploys' or diag $dout;
+    unlike $dout, qr/shell-precheck:/, 'naming nothing';
+    is_deeply snapshot(), $snap, 'having changed no row';
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'reverts' or diag $rout;
+    edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n<ul class="message-list compact"></ul>\n} );
+};
+
+subtest 'every section 13 class is caught' => sub {
+    my $css = path('public/css/app.css')->slurp;
+    my ($section) = $css =~ /^\s*13\. UTILITY CLASSES\b(.*?)^\s*14\. STATE CLASSES\b/ms;
+    my %class = map { $_ => 1 } $section =~ /^\.([A-Za-z0-9_-]+)/mg;
+    my @classes = sort keys %class;
+    cmp_ok scalar @classes, '>', 50, 'section 13 is found';
+    edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome @classes">Hello</p>\n} );
+    stops_naming( 'sp_south.sp-south/welcome', '(classes ' . join( ', ', @classes ) . ')' );
+    edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome">Hello</p>\n} );
+};
+
+subtest 'names every offending row' => sub {
+    # registry's own row, edited after its import: import leaves it, so it keeps the layout.
+    edit_template( 'registry', 'teacher/attendance', qq{% layout 'teacher';\n<div class="attendance-list">edited</div>\n} );
+    edit_template( 'sp_north', 'admin-dashboard/dashboard-overview', qq{% layout 'dashboard';\n<h1>Our overview</h1>\n} );
+    edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome d-none">Hello</p>\n} );
+    $db->query( q{UPDATE sp_east.templates SET content = ?, metadata = '{"imported_sha256": "stale"}' WHERE name = 'teacher/attendance'},
+        qq{% layout 'teacher';\n<div class="attendance-list mt-2">ours</div>\n} );
+    my $snap = snapshot();
+    my ( $dok, $dout ) = deploy();
+    ok !$dok, 'stops the deploy';
+    like $dout, qr/\Q$_\E/, "naming $_"
+        for q{registry.teacher/attendance (layout 'teacher')}, q{sp_north.admin-dashboard/dashboard-overview (layout 'dashboard')},
+        q{sp_south.sp-south/welcome (classes d-none)}, q{sp_east.teacher/attendance (layout 'teacher'; classes mt-2)};
+    like $dout, qr/shell-precheck: 4 edited template copies/, 'counting four';
+    my @raises = $dout =~ /ERROR:.*shell-precheck/g;
+    is scalar @raises, 1, 'in one raise';
+    unlike $dout, qr/sp_(?:south|east)\.admin-dashboard|sp_north\.(?:tenant-storefront|session-checkout)|sp_east\.messages/,
+        'and no unedited copy or skipped edit';
+    ok !deployed(), 'the change is not recorded';
+    is_deeply snapshot(), $snap, 'no row changed in any schema';
+};
+
+subtest 'restored copies deploy' => sub {
+    restore_template( 'registry', 'teacher/attendance' );
+    restore_template( 'sp_north', 'admin-dashboard/dashboard-overview' );
+    restore_template( 'sp_east',  'teacher/attendance' );
+    edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome">Hello</p>\n} );
+    my ( $dok, $dout ) = deploy();
+    ok $dok, 'deploys' or diag $dout;
+    unlike $dout, qr/shell-precheck:/, 'reporting nothing';
+    ok deployed(), 'and the change is recorded';
+    my ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $CHANGE, '--to', $CHANGE );
+    ok $vok, 'which verifies' or diag $vout;
+};
+
+done_testing;

@@ -111,6 +111,7 @@ my @CHANGES = qw(
     admin-dashboard-home
     storefront-family-home
     homes-precheck-remedy
+    shell-precheck
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten

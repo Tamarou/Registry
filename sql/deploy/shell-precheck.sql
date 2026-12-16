@@ -1,0 +1,117 @@
+-- ABOUTME: Before the shell removes layouts/dashboard, default and teacher and app.css section 13, stop the deploy on every edited template copy that uses them.
+-- ABOUTME: Names in NOTICEs each unedited copy that uses them but no refresh will move, with the remedy that stamps that copy alone.
+
+-- Deploy registry:shell-precheck to pg
+-- requires: homes-precheck-remedy
+
+BEGIN;
+
+-- No client_min_messages = warning here: the NOTICEs are this change's report.
+
+-- The shell moves registry's templates onto layouts/app, then removes three
+-- layouts and section 13 (UTILITY CLASSES) of public/css/app.css. A template
+-- uses them when it
+--
+--   names a layout: `layout 'dashboard'`, `layout "teacher"`, `layout('default')`,
+--     `layout => 'default'`, or `extends 'layouts/dashboard'`; or
+--   uses a class: a whole token of a class attribute (`class="..."`,
+--     `class='...'`, a tag helper's `class => '...'`, `className = '...'`) or
+--     of a `classList.add/remove/toggle/replace(...)` call names one of
+--     section 13's classes, listed below as the section has them.
+--
+-- Template->refresh_tenant_copies moves a tenant copy only when its import
+-- stamp matches its content, and import_from_file leaves a row whose stamp
+-- does not, so every row whose stamp does not match (NULL included) keeps its
+-- body when registry's moves. Such a row that uses the layouts or classes is:
+--
+--   edited:    in a tenant, its content differs from registry's (or registry
+--              has none); in registry, it carries a stamp naming other content.
+--              The deploy stops on it.
+--   unstamped: a tenant copy whose content still equals registry's, so nothing
+--              is lost yet, but nothing marks it unedited. A NOTICE names it,
+--              with the import that stamps it alone (homes-precheck-remedy's).
+--
+-- A registry row with no stamp is not named: import reads it as predating
+-- stamping and writes the file over it. The three layouts' own rows are what is
+-- removed, and are not named.
+--
+-- Every edited row in every schema is collected first and raised once, so a
+-- single run lists them all. The change writes nothing.
+DO $$
+DECLARE
+    layout_re CONSTANT text :=
+        $re$\mlayout\s*(?:=>\s*|\(\s*)?['"](?:layouts/)?(dashboard|default|teacher)['"]|\mextends\s*(?:\(\s*)?['"]layouts/(dashboard|default|teacher)['"]$re$;
+    class_re  CONSTANT text :=
+        $re$\mclass(?:Name)?\s*=>?\s*(?:"([^"]*)"|'([^']*)')|\mclassList\.(?:add|remove|toggle|replace)\s*\(([^)]*)\)$re$;
+    classes   CONSTANT text[] := ARRAY[
+        'd-none', 'd-block', 'd-inline', 'd-inline-block', 'd-flex', 'd-inline-flex', 'd-grid',
+        'flex-row', 'flex-column', 'flex-wrap', 'flex-nowrap',
+        'justify-start', 'justify-center', 'justify-end', 'justify-between', 'justify-around', 'justify-evenly',
+        'items-start', 'items-center', 'items-end', 'items-baseline', 'items-stretch',
+        'p-0', 'p-1', 'p-2', 'p-3', 'p-4', 'p-5', 'p-6', 'p-8',
+        'm-0', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-8',
+        'mb-0', 'mb-1', 'mb-2', 'mb-3', 'mb-4', 'mb-5', 'mb-6', 'mb-8',
+        'mt-0', 'mt-1', 'mt-2', 'mt-3', 'mt-4', 'mt-5', 'mt-6', 'mt-8',
+        'text-left', 'text-center', 'text-right', 'text-justify',
+        'text-xs', 'text-sm', 'text-base', 'text-lg', 'text-xl', 'text-2xl', 'text-3xl',
+        'text-primary', 'text-secondary', 'text-success', 'text-danger', 'text-warning', 'text-info', 'text-muted',
+        'font-normal', 'font-medium', 'font-semibold', 'font-bold',
+        'bg-primary', 'bg-secondary', 'bg-success', 'bg-danger', 'bg-warning', 'bg-info', 'bg-light', 'bg-white',
+        'sr-only'
+    ];
+    s      name;
+    hit    record;
+    edited text[] := '{}';
+BEGIN
+    FOR s IN
+        SELECT 'registry'::name
+        UNION ALL
+        SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
+    LOOP
+        CONTINUE WHEN to_regclass(format('%I.templates', s)) IS NULL;
+        FOR hit IN EXECUTE format($f$
+            SELECT t.name,
+                   CASE WHEN $3 THEN t.metadata->>'imported_sha256' IS NOT NULL
+                        ELSE r.content IS DISTINCT FROM t.content END AS edited,
+                   t.metadata->>'imported_sha256' IS NOT NULL AS stamped,
+                   concat_ws('; ',
+                       'layout ''' || coalesce(lm.layout[1], lm.layout[2]) || '''',
+                       'classes ' || array_to_string(used.classes, ', ')) AS uses
+              FROM %1$I.templates t
+              LEFT JOIN registry.templates r ON r.name = t.name
+             CROSS JOIN LATERAL regexp_match(t.content, $1) AS lm(layout)
+             CROSS JOIN LATERAL (
+                   SELECT array_agg(DISTINCT tok ORDER BY tok) AS classes
+                     FROM regexp_matches(t.content, $2, 'g') m,
+                          regexp_split_to_table(concat_ws(' ', m[1], m[2], m[3]), '[^A-Za-z0-9_-]+') tok
+                    WHERE tok = ANY ($4)
+                   ) used
+             WHERE t.metadata->>'imported_sha256' IS DISTINCT FROM encode(sha256(convert_to(t.content, 'UTF8')), 'hex')
+               AND t.name NOT IN ('layouts/dashboard', 'layouts/default', 'layouts/teacher')
+               AND (lm.layout IS NOT NULL OR used.classes IS NOT NULL)
+             ORDER BY t.name
+        $f$, s)
+        USING layout_re, class_re, s = 'registry', classes
+        LOOP
+            IF hit.edited THEN
+                edited := edited || format('%s.%s (%s)', s, hit.name, hit.uses);
+            ELSIF s = 'registry' THEN
+                CONTINUE;
+            ELSIF hit.stamped THEN
+                RAISE NOTICE 'shell-precheck: %.% uses % and has a stamp naming other content, so no refresh will move it onto the shell; remove its imported_sha256, then run `registry template import % %` to stamp this copy alone (a bare `registry template import %` would also overwrite every unstamped copy in % that differs from its file)',
+                    s, hit.name, hit.uses, s, hit.name, s, s;
+            ELSE
+                RAISE NOTICE 'shell-precheck: %.% uses % and is unstamped, so no refresh will move it onto the shell; run `registry template import % %` to stamp this copy alone (a bare `registry template import %` would also overwrite every unstamped copy in % that differs from its file)',
+                    s, hit.name, hit.uses, s, hit.name, s, s;
+            END IF;
+        END LOOP;
+    END LOOP;
+
+    IF cardinality(edited) > 0 THEN
+        RAISE EXCEPTION 'shell-precheck: % edited template copies use a layout or class the shell removes, and would keep them: %',
+            cardinality(edited), array_to_string(edited, ', ')
+            USING HINT = 'Bring each copy in line with registry''s template, or carry its edits onto the shell, and deploy again.';
+    END IF;
+END $$;
+
+COMMIT;
