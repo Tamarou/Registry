@@ -166,6 +166,10 @@ subtest 'platform menu sweep leaves no runs' => sub {
 
 subtest 'revoked entries are hidden and refused' => sub {
     my $held = revoke_operator($db);
+    my $c    = app_as()->app->build_controller;
+    $c->req->headers->host('localhost');
+    is $c->home_url( { user => { id => $alex->id }, role => 'admin', tenant => 'registry' } ), '/platform-dashboard',
+        'without the operator right Alex still resolves the platform dashboard';
     my $t    = app_as($alex);
     $t->get_ok('/platform-dashboard')->status_is( 200, 'the home still renders without the operator right' );
     is_deeply menu_hrefs($t), [ grep { !$NEEDS_OPERATOR{$_} } @PLATFORM_MENU ], 'revenue and usage are not listed';

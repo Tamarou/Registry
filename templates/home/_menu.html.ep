@@ -21,7 +21,7 @@
         % }
     <div class="dashboard-nav-links">
         % for my $entry ( $group->{entries}->@* ) {
-        <a href="/<%= $entry->{slug} %>" data-menu-entry="<%= $entry->{slug} %>" class="dashboard-nav-link"><%= $entry->{label} %></a>
+        <a href="/<%= $entry->{slug} %>" data-menu-entry="<%= $entry->{slug} %>"><%= $entry->{label} %></a>
         % }
     </div>
     % }
