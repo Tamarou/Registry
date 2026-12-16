@@ -126,6 +126,11 @@ The primitives needed already exist:
      registry decides nothing). Today a shipped landing page renders for
      whoever reaches it, including through such a workflow; closing that is
      part of this work.
+   - *Note (2026-12-16, #566):* the primary control is the shipped template's
+     declaration, `% page_requires('<guard>')` on its first line, backed by the
+     code list `Registry::Guard::%PAGE_AUTHORITY`, which the renderer and the run
+     gate ask whatever row or stored copy is served; the step's own check is data
+     protection behind it.
 4. **The way back.** The shell's home link is always the way back, and a
    finished task returns the person to their home. A run started by callcc
    returns to its parent, as today; a run that completes with no

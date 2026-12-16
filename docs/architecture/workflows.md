@@ -118,6 +118,17 @@ rest of that request only. It asks, in order:
 4. Does the runner hold a live right to `run:<slug>` from the workflow's
    author (`Registry::DAO::Workflow->can_run`; see "Run rights", below)? If
    not, it is refused (reason `no_right` or `allowance_spent`).
+5. Everything above admitting, do the shipped pages under the slug declare an
+   authority the requester lacks? `Registry::Guard::%PAGE_AUTHORITY` names a
+   guard for each template whose authority is not the request tenant's own
+   (`tenant-signup/*`:
+   `request_on_platform`; `platform-fee-refund-exception/*` and
+   `platform/revenue`, `platform/usage`: `operator`; the other `platform/*`
+   screens: `platform_admin`). A requester failing any guard of a
+   `<slug>/...` template is refused 403 Forbidden (reason `authority`),
+   whoever authored the row and whatever classes it names: a tenant admin who
+   authors a `tenant-signup` row through `workflow-creation` gains nothing
+   (#566). The public mark does not bypass it.
 
 Refusals 2 to 4 answer 403 with "This workflow is not included in your plan."
 and no run is created. This holds for an admin, an anonymous visitor to a
@@ -135,6 +146,18 @@ way, by holding its own run rights and resources, never by a slug check.
 
 A slug with no row and no legacy `{slug}/index` template is a 404 before the
 gate runs. A refused request creates no run.
+
+A `{slug}/index` template is the workflow's landing page: it renders with no
+run, from the first step's `landing_data`, which `Workflows#index` tells who is
+asking (`requester => { user, role, tenant }`). A page whose authority is not
+the tenant's answers 403 from its `landing_data` (a `Registry::Refusal`, with no
+data) even when the gate admits the slug, and its template declares the same
+guard on its first line, `% page_requires('<guard>')`, which throws the refusal
+for `around_action` to render as 403 before any of the page renders. The
+renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
+the declaration is still refused. The step classes behind those pages
+(`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
+refuse in a schema that is not the platform's before they read anything.
 
 The gate checks the slug, not the run. A step URL (`/:workflow/:run/:step`,
 including Stripe's return to it) and a callcc's source run are served only

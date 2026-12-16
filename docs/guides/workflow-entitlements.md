@@ -188,6 +188,20 @@ order. The gate asks the questions in this order, and the first "no" decides.
      cookie naming another tenant borrows nothing.
    - If the lookup itself fails, the answer is also 403, and the error is
      logged: the gate fails closed.
+7. **Does the visitor hold the authority the slug's pages declare?** A shipped
+   page whose authority is not the tenant's own names a guard in
+   `Registry::Guard::%PAGE_AUTHORITY`, and declares it on its template's first
+   line (`% page_requires('operator')`). A visitor failing the guard of any
+   `<slug>/...` page gets **403** (reason `authority`), whoever authored the
+   tenant's row and whatever classes it names. A tenant admin who authors a
+   `tenant-signup` row through `workflow-creation` is refused this way (#566);
+   the public mark does not bypass it.
+
+A landing page (`<slug>/index`) renders with no run, from its first step's
+`landing_data`, which is told who is asking. A page whose authority is not the
+tenant's answers **403** from its `landing_data` even when the gate admits the
+slug, and its template's declaration refuses it again as it renders, from the
+file or from any stored row, with none of the page.
 
 Two more cases:
 
