@@ -10,3 +10,15 @@ steps:
   - slug: program-listing
     description: Browse Available Programs
     class: Registry::DAO::WorkflowSteps::ProgramListing
+    # The family home: sql/deploy/storefront-family-home.sql writes the same value
+    # onto stored rows, and t/database/storefront-family-home.t holds the two equal.
+    # Each menu entry's bare GET answers below 400 for a parent; refund and change
+    # are also reached from each booking's row in the bookings panel.
+    metadata:
+      home_for: [parent, student]
+      home_rank: 10
+      menu:
+        - { slug: session-checkout, label: Register for a program, group: Book }
+        - { slug: in-studio-booking, label: Book a class, group: Book }
+        - { slug: entitlement-change, label: Change a booking, group: My bookings }
+        - { slug: entitlement-refund, label: Drop a booking, group: My bookings }
