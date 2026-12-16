@@ -156,6 +156,13 @@ class Registry::Controller::TenantDomains :isa(Registry::Controller) {
             eval { $td->mark_failed($db, $err) };
         }
 
+        # Check now swaps its own row, so HTMX gets the row as it now stands;
+        # a redirect would be followed and the list's body swapped into it.
+        return $self->render(
+            template => 'admin/domains/_row',
+            domain   => Registry::DAO::TenantDomain->find( $db, { id => $td->id } ),
+        ) if $self->is_htmx_request;
+
         $self->redirect_to('/admin/domains');
     }
 

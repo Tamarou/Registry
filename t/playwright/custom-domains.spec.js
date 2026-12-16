@@ -215,13 +215,20 @@ test.describe('Verify button', () => {
     await expect(checkBtn).toBeVisible();
     await expect(checkBtn).toBeEnabled();
 
-    // Click it — the verify endpoint will call the Render API (which may fail in
-    // the test environment), then redirect back to /admin/domains.
+    // Click it — the verify endpoint calls the Render API (which may fail in
+    // the test environment) and answers HTMX with the domain's row, which is
+    // swapped in place of the old one.
+    const settled = registryPage.evaluate(() => new Promise(resolve =>
+      document.body.addEventListener('htmx:afterSettle', resolve, { once: true })));
     await checkBtn.click();
-    await registryPage.waitForLoadState('networkidle');
+    await settled;
 
-    // Either way we should still be on the domains page (not an error page)
-    await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');
+    // Still the domains page, holding one heading and one domain row: the
+    // list page's body must not be swapped into the row.
+    await expect(registryPage.locator('main h1')).toHaveCount(1);
+    await expect(registryPage.locator('main h1')).toContainText('Custom Domains');
+    await expect(registryPage.locator('tr[id^="domain-row-"]')).toHaveCount(1);
+    await expect(registryPage.locator('tr[id^="domain-row-"] table')).toHaveCount(0);
   });
 });
 
