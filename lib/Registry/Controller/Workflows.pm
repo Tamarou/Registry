@@ -6,6 +6,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
+    use Registry::Refusal;
     use Registry::Utility::BaseDomain ();
 
     method workflow ( $slug = $self->param('workflow') ) {
@@ -233,10 +234,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $index_template = $workflow_slug . '/index';
         if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
             # A first step that knows what its page says before any run exists
-            # (signup's waitlist and held place) says it.
+            # (signup's waitlist and held place) says it, to the requester it is
+            # told of; it answers a requester it refuses with a refusal alone.
             my $first = $workflow->first_step($dao->db);
             my $landing = $first && $first->can('landing_data')
-                ? $first->landing_data( $dao->db, $self->req->params->to_hash ) : {};
+                ? $first->landing_data( $dao->db, $self->req->params->to_hash, requester => $self->requester ) : {};
+            return $self->render_forbidden if $landing isa Registry::Refusal;
             return $self->render(
                 template => $index_template,
                 action   => $self->url_for('workflow_start'),

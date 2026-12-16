@@ -182,6 +182,20 @@ class Registry :isa(Mojolicious) {
         # DB-stored templates as first-class renderer citizens
         $self->plugin('Mojolicious::Plugin::DBTemplates');
 
+        # Authority in the page: a template Registry::Guard::%PAGE_AUTHORITY
+        # lists is refused before it renders, whether the file or a stored row
+        # (which may lack the template's own declaration) would be served.
+        # Wraps the handler DBTemplates installed, so every render by name
+        # (pages, includes, layouts) passes through it.
+        my $ep_handler = $self->renderer->handlers->{ep};
+        $self->renderer->add_handler( ep => sub ( $renderer, $c, $output, $options ) {
+            my $name = defined $options->{inline} ? undef : $renderer->template_name($options);
+            if ( defined $name and my $guard = Registry::Guard::page_authority( $name =~ s/\.\w+\.\w+\z//r ) ) {
+                $c->page_requires($guard);
+            }
+            return $ep_handler->( $renderer, $c, $output, $options );
+        } );
+
         # Wrap the layout helper so templates' `% layout 'foo'` becomes a
         # no-op when the controller sets _htmx_fragment in the stash.
         my $original_layout = $self->renderer->helpers->{layout};
@@ -928,10 +942,36 @@ class Registry :isa(Mojolicious) {
                 return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
             }
         );
+        # A page's declaration of whose authority it needs: `% page_requires
+        # 'operator';` as a template's first line. Throws a Registry::Refusal
+        # when this request's requester fails the named guard (an unknown name
+        # refuses), never rendering from inside the template; around_action
+        # renders the refusal with none of the page. Returns '' otherwise.
+        $self->helper(
+            page_requires => sub ( $c, $name ) {
+                my $refusal = Registry::Guard::refusal( $c->dao('registry')->db, $c->requester, $name );
+                if ($refusal) {
+                    $c->app->log->error("page_requires names no guard '@{[ $name // '' ]}'")
+                        unless defined $name && exists $Registry::Guard::GUARD{$name};
+                    die $refusal;
+                }
+                return '';
+            }
+        );
+
+        # A refusal thrown anywhere in an action (a page's page_requires, a
+        # step's authority check) renders the guard refusal; a plan refusal its
+        # plan page. Only these classes: any other error stays the error it is.
         $self->hook(
             around_action => sub ( $next, $c, $action, $last ) {
                 my $out = eval { $next->() };
                 if ( my $e = $@ ) {
+                    if ( ref $e && $e isa Registry::Refusal ) {
+                        # The refused page's own layout choice is not the refusal's.
+                        delete $c->stash->@{qw( layout extends )};
+                        $c->render_forbidden;
+                        return undef;
+                    }
                     die $e unless ref $e && $e isa Registry::DAO::WorkflowRun::NotIncluded;
                     $c->render_not_included;
                     return undef;
@@ -982,7 +1022,11 @@ class Registry :isa(Mojolicious) {
         #   holding         the row requires_holding a resource this request's tenant does not hold.
         #                   Public does not bypass it;
         #   no_right, allowance_spent
-        #                   Workflow->can_run refuses: no live right, or one whose allowance is spent.
+        #                   Workflow->can_run refuses: no live right, or one whose allowance is spent;
+        #   authority       everything above admits, but a shipped page under $slug declares a guard the
+        #                   requester fails (Registry::Guard::%PAGE_AUTHORITY). Whoever authored the
+        #                   row, and whatever its classes: the slug picks the pages, so their authority
+        #                   holds before any step runs. Public does not bypass it.
         # Any lookup that errors refuses as no_right. In scalar context, true or false. The answer is
         # remembered per slug for the rest of this request only, in the stash.
         $self->helper(
@@ -992,18 +1036,23 @@ class Registry :isa(Mojolicious) {
                 my $answer = $memo->{$key} //= do {
                     my $workflow = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
                     my $roles    = $workflow && $workflow->roles;
-                    !$workflow                                        ? [ 0, 'unknown' ]
+                    my $run = !$workflow                                    ? [ 0, 'unknown' ]
                       : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
                       : !$workflow->public && !$c->has_role(@$roles)  ? [ 0, 'role' ]
                       : $workflow->disabled_at                        ? [ 0, 'disabled' ]
                       :                                                 $c->$may_run_here($workflow);
+                    # Asked of a spent allowance too, which a run already started gets past.
+                    ( $run->[0] || $run->[1] eq 'allowance_spent' )
+                        && grep( { !$c->allows($_) } Registry::Guard::slug_authority($key) )
+                        ? [ 0, 'authority' ] : $run;
                 };
                 return wantarray ? @$answer : $answer->[0];
             }
         );
 
         # The gate: may_start_workflow, rendering its refusal as each always has been. An unknown or
-        # closed workflow is 403 Forbidden for everyone; a role not admitted asks a signed-out visitor
+        # closed workflow, or one whose pages' authority the requester lacks, is 403 Forbidden for
+        # everyone; a role not admitted asks a signed-out visitor
         # to sign in (require_auth) and refuses anyone else 403; a disabled copy, a missing holding, and
         # a lapsed, spent or absent right answer 403 with the plan copy. Shared by the /:workflow routes
         # and by the callcc leg, which starts a run of a workflow the URL names in a different
@@ -1016,7 +1065,7 @@ class Registry :isa(Mojolicious) {
             require_workflow_role => sub ( $c, $slug, %opt ) {
                 my ( $ok, $why ) = $c->may_start_workflow($slug);
                 return 1 if $ok || ( $opt{continuing} && $why eq 'allowance_spent' );
-                return $c->render_forbidden if $why eq 'unknown';
+                return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
                 if ( $why eq 'role' ) {
                     return 0 unless $c->require_auth;
                     return $c->render_forbidden;

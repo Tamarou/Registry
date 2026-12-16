@@ -1,3 +1,4 @@
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % layout 'default';
 % title 'Revenue';
 

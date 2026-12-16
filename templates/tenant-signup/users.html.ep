@@ -1,3 +1,4 @@
+% page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Team Setup';
 % stash description => "Set up your organization's team members. You'll be created as the primary administrator, and you can invite additional team members with specific roles.";

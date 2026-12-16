@@ -1,5 +1,6 @@
 %# ABOUTME: platform-fee-refund-exception's reason screen: the payment, the fee left to return, and why it comes back.
 %# ABOUTME: Recording is once per payment; a second application keeps the first reason and amount.
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Why the fee comes back';
 % stash description => 'The reason is recorded on the payment with the amount to return.';

@@ -10,6 +10,7 @@ class Registry::DAO::WorkflowSteps::RegisterTenant :isa(Registry::DAO::WorkflowS
 use Registry::DAO::Workflow;
 use Registry::Utility::BaseDomain ();
 use Registry::PriceOps::PlatformTerms ();
+use Registry::DAO::WorkflowSteps::SignupPlace;
 use Carp qw(croak);
 use DateTime;
 
@@ -18,6 +19,7 @@ use DateTime;
 # from run data and returns it for the completion template.  If tenant info
 # is missing (unexpected), it raises an error so the bug is visible.
 method process ( $db, $, $run = undef ) {
+    Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
     $run //= do { my ($w) = $self->workflow($db); $w->latest_run($db) };
 
     my $data = $run->data;
@@ -44,6 +46,7 @@ method process ( $db, $, $run = undef ) {
 
 # Override template data preparation for RegisterTenant steps
 method prepare_template_data ($db, $run, $params = {}) {
+    Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
     # If this is a completion step, use our specialized completion data
     my $step_slug = $self->slug || '';
     if ($step_slug eq 'complete') {

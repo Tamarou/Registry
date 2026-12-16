@@ -7,6 +7,8 @@ package Registry::Guard;
 use Exporter 'import';
 use Registry::DAO::Tenant;
 
+use Registry::Refusal;
+
 our @EXPORT_OK = qw( guarded has_role is_platform_admin is_operator request_on_platform );
 
 # A requester is a hash: { user => the signed-in user's hash or undef, role => their role in the
@@ -75,6 +77,71 @@ sub predicate ($name) {
 sub guarded ($name) {
     predicate($name);
     return sub ($c) { $c->require_guard($name) };
+}
+
+# Authority in the page (ADR 008, decision 3). A page is chosen by its workflow's slug and a step's
+# class by the tenant's own row, which a tenant admin can author under any slug, so the run gate
+# cannot protect a page whose authority is not the request tenant's own. Each such shipped
+# template declares its guard on its first line (`page_requires`), and this list names the same
+# guard for it, so a stored row that shadows the file without the declaration is still refused:
+# the renderer asks this list before any listed template renders, and the run gate asks it of a
+# slug before any of that slug's steps run. t/security/page-authority-declared.t holds every
+# template here to its declaration, in the file and in every stored row.
+our %PAGE_AUTHORITY = (
+    # Signup makes a tenant on the platform, against the platform's signup places.
+    ( map { ( "tenant-signup/$_" => 'request_on_platform' ) } qw( index _landing landing profile users review complete ) ),
+    # The fee-refund exception reads and refunds another tenant's payment.
+    ( map { ( "platform-fee-refund-exception/$_" => 'operator' ) } qw( find-payment confirm apply complete ) ),
+    # The platform's own screens, served by the /platform routes under the same guards.
+    ( map { ( "platform/$_" => 'platform_admin' ) } qw( tenants runbook settings ) ),
+    ( map { ( "platform/$_" => 'operator' ) } qw( revenue usage ) ),
+);
+
+# The guard the template $name (as 'slug/step', no format or handler) declares, or undef.
+sub page_authority ($name) {
+    return defined $name ? $PAGE_AUTHORITY{$name} : undef;
+}
+
+# Every guard the shipped pages under the workflow slug $slug declare, sorted and distinct. A run
+# of $slug renders only '$slug/...' templates, so these are what its requester must pass.
+sub slug_authority ($slug) {
+    return () unless defined $slug && length $slug;
+    my %guard = map { $PAGE_AUTHORITY{$_} => 1 } grep { index( $_, "$slug/" ) == 0 } keys %PAGE_AUTHORITY;
+    return sort keys %guard;
+}
+
+# undef when $requester passes the guard $name, else a Registry::Refusal (returned, not thrown).
+# An unknown name or a missing requester refuses: absence is never read as admitted.
+sub refusal ( $db, $requester, $name ) {
+    $db = $db->db if $db isa Registry::DAO;
+    my $predicate = defined $name ? $GUARD{$name} : undef;
+    return Registry::Refusal->for_guard($name) unless $predicate && ref $requester eq 'HASH';
+    return $predicate->( $db, $requester ) ? undef : Registry::Refusal->for_guard($name);
+}
+
+# The refusal a step class answers with before it fetches anything: as refusal(), and also
+# refused when $requester's tenant is not the tenant whose schema $db is in, so a requester
+# handed in for one tenant admits nothing in another's.
+sub step_refusal ( $db, $requester, $name ) {
+    my $tenant = ref $requester eq 'HASH' ? $requester->{tenant} : undef;
+    return Registry::Refusal->for_guard($name)
+        unless defined $tenant && $tenant eq Registry::DAO::Tenant->schema_slug($db);
+    return refusal( $db, $requester, $name );
+}
+
+# The requester a step answers to when no request hands it one (a run's later steps, a job):
+# the tenant whose schema $db is in, with nobody signed in. Taken from the schema, never from a
+# run's data, which a request's params are merged into.
+sub schema_requester ($db) {
+    return { user => undef, role => undef, tenant => Registry::DAO::Tenant->schema_slug($db) };
+}
+
+# Dies with a Registry::Refusal unless the tenant whose schema $db is in passes the guard $name:
+# what a step asks before it reads or writes, whichever workflow row composed it.
+sub refuse_in_schema ( $db, $name ) {
+    my $refusal = step_refusal( $db, schema_requester($db), $name );
+    die $refusal if $refusal;
+    return;
 }
 
 1;

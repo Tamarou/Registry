@@ -1,3 +1,4 @@
+% page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Organization Profile';
 % stash description => "Tell us about your organization. This creates your subdomain and public program page.";

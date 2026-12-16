@@ -1,5 +1,6 @@
 %# ABOUTME: The operator's view of metered uses: one row per tenant per meter.
 %# ABOUTME: Waiting to send is what we will tell Stripe of next; parked is what we have stopped retrying and must look at.
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % layout 'default';
 % title 'Usage';
 % my @rows = @{ stash('usage') || [] };
