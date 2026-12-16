@@ -31,8 +31,11 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
 
+# The app keeps its own dao helper, which follows the request's tenant into
+# its schema. Pinning it to $dao (the registry schema) would serve the
+# tenant's payments page from the wrong schema, and the page's guard refuses
+# a requester whose tenant is not the schema's.
 my $t = Test::Registry::Mojo->new('Registry');
-$t->app->helper( dao => sub { $dao } );
 
 # An ordinary studio, not the platform: the platform tenant's Stripe account is
 # Tamarou's own, written from deployment configuration, and is never onboarded
