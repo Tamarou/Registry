@@ -1,5 +1,5 @@
 -- ABOUTME: Before the default homes are set, stop the deploy on every edited tenant copy of a home template, naming each one.
--- ABOUTME: Names in a NOTICE each schema whose home first-step metadata is not today's default, which the default homes will skip.
+-- ABOUTME: Names in NOTICEs each schema whose home metadata the default homes will skip, and each unstamped copy no refresh will move.
 
 -- Deploy registry:homes-precheck to pg
 -- requires: user-creation-people-landing
@@ -10,10 +10,18 @@ BEGIN;
 -- schemas are this change's report.
 
 -- The homes are admin-dashboard and tenant-storefront. Their home templates
--- are the rows named under each workflow's slug. A copy is edited when it
--- differs from registry's and its import stamp does not match its content:
--- exactly the copies Template->refresh_tenant_copies leaves alone, which would
--- keep their old bodies and lose the new homes' navigation.
+-- are the rows named under each workflow's slug. Template->refresh_tenant_copies
+-- moves a copy only when its import stamp matches its content, so every copy
+-- whose stamp does not (NULL included) keeps its body when registry's changes,
+-- and loses the new homes' navigation. Such a copy is either:
+--
+--   edited:    its content differs from registry's. The deploy stops on it.
+--   unstamped: its content still equals registry's, so nothing is lost yet,
+--              but nothing marks it unedited. A NOTICE names it, for the
+--              operator to stamp before the homes' templates change:
+--              `registry template import <tenant>` stamps a copy with no
+--              stamp, but reads a stamp naming other content as an edit, so
+--              that stamp has to be cleared first.
 --
 -- Today's default first-step metadata is none: NULL, or an empty object.
 --
@@ -45,14 +53,22 @@ BEGIN
 
         CONTINUE WHEN s = 'registry' OR to_regclass(format('%I.templates', s)) IS NULL;
         FOR hit IN EXECUTE format($f$
-            SELECT t.name FROM %1$I.templates t LEFT JOIN registry.templates r ON r.name = t.name
+            SELECT t.name, r.content IS DISTINCT FROM t.content AS edited, t.metadata ? 'imported_sha256' AS stamped
+              FROM %1$I.templates t LEFT JOIN registry.templates r ON r.name = t.name
              WHERE split_part(t.name, '/', 1) IN ('admin-dashboard', 'tenant-storefront')
-               AND r.content IS DISTINCT FROM t.content
                AND t.metadata->>'imported_sha256' IS DISTINCT FROM encode(sha256(convert_to(t.content, 'UTF8')), 'hex')
              ORDER BY t.name
         $f$, s)
         LOOP
-            edited := edited || format('%s.%s', s, hit.name);
+            IF hit.edited THEN
+                edited := edited || format('%s.%s', s, hit.name);
+            ELSIF hit.stamped THEN
+                RAISE NOTICE 'homes-precheck: %.% has a stamp naming other content, so no refresh will move it; remove its imported_sha256 and run `registry template import %` to stamp it',
+                    s, hit.name, s;
+            ELSE
+                RAISE NOTICE 'homes-precheck: %.% is unstamped, so no refresh will move it; run `registry template import %` to stamp it',
+                    s, hit.name, s;
+            END IF;
         END LOOP;
     END LOOP;
 

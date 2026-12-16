@@ -171,6 +171,29 @@ subtest 'a tenant with differing home metadata deploys with a NOTICE naming it' 
     set_home_metadata( 'hp_other', 'tenant-storefront', undef );
 };
 
+subtest 'an unstamped copy identical to registry\'s deploys with a NOTICE naming it' => sub {
+    # refresh_tenant_copies moves only a copy whose stamp matches its content,
+    # so these two would keep today's body once registry's changes.
+    $db->query( q{UPDATE hp_other.templates SET metadata = NULL WHERE name = 'admin-dashboard/dashboard-overview'} );
+    $db->query( q{UPDATE hp_empty.templates SET metadata = jsonb_build_object('imported_sha256', 'stale')
+                   WHERE name = 'tenant-storefront/program-listing'} );
+    my $snap = snapshot();
+    my ( $dok, $dout ) = deploy();
+    ok $dok, 'deploys: the copy is no edit' or diag $dout;
+    like $dout, qr/NOTICE:.*homes-precheck:.*hp_other\.admin-dashboard\/dashboard-overview/, 'naming the unstamped copy';
+    like $dout, qr/NOTICE:.*homes-precheck:.*hp_empty\.tenant-storefront\/program-listing/,
+        'and the copy whose stamp names other content';
+    like $dout, qr/dashboard-overview is unstamped.*`registry template import hp_other`/, 'saying how to stamp the unstamped one';
+    like $dout, qr/program-listing has a stamp naming other content.*remove its imported_sha256.*`registry template import hp_empty`/,
+        'and that the other stamp has to go first';
+    unlike $dout, qr/(?:hp_copy|hp_stale|registry)\.[a-z-]+\//, 'nor any stamped copy';
+    is_deeply snapshot(), $snap, 'having changed no row';
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'reverts' or diag $rout;
+    restore_template( 'hp_other', 'admin-dashboard/dashboard-overview' );
+    restore_template( 'hp_empty', 'tenant-storefront/program-listing' );
+};
+
 subtest 'raise leaves nothing behind' => sub {
     edit_template( 'hp_copy', 'admin-dashboard/dashboard-overview', '<h1>Our dashboard</h1>' );
     my $snap = snapshot();
