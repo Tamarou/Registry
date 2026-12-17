@@ -13,13 +13,15 @@ use Registry::DAO           qw(Workflow);
 use Test::Registry::DB      ();
 use Test::Registry::Sessions qw(make_session);
 use Registry::DAO::Resource;
+use Registry::DAO::ProgramType;
 use Test::Registry::Helpers qw(
   authenticate_as
   workflow_url
   workflow_run_step_url
   workflow_process_step_url
 );
-use Test::Registry::Helpers qw(join_tenant);
+use Test::Registry::Fixtures;
+use Test::Registry::SoloVersion qw(accept_solo);
 use YAML::XS qw(Load);
 
 my $test_db = Test::Registry::DB->new();
@@ -35,21 +37,32 @@ for my $file (@files) {
     Workflow->from_yaml( $dao, $file->slurp );
 }
 
-# Morgan manages programmes, so she is staff. These journeys drove the
-# builders with nobody signed in and passed -- they passed BECAUSE the routes
-# were open, which is what the /:workflow guard closes.
+# Morgan runs her own tenant, so she is its admin: program creation admits
+# admins alone. These journeys drove the builders with nobody signed in and
+# passed -- they passed BECAUSE the routes were open, which is what the
+# /:workflow guard closes. On the platform's own schema an admin is the
+# platform admin, so Morgan works on a tenant holding Solo, on its host.
+my $tenant = Test::Registry::Fixtures::create_tenant( $dao, { name => 'Morgan Programs', slug => 'morgan_programs' } );
+accept_solo( $dao, $tenant );
 my $acting_user = $dao->create(
     User => {
         username  => 'morgan_manager',
         name      => 'Acting User',
         email     => 'morgan_manager\@test.local',
-        user_type => 'staff',
+        user_type => 'admin',
     }
 );
+$tenant->add_user( $dao->db, $acting_user, 0, 'admin' );
+$dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $acting_user->id );
+$dao = $dao->schema( $tenant->slug );
+
+# The tenant's own program type, the one Morgan picks.
+Registry::DAO::ProgramType->create( $dao->db,
+    { slug => 'afterschool', name => 'After School Program', config => { session_pattern => 'weekly_for_x_weeks' } } );
 
 {    # Journey: Create a new educational program via the program-creation workflow
     my $t = Test::Registry::Mojo->new('Registry');
-    join_tenant( $dao, $acting_user );
+    $t->ua->on( start => sub ( $ua, $tx ) { $tx->req->headers->host( $tenant->slug . '.localhost' ) } );
     authenticate_as( $t, $acting_user );
 
     my ($workflow) =
