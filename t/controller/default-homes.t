@@ -287,20 +287,29 @@ subtest 'moved pages keep their guards' => sub {
 };
 
 # Program creation is a page no menu lists (ADR 008 amendment): the programs panel links it,
-# for whoever the run gate admits to start it, and nobody else.
-subtest 'the programs panel links program creation for an admin, not for staff' => sub {
-    my $t = app_as($morgan);
-    tenant_get( $t, '/admin-dashboard' )->status_is(200)
-      ->element_exists( '#home-programs a[href="/program-creation"]', 'admin: the programs panel links program creation' );
-    ok !( grep { $_ eq '/program-creation' } @{ menu_hrefs($t) } ), 'and the menu gains no entry';
-    my $href = $t->tx->res->dom->at('#home-programs a[href="/program-creation"]');
-    tenant_get( $t, $href ? $href->attr('href') : '/program-creation' );
-    cmp_ok $t->tx->res->code, '<', 400, "admin: following it answers below 400 (@{[ $t->tx->res->code ]})";
+# for whoever the run gate admits to start it (admin and staff, as its roles admit), and nobody else.
+subtest 'the programs panel links program creation for whoever may start it' => sub {
+    for my $who ( [ $morgan, 'admin' ], [ $sam, 'staff' ] ) {
+        my ( $user, $role ) = @$who;
+        my $t = app_as($user);
+        tenant_get( $t, '/admin-dashboard' )->status_is(200)
+          ->element_exists( '#home-programs a[href="/program-creation"]', "$role: the programs panel links program creation" );
+        ok !( grep { $_ eq '/program-creation' } @{ menu_hrefs($t) } ), "$role: and the menu gains no entry";
+        tenant_get( $t, '/program-creation' );
+        cmp_ok $t->tx->res->code, '<', 400, "$role: following it answers below 400 (@{[ $t->tx->res->code ]})";
+    }
+};
 
-    my $s = app_as($sam);
-    tenant_get( $s, '/admin-dashboard' )->status_is(200)
-      ->element_exists( '#home-programs', 'staff see the programs panel' )
-      ->element_exists_not( 'a[href="/program-creation"]', 'staff: no program creation link anywhere on the home' );
+# A requester the run gate refuses sees no link: here the tenant narrows its own program-creation
+# row to admins, so may_start_workflow refuses staff while their home still renders.
+subtest 'the programs panel hides program creation when the run gate refuses it' => sub {
+    $tdb->update( 'workflows', { roles => ['admin'] }, { slug => 'program-creation' } );
+    my $t = app_as($sam);
+    tenant_get( $t, '/admin-dashboard' )->status_is( 200, 'the staff home still renders' )
+      ->element_exists( '#home-programs', 'with its programs panel' )
+      ->element_exists_not( 'a[href="/program-creation"]', 'and no program creation link anywhere on it' );
+    tenant_get( $t, '/program-creation' )->status_is( 403, 'the page it would link refuses staff' );
+    $tdb->update( 'workflows', { roles => [qw( admin staff )] }, { slug => 'program-creation' } );
 };
 
 subtest 'the platform home links the template editor from Settings' => sub {
