@@ -12,11 +12,10 @@ use Test::More;
 use Mojo::URL;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
-use Test::Registry::SoloVersion qw( accept_solo );
+use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::Audiences;
+use Test::Registry::RouteTable qw( get_routes );
 use Registry::DAO;
-use Registry::DAO::Tenant;
-use Registry::DAO::User;
 use Registry::DAO::Workflow;
 
 my $test_db = Test::Registry::DB->new;
@@ -27,31 +26,10 @@ import_all_workflows($dao);
 
 # ---- Who looks: every audience, each on the host it signs in on ----
 
-my $platform = Registry::DAO::Tenant->platform($db);
-my $alex     = $platform->primary_user($db);
-
-my $slug   = 'orphan_tenant';
-my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Orphan Tenant', slug => $slug, users => [] } );
-accept_solo( $db, $tenant );
-my %on_tenant;
-for my $role (qw( admin staff parent student )) {
-    $on_tenant{$role} = Registry::DAO::User->create( $db,
-        { username => "orph_$role", name => "Tenant \u$role", user_type => $role, email => "$role\@orphan-tenant.test" } );
-    $tenant->add_user( $db, $on_tenant{$role}, 0, $role );
-    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $on_tenant{$role}->id );
-}
-
-my $PLATFORM_HOST = 'localhost';
-my $TENANT_HOST   = "$slug.localhost";
-my @AUDIENCES = (
-    [ 'platform admin',   $alex,                $PLATFORM_HOST ],
-    [ 'tenant admin',     $on_tenant{admin},    $TENANT_HOST ],
-    [ 'tenant staff',     $on_tenant{staff},    $TENANT_HOST ],
-    [ 'tenant parent',    $on_tenant{parent},   $TENANT_HOST ],
-    [ 'tenant student',   $on_tenant{student},  $TENANT_HOST ],
-    [ 'visitor, platform', undef,               $PLATFORM_HOST ],
-    [ 'visitor, tenant',  undef,                $TENANT_HOST ],
-);
+my $audiences     = Test::Registry::Audiences->new( db => $db );
+my $slug          = $audiences->slug;
+my $PLATFORM_HOST = $audiences->platform_host;
+my @AUDIENCES     = $audiences->audiences;
 
 # ---- Pages no home reaches, each with its reason ----
 # A path here must be in the inventory and must still be unreached: an entry that names nothing,
@@ -83,23 +61,11 @@ my %EXCEPTION_PREFIX = (
 
 # ---- The inventory: the route table and the workflows ----
 
-# Every GET route whose path names no placeholder, as its full path. A placeholder route names a
-# record (/messages/:id, /teacher/attendance/:event_id) and is reached from the page listing it;
+# Every GET route whose path names no placeholder. A placeholder route names a record
+# (/messages/:id, /teacher/attendance/:event_id) and is reached from the page listing it;
 # /:workflow is inventoried below as one path per workflow.
-sub static_get_paths ( $route, $prefix = '' ) {
-    my $path = $prefix . ( $route->pattern->unparsed // '' );
-    my @kids = @{ $route->children };
-    return map { static_get_paths( $_, $path ) } @kids if @kids;
-    my $via = $route->methods;
-    return () if $via && !grep { $_ eq 'GET' } @$via;
-    return () if $path =~ m{[:*<]};
-    $path = '/' unless length $path;
-    $path =~ s{(?<=.)/\z}{};
-    return $path;
-}
-
 my $app = Test::Registry::Mojo->new('Registry')->app;
-my %inventory = map { $_ => 'route' } map { static_get_paths($_) } @{ $app->routes->children };
+my %inventory = map { $_->{path} => 'route' } grep { $_->{path} !~ m{[:*<]} } get_routes($app);
 
 # Every workflow a person may start, in the platform's schema and the tenant's: a background
 # workflow (its job or endpoint starts it) is no page.
@@ -114,16 +80,7 @@ ok scalar( keys %inventory ) > 40, 'the inventory is the real route table and wo
 
 # ---- What each audience's home reaches ----
 
-# One signed-in client per audience, kept: each app holds its own database pool.
-my %client;
-sub app_as ( $who, $user ) {
-    return $client{$who} //= do {
-        my $t = Test::Registry::Mojo->new('Registry');
-        $t->ua->max_redirects(0);
-        authenticate_as( $t, $user ) if $user;
-        $t;
-    };
-}
+sub app_as ($who) { $audiences->client($who) }
 
 # A same-host path from an href, action or hx-get, without its query; undef for anything else.
 sub local_path ($ref) {
@@ -150,13 +107,13 @@ sub references ($t) {
     return @paths;
 }
 
-sub get_on ( $t, $host, $path, %headers ) { $t->get_ok( $path => { Host => $host, %headers } ) }
+sub get_on ( $t, $host, $path, %headers ) { $audiences->get_on( $t, $host, $path, %headers ) }
 
 my %reached;    # path => [ audiences ]
 my %menu_of;    # audience => [ menu paths ]
 for my $audience (@AUDIENCES) {
     my ( $who, $user, $host ) = @$audience;
-    my $t    = app_as( $who, $user );
+    my $t    = app_as($who);
     my $home = '/';
     if ($user) {
         my $c = $t->app->build_controller;
@@ -197,22 +154,9 @@ for my $audience (@AUDIENCES) {
 
 # ---- What is left: pages, not redirects or fragments, that no audience who may use them reaches ----
 
-my @WHO = map { $_->[0] } @AUDIENCES;
+my @WHO = $audiences->names;
 
-# $who's answer at $path, asked once: { code, page }, or undef for a refusal or a sign-in redirect.
-my %answer;
-sub answer ( $who, $path ) {
-    return $answer{$who}{$path} if exists $answer{$who}{$path};
-    my ($audience) = grep { $_->[0] eq $who } @AUDIENCES;
-    my ( undef, $user, $host ) = @$audience;
-    my $t = app_as( $who, $user );
-    get_on( $t, $host, $path );
-    my $res      = $t->tx->res;
-    my $location = $res->headers->location // '';
-    return $answer{$who}{$path} = undef
-        if $res->code >= 400 || ( $res->is_redirect && $location =~ m{/auth/login} );
-    return $answer{$who}{$path} = { code => $res->code, page => scalar( $res->body =~ /<html/i ) };
-}
+sub answer ( $who, $path ) { $audiences->answer( $who, $path ) }
 
 # Why $path is an orphan, or undef when it is not. $reached_by lists the audiences whose home
 # reaches it; $answer_of->($who) is answer($who, $path). A page must be reached by an audience it
