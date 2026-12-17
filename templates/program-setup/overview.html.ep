@@ -12,8 +12,6 @@
   </header>
 
   <ul class="setup-checklist">
-    %# The viewer's role in this tenant now, never one recorded on the run.
-    % my $viewer_role = tenant_role() // '';
     % for my $item (@$checklist) {
       <li data-key="<%= $item->{key} %>" data-status="<%= $item->{status} %>">
         <h3>
@@ -32,12 +30,14 @@
         %# Most items continue the workflow via callcc. Payments is a plain
         %# screen outside it -- the tenant leaves for Stripe and comes back --
         %# so it links rather than submitting a continuation. An item whose
-        %# workflow refuses the viewer's role keeps its count and says who sets it up instead.
+        %# workflow the gate would not start for this viewer now keeps its
+        %# count and says only that it is not available: the copy may admit
+        %# no role the viewer could ask for.
         % if ($item->{href}) {
           <a href="<%= $item->{href} %>" class="btn btn-primary">
             <%= $item->{status} eq 'done' ? "Manage $item->{label}" : "Set up $item->{label}" %>
           </a>
-        % } elsif ( $item->{workflow_public} || grep { $_ eq $viewer_role } $item->{workflow_roles}->@* ) {
+        % } elsif ( may_start_workflow( $item->{callcc_target} ) ) {
           <form method="POST"
                 action="<%= url_for('workflow_callcc', workflow => 'program-setup', run => $run->id, target => $item->{callcc_target}) %>">
             <button type="submit">
@@ -49,7 +49,7 @@
             </button>
           </form>
         % } else {
-          <p data-unavailable>An admin sets up <%= lc $item->{label} %>.</p>
+          <p data-unavailable>Not available to your role.</p>
         % }
       </li>
     % }
