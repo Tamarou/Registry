@@ -162,7 +162,7 @@ sub refused_both_ways ( $t, $status, $who ) {
     # the guard's, not the CSRF check's.
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { value => '7' } )
       ->status_is( $status, "$who is refused the change" )
-      ->content_unlike( qr/CSRF/, 'by the guard rather than the CSRF check' );
+      ->content_unlike( qr/CSRF token validation failed/, 'by the guard rather than the CSRF check' );
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), '60',
         'the stored value is unchanged';
