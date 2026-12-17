@@ -79,9 +79,10 @@ test.describe('Access control', () => {
   test('staff user receives 403 Forbidden', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'staff');
 
-    // require_role('admin') renders text => 'Forbidden', status => 403
+    // require_role('admin') renders the 403 page in the shell, with a link home
     expect(registryPage.url()).not.toContain('/auth/login');
-    await expect(registryPage.locator('body')).toContainText('Forbidden');
+    await expect(registryPage.getByRole('heading', { level: 1 })).toContainText('do not have access to this page');
+    await expect(registryPage.getByRole('link', { name: 'Go to your home page' })).toBeVisible();
     await captureScreens(registryPage, 'custom-domains/staff-forbidden-403', testInfo);
 
     // Playwright follows redirects automatically; a 403 lands here directly.

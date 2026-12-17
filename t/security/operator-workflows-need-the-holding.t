@@ -117,12 +117,12 @@ subtest 'tenant admin cannot post past the gate' => sub {
 
 subtest 'each refusal still renders as it did' => sub {
     # No row in this tenant: tenant-signup's template exists, its row is registry's alone.
-    app_as($studio_admin)->get_ok( '/tenant-signup' => $HOST )->status_is(403)->content_is('Forbidden');
+    app_as($studio_admin)->get_ok( '/tenant-signup' => $HOST )->status_is(403)->element_exists('main [data-refusal]');
 
     # Role not admitted: an anonymous visitor is sent to sign in, a signed-in one refused.
     app_as()->get_ok( '/program-creation' => $HOST )->status_is(302)->header_like( Location => qr{/auth/login\z} );
     app_as()->get_ok( '/program-creation' => { %$HOST, Accept => 'application/json' } )->status_is(401);
-    app_as($studio_parent)->get_ok( '/program-creation' => $HOST )->status_is(403)->content_is('Forbidden');
+    app_as($studio_parent)->get_ok( '/program-creation' => $HOST )->status_is(403)->element_exists('main [data-refusal]');
     app_as($studio_admin)->get_ok( '/program-creation' => $HOST )->status_is( 200, 'the control: an admin is served' );
 
     # No run right, and no holding: the plan copy.

@@ -113,7 +113,8 @@ subtest 'fragments keep page authority' => sub {
     ok $signup && $signup->authored_by eq $slug, 'a tenant-authored tenant-signup row';
     my $tx = get_page( '/tenant-signup', 'HX-Request' => 'true' );
     is $tx->res->code, 403, 'HX-Request: 403';
-    is $tx->res->body, 'Forbidden', 'the refusal alone';
+    like $tx->res->body, qr/data-refusal/, 'the 403 page';
+    unlike $tx->res->body, qr/<html/i, 'alone, as a fragment';
     unlike $tx->res->body, qr/<form|Welcome to|\bplan\b/i, 'none of the page';
     is $tdb->query( 'SELECT count(*) FROM workflow_runs WHERE workflow_id = ?', $signup->id )->array->[0], 0, 'no run';
 };

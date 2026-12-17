@@ -896,21 +896,24 @@ class Registry :isa(Mojolicious) {
         $self->helper( is_operator         => sub ($c) { $c->allows('operator') } );
         $self->helper( request_on_platform => sub ($c) { $c->allows('request_on_platform') } );
 
-        # The refusal every guard renders for a signed-in requester it does not
-        # admit: 403, as JSON to a JSON or XHR client, plain Forbidden otherwise.
-        # 403 rather than 404 on the platform's screens too: hiding a route from
-        # a signed-in tenant admin buys nothing, since they can read the same
-        # refusal from the status code either way. Returns 0.
+        # The refusal every guard renders for a requester it does not admit:
+        # 403, as JSON to a JSON or XHR client, otherwise the 403 page
+        # (errors/forbidden) in the shell, or alone to an htmx request, which
+        # already sits in a page. None of a refused page's own choices (layout,
+        # title, content blocks) reach it. 403 rather than 404 on the
+        # platform's screens too: hiding a route from a signed-in tenant admin
+        # buys nothing, since they can read the same refusal from the status
+        # code either way. Returns 0.
         $self->helper(
             render_forbidden => sub ($c) {
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
+                my $headers = $c->req->headers;
+                if ( $headers->header('X-Requested-With') || ( $headers->accept // '' ) =~ m{application/json} ) {
                     $c->render( json => { error => 'Forbidden' }, status => 403 );
+                    return 0;
                 }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
+                delete $c->stash->@{qw( layout extends title mojo.content )};
+                $c->render( template => 'errors/forbidden', format => 'html', status => 403,
+                    layout => $headers->header('HX-Request') ? undef : 'app' );
                 return 0;
             }
         );
@@ -1009,8 +1012,6 @@ class Registry :isa(Mojolicious) {
                 my $out = eval { $next->() };
                 if ( my $e = $@ ) {
                     if ( ref $e && $e isa Registry::Refusal ) {
-                        # The refused page's own layout choice is not the refusal's.
-                        delete $c->stash->@{qw( layout extends )};
                         $c->render_forbidden;
                         return undef;
                     }

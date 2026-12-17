@@ -94,7 +94,7 @@ subtest 'require_* render todays refusals' => sub {
     my $parent = controller_for( $host, $as{parent} );
     ok !$parent->require_role('admin'), 'require_role refuses a parent';
     is $parent->res->code, 403, 'with a 403';
-    is $parent->res->body, 'Forbidden', 'and the plain Forbidden';
+    like $parent->res->body, qr/data-refusal/, 'and the 403 page';
 
     my $json = controller_for( $host, $as{admin}, headers => { Accept => 'application/json' } );
     ok !$json->require_platform_admin, 'require_platform_admin refuses a tenant admin';
@@ -116,7 +116,7 @@ subtest 'require_* render todays refusals' => sub {
     rendered_nothing( $alex_c, 'admitting the platform admin' );
 
     my $t = app_as( $as{parent} );
-    $t->get_ok( '/admin/people', { Host => $host } )->status_is(403)->content_is('Forbidden');
+    $t->get_ok( '/admin/people', { Host => $host } )->status_is(403)->element_exists('main [data-refusal]');
     $t->get_ok( '/admin/people', { Host => $host, Accept => 'application/json' } )->status_is(403)
       ->json_is( '/error' => 'Forbidden' );
     $t = app_as( $as{staff} );
@@ -239,7 +239,7 @@ subtest 'new under guards keep todays refusals' => sub {
         app_as( $as{$role} )->get_ok( '/messages', { Host => $host } )->status_is( 200, "a $role is served /messages" );
     }
     app_as( $as{student} )->get_ok( '/messages', { Host => $host } )->status_is( 403, 'a student is refused /messages' )
-      ->content_is('Forbidden');
+      ->element_exists('main [data-refusal]');
     app_as($outsider)->get_ok( '/messages', { Host => $host } )->status_is( 403, 'as is a user with no role here' );
     app_as( $as{student} )->post_ok( '/messages/00000000-0000-0000-0000-000000000000/mark_read', { Host => $host } )
       ->status_is( 403, 'and every route under it' );
