@@ -44,6 +44,7 @@ my @MOVED = (
       templates/admin/domains/_row.html.ep
       templates/admin/domains/dns_instructions.html.ep
       templates/admin/domains/index.html.ep
+      templates/admin/messaging/index.html.ep
     ),
 
     # admin-dashboard/*

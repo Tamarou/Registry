@@ -36,6 +36,12 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
     # or both, the default. The widest first; a sender may narrow the tenant's reach for one message.
     our @REACHES       = qw( payers_and_attendees payers attendees );
     our $DEFAULT_REACH = 'payers_and_attendees';
+    our %REACH_LABEL   = (
+        payers_and_attendees => { name => 'The people paying and the attendees',
+                                  help => 'Everyone paying for a booking, and everyone holding one who has an account.' },
+        payers    => { name => 'The people paying', help => 'Whoever pays for each booking.' },
+        attendees => { name => 'The attendees',     help => 'Whoever holds each booking and has an account.' },
+    );
     my %WHO = (
         payers               => 'u.id = coalesce(e.payer_user_id, e.holder_user_id)',
         attendees            => 'u.id = e.holder_user_id',

@@ -26,6 +26,7 @@ const PAGES = [
   { role: 'admin', path: '/offer-publishing', name: 'workflow-offer-publishing' }, // the payments page, also /admin/billing's target
   { role: 'admin', path: '/admin/domains', name: 'admin-domains' },
   { role: 'admin', path: '/admin/brand', name: 'admin-brand' },
+  { role: 'admin', path: '/admin/messaging', name: 'admin-messaging' },
   { role: 'admin', path: '/program-setup', name: 'program-setup' },
   { role: 'admin', path: '/teacher/', name: 'teacher' },
   { role: 'admin', path: '/messages', name: 'admin-messages' },

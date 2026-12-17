@@ -1647,6 +1647,10 @@ class Registry :isa(Mojolicious) {
         $admin_only->get('/brand')->to('Brand#edit')->name('admin_brand');
         $admin_only->post('/brand')->to('Brand#save')->name('admin_brand_save');
 
+        # Whom the tenant's messages reach: the people paying, the attendees or both.
+        $admin_only->get('/messaging')->to('MessageSettings#edit')->name('admin_messaging');
+        $admin_only->post('/messaging')->to('MessageSettings#save')->name('admin_messaging_save');
+
         # Auth routes (unprotected -- no require_auth)
         my $auth = $r->under('/auth');
         $auth->get('/login')->to('Auth#login');

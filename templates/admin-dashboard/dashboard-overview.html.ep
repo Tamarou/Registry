@@ -8,6 +8,7 @@
 %     [ '/admin/domains',     'Domains',        'admin' ],
 %     [ '/admin/connections', 'Connected apps', 'admin_or_staff' ],
 %     [ '/admin/brand',       'Brand',          'admin' ],
+%     [ '/admin/messaging',   'Messaging',      'admin' ],
 % );
 
 <div class="admin-dashboard" data-home="admin-dashboard">

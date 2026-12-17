@@ -103,6 +103,7 @@ test.describe('Jordan admin dashboard journey', () => {
     await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
     await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
     await expect(settings.locator('a[href="/admin/brand"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/messaging"]')).toBeVisible();
     await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
