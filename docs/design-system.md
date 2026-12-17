@@ -415,6 +415,13 @@ backdrop click or an entry click, and returns focus to the button. From 768px
 it keeps one dropdown open at a time and closes it on Escape or a click
 elsewhere. Without script the sheet stays open and the menu renders inline.
 
+The trade-off of hiding the phone's menu in CSS: under 768px with scripting
+on, the menu is reachable only through nav-sheet.js. If the script fails to
+load, throws, or finds no `showModal()`, `.shell-nav` stays hidden and the
+Menu button stays `hidden`, so the phone shows no menu at all (the brand still
+links home). The choice buys a first frame with no inline menu on every phone
+whose script works.
+
 #### Breakpoints
 
 - **Base (under 768px):** a slim bar with the brand and the Menu button; the
