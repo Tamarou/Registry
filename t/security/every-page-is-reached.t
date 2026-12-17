@@ -167,7 +167,7 @@ for my $audience (@AUDIENCES) {
         $home = $c->home_url( { user => { id => $user->id }, role => $role && $role->[0], tenant => $tenant_slug } );
     }
     get_on( $t, $host, $home )->status_is( 200, "$who: the home at $home renders" );
-    my @menu = map { local_path($_) } $t->tx->res->dom->find('#shell-sheet a[data-menu-entry]')->map( attr => 'href' )->each;
+    my @menu = map { local_path($_) } $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->each;
     my @panels = map { local_path($_) } $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->each;
     my @seen = ( $home, references($t) );
 

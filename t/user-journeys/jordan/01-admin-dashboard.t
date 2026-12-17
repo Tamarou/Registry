@@ -91,7 +91,7 @@ subtest 'admin dashboard renders in the shell' => sub {
       ->status_is(200)
       ->element_exists('body[data-layout="app"]', 'the shell')
       ->element_exists('header.shell-bar a.shell-brand[data-brand]', 'the bar, its brand linking home')
-      ->element_exists('#shell-sheet nav[aria-label="Main"] a.shell-link[data-menu-entry]', 'the home menu in the bar')
+      ->element_exists('#shell-nav nav[aria-label="Main"] a.shell-link[data-menu-entry]', 'the home menu in the bar')
       ->element_exists('#home-settings a[href="/admin/domains"]', 'Settings links domain management')
       ->element_exists('[data-home="admin-dashboard"]', 'the dashboard itself in the page')
       ->element_exists_not('nav.dashboard-nav', 'and no dashboard nav');

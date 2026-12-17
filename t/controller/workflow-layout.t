@@ -56,6 +56,8 @@ subtest 'Workflow index page includes layout' => sub {
       ->element_exists('.shell-bar a.shell-brand[data-brand][href="/"]', 'The bar carries the brand, linking home')
       ->element_exists('.shell > main[data-component="workflow-container"] #workflow-content', 'The workflow brings its own main inside the shell')
       ->element_exists_not('main.shell-main', 'The shell adds no main of its own')
+      ->element_exists('.shell > a.shell-skip[href="#main"] ~ main#main[data-component="workflow-container"]',
+          "The skip link reaches the workflow's main")
       ->element_exists('.shell-bar + main header[data-component="workflow-header"] h1', 'The workflow header is kept')
       ->content_like(qr/<!DOCTYPE html>/i, 'Has DOCTYPE declaration');
 

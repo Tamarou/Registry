@@ -81,7 +81,7 @@ sub rendered_menu ($p) {
     my $url = controller_for($p)->home_url( requester($p) );
     $t->get_ok( $url => { Host => $p->{host} } )->status_is( 200, "$p->{name}: the home at $url renders" )
       ->element_exists( 'header.shell-bar', "$p->{name}: in the shell" );
-    return $t->tx->res->dom->find('#shell-sheet a[data-menu-entry]')->map( attr => 'href' )->to_array;
+    return $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->to_array;
 }
 
 subtest 'menu equals gated home menu' => sub {

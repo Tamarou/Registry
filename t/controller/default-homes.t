@@ -102,7 +102,7 @@ sub app_as ( $user = undef ) {
 
 # A home's menu: the shell's sheet, which every home renders in.
 sub menu_hrefs ($t) {
-    $t->tx->res->dom->find('#shell-sheet a[data-menu-entry]')->map( attr => 'href' )->to_array;
+    $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->to_array;
 }
 sub panel_urls ($t) { $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->to_array }
 
@@ -131,7 +131,7 @@ subtest "the platform admin's home renders its listed menu" => sub {
     my $t = app_as($alex);
     $t->get_ok('/platform-dashboard')->status_is(200)
       ->element_exists( '[data-home="platform-dashboard"]', 'the platform home' )
-      ->element_exists( '#shell-sheet nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists( '#shell-nav nav[aria-label="Main"]', "with its menu in the shell's bar" )
       ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@PLATFORM_MENU, 'exactly the listed entries, in order';
     is_deeply panel_urls($t), [qw( /platform-tenants /platform-revenue /platform-usage )], 'the platform panels';
@@ -227,7 +227,7 @@ subtest 'admin home menu is exact' => sub {
     my $t = app_as($morgan);
     tenant_get( $t, '/admin-dashboard' )->status_is(200)
       ->element_exists( '[data-home="admin-dashboard"]', 'the admin home' )
-      ->element_exists( '#shell-sheet nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists( '#shell-nav nav[aria-label="Main"]', "with its menu in the shell's bar" )
       ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@ADMIN_MENU, 'admin: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@ADMIN_PANELS, 'admin: every panel';
@@ -509,7 +509,7 @@ subtest 'parent home shows every family panel' => sub {
     my $t = app_as($parent_a);
     tenant_get( $t, '/' )->status_is(200)
       ->element_exists( '[data-home="tenant-storefront"]', 'the family home' )
-      ->element_exists( '#shell-sheet [data-menu-entry]', "with the family's menu in the shell" )
+      ->element_exists( '#shell-nav [data-menu-entry]', "with the family's menu in the shell" )
       ->element_exists_not( '#home-menu', 'and no second menu in the page' )
       ->element_exists( '#program-catalog', 'above the listing' );
     is_deeply menu_hrefs($t), \@PARENT_MENU, 'parent: exactly the listed entries, in order';

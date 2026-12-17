@@ -105,7 +105,8 @@ subtest 'every layout carries the tenant name, logo, accent and footer' => sub {
         my $img = $el->at('img');
         ok $img, "$layout: the brand element shows the logo" or next;
         is $img->attr('src'), $brand->{logo_url}, "$layout: the logo is served by its sha";
-        is $img->attr('alt'), 'Audit Arts', "$layout: the logo's alt is the display name";
+        is $img->attr('alt'), '', "$layout: the logo's alt is empty, so the name that follows it is read once";
+        like squish( $el->at('.brand-name')->all_text ), qr/\AAudit Arts\z/, "$layout: the name follows as text";
         unlike $html, qr/tiny art empire/i, "$layout: no 'Tiny Art Empire' anywhere";
         ok powered_by($dom), "$layout: 'Powered by Registry' is in the footer";
         my $css = styles($dom);
@@ -132,7 +133,7 @@ subtest 'display name is escaped on every layout' => sub {
         my $el = brand_element($dom);
         ok $el, "$layout: a brand element" or next;
         like $el->all_text, qr/\Q$name\E/, "$layout: escaped in the brand element";
-        is $el->at('img') && $el->at('img')->attr('alt'), $name, "$layout: escaped in the logo's alt";
+        is $el->at('img') && $el->at('img')->attr('alt'), '', "$layout: not in the logo's alt";
     }
 };
 

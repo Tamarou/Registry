@@ -98,7 +98,7 @@ subtest 'each page renders for the admins its row admits, and creates no run' =>
             $t->get_ok("/$page")->status_is( 200, "$page serves @{[ $user->name ]}" )
               ->element_exists( qq{[data-platform-page="$page"]}, "$page is its page" )
               ->element_exists( 'header.shell-bar', 'on the shell' )
-              ->element_exists( qq{#shell-sheet a[href="/$page"][aria-current="page"]}, 'its menu marking where we are' );
+              ->element_exists( qq{#shell-nav a[href="/$page"][aria-current="page"]}, 'its menu marking where we are' );
         }
     }
     is page_runs(), $before, 'no workflow_runs row written';

@@ -89,7 +89,7 @@ subtest 'Amara sees navigation with appropriate links' => sub {
     $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->element_exists('a.shell-brand[href="/admin-dashboard"]', 'the brand links her home')
-      ->element_exists('#shell-sheet nav[aria-label="Main"] a[data-menu-entry]', "her home's menu in the bar")
+      ->element_exists('#shell-nav nav[aria-label="Main"] a[data-menu-entry]', "her home's menu in the bar")
       ->element_exists_not('nav.dashboard-nav', 'and no dashboard nav');
 };
 

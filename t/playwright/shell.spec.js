@@ -1,11 +1,11 @@
 // ABOUTME: The page shell on real pages: a tenant signed up through the funnel, its admin, staff and parent, and the platform admin.
-// ABOUTME: At 375px the bar fits in 56px, the Menu sheet opens and closes with focus handled, every entry answers, and nothing scrolls sideways.
+// ABOUTME: At 375px and 1280px: the bar fits, the sheet opens, closes and yields to a wider screen, the menu is navigation, and the skip link works.
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { helper, loginToken, queryJson, loginWithToken, openMenu } = require('./journey_helpers');
+const { helper, loginToken, queryJson, execSql, loginWithToken, openMenu } = require('./journey_helpers');
 
 // beforeAll has no test-scoped fixtures, so it reads the shared database's URL as base.js does.
 const testDB = { dbUrl: fs.readFileSync(path.join(__dirname, '.shared-db-url'), 'utf8').trim() };
@@ -264,6 +264,163 @@ test.describe('the phone sheet', () => {
   });
 });
 
+test.describe('the sheet and the screen size', () => {
+  test('widening past 768px closes the open sheet and puts the menu in the bar', async ({ browser }, testInfo) => {
+    const page = await homePage(browser, personas.admin);
+    const button = page.getByRole('button', { name: 'Menu' });
+    const sheet = page.locator('#shell-sheet');
+    await button.click();
+    await expect(sheet).toBeVisible();
+    expect(await sheet.evaluate((el) => el.matches(':modal')), 'the sheet is modal on a phone').toBe(true);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(sheet, 'widened, the sheet closes').toBeHidden();
+    expect(await sheet.evaluate((el) => el.open), 'and is no longer open, modal or not').toBe(false);
+    // Menu is out of the accessibility tree from 768px, so it is found by its class.
+    await expect(page.locator('.shell-menu-button')).toHaveAttribute('aria-expanded', 'false');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await expect(nav, 'the menu is in the bar').toBeVisible();
+    expect(await nav.evaluate((el) => !!el.closest('header.shell-bar > .shell-nav')), 'back in the bar, out of the dialog').toBe(true);
+    // Nothing is inert: a click on the page reaches it.
+    await page.locator('main').click({ position: { x: 5, y: 5 } });
+    await captureScreens(page, 'admin sheet closed by widening', testInfo);
+
+    await page.setViewportSize(PHONE);
+    await expect(button, 'narrowed again, Menu is back').toBeVisible();
+    await button.click();
+    await expect(sheet, 'and opens the sheet').toBeVisible();
+    await page.context().close();
+  });
+
+  for (const width of [375, 1280]) {
+    test(`at ${width}px the inline menu is navigation, not a dialog`, async ({ browser }) => {
+      const page = await homePage(browser, personas.admin, { viewport: { width, height: 800 } });
+      await expect(page.getByRole('dialog'), 'no dialog while the sheet is shut').toHaveCount(0);
+      if (width >= 768) {
+        const nav = page.getByRole('navigation', { name: 'Main' });
+        await expect(nav).toBeVisible();
+        expect(await nav.evaluate((el) => !!el.closest('dialog, [role="dialog"]')), 'the menu is in no dialog').toBe(false);
+      } else {
+        await page.getByRole('button', { name: 'Menu' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Menu' });
+        await expect(dialog, 'the open sheet is the Menu dialog').toBeVisible();
+        await expect(dialog.getByRole('navigation', { name: 'Main' }), 'holding the menu').toBeVisible();
+      }
+      await page.context().close();
+    });
+  }
+
+  test('on a phone with script the inline menu never shows, even before the sheet script runs', async ({ browser }) => {
+    // The script withheld: CSS alone (no inline menu while script is on) decides the first frames.
+    const context = await browser.newContext({ storageState: personas.admin.storageState, viewport: PHONE });
+    const page = await context.newPage();
+    await page.route('**/js/components/nav-sheet.js', (route) => route.abort());
+    await page.goto(`${personas.admin.base}/`);
+    await expect(page.locator('header.shell-bar')).toBeVisible();
+    await expect(page.locator('#shell-nav'), 'the inline menu is not laid out').toBeHidden();
+    const bar = await page.locator('header.shell-bar').boundingBox();
+    expect(bar.height, 'the bar keeps its phone height').toBeLessThanOrEqual(56);
+    await context.close();
+  });
+});
+
+test.describe('the shell for keyboards and screen readers', () => {
+  for (const width of [375, 1280]) {
+    test(`at ${width}px the first Tab is Skip to content, which reaches the page`, async ({ browser }) => {
+      const page = await homePage(browser, personas.admin, { viewport: { width, height: 800 } });
+      const skip = page.getByRole('link', { name: 'Skip to content' });
+      const hidden = await skip.boundingBox();
+      expect(hidden.width * hidden.height, 'hidden until it has focus').toBeLessThanOrEqual(1);
+      await page.keyboard.press('Tab');
+      await expect(skip, 'the first stop').toBeFocused();
+      const shown = await skip.boundingBox();
+      expect(shown.width, 'shown once focused').toBeGreaterThan(40);
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(/#main$/);
+      await expect(page.locator('main#main'), 'to the main of the page').toBeVisible();
+
+      // A page on the shell's own main, as well as the workflow layout's.
+      for (const path of ['/admin/brand', '/admin-dashboard']) {
+        await page.goto(`${personas.admin.base}${path}`);
+        await expect(page.locator('a.shell-skip[href="#main"]')).toHaveCount(1);
+        await expect(page.locator('main#main'), `${path}: the skip target`).toHaveCount(1);
+      }
+      await page.context().close();
+    });
+  }
+
+  test('a group the home menu lists twice is one group, at 375px and 1280px', async ({ browser }) => {
+    const admin = personas.admin;
+    const page = await homePage(browser, admin);
+    const home = (await page.locator('a.shell-brand').getAttribute('href')).replace(/^\//, '');
+    const menuSql = `SELECT s.metadata -> 'menu' AS menu FROM workflows w
+                       JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step WHERE w.slug = ?`;
+    const original = queryJson(testDB, admin.schema, menuSql, home)[0].menu;
+    const grouped = original.filter((e) => e.group);
+    const first = grouped[0];
+    expect(grouped.some((e) => e.group !== first.group), 'the menu has another group to list it after').toBe(true);
+    const setMenu = (menu) => execSql(testDB, admin.schema, `
+      UPDATE workflow_steps s SET metadata = jsonb_set(s.metadata, '{menu}', ?::jsonb)
+        FROM workflows w WHERE w.id = s.workflow_id AND s.slug = w.first_step AND w.slug = ?`, JSON.stringify(menu), home);
+    // The first group named again after the others, apart from where it began.
+    setMenu([...original, { slug: first.slug, label: 'Listed again', group: first.group }]);
+    try {
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.reload();
+        const nav = await openMenu(page);
+        const names = (await nav.locator('details.shell-group > summary').allTextContents()).map((t) => t.trim());
+        expect(names.filter((n) => n === first.group), `${width}px: ${first.group} is one <details>`).toHaveLength(1);
+        expect(new Set(names).size, `${width}px: no group name twice`).toBe(names.length);
+        await openMenu(page, first.group);
+        await expect(nav.locator('details[open]').getByRole('link', { name: 'Listed again', exact: true }),
+          `${width}px: the entry listed again sits in its group`).toBeVisible();
+        if (width < 768) await page.keyboard.press('Escape');
+      }
+    } finally {
+      setMenu(original);
+    }
+    await page.context().close();
+  });
+
+  test("an htmx refusal shows the refusal, not the panel's placeholder", async ({ browser }) => {
+    // Staff may not see money: the instalments panel's endpoint refuses them, as it would a panel
+    // left on a page by a role change.
+    const page = await homePage(browser, personas.staff);
+    await page.locator('main').evaluate((main) => {
+      main.insertAdjacentHTML('beforeend',
+        '<div id="refused-panel" hx-get="/admin/dashboard/outstanding_instalments" hx-trigger="load" hx-swap="innerHTML">'
+        + '<p>Loading payment plans…</p></div>');
+      window.htmx.process(document.getElementById('refused-panel'));
+    });
+    const panel = page.locator('#refused-panel');
+    await expect(panel.locator('[data-refusal]'), 'the refusal is swapped in').toBeVisible();
+    await expect(panel).toContainText('You do not have access');
+    await expect(panel).not.toContainText('Loading payment plans');
+    await page.context().close();
+  });
+
+  test('the brand name is read once, with a logo', async ({ browser }) => {
+    // The admin sets a logo through the brand page, as a tenant would.
+    const admin = personas.admin;
+    const page = await homePage(browser, admin, { viewport: { width: 1280, height: 800 } });
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.goto(`${admin.base}/admin/brand`);
+    await page.locator('input[name="display_name"]').fill(admin.displayName);
+    await page.locator('input[name="logo"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await page.locator('form button[type="submit"]').first().click();
+    await page.waitForLoadState('networkidle');
+
+    await page.goto(`${admin.base}/`);
+    const brand = page.locator('a.shell-brand');
+    await expect(brand.locator('img.brand-logo'), 'the bar shows the logo').toHaveCount(1);
+    await expect(brand.locator('img.brand-logo')).toHaveAttribute('alt', '');
+    await expect(brand, 'the link is named once, by the name that follows the logo').toHaveAccessibleName(admin.displayName);
+    await page.context().close();
+  });
+});
+
 test.describe('the shell without script and on the desktop', () => {
   test('without script the menu renders inline and no Menu button shows', async ({ browser }, testInfo) => {
     const page = await homePage(browser, personas.admin, { javaScriptEnabled: false });
@@ -285,9 +442,9 @@ test.describe('the shell without script and on the desktop', () => {
     const heading = page.locator('main h1').first();
     await expect(heading, "the page's heading shows").toBeVisible();
 
-    const sheet = await page.locator('#shell-sheet').boundingBox();
+    const menu = await page.locator('#shell-nav').boundingBox();
     const main = await page.locator('main').boundingBox();
-    expect(sheet.y + sheet.height, 'the menu ends before the page starts').toBeLessThanOrEqual(main.y + 1);
+    expect(menu.y + menu.height, 'the menu ends before the page starts').toBeLessThanOrEqual(main.y + 1);
 
     // What a tap on the heading's centre lands on, at the top of the page and scrolled to it.
     const hitsHeading = () => heading.evaluate((h1) => {

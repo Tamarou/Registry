@@ -91,7 +91,7 @@ sub probe ( $t, $path, %opt ) {
     return $t;
 }
 
-sub menu_hrefs ($t) { $t->tx->res->dom->find('#shell-sheet a.shell-link')->map( attr => 'href' )->to_array }
+sub menu_hrefs ($t) { $t->tx->res->dom->find('#shell-nav a.shell-link')->map( attr => 'href' )->to_array }
 
 # What the menu should hold for $user on $host: their home's menu from its metadata, read from the
 # database, each entry the run gate admits for them, asked on a controller of its own.
@@ -123,7 +123,10 @@ subtest 'the layout carries the merged head' => sub {
       ->element_exists( 'body script[src$="/js/components/nav-sheet.js"]', 'the sheet script' )
       ->element_exists( 'body[data-layout="app"]',                    'data-layout names the shell' )
       ->text_like( 'head title', qr/\AProbe page - AL Tenant\z/,      'the title from the brand' )
+      ->element_exists( '.shell > a.shell-skip[href="#main"]:first-child', 'a skip link first' )
+      ->text_is( 'a.shell-skip', 'Skip to content' )
       ->element_exists( '.shell > header.shell-bar',                  'the bar' )
+      ->element_exists( '.shell > main#main',                         'the main it skips to' )
       ->element_exists( '.shell > main.shell-main #probe-body',       'the page in the main column' )
       ->element_exists_not( '.grid-background',                       'no background effects unless asked' );
     my $inline = join "\n", $t->tx->res->dom->find('body script:not([src])')->map('text')->each;
@@ -135,7 +138,7 @@ subtest 'the layout carries the merged head' => sub {
     probe( client(), '/al-probe?enable_background_effects=1&no_container=1' )
       ->element_exists( 'body > .grid-background', 'background effects when asked' )
       ->element_exists( 'body > .floating-shapes', 'with the floating shapes' )
-      ->element_exists( '.shell > main:not(.shell-main) > #probe-body', 'no_container: a bare main, full width' );
+      ->element_exists( '.shell > main#main:not(.shell-main) > #probe-body', 'no_container: a bare main, full width' );
 
     probe( client(), '/al-probe?own_main=1' )
       ->element_exists_not( 'main', 'own_main: the page brings its own main, the shell adds none' )
@@ -149,9 +152,10 @@ subtest 'the bar for the signed in' => sub {
       ->element_exists( 'button.shell-menu-button[aria-controls="shell-sheet"][aria-expanded="false"]', 'the Menu button' )
       ->text_is( 'button.shell-menu-button', 'Menu' )
       ->element_exists( 'button.shell-menu-button[hidden]', 'hidden until the sheet script shows it' )
-      ->element_exists( 'dialog#shell-sheet.shell-sheet[open] > nav', 'without script the menu renders inline' )
-      ->element_exists( 'dialog#shell-sheet > button.shell-sheet-close[type="button"][hidden]:first-child',
-        'the sheet opens with a Close button, hidden until the sheet script shows it' )
+      ->element_exists( 'header.shell-bar > div#shell-nav.shell-nav > nav[aria-label="Main"]', 'the menu is navigation in the bar' )
+      ->element_exists_not( 'dialog nav, [role="dialog"] nav', 'in no dialog: only the open sheet holds it' )
+      ->element_exists( 'header.shell-bar > dialog#shell-sheet.shell-sheet[aria-label="Menu"]:not([open])', 'the sheet, shut' )
+      ->element_exists( 'dialog#shell-sheet > button.shell-sheet-close[type="button"]:first-child', 'with a Close button' )
       ->text_is( 'dialog#shell-sheet > button.shell-sheet-close', 'Close' )
       ->element_exists_not( 'a[href="/auth/login"]', 'no Sign in' );
 
@@ -165,7 +169,7 @@ subtest 'the menu is the home menu the gate admits' => sub {
         my $expected = expected_menu( $on_tenant{$role} );
         ok scalar @$expected, "$role: their home lists entries the gate admits";
         is_deeply menu_hrefs($t), $expected, "$role: the menu is their home's menu, filtered by the gate, in order";
-        $t->element_exists( "#shell-sheet details.shell-group > summary", "$role: entries sit in groups" );
+        $t->element_exists( "#shell-nav details.shell-group > summary", "$role: entries sit in groups" );
     }
     my $t = probe( client(), '/al-probe', host => 'platform', user => $alex );
     is_deeply menu_hrefs($t), expected_menu( $alex, 'platform' ), "the platform admin: the platform home's menu";
@@ -230,7 +234,7 @@ subtest 'menu labels are escaped' => sub {
       ->element_exists_not( 'b[onmouseover]', 'nor from the group' )
       ->content_like( qr/\Q&lt;img src=x onerror=alert(1)&gt;\E/, 'the label is shown as text' )
       ->text_is( 'a.shell-link[href="/program-setup"]', $label, 'as the entry reads it' )
-      ->text_is( '#shell-sheet summary', '<b onmouseover=alert(2)>Group</b>', 'the group too' );
+      ->text_is( '#shell-nav summary', '<b onmouseover=alert(2)>Group</b>', 'the group too' );
     restore_admin_home();
 };
 

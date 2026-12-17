@@ -49,7 +49,7 @@ subtest 'a platform admin sees every platform setting on the settings screen' =>
     my $t = signed_in_as($alex);
     $t->get_ok('/platform-settings')->status_is(200)
       ->element_exists( 'header.shell-bar', 'the screen is on the shell' )
-      ->element_exists( '#shell-sheet a[href="/platform-settings"][aria-current="page"]', 'its menu marking it' );
+      ->element_exists( '#shell-nav a[href="/platform-settings"][aria-current="page"]', 'its menu marking it' );
 
     for my $s (@$settings) {
         is row_text( $t, $s->key, 'key' ), $s->key, $s->key . ' is on the page';

@@ -2787,59 +2787,78 @@ select, input, textarea { max-width: 100%; }
   outline-offset: 2px;
 }
 
-/* The sheet is a <dialog> holding the viewer's home menu. Opened with
-   showModal() it fills the screen. */
-.shell-sheet {
+/* Skip to content: the first stop for a keyboard, hidden until it has focus,
+   then shown over the bar's start */
+.shell-skip {
   position: absolute;
-  top: 100%;
-  inset-inline: 0;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 120;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell-skip:focus {
+  inline-size: auto;
+  block-size: auto;
+  padding: var(--space-3) var(--space-4);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  clip-path: none;
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The menu is plain navigation in the bar (.shell-nav). On a phone with
+   script it waits for Menu, which moves it into the sheet. */
+.shell-nav {
+  display: none;
+}
+
+/* Without script a phone has no Menu: the menu sits on its own line in the
+   bar, which grows to hold it and scrolls away with the page, so it never
+   covers the page below it */
+@media (scripting: none) {
+  .shell-bar:has(> .shell-nav > nav) {
+    position: static;
+    flex-wrap: wrap;
+    block-size: auto;
+  }
+
+  .shell-nav {
+    display: block;
+    flex: 1 0 100%;
+    padding-block-end: var(--space-2);
+  }
+}
+
+/* The sheet is a <dialog> nav-sheet.js opens with showModal(): it fills the
+   screen, with the menu moved in. It is never shown otherwise. */
+.shell-sheet {
+  position: fixed;
+  inset: 0;
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 100%;
-  max-block-size: calc(100dvh - var(--shell-bar-height));
+  block-size: 100dvh;
+  max-block-size: 100dvh;
   margin: 0;
   padding: var(--space-4);
   overflow-y: auto;
   color: var(--text-primary);
   background: var(--bg-primary);
   border: 0;
-  border-bottom: 2px solid var(--glow-color);
-}
-
-.shell-sheet:modal {
-  position: fixed;
-  inset: 0;
-  block-size: 100dvh;
-  max-block-size: 100dvh;
-  border: 0;
-}
-
-/* Left open without script, the sheet is the menu in the page's flow: the bar
-   grows to hold it on a line of its own and scrolls away with the page, so the
-   menu never covers the page it sits above */
-.shell-bar:has(> .shell-sheet[open]:not(:modal)) {
-  position: static;
-  flex-wrap: wrap;
-  block-size: auto;
-}
-
-.shell-sheet[open]:not(:modal) {
-  position: static;
-  flex: 1 0 100%;
-  max-block-size: none;
-  padding-inline: 0;
-  overflow: visible;
-  background: transparent;
-  border-bottom: 0;
 }
 
 /* The full-screen sheet leaves no backdrop to tap: Close, at its top end, is
-   the way out. Only the modal sheet shows it. */
+   the way out */
 .shell-sheet-close {
-  display: none;
-}
-
-.shell-sheet:modal > .shell-sheet-close {
   display: flex;
   margin-inline-start: auto;
   margin-block-end: var(--space-2);
@@ -2850,7 +2869,7 @@ select, input, textarea { max-width: 100%; }
   opacity: 0.8;
 }
 
-.shell-sheet > nav {
+:is(.shell-nav, .shell-sheet) > nav {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -2889,7 +2908,7 @@ select, input, textarea { max-width: 100%; }
 
 /* Entry lists: in a group, or entries with no group straight under the nav */
 .shell-group > ul,
-.shell-sheet > nav > ul {
+:is(.shell-nav, .shell-sheet) > nav > ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2994,34 +3013,26 @@ section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], 
     display: none;
   }
 
-  /* Without script too: the bar stays sticky and the menu sits in it */
-  .shell-bar:has(> .shell-sheet[open]:not(:modal)) {
+  /* With script or without, the menu sits in the sticky bar */
+  .shell-bar:has(> .shell-nav > nav) {
     position: sticky;
     flex-wrap: nowrap;
   }
 
-  .shell-sheet,
-  .shell-sheet:not([open]),
-  .shell-sheet[open]:not(:modal) {
-    position: static;
+  .shell-nav {
     display: block;
     flex: 1 1 auto;
-    inline-size: auto;
-    max-block-size: none;
     padding: 0;
-    overflow: visible;
-    background: transparent;
-    border: 0;
   }
 
-  .shell-sheet > nav {
+  .shell-nav > nav {
     flex-direction: row;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-1);
   }
 
-  .shell-sheet > nav > ul {
+  .shell-nav > nav > ul {
     display: flex;
     flex-wrap: wrap;
   }

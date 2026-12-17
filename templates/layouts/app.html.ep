@@ -58,15 +58,17 @@
     </div>
     % }
     <div class="shell">
+        <a class="shell-skip" href="#main">Skip to content</a>
         <header class="shell-bar">
             <a class="shell-brand" href="<%= $home %>" data-brand><%= include 'brand/_mark' %></a>
             % if ( defined $menu ) {
-            %# Without script the sheet stays open, the menu inline below the bar; nav-sheet.js
-            %# closes it and shows the buttons that open it as a modal sheet and close it again.
+            %# The menu is plain navigation in the bar: inline from 768px, and on a phone without
+            %# script on a line of its own. On a phone with script, nav-sheet.js shows Menu, which
+            %# moves the menu into the sheet, a modal <dialog>, and back out when it closes.
             <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
-            <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
-                <button type="button" class="shell-sheet-close" hidden>Close</button>
-                <%= $menu %>
+            <div class="shell-nav" id="shell-nav"><%= $menu %></div>
+            <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
+                <button type="button" class="shell-sheet-close">Close</button>
             </dialog>
             % } else {
             <a class="shell-link" href="/auth/login">Sign in</a>

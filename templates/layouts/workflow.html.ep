@@ -7,7 +7,7 @@
 %# Mojolicious hands only the page's own output to `content`, so a layout between a page and the
 %# shell replaces it with what wraps it; the shell renders that as the page (own_main).
 % content_with content => begin
-<main data-component="workflow-container"
+<main id="main" data-component="workflow-container"
       data-current-step="<%= stash('current_step') || 1 %>"
       data-total-steps="<%= stash('total_steps') || 1 %>"
       data-step-names="<%= stash('step_names') || '[]' %>"

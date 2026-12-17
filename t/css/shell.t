@@ -1,4 +1,4 @@
-# ABOUTME: Checks app.css section 18 (the page shell): its classes, min-width-only layers at 768px and 1280px,
+# ABOUTME: Checks app.css section 18 (the page shell): its classes, min-width-only layers at 768px and 1280px (and the no-script menu),
 # ABOUTME: tokens only, no single-purpose utility classes, a bar of at most 56px and touch targets of at least 44px.
 use 5.42.0;
 use Test::More;
@@ -9,7 +9,7 @@ my $app_css   = $root->child('public/css/app.css')->slurp('UTF-8');
 my $theme_css = $root->child('public/css/theme.css')->slurp('UTF-8');
 
 my @SHELL_CLASSES = qw(
-    shell shell-bar shell-brand shell-menu-button shell-sheet
+    shell shell-skip shell-bar shell-brand shell-menu-button shell-nav shell-sheet shell-sheet-close
     shell-group shell-link shell-main shell-footer
 );
 
@@ -48,6 +48,8 @@ sub parse_rules ( $css, $media = '' ) {
 sub css_problems ($css) {
     my @problems;
     for my $query ( strip_comments($css) =~ /\@media\s*([^{]+?)\s*\{/g ) {
+        # The one query that is not a width: the phone's menu without script (no Menu to open a sheet).
+        next if $query =~ /^\(\s*scripting\s*:\s*none\s*\)$/;
         push @problems, "max-width query: $query" if $query =~ /max-width/;
         for my $px ( $query =~ /(\d+)px/g ) {
             push @problems, "breakpoint ${px}px is not a shell layer" unless $LAYERS{$px};
@@ -133,6 +135,7 @@ subtest 'checker flags forbidden css' => sub {
     my %bad = (
         'max-width query'    => '@media (max-width: 767px) { .shell-bar { padding: 0; margin: 0; } }',
         '1024px breakpoint'  => '@media (min-width: 1024px) { .shell-bar { padding: 0; margin: 0; } }',
+        'other media query'  => '@media (scripting: enabled) { .shell-bar { padding: 0; margin: 0; } }',
         'hex literal'        => '.shell-bar { color: #fff; padding: 0; }',
         'rgb() literal'      => '.shell-bar { background: rgb(0 0 0 / 0.5); padding: 0; }',
         'named colour'       => '.shell-bar { border: 1px solid white; padding: 0; }',
@@ -147,8 +150,9 @@ subtest 'checker flags forbidden css' => sub {
         .shell-main code { overflow-wrap: anywhere; }
         @media (min-width: 768px) { .shell-bar { padding: var(--space-4); gap: var(--space-4); } }
         @media (min-width: 1280px) { .shell-main { padding: var(--space-8); margin: 0 auto; } }
+        @media (scripting: none) { .shell-nav { display: block; flex: 1 0 100%; } }
         CSS
-    ], [], 'passes tokens, a semantic rule and the two layers';
+    ], [], 'passes tokens, a semantic rule, the two layers and the no-script menu';
 };
 
 # The var() names in a stretch of CSS that neither stylesheet defines

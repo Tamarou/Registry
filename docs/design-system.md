@@ -316,7 +316,10 @@ CSS:
 
 The older sections of `app.css` still carry `max-width` queries (768px and
 640px); they are retired with the layouts that use them. `t/css/shell.t`
-holds the page shell (section 18) to these two layers.
+holds the page shell (section 18) to these two layers, plus one query that
+is not a width: `@media (scripting: none)`, which lays the phone's menu out
+inline when there is no script to open the sheet. Because it is CSS, a phone
+with script never shows the inline menu for a frame before the script runs.
 
 ### 4.5 Page Shell
 
@@ -327,13 +330,13 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 
 ```html
 <div class="shell">
+  <a class="shell-skip" href="#main">Skip to content</a>
   <header class="shell-bar">
     <a class="shell-brand" href="<viewer's home>" data-brand>
-      <img class="brand-logo" ...> <span class="brand-name">Display name</span>
+      <img class="brand-logo" ... alt=""> <span class="brand-name">Display name</span>
     </a>
     <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
-    <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
-      <button type="button" class="shell-sheet-close" hidden>Close</button>
+    <div class="shell-nav" id="shell-nav">
       <nav aria-label="Main">
         <details class="shell-group">
           <summary>Group label</summary>
@@ -342,9 +345,12 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
           </ul>
         </details>
       </nav>
+    </div>
+    <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
+      <button type="button" class="shell-sheet-close">Close</button>
     </dialog>
   </header>
-  <main class="shell-main">...</main>
+  <main class="shell-main" id="main">...</main>
   <footer class="shell-footer">Powered by Registry</footer>
 </div>
 ```
@@ -353,11 +359,13 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 |-------|------|
 | `.shell` | The page: a column at least the viewport's height |
 | `.shell-bar` | Sticky top bar; at most 56px (`--shell-bar-height`) under 768px |
-| `.shell-brand` | Logo and display name, linking to the viewer's home (`/` signed out); a long name is cut with an ellipsis |
-| `.shell-menu-button` | Opens the sheet; hidden from 768px |
-| `.shell-sheet` | A `<dialog>`. Opened with `showModal()` it fills the screen; left `open` without script it sits on its own line in the bar, which grows to hold it and scrolls away with the page. From 768px it is shown in the bar whether open or not |
-| `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap. Shown only while the sheet is modal |
-| `.shell-group` | A `<details>` per menu group: an accordion in the sheet, a dropdown from 768px |
+| `.shell-skip` | "Skip to content", the first stop for a keyboard: hidden until it has focus, it targets `#main` (the shell's main, or the workflow layout's) |
+| `.shell-brand` | Logo and display name, linking to the viewer's home (`/` signed out); a long name is cut with an ellipsis. The logo's `alt` is empty, since the name follows it as text |
+| `.shell-menu-button` | Opens the sheet; hidden from 768px, and without script |
+| `.shell-nav` | The menu, plain navigation in the bar: inline from 768px; on a phone without script (`@media (scripting: none)`), on its own line in the bar, which grows to hold it and scrolls away with the page. On a phone with script it is hidden until Menu moves it into the sheet |
+| `.shell-sheet` | A `<dialog>` that holds the menu only while it is open: `showModal()` fills the screen with it, and closing it (Close, Escape, an entry, or widening past 768px) puts the menu back in `.shell-nav`, so the inline menu is never announced as a dialog |
+| `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap |
+| `.shell-group` | A `<details>` per menu group, gathering every entry of that group where its name first appears: an accordion in the sheet, a dropdown from 768px |
 | `.shell-link` | One menu entry; `aria-current="page"` marks the current one with an accent bar |
 | `.shell-main` | The page's content, centred, at most 1200px wide |
 | `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |

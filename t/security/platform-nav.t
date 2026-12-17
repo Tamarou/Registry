@@ -83,7 +83,7 @@ subtest 'every platform page carries the shell' => sub {
           ->element_exists( 'a.shell-brand[href="/platform-dashboard"]', "$screen->{path}: the brand links to the platform home" )
           ->element_exists_not( '#platform-nav', "$screen->{path}: no second, page-local nav" );
         for my $page (@PLATFORM_PAGES) {
-            $t->element_exists( qq{#shell-sheet a.shell-link[href="/$page"][data-menu-entry="$page"]},
+            $t->element_exists( qq{#shell-nav a.shell-link[href="/$page"][data-menu-entry="$page"]},
                 "$screen->{path}: the menu links to $page" );
         }
     }
@@ -120,8 +120,8 @@ subtest 'tenant admin sees no platform nav' => sub {
 
     $ta->get_ok( '/admin-dashboard' => \%h )->status_is( 200, "the tenant admin's home renders" )
       ->element_exists( 'header.shell-bar', 'on the shell' )
-      ->element_exists( '#shell-sheet [data-menu-entry]', 'with their menu' );
-    my @entries = $ta->tx->res->dom->find('#shell-sheet [data-menu-entry]')->map( attr => 'data-menu-entry' )->each;
+      ->element_exists( '#shell-nav [data-menu-entry]', 'with their menu' );
+    my @entries = $ta->tx->res->dom->find('#shell-nav [data-menu-entry]')->map( attr => 'data-menu-entry' )->each;
     ok scalar @entries, 'the menu has entries';
     is_deeply [ grep {/\Aplatform-/} @entries ], [], 'none of them a platform page';
     $ta->element_exists_not( '#platform-nav', 'no platform nav' )
