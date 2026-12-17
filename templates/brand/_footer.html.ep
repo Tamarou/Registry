@@ -1,5 +1,0 @@
-%# ABOUTME: The footer line a tenant's host carries under its own brand; the platform's host has none.
-%# ABOUTME: Every layout includes it last in <body>.
-% if ( tenant ne 'registry' ) {
-<footer class="brand-footer">Powered by Registry</footer>
-% }

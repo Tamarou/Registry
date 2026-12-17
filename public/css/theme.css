@@ -274,10 +274,7 @@ body,
     -moz-osx-font-smoothing: grayscale;
 }
 
-h1, h2, h3, h4, h5, h6,
-.landing-logo,
-.workflow-logo,
-.logo {
+h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-family-heading);
     font-weight: var(--font-weight-bold);
     color: var(--color-text-primary);

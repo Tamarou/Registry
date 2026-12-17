@@ -1,15 +1,28 @@
 #!/usr/bin/env perl
-# ABOUTME: Each template moved onto the shell (@MOVED) renders in layouts/app or layouts/workflow and uses no app.css section 13 class.
-# ABOUTME: Section 13 is read from app.css itself, so the list cannot drift; and no deleted platform/* template is still named.
+# ABOUTME: Every template renders in layouts/app or layouts/workflow and uses no class of the removed app.css section 13;
+# ABOUTME: the old layouts, section 13 and the deleted platform/* templates are gone, and scripts toggle only defined classes.
 use 5.42.0;
 use warnings;
 use Test::More;
 use Mojo::File qw( path );
 use experimental 'signatures';
+use lib qw(t/lib);
+use Test::Registry::UtilityClasses qw( utility_classes );
 
 # The templates on the shell, batch by batch (ADR 008 decision 8: a template
-# moving to the shell drops the helper classes in the same change).
+# moving to the shell drops the helper classes in the same change). Every
+# template is here: a new one joins the list.
 my @MOVED = (
+
+    # The shell itself: its layouts, its menu, the brand it carries and the 403 page.
+    qw(
+      templates/brand/_head.html.ep
+      templates/brand/_mark.html.ep
+      templates/errors/forbidden.html.ep
+      templates/layouts/_menu.html.ep
+      templates/layouts/app.html.ep
+      templates/layouts/workflow.html.ep
+    ),
 
     # The landing pages of PR 3 and the homes of PR 4.
     qw(
@@ -236,14 +249,30 @@ sub template_references ( $text, $name ) {
     return grep { $lines[$_] =~ m{(?<![\w/.-])\Q$name\E(?![\w-])} } 0 .. $#lines;
 }
 
-# The layouts a moved template may name.
+# The layouts a moved template may name, and the ones the shell replaced.
 my %SHELL = map { $_ => 1 } qw( app workflow );
+my @OLD_LAYOUTS = qw( dashboard default teacher );
 
-# The classes app.css section 13 (UTILITY CLASSES) defines.
-sub section_13_classes ($css) {
-    my ($section) = $css =~ /^\s*13\. UTILITY CLASSES\b(.*?)^\s*14\. STATE CLASSES\b/ms;
-    return {} unless defined $section;
-    return { map { $_ => 1 } $section =~ /^\.([A-Za-z0-9_-]+)/mg };
+# app.css with its comments removed, so a class named in a comment is not a rule.
+sub css_rules ($css) { return $css =~ s{/\*.*?\*/}{}gsr }
+
+# Whether a selector in $rules (css_rules) names class $class as a whole token.
+sub css_defines ( $rules, $class ) { return $rules =~ /\.\Q$class\E(?![A-Za-z0-9_-])/ }
+
+# The classes a script adds, removes, toggles or sets: each name in a string
+# literal of a classList.add/remove/toggle/replace call or of a className or
+# setAttribute('class', ...) assignment. A name built at run time (`${x}`, or a
+# variable added on) is not a literal and is not seen.
+sub toggled_classes ($code) {
+    my @found;
+    while ( $code =~ /\bclassList\.(?:add|remove|toggle|replace)\s*\(([^)]*)\)|\bclassName\s*=(?!=)\s*([^;\n]+)|\bsetAttribute\s*\(\s*['"]class['"]\s*,([^)]*)\)/g ) {
+        my $args = join ' ', grep {defined} $1, $2, $3;
+        for my $literal ( $args =~ /'([^']*)'|"([^"]*)"|`([^`]*)`/g ) {
+            next unless defined $literal;
+            push @found, grep { /\A[A-Za-z][A-Za-z0-9_-]*\z/ } split /\s+/, $literal =~ s/\$\{[^}]*\}/ /gr;
+        }
+    }
+    return @found;
 }
 
 # What a template does that the shell forbids: each section 13 class it names as a
@@ -270,13 +299,58 @@ sub moved_problems ( $file, $classes ) {
     return offences( $path->slurp('UTF-8'), $classes );
 }
 
-my $classes = section_13_classes( path('public/css/app.css')->slurp('UTF-8') );
+my $classes = { map { $_ => 1 } utility_classes() };
+my $app_css = css_rules( path('public/css/app.css')->slurp('UTF-8') );
 
-subtest 'section 13 is read from app.css' => sub {
-    cmp_ok scalar keys %$classes, '>', 50, 'its classes are found';
+subtest 'the removed section 13 classes are frozen' => sub {
+    is scalar keys %$classes, 85, 'all of them';
     ok $classes->{'mt-4'},     'a spacing helper is one';
     ok !$classes->{hidden},    '.hidden, a section 14 state class, is not';
     ok !$classes->{'shell'},   'a shell class is not';
+};
+
+subtest 'section 13 is gone from app.css' => sub {
+    ok path('public/css/app.css')->slurp('UTF-8') !~ /UTILITY CLASSES/, 'its heading is gone';
+    my @left = grep { css_defines( $app_css, $_ ) } sort keys %$classes;
+    is_deeply \@left, [], 'no rule defines one of its classes' or diag join ' ', @left;
+};
+
+subtest 'the old layouts are gone' => sub {
+    ok !-e "templates/layouts/$_.html.ep", "templates/layouts/$_.html.ep is deleted" for @OLD_LAYOUTS;
+    ok !-e 'templates/brand/_footer.html.ep', 'brand/_footer, which only they included, is deleted';
+    my $old = join '|', @OLD_LAYOUTS;
+    my @named;
+    for my $file ( grep {/\.(?:pm|pl|ep)\z/} map { path($_)->list_tree->map('to_string')->each } qw( lib templates ) ) {
+        my @lines = split /\n/, path($file)->slurp('UTF-8');
+        push @named, map {"$file:" . ( $_ + 1 )}
+          grep { $lines[$_] =~ m{layout[ (]*.(?:$old).|layouts/(?:$old)} } 0 .. $#lines;
+    }
+    is_deeply \@named, [], 'no template or Perl file names one' or diag join "\n", @named;
+};
+
+subtest 'script-toggled classes stay defined' => sub {
+    is_deeply [ toggled_classes(q{el.classList.add('d-none'); el.classList.toggle("is-open", on)}) ], [qw( d-none is-open )],
+      'classList calls are read';
+    is_deeply [ toggled_classes(q{b.className = 'btn btn-sm ' + (on ? 'btn-outline' : 'btn-primary');}) ],
+      [qw( btn btn-sm btn-outline btn-primary )], 'a className assignment is read';
+    is_deeply [ toggled_classes(q{if (el.className == 'x') {}; el.setAttribute('class', `card ${tone}`)}) ], ['card'],
+      'a comparison is not an assignment, and a run-time name is not read';
+    ok !css_defines( css_rules(".hidden { display: none; }\n/* .d-none */"), 'd-none' ),
+      'a class only a comment names is not defined';
+
+    my @scripts = grep { !m{/vendor/} && /\.js\z/ } path('public/js')->list_tree->map('to_string')->each;
+    cmp_ok scalar @scripts, '>', 2, 'the scripts are found';
+    my %toggled;
+    for my $file ( @scripts, grep {/\.ep\z/} path('templates')->list_tree->map('to_string')->each ) {
+        push @{ $toggled{$_} }, $file for toggled_classes( path($file)->slurp('UTF-8') );
+    }
+    ok $toggled{hidden}, 'scripts toggle .hidden';
+    for my $class ( sort keys %toggled ) {
+        ok css_defines( $app_css, $class ), "app.css defines .$class"
+          or diag "toggled in @{ $toggled{$class} }";
+    }
+    my ($hidden) = $app_css =~ /(?:^|\})\s*\.hidden\s*\{([^}]*)\}/;
+    like $hidden // '', qr/display\s*:\s*none/, '.hidden still hides';
 };
 
 subtest 'checker flags helpers and old layouts' => sub {
@@ -327,6 +401,12 @@ subtest 'no deleted platform template is referenced' => sub {
         } @sources;
         is_deeply \@named, [], "nothing names $name" or diag join "\n", @named;
     }
+};
+
+subtest 'every template is in @MOVED' => sub {
+    my %moved = map { $_ => 1 } @MOVED;
+    my @missing = grep { !$moved{$_} } sort grep {/\.ep\z/} path('templates')->list_tree->map('to_string')->each;
+    is_deeply \@missing, [], 'none is missing' or diag join "\n", @missing;
 };
 
 subtest 'every moved template uses the shell' => sub {

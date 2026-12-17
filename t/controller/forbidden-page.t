@@ -178,6 +178,16 @@ subtest 'no home links to slash' => sub {
     is_forbidden_page( $t, '/', 'a viewer with no home here' );
 };
 
+subtest '403 survives removing old layouts' => sub {
+    ok !-e "templates/layouts/$_.html.ep", "layouts/$_ is gone" for qw( dashboard default teacher );
+    my $t    = app_as($staff);
+    my $home = home_url_of( $t, $staff, 'fp_tenant', 'fp_tenant.localhost' );
+    $t->get_ok( '/offer-publishing' => \%HOST );
+    isnt $t->tx->res->code, 500, 'not a missing-layout 500';
+    is_forbidden_page( $t, $home, 'staff on /offer-publishing without the old layouts' );
+    $t->element_exists_not( $_, "no $_ from an old layout" ) for qw( nav.dashboard-nav .teacher-layout .landing-logo );
+};
+
 subtest '403 carries the host brand' => sub {
     my $t = app_as($staff);
     $t->get_ok( '/offer-publishing' => \%HOST )->status_is(403)
