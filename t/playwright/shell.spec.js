@@ -220,6 +220,24 @@ for (const [who, p] of Object.entries(personas)) {
   });
 }
 
+test.describe('text in the shell', () => {
+  test('an error on a metadata line reads in the danger colour, in both schemes', async ({ browser }) => {
+    // The class pair the domain row and today's events give their error lines.
+    const page = await homePage(browser, personas.admin);
+    await page.locator('main').evaluate((main) => main.insertAdjacentHTML('beforeend',
+      '<p class="item-meta error" id="meta-error">Attendance not taken</p>' +
+      '<p style="color: var(--color-danger-text)" id="danger">danger</p>' +
+      '<p class="item-meta" id="meta">metadata</p>'));
+    const colour = (id) => page.locator(`#${id}`).evaluate((el) => getComputedStyle(el).color);
+    for (const scheme of SCHEMES) {
+      await page.emulateMedia({ colorScheme: scheme });
+      expect(await colour('meta-error'), `${scheme}: the error is the danger colour`).toBe(await colour('danger'));
+      expect(await colour('meta-error'), `${scheme}: not the metadata colour`).not.toBe(await colour('meta'));
+    }
+    await page.context().close();
+  });
+});
+
 test.describe('the shell without script and on the desktop', () => {
   test('without script the menu renders inline and no Menu button shows', async ({ browser }, testInfo) => {
     const page = await homePage(browser, personas.admin, { javaScriptEnabled: false });

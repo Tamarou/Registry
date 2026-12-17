@@ -2067,6 +2067,12 @@ footer {
   color: var(--color-danger-text);
 }
 
+/* An error on a metadata line (a domain's verification error, attendance not
+   taken): the line's size and spacing, the danger colour */
+.item-meta.error {
+  color: var(--color-danger-text);
+}
+
 /* Warning tiles */
 .alert-grid {
   padding: var(--space-4) var(--space-6);
