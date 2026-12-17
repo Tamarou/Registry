@@ -1,5 +1,5 @@
-%# ABOUTME: The family home's bookings panel: each child's bookings, payments owed, past due pay link, day marks, make-up credits and waitlist places.
-%# ABOUTME: Drop and Transfer start the entitlement-refund and entitlement-change workflows on the booking they sit beside.
+%# ABOUTME: The family home's bookings panel: each child's bookings (a student's own), payments owed, past due pay link, day marks, make-up credits and waitlist places.
+%# ABOUTME: Drop and Transfer start the entitlement-refund and entitlement-change workflows on the booking they sit beside; a student, whom neither admits, sees neither.
 % my $money = sub { sprintf '$%.2f', $_[0] / 100 };
 <div class="stack">
 <section aria-label="Summary">
@@ -13,7 +13,11 @@
 % if (!grep { @{ $_->{bookings} } || @{ $_->{waitlist} } } @$children) {
 <section class="card">
     <h2>No Active Bookings</h2>
+    % if ($student) {
+    <p class="form-help">You aren't booked into any programs yet.</p>
+    % } else {
     <p class="form-help">Your children aren't booked into any programs yet.</p>
+    % }
     <p><a class="btn btn-primary" href="/">Browse Programs</a></p>
 </section>
 % }
@@ -21,7 +25,9 @@
 % for my $child (@$children) {
 % next unless @{ $child->{bookings} } || @{ $child->{waitlist} };
 <section class="stack" data-child="<%= $child->{id} %>">
+    % if (defined $child->{name}) {
     <h2><%= $child->{name} %></h2>
+    % }
 
     % for my $b (@{ $child->{bookings} }) {
     <article class="card" data-booking="<%= $b->{entitlement_id} %>">
@@ -42,8 +48,10 @@
         </div>
         % }
 
+        % if ($b->{plan}) {
         <p>Paid so far: <%= $money->($b->{plan}{paid_cents}) %></p>
-        % if (@{ $b->{plan}{owed} }) {
+        % }
+        % if ($b->{plan} && @{ $b->{plan}{owed} }) {
         <ul>
             % for my $row (@{ $b->{plan}{owed} }) {
             <li><%= $row->{due_date} %>: <%= $money->($row->{amount_cents}) %> (<%= $row->{status} %>)</li>
@@ -64,7 +72,7 @@
 
         % if ($b->{pending_request}) {
         <p>Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
-        % } elsif ($b->{state} eq 'active') {
+        % } elsif ($b->{state} eq 'active' && !$student) {
         <p>
             <a class="btn btn-outline btn-sm" href="/entitlement-change?entitlement_id=<%= $b->{entitlement_id} %>">Transfer</a>
             <a class="btn btn-danger btn-sm" href="/entitlement-refund?entitlement_id=<%= $b->{entitlement_id} %>">Drop</a>

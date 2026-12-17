@@ -16,7 +16,7 @@ my %test_vars = (
     magic_link_url   => 'https://dance-stars.com/auth/magic/abc123',
     expires_in_hours => 24,
     inviter_name     => 'Jordan Smith',
-    role             => 'instructor',
+    role             => 'staff',
     verification_url => 'https://dance-stars.com/auth/verify-email/xyz789',
     device_name      => 'MacBook Pro',
 );
@@ -41,7 +41,7 @@ subtest 'magic_link_login contains sign-in link' => sub {
 subtest 'magic_link_invite contains inviter and role' => sub {
     my $result = Registry::Email::Template->render('magic_link_invite', %test_vars);
     like($result->{html}, qr/Jordan Smith/, 'HTML contains inviter name');
-    like($result->{html}, qr/instructor/, 'HTML contains role');
+    like($result->{html}, qr{as a <strong>staff</strong>}, 'HTML contains role');
 };
 
 done_testing();

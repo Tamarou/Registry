@@ -5,21 +5,24 @@
 % stash no_container => 1, enable_background_effects => 1;
 
 <div class="landing-page">
-  %# The family home: a parent's panels, each fetched from the route that serves
-  %# it. Nobody else sees any of it. Its menu is the shell's.
+  %# The family home: the family's panels, each fetched from the route that
+  %# serves it. A parent sees every one; a student their bookings and messages,
+  %# each panel showing only what they hold or what is addressed to them (ADR 008,
+  %# decision 10). Nobody else sees any of it. Its menu is the shell's.
   % if (has_role('parent', 'student')) {
+  % my @panels = (
+  %     [ bookings          => 'My bookings',       '/parent/dashboard/bookings' ],
+  %     [ upcoming_events   => 'Upcoming events',   '/parent/dashboard/upcoming_events' ],
+  %     [ recent_attendance => 'Recent attendance', '/parent/dashboard/recent_attendance' ],
+  %     [ waitlist          => 'Waitlist',          '/waitlist/status' ],
+  %     [ messages          => 'Messages',          '/parent/dashboard/messages' ],
+  % );
+  % @panels = grep { $_->[0] =~ /\A(?:bookings|messages)\z/ } @panels unless has_role('parent');
   <div data-home="tenant-storefront">
-    % if (has_role('parent')) {
   <section class="landing-features" style="padding: var(--space-6) var(--space-4);">
     <div class="landing-features-container">
       <div class="landing-features-grid" id="family-panels">
-        % for my $panel (
-        %     [ bookings          => 'My bookings',       '/parent/dashboard/bookings' ],
-        %     [ upcoming_events   => 'Upcoming events',   '/parent/dashboard/upcoming_events' ],
-        %     [ recent_attendance => 'Recent attendance', '/parent/dashboard/recent_attendance' ],
-        %     [ waitlist          => 'Waitlist',          '/waitlist/status' ],
-        %     [ messages          => 'Messages',          '/parent/dashboard/messages' ],
-        % ) {
+        % for my $panel (@panels) {
         %     my ( $name, $title, $url ) = @$panel;
         <article class="card" id="family-<%= $name %>">
           <h2><%= $title %></h2>
@@ -34,7 +37,6 @@
       </div>
     </div>
   </section>
-    % }
   </div>
   % }
 

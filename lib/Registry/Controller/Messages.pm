@@ -1,4 +1,4 @@
-# ABOUTME: Controller for the parent message center and staff message composition endpoints
+# ABOUTME: Controller for the family message center (parents and students) and staff message composition endpoints
 # ABOUTME: Handles inbox display, message sending, marking as read, and recipient previews
 use 5.42.0;
 use utf8;
@@ -11,18 +11,31 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     use DateTime::Format::Pg;
     use Registry::DAO::Message;
 
-    # Show message center (inbox for parents, compose for staff)
+    # Show message center (inbox for the family, compose for staff)
     method index {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
 
-        if ($user->{role} eq 'parent') {
+        if ($self->_family($user)) {
             return $self->_parent_inbox($user);
-        } elsif ($user->{role} =~ /^(admin|staff|instructor)$/) {
+        } elsif ($self->_staff($user)) {
             return $self->_staff_compose($user);
         } else {
             return $self->render_forbidden;
         }
+    }
+
+    # Admin and staff compose and manage messages; a teacher is staff (ADR 008).
+    method _staff ($user) {
+        my $role = $user->{role} // '';
+        return $role =~ /\A(?:admin|staff)\z/;
+    }
+
+    # Parents and students read the messages addressed to them, and only those; neither composes
+    # (ADR 008, decision 10).
+    method _family ($user) {
+        my $role = $user->{role} // '';
+        return $role =~ /\A(?:parent|student)\z/;
     }
 
     # Parent inbox view
@@ -76,7 +89,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render_forbidden
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
 
@@ -173,13 +186,13 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
         # Check if user has access to this message
-        if ($user->{role} eq 'parent') {
-            # Verify parent is a recipient
+        if ($self->_family($user)) {
+            # Verify the reader is a recipient
             return $self->render_forbidden unless $message->is_sent_to($db, $user->{id});
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
-        } elsif ($user->{role} !~ /^(admin|staff|instructor)$/) {
+        } elsif (!$self->_staff($user)) {
             return $self->render_forbidden;
         }
 
@@ -201,7 +214,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render_forbidden
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $message = Registry::DAO::Message->find($db, { id => $self->param('id') });
@@ -220,7 +233,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent';
+            unless $self->_family($user);
 
         my $message_id = $self->param('id');
         my $db = $self->dao($self->stash('tenant'))->db;
@@ -228,7 +241,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $message = Registry::DAO::Message->find($db, { id => $message_id });
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
-        # Verify parent is a recipient
+        # Verify the reader is a recipient
         return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
         # Mark as read
@@ -242,7 +255,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
@@ -263,7 +276,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent';
+            unless $self->_family($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $count = Registry::DAO::Message->get_unread_count($db, $user->{id});

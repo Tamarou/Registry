@@ -58,11 +58,12 @@ our %GUARD = (
     signed_in          => sub ( $db, $r ) { defined _user_id($r) ? 1 : 0 },
     admin              => sub ( $db, $r ) { has_role( $db, $r, 'admin' ) },
     admin_or_staff     => sub ( $db, $r ) { has_role( $db, $r, 'admin', 'staff' ) },
-    parent_admin_staff => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff' ) },
-    # A family's own pages: their bookings and messages, which no one else's role reaches.
-    parent => sub ( $db, $r ) { has_role( $db, $r, 'parent' ) },
-    # The roles Registry::Controller::Messages serves: a parent's inbox, staff's compose page.
-    message_center => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff', 'instructor' ) },
+    family_or_staff    => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'student', 'admin', 'staff' ) },
+    # A family's own pages: their bookings and messages, which no one else's role reaches. A student
+    # is family, seeing only the bookings they hold and the messages addressed to them (ADR 008, decision 10).
+    family => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'student' ) },
+    # The roles Registry::Controller::Messages serves: a family's inbox, staff's compose page.
+    message_center => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'student', 'admin', 'staff' ) },
     # Who may see money: an admin, or staff granted finances (Registry::DAO::Tenant::can_see_finances).
     finances => sub ( $db, $r ) {
         has_role( $db, $r, 'admin', 'staff' )

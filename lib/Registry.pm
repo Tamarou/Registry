@@ -957,7 +957,7 @@ class Registry :isa(Mojolicious) {
         $self->helper( require_operator => sub ($c) { $c->require_guard('operator') } );
 
         # Who the request's run is for, on the meter and for can_run's audience: the signed-in user's role in
-        # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
+        # this tenant is admin or staff -> staff; no role here but an operator acting as this
         # tenant -> operator (support work); any other signed-in user -> parent; nobody -> anonymous.
         # Derived from the session alone, never from a parameter: a parent who posts started_by=staff is
         # still a parent. A requester the server built (see the requester helper) is asked instead of the
@@ -967,7 +967,7 @@ class Registry :isa(Mojolicious) {
                 my $user = $requester ? $requester->{user} : $c->stash('current_user');
                 return 'anonymous' unless ref $user;
                 my $role = ( $requester ? $requester->{role} : $user->{role} ) // '';
-                return 'staff' if $role =~ /\A(?:admin|staff|instructor)\z/;
+                return 'staff' if $role =~ /\A(?:admin|staff)\z/;
                 return 'operator' if $role eq ''
                     && Registry::DAO::Tenant->admin_of_holder( $c->dao('registry')->db, $user->{id}, 'operator' );
                 return 'parent';
@@ -1468,12 +1468,12 @@ class Registry :isa(Mojolicious) {
         # The family's panels, which the family home (the storefront at /) embeds.
         # The dashboard page itself is the viewer's home now, so it redirects there.
         # Must be declared before workflow routes to avoid conflicts
-        my $parent = $r->under('/parent')->to( cb => guarded('parent_admin_staff') );
+        my $parent = $r->under('/parent')->to( cb => guarded('family_or_staff') );
         $parent->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('parent_dashboard');
-        # A family's own bookings and messages: a parent's alone.
-        $parent->under('/dashboard/bookings')->to( cb => guarded('parent') )
+        # A family's own bookings and messages: a parent's or a student's alone.
+        $parent->under('/dashboard/bookings')->to( cb => guarded('family') )
           ->get('/')->to('parent_dashboard#bookings')->name('parent_dashboard_bookings');
-        $parent->under('/dashboard/messages')->to( cb => guarded('parent') )
+        $parent->under('/dashboard/messages')->to( cb => guarded('family') )
           ->get('/')->to('parent_dashboard#messages')->name('parent_dashboard_messages');
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');

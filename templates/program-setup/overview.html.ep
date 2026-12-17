@@ -32,7 +32,7 @@
         %# Most items continue the workflow via callcc. Payments is a plain
         %# screen outside it -- the tenant leaves for Stripe and comes back --
         %# so it links rather than submitting a continuation. An item whose
-        %# workflow refuses the viewer's role keeps its count but gets no button.
+        %# workflow refuses the viewer's role keeps its count and says who sets it up instead.
         % if ($item->{href}) {
           <a href="<%= $item->{href} %>" class="btn btn-primary">
             <%= $item->{status} eq 'done' ? "Manage $item->{label}" : "Set up $item->{label}" %>
@@ -48,6 +48,8 @@
               % }
             </button>
           </form>
+        % } else {
+          <p data-unavailable>An admin sets up <%= lc $item->{label} %>.</p>
         % }
       </li>
     % }

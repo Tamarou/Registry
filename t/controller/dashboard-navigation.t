@@ -28,12 +28,12 @@ import_all_workflows($dao);
 my $platform = Registry::DAO::Tenant->platform($db);
 my $alex     = $platform->primary_user($db);
 
-# A tenant holding Solo, with an admin, a member of staff and a parent.
+# A tenant holding Solo, with an admin, a member of staff, a parent and a student.
 my $slug   = 'nav_tenant';
 my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Nav Tenant', slug => $slug, users => [] } );
 accept_solo( $db, $tenant );
 my %on_tenant;
-for my $role (qw( admin staff parent )) {
+for my $role (qw( admin staff parent student )) {
     $on_tenant{$role} = Registry::DAO::User->create( $db,
         { username => "nav_$role", name => "Nav \u$role", user_type => $role, email => "$role\@nav-tenant.test" } );
     $tenant->add_user( $db, $on_tenant{$role}, 0, $role );
@@ -47,6 +47,7 @@ my @PERSONAS = (
     { name => 'tenant admin',   user => $on_tenant{admin},  role => 'admin',  tenant => $slug,      host => "$slug.localhost", db => $tdb },
     { name => 'staff',          user => $on_tenant{staff},  role => 'staff',  tenant => $slug,      host => "$slug.localhost", db => $tdb },
     { name => 'parent',         user => $on_tenant{parent}, role => 'parent', tenant => $slug,      host => "$slug.localhost", db => $tdb },
+    { name => 'student',        user => $on_tenant{student}, role => 'student', tenant => $slug,    host => "$slug.localhost", db => $tdb },
 );
 my %persona = map { $_->{name} => $_ } @PERSONAS;
 
@@ -130,6 +131,13 @@ subtest 'roles see only their entries' => sub {
     my %parent_sees = map { $_ => 1 } rendered_menu( $persona{parent} )->@*;
     ok scalar %parent_sees, 'parents have entries of their own';
     ok !$parent_sees{$_}, "parents do not see $_" for @$staff_entries;
+
+    # A student shares the family home and sees only the entries whose rows admit students:
+    # refund and change admit parents, not students (the author's reading, D11, for perigrin).
+    my %student_sees = map { $_ => 1 } rendered_menu( $persona{student} )->@*;
+    ok scalar %student_sees, 'students have entries of their own';
+    ok !$student_sees{$_}, "students do not see $_" for @$staff_entries, qw( /entitlement-change /entitlement-refund );
+    ok $parent_sees{$_}, "and a parent does see $_" for qw( /entitlement-change /entitlement-refund );
 };
 
 done_testing;

@@ -23,6 +23,13 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
     field $updated_at :param :reader;
     
     sub table { 'messages' }
+
+    # The recipient type a family's messages carry, which every family reader reads by. A student is
+    # family (ADR 008, decision 10): compose addresses whoever recipients_for finds, and a student who
+    # holds and pays for their own booking is one of them, written with this type like any parent.
+    # Each reader reads only the rows whose recipient is their own user id, in the schema $db is on,
+    # so only this tenant's.
+    our $FAMILY_RECIPIENT = 'parent';
     
     ADJUST {
         # Validate message type
@@ -72,7 +79,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                 $db->insert('message_recipients', {
                     message_id => $message->id,
                     recipient_id => $recipient_id,
-                    recipient_type => $opts{recipient_type} || 'parent'
+                    recipient_type => $opts{recipient_type} || $FAMILY_RECIPIENT
                 });
             }
 
@@ -162,7 +169,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return \@made;
     }
     
-    # Get messages for a parent (includes child-specific and relevant program/session messages)
+    # The messages addressed to family reader $parent_id, a parent or a student (includes
+    # child-specific and relevant program/session messages)
     sub get_messages_for_parent ($class, $db, $parent_id, %opts) {
         $db = $db->db if $db isa Registry::DAO;
         my $limit = $opts{limit} || 50;
@@ -188,8 +196,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             LEFT JOIN projects p ON m.scope = 'program' AND m.scope_id = p.id
             LEFT JOIN resources s ON m.scope = 'session' AND m.scope_id = s.id  
             LEFT JOIN locations l ON m.scope = 'location' AND m.scope_id = l.id
-            WHERE mr.recipient_id = ? 
-              AND mr.recipient_type = 'parent'
+            WHERE mr.recipient_id = ?
+              AND mr.recipient_type = ?
               AND m.sent_at IS NOT NULL
         };
         
@@ -203,7 +211,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         
         $sql .= ' ORDER BY m.created_at DESC LIMIT ? OFFSET ?';
         
-        my @params = ($parent_id);
+        my @params = ($parent_id, $FAMILY_RECIPIENT);
         push @params, $opts{message_type} if $opts{message_type};
         push @params, $limit, $offset;
         
@@ -303,20 +311,20 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return $messages;
     }
 
-    # Get unread message count for a parent
+    # How many of family reader $parent_id's messages are unread
     sub get_unread_count ($class, $db, $parent_id) {
         $db = $db->db if $db isa Registry::DAO;
         my $sql = q{
             SELECT COUNT(*)
             FROM message_recipients mr
             JOIN messages m ON mr.message_id = m.id
-            WHERE mr.recipient_id = ? 
-              AND mr.recipient_type = 'parent'
+            WHERE mr.recipient_id = ?
+              AND mr.recipient_type = ?
               AND mr.read_at IS NULL
               AND m.sent_at IS NOT NULL
         };
-        
-        return $db->query($sql, $parent_id)->array->[0] || 0;
+
+        return $db->query($sql, $parent_id, $FAMILY_RECIPIENT)->array->[0] || 0;
     }
     
     # The home's messages panel: of the sent messages user $user_id is a recipient of (as any

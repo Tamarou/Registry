@@ -73,4 +73,31 @@ subtest 'an emergency is not refused' => sub {
         scope => "program_$project", subject => 'Hi', message => 'Note', message_type => 'emergency' } )->status_is(200);
 };
 
+# A teacher is staff (ADR 008); instructor was never a role. check_tenant_user_role refuses one now, so the
+# row is written as a database from before that CHECK could hold it, and it must grant nothing.
+subtest 'legacy instructor gains nothing' => sub {
+    my $legacy = $dao->create( User => { username => 'cm_legacy', name => 'Legacy', email => 'cm_legacy@test.local', user_type => 'parent', password => 'x' } );
+    join_tenant( $dao, $legacy, 'parent', $SLUG );
+    $db->query('ALTER TABLE registry.tenant_users DROP CONSTRAINT check_tenant_user_role');
+    $db->query( q{UPDATE registry.tenant_users SET role = 'instructor' WHERE user_id = ?}, $legacy->id );
+    is Registry::DAO::Tenant->role_in( $db, $SLUG, $legacy->id ), 'instructor', 'the membership holds the legacy role';
+
+    my $sent = $studio->query('SELECT id FROM messages LIMIT 1')->hash->{id};
+    my $lt   = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $lt, $legacy );
+    my $before = messages();
+
+    $lt->get_ok( '/messages' => \%host )->status_is(403);
+    $lt->post_ok( '/messages' => { %host, Accept => 'application/json' } => form => { scope => 'program', program_id => $project,
+        message_type => 'announcement', subject => 'Hi', body => 'Note', send_now => 1 } )->status_is(403);
+    is messages(), $before, 'nothing was sent';
+    $lt->get_ok( "/messages/preview_recipients?scope=program&program_id=$project" => \%host )->status_is(403);
+    $lt->get_ok( "/messages/$sent" => \%host )->status_is(403);
+    $lt->post_ok( "/messages/$sent/cancel" => \%host )->status_is(403);
+    $lt->get_ok( '/admin/dashboard' => \%host )->status_is(403);
+    $lt->get_ok( '/teacher/' => \%host )->status_is(403);
+    is $lt->app->build_controller->started_by( { user => { id => $legacy->id }, role => 'instructor' } ), 'parent',
+        'a run started by the legacy role is a family run, not staff';
+};
+
 done_testing;

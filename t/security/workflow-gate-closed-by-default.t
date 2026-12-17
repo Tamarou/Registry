@@ -86,7 +86,7 @@ subtest "a tenant whose copy's roles differ from registry's is gated by its own 
     $here_dao->db->update( 'workflows', { roles => ['parent'] }, { slug => 'program-creation' } );
     app_as($parent)->get_ok( '/program-creation' => $HOST )->status_is(200);
     app_as($admin)->get_ok( '/program-creation' => $HOST )->status_is(403);
-    $here_dao->db->update( 'workflows', { roles => [qw(admin staff)] }, { slug => 'program-creation' } );
+    $here_dao->db->update( 'workflows', { roles => ['admin'] }, { slug => 'program-creation' } );
 };
 
 sub runs_of ($slug) {

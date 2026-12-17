@@ -10,19 +10,24 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
     # Seconds the bookings panel waits for Stripe's pay links before showing the panel without them.
     our $PAY_LINK_WAIT = 3;
 
-    # The bookings panel of the family home: each child's bookings and waiting
-    # places. A past due booking's pay link is Stripe's, asked for without
-    # blocking the event loop; with none past due nothing is asked.
+    # The bookings panel of the family home: a parent's children's bookings and
+    # waiting places, or a student's own bookings, those they hold (ADR 008,
+    # decision 10). A past due booking's pay link is Stripe's, asked for without
+    # blocking the event loop, and only for bookings the viewer pays for; with
+    # none past due nothing is asked.
     method bookings {
-        my $user = $self->stash('current_user');
-        my $db   = $self->dao($self->stash('tenant'))->db;
+        my $user    = $self->stash('current_user');
+        my $db      = $self->dao($self->stash('tenant'))->db;
+        my $student = ( $user->{role} // '' ) eq 'student';
 
         require Registry::DAO::Family;
-        my $owed = Registry::DAO::Family->past_due_invoice_ids($db, $user->{id});
-        return $self->_bookings($db, $user->{id}, {}) unless @$owed;
+        my $owed = $student
+            ? Registry::DAO::Family->held_past_due_invoice_ids($db, $user->{id})
+            : Registry::DAO::Family->past_due_invoice_ids($db, $user->{id});
+        return $self->_bookings($db, $user->{id}, $student, {}) unless @$owed;
 
         $self->render_later;
-        $self->_pay_links_p($owed)->then(sub ($urls) { $self->_bookings($db, $user->{id}, $urls) })
+        $self->_pay_links_p($owed)->then(sub ($urls) { $self->_bookings($db, $user->{id}, $student, $urls) })
             ->catch(sub ($err) { $self->reply->exception($err) });
     }
 
@@ -78,9 +83,12 @@ class Registry::Controller::ParentDashboard :isa(Registry::Controller) {
 
     # Private helper methods
 
-    method _bookings ($db, $parent_id, $pay_links) {
+    method _bookings ($db, $user_id, $student, $pay_links) {
         require Registry::DAO::Family;
-        $self->stash(%{ Registry::DAO::Family->dashboard($db, $parent_id, $pay_links) });
+        my $dashboard = $student
+            ? Registry::DAO::Family->holder_dashboard($db, $user_id, $pay_links)
+            : Registry::DAO::Family->dashboard($db, $user_id, $pay_links);
+        $self->stash(%$dashboard, student => $student);
         $self->render(template => 'parent_dashboard/bookings', layout => undef);
     }
 
