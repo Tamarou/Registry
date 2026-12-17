@@ -18,6 +18,7 @@ my @MOVED = (
     qw(
       templates/brand/_head.html.ep
       templates/brand/_mark.html.ep
+      templates/errors/_home_link.html.ep
       templates/errors/forbidden.html.ep
       templates/layouts/_menu.html.ep
       templates/layouts/app.html.ep

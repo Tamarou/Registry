@@ -310,6 +310,8 @@ subtest 'error page survives a failing brand lookup' => sub {
               ->element_exists( 'header.shell-bar a.shell-brand .brand-name', "$who, $in: with a brand" )
               ->element_exists( 'main.shell-main .error-page', "$who, $in: and the error page in the main column" )
               ->text_is( 'main h1', $in eq 'production' ? 'Something went wrong' : 'Error', "$who, $in: naming itself" );
+            $t->element_exists( 'main .error-page a.btn.btn-primary[href="/"]', "$who, $in: its link home falls back to /" )
+                if $in eq 'production';
         }
     }
     $app->mode($mode);
