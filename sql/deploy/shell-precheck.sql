@@ -1,5 +1,5 @@
 -- ABOUTME: Before the shell removes layouts/dashboard, default and teacher and app.css section 13, stop the deploy on every edited template copy that uses them.
--- ABOUTME: Names in NOTICEs each unedited copy that uses them but no refresh will move, with the remedy that stamps that copy alone.
+-- ABOUTME: Stamps each unedited copy that uses them but no refresh would move, naming it in a NOTICE, so registry's import moves it.
 
 -- Deploy registry:shell-precheck to pg
 -- requires: homes-precheck-remedy
@@ -27,16 +27,21 @@ BEGIN;
 --   edited:    in a tenant, its content differs from registry's (or registry
 --              has none); in registry, it carries a stamp naming other content.
 --              The deploy stops on it.
---   unstamped: a tenant copy whose content still equals registry's, so nothing
---              is lost yet, but nothing marks it unedited. A NOTICE names it,
---              with the import that stamps it alone (homes-precheck-remedy's).
+--   unstamped: a tenant copy whose content still equals registry's (its stamp
+--              absent, or naming other content), so nothing is lost yet, but
+--              nothing marks it unedited. Left so, it would keep naming a layout
+--              whose row remove-old-layout-rows deletes and whose file is gone.
+--              The change stamps it with its own content, as `registry template
+--              import <tenant> <name>` would, and a NOTICE names it; registry's
+--              import then refreshes it onto the shell with the rest.
 --
 -- A registry row with no stamp is not named: import reads it as predating
 -- stamping and writes the file over it. The three layouts' own rows are what is
 -- removed, and are not named.
 --
 -- Every edited row in every schema is collected first and raised once, so a
--- single run lists them all. The change writes nothing.
+-- single run lists them all, and the raise rolls back every stamp. The stamps
+-- are the only rows the change writes.
 DO $$
 DECLARE
     layout_re CONSTANT text :=
@@ -73,7 +78,6 @@ BEGIN
             SELECT t.name,
                    CASE WHEN $3 THEN t.metadata->>'imported_sha256' IS NOT NULL
                         ELSE r.content IS DISTINCT FROM t.content END AS edited,
-                   t.metadata->>'imported_sha256' IS NOT NULL AS stamped,
                    concat_ws('; ',
                        'layout ''' || coalesce(lm.layout[1], lm.layout[2]) || '''',
                        'classes ' || array_to_string(used.classes, ', ')) AS uses
@@ -97,12 +101,15 @@ BEGIN
                 edited := edited || format('%s.%s (%s)', s, hit.name, hit.uses);
             ELSIF s = 'registry' THEN
                 CONTINUE;
-            ELSIF hit.stamped THEN
-                RAISE NOTICE 'shell-precheck: %.% uses % and has a stamp naming other content, so no refresh will move it onto the shell; remove its imported_sha256, then run `registry template import % %` to stamp this copy alone (a bare `registry template import %` would also overwrite every unstamped copy in % that differs from its file)',
-                    s, hit.name, hit.uses, s, hit.name, s, s;
             ELSE
-                RAISE NOTICE 'shell-precheck: %.% uses % and is unstamped, so no refresh will move it onto the shell; run `registry template import % %` to stamp this copy alone (a bare `registry template import %` would also overwrite every unstamped copy in % that differs from its file)',
-                    s, hit.name, hit.uses, s, hit.name, s, s;
+                EXECUTE format($f$
+                    UPDATE %I.templates
+                       SET metadata = coalesce(metadata, '{}')
+                                      || jsonb_build_object('imported_sha256', encode(sha256(convert_to(content, 'UTF8')), 'hex'))
+                     WHERE name = $1
+                $f$, s) USING hit.name;
+                RAISE NOTICE 'shell-precheck: %.% uses % and equals registry''s; stamped it, so the refresh moves it onto the shell',
+                    s, hit.name, hit.uses;
             END IF;
         END LOOP;
     END LOOP;

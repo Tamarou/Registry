@@ -9,6 +9,7 @@ use Test::Registry::Postgres;
 use Test::Registry::UtilityClasses qw( utility_classes );
 use Mojo::File qw( tempfile );
 use Mojo::Pg;
+use Registry::DAO::Template;
 use experimental 'signatures';
 
 my $CHANGE = 'shell-precheck';
@@ -185,33 +186,65 @@ subtest 'revert changes no data' => sub {
     is_deeply snapshot(), $before, 'every row is as it was';
 };
 
-subtest 'an unstamped copy identical to registry\'s deploys with a NOTICE naming it' => sub {
-    # refresh_tenant_copies moves only a copy whose stamp matches its content, so
-    # these would keep the old layout once registry's moves to the shell.
-    set_metadata( 'sp_south', 'teacher/attendance', undef );
-    set_metadata( 'sp_north', 'messages/index', '{"imported_sha256": null}' );
-    set_metadata( 'sp_east', 'admin-dashboard/dashboard-overview', '{"imported_sha256": "stale"}' );
+subtest 'an unstamped copy identical to registry\'s is stamped, so the refresh moves it onto the shell' => sub {
+    # refresh_tenant_copies moves only a copy whose stamp matches its content. Unstamped, these
+    # would keep a layout whose row remove-old-layout-rows deletes and whose file is gone.
+    my %copy = (
+        'sp_north.admin-dashboard/dashboard-overview' => [ undef,                       q{layout 'dashboard'; classes d-flex, justify-between, mb-4} ],
+        'sp_south.teacher/attendance'                 => [ undef,                       q{layout 'teacher'} ],
+        'sp_north.messages/index'                     => [ '{"imported_sha256": null}', q{layout 'default'} ],
+        'sp_east.admin-dashboard/dashboard-overview'  => [ '{"imported_sha256": "stale"}', q{layout 'dashboard'; classes d-flex, justify-between, mb-4} ],
+    );
+    for my $row ( sort keys %copy ) {
+        my ( $schema, $name ) = split /\./, $row, 2;
+        set_metadata( $schema, $name, $copy{$row}[0] );
+    }
     my $snap = snapshot();
     my ( $dok, $dout ) = deploy();
     ok $dok, 'deploys: the copies are no edit' or diag $dout;
-    like $dout,
-        qr/NOTICE:.*shell-precheck: sp_south\.teacher\/attendance uses layout 'teacher' and is unstamped, so no refresh will move it onto the shell; run `registry template import sp_south teacher\/attendance` to stamp this copy alone \(a bare `registry template import sp_south` would also overwrite every unstamped copy in sp_south that differs from its file\)/,
-        'an unstamped copy gets the named import';
-    like $dout, qr/shell-precheck: sp_north\.messages\/index uses layout 'default' and is unstamped.*`registry template import sp_north messages\/index`/,
-        'a JSON null stamp is advised like an absent one';
-    like $dout,
-        qr/shell-precheck: sp_east\.admin-dashboard\/dashboard-overview uses layout 'dashboard'; classes d-flex, justify-between, mb-4 and has a stamp naming other content, so no refresh will move it onto the shell; remove its imported_sha256, then run `registry template import sp_east admin-dashboard\/dashboard-overview` to stamp this copy alone/,
-        'a copy whose stamp names other content has the stamp removed first';
+    for my $row ( sort keys %copy ) {
+        like $dout, qr/NOTICE:.*shell-precheck: \Q$row\E uses \Q$copy{$row}[1]\E and equals registry's; stamped it, so the refresh moves it onto the shell/,
+            "names $row as stamped";
+    }
     unlike $dout, qr/sp_east\.session-checkout/, 'an unstamped copy on no removed layout is not named';
     unlike $dout, qr/shell-precheck: registry\./, 'nor registry';
     my @named = $dout =~ /shell-precheck: (\S+)/g;
-    is scalar @named, 3, 'naming exactly the three copies';
-    is_deeply snapshot(), $snap, 'having changed no row';
+    is scalar @named, 4, 'naming exactly the four copies';
+
+    my $after = snapshot();
+    for my $row ( sort keys %copy ) {
+        my ( $schema, $name ) = split /\./, $row, 2;
+        my $r = $db->query( qq{SELECT content = ? AS same, metadata->>'imported_sha256' = encode(sha256(convert_to(content, 'UTF8')), 'hex') AS stamped
+                                 FROM "$schema".templates WHERE name = ?}, $TEMPLATE{$name}, $name )->hash;
+        ok $r->{same},    "$row keeps its content";
+        ok $r->{stamped}, "$row is stamped with it";
+    }
+    my ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $CHANGE, '--to', $CHANGE );
+    ok $vok, 'which verifies' or diag $vout;
+    set_metadata( 'sp_south', 'teacher/attendance', undef );
+    ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $CHANGE, '--to', $CHANGE );
+    ok !$vok, 'verify fails on an unstamped copy that names a removed layout';
+    like $vout, qr{unstamped copies would keep a removed layout: sp_south\.teacher/attendance}, 'naming it';
+    $db->query( q{UPDATE sp_south.templates SET metadata = jsonb_build_object('imported_sha256', encode(sha256(convert_to(content, 'UTF8')), 'hex'))
+                   WHERE name = 'teacher/attendance'} );
+
+    # Registry's import moves its rows onto the shell, then refreshes the tenants' copies.
+    my $tx = $db->begin;
+    for my $name ( 'admin-dashboard/dashboard-overview', 'teacher/attendance', 'messages/index' ) {
+        $db->query( q{UPDATE registry.templates SET content = ? WHERE name = ?}, qq{% layout 'app';\n<h1>$name</h1>\n}, $name );
+    }
+    Registry::DAO::Template->refresh_tenant_copies($db);
+    for my $row ( sort keys %copy ) {
+        my ( $schema, $name ) = split /\./, $row, 2;
+        is $db->query( qq{SELECT content FROM "$schema".templates WHERE name = ?}, $name )->array->[0], qq{% layout 'app';\n<h1>$name</h1>\n},
+            "the refresh moves $row onto the shell";
+    }
+    undef $tx;
+
     my ( $rok, $rout ) = revert();
     ok $rok, 'reverts' or diag $rout;
-    restore_template( 'sp_south', 'teacher/attendance' );
-    restore_template( 'sp_north', 'messages/index' );
-    restore_template( 'sp_east',  'admin-dashboard/dashboard-overview' );
+    is_deeply snapshot(), $after, 'leaving the stamps, each naming its own row\'s content';
+    restore_template( split /\./, $_, 2 ) for sort keys %copy;
 };
 
 subtest 'an edited copy naming layout \'dashboard\' stops the deploy' => sub {
