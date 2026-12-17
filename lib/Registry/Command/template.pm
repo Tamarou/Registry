@@ -6,14 +6,18 @@ class Registry::Command::template :isa(Mojolicious::Command) {
 
     field $description :reader = 'Template management commands';
     field $usage :reader       = <<~"END";
-        usage: $0 template <tenant> <command> [<args>]
+        usage: $0 template <command> <tenant> [<args>]
 
           list available tenants: $0 tenant list
 
           commands:
             * list - list available templates
-            * show - show details about a template
-            * import - import templates from the filesystem
+            * show <id> - show details about a template
+            * import [<name>...] - import templates from the filesystem: every
+              file under templates/, or only the named ones (such as
+              admin-dashboard/dashboard-overview). Importing every file
+              overwrites each of the tenant's unstamped copies that differs
+              from its file; naming templates touches only those copies.
 
         END
 
@@ -65,10 +69,22 @@ class Registry::Command::template :isa(Mojolicious::Command) {
         END
     }
 
-    method load ($schema = 'registry', @args) {
+    method load ($schema = 'registry', @names) {
         my $dao = $self->app->dao($schema);
-        my @files = $self->app->home->child('templates')
-          ->list_tree->grep(qr/\.html\.ep$/)->each;
+        my $dir = $self->app->home->child('templates');
+        my @files;
+        if (@names) {
+            # Every name is checked before any row is written.
+            for my $name (@names) {
+                die "not a template name: $name\n" unless $name =~ m{\A[\w-]+(?:/[\w-]+)*\z};
+                my $file = $dir->child("$name.html.ep");
+                die "no template file for $name\n" unless -f $file;
+                push @files, $file;
+            }
+        }
+        else {
+            @files = $dir->list_tree->grep(qr/\.html\.ep$/)->each;
+        }
 
         for my $file (@files) {
             Registry::DAO::Template->import_from_file( $dao, $file );

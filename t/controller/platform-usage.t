@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: The operator's usage view counts each tenant's metered uses per meter, with what waits to be sent to Stripe and what is parked.
-# ABOUTME: Served only to an admin of the operator tenant, and carries the platform nav.
+# ABOUTME: Served only to an admin of the operator tenant, and on the shell.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -176,7 +176,7 @@ subtest 'the page' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
-    $t->get_ok('/platform-usage')->status_is(200)->element_exists('#platform-nav')
+    $t->get_ok('/platform-usage')->status_is(200)->element_exists('header.shell-bar')
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .total', qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_beta"][data-meter="email_sends"] .total',  qr/^4$/ )
       ->text_like( 'tr[data-slug="pu_alpha"][data-meter="email_sends"] .parked', qr/^1$/ )

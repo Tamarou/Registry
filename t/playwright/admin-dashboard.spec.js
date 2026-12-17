@@ -140,7 +140,7 @@ test.describe('Admin dashboard', () => {
     // which the dashboard's own navigation satisfies -- so it passed whether or
     // not the guard held. What matters is that the dashboard's content is NOT
     // served, so that is the assertion.
-    await expect(registryPage.locator('nav.dashboard-nav')).toHaveCount(0);
+    await expect(registryPage.locator('[data-home="admin-dashboard"]')).toHaveCount(0);
     await expect(registryPage).not.toHaveTitle(/Admin Dashboard/);
     await captureScreens(registryPage, 'auth/admin-dashboard-unauthenticated-redirect', testInfo);
   });

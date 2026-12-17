@@ -201,7 +201,7 @@ subtest 'refusal from a stored row is a clean 403' => sub {
 
     my $tx = $as_anon->ua->get('/page-probe/probe/declares');
     is $tx->res->code, 403, 'page_requires from a stored row refuses with 403';
-    is $tx->res->body, 'Forbidden', 'the refusal page, not an empty body';
+    like $tx->res->body, qr/data-refusal/, 'the refusal page, not an empty body';
     unlike $tx->res->body, qr/STORED-ROW-BODY/, 'none of the stored row';
     unlike substr( $log, $before ), qr/already been rendered/, 'no render within a render';
 };
@@ -228,7 +228,7 @@ subtest 'shadowing row without the declaration is refused' => sub {
 subtest 'only the refusal class becomes 403' => sub {
     my $tx = $as_admin->ua->get( '/inline-probe/dies' => $host );
     is $tx->res->code, 500, 'an ordinary error in a template is still a 500, not a refusal';
-    isnt $tx->res->body, 'Forbidden', 'the exception page, not the refusal';
+    unlike $tx->res->body, qr/data-refusal/, 'the exception page, not the refusal';
 };
 
 subtest 'unknown predicate fails closed' => sub {

@@ -1,6 +1,5 @@
 % layout 'workflow';
 % title stash('editing') ? 'Edit Location' : 'New Location';
-% stash active_nav => 'locations';
 
 <h2><%= stash('editing') ? 'Edit Location' : 'New Location' %></h2>
 

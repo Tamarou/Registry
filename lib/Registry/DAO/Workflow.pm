@@ -29,6 +29,9 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     field $authored_by :param :reader;
     field $disabled_at :param :reader = undef;
 
+    # Whether it is background, when the query that found it answered that too (find_for_gate).
+    field $is_background :param(background) = undef;
+
     sub table { 'workflows' }
 
     # The first-step metadata keys that make a workflow a home (set_home, home_of).
@@ -83,6 +86,33 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         }, $slug )->expand->hash or return;
         my $metadata = ref $row->{metadata} eq 'HASH' ? $row->{metadata} : {};
         return { map { exists $metadata->{$_} ? ( $_ => $metadata->{$_} ) : () } @HOME_KEYS };
+    }
+
+    # True when this workflow's first step's metadata has background: true (the JSON true, nothing
+    # else): a run no person starts or steps through, which its job or endpoint starts directly.
+    # A workflow find_for_gate found already knows, and asks nothing.
+    method background ($db) {
+        return $is_background ? 1 : 0 if defined $is_background;
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM workflow_steps s
+                            WHERE s.workflow_id = ? AND s.slug = ? AND s.metadata -> 'background' = 'true'::jsonb)
+        }, $id, $first_step // '' )->array->[0] ? 1 : 0;
+    }
+
+    # The workflow $slug in the schema $db is on, or undef, with background (above) answered by the
+    # same query: the run gate (may_start_workflow) asks both of every menu entry on every page.
+    sub find_for_gate ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{
+            SELECT w.*,
+                   EXISTS (SELECT 1 FROM workflow_steps s
+                            WHERE s.workflow_id = w.id AND s.slug = w.first_step
+                              AND s.metadata -> 'background' = 'true'::jsonb) AS background
+              FROM workflows w
+             WHERE w.slug = ?
+        }, $slug )->expand->hash or return undef;
+        return $class->new( $row->%* );
     }
 
     # Dies with the reason unless $home is a valid home for the schema $db is on:

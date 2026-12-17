@@ -1,6 +1,6 @@
 %# ABOUTME: Partial template displaying DNS record instructions after a domain is added.
 %# ABOUTME: Shows CNAME record details and notes for apex/root domains.
-<div class="dashboard-card mb-6">
+<div class="dashboard-card">
     <div class="dashboard-card-header">
         <h2>DNS Setup Required</h2>
     </div>

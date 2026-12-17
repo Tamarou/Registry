@@ -8,7 +8,7 @@
     <div class="section-header">
         <h3>Payment plans</h3>
         % if (@owed) {
-            <span class="text-secondary">
+            <span class="form-help">
                 <%= join ', ', map { sprintf '%s %.2f', $_->{currency}, $_->{cents} / 100 } @owed_by_currency %> outstanding
                 % if ($failed) {
                     &middot; <strong><%= $failed %> need attention</strong>
@@ -18,7 +18,7 @@
     </div>
 
     % if (!@owed) {
-        <p class="text-secondary">Nothing outstanding. Every instalment is paid or not yet due.</p>
+        <p class="form-help">Nothing outstanding. Every instalment is paid or not yet due.</p>
     % } else {
         <table class="admin-table">
             <thead>
@@ -30,7 +30,7 @@
                         <td>
                             <strong><%= $row->{payer_name} || 'Unknown' %></strong>
                             % if ($row->{payer_email}) {
-                                <div class="text-secondary text-sm"><%= $row->{payer_email} %></div>
+                                <div class="item-meta"><%= $row->{payer_email} %></div>
                             % }
                         </td>
                         <td><%= $row->{child_name} %></td>
@@ -45,7 +45,7 @@
                                 %# operator seeing "failed" will otherwise assume the place
                                 %# is gone and either double-book it or call the family in
                                 %# a panic.
-                                <div class="text-secondary text-sm">
+                                <div class="item-meta">
                                     Still enrolled &mdash; <%= $row->{error_message} || 'the card was declined' %>
                                 </div>
                             % } elsif ($row->{past_due}) {

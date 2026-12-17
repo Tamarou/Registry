@@ -3,6 +3,7 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
+const { openMenu } = require('./journey_helpers');
 const { execSync } = require('child_process');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -84,8 +85,8 @@ test.describe('Jordan admin dashboard journey', () => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Dashboard renders with navigation
-    await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
+    // Dashboard renders in the shell, under its bar
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
     await expect(registryPage).toHaveTitle(/Admin Dashboard/);
   });
 
@@ -93,37 +94,41 @@ test.describe('Jordan admin dashboard journey', () => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Check nav links exist
-    const nav = registryPage.locator('nav.dashboard-nav');
-    await expect(nav.locator('a[href="/program-creation"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/templates"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/domains"]')).toBeVisible();
-    await expect(nav.locator('a[href="/teacher/"]')).toBeVisible();
+    // The bar carries his home's menu; the Settings panel reaches the admin
+    // pages no menu entry fronts. From 768px each group is a dropdown in the bar.
+    const menu = await openMenu(registryPage, 'Platform tenant');
+    await expect(menu.getByRole('link', { name: 'People', exact: true })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Payments', exact: true })).toBeVisible();
+    const settings = registryPage.locator('#home-settings');
+    await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/brand"]')).toBeVisible();
     await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
-  test('Jordan can navigate to program creation', async ({ registryPage, testDB }, testInfo) => {
+  test('Jordan can navigate to people from the menu', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Click program creation link
-    await registryPage.locator('nav.dashboard-nav a[href="/program-creation"]').click();
+    // Open the menu's group (a dropdown from 768px) and follow its entry
+    const menu = await openMenu(registryPage, 'Platform tenant');
+    await menu.getByRole('link', { name: 'People', exact: true }).click();
     await registryPage.waitForLoadState('networkidle');
 
-    // Should be on the program creation page
-    await expect(registryPage).toHaveURL(/program-creation/);
-    await captureScreens(registryPage, 'program-creation/program-type-selection', testInfo);
+    await expect(registryPage).toHaveURL(/\/user-creation$/);
+    await captureScreens(registryPage, 'user-creation/index', testInfo);
   });
 
-  test('Jordan can navigate to template editor', async ({ registryPage, testDB }, testInfo) => {
+  test('Jordan can navigate to domains from Settings', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    await registryPage.locator('nav.dashboard-nav a[href="/admin/templates"]').click();
+    await registryPage.locator('#home-settings a[href="/admin/domains"]').click();
     await registryPage.waitForLoadState('networkidle');
 
-    await expect(registryPage).toHaveURL(/admin\/templates/);
-    await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
+    await expect(registryPage).toHaveURL(/admin\/domains/);
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
+    await captureScreens(registryPage, 'admin/domains', testInfo);
   });
 
   test('Jordan can export enrollment data', async ({ registryPage, testDB }, testInfo) => {

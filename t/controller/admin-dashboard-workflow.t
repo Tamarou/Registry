@@ -189,4 +189,19 @@ subtest 'an unknown section under HTMX answers 404' => sub {
     }
 };
 
+# A bookmarked or typed URL arrives without HX-Request. /admin/dashboard and /admin-dashboard
+# start the run through workflows#index; the step URL goes through the step's own action.
+subtest 'an unknown section without HTMX answers 404' => sub {
+    for my $role (qw( admin staff )) {
+        my $client = $guarded{$role};
+        my $base   = step_url_for( $role, $client );
+        for my $url ( '/admin/dashboard', '/admin-dashboard', $base ) {
+            $client->get_ok("$url?section=no_such_section")
+              ->status_is( 404, "$role: $url with an unknown section is not found" )
+              ->element_exists_not( '[data-home]', "$role: $url renders no dashboard" );
+        }
+        $client->get_ok('/admin/dashboard')->status_is( 200, "$role: /admin/dashboard with no section is the dashboard" );
+    }
+};
+
 done_testing;

@@ -1,12 +1,11 @@
 %# ABOUTME: The tenant admin's brand form: display name, accent colour and logo, saved in one POST.
 %# ABOUTME: Previews the saved accent on a sample button and link in the light and dark schemes.
-% layout 'dashboard';
+% layout 'app';
 % title 'Brand';
-% stash active_nav => 'brand';
 % my $saved = stash('saved');
 % my $form  = stash('form');
 
-<div class="container">
+<div class="stack">
     <div class="admin-header">
         <div class="admin-header-content">
             <div class="admin-title-section">

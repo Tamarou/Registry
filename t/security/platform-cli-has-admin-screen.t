@@ -48,7 +48,8 @@ subtest 'a platform admin sees every platform setting on the settings screen' =>
 
     my $t = signed_in_as($alex);
     $t->get_ok('/platform-settings')->status_is(200)
-      ->content_like( qr/id="platform-nav"/, 'the screen carries the platform nav' );
+      ->element_exists( 'header.shell-bar', 'the screen is on the shell' )
+      ->element_exists( '#shell-nav a[href="/platform-settings"][aria-current="page"]', 'its menu marking it' );
 
     for my $s (@$settings) {
         is row_text( $t, $s->key, 'key' ), $s->key, $s->key . ' is on the page';
@@ -162,7 +163,7 @@ sub refused_both_ways ( $t, $status, $who ) {
     # the guard's, not the CSRF check's.
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { value => '7' } )
       ->status_is( $status, "$who is refused the change" )
-      ->content_unlike( qr/CSRF/, 'by the guard rather than the CSRF check' );
+      ->content_unlike( qr/CSRF token validation failed/, 'by the guard rather than the CSRF check' );
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), '60',
         'the stored value is unchanged';
@@ -206,7 +207,8 @@ subtest 'an unknown setting key is refused by name and creates no row' => sub {
       ->status_is(400)
       ->text_is( '#settings-error' => q{'no_such_key' is not a platform setting},
           'the refusal names the key, as the CLI does' )
-      ->content_like( qr/id="platform-nav"/, 'on the settings screen' );
+      ->element_exists( '[data-platform-page="platform-settings"]', 'on the settings screen' )
+      ->element_exists( 'header.shell-bar', 'on the shell' );
 
     is $db->select( 'registry.platform_settings', 'COUNT(*)' )->array->[0], $rows_before,
         'registry.platform_settings gains no row';

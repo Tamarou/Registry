@@ -41,7 +41,7 @@
                             <div class="status-pill is-danger">
                                 ⚠️ Missing
                             </div>
-                            <div class="item-meta text-danger">
+                            <div class="item-meta error">
                                 Attendance not taken
                             </div>
                         % } else {
@@ -81,7 +81,7 @@
     </div>
 % }
 % if ( my $week = stash('week_ahead') ) {
-    <h3 class="mt-4">The week ahead</h3>
+    <h3>The week ahead</h3>
     % if (@$week) {
         <div class="item-list" id="week-ahead">
             % for my $event (@$week) {
@@ -103,6 +103,6 @@
             % }
         </div>
     % } else {
-        <p class="text-secondary">Nothing scheduled in the next seven days.</p>
+        <p class="form-help">Nothing scheduled in the next seven days.</p>
     % }
 % }

@@ -158,8 +158,9 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
             map { { slug => $_->slug, name => $_->name } } grep { defined } values %program_types ];
 
-        # The family home's menu, from this step's metadata, for home/_menu
-        # (which asks the run gate of each entry).
+        # The family home's menu, from this step's metadata, as a home hands it
+        # to its template. The shell's bar shows it (home_menu), asking the run
+        # gate of each entry; a tenant's own storefront template may too.
         my $menu = $self->metadata->{menu};
 
         return {

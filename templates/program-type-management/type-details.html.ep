@@ -1,6 +1,5 @@
 % layout 'workflow';
 % title stash('editing') ? 'Edit Program Type' : 'New Program Type';
-% stash active_nav => 'program-types';
 
 <h2><%= stash('editing') ? 'Edit Program Type' : 'New Program Type' %></h2>
 

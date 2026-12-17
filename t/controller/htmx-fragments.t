@@ -41,11 +41,11 @@ authenticate_as( $t, $admin );
 my $host = { Host => "$slug.localhost" };
 
 # The two ways a page names its layout: `extends` (user-creation, through the
-# workflow layout) and `% layout` (the domains page, through the dashboard
+# workflow layout) and `% layout` (the domains page, through the shell,
 # layout). Each with a marker of its own body and of its layout's.
 my %page = (
-    extends => { path => '/user-creation', body => qr/class="workflow-start"/, layout => qr/data-layout="workflow"/ },
-    layout  => { path => '/admin/domains', body => qr{<h1>Custom Domains</h1>}, layout => qr/data-layout="dashboard"/ },
+    extends => { path => '/user-creation', body => qr/class="workflow-start\b/, layout => qr/data-layout="workflow"/ },
+    layout  => { path => '/admin/domains', body => qr{<h1>Custom Domains</h1>}, layout => qr/data-layout="app"/ },
 );
 
 sub get_page ( $path, %headers ) { $t->ua->get( $path => { %$host, %headers } ) }
@@ -113,7 +113,8 @@ subtest 'fragments keep page authority' => sub {
     ok $signup && $signup->authored_by eq $slug, 'a tenant-authored tenant-signup row';
     my $tx = get_page( '/tenant-signup', 'HX-Request' => 'true' );
     is $tx->res->code, 403, 'HX-Request: 403';
-    is $tx->res->body, 'Forbidden', 'the refusal alone';
+    like $tx->res->body, qr/data-refusal/, 'the 403 page';
+    unlike $tx->res->body, qr/<html/i, 'alone, as a fragment';
     unlike $tx->res->body, qr/<form|Welcome to|\bplan\b/i, 'none of the page';
     is $tdb->query( 'SELECT count(*) FROM workflow_runs WHERE workflow_id = ?', $signup->id )->array->[0], 0, 'no run';
 };

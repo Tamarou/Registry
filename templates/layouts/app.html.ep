@@ -1,0 +1,119 @@
+%# ABOUTME: The page shell every page renders in: the bar (the brand linking home, then Menu or Sign in), the page, the footer.
+%# ABOUTME: Reads helpers and the stash only; the menu is the viewer's home menu (layouts/_menu), each entry gated.
+%#
+%# The interface, for pages (`% layout 'app'`) and layouts that extend this one (`% extends 'layouts/app'`):
+%#   stash title                      the page's name; <title> reads "<title> - <display name>" (brand/_head)
+%#   stash data_layout                body[data-layout], 'app' unless set; a layout extending this names itself
+%#   stash enable_background_effects  the grid background and floating shapes behind the page
+%#   stash no_container               the page in a bare <main>, full width, for pages that set their own (storefronts)
+%#   stash own_main                   the page brings its own <main> (the workflow layout); the shell adds none
+%#   content 'head'                   more <head>, after the stylesheets, the brand and the CSRF meta
+%#   content 'javascript'             scripts at the end of <body>, after HTMX's CSRF wiring and the sheet script
+%#   content                          the page
+%# The menu is never a page's: a link the bar should carry belongs in a home's menu.
+%#
+%# The bar's lookups (the home, the menu, the host) read the database. They fail soft, logged,
+%# to /, no menu and the platform's host: the error pages render in this shell, and one whose
+%# own lookups died would fall through to Mojolicious's bundled page. The brand falls back itself.
+% my $soft = sub {
+%     my ( $what, $fallback, $lookup ) = @_;
+%     my $value = eval { $lookup->() };
+%     return $value unless $@;
+%     app->log->error("The shell's $what lookup failed: $@");
+%     return $fallback;
+% };
+% my $home   = $soft->( home => '/', sub { home_url } );
+% my $menu   = ref stash('current_user') ? $soft->( menu => '', sub { include 'layouts/_menu' } ) : undef;
+% my $tenant = $soft->( host => 'registry', sub { tenant } );
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@300;500;700&family=Chelsea+Market&display=swap" rel="stylesheet">
+
+    <!-- Theme: blocking, so <html> carries the theme before first paint -->
+    <script src="<%= static_url %>/js/theme.js"></script>
+
+    <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
+    <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => title %>
+
+    <meta name="csrf-token" content="<%= csrf_token %>">
+    %# htmx's own rules, with a 403 swapped in: a refusal (render_forbidden's fragment) shows where
+    %# the refused panel or button's content would have gone, instead of nothing.
+    <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"403","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true}]}'>
+    <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
+    <%= content 'head' %>
+</head>
+<body data-layout="<%= stash('data_layout') // 'app' %>">
+    % if ( stash 'enable_background_effects' ) {
+    <div class="grid-background"></div>
+    <div class="floating-shapes">
+        <div class="shape shape-1"></div>
+        <div class="shape shape-2"></div>
+    </div>
+    % }
+    <div class="shell">
+        <a class="shell-skip" href="#main">Skip to content</a>
+        <header class="shell-bar">
+            <a class="shell-brand" href="<%= $home %>" data-brand><%= include 'brand/_mark' %></a>
+            % if ( defined $menu ) {
+            %# The menu is plain navigation in the bar: inline from 768px, and on a phone without
+            %# script on a line of its own. On a phone with script, nav-sheet.js shows Menu, which
+            %# moves the menu into the sheet, a modal <dialog>, and back out when it closes.
+            <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
+            <div class="shell-nav" id="shell-nav"><%= $menu %></div>
+            <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
+                <button type="button" class="shell-sheet-close">Close</button>
+            </dialog>
+            % } else {
+            <a class="shell-link" href="/auth/login">Sign in</a>
+            % }
+        </header>
+        % if ( stash 'own_main' ) {
+        <%= content %>
+        % } elsif ( stash 'no_container' ) {
+        <main id="main"><%= content %></main>
+        % } else {
+        <main class="shell-main" id="main"><%= content %></main>
+        % }
+        % if ( $tenant ne 'registry' ) {
+        <footer class="shell-footer">Powered by Registry</footer>
+        % }
+    </div>
+
+    <script>
+        // Inject the CSRF token into every form, including those HTMX swaps in later.
+        function injectCsrfTokens() {
+            var token = document.querySelector('meta[name="csrf-token"]');
+            if (!token) return;
+            var tokenValue = token.getAttribute('content');
+            document.querySelectorAll('form').forEach(function (form) {
+                if (!form.querySelector('input[name="csrf_token"]')) {
+                    var input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'csrf_token';
+                    input.value = tokenValue;
+                    form.appendChild(input);
+                }
+            });
+        }
+        document.addEventListener('DOMContentLoaded', injectCsrfTokens);
+        document.addEventListener('htmx:afterSwap', injectCsrfTokens);
+
+        // Every HTMX request carries the token in the header the CSRF hook reads.
+        document.addEventListener('htmx:configRequest', function (event) {
+            var token = document.querySelector('meta[name="csrf-token"]');
+            if (token) {
+                event.detail.headers['X-CSRF-Token'] = token.getAttribute('content');
+            }
+        });
+    </script>
+    <script src="<%= static_url %>/js/components/nav-sheet.js"></script>
+    <%= content 'javascript' %>
+</body>
+</html>

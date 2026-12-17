@@ -1,7 +1,7 @@
 %# ABOUTME: platform-runbook's page: money owed back to families and shares awaiting a decision.
 %# ABOUTME: Renders only PlatformRunbook's landing_data; a platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Runbook';
 
 %# #426 step 4. Two different things need a person here and they are not the
@@ -13,15 +13,18 @@
 % my @unreadable = @{ $queue->{unreadable} || [] };
 % my $money = sub { sprintf '$%.2f', ( $_[0] // 0 ) / 100 };
 
-<div class="container" data-platform-page="platform-runbook">
-    %= include 'platform/_nav'
+<div class="stack" data-platform-page="platform-runbook">
+    %# Embedded as a home panel (an HTMX fragment), the panel names the page.
+    % unless ( stash '_htmx_fragment' ) {
+    <h1><%= title %></h1>
+    % }
 
-    <div class="stats-grid mb-8">
+    <div class="stats-grid">
         <div class="stat-card">
             <div class="stat-details">
                 <h3>Owed back to families</h3>
                 <p class="stat-value" id="owed-total"><%= $money->($queue->{owed_cents}) %></p>
-                <p class="text-secondary">
+                <p class="form-help">
                     across <%= scalar @payments %>
                     <%= @payments == 1 ? 'payment' : 'payments' %>
                 </p>
@@ -31,7 +34,7 @@
             <div class="stat-details">
                 <h3>Awaiting a decision</h3>
                 <p class="stat-value" id="undecided-total"><%= scalar @undecided %></p>
-                <p class="text-secondary">
+                <p class="form-help">
                     %# These carry no computable debt, which is exactly why they
                     %# cannot be ranked by amount: somebody has to look.
                     a share the code could not work out
@@ -43,14 +46,14 @@
     %# A tenant that could not be read is a hole of unknown size. Saying so
     %# beats a total that looks complete.
     % if (@unreadable) {
-        <div class="alert-grid mb-8" id="unreadable">
+        <div class="alert-grid" id="unreadable">
             <h2>⚠️ <%= scalar @unreadable %> unreadable</h2>
             <ul>
                 % for my $u (@unreadable) {
                     <li><strong><%= $u->{slug} %></strong>: <%= $u->{error} %></li>
                 % }
             </ul>
-            <p class="text-secondary">
+            <p class="form-help">
                 These tenants were not searched, so the figures above are a floor.
             </p>
         </div>
@@ -79,7 +82,7 @@
                             <td>
                                 <%= $p->{payer_name} // 'unknown' %>
                                 % if ($p->{payer_email}) {
-                                    <br><span class="text-secondary"><%= $p->{payer_email} %></span>
+                                    <br><span class="form-help"><%= $p->{payer_email} %></span>
                                 % }
                             </td>
                             <td><%= $p->{tenant_name} // $p->{tenant_slug} %></td>

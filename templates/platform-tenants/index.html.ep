@@ -1,14 +1,17 @@
 %# ABOUTME: platform-tenants' page: the fleet, problems first, each tenant's plan, payments and provisioning.
 %# ABOUTME: Renders only PlatformTenants' landing_data; a platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Tenants';
 
 %# Alex's one screen for "is this customer actually working". Every field here
 %# was a psql query: the tenant row, the schema, the imports, and whether the
 %# owner is resident in both schemas (#426).
-<div class="container" data-platform-page="platform-tenants">
-    %= include 'platform/_nav'
+<div class="stack" data-platform-page="platform-tenants">
+    %# Embedded as a home panel (an HTMX fragment), the panel names the page.
+    % unless ( stash '_htmx_fragment' ) {
+    <h1><%= title %></h1>
+    % }
 
     % my @fleet = @{ stash('fleet') || [] };
     % my @unhealthy = grep { !$_->{healthy} } @fleet;
@@ -16,15 +19,15 @@
     %# Problems first and counted, because the whole point is not having to
     %# scan. A fleet with nothing wrong says so rather than showing an empty box.
     % if (@unhealthy) {
-        <div class="alert-grid mb-8" id="unhealthy-tenants">
+        <div class="alert-grid" id="unhealthy-tenants">
             <h2>⚠️ <%= scalar @unhealthy %> of <%= scalar @fleet %> need attention</h2>
             <div class="alert-items">
                 % for my $t (@unhealthy) {
                     <div class="alert-item">
                         <div>
                             <strong><%= $t->{name} %></strong>
-                            <span class="text-secondary">(<%= $t->{slug} %>)</span>
-                            <ul class="list-disc list-inside">
+                            <span class="form-help">(<%= $t->{slug} %>)</span>
+                            <ul>
                                 % for my $problem (@{ $t->{problems} || [] }) {
                                     <li><%= $problem %></li>
                                 % }
@@ -53,9 +56,9 @@
                     <tr data-slug="<%= $t->{slug} %>" data-healthy="<%= $t->{healthy} ? 'true' : 'false' %>">
                         <td>
                             <strong><%= $t->{name} %></strong><br>
-                            <span class="text-secondary"><%= $t->{slug} %></span>
+                            <span class="form-help"><%= $t->{slug} %></span>
                             % if ($t->{canonical_domain}) {
-                                <br><span class="text-secondary"><%= $t->{canonical_domain} %></span>
+                                <br><span class="form-help"><%= $t->{canonical_domain} %></span>
                             % }
                         </td>
                         <td><%= substr($t->{created_at} // '', 0, 10) %></td>
@@ -84,7 +87,7 @@
                             % if ($t->{healthy}) {
                                 <span data-provisioning="ok">ok</span>
                                 % if (my $h = $t->{health}) {
-                                    <br><span class="text-secondary">
+                                    <br><span class="form-help">
                                         <%= $h->{workflows} %> workflows,
                                         <%= $h->{templates} %> templates
                                     </span>

@@ -6,7 +6,7 @@
 %# reads as broken, which is how it came to have an "Offer Spot" button
 %# posting to a route that was never written (#407).
 % if (@$waitlist_data) {
-    <p class="text-secondary text-sm">
+    <p class="item-meta">
         Spots are offered automatically as they free up, in queue order.
         Offers that go unanswered expire and pass to the next family.
     </p>
@@ -14,16 +14,16 @@
         % for my $entry (@$waitlist_data) {
             <li data-waitlist-entry-id="<%= $entry->{id} %>">
                 <strong><%= $entry->{session_name} %></strong>
-                <div class="text-secondary text-sm">
+                <div class="item-meta">
                     <%= $entry->{program_name} %> &bull; <%= $entry->{location_name} || 'Location TBD' %>
                 </div>
-                <div class="text-sm">
+                <div>
                     <strong><%= $entry->{child_name} %></strong>
                     % if ($entry->{position}) {
                         (place <%= $entry->{position} %> in line)
                     % }
                 </div>
-                <div class="text-secondary text-sm">
+                <div class="item-meta">
                     Parent: <%= $entry->{parent_name} %> (<%= $entry->{parent_email} %>)
                 </div>
                 % if ($entry->{state} eq 'offered') {
@@ -31,19 +31,19 @@
                         <%= $entry->{urgent} ? 'Urgent' : 'Offered' %>
                     </span>
                     % if ($entry->{offered_at_local}) {
-                        <div class="text-secondary text-sm">Offered <%= $entry->{offered_at_local} %> (<%= $entry->{time_zone} %>)</div>
+                        <div class="item-meta">Offered <%= $entry->{offered_at_local} %> (<%= $entry->{time_zone} %>)</div>
                     % }
                     % if ($entry->{expires_at_local}) {
-                        <div class="text-secondary text-sm">Expires <%= $entry->{expires_at_local} %> (<%= $entry->{time_zone} %>)</div>
+                        <div class="item-meta">Expires <%= $entry->{expires_at_local} %> (<%= $entry->{time_zone} %>)</div>
                     % }
                 % } else {
                     <span class="badge badge-blue">Waiting</span>
-                    <div class="text-secondary text-sm">Since <%= $entry->{joined_on} %></div>
+                    <div class="item-meta">Since <%= $entry->{joined_on} %></div>
                 % }
-                <a class="text-sm" href="mailto:<%= $entry->{parent_email} %>">Contact Parent</a>
+                <a href="mailto:<%= $entry->{parent_email} %>">Contact Parent</a>
             </li>
         % }
     </ul>
 % } else {
-    <p class="text-secondary text-center">No waitlist entries</p>
+    <p class="empty-state">No waitlist entries</p>
 % }

@@ -2,6 +2,7 @@
 %# ABOUTME: Layouts and landing pages put it inside their [data-brand] element.
 % my $brand = brand;
 % if ( my $logo = $brand->{logo_url} ) {
-<img class="brand-logo" src="<%= $logo %>" alt="<%= $brand->{display_name} %>">
+%# The name follows as text, so the logo is decoration: alt="" keeps the name read once.
+<img class="brand-logo" src="<%= $logo %>" alt="">
 % }
 <span class="brand-name"><%= $brand->{display_name} %></span>

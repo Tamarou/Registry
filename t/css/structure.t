@@ -35,18 +35,18 @@ subtest 'semantic HTML structure is rendered correctly' => sub {
       ->element_exists('div.landing-page', 'Landing page container is present');
 };
 
-subtest 'teacher layout uses semantic HTML5 structure' => sub {
-    my $teacher_template = do {
+subtest 'the shell layout uses semantic HTML5 structure' => sub {
+    my $shell = do {
         local $/;
-        open my $fh, '<', 'templates/layouts/teacher.html.ep' or die "Cannot read teacher template: $!";
+        open my $fh, '<', 'templates/layouts/app.html.ep' or die "Cannot read the shell layout: $!";
         <$fh>;
     };
 
-    like($teacher_template, qr/<article/, 'Teacher layout uses semantic article element');
-    like($teacher_template, qr/<header/, 'Teacher layout uses semantic header element');
-    like($teacher_template, qr/<main/, 'Teacher layout uses semantic main element');
-    like($teacher_template, qr/class="teacher-/, 'Teacher layout uses teacher-specific CSS classes');
-    like($teacher_template, qr/app\.css/, 'Teacher layout links to app.css');
+    like($shell, qr/<header class="shell-bar"/, 'The shell bar is a semantic header element');
+    like($shell, qr/<main\b/, 'The shell uses semantic main element');
+    like($shell, qr/<dialog class="shell-sheet"/, 'The shell menu is a dialog');
+    like($shell, qr/<footer class="shell-footer"/, 'The shell uses semantic footer element');
+    like($shell, qr/app\.css/, 'The shell links to app.css');
 };
 
 subtest 'responsive design meta tags are present' => sub {

@@ -1,7 +1,7 @@
 %# ABOUTME: platform-settings' page: every platform setting, with Set and Unset posting to /platform/settings/:key.
 %# ABOUTME: Renders only PlatformSettings' landing_data, and the POST's error when it re-renders; a platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Platform settings';
 
 %# The screen for `registry platform settings`: every key, its value, what it
@@ -10,8 +10,11 @@
 %# for these keys nothing and 0 mean opposite things.
 % my @settings = @{ stash('settings') || [] };
 
-<div class="container" data-platform-page="platform-settings">
-    %= include 'platform/_nav'
+<div class="stack" data-platform-page="platform-settings">
+    %# Embedded as a home panel (an HTMX fragment), the panel names the page.
+    % unless ( stash '_htmx_fragment' ) {
+    <h1><%= title %></h1>
+    % }
 
     % if (my $error = stash('error')) {
         <div class="alert alert-error" role="alert" id="settings-error"><%= $error %></div>
@@ -37,7 +40,7 @@
                             <td class="setting-key"><code><%= $s->key %></code></td>
                             <td class="setting-value"><%= defined $s->value ? $s->value : '(not set)' %></td>
                             <td class="setting-description"><%= $s->description %></td>
-                            <td class="setting-default text-secondary"><%= $s->default_note %></td>
+                            <td class="setting-default form-help"><%= $s->default_note %></td>
                             <td class="setting-change">
                                 %# The same PlatformSetting->set the CLI's `set`
                                 %# and `unset` call, with the acting user recorded.

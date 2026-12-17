@@ -1,6 +1,5 @@
-% layout 'dashboard';
+% layout 'app';
 % title 'Program Setup';
-% stash active_nav => 'program-setup';
 
 <div class="container">
   <header>

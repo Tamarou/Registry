@@ -71,7 +71,7 @@ Example template path:
 Templates use Mojolicious's EP (Embedded Perl) format:
 
 ```perl
-% layout 'default';  # Optional layout
+% layout 'app';  # The shell; a workflow step takes 'workflow', which extends it
 % title 'Page Title';
 
 <style>

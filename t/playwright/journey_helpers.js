@@ -128,4 +128,20 @@ async function priceSession(page, { offerName, cents, onStep }) {
   throw new Error(`session-setup did not finish: ${page.url()}`);
 }
 
-module.exports = { helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession };
+// Opens the shell's menu as a person does and returns its Main navigation, so a caller
+// selects an entry by role and name: below 768px the Menu button opens the modal sheet;
+// from 768px the button is hidden and the groups are dropdowns in the bar. With `group`,
+// that group's dropdown (or accordion, in the sheet) is opened too.
+async function openMenu(page, group) {
+  const button = page.getByRole('button', { name: 'Menu' });
+  if (await button.isVisible() && (await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  if (group) {
+    const exactly = new RegExp(`^\\s*${group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`);
+    const details = nav.locator('details.shell-group').filter({ has: page.locator('summary', { hasText: exactly }) });
+    if ((await details.getAttribute('open')) === null) await details.locator('summary').click();
+  }
+  return nav;
+}
+
+module.exports = { helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, openMenu };

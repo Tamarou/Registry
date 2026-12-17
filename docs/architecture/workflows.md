@@ -93,7 +93,7 @@ schema beside `authored_by`. `platform-fee-refund-exception` requires
 The gate (`require_workflow_role` in `lib/Registry.pm`) guards every entry to
 a workflow: the `/:workflow` routes, the routes that name their workflow in
 the route rather than the URL (`/`, `/admin/dashboard`, the drop and transfer
-approvals, `/admin/templates`), and the callcc leg, which names its target
+approvals), and the callcc leg, which names its target
 workflow in another placeholder.
 
 The decision for a fresh start is `$c->may_start_workflow($slug)`, which
@@ -460,6 +460,16 @@ stopped and leaves finishing the Minion job to its caller, so the sweep finishes
 with the tenants it covered. The sweep's next run is queued by
 `Registry::Job::Recurring`, never from run data. A check gets one attempt, so a
 step that dies halts that run and alerts registry's admins at once.
+
+A workflow whose runs only a job or endpoint starts is **background**: its first
+step's metadata has `background: true`. `attendance-check` and
+`entitlement-stripe-move` are both. A background workflow answers 404 at
+`/<slug>`, at every step URL and as a callcc target, to every visitor, and
+creates no run (the gate's reason `background`, in `may_start_workflow`). Its job
+or endpoint calls `new_run` directly, so it is unaffected. Only the JSON `true`
+counts: `background: false`, the string `"true"` or no key leaves the workflow
+reachable. The `background-workflows` migration set the flag on the stored rows
+of both in every schema; the YAML carries it for new ones.
 
 ## Advanced Features
 

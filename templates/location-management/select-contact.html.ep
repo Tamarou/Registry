@@ -1,6 +1,5 @@
 % layout 'workflow';
 % title 'Contact Person';
-% stash active_nav => 'locations';
 
 <h2>Contact Person for <%= stash('pending_name') %></h2>
 <p>Pick an existing staff member or add a new one.</p>

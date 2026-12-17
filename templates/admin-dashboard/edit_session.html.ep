@@ -1,18 +1,18 @@
-% layout 'dashboard';
+% layout 'app';
 % title 'Edit session';
 % my $session = stash('session');
 % my $held    = stash('held') // 0;
 % my $queue   = ( ( $session->waitlist // {} )->{kind} // '' ) eq 'queue';
 % my $hours   = $queue ? $session->waitlist->{offer_hold_hours} : 24;
 
-<div class="container">
+<div class="stack">
     <h1><%= $session->name %></h1>
 
     % if (my $error = flash('error')) {
-        <div class="alert alert-error mb-4"><p><%= $error %></p></div>
+        <div class="alert alert-error"><p><%= $error %></p></div>
     % }
     % if (my $success = flash('success')) {
-        <div class="alert alert-success mb-4"><p><%= $success %></p></div>
+        <div class="alert alert-success"><p><%= $success %></p></div>
     % }
 
     %# Capacity and the waitlist live on the session resource. Its price is an
@@ -23,12 +23,12 @@
             <input type="number" id="capacity" name="capacity" min="<%= $held || 1 %>"
                    value="<%= $session->capacity %>">
             % if ($held) {
-                <p class="text-secondary" id="held-floor">
+                <p class="form-help" id="held-floor">
                     <%= $held %> <%= $held == 1 ? 'seat is' : 'seats are' %>
                     already held or offered, so capacity cannot go below <%= $held %>.
                 </p>
             % } else {
-                <p class="text-secondary">No seats are held or offered yet.</p>
+                <p class="form-help">No seats are held or offered yet.</p>
             % }
         </div>
 

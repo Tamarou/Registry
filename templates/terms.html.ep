@@ -1,7 +1,9 @@
 %# ABOUTME: /terms: the platform's terms of service, the same on the apex and every tenant host.
 %# ABOUTME: perigrin's text, effective 2026-12-05; Registry::Terms::VERSION names it and bookings record it.
-% layout 'default';
+% layout 'app';
 % title 'Terms of Service';
+
+<h1><%= title %></h1>
 
 <article class="card" data-terms-version="<%= $terms_version %>">
     <div class="card-body">

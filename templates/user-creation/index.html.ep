@@ -8,7 +8,7 @@
 % my @inactive = grep {  defined $_->{deactivated_at} } @people;
 % my $me = stash('current_user') || {};
 
-<article class="workflow-start">
+<article class="workflow-start stack">
     <header class="workflow-header">
         <p>Staff and administrators for this organization.</p>
         %# The first form on the page: "Add a user" starts the run.
@@ -20,14 +20,14 @@
     </header>
 
     % if (my $error = stash('error') // flash('error')) {
-        <div class="alert alert-error mb-4"><p><%= $error %></p></div>
+        <div class="alert alert-error"><p><%= $error %></p></div>
     % }
     % if (my $success = stash('success') // flash('success')) {
-        <div class="alert alert-success mb-4"><p><%= $success %></p></div>
+        <div class="alert alert-success"><p><%= $success %></p></div>
     % }
 
     % if (!@people) {
-        <p class="text-secondary">Nobody here yet. Add a user to get started.</p>
+        <p class="form-help">Nobody here yet. Add a user to get started.</p>
     % } else {
         <table class="admin-table" data-people>
             <thead>
@@ -55,7 +55,7 @@
                             %# locks a solo operator's tenant out of itself, and the
                             %# DAO refuses it.
                             % if (($me->{id} // '') eq $person->{id}) {
-                                <span class="text-secondary">That's you</span>
+                                <span class="form-help">That's you</span>
                             % } else {
                                 % if ($person->{email}) {
                                     <form method="POST"
@@ -70,8 +70,7 @@
                                 %# omitted the option would not be a guard.
                                 <form method="POST"
                                       action="<%= url_for('admin_people_role', id => $person->{id}) %>">
-                                    <label class="sr-only" for="role-<%= $person->{id} %>">Role</label>
-                                    <select name="user_type" id="role-<%= $person->{id} %>">
+                                    <select name="user_type" id="role-<%= $person->{id} %>" aria-label="Role">
                                         % for my $role (qw( parent student staff admin )) {
                                             % next if $role eq 'admin' && ($me->{role} // '') ne 'admin';
                                             <option value="<%= $role %>"
@@ -109,7 +108,7 @@
                         <td><%= ucfirst $person->{user_type} %></td>
                         <td>
                             <span class="registration-status is-waiting">Deactivated</span>
-                            <div class="text-secondary text-sm"><%= substr($person->{deactivated_at}, 0, 10) %></div>
+                            <div class="item-meta"><%= substr($person->{deactivated_at}, 0, 10) %></div>
                         </td>
                         <td>
                             <form method="POST"
@@ -123,7 +122,7 @@
         </table>
 
         % if (@inactive) {
-            <p class="text-secondary text-sm mt-4">
+            <p class="item-meta">
                 A deactivated account cannot sign in by any route &mdash; link, passkey,
                 or a session already open. It is kept rather than deleted because the
                 register says who marked it, and that stays true.

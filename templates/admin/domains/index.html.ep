@@ -1,27 +1,26 @@
 %# ABOUTME: Admin template for tenant custom domain management.
 %# ABOUTME: Lists domains with status indicators, add-domain form, and DNS instructions.
-% layout 'dashboard';
+% layout 'app';
 % title 'Custom Domains';
-% stash active_nav => 'domains';
 
-<div class="container">
+<div class="stack">
     <div class="admin-header">
         <div class="admin-header-content">
             <div class="admin-title-section">
                 <h1>Custom Domains</h1>
-                <p class="text-secondary mt-1">Manage custom domains for this tenant</p>
+                <p class="form-help">Manage custom domains for this tenant</p>
             </div>
         </div>
     </div>
 
     <!-- Flash messages -->
     % if (my $error = stash('error') // flash('error')) {
-        <div class="alert alert-error mb-4">
+        <div class="alert alert-error">
             <p><%= $error %></p>
         </div>
     % }
     % if (my $success = flash('success')) {
-        <div class="alert alert-success mb-4">
+        <div class="alert alert-success">
             <p><%= $success %></p>
         </div>
     % }
@@ -32,7 +31,7 @@
     % }
 
     <!-- Domain list -->
-    <div class="dashboard-card mb-6">
+    <div class="dashboard-card">
         <div class="dashboard-card-header">
             <h2>Your Domains</h2>
         </div>
@@ -73,7 +72,7 @@
                 <h2>Add a Custom Domain</h2>
             </div>
             <div class="dashboard-card-content">
-                <div class="alert alert-warning mb-4">
+                <div class="alert alert-warning">
                     <p>
                         <strong>Heads up:</strong> Adding a custom domain will redirect all traffic
                         from your default subdomain once the domain is verified. Users with existing

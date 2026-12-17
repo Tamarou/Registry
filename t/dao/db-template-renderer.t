@@ -62,7 +62,7 @@ subtest 'filesystem template renders with full layout' => sub {
     $t->get_ok('/tenant-storefront')
       ->status_is(200);
 
-    # The default layout includes DOCTYPE, html, head with CSS
+    # The shell layout includes DOCTYPE, html, head with CSS
     $t->content_like(qr/<!DOCTYPE html>/i, 'Has DOCTYPE from layout')
       ->content_like(qr/theme\.css/, 'Has theme.css link from layout')
       ->content_like(qr/app\.css/, 'Has app.css link from layout');
@@ -78,7 +78,7 @@ subtest 'DB template override renders with full layout' => sub {
 
     $dao->db->update('templates',
         { content => q{
-% layout 'default';
+% layout 'app';
 % title 'Custom DB Template';
 % stash no_container => 1;
 <div class="landing-page">
@@ -120,7 +120,7 @@ subtest 'DB template has access to stash variables' => sub {
     $t->app->renderer->cache(Mojo::Cache->new);
     $dao->db->update('templates',
         { content => q{
-% layout 'default';
+% layout 'app';
 % title 'Stash Test';
 % stash no_container => 1;
 <div class="landing-page">

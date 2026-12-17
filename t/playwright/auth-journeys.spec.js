@@ -230,8 +230,8 @@ test.describe('Invalid magic links', () => {
 
     await expect(registryPage.locator('h1')).toContainText('Invalid Link');
     await expect(registryPage.locator('body')).toContainText('invalid');
-    // Page should offer a link back to the login page
-    await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
+    // The page offers a link back to the login page (the bar's Sign in is the shell's)
+    await expect(registryPage.locator('main a[href="/auth/login"]')).toBeVisible();
     await captureScreens(registryPage, 'auth/magic-link-invalid', testInfo);
   });
 
@@ -327,8 +327,8 @@ test.describe('Email verification flow', () => {
     await expect(registryPage.locator('h2')).toContainText('Email Verified');
     await expect(registryPage.locator('body')).toContainText('confirmed');
     await captureScreens(registryPage, 'auth/email-verified', testInfo);
-    // Should offer a sign-in link
-    await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
+    // The page offers a sign-in link of its own
+    await expect(registryPage.locator('main a[href="/auth/login"]')).toBeVisible();
   });
 
   test('invalid verification token shows failure message', async ({ registryPage }, testInfo) => {

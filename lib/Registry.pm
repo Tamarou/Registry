@@ -896,21 +896,26 @@ class Registry :isa(Mojolicious) {
         $self->helper( is_operator         => sub ($c) { $c->allows('operator') } );
         $self->helper( request_on_platform => sub ($c) { $c->allows('request_on_platform') } );
 
-        # The refusal every guard renders for a signed-in requester it does not
-        # admit: 403, as JSON to a JSON or XHR client, plain Forbidden otherwise.
-        # 403 rather than 404 on the platform's screens too: hiding a route from
-        # a signed-in tenant admin buys nothing, since they can read the same
-        # refusal from the status code either way. Returns 0.
+        # The refusal every guard renders for a requester it does not admit:
+        # 403, as JSON to a JSON or XHR client, otherwise the 403 page
+        # (errors/forbidden) in the shell, or alone to an htmx request, which
+        # already sits in a page and swaps it in where the request's content
+        # would have gone (layouts/app's htmx-config swaps a 403); no reload,
+        # which a refused panel would repeat. None of a refused page's own choices (layout,
+        # title, content blocks) reach it. 403 rather than 404 on the
+        # platform's screens too: hiding a route from a signed-in tenant admin
+        # buys nothing, since they can read the same refusal from the status
+        # code either way. Returns 0.
         $self->helper(
             render_forbidden => sub ($c) {
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
+                my $headers = $c->req->headers;
+                if ( $headers->header('X-Requested-With') || ( $headers->accept // '' ) =~ m{application/json} ) {
                     $c->render( json => { error => 'Forbidden' }, status => 403 );
+                    return 0;
                 }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
+                delete $c->stash->@{qw( layout extends title mojo.content )};
+                $c->render( template => 'errors/forbidden', format => 'html', status => 403,
+                    layout => $headers->header('HX-Request') ? undef : 'app' );
                 return 0;
             }
         );
@@ -979,9 +984,11 @@ class Registry :isa(Mojolicious) {
                 {
                     return $c->render( json => { error => $copy }, status => 403 );
                 }
-                # htmx swaps no 4xx body, so a step partial would silently do nothing: have it reload the page.
-                $c->res->headers->header( 'HX-Refresh' => 'true' ) if $c->req->headers->header('HX-Request');
-                return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
+                # To htmx, the page without the shell: the shell's htmx config swaps a 403 where the content would
+                # have gone. No HX-Refresh, which would have a refused load-triggered panel request itself forever.
+                delete $c->stash->@{qw( layout extends title mojo.content )};
+                return $c->render( template => 'workflow-not-included', format => 'html', status => 403, message => $copy,
+                    layout => $c->req->headers->header('HX-Request') ? undef : 'app' );
             }
         );
         # A page's declaration of whose authority it needs: `% page_requires
@@ -1009,8 +1016,6 @@ class Registry :isa(Mojolicious) {
                 my $out = eval { $next->() };
                 if ( my $e = $@ ) {
                     if ( ref $e && $e isa Registry::Refusal ) {
-                        # The refused page's own layout choice is not the refusal's.
-                        delete $c->stash->@{qw( layout extends )};
                         $c->render_forbidden;
                         return undef;
                     }
@@ -1060,6 +1065,8 @@ class Registry :isa(Mojolicious) {
         # the gate below and every menu entry ask the same thing. In list context (1), or (0, $why):
         #   unknown         no row in this tenant's own schema (never registry's row instead), or a row
         #                   with no roles and no public mark: closed by default;
+        #   background      the row's first step's metadata has background: true (Workflow->background):
+        #                   a job or endpoint starts its runs, so no request may, whoever asks;
         #   role            the row's roles do not admit the requester's role here, and it is not public;
         #   disabled        the tenant's copy is disabled;
         #   holding         the row requires_holding a resource this request's tenant does not hold.
@@ -1086,9 +1093,10 @@ class Registry :isa(Mojolicious) {
                 my $answer = $memo->{$key} //= do {
                     my $asker     = $requester // $c->requester;
                     my $elsewhere = ( $asker->{tenant} // '' ) ne ( $c->tenant // '' );
-                    my $workflow  = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
+                    my $workflow  = length $key && Registry::DAO::Workflow->find_for_gate( $c->dao->db, $key );
                     my $roles     = $workflow && $workflow->roles;
                     my $run = !$workflow                                    ? [ 0, 'unknown' ]
+                      : $workflow->background( $c->dao->db )          ? [ 0, 'background' ]
                       : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
                       : $elsewhere                                    ? [ 0, 'role' ]
                       : !$workflow->public && !Registry::Guard::has_role( $c->dao('registry')->db, $asker, @$roles )
@@ -1104,7 +1112,9 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # The gate: may_start_workflow, rendering its refusal as each always has been. An unknown or
+        # The gate: may_start_workflow, rendering its refusal as each always has been. A background
+        # workflow (Workflow->background: its job or endpoint starts its runs, never a person) is 404
+        # for everyone, signed in or not, at its start, its steps and as a callcc target. An unknown or
         # closed workflow, or one whose pages' authority the requester lacks, is 403 Forbidden for
         # everyone; a role not admitted asks a signed-out visitor
         # to sign in (require_auth) and refuses anyone else 403; a disabled copy, a missing holding, and
@@ -1119,6 +1129,10 @@ class Registry :isa(Mojolicious) {
             require_workflow_role => sub ( $c, $slug, %opt ) {
                 my ( $ok, $why ) = $c->may_start_workflow($slug);
                 return 1 if $ok || ( $opt{continuing} && $why eq 'allowance_spent' );
+                if ( $why eq 'background' ) {
+                    $c->reply->not_found;
+                    return 0;
+                }
                 return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
                 if ( $why eq 'role' ) {
                     return 0 unless $c->require_auth;
@@ -1160,6 +1174,28 @@ class Registry :isa(Mojolicious) {
                 my $root = $c->app->storefront_workflow( $c->dao('registry')->db, $c->tenant,
                     started_by => $c->started_by($requester), user_id => ref $user ? $user->{id} : undef );
                 return defined $root && $root eq $home->slug ? '/' : '/' . $home->slug;
+            }
+        );
+
+        # The signed-in viewer's home menu as the shell shows it: the `menu` of their home's
+        # (home_for) first step's metadata, read from this request's tenant on every request, keeping
+        # only the entries whose slug may_start_workflow admits, in order, each { slug, label, group? }.
+        # An entry that is not a mapping, names no plain slug, or has a label or group that is not text
+        # is dropped, so a hand-edited row can neither grant nor inject. [] with no home.
+        $self->helper(
+            home_menu => sub ($c) {
+                my $home = $c->home_for // return [];
+                my $meta = eval { Registry::DAO::Workflow->home_of( $c->dao->db, $home->slug ) };
+                $c->app->log->error("home menu lookup failed: $@") if $@;
+                my $menu = ref $meta && ref $meta->{menu} eq 'ARRAY' ? $meta->{menu} : [];
+                my $text = sub ($v) { defined $v && !ref $v && length $v };
+                return [ grep {
+                    ref $_ eq 'HASH'
+                      && $text->( $_->{slug} ) && $_->{slug} =~ /\A[a-z0-9][a-z0-9_-]*\z/
+                      && $text->( $_->{label} )
+                      && ( !defined $_->{group} || $text->( $_->{group} ) )
+                      && $c->may_start_workflow( $_->{slug} )
+                } @$menu ];
             }
         );
 
@@ -1474,8 +1510,9 @@ class Registry :isa(Mojolicious) {
         # admin and a guard only in the template is not a guard.
         $admin->post('/people/:id/role')->to('people#role')->name('admin_people_role');
 
-        $admin->get('/templates')->to('workflows#index', workflow => 'template-editor')->name('admin_templates');
-        $admin->post('/templates')->to('workflows#start_workflow', workflow => 'template-editor');
+        # The template editor is template-editor's page; the old address goes there. A fixed
+        # same-host path: nothing in the request chooses where this goes.
+        $admin->get('/templates' => sub ($c) { $c->redirect_to('/template-editor') })->name('admin_templates');
 
         # Publish / unpublish programs and sessions.
         $admin->post('/programs/:id/status')

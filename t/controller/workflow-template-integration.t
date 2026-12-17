@@ -1,5 +1,6 @@
 use 5.42.0;
 use lib qw(lib);
+use Mojo::File ();
 use experimental qw(defer);
 use Test::More import => [qw( done_testing is ok like unlike is_deeply subtest )];
 defer { done_testing };
@@ -26,8 +27,10 @@ subtest 'Workflow Layout Integration' => sub {
     # Check that the component script is included
     like($content, qr/workflow-progress\.js/, 'Layout includes component script');
     
-    # Check that HTMX is included for navigation
-    like($content, qr{/js/vendor/htmx\.min\.js}, 'Layout includes HTMX for navigation');
+    # HTMX, for navigation, comes from the shell the layout extends
+    like($content, qr/^% extends 'layouts\/app'/m, 'Layout extends the shell');
+    like(Mojo::File::path('templates/layouts/app.html.ep')->slurp, qr{/js/vendor/htmx\.min\.js},
+        'whose head includes HTMX for navigation');
     
     # The layout emits the element the script defines, and reads the stash key
     # the controller sets. Both halves matter: for most of this file's life the

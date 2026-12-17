@@ -55,22 +55,13 @@ my $t = Test::Registry::Mojo->new('Registry');
 $t->ua->max_redirects(0);
 authenticate_as( $t, $admin );
 
-# The teacher layout serves no route, so it is rendered directly for a request to $host.
-sub teacher_layout ($host) {
-    my $c = $t->app->build_controller;
-    $c->req->headers->host($host);
-    $c->req->url->parse("http://$host/");
-    $c->render( template => 'layouts/teacher' );
-    return $c->res->text;
-}
-
-# { layout => html } for one page per layout on $slug's host.
+# { page => html } for a page of each kind on $slug's host: the shell, the workflow layout, the storefront.
 sub pages ($slug) {
     my $host = "$slug.localhost";
     my %html;
     for my $page (
-        [ dashboard  => '/admin/brand' ],
-        [ default    => '/terms' ],
+        [ admin      => '/admin/brand' ],
+        [ terms      => '/terms' ],
         [ workflow   => '/user-creation' ],
         [ storefront => '/' ],
     ) {
@@ -78,18 +69,16 @@ sub pages ($slug) {
         $t->get_ok( $path => { Host => $host } )->status_is( 200, "$layout page $path on $host" );
         $html{$layout} = $t->tx->res->text;
     }
-    $html{teacher} = teacher_layout($host);
     return \%html;
 }
 
 sub platform_pages ($host) {
     my %html;
-    for my $page ( [ default => '/terms' ], [ storefront => '/' ] ) {
+    for my $page ( [ terms => '/terms' ], [ storefront => '/' ] ) {
         my ( $layout, $path ) = @$page;
         $t->get_ok( $path => { Host => $host } )->status_is( 200, "$layout page $path on $host" );
         $html{$layout} = $t->tx->res->text;
     }
-    $html{teacher} = teacher_layout($host);
     return \%html;
 }
 
@@ -116,7 +105,8 @@ subtest 'every layout carries the tenant name, logo, accent and footer' => sub {
         my $img = $el->at('img');
         ok $img, "$layout: the brand element shows the logo" or next;
         is $img->attr('src'), $brand->{logo_url}, "$layout: the logo is served by its sha";
-        is $img->attr('alt'), 'Audit Arts', "$layout: the logo's alt is the display name";
+        is $img->attr('alt'), '', "$layout: the logo's alt is empty, so the name that follows it is read once";
+        like squish( $el->at('.brand-name')->all_text ), qr/\AAudit Arts\z/, "$layout: the name follows as text";
         unlike $html, qr/tiny art empire/i, "$layout: no 'Tiny Art Empire' anywhere";
         ok powered_by($dom), "$layout: 'Powered by Registry' is in the footer";
         my $css = styles($dom);
@@ -143,7 +133,7 @@ subtest 'display name is escaped on every layout' => sub {
         my $el = brand_element($dom);
         ok $el, "$layout: a brand element" or next;
         like $el->all_text, qr/\Q$name\E/, "$layout: escaped in the brand element";
-        is $el->at('img') && $el->at('img')->attr('alt'), $name, "$layout: escaped in the logo's alt";
+        is $el->at('img') && $el->at('img')->attr('alt'), '', "$layout: not in the logo's alt";
     }
 };
 

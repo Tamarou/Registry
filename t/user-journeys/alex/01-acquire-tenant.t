@@ -280,8 +280,8 @@ subtest 'tenant storefront serves at <slug>.localhost' => sub {
       ->tx->res;
 
     # Pin to the elements the brand fills: with no brand row, the tenant's
-    # display name is its name, and both the <title> and the landing-logo nav
-    # div carry it. Asserting here (rather than page-wide) confirms the brand
+    # display name is its name, and both the <title> and the shell's brand
+    # link carry it. Asserting here (rather than page-wide) confirms the brand
     # is what surfaces the org name.
     my $dom = $res->dom;
 
@@ -289,10 +289,10 @@ subtest 'tenant storefront serves at <slug>.localhost' => sub {
     like $title_text, qr/\Q$org_name\E/i,
         'storefront <title> contains the organization name';
 
-    my $logo_el = $dom->at('.landing-logo');
-    ok $logo_el, 'storefront page has a .landing-logo element';
+    my $logo_el = $dom->at('.shell-bar .shell-brand[data-brand]');
+    ok $logo_el, "storefront page carries the shell's brand";
     like( ($logo_el ? $logo_el->all_text : ''), qr/\Q$org_name\E/i,
-        'landing-logo element contains the organization name' )
+        'the brand contains the organization name' )
         if $logo_el;
 };
 

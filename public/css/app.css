@@ -67,119 +67,6 @@ main[data-component="workflow-container"] {
 }
 
 /* ============================================================================
-   2. NAVIGATION
-   ============================================================================ */
-
-/* Primary landing page navigation - z-index 1000 ensures it sits above all page content (fixes #127) */
-.landing-nav {
-  position: fixed;
-  top: 0;
-  width: 100%;
-  padding: 1.5rem 2rem;
-  background: var(--landing-card-bg);
-  backdrop-filter: blur(10px);
-  z-index: 1000;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 2px solid var(--landing-glow-color);
-}
-
-/* Workflow navigation - z-index 1000 ensures it sits above all page content on mobile (fixes #127) */
-body[data-layout="workflow"] nav.workflow-nav {
-  position: fixed;
-  top: 0;
-  width: 100%;
-  padding: 1rem 2rem;
-  background: var(--card-bg);
-  backdrop-filter: blur(10px);
-  z-index: 1000;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 2px solid var(--glow-color);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-}
-
-/* Logo styles - heading font, gradient text, no brackets, no monospace */
-.landing-logo {
-  font-size: 1.8rem;
-  font-weight: bold;
-  font-family: 'Chelsea Market', cursive;
-  background: var(--gradient-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.workflow-logo {
-  font-size: 1.5rem;
-  font-weight: bold;
-  font-family: 'Chelsea Market', cursive;
-  background: var(--gradient-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.logo {
-  font-size: 1.8rem;
-  font-weight: bold;
-  font-family: 'Chelsea Market', cursive;
-  background: var(--gradient-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-/* Navigation button container */
-.nav-buttons {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-}
-
-/* ============================================================================
-   3. THEME TOGGLE
-   ============================================================================ */
-
-.landing-theme-toggle,
-.theme-toggle {
-  background: transparent;
-  border: 2px solid var(--landing-accent-purple);
-  color: var(--color-link);
-  padding: 0.5rem;
-  border-radius: 50%;
-  cursor: pointer;
-  font-size: 1.2rem;
-  transition: all 0.3s ease;
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.landing-theme-toggle:hover,
-.theme-toggle:hover {
-  background: var(--color-link);
-  color: var(--bg-primary);
-  box-shadow: 0 0 20px var(--landing-accent-purple);
-}
-
-body[data-layout="workflow"] .theme-toggle {
-  border-color: var(--accent-purple);
-  color: var(--color-link);
-  width: 2.5rem;
-  height: 2.5rem;
-}
-
-body[data-layout="workflow"] .theme-toggle:hover {
-  background: var(--color-link);
-  box-shadow: 0 0 20px var(--accent-purple);
-}
-
-/* ============================================================================
    4. BUTTONS (UNIFIED)
    ============================================================================ */
 
@@ -1054,41 +941,6 @@ div[data-component="progress-steps"] {
    11. PAGE-SPECIFIC STYLES
    ============================================================================ */
 
-/* --- Teacher dashboard --- */
-.teacher-layout {
-  background-color: var(--color-bg-secondary);
-  padding: var(--space-4);
-}
-
-.teacher-container {
-  max-width: 640px;
-  margin: 0 auto;
-}
-
-.teacher-card {
-  background: var(--color-bg-primary);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-}
-
-.teacher-header {
-  background: var(--color-primary);
-  color: var(--color-white);
-  padding: var(--space-5);
-  text-align: center;
-}
-
-.teacher-header h1 {
-  margin: 0;
-  font-size: var(--font-size-xl);
-  color: var(--color-white);
-}
-
-.teacher-content {
-  padding: var(--space-5);
-}
-
 /* --- Payment page --- */
 .payment-step {
   max-width: 800px;
@@ -1791,125 +1643,6 @@ div[data-component="progress-steps"] {
 .col-12 { flex: 0 0 100%; }
 
 /* ============================================================================
-   13. UTILITY CLASSES
-   ============================================================================ */
-
-/* Display */
-.d-none         { display: none !important; }
-.d-block        { display: block !important; }
-.d-inline       { display: inline !important; }
-.d-inline-block { display: inline-block !important; }
-.d-flex         { display: flex !important; }
-.d-inline-flex  { display: inline-flex !important; }
-.d-grid         { display: grid !important; }
-
-/* Flexbox */
-.flex-row    { flex-direction: row !important; }
-.flex-column { flex-direction: column !important; }
-.flex-wrap   { flex-wrap: wrap !important; }
-.flex-nowrap { flex-wrap: nowrap !important; }
-
-.justify-start   { justify-content: flex-start !important; }
-.justify-center  { justify-content: center !important; }
-.justify-end     { justify-content: flex-end !important; }
-.justify-between { justify-content: space-between !important; }
-.justify-around  { justify-content: space-around !important; }
-.justify-evenly  { justify-content: space-evenly !important; }
-
-.items-start    { align-items: flex-start !important; }
-.items-center   { align-items: center !important; }
-.items-end      { align-items: flex-end !important; }
-.items-baseline { align-items: baseline !important; }
-.items-stretch  { align-items: stretch !important; }
-
-/* Spacing */
-.p-0 { padding: var(--space-0) !important; }
-.p-1 { padding: var(--space-1) !important; }
-.p-2 { padding: var(--space-2) !important; }
-.p-3 { padding: var(--space-3) !important; }
-.p-4 { padding: var(--space-4) !important; }
-.p-5 { padding: var(--space-5) !important; }
-.p-6 { padding: var(--space-6) !important; }
-.p-8 { padding: var(--space-8) !important; }
-
-.m-0 { margin: var(--space-0) !important; }
-.m-1 { margin: var(--space-1) !important; }
-.m-2 { margin: var(--space-2) !important; }
-.m-3 { margin: var(--space-3) !important; }
-.m-4 { margin: var(--space-4) !important; }
-.m-5 { margin: var(--space-5) !important; }
-.m-6 { margin: var(--space-6) !important; }
-.m-8 { margin: var(--space-8) !important; }
-
-.mb-0 { margin-bottom: var(--space-0) !important; }
-.mb-1 { margin-bottom: var(--space-1) !important; }
-.mb-2 { margin-bottom: var(--space-2) !important; }
-.mb-3 { margin-bottom: var(--space-3) !important; }
-.mb-4 { margin-bottom: var(--space-4) !important; }
-.mb-5 { margin-bottom: var(--space-5) !important; }
-.mb-6 { margin-bottom: var(--space-6) !important; }
-.mb-8 { margin-bottom: var(--space-8) !important; }
-
-.mt-0 { margin-top: var(--space-0) !important; }
-.mt-1 { margin-top: var(--space-1) !important; }
-.mt-2 { margin-top: var(--space-2) !important; }
-.mt-3 { margin-top: var(--space-3) !important; }
-.mt-4 { margin-top: var(--space-4) !important; }
-.mt-5 { margin-top: var(--space-5) !important; }
-.mt-6 { margin-top: var(--space-6) !important; }
-.mt-8 { margin-top: var(--space-8) !important; }
-
-/* Text */
-.text-left    { text-align: left !important; }
-.text-center  { text-align: center !important; }
-.text-right   { text-align: right !important; }
-.text-justify { text-align: justify !important; }
-
-.text-xs   { font-size: var(--font-size-xs) !important; }
-.text-sm   { font-size: var(--font-size-sm) !important; }
-.text-base { font-size: var(--font-size-base) !important; }
-.text-lg   { font-size: var(--font-size-lg) !important; }
-.text-xl   { font-size: var(--font-size-xl) !important; }
-.text-2xl  { font-size: var(--font-size-2xl) !important; }
-.text-3xl  { font-size: var(--font-size-3xl) !important; }
-
-.text-primary   { color: var(--color-link) !important; }
-.text-secondary { color: var(--text-secondary) !important; }
-.text-success   { color: var(--color-success-text) !important; }
-.text-danger    { color: var(--color-danger-text) !important; }
-.text-warning   { color: var(--color-warning-text) !important; }
-.text-info      { color: var(--color-info-text) !important; }
-.text-muted     { color: var(--color-text-muted) !important; }
-
-.font-normal   { font-weight: var(--font-weight-normal) !important; }
-.font-medium   { font-weight: var(--font-weight-medium) !important; }
-.font-semibold { font-weight: var(--font-weight-semibold) !important; }
-.font-bold     { font-weight: var(--font-weight-bold) !important; }
-
-/* Background */
-.bg-primary   { background-color: var(--color-primary) !important; }
-.bg-secondary { background-color: var(--color-secondary) !important; }
-.bg-success   { background-color: var(--color-success) !important; }
-.bg-danger    { background-color: var(--color-danger) !important; }
-.bg-warning   { background-color: var(--color-warning) !important; }
-.bg-info      { background-color: var(--color-info) !important; }
-.bg-light     { background-color: var(--color-bg-secondary) !important; }
-.bg-white     { background-color: var(--color-white) !important; }
-
-/* Accessibility */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* ============================================================================
    14. STATE CLASSES
    ============================================================================ */
 
@@ -1978,16 +1711,6 @@ footer {
    ============================================================================ */
 
 @media (max-width: 768px) {
-  /* Navigation */
-  .landing-nav,
-  body[data-layout="workflow"] nav.workflow-nav {
-    padding: 1rem;
-  }
-
-  .landing-logo {
-    font-size: 1.4rem;
-  }
-
   /* Hero */
   .landing-hero h1,
   .hero h1 {
@@ -2168,78 +1891,9 @@ footer {
 
 /* ============================================================================
    17. DASHBOARD LAYOUT AND ADMIN COMPONENTS
-   Navigation, page header, stat tiles, cards, tables, menus and modals used by
-   the dashboard layout (admin, teacher, parent, platform pages).
+   Page header, stat tiles, cards, tables, menus and modals used by the admin,
+   teacher, parent and platform pages.
    ============================================================================ */
-
-.dashboard-nav {
-  position: sticky;
-  top: 0;
-  z-index: 100;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-6);
-  padding: var(--space-3) var(--space-4);
-  background: var(--card-bg);
-  backdrop-filter: blur(10px);
-  border-bottom: 2px solid var(--glow-color);
-}
-
-.dashboard-nav-brand a {
-  font-family: var(--font-family-heading);
-  font-size: var(--font-size-xl);
-  text-decoration: none;
-  background: var(--gradient-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.dashboard-nav-links {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-}
-
-.dashboard-nav-links a {
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--font-size-base);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-}
-
-.dashboard-nav-links a:hover,
-.dashboard-nav-links a.active {
-  border-bottom-color: var(--accent-purple);
-}
-
-.dashboard-nav-user {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-left: auto;
-}
-
-.dashboard-nav-username {
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.dashboard-content {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-12);
-}
-
-.dashboard-content .container {
-  padding: 0;
-}
-
-.dashboard-content h1 {
-  font-size: clamp(1.6rem, 4vw, 2.25rem);
-}
 
 /* Page header: title block beside the actions, stacking on a phone */
 .admin-header {
@@ -2374,6 +2028,15 @@ footer {
   padding: var(--space-4) var(--space-6);
 }
 
+/* Flow spacing inside a card's content and a program's entry, which panels swap in whole */
+.dashboard-card-content > * + * {
+  margin-top: var(--space-4);
+}
+
+.program-card > * + * {
+  margin-top: var(--space-2);
+}
+
 .dashboard-card-footer {
   border-top: 1px solid var(--color-border);
 }
@@ -2397,6 +2060,17 @@ footer {
 
 .dashboard-card-actions button:hover {
   background-color: var(--color-bg-secondary);
+}
+
+/* A filter for what needs attention first (the waitlist's Urgent) */
+.dashboard-card-actions button.is-danger {
+  color: var(--color-danger-text);
+}
+
+/* An error on a metadata line (a domain's verification error, attendance not
+   taken): the line's size and spacing, the danger colour */
+.item-meta.error {
+  color: var(--color-danger-text);
 }
 
 /* Warning tiles */
@@ -2615,10 +2289,6 @@ pre {
 }
 
 @media (max-width: 640px) {
-  .dashboard-nav-user {
-    margin-left: 0;
-  }
-
   .dashboard-card-header,
   .dashboard-card-content,
   .dashboard-card-footer {
@@ -2907,14 +2577,6 @@ pre {
   vertical-align: middle;
 }
 
-/* The line a tenant's host carries under its own brand */
-.brand-footer {
-  padding: var(--space-4);
-  text-align: center;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-}
-
 /* A choice among records: radio or checkbox beside the record's details */
 .choice-card {
   display: flex;
@@ -3028,3 +2690,383 @@ pre {
 fieldset { min-width: 0; }
 select, input, textarea { max-width: 100%; }
 .form-group { min-width: 0; }
+
+
+/* ============================================================================
+   18. PAGE SHELL
+   One shell for every audience, written base-first: the base rules are the
+   phone, and min-width layers at 768px and 1280px add to them. Tokens only, so
+   the shell follows both schemes and the host tenant's accent (--color-primary
+   for fills, --color-link for text). Anatomy: docs/design-system.md "Page shell".
+   ============================================================================ */
+
+:root {
+  --shell-bar-height: 56px;
+  --shell-touch-target: 44px;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+}
+
+/* The bar: brand at the start, Menu button at the end, sticky at the top */
+.shell-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  block-size: var(--shell-bar-height);
+  padding-inline: var(--space-4);
+  background: var(--card-bg);
+  backdrop-filter: blur(10px);
+  border-bottom: 2px solid var(--glow-color);
+}
+
+/* The brand links home; a long display name is cut short, never wrapped */
+.shell-brand {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  min-block-size: var(--shell-touch-target);
+  font-family: var(--font-family-heading);
+  font-size: var(--font-size-lg);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.shell-brand .brand-logo {
+  max-block-size: 2rem;
+  margin-right: 0;
+}
+
+.shell-brand .brand-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-menu-button,
+.shell-sheet-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--shell-touch-target);
+  min-inline-size: var(--shell-touch-target);
+  padding-inline: var(--space-4);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  background: transparent;
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+/* Hidden until nav-sheet.js runs: without script the menu is inline and needs no button */
+.shell-menu-button[hidden] {
+  display: none;
+}
+
+.shell-menu-button:hover,
+.shell-menu-button[aria-expanded="true"],
+.shell-sheet-close:hover {
+  background: var(--color-primary-light);
+}
+
+.shell-bar :is(a, button, summary):focus-visible,
+.shell-sheet :is(a, button, summary):focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Skip to content: the first stop for a keyboard, hidden until it has focus,
+   then shown over the bar's start */
+.shell-skip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 120;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell-skip:focus {
+  inline-size: auto;
+  block-size: auto;
+  padding: var(--space-3) var(--space-4);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  clip-path: none;
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The menu is plain navigation in the bar (.shell-nav). On a phone with
+   script it waits for Menu, which moves it into the sheet. */
+.shell-nav {
+  display: none;
+}
+
+/* Without script a phone has no Menu: the menu sits on its own line in the
+   bar, which grows to hold it and scrolls away with the page, so it never
+   covers the page below it */
+@media (scripting: none) {
+  .shell-bar:has(> .shell-nav > nav) {
+    position: static;
+    flex-wrap: wrap;
+    block-size: auto;
+  }
+
+  .shell-nav {
+    display: block;
+    flex: 1 0 100%;
+    padding-block-end: var(--space-2);
+  }
+}
+
+/* The sheet is a <dialog> nav-sheet.js opens with showModal(): it fills the
+   screen, with the menu moved in. It is never shown otherwise. */
+.shell-sheet {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 0;
+}
+
+/* The full-screen sheet leaves no backdrop to tap: Close, at its top end, is
+   the way out */
+.shell-sheet-close {
+  display: flex;
+  margin-inline-start: auto;
+  margin-block-end: var(--space-2);
+}
+
+.shell-sheet::backdrop {
+  background: var(--bg-primary);
+  opacity: 0.8;
+}
+
+:is(.shell-nav, .shell-sheet) > nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A menu group is a <details>: its <summary> names the group, its list holds the links */
+.shell-group {
+  border-bottom: 1px solid var(--color-border);
+  padding-block-end: var(--space-2);
+}
+
+.shell-group > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--shell-touch-target);
+  padding-inline: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  list-style: none;
+  cursor: pointer;
+}
+
+.shell-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.shell-group > summary::after {
+  content: "\25BE";
+  margin-inline-start: var(--space-2);
+  transition: transform var(--transition-fast);
+}
+
+.shell-group[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+/* Entry lists: in a group, or entries with no group straight under the nav */
+.shell-group > ul,
+:is(.shell-nav, .shell-sheet) > nav > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-link {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--shell-touch-target);
+  padding-inline: var(--space-4);
+  color: var(--color-link);
+  text-decoration: none;
+  border-inline-start: 4px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.shell-link:hover {
+  color: var(--color-link-hover);
+  background: var(--color-primary-light);
+}
+
+.shell-link[aria-current="page"] {
+  font-weight: var(--font-weight-bold);
+  border-inline-start-color: var(--color-primary);
+}
+
+.shell-main {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 1200px;
+  margin-inline: auto;
+  padding: var(--space-4);
+  min-inline-size: 0;
+}
+
+/* A workflow page brings its own main (layouts/workflow): it fills the shell's
+   column as .shell-main does, and sits under the sticky bar, so it needs no
+   clearance for a fixed one */
+.shell > main[data-component="workflow-container"] {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin-block: var(--space-6) var(--space-8);
+  min-inline-size: 0;
+}
+
+/* Long unbroken text (a URL, a token) wraps instead of widening the page */
+.shell-main :is(code, kbd, samp) {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.shell-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  border-top: 1px solid var(--color-border);
+}
+
+/* Radio and checkbox labels sit inline beside their control in workflow
+   fieldsets, instead of taking the full-width text-field look */
+section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+section[data-component="workflow-content"] fieldset > div:has(> :is(input[type="checkbox"], input[type="radio"])),
+section[data-component="workflow-content"] fieldset label:has(> :is(input[type="checkbox"], input[type="radio"])) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--shell-touch-target);
+  margin-bottom: 0;
+}
+
+section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], input[type="radio"]) + label {
+  display: inline;
+  margin: 0;
+}
+
+@media (min-width: 768px) {
+  /* The menu sits in the bar; each group is a dropdown */
+  .shell-bar {
+    block-size: auto;
+    min-block-size: var(--shell-bar-height);
+    padding-inline: var(--space-6);
+  }
+
+  .shell-brand {
+    flex: 0 1 auto;
+  }
+
+  .shell-menu-button {
+    display: none;
+  }
+
+  /* With script or without, the menu sits in the sticky bar */
+  .shell-bar:has(> .shell-nav > nav) {
+    position: sticky;
+    flex-wrap: nowrap;
+  }
+
+  .shell-nav {
+    display: block;
+    flex: 1 1 auto;
+    padding: 0;
+  }
+
+  .shell-nav > nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-1);
+  }
+
+  .shell-nav > nav > ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .shell-group {
+    position: relative;
+    padding-block-end: 0;
+    border-bottom: 0;
+  }
+
+  .shell-group > ul {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 110;
+    min-inline-size: 14rem;
+    padding: var(--space-2);
+    background: var(--bg-primary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .shell-main {
+    padding: var(--space-6);
+  }
+}
+
+@media (min-width: 1280px) {
+  .shell-bar {
+    padding-inline: var(--space-8);
+  }
+
+  .shell-main {
+    padding: var(--space-8);
+  }
+}

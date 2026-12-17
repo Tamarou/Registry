@@ -1,6 +1,5 @@
-% layout 'default';
+% layout 'app';
 % title 'Compose Message';
-% stash no_container => 1;
 
 % if (my $error = flash('error')) {
 <div class="alert alert-error">
@@ -29,7 +28,7 @@
 % }
 % }
 
-<main class="container container-md page-block">
+<div class="container-md">
     <div>
         <header class="page-header">
             <h1>Compose Message</h1>
@@ -177,7 +176,7 @@
             </div>
         </form>
     </div>
-</main>
+</div>
 
 <script>
 // Each scope has its own field; the one for the chosen scope is the id that is sent.
@@ -260,21 +259,21 @@ async function updateRecipientsPreview() {
         count.textContent = `${data.count} recipients will receive this message`;
         
         // Names and emails are text, never markup.
-        const line = (text, cls) => {
+        const line = (text) => {
             const div = document.createElement('div');
-            div.className = cls;
+            div.className = 'item-meta';
             div.textContent = text;
             return div;
         };
         list.replaceChildren();
         if (data.recipients.length > 0) {
             data.recipients.slice(0, 10).forEach(r =>
-                list.append(line(`${r.name} (${r.email})`, 'text-sm text-gray-600')));
+                list.append(line(`${r.name} (${r.email})`)));
             if (data.recipients.length > 10) {
-                list.append(line(`... and ${data.recipients.length - 10} more`, 'text-sm text-gray-500 mt-1'));
+                list.append(line(`... and ${data.recipients.length - 10} more`));
             }
         } else {
-            list.append(line('No recipients found', 'text-sm text-gray-500'));
+            list.append(line('No recipients found'));
         }
         
         preview.classList.remove('hidden');

@@ -1,13 +1,16 @@
 %# ABOUTME: platform-usage's page, the operator's view of metered uses: one row per tenant per meter, and the limits.
 %# ABOUTME: Waiting to send is what we will tell Stripe of next; parked is what we have stopped retrying and must look at.
 % page_requires('operator') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Usage';
 % my @rows = @{ stash('usage') || [] };
 % my @limits = @{ stash('limits') || [] };
 
-<div class="container" data-platform-page="platform-usage">
-    %= include 'platform/_nav'
+<div class="stack" data-platform-page="platform-usage">
+    %# Embedded as a home panel (an HTMX fragment), the panel names the page.
+    % unless ( stash '_htmx_fragment' ) {
+    <h1><%= title %></h1>
+    % }
 
     % if (my $error = stash('error')) {
         <div class="alert alert-error" role="alert" id="usage-error"><%= $error %></div>

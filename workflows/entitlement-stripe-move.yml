@@ -10,6 +10,11 @@ steps:
   - slug: apply-refund
     description: Apply the stored refund event to the entitlements of the payment it refunds
     class: Registry::DAO::WorkflowSteps::ApplyStripeRefund
+    # Background: the gate answers 404 to every browser request for it; the
+    # Connect endpoint starts its runs directly. sql/deploy/background-workflows.sql
+    # sets the same flag on stored rows.
+    metadata:
+      background: true
   - slug: apply-dispute
     description: Apply the stored dispute event to the entitlements of the payment it disputes
     class: Registry::DAO::WorkflowSteps::ApplyStripeDispute

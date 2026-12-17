@@ -13,13 +13,13 @@
         % if (!$message->{read_at}) {
         <strong>(new)</strong>
         % }
-        <br><span class="text-sm text-muted"><%= substr($message->{body}, 0, 60) %><%= length($message->{body}) > 60 ? '...' : '' %></span>
+        <br><span class="item-meta"><%= substr($message->{body}, 0, 60) %><%= length($message->{body}) > 60 ? '...' : '' %></span>
         % if ($message->{sent_at}) {
-        <span class="text-xs text-muted"><%= DateTime->from_epoch(epoch => $message->{sent_at})->strftime('%b %d, %I:%M %p') %> UTC</span>
+        <span class="item-meta"><%= DateTime->from_epoch(epoch => $message->{sent_at})->strftime('%b %d, %I:%M %p') %> UTC</span>
         % }
     </li>
     % }
 </ul>
 % } else {
-<p class="text-muted">No recent messages</p>
+<p class="form-help">No recent messages</p>
 % }

@@ -21,7 +21,7 @@ class Registry::Controller::TeacherDashboard :isa(Registry::Controller) {
 
         my $user = $self->stash('current_user');
         unless ( ( $self->tenant_role // '' ) eq 'admin' || ( $event->teacher_id // '' ) eq ( $user ? $user->{id} : '' ) ) {
-            $self->render( text => 'Forbidden', status => 403 );
+            $self->render_forbidden;
             return;
         }
         return $event;

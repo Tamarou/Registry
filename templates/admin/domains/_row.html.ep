@@ -15,7 +15,7 @@
                 Failed
             </span>
             % if ($domain->verification_error) {
-                <p class="item-meta text-danger"><%= $domain->verification_error %></p>
+                <p class="item-meta error"><%= $domain->verification_error %></p>
             % }
         % } else {
             <span class="status-pill is-warning">

@@ -1,31 +1,32 @@
 %# ABOUTME: The family home's bookings panel: each child's bookings, payments owed, past due pay link, day marks, make-up credits and waitlist places.
 %# ABOUTME: Drop and Transfer start the entitlement-refund and entitlement-change workflows on the booking they sit beside.
 % my $money = sub { sprintf '$%.2f', $_[0] / 100 };
-<section class="mb-6" aria-label="Summary">
+<div class="stack">
+<section aria-label="Summary">
     <div class="stats-grid">
-        <div class="card p-4"><p class="text-sm text-muted">Active Bookings</p><p class="text-2xl"><%= $stats->{bookings} %></p></div>
-        <div class="card p-4"><p class="text-sm text-muted">Waitlist Entries</p><p class="text-2xl"><%= $stats->{waitlist} %></p></div>
-        <div class="card p-4"><p class="text-sm text-muted">Attendance Rate</p><p class="text-2xl"><%= $stats->{attendance_rate} %>%</p></div>
+        <div class="stat-card"><p class="stat-label">Active Bookings</p><p class="stat-value"><%= $stats->{bookings} %></p></div>
+        <div class="stat-card"><p class="stat-label">Waitlist Entries</p><p class="stat-value"><%= $stats->{waitlist} %></p></div>
+        <div class="stat-card"><p class="stat-label">Attendance Rate</p><p class="stat-value"><%= $stats->{attendance_rate} %>%</p></div>
     </div>
 </section>
 
 % if (!grep { @{ $_->{bookings} } || @{ $_->{waitlist} } } @$children) {
-<section class="card p-6 mb-6">
+<section class="card">
     <h2>No Active Bookings</h2>
-    <p class="text-muted">Your children aren't booked into any programs yet.</p>
+    <p class="form-help">Your children aren't booked into any programs yet.</p>
     <p><a class="btn btn-primary" href="/">Browse Programs</a></p>
 </section>
 % }
 
 % for my $child (@$children) {
 % next unless @{ $child->{bookings} } || @{ $child->{waitlist} };
-<section class="mb-6" data-child="<%= $child->{id} %>">
+<section class="stack" data-child="<%= $child->{id} %>">
     <h2><%= $child->{name} %></h2>
 
     % for my $b (@{ $child->{bookings} }) {
-    <article class="card p-4 mb-4" data-booking="<%= $b->{entitlement_id} %>">
+    <article class="card" data-booking="<%= $b->{entitlement_id} %>">
         <h3><%= $b->{session} %></h3>
-        <p class="text-sm text-muted"><%= $b->{offer} %> &middot; <%= $b->{first_day} %> to <%= $b->{last_day} %> &middot; <%= $b->{state} %></p>
+        <p class="item-meta"><%= $b->{offer} %> &middot; <%= $b->{first_day} %> to <%= $b->{last_day} %> &middot; <%= $b->{state} %></p>
 
         % if ($b->{past_due}) {
         <div class="alert alert-error" role="alert">
@@ -41,28 +42,28 @@
         </div>
         % }
 
-        <p class="text-sm">Paid so far: <%= $money->($b->{plan}{paid_cents}) %></p>
+        <p>Paid so far: <%= $money->($b->{plan}{paid_cents}) %></p>
         % if (@{ $b->{plan}{owed} }) {
         <ul>
             % for my $row (@{ $b->{plan}{owed} }) {
-            <li class="text-sm"><%= $row->{due_date} %>: <%= $money->($row->{amount_cents}) %> (<%= $row->{status} %>)</li>
+            <li><%= $row->{due_date} %>: <%= $money->($row->{amount_cents}) %> (<%= $row->{status} %>)</li>
             % }
         </ul>
         % }
 
         % if (keys %{ $b->{marks} }) {
-        <p class="text-sm">Attendance:
+        <p>Attendance:
             % for my $date (sort keys %{ $b->{marks} }) {
             <span class="mark mark-<%= $b->{marks}{$date} %>"><%= $date %> <%= $b->{marks}{$date} eq 'present' ? 'present' : 'absent' %></span>
             % }
         </p>
         % }
         % if ($b->{makeup_credits}) {
-        <p class="text-sm"><%= $b->{makeup_credits} %> make-up class credit<%= $b->{makeup_credits} == 1 ? '' : 's' %> to use. Ask the tenant to book one.</p>
+        <p><%= $b->{makeup_credits} %> make-up class credit<%= $b->{makeup_credits} == 1 ? '' : 's' %> to use. Ask the tenant to book one.</p>
         % }
 
         % if ($b->{pending_request}) {
-        <p class="text-sm">Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
+        <p>Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
         % } elsif ($b->{state} eq 'active') {
         <p>
             <a class="btn btn-outline btn-sm" href="/entitlement-change?entitlement_id=<%= $b->{entitlement_id} %>">Transfer</a>
@@ -73,7 +74,7 @@
     % }
 
     % for my $w (@{ $child->{waitlist} }) {
-    <article class="card p-4 mb-4" data-waitlist="<%= $w->{id} %>">
+    <article class="card" data-waitlist="<%= $w->{id} %>">
         <h3><%= $w->{session} %></h3>
         % if ($w->{state} eq 'offered') {
         <p>A place is being held for <%= $child->{name} %><%= $w->{offer_expires_at} ? " until $w->{offer_expires_at}" : '' %>.</p>
@@ -85,3 +86,4 @@
     % }
 </section>
 % }
+</div>

@@ -9,7 +9,6 @@ use experimental qw(signatures);
 use lib qw(lib t/lib);
 
 use Test::More;
-use Test::Exception;
 use Mojo::DOM;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
@@ -101,7 +100,10 @@ sub app_as ( $user = undef ) {
     return $t;
 }
 
-sub menu_hrefs ($t) { $t->tx->res->dom->find('#home-menu a[data-menu-entry]')->map( attr => 'href' )->to_array }
+# A home's menu: the shell's sheet, which every home renders in.
+sub menu_hrefs ($t) {
+    $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->to_array;
+}
 sub panel_urls ($t) { $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->to_array }
 
 # Runs and metering events, everywhere a page could leave one.
@@ -129,7 +131,8 @@ subtest "the platform admin's home renders its listed menu" => sub {
     my $t = app_as($alex);
     $t->get_ok('/platform-dashboard')->status_is(200)
       ->element_exists( '[data-home="platform-dashboard"]', 'the platform home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' );
+      ->element_exists( '#shell-nav nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@PLATFORM_MENU, 'exactly the listed entries, in order';
     is_deeply panel_urls($t), [qw( /platform-tenants /platform-revenue /platform-usage )], 'the platform panels';
     $t->element_exists( 'a[href="/platform/jobs"]', 'a link to the job queue' );
@@ -146,9 +149,9 @@ subtest 'each embedded panel answers 200 as a fragment' => sub {
         $t->get_ok( $url => { 'HX-Request' => 'true' } )->status_is( 200, "$url answers" )
           ->element_exists( '[data-platform-page]', "$url: the page's body" )
           ->content_unlike( qr/<html|<head/i, "$url: without the layout" )
-          ->element_exists_not( '#platform-nav', "$url: without a second nav inside the home" );
+          ->element_exists_not( '.shell-bar', "$url: without a second bar inside the home" );
     }
-    $t->get_ok('/platform-tenants')->status_is(200)->element_exists( '#platform-nav', 'the full page keeps its nav' );
+    $t->get_ok('/platform-tenants')->status_is(200)->element_exists( 'header.shell-bar', 'the full page is on the shell' );
 };
 
 subtest 'platform menu sweep leaves no runs' => sub {
@@ -224,7 +227,8 @@ subtest 'admin home menu is exact' => sub {
     my $t = app_as($morgan);
     tenant_get( $t, '/admin-dashboard' )->status_is(200)
       ->element_exists( '[data-home="admin-dashboard"]', 'the admin home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' );
+      ->element_exists( '#shell-nav nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@ADMIN_MENU, 'admin: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@ADMIN_PANELS, 'admin: every panel';
     is_deeply settings_hrefs($t), \@ADMIN_SETTINGS, 'admin: domains, connected apps and brand';
@@ -268,6 +272,54 @@ subtest 'staff never see admin-only panels' => sub {
     for my $url ( @ADMIN_ONLY_PANELS, qw( /admin/domains /admin/brand ) ) {
         tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff asked directly" );
     }
+};
+
+# The admin-only pages and panels keep their route guards on the shell: staff asking
+# for them directly, as a page or as a fragment, are refused.
+subtest 'moved pages keep their guards' => sub {
+    my $t = app_as($sam);
+    for my $url ( qw( /admin/domains /admin/brand ), @ADMIN_ONLY_PANELS ) {
+        tenant_get( $t, $url )->status_is( 403, "staff refused at $url" )
+          ->element_exists( 'body[data-layout="app"] [data-refusal]', "$url: the refusal in the shell" );
+        tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff as a fragment" )
+          ->content_unlike( qr/data-home="admin-dashboard"|<html/i, "$url: no page and no shell" );
+    }
+};
+
+# Program creation is a page no menu lists (ADR 008 amendment): the programs panel links it,
+# for whoever the run gate admits to start it (admin and staff, as its roles admit), and nobody else.
+subtest 'the programs panel links program creation for whoever may start it' => sub {
+    for my $who ( [ $morgan, 'admin' ], [ $sam, 'staff' ] ) {
+        my ( $user, $role ) = @$who;
+        my $t = app_as($user);
+        tenant_get( $t, '/admin-dashboard' )->status_is(200)
+          ->element_exists( '#home-programs a[href="/program-creation"]', "$role: the programs panel links program creation" );
+        ok !( grep { $_ eq '/program-creation' } @{ menu_hrefs($t) } ), "$role: and the menu gains no entry";
+        tenant_get( $t, '/program-creation' );
+        cmp_ok $t->tx->res->code, '<', 400, "$role: following it answers below 400 (@{[ $t->tx->res->code ]})";
+    }
+};
+
+# A requester the run gate refuses sees no link: here the tenant narrows its own program-creation
+# row to admins, so may_start_workflow refuses staff while their home still renders.
+subtest 'the programs panel hides program creation when the run gate refuses it' => sub {
+    $tdb->update( 'workflows', { roles => ['admin'] }, { slug => 'program-creation' } );
+    my $t = app_as($sam);
+    tenant_get( $t, '/admin-dashboard' )->status_is( 200, 'the staff home still renders' )
+      ->element_exists( '#home-programs', 'with its programs panel' )
+      ->element_exists_not( 'a[href="/program-creation"]', 'and no program creation link anywhere on it' );
+    tenant_get( $t, '/program-creation' )->status_is( 403, 'the page it would link refuses staff' );
+    $tdb->update( 'workflows', { roles => [qw( admin staff )] }, { slug => 'program-creation' } );
+};
+
+subtest 'the platform home links the template editor from Settings' => sub {
+    my $t = app_as($alex);
+    $t->get_ok('/platform-dashboard')->status_is(200)
+      ->element_exists( '#home-settings a[href="/template-editor"]', 'Settings links the template editor' );
+    $t->get_ok('/template-editor')->status_is( 200, 'which answers' )->element_exists( 'header.shell-bar', 'on the shell' );
+    $t->get_ok('/admin/templates')->status_is( 302, '/admin/templates redirects' )
+      ->header_is( Location => '/template-editor', 'to the canonical editor page' );
+    tenant_get( app_as($morgan), '/admin/templates' )->status_is(302)->header_is( Location => '/template-editor' );
 };
 
 subtest 'hidden staff entries are refused' => sub {
@@ -457,7 +509,8 @@ subtest 'parent home shows every family panel' => sub {
     my $t = app_as($parent_a);
     tenant_get( $t, '/' )->status_is(200)
       ->element_exists( '[data-home="tenant-storefront"]', 'the family home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' )
+      ->element_exists( '#shell-nav [data-menu-entry]', "with the family's menu in the shell" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' )
       ->element_exists( '#program-catalog', 'above the listing' );
     is_deeply menu_hrefs($t), \@PARENT_MENU, 'parent: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'parent: bookings, events, attendance, waitlist and messages';
@@ -630,8 +683,8 @@ subtest 'a platform parent lands on a family home that answers' => sub {
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'with every family panel';
 };
 
-subtest "the dashboard layout's family link resolves the home" => sub {
-    # A family member's link in the dashboard layout goes where their home is, not to a literal /.
+subtest "the shell's brand link resolves a family member's home" => sub {
+    # A family member's brand link in the shell's bar goes where their home is, not to a literal /.
     my %cases = (
         'a platform parent' => [ 'localhost',       $member{parent}, '/tenant-storefront' ],
         "a tenant's parent" => [ "$slug.localhost", $parent_a,       '/' ],
@@ -641,11 +694,32 @@ subtest "the dashboard layout's family link resolves the home" => sub {
         my $c = app_as()->app->build_controller;
         $c->req->headers->host($host);
         $c->stash( current_user => { id => $user->id, name => $user->name, role => 'parent' } );
-        my $html = $c->render_to_string( template => 'layouts/dashboard' );
-        my $link = Mojo::DOM->new("$html")->at('.dashboard-nav-links a');
-        is $link && $link->attr('href'), $home, "$who: My home links $home";
+        my $html = $c->render_to_string( template => 'layouts/app' );
+        my $link = Mojo::DOM->new("$html")->at('.shell-bar a.shell-brand');
+        is $link && $link->attr('href'), $home, "$who: the brand links $home";
     }
 };
+
+# Every first step in $sdb's schema with metadata, as slug => the validator's complaint ('' when
+# valid). A first step's metadata is its home and the background flag (Workflow->background), so
+# all of it but that flag is validated: a misspelled top-level key (hom_for) fails rather than
+# being sliced away or leaving its row unselected.
+sub stored_homes ($sdb) {
+    my $rows = $sdb->query( q{
+        SELECT slug, metadata FROM (
+            SELECT w.slug, CASE WHEN jsonb_typeof(s.metadata) = 'object' THEN s.metadata - 'background'
+                                ELSE s.metadata END AS metadata
+              FROM workflows w
+              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+        ) first_steps
+         WHERE coalesce(metadata, '{}'::jsonb) <> '{}'::jsonb
+         ORDER BY slug
+    } )->expand->hashes;
+    return { map {
+        my $row = $_;
+        ( $row->{slug} => eval { Registry::DAO::Workflow->validate_home( $sdb, $row->{metadata} ); 1 } ? '' : "$@" )
+    } @$rows };
+}
 
 subtest 'every shipped home passes the home validator in every schema' => sub {
     # The shipped homes reach the database through YAML import and migrations, never through
@@ -654,21 +728,31 @@ subtest 'every shipped home passes the home validator in every schema' => sub {
     my %seen;
     for my $schema (@schemas) {
         my $sdb   = Registry::DAO->new( url => $test_db->uri, schema => $schema )->db;
-        my $homes = $sdb->query( q{
-            SELECT w.slug, s.metadata
-              FROM workflows w
-              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
-             WHERE jsonb_exists_any(s.metadata, array['home_for', 'home_rank', 'menu'])
-             ORDER BY w.slug
-        } )->expand->hashes;
-        for my $row (@$homes) {
-            my $home = { map { exists $row->{metadata}{$_} ? ( $_ => $row->{metadata}{$_} ) : () } @Registry::DAO::Workflow::HOME_KEYS };
-            lives_ok { Registry::DAO::Workflow->validate_home( $sdb, $home ) } "$schema: $row->{slug} is a valid home";
-            $seen{$schema}{ $row->{slug} } = 1;
-        }
+        my $homes = stored_homes($sdb);
+        is $homes->{$_}, '', "$schema: $_ is a valid home" for sort keys %$homes;
+        $seen{$schema} = [ sort keys %$homes ] if %$homes;
     }
-    ok $seen{registry}{$_}, "registry ships the $_ home" for qw( platform-dashboard admin-dashboard tenant-storefront );
-    ok $seen{$slug}{$_}, "a provisioned tenant holds the $_ home" for qw( admin-dashboard tenant-storefront );
+    is_deeply \%seen, {
+        registry    => [qw( admin-dashboard platform-dashboard tenant-storefront )],
+        $slug       => [qw( admin-dashboard tenant-storefront )],
+        $other_slug => [qw( admin-dashboard tenant-storefront )],
+    }, 'the shipped homes are exactly these, in registry and each provisioned tenant';
+};
+
+subtest 'a misspelled top-level home key fails the shipped-home check' => sub {
+    my $sdb = Registry::DAO->new( url => $test_db->uri, schema => $slug )->db;
+    my $tx  = $sdb->begin;    # rolled back when it leaves scope
+    my $id  = $sdb->query( q{INSERT INTO workflows (name, slug, description, first_step, roles, authored_by)
+                             VALUES ('Typo home', 'typo-home', 'fixture', 'landing', '{admin}', 'registry') RETURNING id} )->array->[0];
+    $sdb->query( q{INSERT INTO workflow_steps (workflow_id, slug, description, class, metadata)
+                   VALUES (?, 'landing', 'x', 'Registry::DAO::WorkflowStep', ?::jsonb)}, $id,
+        '{"hom_for": ["admin"], "home_rank": 5, "menu": []}' );
+    my $homes = stored_homes($sdb);
+    ok exists $homes->{'typo-home'}, 'the row is checked, not skipped';
+    like $homes->{'typo-home'}, qr/home takes no key: hom_for/, 'and fails on the misspelled key';
+
+    $sdb->query( q{UPDATE workflow_steps SET metadata = '{"hom_for": ["admin"]}' WHERE workflow_id = ?}, $id );
+    like stored_homes($sdb)->{'typo-home'}, qr/home takes no key: hom_for/, 'even with no correctly spelled key beside it';
 };
 
 done_testing;

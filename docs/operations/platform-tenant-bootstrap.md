@@ -252,6 +252,15 @@ exception (see section 6).
 Steps 1 to 3 stop the boot in any mode. Step 4 stops it only in production. The
 worker service runs none of them.
 
+Step 3 also refreshes each tenant's copies of registry's templates, but only a
+copy whose import stamp matches its content. An unstamped copy is left alone,
+and a deploy NOTICE (`homes-precheck-remedy`, for the home templates) names it
+with the command that stamps it:
+`./registry template import <tenant> <name>...` imports only the named
+templates into that tenant. Do not run a bare `./registry template import
+<tenant>` for this: it imports every file and overwrites each of the tenant's
+unstamped copies that differs from its file, edits included.
+
 The boot log shows the outcome:
 
 ```

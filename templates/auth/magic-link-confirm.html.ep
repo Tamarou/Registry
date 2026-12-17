@@ -1,7 +1,9 @@
 %# ABOUTME: Confirmation page rendered after the magic link is verified.
 %# ABOUTME: Provides a Sign In button (same-device fallback) or already-signed-in message.
-% layout 'default';
+% layout 'app';
 % title 'Confirm Sign In';
+
+<h1><%= title %></h1>
 
 <div class="card">
 % if (stash('already_signed_in')) {

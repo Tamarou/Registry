@@ -1,7 +1,7 @@
 %# ABOUTME: platform-revenue's page: the revenue share recorded per tenant, with what it cannot account for.
 %# ABOUTME: Renders only PlatformRevenue's landing_data; an operator page.
 % page_requires('operator') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Revenue';
 
 %# #426 step 3. Every figure here is a recorded application fee -- what Stripe
@@ -12,10 +12,13 @@
 % my @tenants = @{ $revenue->{tenants} || [] };
 % my $money = sub { sprintf '$%.2f', ( $_[0] // 0 ) / 100 };
 
-<div class="container" data-platform-page="platform-revenue">
-    %= include 'platform/_nav'
+<div class="stack" data-platform-page="platform-revenue">
+    %# Embedded as a home panel (an HTMX fragment), the panel names the page.
+    % unless ( stash '_htmx_fragment' ) {
+    <h1><%= title %></h1>
+    % }
 
-    <div class="stats-grid mb-8">
+    <div class="stats-grid">
         <div class="stat-card">
             <div class="stat-details">
                 <h3>Revenue share recorded</h3>
@@ -25,7 +28,7 @@
                 %# sum, so this total is a floor; saying so is the difference
                 %# between a lower bound and a wrong number.
                 % if ($revenue->{unrecorded}) {
-                    <p class="text-secondary" id="unrecorded-warning">
+                    <p class="form-help" id="unrecorded-warning">
                         At least. <%= $revenue->{unrecorded} %>
                         <%= $revenue->{unrecorded} == 1 ? 'charge carries' : 'charges carry' %>
                         no recorded fee &mdash; settled before Registry began
@@ -36,7 +39,7 @@
                 %# unknown size, not a zero. Absorbing it silently would make
                 %# this total wrong in the one direction nobody checks.
                 % if (my @unreadable = @{ $revenue->{unreadable} || [] }) {
-                    <p class="text-secondary" id="unreadable-warning">
+                    <p class="form-help" id="unreadable-warning">
                         <%= scalar @unreadable %>
                         <%= @unreadable == 1 ? 'tenant could' : 'tenants could' %>
                         not be read at all, so this total is short by an unknown
@@ -45,7 +48,7 @@
                     </p>
                 % }
                 % if (!$revenue->{unrecorded} && !@{ $revenue->{unreadable} || [] }) {
-                    <p class="text-secondary">Every settled charge is accounted for.</p>
+                    <p class="form-help">Every settled charge is accounted for.</p>
                 % }
             </div>
         </div>
@@ -78,7 +81,7 @@
                             %# displayed rate that equals the charged one, and
                             %# reading the same row is the only way to have that.
                             % if ($t->{terms_error}) {
-                                <span class="text-secondary" data-terms="unreadable"><%= $t->{terms_error} %></span>
+                                <span class="form-help" data-terms="unreadable"><%= $t->{terms_error} %></span>
                             % } elsif (defined $t->{rate_pct}) {
                                 <span data-rate="<%= $t->{rate_pct} %>"><%= $t->{rate_pct} %>%</span>
                             % } else {
@@ -88,7 +91,7 @@
                         <td>
                             <%= $t->{charges} %>
                             % if ($t->{unrecorded}) {
-                                <br><span class="text-secondary" data-unrecorded="<%= $t->{unrecorded} %>">
+                                <br><span class="form-help" data-unrecorded="<%= $t->{unrecorded} %>">
                                     <%= $t->{unrecorded} %> unrecorded
                                 </span>
                             % }

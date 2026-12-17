@@ -1,5 +1,5 @@
 % page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
-% extends 'layouts/default';
+% layout 'workflow';
 % title 'Your tenant is live';
 % my $plan = stash('plan') || {};
 % my $url  = stash('tenant_url') || '';
