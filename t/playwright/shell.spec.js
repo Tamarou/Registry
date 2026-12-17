@@ -231,6 +231,8 @@ test.describe('text in the shell', () => {
     const colour = (id) => page.locator(`#${id}`).evaluate((el) => getComputedStyle(el).color);
     for (const scheme of SCHEMES) {
       await page.emulateMedia({ colorScheme: scheme });
+      // theme.js follows the scheme on its change event: read the colours once it has.
+      await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
       expect(await colour('meta-error'), `${scheme}: the error is the danger colour`).toBe(await colour('danger'));
       expect(await colour('meta-error'), `${scheme}: not the metadata colour`).not.toBe(await colour('meta'));
     }
