@@ -85,6 +85,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return { map { exists $metadata->{$_} ? ( $_ => $metadata->{$_} ) : () } @HOME_KEYS };
     }
 
+    # True when this workflow's first step's metadata has background: true (the JSON true, nothing
+    # else): a run no person starts or steps through, which its job or endpoint starts directly.
+    method background ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM workflow_steps s
+                            WHERE s.workflow_id = ? AND s.slug = ? AND s.metadata -> 'background' = 'true'::jsonb)
+        }, $id, $first_step // '' )->array->[0] ? 1 : 0;
+    }
+
     # Dies with the reason unless $home is a valid home for the schema $db is on:
     # { home_for => [roles], home_rank => integer, menu => [ { slug, label, group? } ] },
     # home_for required. A menu entry names a workflow of this schema by slug, with a text

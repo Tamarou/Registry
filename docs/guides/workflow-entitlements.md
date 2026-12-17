@@ -155,6 +155,14 @@ order. The gate asks the questions in this order, and the first "no" decides.
 1. **Is there anything at that slug?** A slug with no workflow row in this
    tenant's schema and no `<slug>/index` template is a **404**, before the
    gate runs.
+   - **Is it a background workflow?** A workflow whose first step's metadata
+     has `background: true` (`Registry::DAO::Workflow->background`) answers
+     **404** at `/<slug>`, at its step URLs and as a callcc target, to every
+     visitor, anonymous or signed in, and creates no run (reason
+     `background`). Its job or endpoint starts its runs without passing
+     through the routes. `attendance-check` and `entitlement-stripe-move` are
+     background; only the JSON `true` counts, so `false`, a string or no key
+     leaves a workflow reachable.
 2. **Does the tenant's own copy say who may run it?** The gate reads the
    workflow row in this tenant's schema, never `registry`'s.
    - If the row has the public mark, anyone is admitted to step 4.

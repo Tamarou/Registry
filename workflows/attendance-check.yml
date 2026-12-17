@@ -1,4 +1,6 @@
 ---
+# ABOUTME: The attendance sweep the attendance_check job runs over every tenant schema; no person starts or steps through it.
+# ABOUTME: Its first step's metadata marks it background, so /attendance-check answers 404 in a browser.
 description: Background job workflow for checking attendance and sending notifications
 name: Attendance Check
 slug: attendance-check
@@ -7,6 +9,11 @@ steps:
 - class: Registry::DAO::WorkflowSteps::AttendanceCheck::TenantProcessor
   description: Process all tenant schemas for attendance monitoring
   slug: process-tenants
+  # Background: the gate answers 404 to every browser request for it; the job
+  # starts its runs directly. sql/deploy/background-workflows.sql sets the
+  # same flag on stored rows.
+  metadata:
+    background: true
 - class: Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor
   description: Check for events missing attendance and send notifications
   slug: check-missing-attendance

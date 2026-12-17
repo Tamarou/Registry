@@ -1061,6 +1061,8 @@ class Registry :isa(Mojolicious) {
         # the gate below and every menu entry ask the same thing. In list context (1), or (0, $why):
         #   unknown         no row in this tenant's own schema (never registry's row instead), or a row
         #                   with no roles and no public mark: closed by default;
+        #   background      the row's first step's metadata has background: true (Workflow->background):
+        #                   a job or endpoint starts its runs, so no request may, whoever asks;
         #   role            the row's roles do not admit the requester's role here, and it is not public;
         #   disabled        the tenant's copy is disabled;
         #   holding         the row requires_holding a resource this request's tenant does not hold.
@@ -1090,6 +1092,7 @@ class Registry :isa(Mojolicious) {
                     my $workflow  = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
                     my $roles     = $workflow && $workflow->roles;
                     my $run = !$workflow                                    ? [ 0, 'unknown' ]
+                      : $workflow->background( $c->dao->db )          ? [ 0, 'background' ]
                       : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
                       : $elsewhere                                    ? [ 0, 'role' ]
                       : !$workflow->public && !Registry::Guard::has_role( $c->dao('registry')->db, $asker, @$roles )
@@ -1105,7 +1108,9 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # The gate: may_start_workflow, rendering its refusal as each always has been. An unknown or
+        # The gate: may_start_workflow, rendering its refusal as each always has been. A background
+        # workflow (Workflow->background: its job or endpoint starts its runs, never a person) is 404
+        # for everyone, signed in or not, at its start, its steps and as a callcc target. An unknown or
         # closed workflow, or one whose pages' authority the requester lacks, is 403 Forbidden for
         # everyone; a role not admitted asks a signed-out visitor
         # to sign in (require_auth) and refuses anyone else 403; a disabled copy, a missing holding, and
@@ -1120,6 +1125,10 @@ class Registry :isa(Mojolicious) {
             require_workflow_role => sub ( $c, $slug, %opt ) {
                 my ( $ok, $why ) = $c->may_start_workflow($slug);
                 return 1 if $ok || ( $opt{continuing} && $why eq 'allowance_spent' );
+                if ( $why eq 'background' ) {
+                    $c->reply->not_found;
+                    return 0;
+                }
                 return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
                 if ( $why eq 'role' ) {
                     return 0 unless $c->require_auth;

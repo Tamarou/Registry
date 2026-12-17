@@ -461,6 +461,16 @@ with the tenants it covered. The sweep's next run is queued by
 `Registry::Job::Recurring`, never from run data. A check gets one attempt, so a
 step that dies halts that run and alerts registry's admins at once.
 
+A workflow whose runs only a job or endpoint starts is **background**: its first
+step's metadata has `background: true`. `attendance-check` and
+`entitlement-stripe-move` are both. A background workflow answers 404 at
+`/<slug>`, at every step URL and as a callcc target, to every visitor, and
+creates no run (the gate's reason `background`, in `may_start_workflow`). Its job
+or endpoint calls `new_run` directly, so it is unaffected. Only the JSON `true`
+counts: `background: false`, the string `"true"` or no key leaves the workflow
+reachable. The `background-workflows` migration set the flag on the stored rows
+of both in every schema; the YAML carries it for new ones.
+
 ## Advanced Features
 
 ### Continuations
