@@ -149,6 +149,9 @@ subtest 'the bar for the signed in' => sub {
       ->text_is( 'button.shell-menu-button', 'Menu' )
       ->element_exists( 'button.shell-menu-button[hidden]', 'hidden until the sheet script shows it' )
       ->element_exists( 'dialog#shell-sheet.shell-sheet[open] > nav', 'without script the menu renders inline' )
+      ->element_exists( 'dialog#shell-sheet > button.shell-sheet-close[type="button"][hidden]:first-child',
+        'the sheet opens with a Close button, hidden until the sheet script shows it' )
+      ->text_is( 'dialog#shell-sheet > button.shell-sheet-close', 'Close' )
       ->element_exists_not( 'a[href="/auth/login"]', 'no Sign in' );
 
     probe( client(), '/al-probe', user => $on_tenant{parent} )

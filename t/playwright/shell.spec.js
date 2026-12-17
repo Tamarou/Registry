@@ -238,6 +238,32 @@ test.describe('text in the shell', () => {
   });
 });
 
+test.describe('the phone sheet', () => {
+  test('on a phone the sheet has a Close button that returns focus to Menu', async ({ browser }, testInfo) => {
+    const page = await homePage(browser, personas.admin);
+    const button = page.getByRole('button', { name: 'Menu' });
+    const sheet = page.locator('#shell-sheet');
+    const close = sheet.getByRole('button', { name: 'Close' });
+
+    await expect(close, 'no Close while the sheet is shut').toBeHidden();
+    await button.click();
+    await expect(close, 'the open sheet shows Close').toBeVisible();
+    const box = await close.boundingBox();
+    expect(box.y, 'at the top of the sheet').toBeLessThan(PHONE.height / 4);
+    expect(Math.min(box.width, box.height), 'a touch target of at least 44px').toBeGreaterThanOrEqual(44);
+    await captureScreens(page, 'admin menu open with Close', testInfo);
+
+    await close.click();
+    await expect(sheet, 'Close closes the sheet').toBeHidden();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(button, 'focus returns to Menu after Close').toBeFocused();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(close, 'no Close in the desktop bar').toBeHidden();
+    await page.context().close();
+  });
+});
+
 test.describe('the shell without script and on the desktop', () => {
   test('without script the menu renders inline and no Menu button shows', async ({ browser }, testInfo) => {
     const page = await homePage(browser, personas.admin, { javaScriptEnabled: false });
@@ -249,6 +275,31 @@ test.describe('the shell without script and on the desktop', () => {
     await expect(nav.locator('details[open]').getByRole('link').first()).toBeVisible();
     await captureScreens(page, 'admin menu without script', testInfo);
     expect(await horizontalOverflow(page)).toBe(0);
+    await page.context().close();
+  });
+
+  test('without script on a phone the menu is in the flow and covers nothing', async ({ browser }, testInfo) => {
+    const page = await homePage(browser, personas.admin, { javaScriptEnabled: false });
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await nav.locator('details.shell-group > summary').first().click();
+    const heading = page.locator('main h1').first();
+    await expect(heading, "the page's heading shows").toBeVisible();
+
+    const sheet = await page.locator('#shell-sheet').boundingBox();
+    const main = await page.locator('main').boundingBox();
+    expect(sheet.y + sheet.height, 'the menu ends before the page starts').toBeLessThanOrEqual(main.y + 1);
+
+    // What a tap on the heading's centre lands on, at the top of the page and scrolled to it.
+    const hitsHeading = () => heading.evaluate((h1) => {
+      const box = h1.getBoundingClientRect();
+      return h1.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(await hitsHeading(), 'nothing covers the heading').toBe(true);
+    // A page taller than the screen, scrolled so the heading sits at the top: the menu scrolled away.
+    await page.locator('main').evaluate((m) => m.insertAdjacentHTML('beforeend', '<div style="block-size: 200vh"></div>'));
+    await heading.evaluate((h1) => window.scrollTo(0, h1.getBoundingClientRect().top + window.scrollY - 4));
+    expect(await hitsHeading(), 'scrolled to the heading, nothing stays over it').toBe(true);
+    await captureScreens(page, 'admin menu without script at 375px', testInfo);
     await page.context().close();
   });
 

@@ -1,4 +1,4 @@
-// ABOUTME: The shell's menu sheet: the Menu button opens the <dialog> with showModal(), and Escape, a backdrop click or an entry closes it.
+// ABOUTME: The shell's menu sheet: the Menu button opens the <dialog> with showModal(), and Close, Escape, a backdrop click or an entry closes it.
 // ABOUTME: Without this script the server-rendered sheet stays open, the menu inline; with it, focus returns to the button on close.
 (function () {
     'use strict';
@@ -14,6 +14,13 @@
         // attribute (not close()) closes it without a close event, so focus stays put.
         sheet.removeAttribute('open');
         button.hidden = false;
+
+        // The modal sheet fills the screen, leaving no backdrop to tap: Close is the way out.
+        var close = sheet.querySelector('.shell-sheet-close');
+        if (close) {
+            close.hidden = false;
+            close.addEventListener('click', function () { sheet.close(); });
+        }
 
         button.addEventListener('click', function () {
             if (sheet.open) return;

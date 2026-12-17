@@ -59,9 +59,10 @@
             <a class="shell-brand" href="<%= $home %>" data-brand><%= include 'brand/_mark' %></a>
             % if ( defined $menu ) {
             %# Without script the sheet stays open, the menu inline below the bar; nav-sheet.js
-            %# closes it and shows the button that opens it as a modal sheet.
+            %# closes it and shows the buttons that open it as a modal sheet and close it again.
             <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
             <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
+                <button type="button" class="shell-sheet-close" hidden>Close</button>
                 <%= $menu %>
             </dialog>
             % } else {

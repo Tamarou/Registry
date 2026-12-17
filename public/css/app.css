@@ -2752,7 +2752,8 @@ select, input, textarea { max-width: 100%; }
   text-overflow: ellipsis;
 }
 
-.shell-menu-button {
+.shell-menu-button,
+.shell-sheet-close {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -2775,7 +2776,8 @@ select, input, textarea { max-width: 100%; }
 }
 
 .shell-menu-button:hover,
-.shell-menu-button[aria-expanded="true"] {
+.shell-menu-button[aria-expanded="true"],
+.shell-sheet-close:hover {
   background: var(--color-primary-light);
 }
 
@@ -2786,8 +2788,7 @@ select, input, textarea { max-width: 100%; }
 }
 
 /* The sheet is a <dialog> holding the viewer's home menu. Opened with
-   showModal() it fills the screen; left open without script it drops below
-   the bar as a panel, so the bar keeps its height. */
+   showModal() it fills the screen. */
 .shell-sheet {
   position: absolute;
   top: 100%;
@@ -2811,6 +2812,37 @@ select, input, textarea { max-width: 100%; }
   block-size: 100dvh;
   max-block-size: 100dvh;
   border: 0;
+}
+
+/* Left open without script, the sheet is the menu in the page's flow: the bar
+   grows to hold it on a line of its own and scrolls away with the page, so the
+   menu never covers the page it sits above */
+.shell-bar:has(> .shell-sheet[open]:not(:modal)) {
+  position: static;
+  flex-wrap: wrap;
+  block-size: auto;
+}
+
+.shell-sheet[open]:not(:modal) {
+  position: static;
+  flex: 1 0 100%;
+  max-block-size: none;
+  padding-inline: 0;
+  overflow: visible;
+  background: transparent;
+  border-bottom: 0;
+}
+
+/* The full-screen sheet leaves no backdrop to tap: Close, at its top end, is
+   the way out. Only the modal sheet shows it. */
+.shell-sheet-close {
+  display: none;
+}
+
+.shell-sheet:modal > .shell-sheet-close {
+  display: flex;
+  margin-inline-start: auto;
+  margin-block-end: var(--space-2);
 }
 
 .shell-sheet::backdrop {
@@ -2962,8 +2994,15 @@ section[data-component="workflow-content"] fieldset :is(input[type="checkbox"], 
     display: none;
   }
 
+  /* Without script too: the bar stays sticky and the menu sits in it */
+  .shell-bar:has(> .shell-sheet[open]:not(:modal)) {
+    position: sticky;
+    flex-wrap: nowrap;
+  }
+
   .shell-sheet,
-  .shell-sheet:not([open]) {
+  .shell-sheet:not([open]),
+  .shell-sheet[open]:not(:modal) {
     position: static;
     display: block;
     flex: 1 1 auto;
