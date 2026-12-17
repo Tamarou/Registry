@@ -1181,35 +1181,37 @@ The design system is **fully integrated** into Registry's Mojolicious templates:
 ### Template Integration Examples
 
 #### Layout Integration
+Every page renders in the shell, `templates/layouts/app.html.ep` (see "Page
+Shell" in section 4.5): a page takes it with `% layout 'app';`. A workflow step
+or landing page takes `% extends 'layouts/workflow';`, and the workflow layout
+extends the shell. It names itself in `body[data-layout]`, brings its own
+`<main>`, and wraps the page in the heading, the progress and the navigation:
+
 ```perl
 # In templates/layouts/workflow.html.ep
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><%= title %></title>
-
-    <!-- Design system CSS -->
-    <link rel="stylesheet" href="/css/theme.css">
-    <link rel="stylesheet" href="/css/app.css">
-
-    <!-- HTMX -->
-    <script src="/js/vendor/htmx.min.js"></script>
-
-    <!-- Web Components -->
-    <script src="/js/components/workflow-progress.js"></script>
-</head>
-<body data-layout="workflow" data-theme="light">
-    <%= content %>
-
-    <!-- Theme toggle script -->
-    <script>
-        // Theme detection and toggle implementation
-    </script>
-</body>
-</html>
+% extends 'layouts/app', data_layout => 'workflow', own_main => 1;
+% content_for head => begin
+    <script src="<%= static_url %>/js/components/workflow-progress.js" defer></script>
+% end
+%# Only the page's own output reaches `content`, so the layout replaces it with what wraps it
+% content_with content => begin
+<main data-component="workflow-container">
+    <header data-component="workflow-header">
+        <h1><%= title || brand->{display_name} %></h1>
+    </header>
+    <workflow-progress data-current-step="..."></workflow-progress>
+    <section id="workflow-content" data-component="workflow-content">
+        <%= content %>
+    </section>
+    <footer data-component="workflow-navigation"><%= content 'navigation' %></footer>
+</main>
+% end
 ```
+
+The head, the bar, the brand, the theme script, HTMX and the CSRF wiring are
+the shell's, once. Under HTMX (`HX-Request: true`, not boosted and not a
+history restore) neither `layout` nor `extends` applies, so a step answers with
+its own fragment and no shell.
 
 #### Workflow Template Example
 ```perl

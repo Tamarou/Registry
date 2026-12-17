@@ -100,7 +100,7 @@ class Foo :isa(Bar) {
   - Controller tests in `t/controller/`
   - User journey tests in `t/user-journeys/`
   - **Test-only infrastructure belongs in `t/lib/` files** - NEVER add test-specific methods or infrastructure to core production classes. Test helpers, mocks, and specialized test infrastructure should be isolated in the test directory structure.
-- **Template Extension**: Templates can specify a different workflow layout via `extends 'layouts/workflow'`
+- **Template Extension**: Every page renders in the shell, `layouts/app` (`% layout 'app'`). Workflow steps and landing pages take `extends 'layouts/workflow'`, which itself extends `layouts/app` and adds the workflow heading, progress and `data-layout="workflow"`. Under HTMX (`HX-Request: true`, not boosted) both `layout` and `extends` are skipped, so a step answers with its fragment alone.
 
 ### Important Notes
 

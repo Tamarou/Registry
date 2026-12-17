@@ -6,6 +6,7 @@ use experimental qw(defer signatures);
 use Test::More import => [qw( done_testing is ok cmp_ok like unlike is_deeply subtest note )];
 defer { done_testing };
 
+use Mojo::File qw( tempdir );
 use Test::Registry::Mojo;
 use Registry;
 use Registry::DAO;
@@ -96,12 +97,21 @@ subtest 'and it carries the data the controller computed' => sub {
 # The gate lives in the layout, so it is tested there. No single-step workflow
 # uses this layout today, so an HTTP test of that case would assert absence
 # against a page that never had the element for unrelated reasons -- a test that
-# passes whatever the gate does. The layout is rendered directly instead, which
-# does exercise it: note that `render_to_string` with `layout => ...` does NOT
-# work for this, because it disables the layout by design.
+# passes whatever the gate does. A page of this test's own that extends the
+# layout is rendered instead, which does exercise it, through the shell as every
+# workflow page is: the layout wraps the page it is given, so rendering the
+# layout on its own wraps nothing. Note that `render_to_string` with
+# `layout => ...` does NOT work for this, because it disables the layout by design.
+my $probe_templates = tempdir;
+$probe_templates->child('progress-probe.html.ep')->spew(<<~'EP');
+    % extends 'layouts/workflow';
+    <p>The page</p>
+    EP
+push $t->app->renderer->paths->@*, "$probe_templates";
+
 sub layout_with ( %stash ) {
     return '' . $t->app->build_controller
-      ->render_to_string( template => 'layouts/workflow', %stash );
+      ->render_to_string( template => 'progress-probe', %stash );
 }
 
 subtest 'the layout decides when there is progress worth showing' => sub {

@@ -1,115 +1,56 @@
-%# ABOUTME: The layout every workflow step and landing page renders in: brand bar, heading, progress and content.
-%# ABOUTME: Head, brand and footer come from the host tenant's brand (templates/brand/).
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
-    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@300;500;700&family=Chelsea+Market&display=swap" rel="stylesheet">
+%# ABOUTME: The layout every workflow step and landing page renders in: the shell (layouts/app) around a heading, progress and content.
+%# ABOUTME: It brings its own <main> and names itself in body[data-layout]; the bar, head, brand and footer are the shell's.
+% extends 'layouts/app', data_layout => 'workflow', own_main => 1;
+% content_for head => begin
+    <script src="<%= static_url %>/js/components/workflow-progress.js" defer></script>
+% end
+%# Mojolicious hands only the page's own output to `content`, so a layout between a page and the
+%# shell replaces it with what wraps it; the shell renders that as the page (own_main).
+% content_with content => begin
+<main data-component="workflow-container"
+      data-current-step="<%= stash('current_step') || 1 %>"
+      data-total-steps="<%= stash('total_steps') || 1 %>"
+      data-step-names="<%= stash('step_names') || '[]' %>"
+      data-step-urls="<%= stash('step_urls') || '[]' %>"
+      data-completed-steps="<%= stash('completed_steps') || '[]' %>">
 
-    <!-- Theme: blocking, so <html> carries the theme before first paint -->
-    <script src="<%= static_url %>/js/theme.js"></script>
-
-    <!-- CSS -->
-    <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
-    <link rel="stylesheet" href="<%= static_url %>/css/app.css">
-    <%= include 'brand/_head', brand_page => title %>
-
-    <!-- Note: All styles in /css/theme.css (tokens) and /css/app.css (components) -->
-    <meta name="csrf-token" content="<%= csrf_token %>">
-    <%= content 'head' %>
-</head>
-<body data-layout="workflow">
-    <!-- Navigation bar -->
-    <nav class="workflow-nav">
-        <div class="workflow-logo" data-brand><%= include 'brand/_mark' %></div>
-        <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
-            <span id="theme-icon">&#x1F319;</span>
-        </button>
-    </nav>
-
-    <main data-component="workflow-container"
-          data-current-step="<%= stash('current_step') || 1 %>"
-          data-total-steps="<%= stash('total_steps') || 1 %>"
-          data-step-names="<%= stash('step_names') || '[]' %>"
-          data-step-urls="<%= stash('step_urls') || '[]' %>"
-          data-completed-steps="<%= stash('completed_steps') || '[]' %>">
-
-        <header data-component="workflow-header">
-            <h1><%= title || brand->{display_name} %></h1>
-            % if (my $description = stash 'description') {
-                <p><%= $description %></p>
-            % }
-        </header>
-
-        % my $progress = content 'progress';
-        % if ($progress && $progress =~ /\S/) {
-            <section data-component="workflow-progress">
-                <%= $progress %>
-            </section>
+    <header data-component="workflow-header">
+        <h1><%= title || brand->{display_name} %></h1>
+        % if (my $description = stash 'description') {
+            <p><%= $description %></p>
         % }
+    </header>
 
-        %# Workflows#index, #get_workflow_run_step and #_render_step_result all
-        %# stash this. A single-step workflow is left alone: there is no progress
-        %# to show through one step, and its first step is a landing page.
-        % my $progress_steps = stash('workflow_progress');
-        % if ($progress_steps && ($progress_steps->{total_steps} // 0) > 1) {
-            <workflow-progress
-                 data-current-step="<%= $progress_steps->{current_step} %>"
-                 data-total-steps="<%= $progress_steps->{total_steps} %>"
-                 data-step-names="<%= $progress_steps->{step_names} %>"
-                 data-step-urls="<%= $progress_steps->{step_urls} %>"
-                 data-completed-steps="<%= $progress_steps->{completed_steps} %>">
-            </workflow-progress>
-        % }
-
-        <section id="workflow-content" data-component="workflow-content">
-            <%= content %>
+    % my $progress = content 'progress';
+    % if ($progress && $progress =~ /\S/) {
+        <section data-component="workflow-progress">
+            <%= $progress %>
         </section>
+    % }
 
-        % my $navigation = content 'navigation';
-        % if ($navigation && $navigation =~ /\S/) {
-            <footer data-component="workflow-navigation">
-                <%= $navigation %>
-            </footer>
-        % }
-    </main>
-    <%= include 'brand/_footer' %>
+    %# Workflows#index, #get_workflow_run_step and #_render_step_result all
+    %# stash this. A single-step workflow is left alone: there is no progress
+    %# to show through one step, and its first step is a landing page.
+    % my $progress_steps = stash('workflow_progress');
+    % if ($progress_steps && ($progress_steps->{total_steps} // 0) > 1) {
+        <workflow-progress
+             data-current-step="<%= $progress_steps->{current_step} %>"
+             data-total-steps="<%= $progress_steps->{total_steps} %>"
+             data-step-names="<%= $progress_steps->{step_names} %>"
+             data-step-urls="<%= $progress_steps->{step_urls} %>"
+             data-completed-steps="<%= $progress_steps->{completed_steps} %>">
+        </workflow-progress>
+    % }
 
-    <script src="<%= static_url %>/js/vendor/htmx.min.js"></script>
-    <script src="<%= static_url %>/js/components/workflow-progress.js"></script>
-    <script>
-        // Configure HTMX to include CSRF token in all requests
-        document.addEventListener('htmx:configRequest', function(event) {
-            var token = document.querySelector('meta[name="csrf-token"]');
-            if (token) {
-                event.detail.headers['X-CSRF-Token'] = token.getAttribute('content');
-            }
-        });
+    <section id="workflow-content" data-component="workflow-content">
+        <%= content %>
+    </section>
 
-        // Inject CSRF token as a hidden field into forms (including dynamically loaded ones).
-        // Safety net for standard-POST forms inside dynamically loaded content.
-        function injectCsrfTokens() {
-            var token = document.querySelector('meta[name="csrf-token"]');
-            if (!token) return;
-            var tokenValue = token.getAttribute('content');
-            document.querySelectorAll('form').forEach(function(form) {
-                if (!form.querySelector('input[name="csrf_token"]')) {
-                    var input = document.createElement('input');
-                    input.type = 'hidden';
-                    input.name = 'csrf_token';
-                    input.value = tokenValue;
-                    form.appendChild(input);
-                }
-            });
-        }
-
-        document.addEventListener('DOMContentLoaded', injectCsrfTokens);
-        document.addEventListener('htmx:afterSwap', injectCsrfTokens);
-    </script>
-    <%= content 'javascript' %>
-</body>
-</html>
+    % my $navigation = content 'navigation';
+    % if ($navigation && $navigation =~ /\S/) {
+        <footer data-component="workflow-navigation">
+            <%= $navigation %>
+        </footer>
+    % }
+</main>
+% end

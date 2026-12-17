@@ -9,7 +9,7 @@ defer { done_testing };
 
 use Mojo::File qw(path);
 
-my $workflow_layout  = path('templates/layouts/workflow.html.ep');
+my $app_layout       = path('templates/layouts/app.html.ep');
 my $default_layout   = path('templates/layouts/default.html.ep');
 my $teacher_layout   = path('templates/layouts/teacher.html.ep');
 my $progress_js      = path('public/js/components/workflow-progress.js');
@@ -26,7 +26,10 @@ my $progress_js      = path('public/js/components/workflow-progress.js');
     like( $theme_js, qr/prefers-color-scheme: dark/, 'theme.js: with no saved theme it follows the system preference' );
 
     # Blocking and in <head>, before the stylesheets: the theme is on <html> before first paint.
-    for my $layout ( [ workflow => $workflow_layout ], [ default => $default_layout ], [ teacher => $teacher_layout ],
+    # The workflow layout extends the shell (layouts/app), whose head it shares.
+    like( path('templates/layouts/workflow.html.ep')->slurp, qr/^% extends 'layouts\/app'/m,
+        'workflow layout: extends the shell, so it gets the shell\'s head' );
+    for my $layout ( [ app => $app_layout ], [ default => $default_layout ], [ teacher => $teacher_layout ],
         [ dashboard => path('templates/layouts/dashboard.html.ep') ] ) {
         my ( $name, $file ) = @$layout;
         my $content = $file->slurp;

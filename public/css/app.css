@@ -3232,6 +3232,17 @@ select, input, textarea { max-width: 100%; }
   min-inline-size: 0;
 }
 
+/* A workflow page brings its own main (layouts/workflow): it fills the shell's
+   column as .shell-main does, and sits under the sticky bar, so it needs no
+   clearance for a fixed one */
+.shell > main[data-component="workflow-container"] {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin-block: var(--space-6) var(--space-8);
+  min-inline-size: 0;
+}
+
 /* Long unbroken text (a URL, a token) wraps instead of widening the page */
 .shell-main :is(code, kbd, samp) {
   overflow-wrap: anywhere;
