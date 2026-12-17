@@ -3,7 +3,7 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { queryJson } = require('./journey_helpers');
+const { queryJson, openMenu } = require('./journey_helpers');
 const { execSync } = require('child_process');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -101,7 +101,8 @@ test.describe('Amara teacher attendance journey', () => {
 
     // The brand takes her home; the bar carries her home's menu
     await expect(registryPage.locator('a.shell-brand')).toHaveAttribute('href', '/admin-dashboard');
-    await expect(registryPage.locator('nav[aria-label="Main"] a[data-menu-entry]').first()).toBeAttached();
+    const menu = await openMenu(registryPage, 'Today');
+    await expect(menu.getByRole('link', { name: 'Day view', exact: true })).toBeVisible();
 
     // Staff should NOT see admin-only domains link
     await expect(registryPage.locator('a[href="/admin/domains"]')).toHaveCount(0);

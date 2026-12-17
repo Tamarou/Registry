@@ -3,6 +3,7 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
+const { openMenu } = require('./journey_helpers');
 const { execSync } = require('child_process');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
@@ -94,11 +95,10 @@ test.describe('Jordan admin dashboard journey', () => {
     await registryPage.goto('/admin/dashboard');
 
     // The bar carries his home's menu; the Settings panel reaches the admin
-    // pages no menu entry fronts.
-    // (From 768px a group is a closed dropdown, so its links are in the page but not shown.)
-    const menu = registryPage.locator('nav[aria-label="Main"]');
-    await expect(menu.locator('a[data-menu-entry="user-creation"]')).toHaveCount(1);
-    await expect(menu.locator('a[data-menu-entry="offer-publishing"]')).toHaveCount(1);
+    // pages no menu entry fronts. From 768px each group is a dropdown in the bar.
+    const menu = await openMenu(registryPage, 'Platform tenant');
+    await expect(menu.getByRole('link', { name: 'People', exact: true })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Payments', exact: true })).toBeVisible();
     const settings = registryPage.locator('#home-settings');
     await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
     await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
@@ -111,9 +111,8 @@ test.describe('Jordan admin dashboard journey', () => {
     await registryPage.goto('/admin/dashboard');
 
     // Open the menu's group (a dropdown from 768px) and follow its entry
-    const menu = registryPage.getByRole('navigation', { name: 'Main' });
-    await menu.locator('summary', { hasText: 'Platform tenant' }).click();
-    await menu.getByRole('link', { name: 'People' }).click();
+    const menu = await openMenu(registryPage, 'Platform tenant');
+    await menu.getByRole('link', { name: 'People', exact: true }).click();
     await registryPage.waitForLoadState('networkidle');
 
     await expect(registryPage).toHaveURL(/\/user-creation$/);

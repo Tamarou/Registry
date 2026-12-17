@@ -46,4 +46,21 @@ elsif ($cmd eq 'exec-sql') {
     $pg->db->query($sql, @bind);
     print 'ok';
 }
+elsif ($cmd eq 'add-member') {
+    # add-member <tenant-slug> <role> <username> <name> <email>
+    # A new user on the platform, a member of the tenant in <role>, copied into its schema
+    # as signup copies its team. Prints the user's id, the same in both schemas.
+    my ($slug, $role, $username, $name, $email) = @args;
+    require Registry::DAO;
+    require Registry::DAO::Tenant;
+    require Registry::DAO::User;
+    my $dao    = Registry::DAO->new(url => $url); # keep alive
+    my $db     = $dao->db;
+    my $tenant = Registry::DAO::Tenant->find($db, { slug => $slug }) or die "no tenant $slug\n";
+    my $user   = Registry::DAO::User->create($db,
+        { username => $username, name => $name, email => $email, user_type => $role });
+    $tenant->add_user($db, $user, 0, $role);
+    $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $user->id);
+    print $user->id;
+}
 else { die "unknown command: $cmd\n" }
