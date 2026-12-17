@@ -26,10 +26,21 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
 
     # The recipient type a family's messages carry, which every family reader reads by. A student is
     # family (ADR 008, decision 10): compose addresses whoever recipients_for finds, and a student who
-    # holds and pays for their own booking is one of them, written with this type like any parent.
+    # holds a booking, whoever pays for it, is one of them, written with this type like any parent.
     # Each reader reads only the rows whose recipient is their own user id, in the schema $db is on,
     # so only this tenant's.
     our $FAMILY_RECIPIENT = 'parent';
+
+    # Whom a tenant's program, session, location and tenant-wide messages reach
+    # (registry.tenants.message_reach): the people paying, the attendees (holders with an account),
+    # or both, the default. The widest first; a sender may narrow the tenant's reach for one message.
+    our @REACHES       = qw( payers_and_attendees payers attendees );
+    our $DEFAULT_REACH = 'payers_and_attendees';
+    my %WHO = (
+        payers               => 'u.id = coalesce(e.payer_user_id, e.holder_user_id)',
+        attendees            => 'u.id = e.holder_user_id',
+        payers_and_attendees => 'u.id IN (coalesce(e.payer_user_id, e.holder_user_id), e.holder_user_id)',
+    );
     
     ADJUST {
         # Validate message type
@@ -218,15 +229,34 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return $db->query($sql, @params)->hashes->to_array;
     }
     
-    # Who a message to { scope, id } reaches: the payers (the payer, or the holder who paid for
-    # themselves) of active entitlements still in effect or yet to start that hold units of the
-    # program's (or location's) sessions and occurrences, of that session, or of any resource at all
-    # for the tenant, each once, as { id, name, email }. Past due is still active; ended, refunded
-    # and expired are not. A make-up credit holds no units until it is booked into an occurrence,
-    # so alone it makes nobody a recipient. 'child-specific' is that child's family.
+    # The tenant's reach, as stored on its registry.tenants row, or the default. The tenant is the
+    # one whose schema $db is on.
+    sub reach ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query('SELECT message_reach FROM registry.tenants WHERE slug = current_schema()')->array;
+        return ( $row && $row->[0] ) // $DEFAULT_REACH;
+    }
+
+    # The reaches one message may take: the tenant's first, then any narrower.
+    sub reach_choices ( $class, $db ) {
+        my $reach = $class->reach($db);
+        return $reach eq 'payers_and_attendees' ? [@REACHES] : [$reach];
+    }
+
+    # Who a message to { scope, id, reach } reaches: of the active entitlements still in effect or
+    # yet to start that hold units of the program's (or location's) sessions and occurrences, of that
+    # session, or of any resource at all for the tenant, the payers (the payer, or the holder who paid
+    # for themselves), the attendees (the holder, when the holder has an account; a family member
+    # has none) or both, as reach says, the tenant's reach when it says nothing. Each person once, as
+    # { id, name, email }. A reach wider than the tenant's dies. Past due is still active; ended,
+    # refunded and expired are not. A make-up credit holds no units until it is booked into an
+    # occurrence, so alone it makes nobody a recipient. 'child-specific' is that child's family.
     sub recipients_for ( $class, $db, $to ) {
         $db = $db->db if $db isa Registry::DAO;
         my ( $scope, $id ) = ( $to->{scope} // '', $to->{id} );
+        my $reach = $to->{reach} // $class->reach($db);
+        croak "message reach '$reach' is not one this tenant allows"
+            unless grep { $_ eq $reach } $class->reach_choices($db)->@*;
         my $uuid = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
         return [] if $scope ne 'tenant' && $scope ne 'tenant-wide' && !( defined $id && $id =~ $uuid );
 
@@ -256,7 +286,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             SELECT DISTINCT u.id, up.name, up.email
               FROM entitlements e
               JOIN entitlement_units n ON n.entitlement_id = e.id
-              JOIN users u ON u.id = coalesce(e.payer_user_id, e.holder_user_id)
+              JOIN users u ON $WHO{$reach}
               LEFT JOIN user_profiles up ON up.user_id = u.id
              WHERE $live AND $within
         }, @bind )->hashes->to_array;
