@@ -1091,7 +1091,7 @@ class Registry :isa(Mojolicious) {
                 my $answer = $memo->{$key} //= do {
                     my $asker     = $requester // $c->requester;
                     my $elsewhere = ( $asker->{tenant} // '' ) ne ( $c->tenant // '' );
-                    my $workflow  = length $key && $c->dao->find( 'Registry::DAO::Workflow', { slug => $key } );
+                    my $workflow  = length $key && Registry::DAO::Workflow->find_for_gate( $c->dao->db, $key );
                     my $roles     = $workflow && $workflow->roles;
                     my $run = !$workflow                                    ? [ 0, 'unknown' ]
                       : $workflow->background( $c->dao->db )          ? [ 0, 'background' ]

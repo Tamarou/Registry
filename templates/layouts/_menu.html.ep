@@ -1,15 +1,17 @@
 %# ABOUTME: The shell's menu: the viewer's home menu (the home_menu helper), each entry the run gate admits, a plain link to /<slug>.
-%# ABOUTME: Consecutive entries sharing a group sit in one <details> (a dropdown from 768px); the current page's entry is marked once.
+%# ABOUTME: Entries sharing a group sit in one <details> (a dropdown from 768px), where it is first named; the current entry is marked once.
 %#
 %# layouts/app includes it inside the sheet. It reads helpers only: home_menu has already
 %# asked may_start_workflow of every entry, so configuration arranges and never grants.
 %# The current entry is the first whose slug is this request's first path segment.
 % my $here = $c->req->url->path->parts->[0] // '';
-% my ( @groups, $marked );
+%# Entries gather by group name, each group where its name is first seen, so a name listed
+%# twice is still one <details>; the entries with no group gather in one list the same way.
+% my ( @groups, %group, $marked );
 % for my $entry ( home_menu()->@* ) {
 %     my $name = $entry->{group} // '';
-%     push @groups, { name => $name, entries => [] } unless @groups && $groups[-1]{name} eq $name;
-%     push $groups[-1]{entries}->@*, $entry;
+%     push @groups, $group{$name} = { name => $name, entries => [] } unless $group{$name};
+%     push $group{$name}{entries}->@*, $entry;
 % }
 % if (@groups) {
 <nav aria-label="Main">

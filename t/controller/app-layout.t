@@ -9,7 +9,8 @@ use experimental qw(signatures);
 use lib qw(lib t/lib);
 
 use Test::More;
-use Mojo::File qw( tempdir );
+use DBI;
+use Mojo::File qw( tempdir tempfile );
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows own_run_right );
@@ -330,6 +331,45 @@ subtest 'one aria-current' => sub {
     is $t->tx->res->dom->find('a.shell-link[href="/program-setup"]')->size, 2, 'both entries are listed';
     is $t->tx->res->dom->find('[aria-current="page"]')->size, 1, 'only the first is current';
     restore_admin_home();
+};
+
+subtest 'a group listed twice renders once' => sub {
+    # Groups gather their entries by name, in the order each name is first seen.
+    Registry::DAO::Workflow->set_home( $tdb, 'admin-dashboard', {
+        %$admin_home,
+        menu => [
+            { slug => 'program-setup',       label => 'Setup',     group => 'Programs' },
+            { slug => 'location-management', label => 'Locations', group => 'Places' },
+            { slug => 'admin-dashboard',     label => 'Home' },
+            { slug => 'program-creation',    label => 'Create',    group => 'Programs' },
+            { slug => 'user-creation',       label => 'People' },
+        ],
+    } );
+    my $t   = probe( client(), '/al-probe', user => $on_tenant{admin} );
+    my $nav = $t->tx->res->dom->at('nav[aria-label="Main"]');
+    is_deeply $nav->find('details.shell-group > summary')->map('text')->to_array, [ 'Programs', 'Places' ],
+        'one <details> per group, in first-seen order';
+    is_deeply $nav->find('details.shell-group')->first->find('a')->map( attr => 'href' )->to_array,
+        [ '/program-setup', '/program-creation' ], 'holding every entry of its group, in order';
+    is_deeply $nav->children('ul')->map( sub { $_->find('a')->map( attr => 'href' )->to_array } )->to_array,
+        [ [ '/admin-dashboard', '/user-creation' ] ], 'and the ungrouped entries in one list';
+    restore_admin_home();
+};
+
+subtest 'one lookup per menu entry' => sub {
+    # Every statement the database is sent while the admin's page renders, through DBI's own trace.
+    my $trace = tempfile;
+    DBI->trace( 'SQL', "$trace" );
+    probe( client(), '/al-probe', user => $on_tenant{admin} );
+    DBI->trace(0);
+    my @statements = split /^(?=EXECUTE )/m, $trace->slurp;
+    my @background = grep {/metadata\s*->\s*'background'/} @statements;
+    ok scalar @background, 'the gate asks whether each workflow is background';
+    is_deeply [ grep { !/FROM\s+workflows\s+w\b/ } @background ], [],
+        'in the query that finds the workflow, never one of its own';
+    my %slugs = map { $_->{slug} => 1 } $admin_home->{menu}->@*;
+    ok @background <= keys(%slugs) + 1, 'at most one lookup per menu entry and the home ('
+        . scalar(@background) . ' for ' . scalar( keys %slugs ) . ' entries)';
 };
 
 subtest 'the footer on tenant hosts only' => sub {
