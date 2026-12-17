@@ -191,7 +191,7 @@
         <div class="dashboard-grid">
             % if (allows('admin_or_staff')) {
             <!-- Program Overview -->
-            <div class="dashboard-card dashboard-card-large">
+            <div class="dashboard-card dashboard-card-large" id="home-programs">
                 <div class="dashboard-card-header">
                     <h2>Program Overview</h2>
                     <div class="dashboard-card-actions">
@@ -219,6 +219,12 @@
                      hx-get="/admin/dashboard/program_overview" hx-trigger="refresh" hx-swap="innerHTML">
                     %= include 'admin-dashboard/program_overview'
                 </div>
+                %# Program creation is in no menu (ADR 008 amendment): this panel is how it is reached.
+                % if ( may_start_workflow('program-creation') ) {
+                    <div class="dashboard-card-footer">
+                        <a href="/program-creation">New program &rarr;</a>
+                    </div>
+                % }
             </div>
             % }
 

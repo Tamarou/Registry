@@ -286,6 +286,33 @@ subtest 'moved pages keep their guards' => sub {
     }
 };
 
+# Program creation is a page no menu lists (ADR 008 amendment): the programs panel links it,
+# for whoever the run gate admits to start it, and nobody else.
+subtest 'the programs panel links program creation for an admin, not for staff' => sub {
+    my $t = app_as($morgan);
+    tenant_get( $t, '/admin-dashboard' )->status_is(200)
+      ->element_exists( '#home-programs a[href="/program-creation"]', 'admin: the programs panel links program creation' );
+    ok !( grep { $_ eq '/program-creation' } @{ menu_hrefs($t) } ), 'and the menu gains no entry';
+    my $href = $t->tx->res->dom->at('#home-programs a[href="/program-creation"]');
+    tenant_get( $t, $href ? $href->attr('href') : '/program-creation' );
+    cmp_ok $t->tx->res->code, '<', 400, "admin: following it answers below 400 (@{[ $t->tx->res->code ]})";
+
+    my $s = app_as($sam);
+    tenant_get( $s, '/admin-dashboard' )->status_is(200)
+      ->element_exists( '#home-programs', 'staff see the programs panel' )
+      ->element_exists_not( 'a[href="/program-creation"]', 'staff: no program creation link anywhere on the home' );
+};
+
+subtest 'the platform home links the template editor from Settings' => sub {
+    my $t = app_as($alex);
+    $t->get_ok('/platform-dashboard')->status_is(200)
+      ->element_exists( '#home-settings a[href="/template-editor"]', 'Settings links the template editor' );
+    $t->get_ok('/template-editor')->status_is( 200, 'which answers' )->element_exists( 'header.shell-bar', 'on the shell' );
+    $t->get_ok('/admin/templates')->status_is( 302, '/admin/templates redirects' )
+      ->header_is( Location => '/template-editor', 'to the canonical editor page' );
+    tenant_get( app_as($morgan), '/admin/templates' )->status_is(302)->header_is( Location => '/template-editor' );
+};
+
 subtest 'hidden staff entries are refused' => sub {
     ok scalar @HIDDEN_FROM_STAFF, 'the admin menu has entries staff do not see';
     for my $url (@HIDDEN_FROM_STAFF) {
