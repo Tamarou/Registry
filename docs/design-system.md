@@ -333,6 +333,7 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
     </a>
     <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
     <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
+      <button type="button" class="shell-sheet-close" hidden>Close</button>
       <nav aria-label="Main">
         <details class="shell-group">
           <summary>Group label</summary>
@@ -354,7 +355,8 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 | `.shell-bar` | Sticky top bar; at most 56px (`--shell-bar-height`) under 768px |
 | `.shell-brand` | Logo and display name, linking to the viewer's home (`/` signed out); a long name is cut with an ellipsis |
 | `.shell-menu-button` | Opens the sheet; hidden from 768px |
-| `.shell-sheet` | A `<dialog>`. Opened with `showModal()` it fills the screen; left `open` without script it drops below the bar as a panel. From 768px it is shown in the bar whether open or not |
+| `.shell-sheet` | A `<dialog>`. Opened with `showModal()` it fills the screen; left `open` without script it sits on its own line in the bar, which grows to hold it and scrolls away with the page. From 768px it is shown in the bar whether open or not |
+| `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap. Shown only while the sheet is modal |
 | `.shell-group` | A `<details>` per menu group: an accordion in the sheet, a dropdown from 768px |
 | `.shell-link` | One menu entry; `aria-current="page"` marks the current one with an accent bar |
 | `.shell-main` | The page's content, centred, at most 1200px wide |
@@ -399,8 +401,8 @@ its 500 page in the shell.
 
 The menu is `templates/layouts/_menu.html.ep`, which reads the `home_menu`
 helper. `public/js/components/nav-sheet.js` drives the sheet: it removes the
-server-rendered `open`, shows the Menu button, opens the sheet with
-`showModal()` and keeps `aria-expanded` in step, closes it on Escape, a
+server-rendered `open`, shows the Menu and Close buttons, opens the sheet with
+`showModal()` and keeps `aria-expanded` in step, closes it on Close, Escape, a
 backdrop click or an entry click, and returns focus to the button. From 768px
 it keeps one dropdown open at a time and closes it on Escape or a click
 elsewhere. Without script the sheet stays open and the menu renders inline.
