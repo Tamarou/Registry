@@ -21,7 +21,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         } elsif ($user->{role} =~ /^(admin|staff|instructor)$/) {
             return $self->_staff_compose($user);
         } else {
-            return $self->render(status => 403, text => 'Forbidden');
+            return $self->render_forbidden;
         }
     }
 
@@ -75,7 +75,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method create {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
-        return $self->render(status => 403, text => 'Forbidden')
+        return $self->render_forbidden
             unless $user->{role} =~ /^(admin|staff|instructor)$/;
 
         my $db = $self->dao($self->stash('tenant'))->db;
@@ -175,12 +175,12 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         # Check if user has access to this message
         if ($user->{role} eq 'parent') {
             # Verify parent is a recipient
-            return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
+            return $self->render_forbidden unless $message->is_sent_to($db, $user->{id});
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
         } elsif ($user->{role} !~ /^(admin|staff|instructor)$/) {
-            return $self->render(status => 403, text => 'Forbidden');
+            return $self->render_forbidden;
         }
 
         # Get sender info
@@ -200,7 +200,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method cancel {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
-        return $self->render(status => 403, text => 'Forbidden')
+        return $self->render_forbidden
             unless $user->{role} =~ /^(admin|staff|instructor)$/;
 
         my $db = $self->dao($self->stash('tenant'))->db;

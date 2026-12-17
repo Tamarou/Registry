@@ -1,6 +1,5 @@
-% layout 'default';
+% layout 'app';
 % title 'Compose Message';
-% stash no_container => 1;
 
 % if (my $error = flash('error')) {
 <div class="alert alert-error">
@@ -29,7 +28,7 @@
 % }
 % }
 
-<main class="container container-md page-block">
+<div class="container-md">
     <div>
         <header class="page-header">
             <h1>Compose Message</h1>
@@ -177,7 +176,7 @@
             </div>
         </form>
     </div>
-</main>
+</div>
 
 <script>
 // Each scope has its own field; the one for the chosen scope is the id that is sent.

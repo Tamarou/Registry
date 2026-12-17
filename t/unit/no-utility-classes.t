@@ -59,6 +59,13 @@ my @MOVED = (
       templates/parent_dashboard/recent_attendance.html.ep
       templates/parent_dashboard/upcoming_events.html.ep
     ),
+
+    # messages/*
+    qw(
+      templates/messages/compose.html.ep
+      templates/messages/parent_inbox.html.ep
+      templates/messages/show.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

@@ -1,8 +1,7 @@
-% layout 'default';
+% layout 'app';
 % title 'Messages';
-% stash no_container => 1;
 
-<main class="container page-block">
+<div>
     <header class="page-header">
         <h1>Messages</h1>
         % if ($unread_count > 0) {
@@ -128,7 +127,7 @@
             % }
         </nav>
     % }
-</main>
+</div>
 
 <script>
 // Filter functionality
