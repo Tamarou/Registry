@@ -984,9 +984,11 @@ class Registry :isa(Mojolicious) {
                 {
                     return $c->render( json => { error => $copy }, status => 403 );
                 }
-                # htmx swaps no 4xx body, so a step partial would silently do nothing: have it reload the page.
-                $c->res->headers->header( 'HX-Refresh' => 'true' ) if $c->req->headers->header('HX-Request');
-                return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
+                # To htmx, the page without the shell: the shell's htmx config swaps a 403 where the content would
+                # have gone. No HX-Refresh, which would have a refused load-triggered panel request itself forever.
+                delete $c->stash->@{qw( layout extends title mojo.content )};
+                return $c->render( template => 'workflow-not-included', format => 'html', status => 403, message => $copy,
+                    layout => $c->req->headers->header('HX-Request') ? undef : 'app' );
             }
         );
         # A page's declaration of whose authority it needs: `% page_requires

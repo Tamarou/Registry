@@ -342,14 +342,20 @@ subtest 'the storefront judges a signed-in visitor as the person they are' => su
     app_as( $s->{users}{parent} )->get_ok( '/' => $s->{host} )->status_is( 200, 'a signed-in parent is admitted at /' );
 };
 
-subtest 'an HTMX request is told to refresh, since htmx swaps no 4xx body' => sub {
+subtest 'an HTMX request gets the refusal as a fragment, not a reload' => sub {
+    # The shell's htmx config swaps a 403, so the refusal lands where the content would have. A reload
+    # would request a refused load-triggered panel again, forever.
     my $s = studio('admin');
     own_workflow( $s, 'htmx-flow', right => 0 );
     my $t = app_as();
     $t->get_ok( '/htmx-flow' => { %{ $s->{host} }, 'HX-Request' => 'true' } )->status_is(403)
-      ->header_is( 'HX-Refresh' => 'true' )->content_like( qr/\Q$COPY\E/ );
-    $t->post_ok( '/htmx-flow' => { %{ $s->{host} }, 'HX-Request' => 'true' } => form => {} )->status_is(403)->header_is( 'HX-Refresh' => 'true' );
-    app_as()->get_ok( '/htmx-flow' => $s->{host} )->status_is(403)->header_is( 'HX-Refresh' => undef, 'a plain request is not' );
+      ->header_is( 'HX-Refresh' => undef, 'no reload' )->content_like( qr/\Q$COPY\E/ )
+      ->element_exists( '[data-refusal]', 'the refusal fragment' )
+      ->element_exists_not( 'html', 'without the shell around it' );
+    $t->post_ok( '/htmx-flow' => { %{ $s->{host} }, 'HX-Request' => 'true' } => form => {} )->status_is(403)
+      ->header_is( 'HX-Refresh' => undef, 'no reload on a post' )->content_like( qr/\Q$COPY\E/ );
+    app_as()->get_ok( '/htmx-flow' => $s->{host} )->status_is(403)->element_exists( 'html body .shell', 'a plain request gets the page in the shell' )
+      ->content_like( qr/\Q$COPY\E/ );
 };
 
 subtest 'a start the run itself refuses is the same page, not a 500' => sub {
