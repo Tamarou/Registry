@@ -114,6 +114,7 @@ my @CHANGES = qw(
     shell-precheck
     background-workflows
     remove-old-layout-rows
+    program-creation-admin-only
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten

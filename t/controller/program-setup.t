@@ -162,4 +162,28 @@ subtest 'forged admin fields give staff no session-setup callcc' => sub {
       ->element_exists_not($SESSION_CALLCC, 'posted fields claiming admin change nothing');
 };
 
+# Program creation is admin-only: staff see where programs stand, are told an
+# admin creates them, and get no callcc that would be refused.
+my $PROGRAM_CALLCC = 'form[action*="callcc/program-creation"]';
+
+subtest 'staff overview offers program creation as unavailable' => sub {
+    $staff_t->get_ok('/program-setup')
+      ->status_is(200)
+      ->text_like('li[data-key="programs"] h3', qr/Programs/, 'the programs item is shown')
+      ->element_exists_not($PROGRAM_CALLCC, 'with no program-creation callcc form')
+      ->element_exists_not('a[href="/program-creation"]', 'and no program-creation link')
+      ->text_like('li[data-key="programs"] [data-unavailable]', qr/admin/i, 'but a note that an admin sets it up');
+
+    $t->get_ok('/program-setup')
+      ->element_exists($PROGRAM_CALLCC, 'the admin is still offered program creation')
+      ->element_exists_not('li[data-key="programs"] [data-unavailable]', 'with no unavailable note');
+};
+
+subtest 'staff forcing the program-creation callcc are refused' => sub {
+    my ($run) = $staff_t->get_ok('/program-setup')->tx->res->body =~ m{(/program-setup/[0-9a-f-]{36})/callcc/};
+    ok $run, 'found the overview run';
+    $staff_t->post_ok("$run/callcc/program-creation" => form => {})->status_is(403);
+    $staff_t->get_ok('/program-setup')->status_is(200, 'and the overview still renders afterwards');
+};
+
 done_testing();
