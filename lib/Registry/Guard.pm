@@ -62,7 +62,7 @@ our %GUARD = (
     # A family's own pages: their bookings and messages, which no one else's role reaches.
     parent => sub ( $db, $r ) { has_role( $db, $r, 'parent' ) },
     # The roles Registry::Controller::Messages serves: a parent's inbox, staff's compose page.
-    message_center => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff', 'instructor' ) },
+    message_center => sub ( $db, $r ) { has_role( $db, $r, 'parent', 'admin', 'staff' ) },
     # Who may see money: an admin, or staff granted finances (Registry::DAO::Tenant::can_see_finances).
     finances => sub ( $db, $r ) {
         has_role( $db, $r, 'admin', 'staff' )

@@ -957,7 +957,7 @@ class Registry :isa(Mojolicious) {
         $self->helper( require_operator => sub ($c) { $c->require_guard('operator') } );
 
         # Who the request's run is for, on the meter and for can_run's audience: the signed-in user's role in
-        # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
+        # this tenant is admin or staff -> staff; no role here but an operator acting as this
         # tenant -> operator (support work); any other signed-in user -> parent; nobody -> anonymous.
         # Derived from the session alone, never from a parameter: a parent who posts started_by=staff is
         # still a parent. A requester the server built (see the requester helper) is asked instead of the
@@ -967,7 +967,7 @@ class Registry :isa(Mojolicious) {
                 my $user = $requester ? $requester->{user} : $c->stash('current_user');
                 return 'anonymous' unless ref $user;
                 my $role = ( $requester ? $requester->{role} : $user->{role} ) // '';
-                return 'staff' if $role =~ /\A(?:admin|staff|instructor)\z/;
+                return 'staff' if $role =~ /\A(?:admin|staff)\z/;
                 return 'operator' if $role eq ''
                     && Registry::DAO::Tenant->admin_of_holder( $c->dao('registry')->db, $user->{id}, 'operator' );
                 return 'parent';

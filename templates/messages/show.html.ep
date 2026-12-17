@@ -7,6 +7,9 @@
 %     my $dt = $ts =~ /\A\d+\z/ ? DateTime->from_epoch( epoch => $ts ) : DateTime::Format::Pg->parse_timestamptz($ts);
 %     return $dt->strftime($format);
 % };
+%# Admin and staff see recipients and actions; a teacher is staff (ADR 008).
+% my $role  = $c->stash('current_user')->{role} // '';
+% my $staff = $role =~ /\A(?:admin|staff)\z/;
 
 <div class="container-md">
     <header class="page-header">
@@ -57,7 +60,7 @@
         </div>
 
         <!-- Recipients Section (for staff/admin) -->
-        % if ($c->stash('current_user')->{role} =~ /^(admin|staff|instructor)$/) {
+        % if ($staff) {
             <section class="message-recipients">
                 <h2>Recipients (<%= scalar @$recipients %>)</h2>
 
@@ -111,7 +114,7 @@
     </article>
 
     <!-- Actions (for staff/admin) -->
-    % if ($c->stash('current_user')->{role} =~ /^(admin|staff|instructor)$/) {
+    % if ($staff) {
         <div class="form-actions form-actions-split">
             <div class="form-actions">
                 % if (!$message->is_sent && !$message->is_scheduled) {
@@ -148,7 +151,7 @@
 </div>
 
 <script>
-% if ($c->stash('current_user')->{role} =~ /^(admin|staff|instructor)$/) {
+% if ($staff) {
     // Send now functionality
     const sendNowBtn = document.getElementById('send-now-btn');
     if (sendNowBtn) {

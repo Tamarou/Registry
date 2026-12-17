@@ -74,7 +74,7 @@ Registry is production-ready with the following features implemented:
 - **Input Validation**: Comprehensive validation for all user inputs
 - **SQL Injection Protection**: Parameterized queries throughout the application
 - **XSS Prevention**: All user content properly escaped and sanitized
-- **Authentication**: Role-based access control (admin, staff, instructor, parent)
+- **Authentication**: Role-based access control (admin, staff, parent, student; a teacher is staff)
 - **Session Security**: Secure session management with proper timeouts
 
 #### Performance Optimizations

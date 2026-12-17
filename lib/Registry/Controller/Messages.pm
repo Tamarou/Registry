@@ -18,11 +18,17 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         if ($user->{role} eq 'parent') {
             return $self->_parent_inbox($user);
-        } elsif ($user->{role} =~ /^(admin|staff|instructor)$/) {
+        } elsif ($self->_staff($user)) {
             return $self->_staff_compose($user);
         } else {
             return $self->render_forbidden;
         }
+    }
+
+    # Admin and staff compose and manage messages; a teacher is staff (ADR 008).
+    method _staff ($user) {
+        my $role = $user->{role} // '';
+        return $role =~ /\A(?:admin|staff)\z/;
     }
 
     # Parent inbox view
@@ -76,7 +82,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render_forbidden
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
 
@@ -179,7 +185,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
-        } elsif ($user->{role} !~ /^(admin|staff|instructor)$/) {
+        } elsif (!$self->_staff($user)) {
             return $self->render_forbidden;
         }
 
@@ -201,7 +207,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render_forbidden
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $message = Registry::DAO::Message->find($db, { id => $self->param('id') });
@@ -242,7 +248,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
