@@ -647,15 +647,19 @@ subtest "the dashboard layout's family link resolves the home" => sub {
 };
 
 # Every first step in $sdb's schema with metadata, as slug => the validator's complaint ('' when
-# valid). A first step's metadata is its home, so the whole of it is validated: a misspelled
-# top-level key (hom_for) fails rather than being sliced away or leaving its row unselected.
+# valid). A first step's metadata is its home and the background flag (Workflow->background), so
+# all of it but that flag is validated: a misspelled top-level key (hom_for) fails rather than
+# being sliced away or leaving its row unselected.
 sub stored_homes ($sdb) {
     my $rows = $sdb->query( q{
-        SELECT w.slug, s.metadata
-          FROM workflows w
-          JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
-         WHERE coalesce(s.metadata, '{}'::jsonb) <> '{}'::jsonb
-         ORDER BY w.slug
+        SELECT slug, metadata FROM (
+            SELECT w.slug, CASE WHEN jsonb_typeof(s.metadata) = 'object' THEN s.metadata - 'background'
+                                ELSE s.metadata END AS metadata
+              FROM workflows w
+              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+        ) first_steps
+         WHERE coalesce(metadata, '{}'::jsonb) <> '{}'::jsonb
+         ORDER BY slug
     } )->expand->hashes;
     return { map {
         my $row = $_;
