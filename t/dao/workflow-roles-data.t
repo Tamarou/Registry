@@ -172,6 +172,7 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     my %narrowed_later = (
         'template-editor'  => { roles => [qw(admin staff)], public => 0 },
         'workflow-creation' => { roles => [qw(admin staff)], public => 0 },
+        'program-creation'  => { roles => [qw(admin staff)], public => 0 },
     );
 
     my $agrees = sub ( $before_later = 0, @schemas ) {
@@ -229,7 +230,19 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
                 $authoring, qq({"workflow": "$id"}) ) if $slug eq 'built-flow';
         }
     }
+    # program-creation was admin and staff until it narrowed to admin; a
+    # studio's copy made before then is as wide as registry's was.
+    my $programs = 'program-creation-admin-only';
+    $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$programs^" );
+    $db->query( q{INSERT INTO backfilled.workflows (name, slug, roles) VALUES (?, ?, ?)},
+        'program-creation', 'program-creation', [qw(admin staff)] );
+
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri );
+
+    subtest "$programs narrows a studio's copy too" => sub {
+        is_deeply $entry->( backfilled => 'program-creation' ), declared( $yaml{'program-creation'} ),
+          'backfilled.program-creation has what its YAML declares';
+    };
 
     subtest "$builder narrows a studio's copy too" => sub {
         is_deeply $entry->( backfilled => 'workflow-creation' ), declared( $yaml{'workflow-creation'} ),
