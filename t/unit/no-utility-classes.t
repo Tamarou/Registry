@@ -13,7 +13,6 @@ my @MOVED = (
 
     # The landing pages of PR 3 and the homes of PR 4.
     qw(
-      templates/home/_menu.html.ep
       templates/offer-publishing/index.html.ep
       templates/platform-dashboard/index.html.ep
       templates/platform-revenue/index.html.ep
@@ -98,6 +97,13 @@ my @MOVED = (
       templates/not_found.html.ep
       templates/terms.html.ep
       templates/workflow-not-included.html.ep
+    ),
+
+    # The storefronts and the landing page, which keep no_container and their background effects
+    qw(
+      templates/index.html.ep
+      templates/registry-storefront/landing.html.ep
+      templates/tenant-storefront/program-listing.html.ep
     ),
 );
 

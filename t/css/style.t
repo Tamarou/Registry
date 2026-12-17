@@ -33,7 +33,7 @@ subtest 'utility classes are available in rendered content' => sub {
     $t->get_ok('/')
       ->status_is(200)
       ->element_exists('.landing-page', 'Landing page container class is used')
-      ->element_exists('.landing-nav', 'Landing nav class is used');
+      ->element_exists('.shell-bar .shell-brand', 'the shell carries the brand above it');
 
     # Test that CSS contains expected utility classes
     $t->get_ok('/css/app.css')

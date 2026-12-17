@@ -100,10 +100,9 @@ sub app_as ( $user = undef ) {
     return $t;
 }
 
-# A home's menu: the shell's sheet on a home in layouts/app, the home's own card on one not yet
-# moved (the storefront). Both are read, so a home showing its menu twice fails the exact lists.
+# A home's menu: the shell's sheet, which every home renders in.
 sub menu_hrefs ($t) {
-    $t->tx->res->dom->find('#shell-sheet a[data-menu-entry], #home-menu a[data-menu-entry]')->map( attr => 'href' )->to_array;
+    $t->tx->res->dom->find('#shell-sheet a[data-menu-entry]')->map( attr => 'href' )->to_array;
 }
 sub panel_urls ($t) { $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->to_array }
 
@@ -474,7 +473,8 @@ subtest 'parent home shows every family panel' => sub {
     my $t = app_as($parent_a);
     tenant_get( $t, '/' )->status_is(200)
       ->element_exists( '[data-home="tenant-storefront"]', 'the family home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' )
+      ->element_exists( '#shell-sheet [data-menu-entry]', "with the family's menu in the shell" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' )
       ->element_exists( '#program-catalog', 'above the listing' );
     is_deeply menu_hrefs($t), \@PARENT_MENU, 'parent: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'parent: bookings, events, attendance, waitlist and messages';

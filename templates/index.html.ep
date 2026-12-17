@@ -1,4 +1,4 @@
-% layout 'default';
+% layout 'app';
 % my $name = brand->{display_name};
 % title "$name - Streamline Your Art Teaching Business";
 % stash no_container => 1;
@@ -73,14 +73,6 @@
     <div class="landing-shape landing-shape-1"></div>
     <div class="landing-shape landing-shape-2"></div>
   </div>
-
-  <!-- Navigation -->
-  <nav class="landing-nav">
-    <div class="landing-logo" data-brand><%= include 'brand/_mark' %></div>
-    <button class="landing-theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">
-      <span id="landing-theme-icon">&#x1F319;</span>
-    </button>
-  </nav>
 
   <!-- Hero Section -->
   <section class="landing-hero" role="banner" aria-labelledby="hero-title">
