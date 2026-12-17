@@ -14,7 +14,7 @@
 % if (@groups) {
 %# A card, not .dashboard-nav: that class is the dashboard layout's sticky top
 %# bar, and a home rendered in that layout would stack a second bar under it.
-<nav class="dashboard-card mb-8" id="home-menu" aria-label="Menu">
+<nav class="dashboard-card" id="home-menu" aria-label="Menu">
     % for my $group (@groups) {
         % if ( length $group->{name} ) {
     <div class="dashboard-nav-brand"><strong><%= $group->{name} %></strong></div>

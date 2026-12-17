@@ -100,7 +100,11 @@ sub app_as ( $user = undef ) {
     return $t;
 }
 
-sub menu_hrefs ($t) { $t->tx->res->dom->find('#home-menu a[data-menu-entry]')->map( attr => 'href' )->to_array }
+# A home's menu: the shell's sheet on a home in layouts/app, the home's own card on one not yet
+# moved (the storefront). Both are read, so a home showing its menu twice fails the exact lists.
+sub menu_hrefs ($t) {
+    $t->tx->res->dom->find('#shell-sheet a[data-menu-entry], #home-menu a[data-menu-entry]')->map( attr => 'href' )->to_array;
+}
 sub panel_urls ($t) { $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->to_array }
 
 # Runs and metering events, everywhere a page could leave one.
@@ -128,7 +132,8 @@ subtest "the platform admin's home renders its listed menu" => sub {
     my $t = app_as($alex);
     $t->get_ok('/platform-dashboard')->status_is(200)
       ->element_exists( '[data-home="platform-dashboard"]', 'the platform home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' );
+      ->element_exists( '#shell-sheet nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@PLATFORM_MENU, 'exactly the listed entries, in order';
     is_deeply panel_urls($t), [qw( /platform-tenants /platform-revenue /platform-usage )], 'the platform panels';
     $t->element_exists( 'a[href="/platform/jobs"]', 'a link to the job queue' );

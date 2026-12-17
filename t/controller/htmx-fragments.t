@@ -44,7 +44,7 @@ my $host = { Host => "$slug.localhost" };
 # workflow layout) and `% layout` (the domains page, through the dashboard
 # layout). Each with a marker of its own body and of its layout's.
 my %page = (
-    extends => { path => '/user-creation', body => qr/class="workflow-start"/, layout => qr/data-layout="workflow"/ },
+    extends => { path => '/user-creation', body => qr/class="workflow-start\b/, layout => qr/data-layout="workflow"/ },
     layout  => { path => '/admin/domains', body => qr{<h1>Custom Domains</h1>}, layout => qr/data-layout="dashboard"/ },
 );
 

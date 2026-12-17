@@ -1,7 +1,7 @@
-%# ABOUTME: platform-dashboard's page: the platform admin's home, its menu, the platform panels and the platform tenant's own settings.
-%# ABOUTME: Renders only Home's landing_data (the menu); each panel is a platform page fetched as an HTMX fragment. A platform-admin page.
+%# ABOUTME: platform-dashboard's page: the platform admin's home, with the platform panels and the platform tenant's own settings.
+%# ABOUTME: Its menu is the shell's (the bar shows the viewer's home menu); each panel is a platform page fetched as an HTMX fragment. A platform-admin page.
 % page_requires('platform_admin') if app->renderer->get_helper('page_requires');
-% layout 'default';
+% layout 'app';
 % title 'Platform';
 
 %# The panels are the platform pages themselves, each asked for as a fragment,
@@ -12,10 +12,10 @@
 %     [ 'platform-revenue', 'Revenue' ],
 %     [ 'platform-usage',   'Usage' ],
 % );
-<div class="container" data-home="platform-dashboard">
-    %= include 'home/_menu'
+<div data-home="platform-dashboard">
+    <h1><%= title %></h1>
 
-    <div class="dashboard-grid mt-8">
+    <div class="dashboard-grid">
         % for my $panel (@panels) {
             % my ( $slug, $label ) = @$panel;
         <section class="dashboard-card dashboard-card-large" aria-label="<%= $label %>">
@@ -24,7 +24,7 @@
             </div>
             <div class="dashboard-card-content" data-home-panel="<%= $slug %>"
                  hx-get="/<%= $slug %>" hx-trigger="load" hx-swap="innerHTML">
-                <p class="text-secondary">Loading <%= lc $label %>…</p>
+                <p class="form-help">Loading <%= lc $label %>…</p>
             </div>
         </section>
         % }
