@@ -114,11 +114,15 @@ ok scalar( keys %inventory ) > 40, 'the inventory is the real route table and wo
 
 # ---- What each audience's home reaches ----
 
-sub app_as ($user) {
-    my $t = Test::Registry::Mojo->new('Registry');
-    $t->ua->max_redirects(0);
-    authenticate_as( $t, $user ) if $user;
-    return $t;
+# One signed-in client per audience, kept: each app holds its own database pool.
+my %client;
+sub app_as ( $who, $user ) {
+    return $client{$who} //= do {
+        my $t = Test::Registry::Mojo->new('Registry');
+        $t->ua->max_redirects(0);
+        authenticate_as( $t, $user ) if $user;
+        $t;
+    };
 }
 
 # A same-host path from an href, action or hx-get, without its query; undef for anything else.
@@ -152,7 +156,7 @@ my %reached;    # path => [ audiences ]
 my %menu_of;    # audience => [ menu paths ]
 for my $audience (@AUDIENCES) {
     my ( $who, $user, $host ) = @$audience;
-    my $t    = app_as($user);
+    my $t    = app_as( $who, $user );
     my $home = '/';
     if ($user) {
         my $c = $t->app->build_controller;
@@ -191,41 +195,64 @@ for my $audience (@AUDIENCES) {
     $menu_of{$who} = \@menu;
 }
 
-# ---- What is left: pages, not redirects or fragments, that no home reaches ----
+# ---- What is left: pages, not redirects or fragments, that no audience who may use them reaches ----
 
-# The first answer any audience gets at $path that is neither a sign-in redirect nor a refusal.
-sub usable_answer ($path) {
+# Every audience's answer at $path that is neither a sign-in redirect nor a refusal.
+sub usable_answers ($path) {
+    my @answers;
     for my $audience (@AUDIENCES) {
         my ( $who, $user, $host ) = @$audience;
-        my $t = app_as($user);
+        my $t = app_as( $who, $user );
         get_on( $t, $host, $path );
         my $res = $t->tx->res;
         next if $res->code >= 400;
         my $location = $res->headers->location // '';
         next if $res->is_redirect && $location =~ m{/auth/login};
-        return { who => $who, code => $res->code, location => $location, type => $res->headers->content_type // '',
-                 page => scalar( $res->body =~ /<html/i ) };
+        push @answers, { who => $who, code => $res->code, page => scalar( $res->body =~ /<html/i ) };
     }
-    return undef;
+    return \@answers;
 }
 
-my ( @orphans, %prefix_used );
+# Why $path is an orphan, or undef when it is not. $reached_by lists the audiences whose home
+# reaches it; $answers is usable_answers($path). A page must be reached by an audience it is a page
+# for: a link on the home of someone who cannot use it reaches no one who can.
+sub orphan_reason ( $path, $kind, $reached_by, $answers ) {
+    return "$path ($kind): no audience may use it" unless @$answers;
+    # A redirect's target is inventoried itself; a fragment, JSON or a file is not a page.
+    my @users = map { $_->{who} } grep { $_->{code} < 300 && $_->{page} } @$answers;
+    return undef unless @users;
+    my %reaches = map { $_ => 1 } @$reached_by;
+    return undef if grep { $reaches{$_} } @users;
+    return "$path ($kind): a page for " . join( ', ', @users ) . ' that none of their homes reach';
+}
+
+subtest 'a page linked only for an audience that cannot use it is an orphan' => sub {
+    my $staff_page = [ { who => 'tenant staff', code => 200, page => 1 } ];
+    like orphan_reason( '/p', 'route', ['platform admin'], $staff_page ), qr{a page for tenant staff that none},
+        "linked only from the platform admin's home, used only by tenant staff: an orphan";
+    is orphan_reason( '/p', 'route', [ 'platform admin', 'tenant staff' ], $staff_page ), undef,
+        "linked from the staff home too: reached";
+    like orphan_reason( '/p', 'route', ['tenant staff'], [] ), qr{no audience may use it}, 'a page nobody may use';
+    is orphan_reason( '/p', 'route', [], [ { who => 'tenant admin', code => 302, page => 0 } ] ), undef,
+        'a redirect is not a page';
+    is orphan_reason( '/p', 'route', [], [ { who => 'tenant admin', code => 200, page => 0 } ] ), undef,
+        'a fragment is not a page';
+};
+
+my ( @orphans, %prefix_used, %listed_reason );
 for my $path ( sort keys %inventory ) {
-    next if $reached{$path} || $EXCEPTION{$path} || $KNOWN_ORPHAN{$path};
     if ( my ($prefix) = grep { index( $path, $_ ) == 0 } sort keys %EXCEPTION_PREFIX ) { $prefix_used{$prefix} = 1; next }
-    my $answer = usable_answer($path);
-    if ( !$answer ) { push @orphans, "$path ($inventory{$path}): no audience may use it"; next }
-    next if $answer->{code} >= 300 && $answer->{code} < 400;    # a redirect: its target is inventoried itself
-    next unless $answer->{page};                               # a fragment, JSON or a file: not a page
-    push @orphans, "$path ($inventory{$path}): a page for $answer->{who} that no home reaches";
+    my $reason = orphan_reason( $path, $inventory{$path}, $reached{$path} // [], usable_answers($path) );
+    if ( $EXCEPTION{$path} || $KNOWN_ORPHAN{$path} ) { $listed_reason{$path} = $reason; next }
+    push @orphans, $reason if defined $reason;
 }
 
-is_deeply \@orphans, [], 'every page is reached from a home, or is a listed exception'
+is_deeply \@orphans, [], 'every page is reached from a home of an audience that may use it, or is a listed exception'
     or diag explain \@orphans;
 
 for my $path ( sort keys %EXCEPTION, keys %KNOWN_ORPHAN ) {
     ok $inventory{$path}, "listed $path names a page in the inventory";
-    ok !$reached{$path},  "listed $path is still unreached (a home reaches it now: drop it from the list)";
+    ok defined $listed_reason{$path}, "listed $path is still an orphan (a home that may use it reaches it now: drop it from the list)";
 }
 ok $prefix_used{$_}, "the exception prefix $_ still covers an unreached page" for sort keys %EXCEPTION_PREFIX;
 
