@@ -228,7 +228,8 @@ subtest 'admin home menu is exact' => sub {
     my $t = app_as($morgan);
     tenant_get( $t, '/admin-dashboard' )->status_is(200)
       ->element_exists( '[data-home="admin-dashboard"]', 'the admin home' )
-      ->element_exists( '#home-menu', 'with the shared home menu' );
+      ->element_exists( '#shell-sheet nav[aria-label="Main"]', "with its menu in the shell's bar" )
+      ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@ADMIN_MENU, 'admin: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@ADMIN_PANELS, 'admin: every panel';
     is_deeply settings_hrefs($t), \@ADMIN_SETTINGS, 'admin: domains, connected apps and brand';
@@ -271,6 +272,18 @@ subtest 'staff never see admin-only panels' => sub {
     $t->element_exists_not( qq{[hx-get="$_"]}, "no $_ panel" ) for @ADMIN_ONLY_PANELS;
     for my $url ( @ADMIN_ONLY_PANELS, qw( /admin/domains /admin/brand ) ) {
         tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff asked directly" );
+    }
+};
+
+# The admin-only pages and panels keep their route guards on the shell: staff asking
+# for them directly, as a page or as a fragment, are refused.
+subtest 'moved pages keep their guards' => sub {
+    my $t = app_as($sam);
+    for my $url ( qw( /admin/domains /admin/brand ), @ADMIN_ONLY_PANELS ) {
+        tenant_get( $t, $url )->status_is( 403, "staff refused at $url" )
+          ->element_exists( 'body[data-layout="app"] [data-refusal]', "$url: the refusal in the shell" );
+        tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff as a fragment" )
+          ->content_unlike( qr/data-home="admin-dashboard"|<html/i, "$url: no page and no shell" );
     }
 };
 

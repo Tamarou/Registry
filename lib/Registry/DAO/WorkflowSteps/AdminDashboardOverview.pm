@@ -29,13 +29,11 @@ method prepare_template_data ($db, $run, $params = {}) {
         return $self->_load_section($db, $section, $params, $finances);
     }
 
-    # Full page load: get everything, and the home's menu from this step's
-    # metadata for home/_menu (which asks the run gate of each entry).
+    # Full page load: get everything. The home's menu is the shell's, which
+    # reads it from this step's metadata for whoever is viewing.
     my $bulk = $self->_bulk_allowance( $db, $slug );
-    my $menu = $self->metadata->{menu};
     return {
         %{ $self->_load_full_dashboard($db, $finances) },
-        menu             => ref $menu eq 'ARRAY' ? $menu : [],
         can_see_finances => $finances,
         payments_blocked => $self->_payments_blocked( $db, $slug ),
         ( $bulk ? ( bulk_allowance => $bulk ) : () ),

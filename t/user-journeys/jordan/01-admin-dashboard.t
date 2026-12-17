@@ -83,14 +83,18 @@ subtest 'Jordan can access admin dashboard' => sub {
       ->content_like(qr/Admin Dashboard/, 'Dashboard title is rendered');
 };
 
-subtest 'Dashboard shows navigation with admin links' => sub {
+# The dashboard renders in the shell: the bar carries the menu of Jordan's home
+# (read from its metadata, each entry gated), and the Settings panel reaches the
+# admin pages no menu entry fronts. The old hard-coded dashboard nav is gone.
+subtest 'admin dashboard renders in the shell' => sub {
     $t->get_ok('/admin/dashboard')
       ->status_is(200)
-      ->element_exists('nav.dashboard-nav', 'Navigation bar present')
-      ->element_exists('nav.dashboard-nav a[href="/program-creation"]', 'Link to create programs')
-      ->element_exists('nav.dashboard-nav a[href="/admin/templates"]', 'Link to template editor')
-      ->element_exists('nav.dashboard-nav a[href="/admin/domains"]', 'Link to domain management')
-      ->content_like(qr/Jordan Rivera/, 'Shows Jordan\'s name in nav');
+      ->element_exists('body[data-layout="app"]', 'the shell')
+      ->element_exists('header.shell-bar a.shell-brand[data-brand]', 'the bar, its brand linking home')
+      ->element_exists('#shell-sheet nav[aria-label="Main"] a.shell-link[data-menu-entry]', 'the home menu in the bar')
+      ->element_exists('#home-settings a[href="/admin/domains"]', 'Settings links domain management')
+      ->element_exists('[data-home="admin-dashboard"]', 'the dashboard itself in the page')
+      ->element_exists_not('nav.dashboard-nav', 'and no dashboard nav');
 };
 
 # What an admin opens the dashboard to find out: what is happening today.

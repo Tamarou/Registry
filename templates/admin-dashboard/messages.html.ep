@@ -20,6 +20,6 @@
             % }
         </ul>
     % } else {
-        <p class="text-secondary">No messages yet.</p>
+        <p class="form-help">No messages yet.</p>
     % }
 </div>

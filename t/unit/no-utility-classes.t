@@ -32,6 +32,20 @@ my @MOVED = (
       templates/admin/domains/dns_instructions.html.ep
       templates/admin/domains/index.html.ep
     ),
+
+    # admin-dashboard/*
+    qw(
+      templates/admin-dashboard/_bulk_allowance.html.ep
+      templates/admin-dashboard/dashboard-overview.html.ep
+      templates/admin-dashboard/edit_session.html.ep
+      templates/admin-dashboard/messages.html.ep
+      templates/admin-dashboard/outstanding_instalments.html.ep
+      templates/admin-dashboard/pending_requests.html.ep
+      templates/admin-dashboard/program_overview.html.ep
+      templates/admin-dashboard/recent_notifications.html.ep
+      templates/admin-dashboard/todays_events.html.ep
+      templates/admin-dashboard/waitlist_management.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

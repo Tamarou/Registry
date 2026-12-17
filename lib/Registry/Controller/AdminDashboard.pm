@@ -78,7 +78,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     # their place, so the debt has to be somewhere she will see it. Without this
     # the policy is just "do nothing", and the money quietly goes uncollected.
     method outstanding_instalments () {
-        return $self->render( text => 'Forbidden', status => 403 ) unless $self->_can_see_finances;
+        return $self->render_forbidden unless $self->_can_see_finances;
         my $dao = $self->dao($self->stash('tenant'));
 
         require Registry::DAO::AdminDashboard;

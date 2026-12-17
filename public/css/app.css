@@ -2374,6 +2374,15 @@ footer {
   padding: var(--space-4) var(--space-6);
 }
 
+/* Flow spacing inside a card's content and a program's entry, which panels swap in whole */
+.dashboard-card-content > * + * {
+  margin-top: var(--space-4);
+}
+
+.program-card > * + * {
+  margin-top: var(--space-2);
+}
+
 .dashboard-card-footer {
   border-top: 1px solid var(--color-border);
 }
@@ -2397,6 +2406,11 @@ footer {
 
 .dashboard-card-actions button:hover {
   background-color: var(--color-bg-secondary);
+}
+
+/* A filter for what needs attention first (the waitlist's Urgent) */
+.dashboard-card-actions button.is-danger {
+  color: var(--color-danger-text);
 }
 
 /* Warning tiles */

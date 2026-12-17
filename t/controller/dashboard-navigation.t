@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Tests that the dashboard layout provides role-aware navigation.
-# ABOUTME: Validates admin, staff, and parent users see appropriate nav links.
+# ABOUTME: Tests that the dashboard renders in the shell with role-aware navigation: the viewer's home menu and Settings.
+# ABOUTME: Validates admin and staff users see the links their roles admit, and no others.
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
@@ -34,12 +34,12 @@ subtest 'admin sees full navigation on dashboard' => sub {
 
     $t->get_ok('/admin/dashboard')
       ->status_is(200)
-      ->element_exists('nav.dashboard-nav', 'Dashboard has navigation bar')
-      ->element_exists('nav.dashboard-nav a[href="/admin/dashboard"]', 'Nav has admin dashboard link')
-      ->element_exists('nav.dashboard-nav a[href="/program-creation"]', 'Nav has program creation link')
-      ->element_exists('nav.dashboard-nav a[href="/admin/templates"]', 'Nav has template editor link')
-      ->element_exists('nav.dashboard-nav a[href="/teacher/"]', 'Nav has teacher dashboard link')
-      ->element_exists('nav.dashboard-nav a[href="/admin/domains"]', 'Nav has domain management link');
+      ->element_exists('header.shell-bar', 'Dashboard has the shell bar')
+      ->element_exists('a.shell-brand[href="/platform-dashboard"]', 'The brand links the admin home')
+      ->element_exists('#shell-sheet a[data-menu-entry][href="/user-creation"]', 'The menu has people')
+      ->element_exists('#shell-sheet a[data-menu-entry][href="/offer-publishing"]', 'The menu has payments')
+      ->element_exists('#home-settings a[href="/admin/domains"]', 'Settings has domain management')
+      ->element_exists('#home-settings a[href="/admin/brand"]', 'Settings has the brand');
 };
 
 subtest 'teacher sees limited navigation on their home' => sub {
@@ -53,16 +53,18 @@ subtest 'teacher sees limited navigation on their home' => sub {
       ->header_is( Location => '/admin-dashboard', 'the admin and staff home' );
     $t->get_ok('/admin-dashboard')
       ->status_is(200)
-      ->element_exists('nav.dashboard-nav', 'Dashboard has navigation bar')
-      ->element_exists('nav.dashboard-nav a[href="/admin/dashboard"]', 'Nav has admin dashboard link')
-      ->element_exists('nav.dashboard-nav a[href="/teacher/"]', 'Nav has teacher dashboard link');
+      ->element_exists('header.shell-bar', 'Dashboard has the shell bar')
+      ->element_exists('a.shell-brand[href="/admin-dashboard"]', 'The brand links the staff home')
+      ->element_exists_not('a[href="/admin/domains"]', 'No domain management link')
+      ->element_exists_not('a[href="/admin/brand"]', 'No brand link');
 };
 
 subtest 'navigation shows current user context' => sub {
     join_tenant( $dao, $admin );
     authenticate_as($t, $admin);
 
+    # The menu is the viewer's own home's: what the admin sees, staff are not offered.
     $t->get_ok('/admin/dashboard')
       ->status_is(200)
-      ->content_like(qr/Admin User/, 'Shows current user name');
+      ->element_exists('#shell-sheet a[data-menu-entry][href="/platform-tenants"]', "The admin's home menu");
 };

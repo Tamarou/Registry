@@ -1,8 +1,7 @@
-%# ABOUTME: admin-dashboard's page: the admin and staff home, its menu, overview, panels, messages and Settings.
+%# ABOUTME: admin-dashboard's page: the admin and staff home, its overview, panels, messages and Settings; its menu is the shell's.
 %# ABOUTME: Each panel and Settings link shows only when the viewer passes its route's guard; panels refresh from their fragment routes.
-% layout 'dashboard';
+% layout 'app';
 % title 'Admin Dashboard';
-% stash active_nav => 'admin';
 % my $step_url = url_for('workflow_step', workflow => 'admin-dashboard', run => $run->id, step => 'dashboard-overview');
 %# The tenant's own settings pages, each shown to the roles its route admits.
 % my @settings = grep { allows( $_->[2] ) } (
@@ -14,11 +13,11 @@
 <div class="admin-dashboard" data-home="admin-dashboard">
     <!-- Header -->
     <div class="admin-header">
-        <div class="container">
+        <div>
             <div class="admin-header-content">
                 <div class="admin-title-section">
                     <h1>Admin Dashboard</h1>
-                    <p class="text-secondary mt-1">Program management and oversight</p>
+                    <p class="form-help">Program management and oversight</p>
                 </div>
 
                 <!-- Quick Actions -->
@@ -54,15 +53,14 @@
         </div>
     </div>
 
-    <div class="container">
-        %= include 'home/_menu'
+    <div class="stack">
         %= include 'admin-dashboard/_bulk_allowance'
         %# A published, priced session the tenant cannot be paid for. The publish
         %# gate refuses this state, and the checkout refuses the charge -- but a
         %# Connect account can stop working after publication, and then the first
         %# person to find out is a parent who has no reason to tell anybody. #410.
         % if (my $blocked = stash('payments_blocked')) {
-            <div class="alert-grid mt-8" id="payments-blocked">
+            <div class="alert-grid" id="payments-blocked">
                 <h3>⚠️ Payments are not set up</h3>
                 <div class="alert-items">
                     <div class="alert-item">
@@ -84,7 +82,7 @@
         % }
 
         <!-- Overview Stats -->
-        <div class="stats-grid mb-8">
+        <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-content">
                     <div class="stat-icon blue">
@@ -168,7 +166,7 @@
 
         <!-- Approval queue: refund and change requests waiting for an admin -->
         % if (allows('admin_or_staff')) {
-        <div class="mb-8" id="approval-queue">
+        <div id="approval-queue">
             <div class="dashboard-card">
                 <div class="dashboard-card-header">
                     <h3>Requests Waiting for You</h3>
@@ -254,7 +252,7 @@
                 </div>
                 <div id="todays-events-content" class="dashboard-card-content" data-home-panel="todays_events"
                      hx-get="/admin/dashboard/todays_events" hx-trigger="load, refresh" hx-swap="innerHTML">
-                    <p class="text-secondary">Loading events…</p>
+                    <p class="form-help">Loading events…</p>
                 </div>
             </div>
             % }
@@ -267,7 +265,7 @@
                     <div class="dashboard-card-actions">
                         <button hx-get="<%= $step_url %>?section=waitlist_management&status=urgent"
                                 hx-target="#waitlist-content"
-                                class="text-danger">
+                                class="is-danger">
                             Urgent
                         </button>
                         <button hx-get="<%= $step_url %>?section=waitlist_management&status=offered"
@@ -322,7 +320,7 @@
                 </div>
                 <div class="dashboard-card-content" data-home-panel="outstanding_instalments"
                      hx-get="/admin/dashboard/outstanding_instalments" hx-trigger="load, refresh" hx-swap="innerHTML">
-                    <p class="text-secondary">Loading payment plans…</p>
+                    <p class="form-help">Loading payment plans…</p>
                 </div>
             </div>
             % }
@@ -335,7 +333,7 @@
                 </div>
                 <div class="dashboard-card-content" data-home-panel="messages"
                      hx-get="/admin/dashboard/messages" hx-trigger="load, refresh" hx-swap="innerHTML">
-                    <p class="text-secondary">Loading messages…</p>
+                    <p class="form-help">Loading messages…</p>
                 </div>
                 <div class="dashboard-card-footer">
                     <a href="/messages">Open messages &rarr;</a>
@@ -362,7 +360,7 @@
 
         <!-- Enrollment Alerts -->
         % if (@$enrollment_alerts) {
-            <div class="alert-grid mt-8">
+            <div class="alert-grid">
                 <h3>⚠️ High Enrollment Alert</h3>
                 <div class="alert-items">
                     % for my $alert (@$enrollment_alerts) {
@@ -574,8 +572,7 @@ function reflectStatus(form, status) {
         var tone = status === 'published' ? 'badge-green'
                  : status === 'closed'    ? 'badge-gray'
                                           : 'badge-yellow';
-        var spacing = badge.classList.contains('ml-2') ? ' ml-2' : '';
-        badge.className = 'badge ' + tone + spacing;
+        badge.className = 'badge ' + tone;
     }
 
     var input  = form.querySelector('input[name="status"]');
