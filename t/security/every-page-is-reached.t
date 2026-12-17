@@ -197,64 +197,121 @@ for my $audience (@AUDIENCES) {
 
 # ---- What is left: pages, not redirects or fragments, that no audience who may use them reaches ----
 
-# Every audience's answer at $path that is neither a sign-in redirect nor a refusal.
-sub usable_answers ($path) {
-    my @answers;
-    for my $audience (@AUDIENCES) {
-        my ( $who, $user, $host ) = @$audience;
-        my $t = app_as( $who, $user );
-        get_on( $t, $host, $path );
-        my $res = $t->tx->res;
-        next if $res->code >= 400;
-        my $location = $res->headers->location // '';
-        next if $res->is_redirect && $location =~ m{/auth/login};
-        push @answers, { who => $who, code => $res->code, page => scalar( $res->body =~ /<html/i ) };
-    }
-    return \@answers;
+my @WHO = map { $_->[0] } @AUDIENCES;
+
+# $who's answer at $path, asked once: { code, page }, or undef for a refusal or a sign-in redirect.
+my %answer;
+sub answer ( $who, $path ) {
+    return $answer{$who}{$path} if exists $answer{$who}{$path};
+    my ($audience) = grep { $_->[0] eq $who } @AUDIENCES;
+    my ( undef, $user, $host ) = @$audience;
+    my $t = app_as( $who, $user );
+    get_on( $t, $host, $path );
+    my $res      = $t->tx->res;
+    my $location = $res->headers->location // '';
+    return $answer{$who}{$path} = undef
+        if $res->code >= 400 || ( $res->is_redirect && $location =~ m{/auth/login} );
+    return $answer{$who}{$path} = { code => $res->code, page => scalar( $res->body =~ /<html/i ) };
 }
 
 # Why $path is an orphan, or undef when it is not. $reached_by lists the audiences whose home
-# reaches it; $answers is usable_answers($path). A page must be reached by an audience it is a page
-# for: a link on the home of someone who cannot use it reaches no one who can.
-sub orphan_reason ( $path, $kind, $reached_by, $answers ) {
-    return "$path ($kind): no audience may use it" unless @$answers;
-    # A redirect's target is inventoried itself; a fragment, JSON or a file is not a page.
-    my @users = map { $_->{who} } grep { $_->{code} < 300 && $_->{page} } @$answers;
-    return undef unless @users;
+# reaches it; $answer_of->($who) is answer($who, $path). A page must be reached by an audience it
+# is a page for: a link on the home of someone who cannot use it reaches no one who can. The
+# audiences that reach it are asked first, and the first of them that gets a page settles it; the
+# rest are asked only when none does.
+sub orphan_reason ( $path, $kind, $reached_by, $answer_of ) {
     my %reaches = map { $_ => 1 } @$reached_by;
-    return undef if grep { $reaches{$_} } @users;
+    my ( $usable, @users );
+    for my $who ( ( grep { $reaches{$_} } @WHO ), ( grep { !$reaches{$_} } @WHO ) ) {
+        my $answer = $answer_of->($who) or next;
+        $usable = 1;
+        # A redirect's target is inventoried itself; a fragment, JSON or a file is not a page.
+        next unless $answer->{code} < 300 && $answer->{page};
+        return undef if $reaches{$who};
+        push @users, $who;
+    }
+    return "$path ($kind): no audience may use it" unless $usable;
+    return undef unless @users;
     return "$path ($kind): a page for " . join( ', ', @users ) . ' that none of their homes reach';
 }
 
+# The orphans among @$paths, with what each listed path and exception prefix still covers:
+# $reason_of->($path) is orphan_reason's answer for it. A prefix is used only by a path under it
+# that is still unreached, so a prefix whose pages a home has come to link fails its guard.
+sub sort_paths ( $paths, $reason_of ) {
+    my ( @orphans, %prefix_used, %listed_reason );
+    for my $path (@$paths) {
+        my $reason = $reason_of->($path);
+        if ( my ($prefix) = grep { index( $path, $_ ) == 0 } sort keys %EXCEPTION_PREFIX ) {
+            $prefix_used{$prefix} = 1 if defined $reason;
+            next;
+        }
+        if ( $EXCEPTION{$path} || $KNOWN_ORPHAN{$path} ) { $listed_reason{$path} = $reason; next }
+        push @orphans, $reason if defined $reason;
+    }
+    return ( \@orphans, \%prefix_used, \%listed_reason );
+}
+
+# An answer_of for orphan_reason from a table of answers, counting the audiences it asks.
+sub answers_from ( $table, $asked ) {
+    return sub ($who) { push @$asked, $who; $table->{$who} };
+}
+
 subtest 'a page linked only for an audience that cannot use it is an orphan' => sub {
-    my $staff_page = [ { who => 'tenant staff', code => 200, page => 1 } ];
-    like orphan_reason( '/p', 'route', ['platform admin'], $staff_page ), qr{a page for tenant staff that none},
+    my $staff_page = { 'tenant staff' => { code => 200, page => 1 } };
+    like orphan_reason( '/p', 'route', ['platform admin'], answers_from( $staff_page, [] ) ), qr{a page for tenant staff that none},
         "linked only from the platform admin's home, used only by tenant staff: an orphan";
-    is orphan_reason( '/p', 'route', [ 'platform admin', 'tenant staff' ], $staff_page ), undef,
+    is orphan_reason( '/p', 'route', [ 'platform admin', 'tenant staff' ], answers_from( $staff_page, [] ) ), undef,
         "linked from the staff home too: reached";
-    like orphan_reason( '/p', 'route', ['tenant staff'], [] ), qr{no audience may use it}, 'a page nobody may use';
-    is orphan_reason( '/p', 'route', [], [ { who => 'tenant admin', code => 302, page => 0 } ] ), undef,
+    like orphan_reason( '/p', 'route', ['tenant staff'], answers_from( {}, [] ) ), qr{no audience may use it}, 'a page nobody may use';
+    is orphan_reason( '/p', 'route', [], answers_from( { 'tenant admin' => { code => 302, page => 0 } }, [] ) ), undef,
         'a redirect is not a page';
-    is orphan_reason( '/p', 'route', [], [ { who => 'tenant admin', code => 200, page => 0 } ] ), undef,
+    is orphan_reason( '/p', 'route', [], answers_from( { 'tenant admin' => { code => 200, page => 0 } }, [] ) ), undef,
         'a fragment is not a page';
 };
 
-my ( @orphans, %prefix_used, %listed_reason );
-for my $path ( sort keys %inventory ) {
-    if ( my ($prefix) = grep { index( $path, $_ ) == 0 } sort keys %EXCEPTION_PREFIX ) { $prefix_used{$prefix} = 1; next }
-    my $reason = orphan_reason( $path, $inventory{$path}, $reached{$path} // [], usable_answers($path) );
-    if ( $EXCEPTION{$path} || $KNOWN_ORPHAN{$path} ) { $listed_reason{$path} = $reason; next }
-    push @orphans, $reason if defined $reason;
-}
+subtest 'audiences are asked lazily' => sub {
+    my $page = { code => 200, page => 1 };
+    my @asked;
+    is orphan_reason( '/p', 'route', [ 'tenant parent', 'tenant staff' ],
+        answers_from( { 'tenant staff' => $page, 'tenant parent' => $page, 'tenant admin' => $page }, \@asked ) ), undef,
+        'reached by an audience that gets the page';
+    is_deeply \@asked, ['tenant staff'], 'asking only the first reaching audience, which settles it';
 
-is_deeply \@orphans, [], 'every page is reached from a home of an audience that may use it, or is a listed exception'
-    or diag explain \@orphans;
+    @asked = ();
+    is orphan_reason( '/p', 'route', [ 'tenant staff', 'tenant parent' ],
+        answers_from( { 'tenant parent' => $page }, \@asked ) ), undef, 'a reaching audience refused, the next one used';
+    is_deeply \@asked, [ 'tenant staff', 'tenant parent' ], 'asked in turn, stopping there';
+
+    @asked = ();
+    like orphan_reason( '/p', 'route', ['tenant parent'],
+        answers_from( { 'tenant admin' => $page, 'tenant staff' => $page }, \@asked ) ),
+        qr{a page for tenant admin, tenant staff that none}, 'unreached by those it is a page for: an orphan';
+    is_deeply \@asked, [ 'tenant parent', grep { $_ ne 'tenant parent' } @WHO ],
+        'every audience asked, the reaching one first, so the reason names them all';
+};
+
+subtest 'an exception prefix counts only an unreached page' => sub {
+    my ($prefix) = sort keys %EXCEPTION_PREFIX;
+    my ( undef, $used ) = sort_paths( ["${prefix}reached"], sub ($path) {undef} );
+    is_deeply $used, {}, 'a page under the prefix that a home reaches does not keep the prefix';
+    ( undef, $used ) = sort_paths( [ "${prefix}reached", "${prefix}unreached" ],
+        sub ($path) { $path =~ /unreached/ ? "$path: unreached" : undef } );
+    is_deeply $used, { $prefix => 1 }, 'an unreached page under it does';
+};
+
+my ( $orphans, $prefix_used, $listed_reason ) = sort_paths( [ sort keys %inventory ], sub ($path) {
+    orphan_reason( $path, $inventory{$path}, $reached{$path} // [], sub ($who) { answer( $who, $path ) } );
+} );
+
+is_deeply $orphans, [], 'every page is reached from a home of an audience that may use it, or is a listed exception'
+    or diag explain $orphans;
 
 for my $path ( sort keys %EXCEPTION, keys %KNOWN_ORPHAN ) {
     ok $inventory{$path}, "listed $path names a page in the inventory";
-    ok defined $listed_reason{$path}, "listed $path is still an orphan (a home that may use it reaches it now: drop it from the list)";
+    ok defined $listed_reason->{$path}, "listed $path is still an orphan (a home that may use it reaches it now: drop it from the list)";
 }
-ok $prefix_used{$_}, "the exception prefix $_ still covers an unreached page" for sort keys %EXCEPTION_PREFIX;
+ok $prefix_used->{$_}, "the exception prefix $_ still covers an unreached page" for sort keys %EXCEPTION_PREFIX;
 
 # The two pages ADR 008's amendment brought back: reached from a home panel, not a menu.
 ok( ( grep { $_ eq 'tenant admin' } @{ $reached{'/program-creation'} || [] } ), 'the tenant admin reaches program creation' );
