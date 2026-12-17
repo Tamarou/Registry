@@ -9,7 +9,7 @@ use Registry;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
 
-# ABOUTME: Tests for app.css integration - validates utility classes and component styles work in rendered content
+# ABOUTME: Tests for app.css integration - validates component, state and shell styles work in rendered content
 # ABOUTME: Tests the actual rendered content and HTTP responses rather than reading CSS files directly
 
 # Set up test database for realistic rendering
@@ -76,16 +76,15 @@ subtest 'responsive design utilities are available' => sub {
     $t->get_ok('/css/app.css')
       ->status_is(200)
       ->content_like(qr/\@media.*max-width.*768px/, 'Mobile breakpoint media query is defined')
-      ->content_like(qr/\.d-flex/, 'Display utility classes are defined')
-      ->content_like(qr/\.justify-center/, 'Flexbox utility classes are defined')
-      ->content_like(qr/\.text-center/, 'Text alignment utilities are defined')
+      ->content_like(qr/\@media \(min-width: 768px\)/, 'The shell widens at 768px')
+      ->content_like(qr/\@media \(min-width: 1280px\)/, 'and again at 1280px')
       ->content_like(qr/\.btn-lg/, 'Button size variants are defined');
 };
 
 subtest 'page-specific styles are included' => sub {
     $t->get_ok('/css/app.css')
       ->status_is(200)
-      ->content_like(qr/\.teacher-/, 'Teacher-specific styles are defined')
+      ->content_like(qr/\.shell-bar/, 'Shell styles are defined')
       ->content_like(qr/\.payment-/, 'Payment page styles are defined')
       ->content_like(qr/\.success-/, 'Success page styles are defined')
       ->content_like(qr/\.marketing/, 'Marketing page styles are defined')
@@ -106,14 +105,11 @@ subtest 'CSS has proper syntax and structure' => sub {
     unlike($css_response, qr/\{\s*\}/, 'No empty CSS rules');
 };
 
-subtest 'backward compatibility classes are preserved' => sub {
-    $t->get_ok('/css/app.css')
-      ->status_is(200)
-      ->content_like(qr/\.btn/, 'Button utility classes preserved')
-      ->content_like(qr/\.text-/, 'Text utility classes preserved')
-      ->content_like(qr/\.bg-/, 'Background utility classes preserved')
-      ->content_like(qr/\.p-\d/, 'Padding utility classes preserved')
-      ->content_like(qr/\.m-\d/, 'Margin utility classes preserved')
-      ->content_like(qr/\.d-/, 'Display utility classes preserved')
-      ->content_like(qr/\.flex/, 'Flexbox utility classes preserved');
+subtest 'the utility helper classes are retired' => sub {
+    # Pages style through components and the shell; app.css section 13's helpers are gone.
+    my $css = $t->get_ok('/css/app.css')->status_is(200)->tx->res->body;
+    ok($css =~ /\.btn\s*\{/, 'Button component classes remain');
+    for my $helper (qw( d-flex justify-center text-center mt-4 p-2 bg-light )) {
+        ok($css !~ /\.\Q$helper\E(?![\w-])/, ".$helper is not defined");
+    }
 };

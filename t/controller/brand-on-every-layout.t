@@ -55,22 +55,13 @@ my $t = Test::Registry::Mojo->new('Registry');
 $t->ua->max_redirects(0);
 authenticate_as( $t, $admin );
 
-# The teacher layout serves no route, so it is rendered directly for a request to $host.
-sub teacher_layout ($host) {
-    my $c = $t->app->build_controller;
-    $c->req->headers->host($host);
-    $c->req->url->parse("http://$host/");
-    $c->render( template => 'layouts/teacher' );
-    return $c->res->text;
-}
-
-# { layout => html } for one page per layout on $slug's host.
+# { page => html } for a page of each kind on $slug's host: the shell, the workflow layout, the storefront.
 sub pages ($slug) {
     my $host = "$slug.localhost";
     my %html;
     for my $page (
-        [ dashboard  => '/admin/brand' ],
-        [ default    => '/terms' ],
+        [ admin      => '/admin/brand' ],
+        [ terms      => '/terms' ],
         [ workflow   => '/user-creation' ],
         [ storefront => '/' ],
     ) {
@@ -78,18 +69,16 @@ sub pages ($slug) {
         $t->get_ok( $path => { Host => $host } )->status_is( 200, "$layout page $path on $host" );
         $html{$layout} = $t->tx->res->text;
     }
-    $html{teacher} = teacher_layout($host);
     return \%html;
 }
 
 sub platform_pages ($host) {
     my %html;
-    for my $page ( [ default => '/terms' ], [ storefront => '/' ] ) {
+    for my $page ( [ terms => '/terms' ], [ storefront => '/' ] ) {
         my ( $layout, $path ) = @$page;
         $t->get_ok( $path => { Host => $host } )->status_is( 200, "$layout page $path on $host" );
         $html{$layout} = $t->tx->res->text;
     }
-    $html{teacher} = teacher_layout($host);
     return \%html;
 }
 

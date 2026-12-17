@@ -6,7 +6,8 @@ use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
 use Test::Registry::Postgres;
-use Mojo::File qw( path tempfile );
+use Test::Registry::UtilityClasses qw( utility_classes );
+use Mojo::File qw( tempfile );
 use Mojo::Pg;
 use experimental 'signatures';
 
@@ -272,11 +273,9 @@ subtest 'no substring false positives' => sub {
 };
 
 subtest 'every section 13 class is caught' => sub {
-    my $css = path('public/css/app.css')->slurp;
-    my ($section) = $css =~ /^\s*13\. UTILITY CLASSES\b(.*?)^\s*14\. STATE CLASSES\b/ms;
-    my %class = map { $_ => 1 } $section =~ /^\.([A-Za-z0-9_-]+)/mg;
-    my @classes = sort keys %class;
-    cmp_ok scalar @classes, '>', 50, 'section 13 is found';
+    # Section 13 is gone from app.css; its classes are frozen as it listed them.
+    my @classes = sort( utility_classes() );
+    is scalar @classes, 85, 'section 13 had 85';
     edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome @classes">Hello</p>\n} );
     stops_naming( 'sp_south.sp-south/welcome', '(classes ' . join( ', ', @classes ) . ')' );
     edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome">Hello</p>\n} );

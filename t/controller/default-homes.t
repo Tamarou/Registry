@@ -647,8 +647,8 @@ subtest 'a platform parent lands on a family home that answers' => sub {
     is_deeply panel_urls($t), \@FAMILY_PANELS, 'with every family panel';
 };
 
-subtest "the dashboard layout's family link resolves the home" => sub {
-    # A family member's link in the dashboard layout goes where their home is, not to a literal /.
+subtest "the shell's brand link resolves a family member's home" => sub {
+    # A family member's brand link in the shell's bar goes where their home is, not to a literal /.
     my %cases = (
         'a platform parent' => [ 'localhost',       $member{parent}, '/tenant-storefront' ],
         "a tenant's parent" => [ "$slug.localhost", $parent_a,       '/' ],
@@ -658,9 +658,9 @@ subtest "the dashboard layout's family link resolves the home" => sub {
         my $c = app_as()->app->build_controller;
         $c->req->headers->host($host);
         $c->stash( current_user => { id => $user->id, name => $user->name, role => 'parent' } );
-        my $html = $c->render_to_string( template => 'layouts/dashboard' );
-        my $link = Mojo::DOM->new("$html")->at('.dashboard-nav-links a');
-        is $link && $link->attr('href'), $home, "$who: My home links $home";
+        my $html = $c->render_to_string( template => 'layouts/app' );
+        my $link = Mojo::DOM->new("$html")->at('.shell-bar a.shell-brand');
+        is $link && $link->attr('href'), $home, "$who: the brand links $home";
     }
 };
 
