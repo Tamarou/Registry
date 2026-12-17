@@ -386,6 +386,9 @@ interface:
 | `head` | content block | More `<head>`, after the stylesheets, the brand and the CSRF meta |
 | `javascript` | content block | Scripts at the end of `<body>` |
 
+A home's page shows no menu of its own: the bar already carries the viewer's
+home menu.
+
 The menu is `templates/layouts/_menu.html.ep`, which reads the `home_menu`
 helper. `public/js/components/nav-sheet.js` drives the sheet: it removes the
 server-rendered `open`, shows the Menu button, opens the sheet with
@@ -552,7 +555,7 @@ transition: background 0.3s ease, color 0.3s ease;
 4. **Screen Readers**: Use semantic HTML and ARIA labels where necessary
 
 ### Page Content Rules
-1. The layout prints the page `<h1>` from `title`. Do not repeat the title as a heading in the template.
+1. The workflow layout prints the page `<h1>` from `title`; do not repeat it in a step template. The shell (`layouts/app`) prints no heading, so a page in it prints its own `<h1>`, and leaves it out when it is asked for as an HTMX fragment to be embedded as a home panel.
 2. Body text and backgrounds come from tokens (`--text-primary`, `--bg-primary`, `--card-bg`). Never hard-code colors.
 3. Text colors on tinted surfaces use `--color-{success,danger,warning,info}-text`; links use `--color-link` / `--color-link-hover`; gradient text uses `--gradient-text`, gradient button fills use `--gradient-fill`. These meet AA in both themes.
 4. A bare `.card` (no `.card-header`/`.card-body`/`.card-footer`) gets padding automatically; siblings inside `.card` and `main` get flow spacing.
