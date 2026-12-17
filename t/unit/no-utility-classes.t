@@ -23,6 +23,15 @@ my @MOVED = (
       templates/platform-usage/index.html.ep
       templates/user-creation/index.html.ep
     ),
+
+    # admin/*
+    qw(
+      templates/admin/brand/index.html.ep
+      templates/admin/connections/index.html.ep
+      templates/admin/domains/_row.html.ep
+      templates/admin/domains/dns_instructions.html.ep
+      templates/admin/domains/index.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

@@ -41,11 +41,11 @@ authenticate_as( $t, $admin );
 my $host = { Host => "$slug.localhost" };
 
 # The two ways a page names its layout: `extends` (user-creation, through the
-# workflow layout) and `% layout` (the domains page, through the dashboard
+# workflow layout) and `% layout` (the domains page, through the shell,
 # layout). Each with a marker of its own body and of its layout's.
 my %page = (
     extends => { path => '/user-creation', body => qr/class="workflow-start\b/, layout => qr/data-layout="workflow"/ },
-    layout  => { path => '/admin/domains', body => qr{<h1>Custom Domains</h1>}, layout => qr/data-layout="dashboard"/ },
+    layout  => { path => '/admin/domains', body => qr{<h1>Custom Domains</h1>}, layout => qr/data-layout="app"/ },
 );
 
 sub get_page ( $path, %headers ) { $t->ua->get( $path => { %$host, %headers } ) }
