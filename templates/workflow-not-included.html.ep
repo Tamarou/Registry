@@ -6,5 +6,5 @@
     <h1><%= title %></h1>
     <p><%= $message %></p>
 
-    <a href="/" class="button">Return to Homepage</a>
+    <%= include 'errors/_home_link' %>
 </div>

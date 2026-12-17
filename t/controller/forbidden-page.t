@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 
 use Test::More;
 use Mojo::File qw( tempdir );
+use Mojo::JSON qw( decode_json );
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows authenticate_as );
@@ -186,6 +187,78 @@ subtest '403 survives removing old layouts' => sub {
     isnt $t->tx->res->code, 500, 'not a missing-layout 500';
     is_forbidden_page( $t, $home, 'staff on /offer-publishing without the old layouts' );
     $t->element_exists_not( $_, "no $_ from an old layout" ) for qw( nav.dashboard-nav .teacher-layout .landing-logo );
+};
+
+subtest 'htmx refusal is shown' => sub {
+    # htmx swaps no 4xx body by default, so a refused panel or button would show nothing. The shell's
+    # htmx config swaps a 403: the refusal fragment lands where the request's content would have.
+    my $t  = app_as($staff);
+    my $tx = $t->ua->get( '/offer-publishing' => { %HOST, 'HX-Request' => 'true' } );
+    is $tx->res->code, 403, 'HX-Request: 403';
+    is $tx->res->headers->header('HX-Refresh'), undef, 'no reload, which a refused panel on a page would repeat forever';
+
+    $t->get_ok( '/admin-dashboard' => \%HOST )->status_is(200);
+    my $meta = $t->tx->res->dom->at('head meta[name="htmx-config"]');
+    ok $meta, "the shell's head configures htmx" or return;
+    my $config  = decode_json( $meta->attr('content') );
+    my @handled = map { $_->{code} } $config->{responseHandling}->@*;
+    my ($swap)  = grep { $_->{code} eq '403' } $config->{responseHandling}->@*;
+    ok $swap && $swap->{swap}, 'a 403 is swapped in';
+    ok $swap && $swap->{error}, 'and still raised as an error';
+    my %at = map { $handled[$_] => $_ } 0 .. $#handled;
+    ok defined $at{'[45]..'} && $at{403} < $at{'[45]..'}, 'ahead of the rule that swaps no other 4xx or 5xx';
+    is_deeply [ grep { $_ ne '403' } @handled ], [ '204', '[23]..', '[45]..' ], "htmx's other rules are kept";
+};
+
+# The app with the database failing for a request that sets fp.db_down: its lookups die from then on.
+sub app_db_down ($user) {
+    my $t   = app_as($user);
+    my $app = $t->app;
+    my $dao = $app->renderer->get_helper('dao');
+    $app->helper( dao => sub ( $c, @args ) {
+        die "the database is down\n" if $c->stash('fp.db_down');
+        return $c->$dao(@args);
+    } );
+    $app->routes->get('/fp-down/:then')->to( cb => sub ($c) {
+        $c->stash( 'fp.db_down' => 1 );
+        return $c->render_forbidden if $c->param('then') eq 'forbidden';
+        return $c->render_not_included if $c->param('then') eq 'not-included';
+        return $c->reply->not_found;
+    } );
+    unshift $app->routes->children->@*, pop $app->routes->children->@*;
+    return $t;
+}
+
+subtest 'the 403 page survives a failing home lookup' => sub {
+    my $t = app_db_down($staff);
+    $t->get_ok( '/fp-down/forbidden' => \%HOST )->status_is( 403, 'still the 403' )
+      ->element_exists( 'main.shell-main [data-refusal] h1', 'the 403 page, not an error page' )
+      ->element_exists( 'main.shell-main [data-refusal] a.btn.btn-primary[href="/"]', 'its link home falls back to /' );
+};
+
+subtest 'error pages link home as the 403 page does' => sub {
+    my $t    = app_as($staff);
+    my $home = home_url_of( $t, $staff, 'fp_tenant', 'fp_tenant.localhost' );
+    isnt $home, '/', "staff have a home of their own ($home)";
+
+    $t->get_ok( '/attendance-check' => \%HOST )->status_is( 404, 'a background workflow is not found' )
+      ->element_exists( 'main.shell-main .error-page h1', 'the not-found page' )
+      ->element_exists( qq{main.shell-main .error-page a.btn.btn-primary[href="$home"]}, "linking the staff home, $home" )
+      ->element_exists_not( 'a.button', 'no unstyled button link' );
+
+    my $tdb = Registry::DAO->new( url => $test_db->uri, schema => 'fp_tenant' )->db;
+    $tdb->update( 'workflows', { disabled_at => \'now()' }, { slug => 'program-setup' } );
+    $t->get_ok( '/program-setup' => \%HOST )->status_is( 403, 'a disabled copy is not included' )
+      ->element_exists( 'main.shell-main .error-page h1', 'the not-included page' )
+      ->element_exists( qq{main.shell-main .error-page a.btn.btn-primary[href="$home"]}, "linking the staff home, $home" )
+      ->element_exists_not( 'a.button', 'no unstyled button link' );
+    $tdb->update( 'workflows', { disabled_at => undef }, { slug => 'program-setup' } );
+
+    my $down = app_db_down($staff);
+    for my $then (qw( not-found not-included )) {
+        $down->get_ok( "/fp-down/$then" => \%HOST )
+          ->element_exists( 'main.shell-main .error-page a.btn.btn-primary[href="/"]', "$then: a failing home lookup links /" );
+    }
 };
 
 subtest '403 carries the host brand' => sub {

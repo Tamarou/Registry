@@ -1,0 +1,7 @@
+%# ABOUTME: The way out of an error or refusal page: a button to the viewer's home (home_url), or / when that lookup fails.
+%# ABOUTME: errors/forbidden, workflow-not-included and not_found include it, so each survives a database that is down.
+% my $home = eval { home_url } // do {
+%     app->log->error("The error page's home lookup failed: $@");
+%     '/';
+% };
+<a class="btn btn-primary" href="<%= $home %>">Go to your home page</a>

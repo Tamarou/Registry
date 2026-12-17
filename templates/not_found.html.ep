@@ -10,5 +10,5 @@
     <p>That page does not exist. It may have been a link that has since
     changed, or a registration that has already been completed.</p>
 
-    <a href="/" class="button">Return to Homepage</a>
+    <%= include 'errors/_home_link' %>
 </div>

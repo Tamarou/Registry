@@ -899,7 +899,9 @@ class Registry :isa(Mojolicious) {
         # The refusal every guard renders for a requester it does not admit:
         # 403, as JSON to a JSON or XHR client, otherwise the 403 page
         # (errors/forbidden) in the shell, or alone to an htmx request, which
-        # already sits in a page. None of a refused page's own choices (layout,
+        # already sits in a page and swaps it in where the request's content
+        # would have gone (layouts/app's htmx-config swaps a 403); no reload,
+        # which a refused panel would repeat. None of a refused page's own choices (layout,
         # title, content blocks) reach it. 403 rather than 404 on the
         # platform's screens too: hiding a route from a signed-in tenant admin
         # buys nothing, since they can read the same refusal from the status
