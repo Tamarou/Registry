@@ -71,7 +71,7 @@
         % }
 
         % if ($b->{pending_request}) {
-        <p>Your <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
+        <p>A <%= $b->{pending_request} eq 'refund' ? 'drop' : 'transfer' %> request is waiting for the tenant's decision.</p>
         % } elsif ($b->{state} eq 'active' && !$student) {
         <p>
             <a class="btn btn-outline btn-sm" href="/entitlement-change?entitlement_id=<%= $b->{entitlement_id} %>">Transfer</a>
