@@ -15,9 +15,12 @@ BEGIN;
 --   names a layout: `layout 'dashboard'`, `layout "teacher"`, `layout('default')`,
 --     `layout => 'default'`, or `extends 'layouts/dashboard'`; or
 --   uses a class: a whole token of a class attribute (`class="..."`,
---     `class='...'`, a tag helper's `class => '...'`, `className = '...'`) or
---     of a `classList.add/remove/toggle/replace(...)` call names one of
---     section 13's classes, listed below as the section has them.
+--     `class='...'`, unquoted `class=...`, a tag helper's `class => '...'`,
+--     `className = '...'` or `className += '...'`) or of a
+--     `classList.add/remove/toggle/replace(...)` call names one of section
+--     13's classes, listed below as the section has them. A quoted attribute
+--     runs past quotes inside its `<% ... %>` tags
+--     (`class="<%= $x ? "d-none" : "" %>"`).
 --
 -- Template->refresh_tenant_copies moves a tenant copy only when its import
 -- stamp matches its content, and import_from_file leaves a row whose stamp
@@ -47,7 +50,7 @@ DECLARE
     layout_re CONSTANT text :=
         $re$\mlayout\s*(?:=>\s*|\(\s*)?['"](?:layouts/)?(dashboard|default|teacher)['"]|\mextends\s*(?:\(\s*)?['"]layouts/(dashboard|default|teacher)['"]$re$;
     class_re  CONSTANT text :=
-        $re$\mclass(?:Name)?\s*=>?\s*(?:"([^"]*)"|'([^']*)')|\mclassList\.(?:add|remove|toggle|replace)\s*\(([^)]*)\)$re$;
+        $re$\mclass(?:Name)?\s*\+?=>?\s*(?:"((?:<%(?:[^%]|%[^>])*%>|[^"])*)"|'((?:<%(?:[^%]|%[^>])*%>|[^'])*)'|([^\s"'>]+))|\mclassList\.(?:add|remove|toggle|replace)\s*\(([^)]*)\)$re$;
     classes   CONSTANT text[] := ARRAY[
         'd-none', 'd-block', 'd-inline', 'd-inline-block', 'd-flex', 'd-inline-flex', 'd-grid',
         'flex-row', 'flex-column', 'flex-wrap', 'flex-nowrap',
@@ -64,9 +67,10 @@ DECLARE
         'bg-primary', 'bg-secondary', 'bg-success', 'bg-danger', 'bg-warning', 'bg-info', 'bg-light', 'bg-white',
         'sr-only'
     ];
-    s      name;
-    hit    record;
-    edited text[] := '{}';
+    s       name;
+    hit     record;
+    stamped int;
+    edited  text[] := '{}';
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -75,7 +79,7 @@ BEGIN
     LOOP
         CONTINUE WHEN to_regclass(format('%I.templates', s)) IS NULL;
         FOR hit IN EXECUTE format($f$
-            SELECT t.name,
+            SELECT t.name, t.content,
                    CASE WHEN $3 THEN t.metadata->>'imported_sha256' IS NOT NULL
                         ELSE r.content IS DISTINCT FROM t.content END AS edited,
                    concat_ws('; ',
@@ -87,7 +91,7 @@ BEGIN
              CROSS JOIN LATERAL (
                    SELECT array_agg(DISTINCT tok ORDER BY tok) AS classes
                      FROM regexp_matches(t.content, $2, 'g') m,
-                          regexp_split_to_table(concat_ws(' ', m[1], m[2], m[3]), '[^A-Za-z0-9_-]+') tok
+                          regexp_split_to_table(concat_ws(' ', m[1], m[2], m[3], m[4]), '[^A-Za-z0-9_-]+') tok
                     WHERE tok = ANY ($4)
                    ) used
              WHERE t.metadata->>'imported_sha256' IS DISTINCT FROM encode(sha256(convert_to(t.content, 'UTF8')), 'hex')
@@ -102,12 +106,20 @@ BEGIN
             ELSIF s = 'registry' THEN
                 CONTINUE;
             ELSE
+                -- Only the content read above, which equals registry's: an edit committed since
+                -- then is the tenant's, and a stamp would have the refresh overwrite it.
                 EXECUTE format($f$
                     UPDATE %I.templates
                        SET metadata = coalesce(metadata, '{}')
                                       || jsonb_build_object('imported_sha256', encode(sha256(convert_to(content, 'UTF8')), 'hex'))
-                     WHERE name = $1
-                $f$, s) USING hit.name;
+                     WHERE name = $1 AND content = $2
+                $f$, s) USING hit.name, hit.content;
+                GET DIAGNOSTICS stamped = ROW_COUNT;
+                IF stamped = 0 THEN
+                    RAISE NOTICE 'shell-precheck: %.% changed while the deploy read it; left it unstamped, as an edit',
+                        s, hit.name;
+                    CONTINUE;
+                END IF;
                 RAISE NOTICE 'shell-precheck: %.% uses % and equals registry''s; stamped it, so the refresh moves it onto the shell',
                     s, hit.name, hit.uses;
             END IF;

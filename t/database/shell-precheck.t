@@ -9,6 +9,7 @@ use Test::Registry::Postgres;
 use Test::Registry::UtilityClasses qw( utility_classes );
 use Mojo::File qw( tempfile );
 use Mojo::Pg;
+use POSIX ();
 use Registry::DAO::Template;
 use experimental 'signatures';
 
@@ -286,6 +287,20 @@ subtest 'catches layout spelling variants' => sub {
     edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n<ul class="message-list compact"></ul>\n} );
 };
 
+subtest 'catches class spelling variants' => sub {
+    for my $variant (
+        [ qq{<p class="<%= \$hidden ? "d-none" : "" %> card">Hi</p>\n}       => 'd-none' ],
+        [ qq{<p class='lead <%= \$x ? 'mb-4' : '' %>'>Hi</p>\n}              => 'mb-4' ],
+        [ qq{<p class=sr-only>Hi</p>\n}                                       => 'sr-only' ],
+        [ qq{<script>el.className += ' text-center';</script>\n}             => 'text-center' ],
+    ) {
+        my ( $line, $class ) = @$variant;
+        edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n$line} );
+        subtest $line =~ s/\n//r => sub { stops_naming( 'sp_east.messages/index', "(classes $class)" ) };
+    }
+    edit_template( 'sp_east', 'messages/index', qq{% extends 'layouts/workflow';\n<ul class="message-list compact"></ul>\n} );
+};
+
 subtest 'no substring false positives' => sub {
     edit_template( 'sp_east', 'messages/index', <<~'EP' );
         % extends 'layouts/workflow';
@@ -321,6 +336,8 @@ subtest 'names every offending row' => sub {
     edit_template( 'sp_south', 'sp-south/welcome', qq{% extends 'layouts/workflow';\n<p class="welcome d-none">Hello</p>\n} );
     $db->query( q{UPDATE sp_east.templates SET content = ?, metadata = '{"imported_sha256": "stale"}' WHERE name = 'teacher/attendance'},
         qq{% layout 'teacher';\n<div class="attendance-list mt-2">ours</div>\n} );
+    # An unedited, unstamped copy alongside them, which a deploy that went through would stamp.
+    set_metadata( 'sp_south', 'messages/index', undef );
     my $snap = snapshot();
     my ( $dok, $dout ) = deploy();
     ok !$dok, 'stops the deploy';
@@ -334,9 +351,12 @@ subtest 'names every offending row' => sub {
         'and no unedited copy or skipped edit';
     ok !deployed(), 'the change is not recorded';
     is_deeply snapshot(), $snap, 'no row changed in any schema';
+    is $db->query(q{SELECT metadata FROM sp_south.templates WHERE name = 'messages/index'})->array->[0], undef,
+        'the unedited copy is still unstamped after the raise';
 };
 
 subtest 'restored copies deploy' => sub {
+    restore_template( 'sp_south', 'messages/index' );
     restore_template( 'registry', 'teacher/attendance' );
     restore_template( 'sp_north', 'admin-dashboard/dashboard-overview' );
     restore_template( 'sp_east',  'teacher/attendance' );
@@ -347,6 +367,44 @@ subtest 'restored copies deploy' => sub {
     ok deployed(), 'and the change is recorded';
     my ( $vok, $vout ) = sqitch_captured( 'verify', '-t', $pg->uri, '--from', $CHANGE, '--to', $CHANGE );
     ok $vok, 'which verifies' or diag $vout;
+};
+
+subtest 'a copy edited while the deploy reads it is not stamped' => sub {
+    # The edit holds its row while the deploy reads the copy as unedited, then commits before the
+    # deploy's stamp: the stamp must not land on the edit, which the refresh would then overwrite.
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'from before the change' or diag $rout;
+    set_metadata( 'sp_south', 'teacher/attendance', undef );
+    my $edit = Mojo::Pg->new( $pg->uri )->db;
+    my $tx   = $edit->begin;
+    my $ours = qq{% layout 'teacher';\n<div class="attendance-list">edited during the deploy</div>\n};
+    $edit->query( q{UPDATE sp_south.templates SET content = ? WHERE name = 'teacher/attendance'}, $ours );
+
+    my $pid = fork // die "fork: $!";
+    unless ($pid) {
+        my ($ok) = deploy();
+        POSIX::_exit( $ok ? 0 : 1 );
+    }
+    # Until the deploy waits on the edit's row lock.
+    my $edit_pid = $edit->query('SELECT pg_backend_pid()')->array->[0];
+    my $waiting;
+    for ( 1 .. 600 ) {
+        $waiting = $db->query( q{SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))}, $edit_pid )
+            ->array->[0];
+        last if $waiting;
+        select undef, undef, undef, 0.1;
+    }
+    ok $waiting, 'the deploy read the copy and waits to stamp it';
+    $tx->commit;
+    waitpid $pid, 0;
+    is $?, 0, 'the deploy goes through';
+
+    my $row = $db->query( q{SELECT content, metadata->>'imported_sha256' AS stamp,
+                                   encode(sha256(convert_to(content, 'UTF8')), 'hex') AS sha
+                              FROM sp_south.templates WHERE name = 'teacher/attendance'} )->hash;
+    is $row->{content}, $ours, 'the edit stands';
+    isnt $row->{stamp} // '', $row->{sha}, 'and is not stamped as unedited';
+    restore_template( 'sp_south', 'teacher/attendance' );
 };
 
 done_testing;
