@@ -1,6 +1,9 @@
-% layout 'dashboard';
+%# ABOUTME: An event's register: the class, its roster, and a present/absent mark per child, saved in one POST.
+%# ABOUTME: The teacher of the class and the tenant's admins reach it, from today's events on the admin and staff home.
+% layout 'app';
 % title 'Take Attendance';
-% stash active_nav => 'teacher';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <div class="card-header">

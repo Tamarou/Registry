@@ -46,6 +46,11 @@ my @MOVED = (
       templates/admin-dashboard/todays_events.html.ep
       templates/admin-dashboard/waitlist_management.html.ep
     ),
+
+    # teacher/*
+    qw(
+      templates/teacher/attendance.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

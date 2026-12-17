@@ -104,6 +104,7 @@ subtest 'Amara can view attendance page for an event' => sub {
     $t->get_ok("/teacher/attendance/$day")
       ->status_is(200)
       ->content_like(qr/Class Session|Attendance/, 'Attendance page rendered')
+      ->element_exists('body[data-layout="app"] a.shell-brand[href="/admin-dashboard"]', 'in the shell, its brand linking her home')
       ->element_count_is('[data-entitlement-id]', 2, 'one row for each child holding a place');
 };
 
