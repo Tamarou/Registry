@@ -1,7 +1,9 @@
 %# ABOUTME: Email verification result page showing success or failure.
 %# ABOUTME: Checks verified stash variable to display the appropriate message.
-% layout 'default';
+% layout 'app';
 % title 'Email Verification';
+
+<h1><%= title %></h1>
 
 <div class="card">
     % if (stash('verified')) {

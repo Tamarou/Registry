@@ -1,7 +1,9 @@
 %# ABOUTME: Confirmation page shown after a magic link login request.
 %# ABOUTME: Displays the same message regardless of whether the email matched a user.
-% layout 'default';
+% layout 'app';
 % title 'Check Your Email';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>">

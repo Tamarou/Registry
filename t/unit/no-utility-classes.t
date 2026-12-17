@@ -73,6 +73,16 @@ my @MOVED = (
       templates/waitlist/offer.html.ep
       templates/waitlist/parent_status.html.ep
     ),
+
+    # auth/*
+    qw(
+      templates/auth/login.html.ep
+      templates/auth/magic-link-confirm.html.ep
+      templates/auth/magic-link-error.html.ep
+      templates/auth/magic-link-sent.html.ep
+      templates/auth/register-passkey.html.ep
+      templates/auth/verify-email.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

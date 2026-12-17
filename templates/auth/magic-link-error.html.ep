@@ -1,7 +1,9 @@
 %# ABOUTME: Error page for invalid, expired, or already-used magic links.
 %# ABOUTME: Displays the specific error message from the controller stash.
-% layout 'default';
+% layout 'app';
 % title 'Invalid Link';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <p><%= stash('error') // 'This link is invalid or has expired.' %></p>

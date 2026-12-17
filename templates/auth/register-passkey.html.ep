@@ -1,10 +1,11 @@
 %# ABOUTME: Passkey registration page with WebAuthn JavaScript for credential creation.
 %# ABOUTME: Requires an authenticated session to register a new passkey.
-% layout 'default';
-% title 'Register Passkey';
+% layout 'app';
+% title 'Register a Passkey';
+
+<h1><%= title %></h1>
 
 <div class="card">
-    <h2>Register a Passkey</h2>
     <p>Passkeys let you sign in securely without a password, using your
        device's built-in authentication (fingerprint, face, PIN).</p>
 

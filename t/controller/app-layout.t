@@ -254,6 +254,27 @@ subtest 'anonymous gets no menu' => sub {
     $t->content_unlike( qr/>\s*Menu\s*</, 'no Menu anywhere' );
 };
 
+subtest 'failed sign-in on the shell' => sub {
+    my $t = Test::Registry::Mojo->new($app);
+    $t->ua->max_redirects(0);
+    my %h = ( Host => $HOST{tenant} );
+    $t->get_ok( '/auth/login' => \%h )->status_is(200)
+      ->element_exists( 'body[data-layout="app"] .shell > main.shell-main form[action="/auth/magic/request"]',
+          'the sign-in page is on the shell' )
+      ->text_is( 'main h1', 'Sign In', 'naming itself' );
+
+    # Sign-in is passwordless: the wrong credential is a link that is no link. A failure is
+    # answered with the page saying so (200, not a redirect), as sign-in-lands-on-home.t pins.
+    $t->post_ok( '/auth/magic/not-a-real-token/complete' => \%h )->status_is( 200, 'the failure keeps its status' )
+      ->header_is( Location => undef, 'and is not redirected' )
+      ->element_exists( 'body[data-layout="app"] .shell > main.shell-main', 'the failure renders on the shell' )
+      ->content_like( qr/This link is invalid/, 'saying the link is invalid' )
+      ->element_exists( 'header.shell-bar a.shell-link[href="/auth/login"]', 'the bar offers Sign in' )
+      ->element_exists_not( '.shell-menu-button', 'no Menu button' )
+      ->element_exists_not( '#shell-sheet', 'no sheet' )
+      ->element_exists_not( '[data-menu-entry]', 'no menu entries' );
+};
+
 subtest 'one aria-current' => sub {
     my $t = probe( client(), '/program-setup', user => $on_tenant{admin} );
     is $t->tx->res->dom->find('[aria-current="page"]')->size, 1, 'one entry is current on its own page';

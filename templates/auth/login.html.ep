@@ -1,7 +1,9 @@
 %# ABOUTME: Login page: a magic link by email, or a passkey where the browser supports them.
 %# ABOUTME: Posts to /auth/magic/request; the passkey button signs in through /auth/webauthn/auth/* and follows its redirect.
-% layout 'default';
+% layout 'app';
 % title 'Sign In';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <p>Enter your email address and we will send you a magic link to sign in.</p>
