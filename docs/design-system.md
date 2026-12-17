@@ -387,8 +387,8 @@ interface:
 | `javascript` | content block | Scripts at the end of `<body>` |
 
 A home's page shows no menu of its own: the bar already carries the viewer's
-home menu. Nor does any other page carry a nav or brand bar of its own (the
-storefronts' `.landing-nav`, the platform pages' nav): a link it would hold
+home menu. Nor does any other page carry a nav or brand bar of its own (a
+storefront's fixed nav, a list of platform pages): a link it would hold
 belongs in a home's menu or on a home panel.
 
 The error pages render in the shell too, so its lookups (the viewer's home,
@@ -568,7 +568,7 @@ transition: background 0.3s ease, color 0.3s ease;
 3. Text colors on tinted surfaces use `--color-{success,danger,warning,info}-text`; links use `--color-link` / `--color-link-hover`; gradient text uses `--gradient-text`, gradient button fills use `--gradient-fill`. These meet AA in both themes.
 4. A bare `.card` (no `.card-header`/`.card-body`/`.card-footer`) gets padding automatically; siblings inside `.card` and `main` get flow spacing.
 5. `.form-group > label` and its direct input/select/textarea are styled; use `.form-actions` for button rows and `.form-help` for hints.
-6. Dashboard-layout pages use the section 17 classes in `app.css` (`stat-card`, `dashboard-card`, `admin-table`, `item-list`, `status-pill`, `empty-state`, ...). Tailwind-style utility classes do not exist here.
+6. Pages use the section 17 classes in `app.css` (`stat-card`, `dashboard-card`, `admin-table`, `item-list`, `status-pill`, `empty-state`, ...). Tailwind-style utility classes do not exist here.
 7. `t/playwright/ui-walkthrough.spec.js` checks contrast (AA), phone overflow, focus outlines and theme-before-paint for every page in both themes at 375x812 and 1280x800. Add new pages to its list.
 
 ### Responsive Design Patterns
@@ -624,11 +624,13 @@ transition: background 0.3s ease, color 0.3s ease;
 ```
 
 ### Theme Toggle Implementation
-`/public/js/theme.js` is loaded by every layout as a blocking script in `<head>`, before the stylesheets. It sets `data-theme` on `<html>` before first paint (no flash): the saved `localStorage` `theme` if there is one, otherwise `prefers-color-scheme`, with light as the fallback only when JS or `matchMedia` is unavailable. It follows system changes while no choice is saved, and defines `toggleTheme()`, which saves the choice. Never put `data-theme` on `<body>`.
+`/public/js/theme.js` is loaded by the shell (`layouts/app`, which every page renders in) as a blocking script in `<head>`, before the stylesheets. It sets `data-theme` on `<html>` before first paint (no flash): the saved `localStorage` `theme` if there is one, otherwise `prefers-color-scheme`, with light as the fallback only when JS or `matchMedia` is unavailable. It follows system changes while no choice is saved, and defines `toggleTheme()`, which saves the choice. Never put `data-theme` on `<body>`.
+
+The shell carries no toggle button, so a viewer's theme follows the system
+until a page calls `toggleTheme()`.
 
 ```html
 <script src="/js/theme.js"></script>
-<button class="theme-toggle" onclick="toggleTheme()">Toggle theme</button>
 ```
 
 ## 10. Design Tokens Summary
@@ -656,7 +658,7 @@ The Registry design system is consolidated into two CSS files:
 
 ### File Import Order
 ```html
-<!-- The default layout loads these automatically -->
+<!-- The shell (layouts/app) loads these on every page -->
 <link rel="stylesheet" href="/css/theme.css">
 <link rel="stylesheet" href="/css/app.css">
 ```
@@ -676,13 +678,14 @@ The Registry design system is consolidated into two CSS files:
 
 #### `/public/css/app.css`
 - Layout containers (`.container`, `.container-sm`, `.container-md`, `.container-lg`)
-- Landing page components (`.landing-page`, `.landing-hero`, `.landing-nav`, `.landing-features`, `.landing-feature-card`)
+- Landing page components (`.landing-page`, `.landing-hero`, `.landing-features`, `.landing-feature-card`)
 - Buttons (`.btn`, `.landing-cta-button`, `[data-variant]` buttons)
 - Cards (`.card`, `.landing-feature-card`)
 - Forms (inputs, selects, textareas, labels, help text)
 - Workflow components (`[data-component="workflow-*"]`)
-- Teacher layout (`.teacher-layout`)
-- Utility classes (display, flex, text, spacing, background, border)
+- State classes scripts toggle (`.hidden`, `.loading`, `.error`, `.success`)
+- Admin, teacher and parent page components (section 17)
+- The page shell (section 18)
 - Responsive breakpoints (mobile, tablet, desktop)
 
 ### Key Rule: Never Use Tailwind Classes
@@ -950,94 +953,13 @@ section[data-component="workflow-content"] select {
 
 ## 15. Utility Classes
 
-### Display Utilities
-```css
-.d-none { display: none; }
-.d-block { display: block; }
-.d-inline { display: inline; }
-.d-inline-block { display: inline-block; }
-.d-flex { display: flex; }
-.d-inline-flex { display: inline-flex; }
-.d-grid { display: grid; }
-```
-
-### Flexbox Utilities
-```css
-/* Flex Direction */
-.flex-row { flex-direction: row; }
-.flex-column { flex-direction: column; }
-.flex-wrap { flex-wrap: wrap; }
-.flex-nowrap { flex-wrap: nowrap; }
-
-/* Justify Content */
-.justify-start { justify-content: flex-start; }
-.justify-center { justify-content: center; }
-.justify-end { justify-content: flex-end; }
-.justify-between { justify-content: space-between; }
-.justify-around { justify-content: space-around; }
-.justify-evenly { justify-content: space-evenly; }
-
-/* Align Items */
-.items-start { align-items: flex-start; }
-.items-center { align-items: center; }
-.items-end { align-items: flex-end; }
-.items-baseline { align-items: baseline; }
-.items-stretch { align-items: stretch; }
-```
-
-### Spacing Utilities
-```css
-/* Padding */
-.p-0 { padding: var(--space-0); }
-.p-1 { padding: var(--space-1); }
-.p-2 { padding: var(--space-2); }
-.p-4 { padding: var(--space-4); }
-.p-6 { padding: var(--space-6); }
-.p-8 { padding: var(--space-8); }
-
-/* Margin */
-.m-0 { margin: var(--space-0); }
-.m-2 { margin: var(--space-2); }
-.m-4 { margin: var(--space-4); }
-.m-6 { margin: var(--space-6); }
-.m-8 { margin: var(--space-8); }
-
-/* Directional margin/padding available: .mt-*, .mb-*, .ml-*, .mr-* */
-```
-
-### Text Utilities
-```css
-/* Text Color */
-.text-primary { color: var(--text-primary); }
-.text-secondary { color: var(--text-secondary); }
-.text-success { color: var(--color-success); }
-.text-danger { color: var(--color-danger); }
-.text-warning { color: var(--color-warning); }
-.text-info { color: var(--color-info); }
-.text-muted { color: var(--text-secondary); opacity: 0.7; }
-
-/* Font Weight */
-.font-normal { font-weight: var(--font-weight-normal); }
-.font-medium { font-weight: var(--font-weight-medium); }
-.font-semibold { font-weight: var(--font-weight-semibold); }
-.font-bold { font-weight: var(--font-weight-bold); }
-```
-
-### Accessibility Utilities
-```css
-/* Screen reader only */
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-```
+There are none. `app.css` has no display, flex, spacing, text-colour or
+background helpers (`.d-flex`, `.mt-4`, `.text-center`, `.bg-light`, ...):
+pages style through the components above, the section 17 classes and the
+shell. A state class a script toggles (`.hidden`, `.loading`, `.error`,
+`.success`) lives in `app.css` section 14, and `.sr-only` in `theme.css`.
+`t/unit/no-utility-classes.t` fails a template that uses one of the removed
+helpers, or a script that toggles a class `app.css` does not define.
 
 ## 16. Web Components
 
