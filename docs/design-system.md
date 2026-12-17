@@ -387,7 +387,15 @@ interface:
 | `javascript` | content block | Scripts at the end of `<body>` |
 
 A home's page shows no menu of its own: the bar already carries the viewer's
-home menu.
+home menu. Nor does any other page carry a nav or brand bar of its own (the
+storefronts' `.landing-nav`, the platform pages' nav): a link it would hold
+belongs in a home's menu or on a home panel.
+
+The error pages render in the shell too, so its lookups (the viewer's home,
+the menu, the host's tenant) fail soft: each failure is logged and the bar
+falls back to `/`, no menu and the platform's host, and the brand to the
+tenant's or the platform's name. A request whose database errors still gets
+its 500 page in the shell.
 
 The menu is `templates/layouts/_menu.html.ep`, which reads the `home_menu`
 helper. `public/js/components/nav-sheet.js` drives the sheet: it removes the
