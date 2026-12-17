@@ -15,7 +15,6 @@
     % unless ( stash '_htmx_fragment' ) {
     <h1><%= title %></h1>
     % }
-    %= include 'platform/_nav'
 
     % if (my $error = stash('error')) {
         <div class="alert alert-error" role="alert" id="settings-error"><%= $error %></div>

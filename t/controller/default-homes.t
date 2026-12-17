@@ -150,9 +150,9 @@ subtest 'each embedded panel answers 200 as a fragment' => sub {
         $t->get_ok( $url => { 'HX-Request' => 'true' } )->status_is( 200, "$url answers" )
           ->element_exists( '[data-platform-page]', "$url: the page's body" )
           ->content_unlike( qr/<html|<head/i, "$url: without the layout" )
-          ->element_exists_not( '#platform-nav', "$url: without a second nav inside the home" );
+          ->element_exists_not( '.shell-bar', "$url: without a second bar inside the home" );
     }
-    $t->get_ok('/platform-tenants')->status_is(200)->element_exists( '#platform-nav', 'the full page keeps its nav' );
+    $t->get_ok('/platform-tenants')->status_is(200)->element_exists( 'header.shell-bar', 'the full page is on the shell' );
 };
 
 subtest 'platform menu sweep leaves no runs' => sub {

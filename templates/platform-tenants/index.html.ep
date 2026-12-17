@@ -12,7 +12,6 @@
     % unless ( stash '_htmx_fragment' ) {
     <h1><%= title %></h1>
     % }
-    %= include 'platform/_nav'
 
     % my @fleet = @{ stash('fleet') || [] };
     % my @unhealthy = grep { !$_->{healthy} } @fleet;

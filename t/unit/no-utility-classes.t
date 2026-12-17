@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Each template moved onto the shell (@MOVED) renders in layouts/app or layouts/workflow and uses no app.css section 13 class.
-# ABOUTME: Section 13's classes are read from app.css itself, from its heading to section 14's, so the list cannot drift from the CSS.
+# ABOUTME: Section 13 is read from app.css itself, so the list cannot drift; and no deleted platform/* template is still named.
 use 5.42.0;
 use warnings;
 use Test::More;
@@ -91,6 +91,20 @@ my @MOVED = (
     ),
 );
 
+# The platform/* templates no route or render reaches any more, deleted: the five
+# screens became page workflows (templates/platform-*/index) in PR 3, and the
+# screens' own nav went when they moved onto the shell, whose menu is the
+# platform home's.
+my @DELETED_PLATFORM = qw( platform/_nav platform/revenue platform/runbook platform/settings
+  platform/tenants platform/usage );
+
+# Each place $text names template $name: the name not inside a longer path or
+# word, so the route /platform/revenue is not the template platform/revenue.
+sub template_references ( $text, $name ) {
+    my @lines = split /\n/, $text;
+    return grep { $lines[$_] =~ m{(?<![\w/.-])\Q$name\E(?![\w-])} } 0 .. $#lines;
+}
+
 # The layouts a moved template may name.
 my %SHELL = map { $_ => 1 } qw( app workflow );
 
@@ -159,6 +173,29 @@ subtest 'stale moved entries fail' => sub {
     my @problems = moved_problems( 'templates/no-such-page/index.html.ep', $classes );
     is scalar @problems, 1, 'a missing file is a problem';
     like $problems[0], qr/no such file/, 'named as missing';
+};
+
+subtest 'no deleted platform template is referenced' => sub {
+    is_deeply [ template_references( qq{x\n%= include 'platform/_nav'\n}, 'platform/_nav' ) ], [1],
+      'an include names it';
+    is_deeply [ template_references( qq{render( template => "platform/usage" )}, 'platform/usage' ) ], [0],
+      'a render names it';
+    is_deeply [ template_references( qq{\$r->get('/platform/usage')}, 'platform/usage' ) ], [],
+      'a route path is not the template';
+    is_deeply [ template_references( qq{'platform/usage-limits' 'platform/usages'}, 'platform/usage' ) ], [],
+      'nor is a longer name';
+
+    my @sources = grep {/\.(?:pm|pl|ep|ya?ml)\z/}
+      map { path($_)->list_tree->map('to_string')->each } qw( lib templates workflows );
+    cmp_ok scalar @sources, '>', 100, 'the sources are found';
+    for my $name (@DELETED_PLATFORM) {
+        ok !-e "templates/$name.html.ep", "templates/$name.html.ep is deleted";
+        my @named = map {
+            my $file = $_;
+            map { "$file:" . ( $_ + 1 ) } template_references( path($file)->slurp('UTF-8'), $name )
+        } @sources;
+        is_deeply \@named, [], "nothing names $name" or diag join "\n", @named;
+    }
 };
 
 subtest 'every moved template uses the shell' => sub {
