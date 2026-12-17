@@ -84,8 +84,8 @@ test.describe('Jordan admin dashboard journey', () => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Dashboard renders with navigation
-    await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
+    // Dashboard renders in the shell, under its bar
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
     await expect(registryPage).toHaveTitle(/Admin Dashboard/);
   });
 
@@ -93,36 +93,51 @@ test.describe('Jordan admin dashboard journey', () => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Check nav links exist
-    const nav = registryPage.locator('nav.dashboard-nav');
-    await expect(nav.locator('a[href="/program-creation"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/templates"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/domains"]')).toBeVisible();
-    await expect(nav.locator('a[href="/teacher/"]')).toBeVisible();
+    // The bar carries his home's menu; the Settings panel reaches the admin
+    // pages no menu entry fronts.
+    // (From 768px a group is a closed dropdown, so its links are in the page but not shown.)
+    const menu = registryPage.locator('nav[aria-label="Main"]');
+    await expect(menu.locator('a[data-menu-entry="user-creation"]')).toHaveCount(1);
+    await expect(menu.locator('a[data-menu-entry="offer-publishing"]')).toHaveCount(1);
+    const settings = registryPage.locator('#home-settings');
+    await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/brand"]')).toBeVisible();
     await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
-  test('Jordan can navigate to program creation', async ({ registryPage, testDB }, testInfo) => {
+  test('Jordan can navigate to people from the menu', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Click program creation link
-    await registryPage.locator('nav.dashboard-nav a[href="/program-creation"]').click();
+    // Open the menu's group (a dropdown from 768px) and follow its entry
+    const menu = registryPage.getByRole('navigation', { name: 'Main' });
+    await menu.locator('summary', { hasText: 'Platform tenant' }).click();
+    await menu.getByRole('link', { name: 'People' }).click();
     await registryPage.waitForLoadState('networkidle');
 
-    // Should be on the program creation page
-    await expect(registryPage).toHaveURL(/program-creation/);
-    await captureScreens(registryPage, 'program-creation/program-type-selection', testInfo);
+    await expect(registryPage).toHaveURL(/\/user-creation$/);
+    await captureScreens(registryPage, 'user-creation/index', testInfo);
   });
 
-  test('Jordan can navigate to template editor', async ({ registryPage, testDB }, testInfo) => {
+  test('Jordan can navigate to domains from Settings', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    await registryPage.locator('nav.dashboard-nav a[href="/admin/templates"]').click();
+    await registryPage.locator('#home-settings a[href="/admin/domains"]').click();
     await registryPage.waitForLoadState('networkidle');
 
-    await expect(registryPage).toHaveURL(/admin\/templates/);
+    await expect(registryPage).toHaveURL(/admin\/domains/);
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
+    await captureScreens(registryPage, 'admin/domains', testInfo);
+  });
+
+  test('Jordan can open the template editor', async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
+
+    // A tenant admin's home lists it; the platform home does not, so he opens it by address.
+    await registryPage.goto('/admin/templates');
+    await expect(registryPage).not.toHaveURL(/\/auth\//);
     await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
   });
 
