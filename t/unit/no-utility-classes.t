@@ -89,6 +89,16 @@ my @MOVED = (
       templates/oauth/consent.html.ep
       templates/oauth/error.html.ep
     ),
+
+    # locations, terms and the error pages
+    qw(
+      templates/exception.html.ep
+      templates/exception.production.html.ep
+      templates/locations/show.html.ep
+      templates/not_found.html.ep
+      templates/terms.html.ep
+      templates/workflow-not-included.html.ep
+    ),
 );
 
 # The platform/* templates no route or render reaches any more, deleted: the five

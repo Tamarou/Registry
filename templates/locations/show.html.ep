@@ -1,4 +1,4 @@
-% layout 'default';
+% layout 'app';
 % title 'Location Details';
 
 <div class="location-view">

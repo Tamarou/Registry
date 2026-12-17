@@ -11,6 +11,20 @@
 %#   content 'javascript'             scripts at the end of <body>, after HTMX's CSRF wiring and the sheet script
 %#   content                          the page
 %# The menu is never a page's: a link the bar should carry belongs in a home's menu.
+%#
+%# The bar's lookups (the home, the menu, the host) read the database. They fail soft, logged,
+%# to /, no menu and the platform's host: the error pages render in this shell, and one whose
+%# own lookups died would fall through to Mojolicious's bundled page. The brand falls back itself.
+% my $soft = sub {
+%     my ( $what, $fallback, $lookup ) = @_;
+%     my $value = eval { $lookup->() };
+%     return $value unless $@;
+%     app->log->error("The shell's $what lookup failed: $@");
+%     return $fallback;
+% };
+% my $home   = $soft->( home => '/', sub { home_url } );
+% my $menu   = ref stash('current_user') ? $soft->( menu => '', sub { include 'layouts/_menu' } ) : undef;
+% my $tenant = $soft->( host => 'registry', sub { tenant } );
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -42,13 +56,13 @@
     % }
     <div class="shell">
         <header class="shell-bar">
-            <a class="shell-brand" href="<%= home_url %>" data-brand><%= include 'brand/_mark' %></a>
-            % if ( ref stash('current_user') ) {
+            <a class="shell-brand" href="<%= $home %>" data-brand><%= include 'brand/_mark' %></a>
+            % if ( defined $menu ) {
             %# Without script the sheet stays open, the menu inline below the bar; nav-sheet.js
             %# closes it and shows the button that opens it as a modal sheet.
             <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
             <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu" open>
-                <%= include 'layouts/_menu' %>
+                <%= $menu %>
             </dialog>
             % } else {
             <a class="shell-link" href="/auth/login">Sign in</a>
@@ -61,7 +75,7 @@
         % } else {
         <main class="shell-main" id="main"><%= content %></main>
         % }
-        % if ( tenant ne 'registry' ) {
+        % if ( $tenant ne 'registry' ) {
         <footer class="shell-footer">Powered by Registry</footer>
         % }
     </div>

@@ -275,6 +275,38 @@ subtest 'failed sign-in on the shell' => sub {
       ->element_exists_not( '[data-menu-entry]', 'no menu entries' );
 };
 
+subtest 'error page survives a failing brand lookup' => sub {
+    # A page that dies after taking the database down with it: from then on this request's
+    # database handle errors, so the shell's brand and home lookups fail inside the error page.
+    my $dao_helper = $app->renderer->get_helper('dao');
+    $app->helper( dao => sub ( $c, @args ) {
+        die "the database is down\n" if $c->stash('al.db_down');
+        return $c->$dao_helper(@args);
+    } );
+    $app->routes->get('/al-fail/now')->to( cb => sub ($c) {
+        $c->stash( 'al.db_down' => 1 );
+        die "the page failed\n";
+    } );
+    unshift $app->routes->children->@*, pop $app->routes->children->@*;
+
+    my $mode = $app->mode;
+    for my $as ( [ 'anonymous' => undef ], [ 'signed in' => $on_tenant{admin} ] ) {
+        my ( $who, $user ) = @$as;
+        for my $in (qw( development production )) {
+            $app->mode($in);
+            my %headers = ( Host => $HOST{tenant} );
+            $headers{'X-Probe-User'} = $user->id if $user;
+            my $t = client();
+            $t->get_ok( '/al-fail/now' => \%headers )->status_is( 500, "$who, $in: a 500" )
+              ->element_exists( 'body[data-layout="app"] .shell > header.shell-bar', "$who, $in: the error page is on the shell" )
+              ->element_exists( 'header.shell-bar a.shell-brand .brand-name', "$who, $in: with a brand" )
+              ->element_exists( 'main.shell-main .error-page', "$who, $in: and the error page in the main column" )
+              ->text_is( 'main h1', $in eq 'production' ? 'Something went wrong' : 'Error', "$who, $in: naming itself" );
+        }
+    }
+    $app->mode($mode);
+};
+
 subtest 'one aria-current' => sub {
     my $t = probe( client(), '/program-setup', user => $on_tenant{admin} );
     is $t->tx->res->dom->find('[aria-current="page"]')->size, 1, 'one entry is current on its own page';

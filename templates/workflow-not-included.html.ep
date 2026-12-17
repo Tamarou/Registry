@@ -1,8 +1,9 @@
-% layout 'default';
+% layout 'app';
 % title 'Not included in your plan';
 
 %# The gate's refusal (require_workflow_role): the copy is disabled, the tenant lacks the holding it requires, or the runner holds no live right or has spent it.
 <div class="error-page">
+    <h1><%= title %></h1>
     <p><%= $message %></p>
 
     <a href="/" class="button">Return to Homepage</a>

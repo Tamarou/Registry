@@ -1,7 +1,8 @@
-% layout 'default';
+% layout 'app';
 % title 'Error';
 
 <div class="error-page">
+    <h1><%= title %></h1>
     <p>We encountered an unexpected error. Please try again or contact support if the problem persists.</p>
     <% if ($exception) { %>
         <details>
