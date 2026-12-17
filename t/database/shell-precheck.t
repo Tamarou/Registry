@@ -369,20 +369,20 @@ subtest 'restored copies deploy' => sub {
     ok $vok, 'which verifies' or diag $vout;
 };
 
-subtest 'a copy edited while the deploy reads it is not stamped' => sub {
-    # The edit holds its row while the deploy reads the copy as unedited, then commits before the
-    # deploy's stamp: the stamp must not land on the edit, which the refresh would then overwrite.
-    my ( $rok, $rout ) = revert();
-    ok $rok, 'from before the change' or diag $rout;
+# Deploys while another session edits sp_south's unstamped, unedited teacher/attendance to $ours:
+# the edit holds its row while the deploy reads the copy as unedited, then commits before the
+# deploy's stamp. Returns ( deployed ok, output ).
+sub deploy_during_edit ($ours) {
     set_metadata( 'sp_south', 'teacher/attendance', undef );
     my $edit = Mojo::Pg->new( $pg->uri )->db;
     my $tx   = $edit->begin;
-    my $ours = qq{% layout 'teacher';\n<div class="attendance-list">edited during the deploy</div>\n};
     $edit->query( q{UPDATE sp_south.templates SET content = ? WHERE name = 'teacher/attendance'}, $ours );
 
+    my $log = tempfile;
     my $pid = fork // die "fork: $!";
     unless ($pid) {
-        my ($ok) = deploy();
+        my ( $ok, $out ) = deploy();
+        $log->spew($out);
         POSIX::_exit( $ok ? 0 : 1 );
     }
     # Until the deploy waits on the edit's row lock.
@@ -397,11 +397,37 @@ subtest 'a copy edited while the deploy reads it is not stamped' => sub {
     ok $waiting, 'the deploy read the copy and waits to stamp it';
     $tx->commit;
     waitpid $pid, 0;
-    is $?, 0, 'the deploy goes through';
+    return ( $? == 0, $log->slurp );
+}
 
-    my $row = $db->query( q{SELECT content, metadata->>'imported_sha256' AS stamp,
-                                   encode(sha256(convert_to(content, 'UTF8')), 'hex') AS sha
-                              FROM sp_south.templates WHERE name = 'teacher/attendance'} )->hash;
+sub attendance_row () {
+    $db->query( q{SELECT content, metadata->>'imported_sha256' AS stamp,
+                         encode(sha256(convert_to(content, 'UTF8')), 'hex') AS sha
+                    FROM sp_south.templates WHERE name = 'teacher/attendance'} )->hash;
+}
+
+subtest 'a copy edited while the deploy reads it, still naming a removed layout, stops the deploy' => sub {
+    my ( $rok, $rout ) = revert();
+    ok $rok, 'from before the change' or diag $rout;
+    my $ours = qq{% layout 'teacher';\n<div class="attendance-list">edited during the deploy</div>\n};
+    my ( $ok, $out ) = deploy_during_edit($ours);
+    ok !$ok, 'stops the deploy';
+    like $out, qr/ERROR:.*shell-precheck:.*\Qsp_south.teacher\/attendance (layout 'teacher'; edited while the deploy read it)\E/,
+        'naming the copy as edited';
+    ok !deployed(), 'the change is not recorded';
+    my $row = attendance_row();
+    is $row->{content}, $ours, 'the edit stands';
+    is $row->{stamp}, undef, 'and is not stamped';
+    restore_template( 'sp_south', 'teacher/attendance' );
+};
+
+subtest 'a copy edited while the deploy reads it onto the shell is left unstamped' => sub {
+    my $ours = qq{% layout 'app';\n<div class="attendance-list">moved during the deploy</div>\n};
+    my ( $ok, $out ) = deploy_during_edit($ours);
+    ok $ok, 'the deploy goes through' or diag $out;
+    like $out, qr/shell-precheck: sp_south\.teacher\/attendance changed while the deploy read it/, 'with a NOTICE naming it';
+    ok deployed(), 'the change is recorded';
+    my $row = attendance_row();
     is $row->{content}, $ours, 'the edit stands';
     isnt $row->{stamp} // '', $row->{sha}, 'and is not stamped as unedited';
     restore_template( 'sp_south', 'teacher/attendance' );

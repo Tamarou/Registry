@@ -36,7 +36,10 @@ BEGIN;
 --              whose row remove-old-layout-rows deletes and whose file is gone.
 --              The change stamps it with its own content, as `registry template
 --              import <tenant> <name>` would, and a NOTICE names it; registry's
---              import then refreshes it onto the shell with the rest.
+--              import then refreshes it onto the shell with the rest. A copy edited
+--              between the read and the stamp is not stamped: it is judged again on
+--              what it now holds, as an edited copy, and stops the deploy if it
+--              still uses them.
 --
 -- A registry row with no stamp is not named: import reads it as predating
 -- stamping and writes the file over it. The three layouts' own rows are what is
@@ -68,7 +71,9 @@ DECLARE
         'sr-only'
     ];
     s       name;
+    uses_q  text;
     hit     record;
+    again   record;
     stamped int;
     edited  text[] := '{}';
 BEGIN
@@ -78,7 +83,7 @@ BEGIN
         SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
     LOOP
         CONTINUE WHEN to_regclass(format('%I.templates', s)) IS NULL;
-        FOR hit IN EXECUTE format($f$
+        uses_q := format($f$
             SELECT t.name, t.content,
                    CASE WHEN $3 THEN t.metadata->>'imported_sha256' IS NOT NULL
                         ELSE r.content IS DISTINCT FROM t.content END AS edited,
@@ -97,9 +102,10 @@ BEGIN
              WHERE t.metadata->>'imported_sha256' IS DISTINCT FROM encode(sha256(convert_to(t.content, 'UTF8')), 'hex')
                AND t.name NOT IN ('layouts/dashboard', 'layouts/default', 'layouts/teacher')
                AND (lm.layout IS NOT NULL OR used.classes IS NOT NULL)
+               AND ($5::text IS NULL OR t.name = $5)
              ORDER BY t.name
-        $f$, s)
-        USING layout_re, class_re, s = 'registry', classes
+        $f$, s);
+        FOR hit IN EXECUTE uses_q USING layout_re, class_re, s = 'registry', classes, NULL::text
         LOOP
             IF hit.edited THEN
                 edited := edited || format('%s.%s (%s)', s, hit.name, hit.uses);
@@ -116,8 +122,14 @@ BEGIN
                 $f$, s) USING hit.name, hit.content;
                 GET DIAGNOSTICS stamped = ROW_COUNT;
                 IF stamped = 0 THEN
-                    RAISE NOTICE 'shell-precheck: %.% changed while the deploy read it; left it unstamped, as an edit',
-                        s, hit.name;
+                    -- Judged again on what it holds now, as any edited copy is.
+                    EXECUTE uses_q INTO again USING layout_re, class_re, false, classes, hit.name;
+                    IF again.edited IS TRUE THEN
+                        edited := edited || format('%s.%s (%s; edited while the deploy read it)', s, hit.name, again.uses);
+                    ELSE
+                        RAISE NOTICE 'shell-precheck: %.% changed while the deploy read it; left it unstamped, as an edit',
+                            s, hit.name;
+                    END IF;
                     CONTINUE;
                 END IF;
                 RAISE NOTICE 'shell-precheck: %.% uses % and equals registry''s; stamped it, so the refresh moves it onto the shell',
