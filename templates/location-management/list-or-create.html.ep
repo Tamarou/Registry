@@ -1,6 +1,5 @@
 % layout 'workflow';
 % title 'Locations';
-% stash active_nav => 'locations';
 
 <p>Create a new location or edit an existing one.</p>
 
