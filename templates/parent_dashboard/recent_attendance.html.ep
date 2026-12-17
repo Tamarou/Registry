@@ -1,17 +1,17 @@
 %# ABOUTME: The marks most recently taken for a parent's bookings, present or absent, in each location's own time.
 %# ABOUTME: Rendered by its HTMX endpoint as a panel of the family home.
 % if (@$recent_attendance) {
-<ul>
+<ul class="item-list">
     % for my $record (@$recent_attendance) {
-    <li class="mb-3">
+    <li>
         <strong><%= $record->{session_name} %></strong>
-        <span class="text-sm"><%= $record->{status} eq 'present' ? 'Present' : 'Absent' %></span>
+        <span><%= $record->{status} eq 'present' ? 'Present' : 'Absent' %></span>
         <br>
-        <span class="text-sm"><%= $record->{child_name} %> &middot; <%= $record->{event_time} %></span>
-        <span class="text-xs text-muted">Marked <%= $record->{marked_on} %></span>
+        <span><%= $record->{child_name} %> &middot; <%= $record->{event_time} %></span>
+        <span class="item-meta">Marked <%= $record->{marked_on} %></span>
     </li>
     % }
 </ul>
 % } else {
-<p class="text-muted">No recent attendance records</p>
+<p class="form-help">No recent attendance records</p>
 % }

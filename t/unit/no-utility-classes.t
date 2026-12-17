@@ -51,6 +51,14 @@ my @MOVED = (
     qw(
       templates/teacher/attendance.html.ep
     ),
+
+    # parent_dashboard/*, the family home's panels
+    qw(
+      templates/parent_dashboard/bookings.html.ep
+      templates/parent_dashboard/messages.html.ep
+      templates/parent_dashboard/recent_attendance.html.ep
+      templates/parent_dashboard/upcoming_events.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

@@ -1,20 +1,20 @@
 %# ABOUTME: The coming days of a parent's bookings, in each location's own time.
 %# ABOUTME: Rendered by its HTMX endpoint as a panel of the family home.
 % if (@$upcoming_events) {
-<ul>
+<ul class="item-list">
     % for my $event (@$upcoming_events) {
-    <li class="mb-3">
+    <li>
         <strong><%= $event->{session_name} %></strong>
         % if ($event->{attendance_status}) {
-        <span class="text-sm"><%= $event->{attendance_status} eq 'present' ? 'Attended' : 'Absent' %></span>
+        <span><%= $event->{attendance_status} eq 'present' ? 'Attended' : 'Absent' %></span>
         % }
         <br>
-        <span class="text-sm"><%= $event->{child_name} %> &middot; <%= $event->{location_name} || 'Location TBD' %></span>
+        <span><%= $event->{child_name} %> &middot; <%= $event->{location_name} || 'Location TBD' %></span>
         % if ($event->{location_address}) {
-        <br><span class="text-sm text-muted"><%= $event->{location_address} %></span>
+        <br><span class="item-meta"><%= $event->{location_address} %></span>
         % }
         <br>
-        <span class="text-sm"><%= $event->{date} %>, <%= $event->{start} %> - <%= $event->{finish} %>
+        <span><%= $event->{date} %>, <%= $event->{start} %> - <%= $event->{finish} %>
         % if ($event->{days_away} == 0) {
             (Today)
         % } elsif ($event->{days_away} == 1) {
@@ -25,5 +25,5 @@
     % }
 </ul>
 % } else {
-<p class="text-muted">No upcoming events</p>
+<p class="form-help">No upcoming events</p>
 % }
