@@ -164,7 +164,7 @@ subtest 'Jordan can navigate to program creation' => sub {
 };
 
 subtest 'Jordan can access template editor' => sub {
-    $t->get_ok('/admin/templates')
+    $t->get_ok('/template-editor')
       ->status_is(200);
 };
 

@@ -40,6 +40,10 @@
                     <li><a href="/admin/domains">Domains</a></li>
                     <li><a href="/admin/connections">Connected apps</a></li>
                     <li><a href="/admin/brand">Brand</a></li>
+                    %# The template editor is in no platform menu; its run gate decides the link.
+                    % if ( may_start_workflow('template-editor') ) {
+                    <li><a href="/template-editor">Templates</a></li>
+                    % }
                 </ul>
             </div>
         </section>

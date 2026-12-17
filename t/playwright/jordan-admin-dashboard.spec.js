@@ -132,15 +132,6 @@ test.describe('Jordan admin dashboard journey', () => {
     await captureScreens(registryPage, 'admin/domains', testInfo);
   });
 
-  test('Jordan can open the template editor', async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
-
-    // A tenant admin's home lists it; the platform home does not, so he opens it by address.
-    await registryPage.goto('/admin/templates');
-    await expect(registryPage).not.toHaveURL(/\/auth\//);
-    await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
-  });
-
   test('Jordan can export enrollment data', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');

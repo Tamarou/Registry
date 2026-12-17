@@ -188,4 +188,21 @@ test.describe('Jordan: running the business day', () => {
       .toContainText(/stripe connect/i);
     await captureScreens(registryPage, 'admin-dashboard/publish-refused-stripe-connect', testInfo);
   });
+
+  // No menu lists the template editor on his home (ADR 008 amendment): he finds
+  // it where sign-in lands him, in the home's Settings panel. Following the
+  // link, not typing the address, is what proves the page can be reached.
+  test('he reaches the template editor by following links from his home', async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+
+    const link = registryPage.locator('#home-settings a', { hasText: 'Templates' });
+    await expect(link, 'his home offers the template editor').toBeVisible();
+    await link.click();
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage).toHaveURL(/\/template-editor$/);
+    await expect(registryPage.locator('h1'), 'and it opens').toHaveText('Template Editor');
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
+    await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
+  });
 });

@@ -66,7 +66,7 @@ $t->post_ok("/auth/magic/$token/complete")->status_is(302);
 # Test: List view shows templates
 # ============================================================
 subtest 'list view shows templates' => sub {
-    $t->get_ok('/admin/templates')
+    $t->get_ok('/template-editor')
       ->status_is(200);
 
     $t->content_like(qr/test\/page-one/, 'Template name visible in list');

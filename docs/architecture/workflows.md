@@ -93,7 +93,7 @@ schema beside `authored_by`. `platform-fee-refund-exception` requires
 The gate (`require_workflow_role` in `lib/Registry.pm`) guards every entry to
 a workflow: the `/:workflow` routes, the routes that name their workflow in
 the route rather than the URL (`/`, `/admin/dashboard`, the drop and transfer
-approvals, `/admin/templates`), and the callcc leg, which names its target
+approvals), and the callcc leg, which names its target
 workflow in another placeholder.
 
 The decision for a fresh start is `$c->may_start_workflow($slug)`, which
