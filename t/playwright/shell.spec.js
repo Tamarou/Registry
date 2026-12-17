@@ -1,4 +1,4 @@
-// ABOUTME: The page shell on real pages: a tenant signed up through the funnel, its admin, staff and parent, and the platform admin.
+// ABOUTME: The page shell on real pages: a tenant signed up through the funnel, its admin, staff, parent and student, and the platform admin.
 // ABOUTME: At 375px and 1280px: the bar fits, the sheet opens, closes and yields to a wider screen, the menu is navigation, and the skip link works.
 const fs = require('fs');
 const path = require('path');
@@ -26,6 +26,7 @@ const personas = {
   admin:            { schema: null, base: null },
   staff:            { schema: null, base: null },
   parent:           { schema: null, base: null },
+  student:          { schema: null, base: null },
   'platform admin': { schema: 'registry', base: '' },
 };
 
@@ -69,11 +70,12 @@ test.beforeAll(async ({ browser }, testInfo) => {
   personas.admin.id = one(state.slug, 'SELECT id FROM users WHERE user_type = ?', 'admin');
   personas.staff.id = one(state.slug, 'SELECT id FROM users WHERE user_type = ?', 'staff');
   personas.parent.id = helper(testDB, ['add-member', state.slug, 'parent', `shell_parent_${RUN}`, 'Shell Parent', `shell_parent_${RUN}@test.com`]);
+  personas.student.id = helper(testDB, ['add-member', state.slug, 'student', `shell_student_${RUN}`, 'Shell Student', `shell_student_${RUN}@test.com`]);
   personas['platform admin'].id = one('registry', `
     SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
      WHERE t.slug = 'registry' AND tu.is_primary`);
 
-  for (const name of ['admin', 'staff', 'parent']) Object.assign(personas[name], { schema: state.slug, base: tenantBase });
+  for (const name of ['admin', 'staff', 'parent', 'student']) Object.assign(personas[name], { schema: state.slug, base: tenantBase });
   for (const p of Object.values(personas)) {
     // The bar shows the host tenant's display name: its brand's, or its name.
     p.displayName = queryJson(testDB, 'registry', `
@@ -134,7 +136,7 @@ async function expectAnswers(page, p, { name, href }) {
 const hasLanding = (href) => fs.existsSync(path.join(__dirname, '..', '..', 'templates', href.slice(1), 'index.html.ep'));
 
 for (const [who, p] of Object.entries(personas)) {
-  test.describe(`the shell for the ${who}`, () => {
+  test.describe(`${who} persona shell`, () => {
     test(`${who}: the bar fits, shows the display name, and nothing scrolls sideways`, async ({ browser }, testInfo) => {
       const page = await homePage(browser, p);
       await captureScreens(page, `${who} home`, testInfo);
@@ -219,6 +221,20 @@ for (const [who, p] of Object.entries(personas)) {
     });
   });
 }
+
+test.describe('student persona shell: the family home', () => {
+  test('a student home loads their bookings and messages panels, and no refusal', async ({ browser }, testInfo) => {
+    const page = await homePage(browser, personas.student);
+    await expect(page.locator('[data-home="tenant-storefront"]')).toBeVisible();
+    const panels = await page.locator('[data-home-panel]').evaluateAll((els) => els.map((el) => el.dataset.homePanel));
+    expect(panels, 'their bookings and messages').toEqual(['bookings', 'messages']);
+    await expect(page.locator('[data-home-panel="bookings"]')).toContainText("You aren't booked");
+    await expect(page.locator('[data-home-panel="messages"]')).toContainText('No recent messages');
+    await expect(page.locator('[data-refusal]'), 'no panel is refused').toHaveCount(0);
+    await captureScreens(page, 'student family home', testInfo);
+    await page.context().close();
+  });
+});
 
 test.describe('text in the shell', () => {
   test('an error on a metadata line reads in the danger colour, in both schemes', async ({ browser }) => {
