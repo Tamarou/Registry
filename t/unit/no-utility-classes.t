@@ -66,6 +66,13 @@ my @MOVED = (
       templates/messages/parent_inbox.html.ep
       templates/messages/show.html.ep
     ),
+
+    # waitlist/*
+    qw(
+      templates/waitlist/expired.html.ep
+      templates/waitlist/offer.html.ep
+      templates/waitlist/parent_status.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

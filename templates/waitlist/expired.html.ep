@@ -1,7 +1,8 @@
 %# ABOUTME: Where a waitlist entry stands when there is no offer to act on, or what an accept or decline did.
 %# ABOUTME: Shown for waiting, lapsed, accepted and left entries, and as the notice after a refused or finished action.
-% layout 'default';
+% layout 'app';
 % title 'Waitlist';
+<h1><%= title %></h1>
 <section class="card">
   % if ($message) {
   <p><%= $message %></p>
