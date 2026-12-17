@@ -83,6 +83,12 @@ my @MOVED = (
       templates/auth/register-passkey.html.ep
       templates/auth/verify-email.html.ep
     ),
+
+    # oauth/*
+    qw(
+      templates/oauth/consent.html.ep
+      templates/oauth/error.html.ep
+    ),
 );
 
 # The layouts a moved template may name.

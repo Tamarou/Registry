@@ -1,7 +1,9 @@
 %# ABOUTME: The consent screen for connecting an app (Claude) to a studio, read-only.
 %# ABOUTME: The client name is app-supplied, so it is escaped and labelled unverified; Approve and Deny post the same hidden fields.
-% layout 'default';
+% layout 'app';
 % title 'Connect an app';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
