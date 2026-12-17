@@ -213,7 +213,8 @@ subtest 'tenant roles gain no platform rights' => sub {
         my $c = controller_for( $host, $as{$role} );
         is $c->allows($_), 0, "a $role does not pass $_" for qw( admin admin_or_staff platform_admin operator );
     }
-    is controller_for( $host, $as{student} )->allows('parent_admin_staff'), 0, 'a student is no parent';
+    is controller_for( $host, $as{$_} )->allows('family'), 1, "a $_ is family" for qw( parent student );
+    is controller_for( $host, $as{$_} )->allows('family'), 0, "$_ are not family" for qw( admin staff );
 };
 
 subtest 'unknown guard fails closed' => sub {
@@ -235,13 +236,12 @@ subtest 'new under guards keep todays refusals' => sub {
           ->header_like( Location => qr{/auth/login\z}, 'to sign in' );
     }
 
-    for my $role (qw( parent admin staff )) {
+    for my $role (qw( parent student admin staff )) {
         app_as( $as{$role} )->get_ok( '/messages', { Host => $host } )->status_is( 200, "a $role is served /messages" );
     }
-    app_as( $as{student} )->get_ok( '/messages', { Host => $host } )->status_is( 403, 'a student is refused /messages' )
+    app_as($outsider)->get_ok( '/messages', { Host => $host } )->status_is( 403, 'a user with no role here is refused' )
       ->element_exists('main [data-refusal]');
-    app_as($outsider)->get_ok( '/messages', { Host => $host } )->status_is( 403, 'as is a user with no role here' );
-    app_as( $as{student} )->post_ok( '/messages/00000000-0000-0000-0000-000000000000/mark_read', { Host => $host } )
+    app_as($outsider)->post_ok( '/messages/00000000-0000-0000-0000-000000000000/mark_read', { Host => $host } )
       ->status_is( 403, 'and every route under it' );
 
     for my $who ( [ parent => $as{parent} ], [ student => $as{student} ], [ outsider => $outsider ] ) {

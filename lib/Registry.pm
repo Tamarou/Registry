@@ -1468,12 +1468,12 @@ class Registry :isa(Mojolicious) {
         # The family's panels, which the family home (the storefront at /) embeds.
         # The dashboard page itself is the viewer's home now, so it redirects there.
         # Must be declared before workflow routes to avoid conflicts
-        my $parent = $r->under('/parent')->to( cb => guarded('parent_admin_staff') );
+        my $parent = $r->under('/parent')->to( cb => guarded('family_or_staff') );
         $parent->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('parent_dashboard');
-        # A family's own bookings and messages: a parent's alone.
-        $parent->under('/dashboard/bookings')->to( cb => guarded('parent') )
+        # A family's own bookings and messages: a parent's or a student's alone.
+        $parent->under('/dashboard/bookings')->to( cb => guarded('family') )
           ->get('/')->to('parent_dashboard#bookings')->name('parent_dashboard_bookings');
-        $parent->under('/dashboard/messages')->to( cb => guarded('parent') )
+        $parent->under('/dashboard/messages')->to( cb => guarded('family') )
           ->get('/')->to('parent_dashboard#messages')->name('parent_dashboard_messages');
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
