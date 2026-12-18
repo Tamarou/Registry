@@ -209,4 +209,28 @@ test.describe('Jordan: running the business day', () => {
     await expect(registryPage.locator('h1'), 'and it opens').toHaveText('Create New Workflow');
     await captureScreens(registryPage, 'workflow-creation/landing', testInfo);
   });
+
+  // Program setup is his home menu's checklist for getting a program live. Each item continues
+  // into its own workflow; the Programs item takes him to program creation's first step.
+  test('he opens program setup from his menu and continues into program creation', { tag: ['@journey:program-setup'] }, async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
+    await registryPage.goto('/');
+    await registryPage.waitForLoadState('networkidle');
+
+    const link = (await openMenu(registryPage, 'Programs')).getByRole('link', { name: 'Program setup', exact: true });
+    await expect(link, 'his menu offers program setup').toBeVisible();
+    await link.click();
+    await registryPage.waitForLoadState('networkidle');
+
+    await expect(registryPage).toHaveURL(/\/program-setup/);
+    await expect(registryPage.locator('h1'), 'and it opens').toHaveText('Program Setup');
+    const programs = registryPage.locator('.setup-checklist li[data-key="programs"]');
+    await expect(programs, 'its checklist names programs').toContainText('Programs');
+    await captureScreens(registryPage, 'program-setup/overview', testInfo);
+
+    await programs.getByRole('button').click();
+    await registryPage.waitForLoadState('networkidle');
+    await expect(registryPage).toHaveURL(/\/program-creation\//);
+    await expect(registryPage.locator('h2'), 'the Programs item continues into program creation').toHaveText('Create New Program');
+  });
 });

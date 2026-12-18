@@ -2,8 +2,6 @@
   { "journey": "attendance-check", "reason": "background: the attendance_check job starts it; no person opens it" },
   { "journey": "entitlement-stripe-move", "reason": "background: the Stripe Connect endpoint starts one run per stored event; no person opens it" },
   { "journey": "registry-storefront", "reason": "served at / on the platform host; journeys reach it as route root_handler" },
-  { "journey": "program-creation", "reason": "an older program-* workflow, to be retired; no journeys" },
-  { "journey": "program-setup", "reason": "an older program-* workflow, to be retired; no journeys" },
   { "journey": "program-type-management", "reason": "an older program-* workflow, to be retired; no journeys" },
   { "route": "waitlist_status", "reason": "embedded as a family-home panel; covered by default-homes.t" },
   { "route": "magicpolltoken_hash", "reason": "JSON the sign-in page polls while a magic link is out; never a page" },

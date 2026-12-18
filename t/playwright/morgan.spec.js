@@ -83,7 +83,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a paid program in her tenant
   // ==========================================================================
-  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:location-management', '@journey:session-setup', '@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
+  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:program-creation', '@journey:location-management', '@journey:session-setup', '@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
