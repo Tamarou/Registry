@@ -60,7 +60,7 @@ my sub create_user_through_workflow ( $form, $t = $t, $lands_on = qr{\A\Q$ADMIN_
 }
 
 subtest 'admin navigation links to user creation' => sub {
-    $t->get_ok('/admin/dashboard')->status_is(200)
+    $t->get_ok('/admin-dashboard')->status_is(200)
       ->element_exists( '#shell-nav a[data-menu-entry][href="/user-creation"]',
         "the shell's menu offers the user-creation workflow" );
 };

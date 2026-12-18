@@ -60,7 +60,7 @@
       <h2>Ready to publish</h2>
       <p>All setup pieces are in place. Head to the dashboard to publish
          programs and sessions for parents to see.</p>
-      <p><a href="/admin/dashboard">Go to Admin Dashboard</a></p>
+      <p><a href="/admin-dashboard">Go to Admin Dashboard</a></p>
     </section>
   % }
 </div>

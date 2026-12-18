@@ -48,6 +48,6 @@
         </div>
 
         <button type="submit" class="btn btn-primary">Save changes</button>
-        <a href="<%= url_for('admin_dashboard') %>" class="btn btn-secondary">Cancel</a>
+        <a href="/admin-dashboard" class="btn btn-secondary">Cancel</a>
     </form>
 </div>

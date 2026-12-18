@@ -45,7 +45,7 @@ my $session = make_session( $dao->db, project_id => $program->id, name => 'Draft
 # workflow (admin-dashboard/dashboard-overview.html.ep includes it). Hit
 # the full workflow page and assert the publish controls are there.
 subtest 'admin dashboard program overview shows publish button for draft' => sub {
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->content_like(qr/Draft UI Program/, 'program listed')
       ->content_like(qr/hx-post="\/admin\/programs\/\Q@{[ $program->id ]}\E\/status"/,
@@ -58,7 +58,7 @@ subtest 'admin dashboard program overview shows publish button for draft' => sub
 subtest 'admin dashboard shows unpublish button for published program' => sub {
     $program->update($dao->db, { status => 'published' });
 
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->content_like(qr{<input type="hidden" name="status" value="draft">},
                      'published program offers Unpublish action')
@@ -71,7 +71,7 @@ subtest 'program card lists sessions with publish toggles' => sub {
         days => [$today], capacity => 10 );
     $dao->db->update( 'events', { status => 'draft' }, { session_resource_id => $draft_session->id } );
 
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->content_like(qr/Draft UI Child Session/,
                      'session listed on program card')
@@ -86,7 +86,7 @@ subtest 'program card lists sessions with publish toggles' => sub {
 
     # Fetch the dashboard, find the session's form, and verify its
     # hidden status field targets 'draft' (i.e. the button unpublishes).
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200);
 
     my $session_id = $draft_session->id;
@@ -106,7 +106,7 @@ subtest 'clicking the session toggle flips the session and the next page offers 
 
     # The form as the page renders it: htmx posts its action with its hidden status.
     my $click = sub {
-        $t->get_ok('/admin/dashboard')->status_is(200);
+        $t->get_ok('/admin-dashboard')->status_is(200);
         my ($form) = $t->tx->res->body =~ m{(<form class="publish-toggle-session"\s+hx-post="/admin/sessions/\Q$id\E/status".*?</form>)}s;
         ok $form, 'the session has a toggle form' or return;
         my ($action) = $form =~ m{hx-post="([^"]+)"};

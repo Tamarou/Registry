@@ -1482,7 +1482,9 @@ class Registry :isa(Mojolicious) {
         # Admin Dashboard routes: requires admin or staff role
         # Must be declared before workflow routes to avoid conflicts
         my $admin = $r->under('/admin')->to( cb => guarded('admin_or_staff') );
-        $admin->get('/dashboard')->to('workflows#index' => { workflow => 'admin-dashboard' })->name('admin_dashboard');
+        # The admin and staff home is admin-dashboard's page; its old address goes there. A fixed
+        # same-host path: nothing in the request chooses where this goes.
+        $admin->get( '/dashboard' => sub ($c) { $c->redirect_to('/admin-dashboard') } )->name('admin_dashboard');
         $admin->get('/dashboard/program_overview')->to('admin_dashboard#program_overview')->name('admin_dashboard_program_overview');
         $admin->get('/dashboard/todays_events')->to('admin_dashboard#todays_events')->name('admin_dashboard_todays_events');
         $admin->get('/dashboard/waitlist_management')->to('admin_dashboard#waitlist_management')->name('admin_dashboard_waitlist_management');

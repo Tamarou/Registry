@@ -176,7 +176,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         }
         catch ($e) {
             $self->flash(error => "Export failed: $e");
-            return $self->redirect_to('admin_dashboard');
+            return $self->redirect_to('/admin-dashboard');
         }
     }
 

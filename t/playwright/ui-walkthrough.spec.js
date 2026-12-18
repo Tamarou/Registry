@@ -21,7 +21,7 @@ const PAGES = [
   { role: 'anon', path: '/tenant-signup', name: 'tenant-signup' },
   { role: 'anon', path: '/session-checkout', name: 'checkout' },
   { role: 'anon', path: '/tenant-storefront', name: 'storefront' },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-dashboard' },
+  { role: 'admin', path: '/admin-dashboard', name: 'admin-dashboard' }, // also /admin/dashboard's target
   { role: 'admin', path: '/admin/connections', name: 'admin-connections' },
   { role: 'admin', path: '/offer-publishing', name: 'workflow-offer-publishing' }, // the payments page, also /admin/billing's target
   { role: 'admin', path: '/admin/domains', name: 'admin-domains' },
