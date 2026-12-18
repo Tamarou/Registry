@@ -148,7 +148,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a paid program in her tenant
   // ==========================================================================
-  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:location-management', '@journey:session-setup'] }, async ({ page, testDB }, testInfo) => {
+  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:location-management', '@journey:session-setup', '@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -157,8 +157,8 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     const morganToken = loginToken(testDB, state.slug, state.morganId);
     await loginWithToken(page, morganToken, SUB);
     // After consuming the magic link the auth controller redirects to '/'.
-    // Navigate to /admin/dashboard explicitly to confirm the session is live.
-    await page.goto(`${SUB}/admin/dashboard`);
+    // Navigate to /admin-dashboard explicitly to confirm the session is live.
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
@@ -308,8 +308,11 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // -----------------------------------------------------------------------
     // Step 3: Assign + generate via program-location-assignment
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/program-location-assignment`);
+    // No menu lists it: her home's programs panel links it, so she follows that link.
+    await page.goto(`${SUB}/admin-dashboard`);
+    await page.locator('#home-programs a[href="/program-location-assignment"]').click();
     await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/program-location-assignment/);
     await expect(page.locator('h1')).toContainText('Select Program');
     await captureScreens(page, 'program-location-assignment/select-program', testInfo);
 
@@ -451,9 +454,9 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     );
     expect(versionRows.map(r => Number(r.price_cents)), 'the $29.99 price is a published offer version of 2999 cents').toEqual([2999]);
 
-    // /admin/dashboard is the admin-dashboard WORKFLOW, whose overview
+    // /admin-dashboard is the admin-dashboard WORKFLOW, whose overview
     // HTMX-loads admin-dashboard/program_overview into #program-overview-content.
-    await page.goto(`${SUB}/admin/dashboard`);
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
 
     // Her events start tomorrow, so the program is not in the default "current"

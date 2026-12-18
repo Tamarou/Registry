@@ -31,10 +31,10 @@ test.describe('Jordan: running the business day', () => {
 
   // What he opens the dashboard to find out. Asserting the page renders proves
   // the route works; asserting his program is on it proves the dashboard does.
-  test('the dashboard tells him what is happening today', { tag: ['@journey:platform-dashboard', '@route:admin_dashboard'] }, async ({ registryPage, testDB }, testInfo) => {
+  test('the dashboard tells him what is happening today', { tag: ['@journey:platform-dashboard', '@journey:admin-dashboard'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
-    await registryPage.goto('/admin/dashboard');
+    await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
     await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
     await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
@@ -100,10 +100,10 @@ test.describe('Jordan: running the business day', () => {
 
     const card = registryPage.locator(`.program-card[data-program-id="${data.program_id}"]`);
 
-    // The dashboard he actually opens. /admin/dashboard is the admin-dashboard
+    // The dashboard he actually opens. /admin-dashboard is the admin-dashboard
     // WORKFLOW, whose overview HTMX-loads the program section and renders
     // admin-dashboard/program_overview -- the one template tree there is.
-    await registryPage.goto('/admin/dashboard');
+    await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
     await expect(card, 'his program is listed').toBeVisible({ timeout: 15000 });
 
@@ -125,7 +125,7 @@ test.describe('Jordan: running the business day', () => {
 
     // Reloaded anyway, to prove the row and the database agree rather than
     // only the card having been rewritten; then put back.
-    await registryPage.goto('/admin/dashboard');
+    await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
     await expect(card.locator('.badge').first()).toHaveText(/draft/i);
     await card.locator('form.publish-toggle').getByRole('button', { name: /^publish$/i }).click();
@@ -151,7 +151,7 @@ test.describe('Jordan: running the business day', () => {
 
     const sessionRow = registryPage.locator(`li[data-session-id="${data.session_id}"]`);
 
-    await registryPage.goto('/admin/dashboard');
+    await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
     await expect(sessionRow, 'his session is listed').toBeVisible({ timeout: 15000 });
 
@@ -169,7 +169,7 @@ test.describe('Jordan: running the business day', () => {
     ).toBeVisible();
 
     // Reloaded, so the screen is what the database says.
-    await registryPage.goto('/admin/dashboard');
+    await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
 
     const publish = sessionRow.getByRole('button', { name: /^publish/i });
@@ -205,4 +205,24 @@ test.describe('Jordan: running the business day', () => {
     await expect(registryPage.locator('header.shell-bar')).toBeVisible();
     await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
   });
+
+  // The workflow builder sits beside the templates in Settings, and the fee-refund
+  // exception beside the job queue among his operator's tools; no menu lists either.
+  for (const { journey, tag, panel, label, heading } of [
+    { journey: 'workflow-creation', tag: '@journey:workflow-creation', panel: '#home-settings', label: 'Workflows', heading: 'Create New Workflow' },
+    { journey: 'platform-fee-refund-exception', tag: '@journey:platform-fee-refund-exception', panel: '#home-links', label: 'Fee refund exceptions', heading: 'Return the platform fee' },
+  ]) {
+    test(`he reaches ${journey} by following links from his home`, { tag: [tag] }, async ({ registryPage, testDB }, testInfo) => {
+      await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+
+      const link = registryPage.locator(`${panel} a`, { hasText: label });
+      await expect(link, `his home offers ${journey}`).toBeVisible();
+      await link.click();
+      await registryPage.waitForLoadState('networkidle');
+
+      await expect(registryPage).toHaveURL(new RegExp(`/${journey}`));
+      await expect(registryPage.locator('h1'), 'and it opens').toHaveText(heading);
+      await captureScreens(registryPage, `${journey}/landing`, testInfo);
+    });
+  }
 });
