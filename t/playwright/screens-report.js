@@ -1,14 +1,17 @@
 // ABOUTME: Builds <dir>/index.html, a contact sheet of the UI_SCREENSHOTS captures grouped by spec, then shot in order.
-// ABOUTME: Usage: node t/playwright/screens-report.js <dir>. One row per shot per scheme, phone|tablet|desktop|wide; red badge on overflow.
+// ABOUTME: Usage: node t/playwright/screens-report.js <dir>. One row per shot per scheme, phone|tablet|desktop|wide; red badge on overflow
+// ABOUTME: or on a shell bar taller than 56px at phone width. Prints the sheet's path and both counts.
 
 const fs = require('fs');
 const path = require('path');
 
 const SIZES = ['phone', 'tablet', 'desktop', 'wide'];
 const SCHEMES = ['light', 'dark'];
+const BAR_MAX = 56; // the tallest the shell bar may be at phone width
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// The sheet's HTML, and its counts: { html, shots, overflow, tallBars }.
 function build(root) {
   const lines = fs.readFileSync(path.join(root, 'index.jsonl'), 'utf8').split('\n').filter(Boolean);
   const specs = new Map(); // spec -> Map(shotDir -> { name, url, cells: { scheme/size: rec } })
@@ -20,7 +23,7 @@ function build(root) {
     shots.get(key).cells[`${rec.scheme}/${rec.size}`] = rec;
   }
 
-  let shotCount = 0, overflowCount = 0;
+  let shotCount = 0, overflowCount = 0, tallBarCount = 0;
   const body = [];
   for (const [spec, shots] of specs) {
     body.push(`<h2 id="${esc(spec)}">${esc(spec)} <small>${shots.size} shots</small></h2>`);
@@ -32,7 +35,10 @@ function build(root) {
           if (!rec) return '<td class="missing">missing</td>';
           const rel = path.relative(root, rec.file).split(path.sep).map(encodeURIComponent).join('/');
           if (rec.overflow > 0) overflowCount++;
-          const badge = rec.overflow > 0 ? `<span class="badge">+${rec.overflow}px</span>` : '';
+          const tall = size === 'phone' && rec.bar > BAR_MAX;
+          if (tall) tallBarCount++;
+          const badges = [rec.overflow > 0 ? `+${rec.overflow}px` : '', tall ? `bar ${rec.bar}px` : ''].filter(Boolean);
+          const badge = badges.length ? `<span class="badge">${badges.join(' · ')}</span>` : '';
           return `<td class="${size}"><a href="${rel}"><img loading="lazy" src="${rel}" alt="${esc(shot.name)} ${scheme} ${size}"></a>${badge}</td>`;
         }).join('');
         return `<tr><th>${scheme}</th>${cells}</tr>`;
@@ -42,8 +48,9 @@ function build(root) {
     }
   }
 
+  const counts = { shots: shotCount, overflow: overflowCount, tallBars: tallBarCount };
   const nav = [...specs].map(([s, shots]) => `<a href="#${esc(s)}">${esc(s)} (${shots.size})</a>`).join(' ');
-  return `<!doctype html>
+  return { ...counts, html: `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UI screenshots</title>
 <style>
@@ -61,19 +68,20 @@ td.phone { width: 14%; } td.tablet { width: 22%; } td.desktop { width: 28%; } td
 .missing { color: #999; text-align: center; }
 </style></head><body>
 <h1>UI screenshots</h1>
-<p>${shotCount * SIZES.length * SCHEMES.length} images in ${shotCount} shots; ${overflowCount} with sideways overflow (red badge). Thumbnails link to full size and are cropped at 360px tall.</p>
+<p>${shotCount * SIZES.length * SCHEMES.length} images in ${shotCount} shots; ${overflowCount} with sideways overflow and ${tallBarCount} with a bar taller than ${BAR_MAX}px at phone width (red badge). Thumbnails link to full size and are cropped at 360px tall.</p>
 <nav>${nav}</nav>
 ${body.join('\n')}
 </body></html>
-`;
+` };
 }
 
 if (require.main === module) {
   const root = process.argv[2];
   if (!root) { console.error('usage: node screens-report.js <UI_SCREENSHOTS dir>'); process.exit(2); }
   const out = path.join(root, 'index.html');
-  fs.writeFileSync(out, build(path.resolve(root)));
-  console.log(out);
+  const sheet = build(path.resolve(root));
+  fs.writeFileSync(out, sheet.html);
+  console.log(`${out}\n${sheet.shots} shots; ${sheet.overflow} with sideways overflow; ${sheet.tallBars} with a bar taller than ${BAR_MAX}px at phone width`);
 }
 
 module.exports = { build };
