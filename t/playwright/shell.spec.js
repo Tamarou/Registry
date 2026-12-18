@@ -122,6 +122,8 @@ for (const [who, p] of Object.entries(personas)) {
       await expect(button).toHaveAttribute('aria-expanded', 'true');
       expect(await sheet.evaluate((el) => el.matches(':modal')), 'the sheet is modal').toBe(true);
       await captureScreens(page, `${who} menu open`, testInfo);
+      // A capture's wider screens close the sheet (UI_SCREENSHOTS); open it again to close it.
+      if (await sheet.isHidden()) await button.click();
       await page.keyboard.press('Escape');
       await expect(sheet, 'Escape closes the sheet').toBeHidden();
       await expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -146,6 +148,7 @@ for (const [who, p] of Object.entries(personas)) {
       const entries = await menuEntries(page);
       expect(entries.length, 'the menu has entries').toBeGreaterThan(0);
       await captureScreens(page, `${who} menu expanded`, testInfo);
+      await menuEntries(page); // a capture's wider screens close the sheet (UI_SCREENSHOTS)
 
       // Each entry by role and name, then requested as this persona. A task workflow's GET starts
       // (and meters) a run, so this test leaves runs; the annotation names the entries that did.
@@ -222,6 +225,7 @@ test.describe('the phone sheet', () => {
     expect(box.y, 'at the top of the sheet').toBeLessThan(PHONE.height / 4);
     expect(Math.min(box.width, box.height), 'a touch target of at least 44px').toBeGreaterThanOrEqual(44);
     await captureScreens(page, 'admin menu open with Close', testInfo);
+    if (await sheet.isHidden()) await button.click(); // a capture's wider screens close the sheet (UI_SCREENSHOTS)
 
     await close.click();
     await expect(sheet, 'Close closes the sheet').toBeHidden();
