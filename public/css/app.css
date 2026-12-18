@@ -2962,6 +2962,14 @@ select, input, textarea { max-width: 100%; }
   word-break: normal;
 }
 
+/* So does a long unbroken name (a slug, a room named with a number): in a page's
+   headings, in the rows of a workflow's fieldset, and in the subdomain preview */
+.shell-main :is(h1, h2, h3),
+section[data-component="workflow-content"] fieldset > div,
+[data-component="subdomain-preview"] {
+  overflow-wrap: anywhere;
+}
+
 .shell-footer {
   display: flex;
   flex-wrap: wrap;
