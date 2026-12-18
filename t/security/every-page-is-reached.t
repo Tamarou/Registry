@@ -45,15 +45,6 @@ my %EXCEPTION = (
     '/terms'                 => 'linked from every form that asks you to agree to it (signup review, checkout, in-studio offer)',
 );
 
-# Pages no page links: orphans found by this check, kept visible until perigrin rules on each
-# (reported with issue 01a2827b). The same drift rules hold: linking one fails until it is removed.
-my %KNOWN_ORPHAN = (
-    '/admin/dashboard' => 'a second address of the admin and staff home (/admin-dashboard); only program setup links it',
-    '/program-location-assignment' => 'assigning a program to locations; no page links it, tests open it by address',
-    '/platform-fee-refund-exception' => "the operator's fee-refund exception; no platform page links it",
-    '/workflow-creation' => 'the workflow builder; no page links it',
-);
-
 # Paths under these prefixes are exceptions as a group.
 my %EXCEPTION_PREFIX = (
     '/platform/jobs/' => "Minion::Admin's own pages, linked from its dashboard at /platform/jobs",
@@ -190,7 +181,7 @@ sub sort_paths ( $paths, $reason_of ) {
             $prefix_used{$prefix} = 1 if defined $reason;
             next;
         }
-        if ( $EXCEPTION{$path} || $KNOWN_ORPHAN{$path} ) { $listed_reason{$path} = $reason; next }
+        if ( $EXCEPTION{$path} ) { $listed_reason{$path} = $reason; next }
         push @orphans, $reason if defined $reason;
     }
     return ( \@orphans, \%prefix_used, \%listed_reason );
@@ -251,7 +242,7 @@ my ( $orphans, $prefix_used, $listed_reason ) = sort_paths( [ sort keys %invento
 is_deeply $orphans, [], 'every page is reached from a home of an audience that may use it, or is a listed exception'
     or diag explain $orphans;
 
-for my $path ( sort keys %EXCEPTION, keys %KNOWN_ORPHAN ) {
+for my $path ( sort keys %EXCEPTION ) {
     ok $inventory{$path}, "listed $path names a page in the inventory";
     ok defined $listed_reason->{$path}, "listed $path is still an orphan (a home that may use it reaches it now: drop it from the list)";
 }
@@ -261,5 +252,18 @@ ok $prefix_used->{$_}, "the exception prefix $_ still covers an unreached page" 
 ok( ( grep { $_ eq 'tenant admin' } @{ $reached{'/program-creation'} || [] } ), 'the tenant admin reaches program creation' );
 ok( !( grep { $_ eq '/program-creation' } @{ $menu_of{'tenant admin'} } ), 'from a panel, not the menu' );
 ok( ( grep { $_ eq 'platform admin' } @{ $reached{'/template-editor'} || [] } ), 'the platform admin reaches the template editor' );
+
+# The pages no menu lists, each reached from a home panel by an audience its run gate admits.
+for my $case (
+    [ '/program-location-assignment',   'tenant admin' ],
+    [ '/program-location-assignment',   'tenant staff' ],
+    [ '/platform-fee-refund-exception', 'platform admin' ],
+    [ '/workflow-creation',             'platform admin' ],
+    [ '/workflow-creation',             'tenant admin' ],
+) {
+    my ( $path, $who ) = @$case;
+    ok( ( grep { $_ eq $who } @{ $reached{$path} || [] } ), "the $who reaches $path" );
+    ok( !( grep { $_ eq $path } @{ $menu_of{$who} } ), "$path: from a panel, not the $who's menu" );
+}
 
 done_testing;
