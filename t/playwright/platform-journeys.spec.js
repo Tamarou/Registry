@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { queryJson, execSql, signUpTenant, seedFamily, signedInState, homePage, followMenu } = require('./journey_helpers');
+const { queryJson, execSql, signUpTenant, seedFamily, signedInState, homePage, followMenu, platformAdminId } = require('./journey_helpers');
 
 // beforeAll has no test-scoped fixtures, so it reads the shared database's URL as base.js does.
 const testDB = { dbUrl: fs.readFileSync(path.join(__dirname, '.shared-db-url'), 'utf8').trim() };
@@ -27,9 +27,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
     VALUES (?, 5000, 'completed', 1250, '{}'::jsonb)`, family.parent);
   tenant.paymentId = queryJson(testDB, tenant.slug, 'SELECT id FROM payments WHERE user_id = ? AND refund_owed_cents = 1250', family.parent)[0].id;
 
-  admin.id = queryJson(testDB, 'registry', `
-    SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
-     WHERE t.slug = 'registry' AND tu.is_primary`)[0].id;
+  admin.id = platformAdminId(testDB);
   admin.storageState = await signedInState(browser, testDB, 'registry', admin.id, admin.base);
 });
 
@@ -129,5 +127,27 @@ test('the platform admin sets a platform setting and unsets it', { tag: ['@journ
   await expect(row.locator('td.setting-value')).toHaveText('(not set)');
   await captureScreens(page, 'platform-settings/unset', testInfo);
   expect(stored(), `${key} is unset again, by the platform admin`).toEqual({ value: null, updated_by: admin.id });
+  await page.context().close();
+});
+
+test('the platform admin lands on the platform home', { tag: ['@journey:platform-dashboard'] }, async ({ browser }, testInfo) => {
+  const page = await homePage(browser, admin);
+  await expect(page).toHaveURL(/\/platform-dashboard$/);
+  await expect(page.locator('nav[aria-label="Main"] a[data-menu-entry="platform-tenants"]'),
+    'the Platform menu is theirs').toHaveCount(1);
+  await captureScreens(page, 'platform-dashboard/home', testInfo);
+  await page.context().close();
+});
+
+// No menu lists the fee-refund exception: it sits beside the job queue in the home's More panel.
+test('the platform admin reaches fee refund exceptions from their home', { tag: ['@journey:platform-fee-refund-exception'] }, async ({ browser }, testInfo) => {
+  const page = await homePage(browser, admin);
+  const link = page.locator('#home-links a', { hasText: 'Fee refund exceptions' });
+  await expect(link, 'the home offers it').toBeVisible();
+  await link.click();
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(/\/platform-fee-refund-exception/);
+  await expect(page.locator('h1'), 'and it opens').toHaveText('Return the platform fee');
+  await captureScreens(page, 'platform-fee-refund-exception/landing', testInfo);
   await page.context().close();
 });

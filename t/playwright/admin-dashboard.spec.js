@@ -3,40 +3,21 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync } = require('child_process');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially to share state.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-// ---------------------------------------------------------------------------
-// Helper: seed test data and create an admin user with a magic link token
-// ---------------------------------------------------------------------------
-function seedAdminData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_admin_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
-  if (!output) {
-    throw new Error('setup_admin_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
-}
-
-// ---------------------------------------------------------------------------
-// Helper: authenticate via magic link
-// ---------------------------------------------------------------------------
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// An admin of the tenant with a magic link, and the session, booking and request they oversee.
+const seedAdminData = (testDB) => seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug);
 
 // ===========================================================================
 // Admin Dashboard Tests

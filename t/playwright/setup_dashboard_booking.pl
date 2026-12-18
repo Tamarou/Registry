@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that books an existing parent's child into a new session with a change policy; prints its names and id as JSON.
-# ABOUTME: Usage: setup_dashboard_booking.pl PARENT_USER_ID CHILD_ID. Names are numbered from the process id, so seeds never collide.
+# ABOUTME: Usage: SCHEMA=<tenant> setup_dashboard_booking.pl PARENT_USER_ID CHILD_ID. Names are numbered from the process id, so seeds never collide.
 
 use strict;
 use warnings;
@@ -17,7 +17,8 @@ use JSON::PP qw( encode_json );
 my ( $parent_id, $child_id ) = @ARGV;
 die "usage: $0 PARENT_USER_ID CHILD_ID\n" unless $parent_id && $child_id;
 my $db_url = $ENV{DB_URL} or die "DB_URL environment variable must be set\n";
-my $db     = Registry::DAO->new( url => $db_url )->db;
+my $schema = $ENV{SCHEMA} or die "SCHEMA (the tenant's slug) environment variable must be set\n";
+my $db     = Registry::DAO->new( url => $db_url, schema => $schema )->db;
 my $ts     = time() . '_' . $$;
 
 sub days_from_now ($days) {

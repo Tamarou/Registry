@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds admin dashboard test data.
-# ABOUTME: An admin with a magic link, a session running today, a child with a paid booking, and a pending refund request.
+# ABOUTME: In tenant SCHEMA: an admin with a magic link, a session running today, a child with a paid booking, and a pending refund request.
 
 use strict;
 use warnings;
@@ -13,7 +13,6 @@ use DateTime;
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
-use Registry::DAO::Tenant;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::AdminData qw( family_with_child paid_booking pending_request );
@@ -21,8 +20,10 @@ use JSON::PP qw(encode_json);
 
 my $db_url = $ENV{DB_URL}
     or die "DB_URL environment variable must be set\n";
+my $schema = $ENV{SCHEMA}
+    or die "SCHEMA (the tenant's slug) environment variable must be set\n";
 
-my $dao = Registry::DAO->new(url => $db_url);
+my $dao = Registry::DAO->new(url => $db_url, schema => $schema);
 my $db  = $dao->db;
 
 # Every name is numbered from the clock and the process id: Chromium and Firefox
@@ -36,10 +37,7 @@ my $admin = Registry::DAO::User->create($db, {
     user_type => 'admin',
 });
 
-# The browser signs in on the platform host, where authority is the
-# membership role (ADR 005, ruling 4): make the account a platform member.
-Registry::DAO::Tenant->platform($db)->add_user( $db, $admin, 0, $admin->user_type );
-
+# An account of the tenant's own schema: its role there is its user_type.
 my (undef, $token) = Registry::DAO::MagicLinkToken->generate($db, {
     user_id    => $admin->id,
     purpose    => 'login',

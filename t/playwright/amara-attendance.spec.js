@@ -3,62 +3,16 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { queryJson, openMenu } = require('./journey_helpers');
-const { execSync } = require('child_process');
+const { queryJson, openMenu, newTenant, seedTenant, loginToken, loginWithToken } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-function seedTeacherData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_teacher_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// Amara's tenant, signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
-  if (!output) {
-    throw new Error('setup_teacher_test_data.pl produced no output');
-  }
-  return JSON.parse(output);
-}
-
-// Mint a fresh single-use magic link token for the given user.
-// Magic link tokens are single-use; call this right before each loginWithToken.
-// Perl sigils must be escaped with \\$ so the shell does not consume them.
-function freshToken(testDB, userId) {
-  const script = `
-    use lib qw(lib t/lib);
-    use Registry::DAO;
-    use Registry::DAO::MagicLinkToken;
-    my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}');
-    my \\$db  = \\$dao->db;
-    my (undef, \\$pt) = Registry::DAO::MagicLinkToken->generate(\\$db, {
-        user_id    => '${userId}',
-        purpose    => 'login',
-        expires_in => 24,
-    });
-    print \\$pt;
-  `;
-
-  const plaintext = execSync(
-    `carton exec perl -e "${script.trim().replace(/\n\s*/g, ' ')}"`,
-    { cwd: process.cwd(), encoding: 'utf8' }
-  ).trim();
-
-  if (!plaintext) {
-    throw new Error('freshToken: empty output from Perl helper');
-  }
-  return plaintext;
-}
-
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A fresh single-use magic link for Amara, in her tenant: call it right before each loginWithToken.
+const freshToken = (testDB, userId) => loginToken(testDB, tenant.slug, userId);
 
 // ===========================================================================
 // Amara's Teacher Attendance Journey
@@ -66,8 +20,10 @@ async function loginWithToken(page, token) {
 test.describe('Amara teacher attendance journey', () => {
   let testData;
 
-  test.beforeAll(async ({ testDB }) => {
-    testData = seedTeacherData(testDB);
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    testData = seedTenant(testDB, 'setup_teacher_test_data.pl', tenant.slug);
   });
 
   test('Amara logs in via magic link', async ({ registryPage, testDB }) => {
@@ -160,7 +116,7 @@ test.describe('Amara teacher attendance journey', () => {
 
     const recorded = queryJson(
       testDB,
-      'registry',
+      tenant.slug,
       'SELECT entitlement_id, mark, recorded_by FROM entitlement_uses WHERE event_id = ?',
       testData.event_id
     );
@@ -176,7 +132,7 @@ test.describe('Amara teacher attendance journey', () => {
     // The absence earned a make-up credit.
     const credits = queryJson(
       testDB,
-      'registry',
+      tenant.slug,
       'SELECT count(*)::int AS n FROM entitlement_uses WHERE event_id = ? AND credit_entitlement_id IS NOT NULL',
       testData.event_id
     );

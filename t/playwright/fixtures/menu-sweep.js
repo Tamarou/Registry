@@ -81,4 +81,4 @@ async function sweepMenu(browser, persona, { port, dispatchedTo, newContext }) {
   return { problems, checked, skipped };
 }
 
-module.exports = { isPlatformHost, sessionOf, signedInPersonas, platformJourneys, platformHostProblem, startsRun, sweepMenu };
+module.exports = { isPlatformHost, signedInPersonas, platformJourneys, platformHostProblem, sweepMenu };

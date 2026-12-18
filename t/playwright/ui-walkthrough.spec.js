@@ -2,14 +2,15 @@
 // ABOUTME: Fails on WCAG AA text contrast, sideways page scroll at 375px, and keyboard-focusable controls with no focus indicator.
 
 const { test, expect } = require('./fixtures/base');
-const { execFileSync } = require('child_process');
+const { PLATFORM, newTenant, seedTenant, signedInState, platformAdminId } = require('./journey_helpers');
 const { contrastFailures, horizontalOverflow, focusFailures } = require('./fixtures/ui-checks');
 const { captureScreens } = require('./fixtures/screens');
 
 const SCHEMES = ['light', 'dark'];
 const SIZES = { phone: { width: 375, height: 812 }, desktop: { width: 1280, height: 800 } };
 
-// One page per kind of screen. `role` names whose session loads it; `anon` loads signed out.
+// One page per kind of screen. `role` names whose session loads it; `anon` loads signed out on the platform host.
+// A tenant's admin and parent load theirs on its host; the platform admin loads the platform's pages on the platform host.
 // Workflow first steps stand for the workflow layout; the rest stand for the default and dashboard layouts.
 const PAGES = [
   { role: 'anon', path: '/', name: 'landing' },
@@ -30,44 +31,38 @@ const PAGES = [
   { role: 'admin', path: '/program-setup', name: 'program-setup' },
   { role: 'admin', path: '/teacher/', name: 'teacher' },
   { role: 'admin', path: '/messages', name: 'admin-messages' },
-  { role: 'admin', path: '/platform-tenants', name: 'platform-tenants' }, // each /platform/* GET redirects to its page
-  { role: 'admin', path: '/platform-revenue', name: 'platform-revenue' },
-  { role: 'admin', path: '/platform-usage', name: 'platform-usage' },
-  { role: 'admin', path: '/platform-runbook', name: 'platform-runbook' },
-  { role: 'admin', path: '/platform-settings', name: 'platform-settings' },
+  { role: 'platform', path: '/platform-tenants', name: 'platform-tenants' }, // each /platform/* GET redirects to its page
+  { role: 'platform', path: '/platform-revenue', name: 'platform-revenue' },
+  { role: 'platform', path: '/platform-usage', name: 'platform-usage' },
+  { role: 'platform', path: '/platform-runbook', name: 'platform-runbook' },
+  { role: 'platform', path: '/platform-settings', name: 'platform-settings' },
   { role: 'admin', path: '/session-setup', name: 'workflow-session-setup' },
   { role: 'admin', path: '/program-creation', name: 'workflow-program-creation' },
   { role: 'admin', path: '/location-management', name: 'workflow-location-management' },
   { role: 'admin', path: '/user-creation', name: 'workflow-user-creation' }, // the people page, also /admin/people's target
-  { role: 'parent', path: '/tenant-storefront', name: 'family-home' }, // a platform parent's home; /parent/dashboard redirects here
+  { role: 'parent', path: '/tenant-storefront', name: 'family-home' }, // a parent's home; /parent/dashboard redirects here
   { role: 'parent', path: '/messages', name: 'parent-messages' },
 ];
-
-function seed(script, dbUrl) {
-  const out = execFileSync('carton', ['exec', 'perl', `t/playwright/${script}`], {
-    cwd: process.cwd(), env: { ...process.env, DB_URL: dbUrl }, encoding: 'utf8',
-  }).trim();
-  return JSON.parse(out);
-}
 
 test.describe.configure({ timeout: 120000 });
 
 let states; // role -> storageState, signed in once so each page test starts from a session
+let bases;  // role -> the host its pages load on
 
 test.beforeAll(async ({ browser, testDB }) => {
-  const tokens = {
-    admin: seed('setup_admin_test_data.pl', testDB.dbUrl).token,
-    parent: seed('setup_parent_dashboard_data.pl', testDB.dbUrl).token,
+  test.setTimeout(300000);
+  const tenant = await newTenant(browser, testDB);
+  const platformAdmin = platformAdminId(testDB);
+  const signIns = {
+    admin: [tenant.slug, seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug).admin_id, tenant.base],
+    parent: [tenant.slug, seedTenant(testDB, 'setup_parent_dashboard_data.pl', tenant.slug).parent_id, tenant.base],
+    platform: ['registry', platformAdmin, PLATFORM],
   };
   states = { anon: undefined };
-  for (const [role, token] of Object.entries(tokens)) {
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    await page.goto(`/auth/magic/${token}`);
-    await page.click('button[type="submit"]');
-    await page.waitForLoadState('networkidle');
-    states[role] = await ctx.storageState();
-    await ctx.close();
+  bases = { anon: PLATFORM };
+  for (const [role, [schema, id, base]] of Object.entries(signIns)) {
+    states[role] = await signedInState(browser, testDB, schema, id, base);
+    bases[role] = base;
   }
 });
 
@@ -75,8 +70,8 @@ for (const scheme of SCHEMES) {
   for (const [size, viewport] of Object.entries(SIZES)) {
     test.describe(`${scheme} ${size}`, () => {
       for (const { role, path, name } of PAGES) {
-        test(`${name} reads and fits`, async ({ browser, baseURL }, testInfo) => {
-          const ctx = await browser.newContext({ baseURL, viewport, colorScheme: scheme, storageState: states[role] });
+        test(`${name} reads and fits`, async ({ browser }, testInfo) => {
+          const ctx = await browser.newContext({ baseURL: bases[role], viewport, colorScheme: scheme, storageState: states[role] });
           const page = await ctx.newPage();
           // Sampled before any DOMContentLoaded handler of the page's own runs: a theme applied from there is a flash.
           await page.addInitScript(() => {

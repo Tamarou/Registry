@@ -3,36 +3,27 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
-const { loginToken, loginWithToken, queryJson } = require('./journey_helpers');
+const { loginToken, loginWithToken, queryJson, newTenant, seedTenant, openMenu } = require('./journey_helpers');
 
-function seedWorld(testDB) {
-  let out;
-  try {
-    out = execSync('carton exec perl t/playwright/setup_admin_test_data.pl', {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-      timeout: 120000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (e) {
-    throw new Error(`seed failed: ${e.stderr || e.stdout || e.message}`);
-  }
-  if (!out) throw new Error('setup_admin_test_data.pl produced no output');
-  return JSON.parse(out);
-}
+// Jordan's tenant, signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
 test.describe.configure({ mode: 'serial', timeout: 180000 });
 
 test.describe('Jordan: running the business day', () => {
   let data;
 
-  test.beforeAll(async ({ testDB }) => { data = seedWorld(testDB); });
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    data = seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug);
+  });
 
   // What he opens the dashboard to find out. Asserting the page renders proves
   // the route works; asserting his program is on it proves the dashboard does.
-  test('the dashboard tells him what is happening today', { tag: ['@journey:platform-dashboard', '@journey:admin-dashboard'] }, async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+  test('the dashboard tells him what is happening today', { tag: ['@journey:admin-dashboard'] }, async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
     await registryPage.goto('/admin-dashboard');
     await registryPage.waitForLoadState('networkidle');
@@ -52,7 +43,7 @@ test.describe('Jordan: running the business day', () => {
   // The seed leaves a refund request waiting, raised by the parent out of band --
   // this is Jordan's journey, not hers.
   test('a request reaches his queue, links to its decision, and leaves once decided', async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
     await registryPage.goto('/admin/dashboard/pending_requests');
     await registryPage.waitForLoadState('networkidle');
@@ -67,11 +58,11 @@ test.describe('Jordan: running the business day', () => {
     // Decided out of band, as the decision workflow does; the queue is the view onto it.
     execSync(
       `carton exec perl -Ilib -It/lib -MRegistry::DAO -MRegistry::DAO::EntitlementRequest -e '
-        my $dao = Registry::DAO->new(url => $ENV{DB_URL});
+        my $dao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $ENV{SCHEMA});
         my $r = Registry::DAO::EntitlementRequest->find($dao->db, { id => "${data.request_id}" });
         $r->decide($dao->db, "approved", "${data.admin_id}");
       '`,
-      { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl }, stdio: ['ignore', 'pipe', 'pipe'] }
+      { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl, SCHEMA: tenant.slug }, stdio: ['ignore', 'pipe', 'pipe'] }
     );
 
     await registryPage.goto('/admin/dashboard/pending_requests');
@@ -89,10 +80,10 @@ test.describe('Jordan: running the business day', () => {
   // hx-swap="none" -- after the click the screen looks identical, which is
   // #181.
   test('he can take a program off sale and put it back', async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
     const statusOf = () => queryJson(
-      testDB, 'registry',
+      testDB, tenant.slug,
       'SELECT status FROM projects WHERE id = ?', data.program_id
     )[0].status;
 
@@ -139,10 +130,10 @@ test.describe('Jordan: running the business day', () => {
   // the whole point of moving it to publish time was that Jordan finds out
   // here instead of a parent finding out at checkout.
   test('he can take a session off sale, and a paid one stays off until it can be paid for', async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
     const statusOf = () => queryJson(
-      testDB, 'registry',
+      testDB, tenant.slug,
       `SELECT CASE WHEN bool_and(status = 'published') THEN 'published' ELSE 'draft' END AS status
          FROM events WHERE session_resource_id = ?`, data.session_id
     )[0].status;
@@ -189,14 +180,13 @@ test.describe('Jordan: running the business day', () => {
     await captureScreens(registryPage, 'admin-dashboard/publish-refused-stripe-connect', testInfo);
   });
 
-  // No menu lists the template editor on his home (ADR 008 amendment): he finds
-  // it where sign-in lands him, in the home's Settings panel. Following the
-  // link, not typing the address, is what proves the page can be reached.
-  test('he reaches the template editor by following links from his home', { tag: ['@journey:template-editor'] }, async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+  // His home's menu lists the template editor under Site. Following the
+  // entry, not typing the address, is what proves the page can be reached.
+  test('he reaches the template editor by following his menu', { tag: ['@journey:template-editor'] }, async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
-    const link = registryPage.locator('#home-settings a', { hasText: 'Templates' });
-    await expect(link, 'his home offers the template editor').toBeVisible();
+    const link = (await openMenu(registryPage, 'Site')).getByRole('link', { name: 'Templates', exact: true });
+    await expect(link, 'his menu offers the template editor').toBeVisible();
     await link.click();
     await registryPage.waitForLoadState('networkidle');
 
@@ -206,23 +196,17 @@ test.describe('Jordan: running the business day', () => {
     await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
   });
 
-  // The workflow builder sits beside the templates in Settings, and the fee-refund
-  // exception beside the job queue among his operator's tools; no menu lists either.
-  for (const { journey, tag, panel, label, heading } of [
-    { journey: 'workflow-creation', tag: '@journey:workflow-creation', panel: '#home-settings', label: 'Workflows', heading: 'Create New Workflow' },
-    { journey: 'platform-fee-refund-exception', tag: '@journey:platform-fee-refund-exception', panel: '#home-links', label: 'Fee refund exceptions', heading: 'Return the platform fee' },
-  ]) {
-    test(`he reaches ${journey} by following links from his home`, { tag: [tag] }, async ({ registryPage, testDB }, testInfo) => {
-      await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
+  // The workflow builder sits beside the templates in his home's Settings panel; no menu lists it.
+  test('he reaches workflow-creation by following links from his home', { tag: ['@journey:workflow-creation'] }, async ({ registryPage, testDB }, testInfo) => {
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 
-      const link = registryPage.locator(`${panel} a`, { hasText: label });
-      await expect(link, `his home offers ${journey}`).toBeVisible();
-      await link.click();
-      await registryPage.waitForLoadState('networkidle');
+    const link = registryPage.locator('#home-settings a', { hasText: 'Workflows' });
+    await expect(link, 'his home offers workflow-creation').toBeVisible();
+    await link.click();
+    await registryPage.waitForLoadState('networkidle');
 
-      await expect(registryPage).toHaveURL(new RegExp(`/${journey}`));
-      await expect(registryPage.locator('h1'), 'and it opens').toHaveText(heading);
-      await captureScreens(registryPage, `${journey}/landing`, testInfo);
-    });
-  }
+    await expect(registryPage).toHaveURL(/\/workflow-creation/);
+    await expect(registryPage.locator('h1'), 'and it opens').toHaveText('Create New Workflow');
+    await captureScreens(registryPage, 'workflow-creation/landing', testInfo);
+  });
 });

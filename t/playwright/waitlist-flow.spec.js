@@ -3,27 +3,21 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execFileSync } = require('child_process');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially to share a single test database instance.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-// Seeds a full queue session, its seat freed and offered to a waiting child.
-function seedOffer(testDB) {
-  const out = execFileSync('carton', ['exec', 'perl', 't/playwright/setup_waitlist_test_data.pl'], {
-    cwd: process.cwd(),
-    env: { ...process.env, DB_URL: testDB.dbUrl },
-    encoding: 'utf8',
-  }).trim();
-  return JSON.parse(out);
-}
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// Seeds a full queue session, its seat freed and offered to a waiting child.
+const seedOffer = (testDB) => seedTenant(testDB, 'setup_waitlist_test_data.pl', tenant.slug);
 
 test.describe('Open a waitlist offer', () => {
   test('the payer sees the held place and the offered line in the cart', async ({ registryPage, testDB }, testInfo) => {
@@ -41,7 +35,7 @@ test.describe('Open a waitlist offer', () => {
     // The offered line is already in the cart at the price on offer, ready to check out.
     await expect(registryPage.locator('body')).toContainText('In your cart');
     await expect(registryPage.locator('body')).toContainText('$300.00');
-    // The offered session itself reads as in the cart, not full (other seeded sessions in the shared database may be full).
+    // The offered session itself reads as in the cart, not full (other seeded sessions in the tenant may be full).
     const offered = registryPage.locator(`h3:text-is("${data.session_name}") + p`);
     await expect(offered).toHaveText('In your cart.');
     await expect(registryPage.locator('button:has-text("Continue")')).toBeVisible();

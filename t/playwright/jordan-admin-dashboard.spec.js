@@ -3,62 +3,16 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { openMenu } = require('./journey_helpers');
-const { execSync } = require('child_process');
+const { openMenu, newTenant, seedTenant, loginToken, loginWithToken } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-function seedAdminData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_admin_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// Jordan's tenant, signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
-  if (!output) {
-    throw new Error('setup_admin_test_data.pl produced no output');
-  }
-  return JSON.parse(output);
-}
-
-// Mint a fresh single-use magic link token for the given user.
-// Magic link tokens are single-use; call this right before each loginWithToken.
-// Perl sigils must be escaped with \\$ so the shell does not consume them.
-function freshToken(testDB, userId) {
-  const script = `
-    use lib qw(lib t/lib);
-    use Registry::DAO;
-    use Registry::DAO::MagicLinkToken;
-    my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}');
-    my \\$db  = \\$dao->db;
-    my (undef, \\$pt) = Registry::DAO::MagicLinkToken->generate(\\$db, {
-        user_id    => '${userId}',
-        purpose    => 'login',
-        expires_in => 24,
-    });
-    print \\$pt;
-  `;
-
-  const plaintext = execSync(
-    `carton exec perl -e "${script.trim().replace(/\n\s*/g, ' ')}"`,
-    { cwd: process.cwd(), encoding: 'utf8' }
-  ).trim();
-
-  if (!plaintext) {
-    throw new Error('freshToken: empty output from Perl helper');
-  }
-  return plaintext;
-}
-
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A fresh single-use magic link for Jordan, in his tenant: call it right before each loginWithToken.
+const freshToken = (testDB, userId) => loginToken(testDB, tenant.slug, userId);
 
 // ===========================================================================
 // Jordan's Admin Dashboard Journey
@@ -66,8 +20,10 @@ async function loginWithToken(page, token) {
 test.describe('Jordan admin dashboard journey', () => {
   let testData;
 
-  test.beforeAll(async ({ testDB }) => {
-    testData = seedAdminData(testDB);
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    testData = seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug);
   });
 
   test('Jordan logs in via magic link', async ({ registryPage, testDB }) => {
@@ -96,9 +52,8 @@ test.describe('Jordan admin dashboard journey', () => {
 
     // The bar carries his home's menu; the Settings panel reaches the admin
     // pages no menu entry fronts. From 768px each group is a dropdown in the bar.
-    const menu = await openMenu(registryPage, 'Platform tenant');
-    await expect(menu.getByRole('link', { name: 'People', exact: true })).toBeVisible();
-    await expect(menu.getByRole('link', { name: 'Payments', exact: true })).toBeVisible();
+    await expect((await openMenu(registryPage, 'People')).getByRole('link', { name: 'People', exact: true })).toBeVisible();
+    await expect((await openMenu(registryPage, 'Money')).getByRole('link', { name: 'Payments', exact: true })).toBeVisible();
     const settings = registryPage.locator('#home-settings');
     await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
     await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
@@ -112,7 +67,7 @@ test.describe('Jordan admin dashboard journey', () => {
     await registryPage.goto('/admin/dashboard');
 
     // Open the menu's group (a dropdown from 768px) and follow its entry
-    const menu = await openMenu(registryPage, 'Platform tenant');
+    const menu = await openMenu(registryPage, 'People');
     await menu.getByRole('link', { name: 'People', exact: true }).click();
     await registryPage.waitForLoadState('networkidle');
 

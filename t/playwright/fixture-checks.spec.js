@@ -5,7 +5,7 @@ const path = require('path');
 const { test, expect, dispatchedTo, routeTable } = require('./fixtures/base');
 const { signedInPersonas, platformJourneys, platformHostProblem, sweepMenu, isPlatformHost } = require('./fixtures/menu-sweep');
 const {
-  helper, queryJson, execSql, loginToken, loginWithToken, signUpTenant, seedFamily, signedInState,
+  queryJson, execSql, loginToken, loginWithToken, newTenant, seedFamily, signedInState, platformAdminId, PLATFORM,
 } = require('./journey_helpers');
 
 // beforeAll has no test-scoped fixtures, so it reads the shared database's URL as base.js does.
@@ -42,20 +42,15 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }, testInfo) => {
   testInfo.setTimeout(240000);
-  const page = await browser.newPage();
-  await signUpTenant(page, testDB, tenant);
-  await page.close();
-  const base = `http://${tenant.slug}.localhost:${PORT}`;
+  await newTenant(browser, testDB, tenant);
   const family = seedFamily(testDB, tenant.slug);
   const ids = { admin: tenant.adminId, staff: tenant.staffId, parent: family.parent, student: family.student };
   tenant.landingCopy = queryJson(testDB, tenant.slug, templateSql, landing)[0]?.content;
   for (const [who, id] of Object.entries(ids)) {
-    personas[who] = personaFrom(await signedInState(browser, testDB, tenant.slug, id, base));
+    personas[who] = personaFrom(await signedInState(browser, testDB, tenant.slug, id, tenant.base));
   }
-  const platformAdmin = queryJson(testDB, 'registry', `
-    SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
-     WHERE t.slug = 'registry' AND tu.is_primary`)[0].id;
-  personas['platform admin'] = personaFrom(await signedInState(browser, testDB, 'registry', platformAdmin, `http://127.0.0.1:${PORT}`));
+  const platformAdmin = platformAdminId(testDB);
+  personas['platform admin'] = personaFrom(await signedInState(browser, testDB, 'registry', platformAdmin, PLATFORM));
 });
 
 test.describe('menu sweep fails on a broken link', () => {
@@ -85,7 +80,7 @@ test.describe('menu sweep fails on a broken link', () => {
     const context = await browser.newContext();
     await context.addCookies(personas.admin.cookies);
     const page = await context.newPage();
-    await page.goto(`http://${tenant.slug}.localhost:${PORT}/admin-dashboard`);
+    await page.goto(`${tenant.base}/admin-dashboard`);
     await expect(page.locator('header.shell-bar')).toBeVisible();
   });
 });
@@ -144,9 +139,7 @@ test.describe('platform host needs a listed reason', () => {
 
   test('the fixture fails an unlisted spec that signs in on the platform host', async ({ page }) => {
     test.fail();
-    const platformAdmin = queryJson(testDB, 'registry', `
-      SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
-       WHERE t.slug = 'registry' AND tu.is_primary`)[0].id;
+    const platformAdmin = platformAdminId(testDB);
     await loginWithToken(page, loginToken(testDB, 'registry', platformAdmin));
     await expect(page.locator('header.shell-bar')).toBeVisible();
   });

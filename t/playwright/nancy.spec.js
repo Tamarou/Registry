@@ -2,43 +2,31 @@
 // ABOUTME: Every step asserts the screen offered the control before using it.
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync } = require('child_process');
-const { loginToken, loginWithToken, queryJson, daysFromNow } = require('./journey_helpers');
+const { loginToken, loginWithToken, queryJson, daysFromNow, newTenant, seedTenant } = require('./journey_helpers');
 
-// Nancy starts from a world a tenant has already built. She does not walk
-// Morgan's screens to get here -- that is Morgan's journey, and requiring it
-// would make this file unreadable without his in scope.
-function seedWorld(testDB) {
-  // stderr is carried into the failure. A seed that dies silently costs a run
-  // to diagnose, which is the same complaint as #322 in a different place.
-  let out;
-  try {
-    out = execSync('carton exec perl t/playwright/setup_nancy_storefront_data.pl', {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-      timeout: 120000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (e) {
-    throw new Error(`seed failed: ${e.stderr || e.stdout || e.message}`);
-  }
-  if (!out) throw new Error('setup_nancy_storefront_data.pl produced no output');
-  return JSON.parse(out);
-}
+// Nancy starts from a world a tenant has already built: a tenant signed up through
+// the funnel, seeded with programs. She does not walk Morgan's screens to get here --
+// that is Morgan's journey, and requiring it would make this file unreadable without
+// his in scope. Every page is opened on the tenant's host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
 test.describe.configure({ mode: 'serial', timeout: 180000 });
 
 test.describe('Nancy: finding a program and enrolling her child', () => {
   let data;
 
-  test.beforeAll(async ({ testDB }) => { data = seedWorld(testDB); });
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    data = seedTenant(testDB, 'setup_nancy_storefront_data.pl', tenant.slug);
+  });
 
   // Discovery. A program nobody can find is not for sale, so this asserts the
   // screen renders what Nancy needs to decide -- the program, a session with
   // dates and the price she can get -- and then that it offers her a way in.
   test('the storefront shows a program Nancy can register for', { tag: ['@journey:tenant-storefront'] }, async ({ registryPage }, testInfo) => {
-    // The default host: the platform's own storefront.
+    // The tenant's storefront, on its host.
     await registryPage.goto('/tenant-storefront');
     await registryPage.waitForLoadState('networkidle');
 
@@ -126,7 +114,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
 
     // Asserted off the row: taking the card is Stripe's page, which this
     // journey does not drive. A held seat is the session's, for her child.
-    const holds = queryJson(testDB, 'registry',
+    const holds = queryJson(testDB, tenant.slug,
       'SELECT id FROM holds WHERE resource_id = ?', data.open_session.id);
     expect(holds.length, 'a seat of the session is held while Nancy pays').toBe(1);
   });
@@ -136,7 +124,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   test('Nancy joins the waitlist for a session that is full', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(
       registryPage,
-      loginToken(testDB, 'registry', data.returning_parent.user_id)
+      loginToken(testDB, tenant.slug, data.returning_parent.user_id)
     );
     await walkToCart(registryPage);
 
@@ -152,7 +140,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     await captureScreens(registryPage, 'session-checkout/waitlist-joined', testInfo);
 
     // Asserted off the row, not the page.
-    const rows = queryJson(testDB, 'registry',
+    const rows = queryJson(testDB, tenant.slug,
       'SELECT state FROM waitlist_entries WHERE resource_id = ? AND family_member_id = ?',
       data.full_session.id, data.returning_parent.child_id);
     expect(rows.length, 'a waitlist entry exists for her child').toBe(1);
@@ -164,17 +152,15 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   // registration screens above do not yet write, so her child is booked into a
   // session out of band and the dashboard is checked for it.
   test('her dashboard shows the child she enrolled', async ({ registryPage, testDB }, testInfo) => {
-    const booked = JSON.parse(execSync(
-      `carton exec perl t/playwright/setup_dashboard_booking.pl ${data.returning_parent.user_id} ${data.returning_parent.child_id}`,
-      { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl }, encoding: 'utf8' }
-    ).trim());
+    const booked = seedTenant(testDB, 'setup_dashboard_booking.pl', tenant.slug,
+      data.returning_parent.user_id, data.returning_parent.child_id);
 
     // A fresh token: each test gets its own browser context, and a magic link
     // is single-use. Minting one here also keeps this test independent of the
     // one before it.
     await loginWithToken(
       registryPage,
-      loginToken(testDB, 'registry', data.returning_parent.user_id)
+      loginToken(testDB, tenant.slug, data.returning_parent.user_id)
     );
 
     await registryPage.goto('/parent/dashboard');

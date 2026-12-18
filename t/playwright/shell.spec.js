@@ -5,7 +5,7 @@ const path = require('path');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { helper, queryJson, execSql, openMenu, signUpTenant, signedInState, homePage } = require('./journey_helpers');
+const { helper, queryJson, execSql, openMenu, signUpTenant, signedInState, homePage, platformAdminId } = require('./journey_helpers');
 
 // beforeAll has no test-scoped fixtures, so it reads the shared database's URL as base.js does.
 const testDB = { dbUrl: fs.readFileSync(path.join(__dirname, '.shared-db-url'), 'utf8').trim() };
@@ -37,14 +37,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await page.close();
 
   const tenantBase = `http://${state.slug}.localhost:3001`;
-  const one = (schema, sql, ...bind) => queryJson(testDB, schema, sql, ...bind)[0].id;
   personas.admin.id = state.adminId;
   personas.staff.id = state.staffId;
   personas.parent.id = helper(testDB, ['add-member', state.slug, 'parent', `shell_parent_${RUN}`, 'Shell Parent', `shell_parent_${RUN}@test.com`]);
   personas.student.id = helper(testDB, ['add-member', state.slug, 'student', `shell_student_${RUN}`, 'Shell Student', `shell_student_${RUN}@test.com`]);
-  personas['platform admin'].id = one('registry', `
-    SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
-     WHERE t.slug = 'registry' AND tu.is_primary`);
+  personas['platform admin'].id = platformAdminId(testDB);
 
   for (const name of ['admin', 'staff', 'parent', 'student']) Object.assign(personas[name], { schema: state.slug, base: tenantBase });
   for (const p of Object.values(personas)) {

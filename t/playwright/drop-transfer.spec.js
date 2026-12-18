@@ -3,40 +3,21 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync } = require('child_process');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-// ---------------------------------------------------------------------------
-// Helper: seed data
-// ---------------------------------------------------------------------------
-function seedDropData(testDB, ...args) {
-  const output = execSync(
-    ['carton exec perl t/playwright/setup_drop_test_data.pl', ...args].join(' '),
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
-  if (!output) {
-    throw new Error('setup_drop_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
-}
-
-// ---------------------------------------------------------------------------
-// Helper: authenticate via magic link
-// ---------------------------------------------------------------------------
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A parent with a booked child and an admin of the tenant, with their magic links.
+const seedDropData = (testDB, ...args) => seedTenant(testDB, 'setup_drop_test_data.pl', tenant.slug, ...args);
 
 // ===========================================================================
 // Parent dashboard has drop/transfer actions

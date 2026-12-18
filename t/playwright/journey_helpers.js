@@ -215,6 +215,40 @@ function seedFamily(testDB, slug) {
   return JSON.parse(helper(testDB, ['seed-family', slug, uniqueTag()]));
 }
 
+// The platform host, where tenants sign up; a tenant's own host is http://<slug>.localhost:3001.
+const PLATFORM = 'http://127.0.0.1:3001';
+const tenantBase = (slug) => `http://${slug}.localhost:3001`;
+
+// A tenant signed up through the funnel (signUpTenant) in a context of its own, for a beforeAll:
+// sets state.base, its host, besides what signUpTenant sets.
+async function newTenant(browser, testDB, state = {}) {
+  const context = await browser.newContext({ baseURL: PLATFORM });
+  await signUpTenant(await context.newPage(), testDB, state);
+  await context.close();
+  state.base = tenantBase(state.slug);
+  return state;
+}
+
+// The platform admin: the platform tenant's primary member.
+const platformAdminId = (testDB) => queryJson(testDB, 'registry', `
+  SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
+   WHERE t.slug = 'registry' AND tu.is_primary`)[0].id;
+
+// Runs t/playwright/<script> against tenant `slug`'s schema (its SCHEMA) and returns the JSON it prints.
+function seedTenant(testDB, script, slug, ...args) {
+  let out;
+  try {
+    out = execFileSync('carton', ['exec', 'perl', `t/playwright/${script}`, ...args], {
+      cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl, SCHEMA: slug },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000,
+    }).trim();
+  } catch (e) {
+    throw new Error(`${script} failed: ${e.stderr || e.stdout || e.message}`);
+  }
+  if (!out) throw new Error(`${script} printed nothing`);
+  return JSON.parse(out.split('\n').pop());
+}
+
 // The browser state of `userId` signed in on `base` through a magic link, for newContext.
 async function signedInState(browser, testDB, schema, userId, base) {
   const context = await browser.newContext();
@@ -248,4 +282,5 @@ async function followMenu(page, group, name) {
 module.exports = {
   helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, openMenu,
   uniqueTag, signUpTenant, seedFamily, signedInState, homePage, followMenu,
+  PLATFORM, tenantBase, newTenant, seedTenant, platformAdminId,
 };
