@@ -62,7 +62,7 @@ test.describe('Open someone else\'s waitlist offer', () => {
 });
 
 test.describe('Accept or decline a waitlist offer', () => {
-  test('the offer page shows both choices, and accept goes to the offer cart', async ({ registryPage, testDB }, testInfo) => {
+  test('the offer page shows both choices, and accept goes to the offer cart', { tag: ['@route:waitlist_show'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedOffer(testDB);
     await loginWithToken(registryPage, data.payer_token);
     await registryPage.goto(`/waitlist/${data.waitlist_id}`);

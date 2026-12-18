@@ -59,7 +59,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
   // link carries the booking's entitlement_id, and the choosing step completes
   // on arrival, leaving the parent at the refund terms. The offer's policy is
   // "no refunds", so asking ends at the done page saying so.
-  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }, testInfo) => {
+  test('parent presses Drop and reaches the refund terms', { tag: ['@journey:entitlement-refund'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -89,7 +89,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await captureScreens(registryPage, 'entitlement-refund/done-no-refund', testInfo);
   });
 
-  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }, testInfo) => {
+  test('parent presses Transfer and enters the change workflow on the booking', { tag: ['@journey:entitlement-change'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -131,7 +131,7 @@ test.describe('Admin approval', () => {
     await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
   });
 
-  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }, testInfo) => {
+  test('a refund waiting for approval is in the queue and opens its decision', { tag: ['@journey:entitlement-decision'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB, 'pending-request');
     await loginWithToken(registryPage, data.admin_token);
 

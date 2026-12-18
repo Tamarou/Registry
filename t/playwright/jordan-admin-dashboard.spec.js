@@ -107,7 +107,7 @@ test.describe('Jordan admin dashboard journey', () => {
     await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
-  test('Jordan can navigate to people from the menu', async ({ registryPage, testDB }, testInfo) => {
+  test('Jordan can navigate to people from the menu', { tag: ['@journey:user-creation'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 

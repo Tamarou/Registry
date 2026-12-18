@@ -90,7 +90,7 @@ test.describe('Access control', () => {
     expect(response.status()).toBe(403);
   });
 
-  test('admin user sees the Custom Domains page (200)', async ({ registryPage, testDB }, testInfo) => {
+  test('admin user sees the Custom Domains page (200)', { tag: ['@route:admin_domains'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');

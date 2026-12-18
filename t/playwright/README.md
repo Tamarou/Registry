@@ -53,6 +53,19 @@ npm run test:playwright:headed
 - **Server**: Playwright config starts Registry server automatically
 - **Dependencies**: Run `npm install` and `npx playwright install` first
 
+## Coverage Tags
+
+A test declares what it drives with Playwright tags:
+
+```js
+test('Nancy registers her child', { tag: ['@journey:session-checkout', '@route:root_handler'] }, async ({ page }) => { ... });
+```
+
+- `@journey:<workflow-slug>` is reached by a navigation to `/<slug>` or one of its steps.
+- `@route:<route-name>` is reached by a navigation the router dispatches to that route (each `:placeholder` is one segment).
+
+The base fixture records every main-frame navigation and fails a passing test that never reached one of its tags; an `hx-get` or `fetch` is no navigation. `t/security/every-route-has-a-journey.t` requires every workflow and page GET route to be tagged in some spec, or listed in `journey-exclusions.json` with a reason. Entries marked `"gap": true` are pages no journey drives yet; tag a journey and remove its entry.
+
 ## CI Integration
 
 These tests run automatically on:

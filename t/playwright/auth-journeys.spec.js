@@ -66,7 +66,7 @@ async function createUserWithMagicToken(testDB, opts = {}) {
 // 1. Login page structure
 // ===========================================================================
 test.describe('Login page structure', () => {
-  test('has email input form posted to /auth/magic/request', async ({ registryPage }, testInfo) => {
+  test('has email input form posted to /auth/magic/request', { tag: ['@route:login'] }, async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/login');
 
     await captureScreens(registryPage, 'auth/login', testInfo);
@@ -147,7 +147,7 @@ test.describe('Magic link request flow', () => {
 // 3. Magic link consumption -- successful login
 // ===========================================================================
 test.describe('Magic link consumption', () => {
-  test('valid token authenticates user and redirects to /', async ({ registryPage, testDB }, testInfo) => {
+  test('valid token authenticates user and redirects to /', { tag: ['@route:magictoken', '@route:root_handler'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `valid_magic_${Date.now()}@example.com`,
       username: `valid_magic_user_${Date.now()}`,
@@ -315,7 +315,7 @@ test.describe('Logout flow', () => {
 // 6. Email verification
 // ===========================================================================
 test.describe('Email verification flow', () => {
-  test('valid verify_email token shows success message', async ({ registryPage, testDB }, testInfo) => {
+  test('valid verify_email token shows success message', { tag: ['@route:verifyemailtoken'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `verify_user_${Date.now()}@example.com`,
       username: `verify_user_${Date.now()}`,

@@ -24,7 +24,7 @@ test.describe("Jordan's landing page journey", () => {
   // ===========================================================================
   // 1. Landing page renders with vaporwave design
   // ===========================================================================
-  test('landing page renders with vaporwave styling', async ({ registryPage, testDB }, testInfo) => {
+  test('landing page renders with vaporwave styling', { tag: ['@route:root_handler'] }, async ({ registryPage, testDB }, testInfo) => {
     seedRegistryStorefront(testDB.dbUrl);
 
     await registryPage.goto('/');

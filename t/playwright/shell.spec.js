@@ -418,7 +418,7 @@ test.describe('the shell for keyboards and screen readers', () => {
     await page.context().close();
   });
 
-  test('the brand name is read once, with a logo', async ({ browser }) => {
+  test('the brand name is read once, with a logo', { tag: ['@route:admin_brand'] }, async ({ browser }) => {
     // The admin sets a logo through the brand page, as a tenant would.
     const admin = personas.admin;
     const page = await homePage(browser, admin, { viewport: { width: 1280, height: 800 } });

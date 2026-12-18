@@ -31,7 +31,7 @@ test.describe('Jordan: running the business day', () => {
 
   // What he opens the dashboard to find out. Asserting the page renders proves
   // the route works; asserting his program is on it proves the dashboard does.
-  test('the dashboard tells him what is happening today', async ({ registryPage, testDB }, testInfo) => {
+  test('the dashboard tells him what is happening today', { tag: ['@journey:platform-dashboard', '@route:admin_dashboard'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     await registryPage.goto('/admin/dashboard');
@@ -192,7 +192,7 @@ test.describe('Jordan: running the business day', () => {
   // No menu lists the template editor on his home (ADR 008 amendment): he finds
   // it where sign-in lands him, in the home's Settings panel. Following the
   // link, not typing the address, is what proves the page can be reached.
-  test('he reaches the template editor by following links from his home', async ({ registryPage, testDB }, testInfo) => {
+  test('he reaches the template editor by following links from his home', { tag: ['@journey:template-editor'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, 'registry', data.admin_id));
 
     const link = registryPage.locator('#home-settings a', { hasText: 'Templates' });

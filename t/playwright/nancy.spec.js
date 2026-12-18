@@ -37,7 +37,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
   // Discovery. A program nobody can find is not for sale, so this asserts the
   // screen renders what Nancy needs to decide -- the program, a session with
   // dates and the price she can get -- and then that it offers her a way in.
-  test('the storefront shows a program Nancy can register for', async ({ registryPage }, testInfo) => {
+  test('the storefront shows a program Nancy can register for', { tag: ['@journey:tenant-storefront'] }, async ({ registryPage }, testInfo) => {
     // The default host: the platform's own storefront.
     await registryPage.goto('/tenant-storefront');
     await registryPage.waitForLoadState('networkidle');
@@ -93,7 +93,7 @@ test.describe('Nancy: finding a program and enrolling her child', () => {
     if (testInfo) await captureScreens(page, 'session-checkout/cart', testInfo);
   }
 
-  test('Nancy registers her child through session-checkout to payment', async ({ registryPage, testDB }, testInfo) => {
+  test('Nancy registers her child through session-checkout to payment', { tag: ['@journey:session-checkout'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, data.returning_parent.token);
     await walkToCart(registryPage, testInfo);
 

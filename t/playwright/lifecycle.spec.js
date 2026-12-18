@@ -391,7 +391,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   // ==========================================================================
   // Leg 2: Nancy discovers Morgan's program and puts her child in the session
   // ==========================================================================
-  test('Leg 2: Nancy puts her child in the session and reaches payment', async ({ page, testDB }, testInfo) => {
+  test('Leg 2: Nancy puts her child in the session and reaches payment', { tag: ['@route:magiclinksent'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------

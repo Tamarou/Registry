@@ -136,7 +136,7 @@ test.describe('Amara teacher attendance journey', () => {
   // The bug this test exists for: a form that looks submitted and records
   // nothing. This one presses the real button, reads the rows back out of the
   // database, and then reopens the register the way Amara does after lunch.
-  test('Amara marks attendance on the real screen and it is recorded', async ({ registryPage, testDB }, testInfo) => {
+  test('Amara marks attendance on the real screen and it is recorded', { tag: ['@journey:admin-dashboard', '@route:teacher_attendance'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
