@@ -1,10 +1,11 @@
-// ABOUTME: Base Playwright fixtures -- shared server + shared DB model.
-// ABOUTME: Exposes the shared DB URL and a registryPage with helper methods, and fails a test whose
-// ABOUTME: @route:/@journey: coverage tags it never reached by a main-frame navigation.
+// ABOUTME: Base Playwright fixtures -- shared server + shared DB model, and the checks after every test:
+// ABOUTME: coverage tags reached by a navigation, sign-in on the platform host only for a listed platform
+// ABOUTME: journey, and each signed-in persona's menu links answering below 400.
 const base = require('@playwright/test');
 const dns = require('dns');
 const fs = require('fs');
 const path = require('path');
+const { signedInPersonas, platformJourneys, platformHostProblem, sweepMenu } = require('./menu-sweep');
 
 // RFC 6761: every *.localhost name is loopback. The browser hard-codes that, but
 // page.request runs in Node, which asks the system resolver -- and only
@@ -52,15 +53,30 @@ const unvisitedTags = (tags, paths, routes) => {
 };
 
 const test = base.test.extend({
-  // Records every main-frame navigation of every page the test opens, in its own context or one it
-  // makes, and fails a test that passed without reaching each of its coverage tags. A request a page
-  // makes for itself (an hx-get panel, a fetch) is no navigation, so it reaches nothing.
+  // Watches every context the test uses, its own and any it makes with browser.newContext (or
+  // newPage), and after a passing test runs the checks below. Each fails the test:
+  // - coverage: a @route:/@journey: tag no main-frame navigation reached. A request a page makes for
+  //   itself (an hx-get panel, a fetch) is no navigation, so it reaches nothing;
+  // - host: a sign-in on the platform host by a spec platform-journeys.json does not list with a reason;
+  // - menu: a link in a signed-in persona's Menu that answers 400 or above, or asks to sign in.
+  //   Links whose GET would start a run (a workflow without a landing page) are not requested.
   coverage: [async ({ context, browser }, use, testInfo) => {
     const visits = [];
+    const personas = new Map(); // host|user -> persona, from each context's cookies at its close
+    const record = async (ctx) => {
+      for (const p of signedInPersonas(await ctx.cookies().catch(() => []))) personas.set(`${p.host}|${p.userId}`, p);
+    };
     const watchPage = (page) => page.on('framenavigated', (frame) => {
       if (frame === page.mainFrame()) visits.push(new URL(frame.url()).pathname.replace(/(?<=.)\/$/, ''));
     });
-    const watchContext = (ctx) => { ctx.pages().forEach(watchPage); ctx.on('page', watchPage); };
+    const watched = new Set();
+    const watchContext = (ctx) => {
+      watched.add(ctx);
+      ctx.pages().forEach(watchPage);
+      ctx.on('page', watchPage);
+      const close = ctx.close;
+      ctx.close = async (...args) => { await record(ctx); watched.delete(ctx); return close.apply(ctx, args); };
+    };
     watchContext(context);
     const newContext = browser.newContext;
     browser.newContext = async (...args) => {
@@ -69,13 +85,29 @@ const test = base.test.extend({
       return ctx;
     };
     try { await use(visits); } finally { browser.newContext = newContext; }
+    // Contexts made before the test (a beforeAll's page shared by a serial describe) count as well.
+    for (const ctx of new Set([...watched, ...browser.contexts()])) await record(ctx);
 
     if (testInfo.status !== 'passed') return;
-    const unvisited = unvisitedTags(testInfo.tags, visits, routeTable());
+    const routes = routeTable();
+    const problems = [];
+    const unvisited = unvisitedTags(testInfo.tags, visits, routes);
     if (unvisited.length) {
-      throw new Error(`coverage tags never reached by a navigation: ${unvisited.join(', ')}\n`
+      problems.push(`coverage tags never reached by a navigation: ${unvisited.join(', ')}\n`
         + `visited: ${[...new Set(visits)].join(', ') || 'nothing'}`);
     }
+    const signedIn = [...personas.values()];
+    const host = platformHostProblem(path.basename(testInfo.file), signedIn, platformJourneys());
+    if (host) problems.push(host);
+    const port = new URL(testInfo.project.use.baseURL).port;
+    const skipped = [];
+    for (const persona of signedIn) {
+      const swept = await sweepMenu(browser, persona, { port, newContext, dispatchedTo: (p) => dispatchedTo(p, routes) });
+      problems.push(...swept.problems.map((p) => `menu of user ${persona.userId} on ${persona.host}: ${p}`));
+      skipped.push(...swept.skipped);
+    }
+    if (skipped.length) testInfo.annotations.push({ type: 'menu sweep skipped (starts a run)', description: [...new Set(skipped)].join(' ') });
+    if (problems.length) throw new Error(problems.join('\n'));
   }, { auto: true }],
 
   testDB: async ({}, use) => { await use({ dbUrl: dbUrl() }); },
@@ -101,4 +133,4 @@ const test = base.test.extend({
   },
 });
 
-module.exports = { test, expect: base.expect, unvisitedTags };
+module.exports = { test, expect: base.expect, unvisitedTags, dispatchedTo, routeTable };
