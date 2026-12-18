@@ -567,6 +567,19 @@ It compares every tenant schema in `registry.tenants` with `registry`, and is re
 
 Every difference names the field and both values. `registry` itself is never a section, and a tenant whose schema is missing or unreadable gets an error line while the others are still compared. The output is Markdown, one section per tenant in slug order, and is what `docs/reviews/tenant-workflow-divergence.md` records.
 
+### Pages, homes and menus
+
+For the operator's and tenant admin's task guide (showing and setting a home with `registry home`, why a menu entry is missing, the brand page, and where each old address now goes), see [Pages, Homes, Menus and Brand](../guides/tenant-navigation-and-brand.md). The rulings are [ADR 008](../decisions/008-tenant-driven-navigation-and-brand.md) and its amendment.
+
+A tenant's navigation is built from its own workflow rows; there are no navigation tables and no tenant kinds in code.
+
+- **Page or task.** A workflow with a `<slug>/index` template is a page: `Workflows#index` renders that landing page from the first step's `landing_data` (told the requester) and starts no run. A workflow without one is a task: `GET /<slug>` finds or creates a run. A first step whose class says `page_only` (`Home`, `PlatformPage`) refuses a `POST /<slug>` with 405.
+- **Home.** A home is a workflow whose first step's `metadata` has `home_for` (a list of roles), an optional integer `home_rank` and an optional `menu` of `{ slug, label, group? }` entries. `Registry::DAO::Workflow->homes_for_role` lists the request tenant's homes for a role, by rank then slug; the `home_for` helper takes the first that `may_start_workflow` admits, and `home_url` is its address (`/` for the storefront, or with no home). Sign-in, the shell's brand link, the 403 page and a run that completes with no continuation all go there.
+- **Menu.** The `home_menu` helper reads the home's `menu` on every request and keeps only the well-formed entries whose slug `may_start_workflow` admits; `layouts/_menu` renders each as a plain link to `/<slug>`, grouped. Configuration can arrange and hide, never grant.
+- **Writing a home.** `Workflow->validate_home` holds every home, shipped or set, to that shape and to slugs that exist in the schema; `Workflow->set_home` writes the three keys onto the first step in one statement. The operator's `registry home show|set` command calls them. A home with no step class of its own uses `Registry::DAO::WorkflowSteps::Home`, whose `landing_data` is the menu.
+- **Panels.** Any page requested with `HX-Request` (not boosted, not a history restore) renders without its layout, whether it uses `% layout` or `% extends`. A home embeds other pages and fragment routes as `data-home-panel` elements with `hx-get`; pages no menu lists are reached that way, and `t/security/every-page-is-reached.t` fails on a page no home reaches.
+- **Authority in the page.** A page whose authority is not the tenant's declares `% page_requires('<guard>')` on its template's first line, mirrored in `Registry::Guard::%PAGE_AUTHORITY`; the renderer and `may_start_workflow` (reason `authority`) both ask it, whatever row the tenant holds under that slug.
+
 ## YAML Examples
 
 ### Basic Workflow
