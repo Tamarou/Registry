@@ -37,14 +37,19 @@
                             <input type="radio" name="reach" value="<%= $choice %>" <%= $choice eq $reach ? 'checked' : '' %> required>
                             <span class="choice-body">
                                 <strong><%= $labels->{$choice}{name} %></strong>
-                                <span class="item-meta"><%= $labels->{$choice}{help} %></span>
+                                <span class="item-meta"><%= $labels->{$choice}{help} %>
+                                    % if ($choice eq 'attendees') {
+                                        <%= $unreached
+                                            ? "$unreached current booking@{[ $unreached == 1 ? '' : 's' ]} would reach nobody."
+                                            : 'No current booking would go unreached.' %>
+                                    % }
+                                </span>
                             </span>
                         </label>
                     % }
                 </fieldset>
                 <p class="form-help">
                     Whoever sends a message may narrow this for that one message, never widen it.
-                    A child with no account of their own is reached through the family paying.
                 </p>
                 <div class="form-actions">
                     <button type="submit" class="btn btn-primary">Save</button>

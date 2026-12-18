@@ -38,9 +38,13 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
     our $DEFAULT_REACH = 'payers_and_attendees';
     our %REACH_LABEL   = (
         payers_and_attendees => { name => 'The people paying and the attendees',
-                                  help => 'Everyone paying for a booking, and everyone holding one who has an account.' },
-        payers    => { name => 'The people paying', help => 'Whoever pays for each booking.' },
-        attendees => { name => 'The attendees',     help => 'Whoever holds each booking and has an account.' },
+                                  help => 'Everyone paying for a booking, and everyone holding one who has an account. '
+                                        . 'A child with no account of their own is reached through whoever pays.' },
+        payers    => { name => 'The people paying',
+                       help => 'Whoever pays for each booking. An attendee someone else pays for receives nothing.' },
+        attendees => { name => 'The attendees',
+                       help => 'Whoever holds each booking and has an account. A booking held by someone with no account, '
+                             . 'such as a young child, reaches nobody: their family is not messaged.' },
     );
     my %WHO = (
         payers               => 'u.id = coalesce(e.payer_user_id, e.holder_user_id)',
@@ -296,6 +300,19 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
               LEFT JOIN user_profiles up ON up.user_id = u.id
              WHERE $live AND $within
         }, @bind )->hashes->to_array;
+    }
+
+    # How many bookings in effect now or yet to start, holding units, are held by someone with no
+    # account (a family member): those an 'attendees' reach leaves unreached. This tenant's only.
+    sub held_without_account ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Entitlement;
+        my $live = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
+        return $db->query( qq{
+            SELECT count(*) FROM entitlements e
+             WHERE $live AND e.holder_user_id IS NULL
+               AND EXISTS (SELECT 1 FROM entitlement_units n WHERE n.entitlement_id = e.id)
+        } )->array->[0];
     }
 
     # What staff may address a message to: published programs, sessions that have not finished (with

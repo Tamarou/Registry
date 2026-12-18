@@ -108,6 +108,8 @@ subtest 'a family member with no account is skipped' => sub {
     book_child( $db, $only_child, session_offer( $db, $only_child ), $parent->id, $kid->id );
     is_deeply ids( recipients( session => $only_child->id, 'attendees' ) ), [], 'the child has no account, so attendees reach nobody';
     is_deeply ids( recipients( session => $only_child->id ) ), who($parent), 'the default reaches the parent alone';
+    is Registry::DAO::Message->held_without_account($db), 2, "the child's two bookings are held without an account";
+    is Registry::DAO::Message->held_without_account($other_db), 0, "and the other tenant's count is its own";
 };
 
 subtest 'a message narrows the setting and never widens it' => sub {

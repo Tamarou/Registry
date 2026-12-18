@@ -42,6 +42,7 @@ class Registry::Controller::MessageSettings :isa(Registry::Controller) {
             reach    => $reach,
             reaches  => [@Registry::DAO::Message::REACHES],
             labels   => \%Registry::DAO::Message::REACH_LABEL,
+            unreached => Registry::DAO::Message->held_without_account( $self->dao( $self->tenant )->db ),
             error    => $opt{error},
         );
     }

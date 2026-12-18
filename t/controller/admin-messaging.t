@@ -13,9 +13,10 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant );
-use Test::Registry::Sessions qw( make_session session_offer );
+use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
+use Registry::DAO::Family;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
@@ -101,6 +102,30 @@ subtest 'non-admin posts change nothing' => sub {
     Test::Mojo::post_ok( as( $A->{admin} ), '/admin/messaging' => \%HA => form => { reach => 'payers' } )
       ->status_is( 403, 'a post without its CSRF token' );
     is stored(), 'attendees', 'the stored setting is unchanged';
+};
+
+subtest "the help states each choice's real reach" => sub {
+    set_stored(undef);
+    my $t = as( $A->{admin} );
+    my $help = sub ($choice) {
+        $t->tx->res->dom->at(qq{input[name="reach"][value="$choice"]})->parent->at('.item-meta')->all_text;
+    };
+    $t->get_ok( '/admin/messaging' => \%HA )->status_is(200);
+    like $help->('payers_and_attendees'), qr/A child with no account of their own is reached through whoever pays/,
+        'both: a child without an account is reached through the payer';
+    like $help->('payers'), qr/An attendee someone else pays for receives nothing/, 'payers: such an attendee is not reached';
+    like $help->('attendees'), qr/A booking held by someone with no account, such as a young child, reaches nobody: their family is not messaged/,
+        'attendees: a holder without an account reaches nobody';
+    $t->content_unlike( qr/reached through the family paying/, 'the old claim about every choice is gone' );
+    like $help->('attendees'), qr/No current booking would go unreached/, 'no booking here is held without an account';
+
+    my $kid = Registry::DAO::Family->add_child( $adb, $A->{parent}->id, {
+        child_name => 'Kit', birth_date => '2018-01-01', grade => '3', medical_info => {}, emergency_contact => { name => 'P', phone => '555' } } );
+    my $child_session = make_session( $adb, name => 'Child Week' );
+    book_child( $adb, $child_session, session_offer( $adb, $child_session ), $A->{parent}->id, $kid->id );
+    $t->get_ok( '/admin/messaging' => \%HA )->status_is(200);
+    like $help->('attendees'), qr/1 current booking would reach nobody/, "the child's booking is counted";
+    unlike $help->($_), qr/would reach nobody/, "$_ shows no count" for qw( payers_and_attendees payers );
 };
 
 subtest 'compose offers the setting and lets the sender narrow it' => sub {
