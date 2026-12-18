@@ -378,12 +378,12 @@ admin home's Settings panel):
 
 | Choice | Reaches |
 |---|---|
-| The people paying and the attendees (the default) | Everyone paying for a booking, and everyone holding one who has an account |
-| The people paying | Whoever pays for each booking |
-| The attendees | Whoever holds each booking and has an account |
+| The people paying and the attendees (the default) | Everyone paying for a booking, and everyone holding one who has an account. A child with no account of their own is reached through whoever pays. |
+| The people paying | Whoever pays for each booking. An attendee someone else pays for receives nothing. |
+| The attendees | Whoever holds each booking and has an account. A booking held by someone with no account, such as a young child, reaches nobody: their family is not messaged. |
 
-A child with no account of their own is reached through the person paying.
-When the tenant's choice is the default, whoever composes a message may
+The page counts the current bookings held by someone with no account, which
+"The attendees" would leave unreached. When the tenant's choice is the default, whoever composes a message may
 narrow it to payers or attendees for that one message. A message may never
 reach wider than the tenant's choice: compose refuses it with 400 and sends
 nothing. The setting is stored in `registry.tenants.message_reach`; `NULL` is
