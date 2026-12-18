@@ -318,7 +318,7 @@ from panels and links on a home page:
 | `/messages` | Messages panel on the admin home and the family home | admin, staff, parent, student |
 | `/teacher/attendance/:event_id` | Admin home, today's events panel, one link per event | admin, staff |
 | `/admin/domains`, `/admin/connections`, `/admin/brand`, `/template-editor`, `/workflow-creation` | Platform home, Settings | platform admin |
-| `/messages`, `/platform/jobs` (Minion's dashboard), `/platform-fee-refund-exception` | Platform home, More | platform admin; the fee-refund exception for an operator only |
+| `/messages`, `/platform/jobs` (Minion's dashboard), `/platform-fee-refund-exception` | Platform home, More | platform admin; `/platform/jobs` and the fee-refund exception for an operator only |
 
 A link to a workflow shows only when the run gate admits the viewer, and a
 link to a route only when the viewer passes its guard.
@@ -497,5 +497,5 @@ always had. Bookmarks keep working.
 | `/platform/revenue`, `/platform/usage` | `/platform-revenue`, `/platform-usage` | Operator only. The `POST /platform/usage/limits/…` action stays. |
 
 `/platform/jobs` (Minion's dashboard) is not a workflow and stays where it
-is, linked from the platform home. `/admin/domains`, `/admin/connections`,
+is, operator only, linked from the platform home for an operator. `/admin/domains`, `/admin/connections`,
 `/admin/brand`, `/admin/messaging` and `/messages` stay routes (section 6).

@@ -81,6 +81,20 @@ subtest 'the platform home links the fee-refund exception for the operator' => s
     restore_operator( $db, $held );
 };
 
+# Minion's dashboard is mounted under the operator guard, so the platform home links it for an operator
+# alone; a platform admin without the operator right sees no link to a page that would refuse them.
+subtest 'the platform home links Jobs for the operator only' => sub {
+    page_as( 'platform admin', '/platform-dashboard' )->status_is(200)
+      ->element_exists( '#home-links a[href="/platform/jobs"]', "More links Minion's dashboard for an operator" );
+    page_as( 'platform admin', '/platform/jobs' )->status_is( 200, 'which answers' );
+
+    my $held = revoke_operator($db);
+    page_as( 'platform admin', '/platform-dashboard' )->status_is( 200, 'without the operator right the home still renders' )
+      ->element_exists_not( 'a[href="/platform/jobs"]', 'and links no Jobs' );
+    page_as( 'platform admin', '/platform/jobs' )->status_is( 403, 'the page it would link is refused' );
+    restore_operator( $db, $held );
+};
+
 # The workflow builder is in no menu: each home's Settings panel links it when the run gate admits the viewer.
 subtest 'Settings links the workflow builder for whoever may start it' => sub {
     page_as( 'platform admin', '/platform-dashboard' )->status_is(200)
