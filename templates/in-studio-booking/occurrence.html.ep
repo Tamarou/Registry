@@ -1,5 +1,5 @@
 %# ABOUTME: in-studio-booking step: the visitor picks one occurrence on sale with free seats, in the studio's local time.
-%# ABOUTME: Lists what ChooseOccurrence offers; nothing is preselected.
+%# ABOUTME: Lists what ChooseOccurrence offers, each linking its location's page; nothing is preselected.
 % extends 'layouts/workflow';
 % title 'Choose a class';
 % stash description => 'Pick a class time with free seats.';
@@ -11,9 +11,12 @@
   <fieldset>
     <legend>Class times</legend>
     % for my $o (@$occurrences) {
-    <div>
+    <div data-occurrence="<%= $o->{id} %>">
       <input type="radio" id="occurrence-<%= $o->{id} %>" name="occurrence_id" value="<%= $o->{id} %>" required>
       <label for="occurrence-<%= $o->{id} %>"><%= $o->{class} %>, <%= $o->{start}{start} %> (<%= $o->{start}{time_zone} %>), <%= $o->{free} %> seats free</label>
+      % if (my $l = $o->{location}) {
+      at <a href="<%= url_for('show_location', slug => $l->{slug}) %>"><%= $l->{name} %></a>
+      % }
     </div>
     % }
   </fieldset>
