@@ -25,6 +25,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     field $stripe_charges_enabled    :param :reader = 0;
     field $stripe_details_submitted  :param :reader = 0;
     field $stripe_customer_id        :param :reader = undef;    # the platform's Stripe Customer for it, as Stripe returned it
+    # Whom its program and session messages reach; undef is Registry::DAO::Message's default.
+    field $message_reach             :param :reader = undef;
 
     # registry.tenants is the directory. clone_schema gives every tenant schema
     # an empty copy of this table, and a tenant connection searches its own
@@ -158,6 +160,16 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     method set_brand ( $db, $data, $user_id ) {
         Registry::DAO::TenantBrand->set( $db, $id, $data, $user_id );
         return $self->brand($db);
+    }
+
+    # Stores whom this tenant's messages reach: one of Registry::DAO::Message's reaches, or undef
+    # for its default. Returns the tenant as stored.
+    method set_message_reach ( $db, $reach ) {
+        require Registry::DAO::Message;
+        my @known = @Registry::DAO::Message::REACHES;
+        Carp::croak 'message reach must be one of ' . join( ', ', @known )
+            if defined $reach && !grep { $_ eq $reach } @known;
+        return $self->update( $db, { message_reach => $reach } );
     }
 
     # { bytes, type } when $sha is this tenant's current logo, else undef.

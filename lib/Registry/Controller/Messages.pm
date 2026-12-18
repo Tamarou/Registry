@@ -73,7 +73,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         # Programs, sessions and locations to address
         my $choices = Registry::DAO::Message->scope_choices($db);
-        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db) );
+        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db),
+            reaches => Registry::DAO::Message->reach_choices($db), reach_labels => \%Registry::DAO::Message::REACH_LABEL );
 
         $self->render(template => 'messages/compose');
     }
@@ -82,6 +83,16 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method _scope_id ($scope) {
         my %field = ( program => 'program_id', session => 'session_id', location => 'location_id', 'child-specific' => 'child_id' );
         return $self->param( $field{ $scope // '' } // 'scope_id' ) // $self->param('scope_id');
+    }
+
+    # The reach the sender chose, undef for the tenant's own; a reach wider than the tenant's
+    # answers 400 and returns nothing.
+    method _reach ($db) {
+        my $reach = $self->param('reach');
+        return ( 1, undef ) unless defined $reach && length $reach;
+        return ( 1, $reach ) if grep { $_ eq $reach } Registry::DAO::Message->reach_choices($db)->@*;
+        $self->render( json => { error => "message reach '$reach' is not one this tenant allows" }, status => 400 );
+        return;
     }
 
     # Send a new message
@@ -107,11 +118,12 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
                 error => 'Subject, body, message type, and scope are required'
             }, status => 400);
         }
+        my ( $ok, $reach ) = $self->_reach($db) or return;
 
         try {
-            # Get recipients based on scope
+            # Get recipients based on scope, reaching whom the sender chose
             my $recipients = Registry::DAO::Message->recipients_for(
-                $db, { scope => $scope, id => $scope_id }
+                $db, { scope => $scope, id => $scope_id, reach => $reach }
             );
 
             unless (@$recipients) {
@@ -260,9 +272,10 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
         my $db = $self->dao($self->stash('tenant'))->db;
+        my ( $ok, $reach ) = $self->_reach($db) or return;
 
         my $recipients = Registry::DAO::Message->recipients_for(
-            $db, { scope => $scope, id => $scope_id }
+            $db, { scope => $scope, id => $scope_id, reach => $reach }
         );
 
         $self->render(json => {

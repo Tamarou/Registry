@@ -3,7 +3,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const {
-  loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession } = require('./journey_helpers');
+  loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, signUpTenant } = require('./journey_helpers');
 
 // Serial and ordered: Morgan cannot build a program before she has a tenant to
 // build it in. The relay is within one persona now, not across three.
@@ -45,81 +45,19 @@ test.describe.configure({ mode: 'serial', timeout: 300000 });
 const RUN = String(Date.now());
 const state = {
   orgName: `Morgan Arts ${RUN}`,
-  morganUsername: `morgan_${RUN}`, morganEmail: `morgan_${RUN}@test.com`,
-  amaraUsername: `amara_${RUN}`,   amaraEmail: `amara_${RUN}@test.com`,
+  adminName: 'Morgan Admin', adminUsername: `morgan_${RUN}`, adminEmail: `morgan_${RUN}@test.com`,
+  staffName: 'Amara Teacher', staffEmail: `amara_${RUN}@test.com`,
 };
 
 test.describe('Morgan: from signup to a program a parent can find', () => {
-  test('Morgan signs up and her tenant is provisioned', async ({ registryPage, testDB }, testInfo) => {
+  test('Morgan signs up and her tenant is provisioned', { tag: ['@journey:tenant-signup'] }, async ({ registryPage, testDB }, testInfo) => {
     // Clear session so we always get a fresh workflow run
     await registryPage.context().clearCookies();
 
-    // ----------------------------------------------------------------
-    // Landing step
-    // ----------------------------------------------------------------
-    await registryPage.goto('/tenant-signup');
-    await registryPage.waitForLoadState('networkidle');
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Profile step
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('input[name="name"]')).toBeVisible({ timeout: 5000 });
-    await captureScreens(registryPage, 'tenant-signup/profile', testInfo);
-    await registryPage.fill('input[name="name"]', state.orgName);
-    await registryPage.fill('input[name="billing_email"]', state.morganEmail);
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Users step — fill Morgan's admin account and invite Amara as staff
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
-    await registryPage.fill('input[name="admin_name"]', 'Morgan Admin');
-    await registryPage.fill('input[name="admin_email"]', state.morganEmail);
-    await registryPage.fill('input[name="admin_username"]', state.morganUsername);
-
-    // Click "Add Team Member" to inject the dynamic card for Amara
-    await registryPage.click('#add-member-btn');
-    await registryPage.waitForTimeout(300); // let JS render the card
-
-    // Fill the dynamically-inserted first team member card (index 0)
-    await registryPage.fill('input[name="team_members[0][name]"]', 'Amara Teacher');
-    await registryPage.fill('input[name="team_members[0][email]"]', state.amaraEmail);
-    // Role select defaults to "staff"; ensure it is set explicitly
-    await registryPage.selectOption('select[name="team_members[0][user_type]"]', 'staff');
-    await captureScreens(registryPage, 'tenant-signup/users-with-team-member', testInfo);
-
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Review step — the last page. Checking terms enables the button, and the
-    // button provisions: nobody picks a plan and nobody is asked for a card.
-    // ----------------------------------------------------------------
-    const termsInput = registryPage.locator('input[name="terms_accepted"]');
-    await expect(termsInput).toBeVisible({ timeout: 5000 });
-    await captureScreens(registryPage, 'tenant-signup/review', testInfo);
-    await termsInput.check();
-    const proceedBtn = registryPage.locator('#create-tenant');
-    await expect(proceedBtn).toBeEnabled({ timeout: 5000 });
-    await proceedBtn.click();
-    await registryPage.waitForLoadState('networkidle', { timeout: 15000 });
-
-    // ----------------------------------------------------------------
-    // Completion — assert welcome page rendered
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
-    await captureScreens(registryPage, 'tenant-signup/complete', testInfo);
-
-    // ----------------------------------------------------------------
-    // Capture state.slug from the DB (do not derive in JS)
-    // ----------------------------------------------------------------
-    const slugRows = queryJson(testDB, 'registry', 'SELECT slug FROM tenants WHERE name = ?', state.orgName);
-    expect(slugRows.length, 'tenant row exists in registry.tenants').toBeGreaterThan(0);
-    state.slug = slugRows[0].slug;
+    // Morgan signs up as admin with Amara invited as staff, capturing each screen.
+    await signUpTenant(registryPage, testDB, state, {
+      onStep: (step) => captureScreens(registryPage, `tenant-signup/${step}`, testInfo),
+    });
 
     // Slug must be subdomain-routable: lowercase letters/digits/underscores, starts with a letter
     expect(state.slug, 'slug matches /^[a-z][a-z0-9_]+$/').toMatch(/^[a-z][a-z0-9_]+$/);
@@ -127,13 +65,10 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // ----------------------------------------------------------------
     // Amara-in-tenant gate: Amara must exist in the tenant schema
     // ----------------------------------------------------------------
-    const staffRows = queryJson(testDB, state.slug, 'SELECT id FROM users WHERE user_type = ?', 'staff');
-    expect(staffRows.length, 'at least one staff user in tenant schema').toBeGreaterThan(0);
-    state.amaraId = staffRows[0].id;
-
-    const adminRows = queryJson(testDB, state.slug, 'SELECT id FROM users WHERE user_type = ?', 'admin');
-    expect(adminRows.length, 'at least one admin user in tenant schema').toBeGreaterThan(0);
-    state.morganId = adminRows[0].id;
+    expect(state.staffId, 'a staff user in the tenant schema').toBeTruthy();
+    state.amaraId = state.staffId;
+    expect(state.adminId, 'an admin user in the tenant schema').toBeTruthy();
+    state.morganId = state.adminId;
 
     // ----------------------------------------------------------------
     // Workflows gate: tenant schema must include the workflows later legs need
@@ -148,7 +83,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a paid program in her tenant
   // ==========================================================================
-  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', async ({ page, testDB }, testInfo) => {
+  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:program-creation', '@journey:location-management', '@journey:session-setup', '@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -157,8 +92,8 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     const morganToken = loginToken(testDB, state.slug, state.morganId);
     await loginWithToken(page, morganToken, SUB);
     // After consuming the magic link the auth controller redirects to '/'.
-    // Navigate to /admin/dashboard explicitly to confirm the session is live.
-    await page.goto(`${SUB}/admin/dashboard`);
+    // Navigate to /admin-dashboard explicitly to confirm the session is live.
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
@@ -308,8 +243,11 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // -----------------------------------------------------------------------
     // Step 3: Assign + generate via program-location-assignment
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/program-location-assignment`);
+    // No menu lists it: her home's programs panel links it, so she follows that link.
+    await page.goto(`${SUB}/admin-dashboard`);
+    await page.locator('#home-programs a[href="/program-location-assignment"]').click();
     await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/program-location-assignment/);
     await expect(page.locator('h1')).toContainText('Select Program');
     await captureScreens(page, 'program-location-assignment/select-program', testInfo);
 
@@ -451,9 +389,9 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     );
     expect(versionRows.map(r => Number(r.price_cents)), 'the $29.99 price is a published offer version of 2999 cents').toEqual([2999]);
 
-    // /admin/dashboard is the admin-dashboard WORKFLOW, whose overview
+    // /admin-dashboard is the admin-dashboard WORKFLOW, whose overview
     // HTMX-loads admin-dashboard/program_overview into #program-overview-content.
-    await page.goto(`${SUB}/admin/dashboard`);
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
 
     // Her events start tomorrow, so the program is not in the default "current"

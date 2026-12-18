@@ -1,7 +1,7 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds teacher attendance test data.
-# ABOUTME: Creates a teacher user with magic link and a session of today with three children holding places in it.
-# ABOUTME: With SCHEMA, TEACHER_ID, CHILD_ID, PAYER_ID set, plants one booking for that child in that tenant instead.
+# ABOUTME: In tenant SCHEMA: a teacher user with magic link and a session of today with three children holding places in it.
+# ABOUTME: With TEACHER_ID, CHILD_ID, PAYER_ID set too, plants one booking for that child in that tenant instead.
 
 use strict;
 use warnings;
@@ -13,7 +13,6 @@ use lib qw(lib t/lib);
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
-use Registry::DAO::Tenant;
 use Registry::DAO::Family;
 use Test::Registry::Sessions qw( make_session session_offer makeup_use book_child );
 use JSON::PP qw(encode_json);
@@ -22,15 +21,16 @@ use DateTime;
 my $db_url = $ENV{DB_URL}
     or die "DB_URL environment variable must be set\n";
 
-my $schema = $ENV{SCHEMA};
-my $dao = Registry::DAO->new( url => $db_url, ( $schema ? ( schema => $schema ) : () ) );
+my $schema = $ENV{SCHEMA}
+    or die "SCHEMA (the tenant's slug) environment variable must be set\n";
+my $dao = Registry::DAO->new( url => $db_url, schema => $schema );
 my $db  = $dao->db;
 
 my $ts = time() . '_' . $$;
 
-# Tenant mode: the people already exist (the lifecycle journey made them), so
-# plant only the session day and the child's booking of it.
-if ($schema) {
+# The people already exist (the lifecycle journey made them), so plant only
+# the session day and the child's booking of it.
+if ( $ENV{TEACHER_ID} ) {
     my ( $teacher_id, $child_id, $payer_id ) = @ENV{qw( TEACHER_ID CHILD_ID PAYER_ID )};
     my $sess = make_session( $db,
         name       => "Lifecycle Painting Class $ts",
@@ -55,9 +55,7 @@ my $teacher = Registry::DAO::User->create($db, {
     user_type => 'staff',
 });
 
-# The browser signs in on the platform host, where authority is the
-# membership role (ADR 005, ruling 4): make the account a platform member.
-Registry::DAO::Tenant->platform($db)->add_user( $db, $teacher, 0, $teacher->user_type );
+# An account of the tenant's own schema: its role there is its user_type.
 
 my (undef, $teacher_token) = Registry::DAO::MagicLinkToken->generate($db, {
     user_id    => $teacher->id,

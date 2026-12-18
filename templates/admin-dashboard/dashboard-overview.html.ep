@@ -1,13 +1,18 @@
 %# ABOUTME: admin-dashboard's page: the admin and staff home, its overview, panels, messages and Settings; its menu is the shell's.
-%# ABOUTME: Each panel and Settings link shows only when the viewer passes its route's guard; panels refresh from their fragment routes.
+%# ABOUTME: Each panel and link shows only when the viewer passes its route's guard or run gate; panels refresh from their fragment routes.
 % layout 'app';
 % title 'Admin Dashboard';
 % my $step_url = url_for('workflow_step', workflow => 'admin-dashboard', run => $run->id, step => 'dashboard-overview');
 %# The tenant's own settings pages, each shown to the roles its route admits.
-% my @settings = grep { allows( $_->[2] ) } (
-%     [ '/admin/domains',     'Domains',        'admin' ],
-%     [ '/admin/connections', 'Connected apps', 'admin_or_staff' ],
-%     [ '/admin/brand',       'Brand',          'admin' ],
+% my @settings = (
+%     ( grep { allows( $_->[2] ) } (
+%         [ '/admin/domains',     'Domains',        'admin' ],
+%         [ '/admin/connections', 'Connected apps', 'admin_or_staff' ],
+%         [ '/admin/brand',       'Brand',          'admin' ],
+%         [ '/admin/messaging',   'Messaging',      'admin' ],
+%     ) ),
+%     # The workflow builder is in no menu; its run gate decides the link.
+%     ( may_start_workflow('workflow-creation') ? [ '/workflow-creation', 'Workflows' ] : () ),
 % );
 
 <div class="admin-dashboard" data-home="admin-dashboard">
@@ -219,10 +224,17 @@
                      hx-get="/admin/dashboard/program_overview" hx-trigger="refresh" hx-swap="innerHTML">
                     %= include 'admin-dashboard/program_overview'
                 </div>
-                %# Program creation is in no menu (ADR 008 amendment): this panel is how it is reached.
-                % if ( may_start_workflow('program-creation') ) {
-                    <div class="dashboard-card-footer">
-                        <a href="/program-creation">New program &rarr;</a>
+                %# Program creation and location assignment are in no menu (ADR 008 amendment):
+                %# this panel is how they are reached, each for whoever its run gate admits.
+                % my @program_links = grep { may_start_workflow( $_->[0] ) } (
+                %     [ 'program-creation',            'New program' ],
+                %     [ 'program-location-assignment', 'Assign to locations' ],
+                % );
+                % if (@program_links) {
+                    <div class="dashboard-card-footer dashboard-card-actions">
+                        % for my $link (@program_links) {
+                        <a href="/<%= $link->[0] %>"><%= $link->[1] %> &rarr;</a>
+                        % }
                     </div>
                 % }
             </div>

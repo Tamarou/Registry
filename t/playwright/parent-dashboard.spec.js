@@ -3,31 +3,24 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execFileSync } = require('child_process');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially to share a single test database instance.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
+
 // Seeds a parent with a booked child and a child in a line, and a stranger with a booking.
-function seedDashboardData(testDB) {
-  const out = execFileSync('carton', ['exec', 'perl', 't/playwright/setup_parent_dashboard_data.pl'], {
-    cwd: process.cwd(),
-    env: { ...process.env, DB_URL: testDB.dbUrl },
-    encoding: 'utf8',
-  }).trim();
-  if (!out) throw new Error('setup_parent_dashboard_data.pl produced no output');
-  return JSON.parse(out);
-}
+const seedDashboardData = (testDB) => seedTenant(testDB, 'setup_parent_dashboard_data.pl', tenant.slug);
 
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
-
-// /parent/dashboard redirects to the parent's home: on the platform host, where these
-// families are, that is tenant-storefront at its own slug, with the panels loaded over HTMX.
+// /parent/dashboard redirects to the parent's home on their tenant's host: tenant-storefront,
+// with the panels loaded over HTMX.
 test.describe('Parent dashboard', () => {
   test('shows each child with its booking and its place in line', async ({ registryPage, testDB }, testInfo) => {
     const data = seedDashboardData(testDB);

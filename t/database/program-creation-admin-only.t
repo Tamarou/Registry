@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: program-creation-admin-only narrows program-creation's roles to [admin] in registry and every tenant schema.
-# ABOUTME: An edited copy keeps its roles and is named in a NOTICE; verify fails on a row still admitting staff; revert restores [admin, staff].
+# ABOUTME: An edited copy keeps its roles and is named in a NOTICE; verify fails on a row still admitting staff; revert widens every [admin] row.
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
@@ -55,10 +55,12 @@ my $EDITED  = [qw( admin staff parent )];
 
 workflow( 'registry', 'program-creation', $DEFAULT );
 workflow( 'registry', 'program-setup',    $DEFAULT );
-tenant($_) for qw( pca_copy pca_reordered pca_edited pca_never );
-workflow( 'pca_copy',      'program-creation', $DEFAULT );
-workflow( 'pca_reordered', 'program-creation', [qw( staff admin )] );
-workflow( 'pca_edited',    'program-creation', $EDITED );
+tenant($_) for qw( pca_copy pca_reordered pca_edited pca_restricted pca_never );
+workflow( 'pca_copy',       'program-creation', $DEFAULT );
+workflow( 'pca_reordered',  'program-creation', [qw( staff admin )] );
+workflow( 'pca_edited',     'program-creation', $EDITED );
+# A tenant that restricted program creation to its admins before the deploy.
+workflow( 'pca_restricted', 'program-creation', ['admin'] );
 
 # A tenant row whose schema has no workflows table at all.
 $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES ('Bare', 'pca_bare')} );
@@ -102,6 +104,12 @@ subtest 'revert restores admin and staff' => sub {
     is_deeply roles_of($_), $DEFAULT, "$_: program-creation admits admin and staff again" for qw( registry pca_copy pca_reordered );
     is_deeply roles_of('pca_edited'), $EDITED, "the edited copy's roles are as they were";
     is_deeply roles_of( 'registry', 'program-setup' ), $DEFAULT, 'another workflow is untouched';
+
+    # The documented limit (the revert script's header): the deploy recorded
+    # nothing of which rows it moved, so a copy already admin alone before it
+    # reads the same as one it narrowed, and the revert widens both.
+    is_deeply roles_of('pca_restricted'), $DEFAULT,
+      'a copy admin alone before the deploy is widened too: the revert cannot tell it from one the deploy narrowed';
 
     ( $ok, $out ) = sqitch_captured( 'deploy', '-t', $pg->uri, '--to', $CHANGE );
     ok $ok, 'deploys again' or diag $out;

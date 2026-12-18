@@ -1,0 +1,14 @@
+[
+  { "journey": "attendance-check", "reason": "background: the attendance_check job starts it; no person opens it" },
+  { "journey": "entitlement-stripe-move", "reason": "background: the Stripe Connect endpoint starts one run per stored event; no person opens it" },
+  { "journey": "registry-storefront", "reason": "served at / on the platform host; journeys reach it as route root_handler" },
+  { "journey": "program-type-management", "reason": "an older program-* workflow, to be retired; no journeys" },
+  { "route": "waitlist_status", "reason": "embedded as a family-home panel; covered by default-homes.t" },
+  { "route": "magicpolltoken_hash", "reason": "JSON the sign-in page polls while a magic link is out; never a page" },
+  { "route": "outcome.definition", "reason": "JSON: an outcome's form schema, fetched by the page rendering the form; never a page" },
+  { "route": "minion_dashboard", "reason": "Minion::Admin's own dashboard, the operator's job queue tool; not Registry's page" },
+  { "route": "minion_jobs", "reason": "Minion::Admin's own page, linked from its dashboard at /platform/jobs" },
+  { "route": "minion_locks", "reason": "Minion::Admin's own page, linked from its dashboard at /platform/jobs" },
+  { "route": "minion_schedules", "reason": "Minion::Admin's own page, linked from its dashboard at /platform/jobs" },
+  { "route": "minion_workers", "reason": "Minion::Admin's own page, linked from its dashboard at /platform/jobs" }
+]

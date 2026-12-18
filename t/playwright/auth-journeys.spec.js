@@ -4,6 +4,16 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
+const { newTenant } = require('./journey_helpers');
+
+// A tenant signed up through the funnel: its people are accounts of its own schema, and every
+// page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
 // ---------------------------------------------------------------------------
 // Helper: create a test user and a magic link token via direct SQL, returning
@@ -22,9 +32,8 @@ async function createUserWithMagicToken(testDB, opts = {}) {
     use Registry::DAO;
     use Registry::DAO::User;
     use Registry::DAO::MagicLinkToken;
-    use Registry::DAO::Tenant;
 
-    my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
+    my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}');
     my \\$db   = \\$dao->db;
 
     my \\$user = Registry::DAO::User->find(\\$db, { email => '${email}' });
@@ -36,10 +45,6 @@ async function createUserWithMagicToken(testDB, opts = {}) {
             user_type => 'parent',
         });
     }
-
-    my \\$platform = Registry::DAO::Tenant->platform(\\$db);
-    \\$platform->add_user(\\$db, \\$user, 0, 'parent')
-        unless defined Registry::DAO::Tenant->role_in(\\$db, \\$platform->slug, \\$user->id);
 
     my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
         user_id    => \\$user->id,
@@ -66,7 +71,7 @@ async function createUserWithMagicToken(testDB, opts = {}) {
 // 1. Login page structure
 // ===========================================================================
 test.describe('Login page structure', () => {
-  test('has email input form posted to /auth/magic/request', async ({ registryPage }, testInfo) => {
+  test('has email input form posted to /auth/magic/request', { tag: ['@route:login'] }, async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/login');
 
     await captureScreens(registryPage, 'auth/login', testInfo);
@@ -113,7 +118,7 @@ test.describe('Magic link request flow', () => {
     execSync(
       `carton exec perl -e "` +
       `use lib qw(lib t/lib); use Registry::DAO; use Registry::DAO::User; ` +
-      `my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}'); ` +
+      `my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}'); ` +
       `my \\$db = \\$dao->db; ` +
       `Registry::DAO::User->create(\\$db, { username => 'mlu_${ts}', email => '${email}', name => 'Magic User', user_type => 'parent' });"`,
       { cwd: process.cwd(), encoding: 'utf8' }
@@ -147,7 +152,7 @@ test.describe('Magic link request flow', () => {
 // 3. Magic link consumption -- successful login
 // ===========================================================================
 test.describe('Magic link consumption', () => {
-  test('valid token authenticates user and redirects to /', async ({ registryPage, testDB }, testInfo) => {
+  test('valid token authenticates user and redirects to /', { tag: ['@route:magictoken', '@route:root_handler'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `valid_magic_${Date.now()}@example.com`,
       username: `valid_magic_user_${Date.now()}`,
@@ -179,9 +184,8 @@ test.describe('Magic link consumption', () => {
       use Registry::DAO;
       use Registry::DAO::User;
       use Registry::DAO::MagicLinkToken;
-      use Registry::DAO::Tenant;
 
-      my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
+      my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}');
       my \\$db   = \\$dao->db;
 
       my \\$user = Registry::DAO::User->create(\\$db, {
@@ -190,8 +194,6 @@ test.describe('Magic link consumption', () => {
           name      => 'Admin Magic User',
           user_type => 'admin',
       });
-
-      Registry::DAO::Tenant->platform(\\$db)->add_user(\\$db, \\$user, 0, 'admin');
 
       my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
           user_id    => \\$user->id,
@@ -315,7 +317,7 @@ test.describe('Logout flow', () => {
 // 6. Email verification
 // ===========================================================================
 test.describe('Email verification flow', () => {
-  test('valid verify_email token shows success message', async ({ registryPage, testDB }, testInfo) => {
+  test('valid verify_email token shows success message', { tag: ['@route:verifyemailtoken'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `verify_user_${Date.now()}@example.com`,
       username: `verify_user_${Date.now()}`,

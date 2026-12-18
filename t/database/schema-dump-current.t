@@ -200,6 +200,18 @@ subtest 'the seeded money configuration matches what the migrations produce' => 
               . 'reading this dump, not the migrations';
 };
 
+# A data-only migration changes no DDL and seeds no offer, so neither check
+# above sees a dump regenerated before it. Its sqitch.changes row does: the
+# dump records every change a fresh deploy does.
+subtest 'the committed dump records every change a fresh deploy records' => sub {
+    my $changes = q{SELECT change FROM sqitch.changes WHERE project = 'registry' ORDER BY change};
+    my $from_migrations = Mojo::Pg->new( $migrated->uri )->db->query($changes)->arrays->flatten->to_array;
+    my $from_dump       = Mojo::Pg->new( $restored->uri )->db->query($changes)->arrays->flatten->to_array;
+    ok scalar @$from_migrations, 'a fresh deploy records its changes';
+    my %dumped = map { $_ => 1 } @$from_dump;
+    is_deeply [ grep { !$dumped{$_} } @$from_migrations ], [],
+        'the committed dump lacks none of them -- run `make test-schema`';
+};
 
 # Step 3 of the PriceOps model: the tenant's entitlement is the one record of
 # what a tenant holds, so registry.pricing_relationships is gone, and with it

@@ -373,7 +373,9 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 Every control in the bar and the sheet is a touch target of at least 44px
 (`--shell-touch-target`). Code, `kbd` and `samp` text in `.shell-main` wraps
 anywhere, so a long URL (the connected-apps connector URL) never widens the
-page. Inside workflow fieldsets (`section[data-component="workflow-content"]`),
+page; so do the headings of `.shell-main`, the rows of a workflow's fieldset and
+the subdomain preview, where a long name (a slug, a room named with a number)
+would. Inside workflow fieldsets (`section[data-component="workflow-content"]`),
 radio buttons and checkboxes keep their native size and sit inline beside
 their labels.
 

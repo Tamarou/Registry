@@ -51,7 +51,7 @@ subtest 'Full magic link login flow (same-device: verify then complete)' => sub 
 
     # Session should now be established - access a protected route
     # The admin dashboard requires admin role, and the user is admin type
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_isnt(401, 'Can access protected route after magic link login')
       ->status_isnt(302, 'Not redirected to login after magic link login');
 
@@ -65,7 +65,7 @@ subtest 'Full magic link login flow (same-device: verify then complete)' => sub 
       ->status_is(302, 'Logout redirects');
 
     # Should now be rejected from protected routes
-    my $status = $t->get_ok('/admin/dashboard')->tx->res->code;
+    my $status = $t->get_ok('/admin-dashboard')->tx->res->code;
     ok($status == 302 || $status == 401 || $status == 403,
         "Redirected or denied after logout (got $status)");
 };

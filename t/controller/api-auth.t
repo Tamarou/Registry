@@ -34,7 +34,7 @@ subtest 'Valid bearer token authenticates' => sub {
         name    => 'Valid Test Key',
     });
 
-    $t->get_ok('/admin/dashboard' => {
+    $t->get_ok('/admin-dashboard' => {
         Authorization => "Bearer $plaintext",
     })->status_isnt(401, 'Not rejected with valid bearer token')
       ->status_isnt(302, 'Not redirected to login');

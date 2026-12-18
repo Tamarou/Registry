@@ -89,8 +89,9 @@ my @ADMIN_PANELS = map {"/admin/dashboard/$_"}
 my @ADMIN_ONLY_PANELS = ('/admin/dashboard/outstanding_instalments');
 my @STAFF_PANELS = grep { my $p = $_; !grep { $_ eq $p } @ADMIN_ONLY_PANELS } @ADMIN_PANELS;
 
-# Settings by the guard on each route: staff reach connected apps and nothing else.
-my @ADMIN_SETTINGS = qw( /admin/domains /admin/connections /admin/brand );
+# Settings by the guard on each route: staff reach connected apps and nothing else. The admin's
+# last link, the workflow builder, follows its run gate, which admits admins alone.
+my @ADMIN_SETTINGS = qw( /admin/domains /admin/connections /admin/brand /admin/messaging /workflow-creation );
 my @STAFF_SETTINGS = qw( /admin/connections );
 
 sub app_as ( $user = undef ) {
@@ -231,7 +232,7 @@ subtest 'admin home menu is exact' => sub {
       ->element_exists_not( '#home-menu', 'and no second menu in the page' );
     is_deeply menu_hrefs($t), \@ADMIN_MENU, 'admin: exactly the listed entries, in order';
     is_deeply panel_urls($t), \@ADMIN_PANELS, 'admin: every panel';
-    is_deeply settings_hrefs($t), \@ADMIN_SETTINGS, 'admin: domains, connected apps and brand';
+    is_deeply settings_hrefs($t), \@ADMIN_SETTINGS, 'admin: domains, connected apps, brand, messaging and workflows';
 
     my $s = app_as($sam);
     tenant_get( $s, '/admin-dashboard' )->status_is(200)->element_exists('[data-home="admin-dashboard"]');
@@ -265,11 +266,11 @@ subtest 'admin home panels answer as fragments' => sub {
 subtest 'staff never see admin-only panels' => sub {
     my $t = app_as($sam);
     tenant_get( $t, '/admin-dashboard' )->status_is(200);
-    for my $url (qw( /admin/domains /admin/brand )) {
+    for my $url (qw( /admin/domains /admin/brand /admin/messaging )) {
         $t->element_exists_not( qq{a[href="$url"]}, "no $url link anywhere on the staff home" );
     }
     $t->element_exists_not( qq{[hx-get="$_"]}, "no $_ panel" ) for @ADMIN_ONLY_PANELS;
-    for my $url ( @ADMIN_ONLY_PANELS, qw( /admin/domains /admin/brand ) ) {
+    for my $url ( @ADMIN_ONLY_PANELS, qw( /admin/domains /admin/brand /admin/messaging ) ) {
         tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff asked directly" );
     }
 };
@@ -278,7 +279,7 @@ subtest 'staff never see admin-only panels' => sub {
 # for them directly, as a page or as a fragment, are refused.
 subtest 'moved pages keep their guards' => sub {
     my $t = app_as($sam);
-    for my $url ( qw( /admin/domains /admin/brand ), @ADMIN_ONLY_PANELS ) {
+    for my $url ( qw( /admin/domains /admin/brand /admin/messaging ), @ADMIN_ONLY_PANELS ) {
         tenant_get( $t, $url )->status_is( 403, "staff refused at $url" )
           ->element_exists( 'body[data-layout="app"] [data-refusal]', "$url: the refusal in the shell" );
         tenant_get( $t, $url, 'HX-Request' => 'true' )->status_is( 403, "$url refuses staff as a fragment" )

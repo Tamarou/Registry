@@ -3,7 +3,6 @@ use 5.42.0;
 # ABOUTME: checklist of setup pieces and offers a callcc button for each.
 
 use Object::Pad;
-use Registry::DAO::Workflow;
 
 class Registry::DAO::WorkflowSteps::ProgramSetupOverview :isa(Registry::DAO::WorkflowStep) {
 
@@ -93,15 +92,6 @@ method prepare_template_data ($db, $run, $params = {}) {
             status         => $connect_ready ? 'done' : 'todo',
         },
     );
-
-    # Who may start each item's workflow in this schema, so the template can
-    # offer its button to the viewer's role without fetching the workflow
-    # itself. A workflow the schema lacks admits nobody.
-    for my $item ( grep { $_->{callcc_target} } @checklist ) {
-        my $wf = Registry::DAO::Workflow->find( $raw, { slug => $item->{callcc_target} } );
-        $item->{workflow_public} = $wf ? $wf->public : 0;
-        $item->{workflow_roles}  = $wf ? [ ( $wf->roles // [] )->@* ] : [];
-    }
 
     my $done  = scalar grep { $_->{status} eq 'done' } @checklist;
     my $total = scalar @checklist;

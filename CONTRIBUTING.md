@@ -338,6 +338,8 @@ A step class must live under `lib/Registry/DAO/WorkflowSteps/` (or be `Registry:
 
 Every new workflow YAML declares who may run it: `roles: [...]` (a non-empty list of `parent`, `student`, `staff`, `admin`), or `public: true` if anyone may walk into it, never both (see "Roles and the Public Mark" in `docs/architecture/workflows.md`). The gate reads that entry from the tenant's own row and refuses a workflow with neither: `t/security/workflow-roles-cover-every-workflow.t` fails for one. Changing an existing workflow's `roles` or `public` ships a migration that updates registry and every tenant schema, since import never updates an existing row: `t/dao/workflow-roles-data.t` fails for a YAML whose entry no migration carried.
 
+A migration that narrows stored data and keeps rows already in the narrow state must record, in its own deploy, which rows it moved, or its revert cannot tell them apart: a row it narrowed and one that was narrow already are the same data afterwards, and no later change can recover the difference. `program-creation-admin-only` recorded nothing, so its revert widens every `[admin]` copy of `program-creation`, a tenant's own restriction included; its revert script's header says how to restore those by hand.
+
 ## Testing
 
 Registry has comprehensive test coverage across multiple layers:

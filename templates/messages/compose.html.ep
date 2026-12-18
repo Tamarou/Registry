@@ -73,6 +73,19 @@
                     </select>
                 </div>
 
+                <!-- Whom it reaches: the tenant's setting, or narrower for this message -->
+                <div class="form-group">
+                    <label for="reach" class="form-label">
+                        Who receives it
+                    </label>
+                    <select id="reach" name="reach">
+                        % for my $i (0 .. $#$reaches) {
+                            <option value="<%= $reaches->[$i] %>" <%= $i ? '' : 'selected' %>><%= $reach_labels->{ $reaches->[$i] }{name} %></option>
+                        % }
+                    </select>
+                    <small class="form-help">Your tenant's messaging setting comes first; choose another to narrow it for this message.</small>
+                </div>
+
                 <!-- Scope-specific selectors -->
                 <div id="program-selector" class="form-group hidden">
                     <label for="program_id" class="form-label">
@@ -212,8 +225,8 @@ document.getElementById('scope').addEventListener('change', function() {
     updateRecipientsPreview();
 });
 
-// Update recipients preview when scope_id changes
-scopeFields().forEach(element => {
+// Update recipients preview when scope_id or the reach changes
+[...scopeFields(), document.getElementById('reach')].forEach(element => {
     element.addEventListener('change', updateRecipientsPreview);
 });
 
@@ -245,6 +258,7 @@ async function updateRecipientsPreview() {
     try {
         const url = new URL('/messages/preview_recipients', window.location.origin);
         url.searchParams.set('scope', scope);
+        url.searchParams.set('reach', document.getElementById('reach').value);
         if (scopeId) {
             url.searchParams.set('scope_id', scopeId);
         }

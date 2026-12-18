@@ -144,4 +144,143 @@ async function openMenu(page, group) {
   return nav;
 }
 
-module.exports = { helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, openMenu };
+// Ids for what one call makes, unique across the calls of a process and across the parallel
+// workers, each its own process, that share one database.
+let made = 0;
+const uniqueTag = () => `${Date.now()}_${process.pid}_${++made}`;
+
+// A tenant signed up through the funnel on the platform host: an admin, and staff on its team.
+// Fields `state` lacks are made unique for the call, so two calls never collide on name or slug.
+// Sets state.slug, state.adminId and state.staffId from the database. onStep(name), when given,
+// is awaited on each screen once it has rendered, so a caller can capture it.
+async function signUpTenant(page, testDB, state = {}, { onStep = async () => {} } = {}) {
+  const { expect } = require('@playwright/test');
+  const tag = uniqueTag();
+  state.orgName ??= `Tenant ${tag}`;
+  state.adminName ??= 'Tenant Admin';
+  state.adminEmail ??= `admin_${tag}@test.com`;
+  state.adminUsername ??= `admin_${tag}`;
+  state.staffName ??= 'Tenant Staff';
+  state.staffEmail ??= `staff_${tag}@test.com`;
+
+  await page.goto('/tenant-signup');
+  await page.waitForLoadState('networkidle');
+  await page.click('button[type="submit"]');
+  await page.waitForLoadState('networkidle');
+
+  await expect(page.locator('input[name="name"]')).toBeVisible({ timeout: 5000 });
+  await onStep('profile');
+  await page.fill('input[name="name"]', state.orgName);
+  await page.fill('input[name="billing_email"]', state.adminEmail);
+  await page.click('button[type="submit"]');
+  await page.waitForLoadState('networkidle');
+
+  await expect(page.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
+  await page.fill('input[name="admin_name"]', state.adminName);
+  await page.fill('input[name="admin_email"]', state.adminEmail);
+  await page.fill('input[name="admin_username"]', state.adminUsername);
+  await page.click('#add-member-btn');
+  await page.fill('input[name="team_members[0][name]"]', state.staffName);
+  await page.fill('input[name="team_members[0][email]"]', state.staffEmail);
+  await page.selectOption('select[name="team_members[0][user_type]"]', 'staff');
+  await onStep('users-with-team-member');
+  await page.click('button[type="submit"]');
+  await page.waitForLoadState('networkidle');
+
+  // The review is the last page: checking terms enables the button, and the button provisions.
+  const terms = page.locator('input[name="terms_accepted"]');
+  await expect(terms).toBeVisible({ timeout: 5000 });
+  await onStep('review');
+  await terms.check();
+  await expect(page.locator('#create-tenant')).toBeEnabled({ timeout: 5000 });
+  await page.locator('#create-tenant').click();
+  await page.waitForLoadState('networkidle', { timeout: 15000 });
+  await expect(page.locator('body')).not.toContainText('Internal Server Error');
+  await expect(page.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
+  await onStep('complete');
+
+  const tenant = queryJson(testDB, 'registry', 'SELECT slug FROM tenants WHERE name = ?', state.orgName);
+  expect(tenant, `one tenant named ${state.orgName}`).toHaveLength(1);
+  state.slug = tenant[0].slug;
+  const idOf = (type) => queryJson(testDB, state.slug, 'SELECT id FROM users WHERE user_type = ?', type)[0]?.id;
+  state.adminId = idOf('admin');
+  state.staffId = idOf('staff');
+  return state;
+}
+
+// A family in tenant `slug`: a parent with a child, and a student, each a member in their role.
+// The student is no member of the parent's family and holds a place of their own, paid by
+// themselves. Returns { parent, child, child_name, student, student_name, booking, session }.
+function seedFamily(testDB, slug) {
+  return JSON.parse(helper(testDB, ['seed-family', slug, uniqueTag()]));
+}
+
+// The platform host, where tenants sign up; a tenant's own host is http://<slug>.localhost:3001.
+const PLATFORM = 'http://127.0.0.1:3001';
+const tenantBase = (slug) => `http://${slug}.localhost:3001`;
+
+// A tenant signed up through the funnel (signUpTenant) in a context of its own, for a beforeAll:
+// sets state.base, its host, besides what signUpTenant sets.
+async function newTenant(browser, testDB, state = {}) {
+  const context = await browser.newContext({ baseURL: PLATFORM });
+  await signUpTenant(await context.newPage(), testDB, state);
+  await context.close();
+  state.base = tenantBase(state.slug);
+  return state;
+}
+
+// The platform admin: the platform tenant's primary member.
+const platformAdminId = (testDB) => queryJson(testDB, 'registry', `
+  SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
+   WHERE t.slug = 'registry' AND tu.is_primary`)[0].id;
+
+// Runs t/playwright/<script> against tenant `slug`'s schema (its SCHEMA) and returns the JSON it prints.
+function seedTenant(testDB, script, slug, ...args) {
+  let out;
+  try {
+    out = execFileSync('carton', ['exec', 'perl', `t/playwright/${script}`, ...args], {
+      cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl, SCHEMA: slug },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000,
+    }).trim();
+  } catch (e) {
+    throw new Error(`${script} failed: ${e.stderr || e.stdout || e.message}`);
+  }
+  if (!out) throw new Error(`${script} printed nothing`);
+  return JSON.parse(out.split('\n').pop());
+}
+
+// The browser state of `userId` signed in on `base` through a magic link, for newContext.
+async function signedInState(browser, testDB, schema, userId, base) {
+  const context = await browser.newContext();
+  await loginWithToken(await context.newPage(), loginToken(testDB, schema, userId), base);
+  const state = await context.storageState();
+  await context.close();
+  return state;
+}
+
+// A page signed in as `persona` ({ base, storageState }) at 375px, on their home: the page the
+// brand links. Every journey starts here.
+async function homePage(browser, persona, options = {}) {
+  const { expect } = require('@playwright/test');
+  const context = await browser.newContext({ storageState: persona.storageState, viewport: { width: 375, height: 812 }, ...options });
+  const page = await context.newPage();
+  await page.goto(`${persona.base}/`);
+  const home = await page.locator('a.shell-brand').getAttribute('href');
+  await page.goto(`${persona.base}${home}`);
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('header.shell-bar')).toBeVisible();
+  return page;
+}
+
+// Follows the home menu's entry `name` in `group`, as a person does, and waits for its page.
+async function followMenu(page, group, name) {
+  const nav = await openMenu(page, group);
+  await nav.getByRole('link', { name, exact: true }).click();
+  await page.waitForLoadState('networkidle');
+}
+
+module.exports = {
+  helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, openMenu,
+  uniqueTag, signUpTenant, seedFamily, signedInState, homePage, followMenu,
+  PLATFORM, tenantBase, newTenant, seedTenant, platformAdminId,
+};
