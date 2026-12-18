@@ -44,6 +44,9 @@
                     % if ( may_start_workflow('template-editor') ) {
                     <li><a href="/template-editor">Templates</a></li>
                     % }
+                    % if ( may_start_workflow('workflow-creation') ) {
+                    <li><a href="/workflow-creation">Workflows</a></li>
+                    % }
                 </ul>
             </div>
         </section>
@@ -57,6 +60,10 @@
                     <li><a href="/messages">Messages</a></li>
                     %# Minion::Admin's own pages, mounted by the plugin.
                     <li><a href="/platform/jobs">Jobs</a></li>
+                    %# The operator's fee-refund exception is in no menu; its run gate decides the link.
+                    % if ( may_start_workflow('platform-fee-refund-exception') ) {
+                    <li><a href="/platform-fee-refund-exception">Fee refund exceptions</a></li>
+                    % }
                 </ul>
             </div>
         </section>
