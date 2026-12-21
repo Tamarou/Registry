@@ -49,7 +49,7 @@ my $overview = '/admin/dashboard/program_overview?range=all';
 
 # The step's own reload: the section HTMX asks of the run its page started.
 sub reload ( $t, $section = 'program_overview' ) {
-    $t->get_ok( '/admin/dashboard' => $host )->status_is(200);
+    $t->get_ok( '/admin-dashboard' => $host )->status_is(200);
     my ($workflow) = $tdao->find( Workflow => { slug => 'admin-dashboard' } );
     my $run  = $workflow->latest_run( $tdb );
     my $step = $run->latest_step( $tdb ) || $workflow->first_step( $tdb );
@@ -57,13 +57,13 @@ sub reload ( $t, $section = 'program_overview' ) {
 }
 
 subtest 'plain staff see no revenue card and no revenue figure' => sub {
-    as( $p->{staff} )->get_ok( '/admin/dashboard' => $host )->status_is(200)
+    as( $p->{staff} )->get_ok( '/admin-dashboard' => $host )->status_is(200)
       ->element_exists_not('#monthly-revenue')->content_unlike(qr/USD \d/);
 };
 
 subtest 'staff with finances and admins see this month\'s revenue' => sub {
     for my $who (qw( finance_staff admin )) {
-        as( $p->{$who} )->get_ok( '/admin/dashboard' => $host )->status_is(200)
+        as( $p->{$who} )->get_ok( '/admin-dashboard' => $host )->status_is(200)
           ->element_exists('#monthly-revenue')->text_like( '#monthly-revenue .stat-value', qr/USD 123\.45/, $who );
     }
 };
@@ -124,7 +124,7 @@ subtest 'staff with finances see the outstanding instalments panel' => sub {
 
 subtest 'a parent reaches none of it' => sub {
     my $t = as( $p->{parent} );
-    for my $path ( '/admin/dashboard', $overview, reload( as( $p->{admin} ) ), '/admin/dashboard/export?type=enrollments&format=json',
+    for my $path ( '/admin-dashboard', $overview, reload( as( $p->{admin} ) ), '/admin/dashboard/export?type=enrollments&format=json',
         '/admin/dashboard/outstanding_instalments' )
     {
         $t->get_ok( $path => { %$host, 'HX-Request' => 'true' } );
@@ -136,7 +136,7 @@ subtest 'a parent reaches none of it' => sub {
 subtest 'revoking finances hides both on the next request' => sub {
     $p->{finance_staff}->set_finances( $tdb, 0, $p->{admin} );
     my $t = as( $p->{finance_staff} );
-    $t->get_ok( '/admin/dashboard' => $host )->status_is(200)->element_exists_not('#monthly-revenue');
+    $t->get_ok( '/admin-dashboard' => $host )->status_is(200)->element_exists_not('#monthly-revenue');
     for my $path ( $overview, reload($t) ) {
         $t->get_ok( $path => { %$host, 'HX-Request' => 'true' } )->status_is(200)->content_like( qr/Sessions:/, 'the program is listed' )
           ->element_exists_not('.session-revenue')->content_unlike(qr/Revenue:/);

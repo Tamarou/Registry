@@ -5,7 +5,7 @@ const path = require('path');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { helper, loginToken, queryJson, execSql, loginWithToken, openMenu } = require('./journey_helpers');
+const { helper, queryJson, execSql, openMenu, signUpTenant, signedInState, homePage, platformAdminId } = require('./journey_helpers');
 
 // beforeAll has no test-scoped fixtures, so it reads the shared database's URL as base.js does.
 const testDB = { dbUrl: fs.readFileSync(path.join(__dirname, '.shared-db-url'), 'utf8').trim() };
@@ -17,8 +17,8 @@ const SCHEMES = ['light', 'dark'];
 const RUN = String(Date.now());
 const state = {
   orgName: `Shell Arts ${RUN}`,
-  adminEmail: `shell_admin_${RUN}@test.com`,
-  staffEmail: `shell_staff_${RUN}@test.com`,
+  adminName: 'Shell Admin', adminUsername: `shell_admin_${RUN}`, adminEmail: `shell_admin_${RUN}@test.com`,
+  staffName: 'Shell Staff', staffEmail: `shell_staff_${RUN}@test.com`,
 };
 
 // Each persona: where they work, who they are, and the signed-in browser state beforeAll saved.
@@ -30,50 +30,18 @@ const personas = {
   'platform admin': { schema: 'registry', base: '' },
 };
 
-// A tenant signed up through the funnel, as Morgan's journey does: an admin, and staff on the team.
-async function signUpTenant(page) {
-  await page.goto('/tenant-signup');
-  await page.waitForLoadState('networkidle');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-
-  await page.fill('input[name="name"]', state.orgName);
-  await page.fill('input[name="billing_email"]', state.adminEmail);
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-
-  await page.fill('input[name="admin_name"]', 'Shell Admin');
-  await page.fill('input[name="admin_email"]', state.adminEmail);
-  await page.fill('input[name="admin_username"]', `shell_admin_${RUN}`);
-  await page.click('#add-member-btn');
-  await page.fill('input[name="team_members[0][name]"]', 'Shell Staff');
-  await page.fill('input[name="team_members[0][email]"]', state.staffEmail);
-  await page.selectOption('select[name="team_members[0][user_type]"]', 'staff');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-
-  await page.locator('input[name="terms_accepted"]').check();
-  await page.locator('#create-tenant').click();
-  await page.waitForLoadState('networkidle', { timeout: 15000 });
-  await expect(page.locator('body')).toContainText(/your tenant is live/i, { timeout: 10000 });
-}
-
 test.beforeAll(async ({ browser }, testInfo) => {
   testInfo.setTimeout(240000);
   const page = await browser.newPage();
-  await signUpTenant(page);
+  await signUpTenant(page, testDB, state);
   await page.close();
 
-  state.slug = queryJson(testDB, 'registry', 'SELECT slug FROM tenants WHERE name = ?', state.orgName)[0].slug;
   const tenantBase = `http://${state.slug}.localhost:3001`;
-  const one = (schema, sql, ...bind) => queryJson(testDB, schema, sql, ...bind)[0].id;
-  personas.admin.id = one(state.slug, 'SELECT id FROM users WHERE user_type = ?', 'admin');
-  personas.staff.id = one(state.slug, 'SELECT id FROM users WHERE user_type = ?', 'staff');
+  personas.admin.id = state.adminId;
+  personas.staff.id = state.staffId;
   personas.parent.id = helper(testDB, ['add-member', state.slug, 'parent', `shell_parent_${RUN}`, 'Shell Parent', `shell_parent_${RUN}@test.com`]);
   personas.student.id = helper(testDB, ['add-member', state.slug, 'student', `shell_student_${RUN}`, 'Shell Student', `shell_student_${RUN}@test.com`]);
-  personas['platform admin'].id = one('registry', `
-    SELECT tu.user_id AS id FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
-     WHERE t.slug = 'registry' AND tu.is_primary`);
+  personas['platform admin'].id = platformAdminId(testDB);
 
   for (const name of ['admin', 'staff', 'parent', 'student']) Object.assign(personas[name], { schema: state.slug, base: tenantBase });
   for (const p of Object.values(personas)) {
@@ -81,25 +49,9 @@ test.beforeAll(async ({ browser }, testInfo) => {
     p.displayName = queryJson(testDB, 'registry', `
       SELECT COALESCE(b.display_name, t.name) AS name FROM tenants t
         LEFT JOIN tenant_brands b ON b.tenant_id = t.id WHERE t.slug = ?`, p.schema)[0].name;
-    const context = await browser.newContext();
-    const signIn = await context.newPage();
-    await loginWithToken(signIn, loginToken(testDB, p.schema, p.id), p.base);
-    p.storageState = await context.storageState();
-    await context.close();
+    p.storageState = await signedInState(browser, testDB, p.schema, p.id, p.base);
   }
 });
-
-// A page signed in as the persona, on their home: the page the brand links.
-async function homePage(browser, p, options = {}) {
-  const context = await browser.newContext({ storageState: p.storageState, viewport: PHONE, ...options });
-  const page = await context.newPage();
-  await page.goto(`${p.base}/`);
-  const home = await page.locator('a.shell-brand').getAttribute('href');
-  await page.goto(`${p.base}${home}`);
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('header.shell-bar')).toBeVisible();
-  return page;
-}
 
 // Every place a GET could leave a run or a metering event: the persona's schema and the platform's.
 function runAndMeterCounts(schema) {
@@ -170,6 +122,8 @@ for (const [who, p] of Object.entries(personas)) {
       await expect(button).toHaveAttribute('aria-expanded', 'true');
       expect(await sheet.evaluate((el) => el.matches(':modal')), 'the sheet is modal').toBe(true);
       await captureScreens(page, `${who} menu open`, testInfo);
+      // A capture's wider screens close the sheet (UI_SCREENSHOTS); open it again to close it.
+      if (await sheet.isHidden()) await button.click();
       await page.keyboard.press('Escape');
       await expect(sheet, 'Escape closes the sheet').toBeHidden();
       await expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -194,6 +148,7 @@ for (const [who, p] of Object.entries(personas)) {
       const entries = await menuEntries(page);
       expect(entries.length, 'the menu has entries').toBeGreaterThan(0);
       await captureScreens(page, `${who} menu expanded`, testInfo);
+      await menuEntries(page); // a capture's wider screens close the sheet (UI_SCREENSHOTS)
 
       // Each entry by role and name, then requested as this persona. A task workflow's GET starts
       // (and meters) a run, so this test leaves runs; the annotation names the entries that did.
@@ -270,6 +225,7 @@ test.describe('the phone sheet', () => {
     expect(box.y, 'at the top of the sheet').toBeLessThan(PHONE.height / 4);
     expect(Math.min(box.width, box.height), 'a touch target of at least 44px').toBeGreaterThanOrEqual(44);
     await captureScreens(page, 'admin menu open with Close', testInfo);
+    if (await sheet.isHidden()) await button.click(); // a capture's wider screens close the sheet (UI_SCREENSHOTS)
 
     await close.click();
     await expect(sheet, 'Close closes the sheet').toBeHidden();
@@ -418,7 +374,7 @@ test.describe('the shell for keyboards and screen readers', () => {
     await page.context().close();
   });
 
-  test('the brand name is read once, with a logo', async ({ browser }) => {
+  test('the brand name is read once, with a logo', { tag: ['@route:admin_brand'] }, async ({ browser }) => {
     // The admin sets a logo through the brand page, as a tenant would.
     const admin = personas.admin;
     const page = await homePage(browser, admin, { viewport: { width: 1280, height: 800 } });

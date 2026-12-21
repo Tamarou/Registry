@@ -1,6 +1,7 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds camp registration test data.
-# ABOUTME: Creates tenant, location, program, session resources with offers and days, users; outputs JSON.
+# ABOUTME: Creates location, program, session resources with offers and days, users in tenant SCHEMA (or, without it, a tenant row
+# ABOUTME: of its own beside the platform's schema); outputs JSON.
 
 use strict;
 use warnings;
@@ -32,7 +33,10 @@ sub days_from_now ($days) {
 my $db_url = $ENV{DB_URL}
     or die "DB_URL environment variable must be set\n";
 
-my $dao = Registry::DAO->new(url => $db_url);
+# A signed-up tenant's slug: the seed's world is its schema, and its people are the
+# schema's own accounts. Without it, the platform's schema and a tenant row of its own.
+my $schema = $ENV{SCHEMA};
+my $dao = Registry::DAO->new( url => $db_url, ( $schema ? ( schema => $schema ) : () ) );
 my $db  = $dao->db;
 
 # Unique per invocation (pid differs per seed run) so repeated runs against the
@@ -43,9 +47,9 @@ my $ts = time() . '_' . $$;
 # ---------------------------------------------------------------------------
 # Tenant
 # ---------------------------------------------------------------------------
-my $tenant_slug = 'super-awesome-cool-pottery';
+my $tenant_slug = $schema // 'super-awesome-cool-pottery';
 my $tenant = Registry::DAO::Tenant->find($db, { slug => $tenant_slug });
-unless ($tenant) {
+unless ($tenant || $schema) {
     $tenant = Registry::DAO::Tenant->create($db, {
         name => 'Super Awesome Cool Pottery',
         slug => $tenant_slug,
@@ -138,17 +142,17 @@ my $returning_parent = $dao->create( User => {
     user_type => 'parent',
 });
 
-# Link parent to tenant
-$db->insert('tenant_users', {
-    tenant_id  => $tenant->id,
-    user_id    => $returning_parent->id,
-    is_primary => 0,
-});
-
-# Her family lives in the registry schema and the specs sign her in on the
-# platform host, where authority is the membership role (ADR 005, ruling 4):
-# she is a parent of the platform tenant too.
-Registry::DAO::Tenant->platform($db)->add_user( $db, $returning_parent, 0, 'parent' );
+# Link parent to tenant. Her family lives in the registry schema, so she is a
+# parent of the platform tenant too, where authority is the membership role
+# (ADR 005, ruling 4). An account of a tenant's own schema needs neither.
+unless ($schema) {
+    $db->insert('tenant_users', {
+        tenant_id  => $tenant->id,
+        user_id    => $returning_parent->id,
+        is_primary => 0,
+    });
+    Registry::DAO::Tenant->platform($db)->add_user( $db, $returning_parent, 0, 'parent' );
+}
 
 my $child = Registry::DAO::FamilyMember->create($db, {
     family_id    => $returning_parent->id,
@@ -192,7 +196,7 @@ $db->insert('tenant_users', {
     user_id    => $admin_user->id,
     is_primary => 1,
     role       => 'admin',
-});
+}) unless $schema;
 
 my (undef, $admin_token) = Registry::DAO::MagicLinkToken->generate($db, {
     user_id    => $admin_user->id,

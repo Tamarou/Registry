@@ -13,10 +13,16 @@ const SIZES = {
 };
 const SCHEMES = ['light', 'dark'];
 
+// The shell bar's height in px, or null on a page without the shell.
+const barHeight = (page) => page.evaluate(() => {
+  const bar = document.querySelector('header.shell-bar');
+  return bar ? Math.round(bar.getBoundingClientRect().height) : null;
+});
+
 let seq = 0; // orders shots within a run, so a journey's steps sort in the order they were taken
 
 // Capture the current page as <UI_SCREENSHOTS>/<spec>/<NNN>-<name>/<scheme>-<size>.png, and append
-// one line per shot to <UI_SCREENSHOTS>/index.jsonl with the URL and its sideways overflow in px.
+// one line per shot to <UI_SCREENSHOTS>/index.jsonl with the URL, its sideways overflow and its shell bar's height in px.
 // The page's own state (a workflow run, a filled form) is untouched: only the viewport and the
 // emulated colour scheme change, and theme.js follows prefers-color-scheme live.
 async function captureScreens(page, name, testInfo) {
@@ -38,8 +44,9 @@ async function captureScreens(page, name, testInfo) {
         const file = path.join(dir, `${scheme}-${size}.png`);
         await page.screenshot({ path: file, fullPage: true });
         const overflow = await horizontalOverflow(page);
+        const bar = await barHeight(page);
         fs.appendFileSync(path.join(root, 'index.jsonl'),
-          JSON.stringify({ spec, name, scheme, size, url: page.url(), overflow, file }) + '\n');
+          JSON.stringify({ spec, name, scheme, size, url: page.url(), overflow, bar, file }) + '\n');
       }
     }
   } finally {

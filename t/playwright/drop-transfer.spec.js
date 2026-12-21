@@ -3,40 +3,21 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync } = require('child_process');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-// ---------------------------------------------------------------------------
-// Helper: seed data
-// ---------------------------------------------------------------------------
-function seedDropData(testDB, ...args) {
-  const output = execSync(
-    ['carton exec perl t/playwright/setup_drop_test_data.pl', ...args].join(' '),
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
-  if (!output) {
-    throw new Error('setup_drop_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
-}
-
-// ---------------------------------------------------------------------------
-// Helper: authenticate via magic link
-// ---------------------------------------------------------------------------
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A parent with a booked child and an admin of the tenant, with their magic links.
+const seedDropData = (testDB, ...args) => seedTenant(testDB, 'setup_drop_test_data.pl', tenant.slug, ...args);
 
 // ===========================================================================
 // Parent dashboard has drop/transfer actions
@@ -59,7 +40,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
   // link carries the booking's entitlement_id, and the choosing step completes
   // on arrival, leaving the parent at the refund terms. The offer's policy is
   // "no refunds", so asking ends at the done page saying so.
-  test('parent presses Drop and reaches the refund terms', async ({ registryPage, testDB }, testInfo) => {
+  test('parent presses Drop and reaches the refund terms', { tag: ['@journey:entitlement-refund'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -89,7 +70,7 @@ test.describe('Drop and transfer from parent dashboard', () => {
     await captureScreens(registryPage, 'entitlement-refund/done-no-refund', testInfo);
   });
 
-  test('parent presses Transfer and enters the change workflow on the booking', async ({ registryPage, testDB }, testInfo) => {
+  test('parent presses Transfer and enters the change workflow on the booking', { tag: ['@journey:entitlement-change'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB);
     await loginWithToken(registryPage, data.parent_token);
 
@@ -131,7 +112,7 @@ test.describe('Admin approval', () => {
     await captureScreens(registryPage, 'admin-dashboard/overview', testInfo);
   });
 
-  test('a refund waiting for approval is in the queue and opens its decision', async ({ registryPage, testDB }, testInfo) => {
+  test('a refund waiting for approval is in the queue and opens its decision', { tag: ['@journey:entitlement-decision'] }, async ({ registryPage, testDB }, testInfo) => {
     const data = seedDropData(testDB, 'pending-request');
     await loginWithToken(registryPage, data.admin_token);
 

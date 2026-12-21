@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Playwright test helper that seeds a parent with a booked child, a child in a waitlist line, and a stranger with a booking.
-# ABOUTME: Makes its own families, session and magic links on the platform tenant; prints names, ids and tokens as JSON.
+# ABOUTME: Makes its own families, session and magic links in tenant SCHEMA; prints names, ids and tokens as JSON.
 
 use strict;
 use warnings;
@@ -13,14 +13,14 @@ use Registry::DAO;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::MagicLinkToken;
 use Registry::DAO::Message;
-use Registry::DAO::Tenant;
 use Registry::DAO::WaitlistEntry;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use JSON::PP qw( encode_json );
 
 my $db_url = $ENV{DB_URL} or die "DB_URL environment variable must be set\n";
-my $dao    = Registry::DAO->new( url => $db_url );
+my $schema = $ENV{SCHEMA} or die "SCHEMA (the tenant's slug) environment variable must be set\n";
+my $dao    = Registry::DAO->new( url => $db_url, schema => $schema );
 my $db     = $dao->db;
 my $ts     = time() . '_' . $$;
 
@@ -29,11 +29,10 @@ sub days_from_now ($days) {
     return sprintf '%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3];
 }
 
-# A platform parent, signed in by magic link.
+# A parent of the tenant's own schema, signed in by magic link.
 sub parent ($tag) {
     my $user = Test::Registry::Fixtures::create_user( $db, {
         username => "pd_${tag}_$ts", name => "Dashboard \u$tag", email => "pd_${tag}_$ts\@example.com", user_type => 'parent' } );
-    Registry::DAO::Tenant->platform($db)->add_user( $db, $user, 0, 'parent' );
     my ( undef, $token ) = Registry::DAO::MagicLinkToken->generate( $db, { user_id => $user->id, purpose => 'login', expires_in => 24 } );
     return ( $user, $token );
 }
@@ -73,6 +72,7 @@ Registry::DAO::Message->send_message( $db, {
 
 print encode_json( {
     token          => $token,
+    parent_id      => $parent->id,
     stranger_token => $stranger_token,
     booked   => { child => "Ana Booked $ts",   session => $booked->name },
     waiting  => { child => "Ben Waiting $ts",  session => $full->name },

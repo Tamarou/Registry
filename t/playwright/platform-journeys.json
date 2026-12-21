@@ -1,0 +1,18 @@
+[
+  {
+    "spec": "platform-journeys.spec.js",
+    "reason": "The platform admin's own pages (tenants, revenue, usage, runbook, settings, the platform home and fee refund exceptions) exist only on the platform host."
+  },
+  {
+    "spec": "shell.spec.js",
+    "reason": "The platform admin is one of the shell's personas, and their shell is the platform host's; the tenant personas run on a signed-up tenant's host."
+  },
+  {
+    "spec": "passkeys.spec.js",
+    "reason": "The platform admin registers and signs in with a passkey on the platform host (localhost is its relying party); the connector consent runs on a tenant's host."
+  },
+  {
+    "spec": "ui-walkthrough.spec.js",
+    "reason": "The walkthrough's platform-* pages are the platform admin's, on the platform host; every tenant page is walked on a signed-up tenant's host."
+  }
+]

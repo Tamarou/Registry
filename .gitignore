@@ -28,6 +28,7 @@ paad/
 
 # Playwright shared DB dotfiles (written by global-setup.js, cleaned by global-teardown.js)
 t/playwright/.shared-db-*
+t/playwright/.route-patterns.json
 
 # stray smoke-test artifact
 /smoke-test.png

@@ -17,6 +17,7 @@ use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Test::Registry::InstalmentCheckout qw( instalment_checkout );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
+use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Family;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -246,6 +247,63 @@ subtest 'family guards admit no staff' => sub {
         is $Registry::Guard::GUARD{family}->( $db, { user => { id => 'x' }, role => $role, tenant => 'sh_tenant' } ), 1,
             "the family guard admits a $role";
     }
+};
+
+# The payer opens drop and transfer requests; the student holding the booking
+# did not, so the note names no one's request.
+subtest "the payer's request reads neutrally to the student" => sub {
+    my $session = make_session( $adb, name => 'Paid For Week' );
+    my $booking = Registry::DAO::Entitlement->grant( $adb, {
+        holder_user_id => $student2->id, payer_user_id => $parent->id,
+        offer_version_id => session_offer( $adb, $session )->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($adb) )[1],
+        resource_id => $session->id, units => 1,
+    } );
+    my $refund = Registry::DAO::Workflow->find( $adb, { slug => 'entitlement-refund' } );
+    Registry::DAO::EntitlementRequest->open( $adb, {
+        entitlement_id => $booking->id, kind => 'refund', workflow_run_id => $refund->new_run($adb)->id,
+        outcome => {}, requested_by => $parent->id,
+    } );
+
+    my $t = app_as($student2);
+    bookings($t)->status_is(200)->element_exists( qq{[data-booking="@{[ $booking->id ]}"]}, 'the student sees the booking' )
+      ->content_like( qr/A drop request is waiting for the tenant's decision/, 'and that a drop request waits' )
+      ->content_unlike( qr/Your (?:drop|transfer) request/, 'not as their own request' );
+};
+
+# The tenant's reach defaults to payers and attendees, so a message to a session reaches the
+# student whose booking the parent pays for, and the student reads it on their home.
+subtest 'the default reaches an attendee someone else pays for' => sub {
+    my $session = make_session( $adb, name => 'Attended Week' );
+    Registry::DAO::Entitlement->grant( $adb, {
+        holder_user_id => $student2->id, payer_user_id => $parent->id,
+        offer_version_id => session_offer( $adb, $session )->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($adb) )[1],
+        resource_id => $session->id, units => 1,
+    } );
+    is $tenant_a->message_reach, undef, 'the tenant has no setting of its own';
+
+    my $t = app_as($admin);
+    $t->post_ok( '/messages' => { $host{a}->%*, Accept => 'application/json' } => form => {
+        subject => 'Bring an apron', body => 'Body of Bring an apron', message_type => 'update',
+        scope => 'session', session_id => $session->id, send_now => 1 } )->status_is(200);
+    my $sent = $t->tx->res->json->{message_id};
+    is_deeply [ sort map { $_->{recipient_id} } $adb->select( 'message_recipients', 'recipient_id', { message_id => $sent } )->hashes->each ],
+        [ sort $parent->id, $student2->id ], 'it reaches the payer and the attendee, each once';
+
+    my $home = app_as($student2);
+    get_on( $home, a => '/parent/dashboard/messages', 'HX-Request' => 'true' )->status_is(200)
+      ->content_like( qr/Bring an apron/, 'the student sees it on their home' );
+    ok( ( grep { $_ eq $sent } listed( $home, 'data-message-id' )->@* ), 'listed on the messages panel' );
+    $home->content_unlike( qr/Hello Pat|Hello Stevie|Hello from Other/, "and still nobody else's" );
+    get_on( app_as($student2), a => "/messages/$sent" )->status_is( 200, 'it opens' );
+
+    my $other = app_as($student);
+    get_on( $other, a => '/parent/dashboard/messages', 'HX-Request' => 'true' )->status_is(200)
+      ->content_unlike( qr/Bring an apron/, 'a student who does not attend does not see it' );
+    get_on( app_as($student), a => "/messages/$sent" )->status_is( 403, 'nor may they open it' );
+    get_on( app_as($student), b => '/parent/dashboard/messages', 'HX-Request' => 'true' )->status_is(200)
+      ->content_unlike( qr/Bring an apron/, 'and it is not on any home at the other tenant' );
 };
 
 done_testing;

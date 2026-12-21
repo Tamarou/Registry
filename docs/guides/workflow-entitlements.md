@@ -145,7 +145,7 @@ a workflow:
 - each step URL `/<slug>/<run>/<step>`, including Stripe's return to one;
 - a callcc into another workflow;
 - the routes that name their workflow in the route rather than the URL (`/`,
-  `/admin/dashboard`, the drop and transfer approvals).
+  the drop and transfer approvals).
 
 A refused request creates no run. The decision for a fresh start is
 `$c->may_start_workflow($slug)`, which renders nothing and answers `(1)` or

@@ -3,8 +3,7 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync } = require('child_process');
-const { loginToken, loginWithToken } = require('./journey_helpers');
+const { PLATFORM, loginToken, loginWithToken, newTenant, seedTenant } = require('./journey_helpers');
 
 // Workflows that render a full HTML page with proper structure (lang, charset, htmx).
 //
@@ -22,36 +21,28 @@ const WORKFLOWS_TO_TEST = [
 ];
 
 
-// tenant-signup is public; the rest are not. One admin, and a fresh magic-link
-// token per test because each test gets its own browser context and a token is
-// single use.
+// tenant-signup is public, and the platform's: it is opened on the platform host, signed out.
+// The rest are a tenant's, opened on its host by its admin, with a fresh magic-link token per
+// test because each test gets its own browser context and a token is single use.
+const tenant = {};
 let adminId;
-test.beforeAll(async ({ testDB }) => {
-  let out;
-  try {
-    out = execSync('carton exec perl t/playwright/setup_admin_test_data.pl', {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-      timeout: 120000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (e) {
-    throw new Error(`seed failed: ${e.stderr || e.stdout || e.message}`);
-  }
-  if (!out) throw new Error('setup_admin_test_data.pl produced no output');
-  adminId = JSON.parse(out.split('\n').pop()).admin_id;
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+  adminId = seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug).admin_id;
 });
+const workflowUrl = (slug) => (slug === 'tenant-signup' ? `${PLATFORM}/${slug}` : `/${slug}`);
 
 test.describe('All Workflows Visual Consistency', () => {
   test.beforeEach(async ({ registryPage, testDB }) => {
-    await loginWithToken(registryPage, loginToken(testDB, 'registry', adminId));
+    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, adminId));
   });
 
   for (const workflowSlug of WORKFLOWS_TO_TEST) {
     test(`${workflowSlug} workflow has proper layout structure`, async ({ registryPage }, testInfo) => {
       // Navigate to workflow
-      await registryPage.goto(`/${workflowSlug}`);
+      await registryPage.goto(workflowUrl(workflowSlug));
       await registryPage.waitForLoadState('networkidle');
       await captureScreens(registryPage, `${workflowSlug}/first-step`, testInfo);
 
@@ -60,7 +51,7 @@ test.describe('All Workflows Visual Consistency', () => {
     });
 
     test(`${workflowSlug} workflow UTF-8 rendering`, async ({ registryPage }) => {
-      await registryPage.goto(`/${workflowSlug}`);
+      await registryPage.goto(workflowUrl(workflowSlug));
 
       // Check UTF-8 support
       await registryPage.expectUTF8Rendering();
@@ -71,7 +62,7 @@ test.describe('All Workflows Visual Consistency', () => {
     });
 
     test(`${workflowSlug} workflow cross-browser consistency`, async ({ registryPage, browserName }) => {
-      await registryPage.goto(`/${workflowSlug}`);
+      await registryPage.goto(workflowUrl(workflowSlug));
 
       // Wait for full load
       await registryPage.waitForLoadState('networkidle');
@@ -85,7 +76,7 @@ test.describe('All Workflows Visual Consistency', () => {
     const layoutChecks = [];
 
     for (const workflowSlug of WORKFLOWS_TO_TEST) {
-      await registryPage.goto(`/${workflowSlug}`);
+      await registryPage.goto(workflowUrl(workflowSlug));
 
       // Collect layout metrics for consistency checking
       const metrics = await registryPage.evaluate(() => {
@@ -128,7 +119,7 @@ test.describe('All Workflows Visual Consistency', () => {
       await registryPage.setViewportSize({ width: viewport.width, height: viewport.height });
 
       // Test first workflow at this viewport
-      await registryPage.goto(`/${WORKFLOWS_TO_TEST[0]}`);
+      await registryPage.goto(workflowUrl(WORKFLOWS_TO_TEST[0]));
       await registryPage.waitForLoadState('networkidle');
 
       // Verify layout doesn't break (pixel snapshots removed as CI-flaky)

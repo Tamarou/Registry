@@ -3,10 +3,19 @@
 
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
-const { execSync }     = require('child_process');
+const { newTenant, loginToken, queryJson, execSql } = require('./journey_helpers');
 
 // Run tests serially to share a single test database instance
 test.describe.configure({ mode: 'serial' });
+
+// A tenant signed up through the funnel, with its admin and staff; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+  tenant.id = queryJson(testDB, 'registry', 'SELECT id FROM tenants WHERE slug = ?', tenant.slug)[0].id;
+});
 
 // Custom domains are GLOBALLY unique, so every add-domain test must use a name no
 // other test (including the same test under a different browser sharing the DB)
@@ -16,42 +25,27 @@ function uniqueDomain(prefix) {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: seed test tenant, admin user, staff user, and a magic link token
-// via the Perl helper script.  Returns the parsed JSON output.
+// Helper: the tenant with no domain, as each test starts, and a fresh magic link
+// token for its admin or staff member.
 // ---------------------------------------------------------------------------
 function seedDomainTestData(testDB, role = 'admin') {
-  const output = execSync(
-    `carton exec perl t/playwright/setup_domain_test_data.pl ${role}`,
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
-
-  if (!output) {
-    throw new Error('setup_domain_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
+  execSql(testDB, 'registry', 'DELETE FROM tenant_domains WHERE tenant_id = ?', tenant.id);
+  const userId = role === 'admin' ? tenant.adminId : tenant.staffId;
+  return { token: loginToken(testDB, tenant.slug, userId), tenant_slug: tenant.slug, tenant_id: tenant.id };
 }
 
 // ---------------------------------------------------------------------------
-// Helper: authenticate via magic link and navigate to /admin/domains.
-// Uses the unique tenant slug returned by the seed script so each test
-// operates on a fresh, domain-free tenant and they do not share domain state.
+// Helper: authenticate via magic link on the tenant's host and navigate to /admin/domains.
 // ---------------------------------------------------------------------------
 async function loginAndGoToDomains(page, testDB, role = 'admin') {
   const data = seedDomainTestData(testDB, role);
 
-  // Authenticate via magic link (token is always fresh from the seed script)
+  // Authenticate via magic link (token is always fresh)
   await page.goto(`/auth/magic/${data.token}`);
   await page.waitForSelector('button[type="submit"]');
   await page.click('button[type="submit"]');
   await page.waitForLoadState('networkidle');
 
-  // Switch to the unique per-call tenant for domain management
-  await page.setExtraHTTPHeaders({ 'X-As-Tenant': data.tenant_slug });
   await page.goto('/admin/domains');
   await page.waitForLoadState('networkidle');
 
@@ -63,9 +57,8 @@ async function loginAndGoToDomains(page, testDB, role = 'admin') {
 // ===========================================================================
 test.describe('Access control', () => {
   test('unauthenticated request redirects to login', async ({ registryPage, testDB }, testInfo) => {
-    // Seed tenant so the app can resolve it, but do not authenticate.
-    const data = seedDomainTestData(testDB, 'admin');
-    await registryPage.setExtraHTTPHeaders({ 'X-As-Tenant': data.tenant_slug });
+    // The tenant with no domain, and nobody signed in.
+    seedDomainTestData(testDB, 'admin');
 
     const response = await registryPage.goto('/admin/domains');
     await registryPage.waitForLoadState('networkidle');
@@ -90,7 +83,7 @@ test.describe('Access control', () => {
     expect(response.status()).toBe(403);
   });
 
-  test('admin user sees the Custom Domains page (200)', async ({ registryPage, testDB }, testInfo) => {
+  test('admin user sees the Custom Domains page (200)', { tag: ['@route:admin_domains'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');

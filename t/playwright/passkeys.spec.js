@@ -32,7 +32,7 @@ async function registerPasskey(page, origin, token) {
   await expect(page.locator('#passkey-message')).toHaveText('Passkey registered.');
 }
 
-test('a signed-in user registers a passkey', async ({ page, testDB }) => {
+test('a signed-in user registers a passkey', { tag: ['@route:registerpasskey'] }, async ({ page, testDB }) => {
   const user = seed(testDB);
   const { client, authenticatorId } = await addVirtualAuthenticator(page);
   await registerPasskey(page, ORIGIN, user.token);
@@ -90,7 +90,7 @@ test('a deactivated account is refused', async ({ page, testDB }) => {
   expect(new URL(page.url()).pathname).toBe('/auth/login');
 });
 
-test('the MCP connector consent is reached by passkey', async ({ page, testDB }, testInfo) => {
+test('the MCP connector consent is reached by passkey', { tag: ['@route:oauthauthorize'] }, async ({ page, testDB }, testInfo) => {
   const staff = seed(testDB, 'tenant');
   const origin = `http://${staff.tenant}.localhost:3001`;
   // A loopback callback, as a local MCP client registers (RFC 8252), so the redirect stays on the test server.

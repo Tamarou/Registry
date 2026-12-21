@@ -122,10 +122,10 @@ subtest 'staff see the queue read-only' => sub {
        ->status_is(200)
        ->content_like(qr/Dashboard Kid/, 'staff see the request waiting')
        ->content_unlike(qr{/entitlement-decision}, 'but no link to decide it');
-    $ts->get_ok('/admin/dashboard')
+    $ts->get_ok('/admin-dashboard')
        ->status_is(200)
        ->content_unlike(qr{href="/entitlement-decision}, 'nor on the dashboard');
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->content_like(qr{href="/entitlement-decision"}, 'while an admin is offered the queue');
 };
 

@@ -134,7 +134,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a free program in her tenant
   // ==========================================================================
-  test('Leg 1: Morgan creates a program, location, assigns + publishes, storefront shows it', async ({ page, testDB }, testInfo) => {
+  test('Leg 1: Morgan creates a program, location, assigns + publishes, storefront shows it', { tag: ['@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -143,8 +143,8 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const morganToken = loginToken(testDB, state.slug, state.morganId);
     await loginWithToken(page, morganToken, SUB);
     // After consuming the magic link the auth controller redirects to '/'.
-    // Navigate to /admin/dashboard explicitly to confirm the session is live.
-    await page.goto(`${SUB}/admin/dashboard`);
+    // Navigate to /admin-dashboard explicitly to confirm the session is live.
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
@@ -239,8 +239,11 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     // Step 3: Assign + generate via program-location-assignment
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/program-location-assignment`);
+    // No menu lists it: her home's programs panel links it, so she follows that link.
+    await page.goto(`${SUB}/admin-dashboard`);
+    await page.locator('#home-programs a[href="/program-location-assignment"]').click();
     await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/program-location-assignment/);
     await expect(page.locator('h1')).toContainText('Select Program');
 
     // Step 3a: select-program
@@ -339,7 +342,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // -----------------------------------------------------------------------
     // Step 4: Publish program then session via admin API
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/admin/dashboard`);
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
     const csrfToken = await page.locator('meta[name="csrf-token"]').getAttribute('content');
     expect(csrfToken).toBeTruthy();
@@ -391,7 +394,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
   // ==========================================================================
   // Leg 2: Nancy discovers Morgan's program and puts her child in the session
   // ==========================================================================
-  test('Leg 2: Nancy puts her child in the session and reaches payment', async ({ page, testDB }, testInfo) => {
+  test('Leg 2: Nancy puts her child in the session and reaches payment', { tag: ['@route:magiclinksent'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------

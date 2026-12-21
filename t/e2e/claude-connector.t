@@ -163,7 +163,7 @@ subtest 'the code and the PKCE verifier buy a token pair' => sub {
 # The dashboard as Jordan reads it in her signed-in browser: each stat card's number, keyed by its heading.
 sub dashboard () {
     my $h = { Host => 'sacp.localhost' };    # a redirect would drop the Host header, so each hop is followed by hand
-    my $path = '/admin/dashboard';
+    my $path = '/admin-dashboard';
     for ( 1 .. 5 ) {
         $laptop->get_ok( $path => $h );
         last unless $laptop->tx->res->is_redirect;

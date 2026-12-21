@@ -185,7 +185,7 @@ subtest 'each new studio holds solo v5 and its emails and runs are recorded' => 
     # The admin's dashboard is a staff run on the studio's Solo, a visitor's storefront run is anonymous.
     for my $name ( $ALPHA, $BETA ) {
         my $s = studio($name);
-        $s->{t}->get_ok( '/admin/dashboard' => $s->{host} )->status_is(200);
+        $s->{t}->get_ok( '/admin-dashboard' => $s->{host} )->status_is(200);
         client()->get_ok( '/session-checkout' => $s->{host} )->status_is(200);
         my @runs = events_for( $db, holder_tenant_id => $s->{tenant}->id, meter_key => 'workflow_runs' )->@*;
         my ($dash)  = grep { $_->{labels}{workflow} eq 'admin-dashboard' } @runs;
@@ -201,7 +201,7 @@ subtest 'each new studio holds solo v5 and its emails and runs are recorded' => 
 # Alpha's families: ten, each paying for a child in a session, four of them in a second.
 my ( $alpha, @payers, $session_ten, $session_four );
 sub dashboard_line ($s) {
-    $s->{t}->get_ok( '/admin/dashboard' => $s->{host} )->status_is(200);
+    $s->{t}->get_ok( '/admin-dashboard' => $s->{host} )->status_is(200);
     my $line = $s->{t}->tx->res->dom->at('#bulk-allowance');
     return $line ? $line->all_text =~ s/\s+/ /gr =~ s/^ | $//gr : '';
 }

@@ -78,7 +78,7 @@ authenticate_as($t, $jordan);
 # === Jordan's Dashboard Journey ===
 
 subtest 'Jordan can access admin dashboard' => sub {
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->content_like(qr/Admin Dashboard/, 'Dashboard title is rendered');
 };
@@ -87,7 +87,7 @@ subtest 'Jordan can access admin dashboard' => sub {
 # (read from its metadata, each entry gated), and the Settings panel reaches the
 # admin pages no menu entry fronts. The old hard-coded dashboard nav is gone.
 subtest 'admin dashboard renders in the shell' => sub {
-    $t->get_ok('/admin/dashboard')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->element_exists('body[data-layout="app"]', 'the shell')
       ->element_exists('header.shell-bar a.shell-brand[data-brand]', 'the bar, its brand linking home')

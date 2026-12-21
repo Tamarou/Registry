@@ -76,8 +76,8 @@ subtest 'admin-dashboard workflow is single-step' => sub {
 # Full page GET
 # ============================================================
 
-subtest 'GET /admin/dashboard renders full dashboard' => sub {
-    $t->get_ok('/admin/dashboard')
+subtest 'GET /admin-dashboard renders full dashboard' => sub {
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
       ->content_like(qr/<html/i, 'full page has layout')
       ->content_like(qr/Admin Dashboard/i, 'has dashboard title')
@@ -93,7 +93,7 @@ subtest 'HTMX GET with section param returns fragment' => sub {
     my ($workflow) = $dao->find(Workflow => { slug => 'admin-dashboard' });
 
     # GET to create a run
-    $t->get_ok('/admin/dashboard')->status_is(200);
+    $t->get_ok('/admin-dashboard')->status_is(200);
     my $run = $workflow->latest_run($dao->db);
     ok $run, 'run created';
 
@@ -189,18 +189,18 @@ subtest 'an unknown section under HTMX answers 404' => sub {
     }
 };
 
-# A bookmarked or typed URL arrives without HX-Request. /admin/dashboard and /admin-dashboard
-# start the run through workflows#index; the step URL goes through the step's own action.
+# A bookmarked or typed URL arrives without HX-Request. /admin-dashboard starts the run through
+# workflows#index; the step URL goes through the step's own action.
 subtest 'an unknown section without HTMX answers 404' => sub {
     for my $role (qw( admin staff )) {
         my $client = $guarded{$role};
         my $base   = step_url_for( $role, $client );
-        for my $url ( '/admin/dashboard', '/admin-dashboard', $base ) {
+        for my $url ( '/admin-dashboard', $base ) {
             $client->get_ok("$url?section=no_such_section")
               ->status_is( 404, "$role: $url with an unknown section is not found" )
               ->element_exists_not( '[data-home]', "$role: $url renders no dashboard" );
         }
-        $client->get_ok('/admin/dashboard')->status_is( 200, "$role: /admin/dashboard with no section is the dashboard" );
+        $client->get_ok('/admin-dashboard')->status_is( 200, "$role: /admin-dashboard with no section is the dashboard" );
     }
 };
 

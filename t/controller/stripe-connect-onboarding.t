@@ -166,7 +166,7 @@ subtest 'starting onboarding is admin-only' => sub {
 
     # Staff reach other /admin/* routes; this one decides where the money lands
     # and is the tenant's own Stripe identity.
-    $t_staff->get_ok('/admin/dashboard');
+    $t_staff->get_ok('/admin-dashboard');
     is $t_staff->tx->res->code, 200,
         'the staff session is real -- staff do reach other /admin routes';
 

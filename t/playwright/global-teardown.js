@@ -5,6 +5,7 @@ const path = require('path');
 const DIR = __dirname;
 const URL_FILE = path.join(DIR, '.shared-db-url');
 const PID_FILE = path.join(DIR, '.shared-db-pid');
+const ROUTES_FILE = path.join(DIR, '.route-patterns.json');
 
 module.exports = async () => {
   try {
@@ -15,5 +16,5 @@ module.exports = async () => {
     try { process.kill(-server, 'SIGTERM'); } catch (e) {}
     try { process.kill(-db, 'SIGTERM'); } catch (e) {}
   } catch (e) { /* already gone */ }
-  for (const f of [URL_FILE, PID_FILE]) { try { fs.unlinkSync(f); } catch (e) {} }
+  for (const f of [URL_FILE, PID_FILE, ROUTES_FILE]) { try { fs.unlinkSync(f); } catch (e) {} }
 };
