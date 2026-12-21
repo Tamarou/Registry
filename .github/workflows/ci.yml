@@ -587,7 +587,10 @@ jobs:
     # support chromium on ubuntu26.04-x64"), so this job stopped before any
     # test. Pinned until Playwright is moved to a release that supports it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Both browser jobs outgrew 45 minutes: e2e took 35.6 and stripe-e2e 43.7 on
+    # #574, and the coverage fixture (a Menu sweep after every signed-in test) and
+    # 43 more journeys pushed both past it on #575, which GitHub then cancelled.
+    timeout-minutes: 75
     # Browser tests only after the unit tests pass.
     needs: [install, test]
     # The pull_request/push events of the old Playwright workflow; not on
@@ -672,7 +675,10 @@ jobs:
     # support chromium on ubuntu26.04-x64"), so this job stopped before any
     # test. Pinned until Playwright is moved to a release that supports it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Both browser jobs outgrew 45 minutes: e2e took 35.6 and stripe-e2e 43.7 on
+    # #574, and the coverage fixture (a Menu sweep after every signed-in test) and
+    # 43 more journeys pushed both past it on #575, which GitHub then cancelled.
+    timeout-minutes: 75
     # Browser tests only after the unit tests pass.
     needs: [install, test]
 
