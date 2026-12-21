@@ -582,14 +582,21 @@ jobs:
       with:
         name: dependency-report
         path: dependency-report.txt
-  e2e:
+  e2e-browser:
+    # One job per browser, run side by side. Chromium and Firefox in one job
+    # ran past 60 minutes on #575 once the coverage fixture (a Menu sweep after
+    # every signed-in test) and 43 more journeys landed; split, each browser
+    # takes about half. Branch protection requires a check named `e2e`, which
+    # the gate job below reports for both.
+    name: e2e (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
     # ubuntu-latest became 26.04, which Playwright 1.55.1 refuses ("does not
     # support chromium on ubuntu26.04-x64"), so this job stopped before any
     # test. Pinned until Playwright is moved to a release that supports it.
     runs-on: ubuntu-24.04
-    # Both browser jobs outgrew 45 minutes: e2e took 35.6 and stripe-e2e 43.7 on
-    # #574, and the coverage fixture (a Menu sweep after every signed-in test) and
-    # 43 more journeys pushed both past it on #575, which GitHub then cancelled.
     timeout-minutes: 75
     # Browser tests only after the unit tests pass.
     needs: [install, test]
@@ -635,7 +642,7 @@ jobs:
       run: npm install
 
     - name: Install Playwright browsers
-      run: npx playwright install --with-deps chromium firefox
+      run: npx playwright install --with-deps ${{ matrix.browser }}
 
     # The harness provisions its own ephemeral Postgres via Test::PostgreSQL
     # (globalSetup), so no service container is needed. Confirm Test::PostgreSQL
@@ -652,13 +659,13 @@ jobs:
       env:
         EMAIL_SENDER_TRANSPORT: Test
       run: |
-        npx playwright test --project=chromium --project=firefox
+        npx playwright test --project=${{ matrix.browser }}
 
     - name: Upload Playwright report
       uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: playwright-report
+        name: playwright-report-${{ matrix.browser }}
         path: playwright-report/
         retention-days: 14
 
@@ -666,9 +673,23 @@ jobs:
       uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: playwright-test-results
+        name: playwright-test-results-${{ matrix.browser }}
         path: test-results/
         retention-days: 14
+
+  e2e:
+    # The check branch protection requires. Passes only when every browser
+    # job above passed; a failed, cancelled or skipped browser job fails it.
+    runs-on: ubuntu-24.04
+    needs: [e2e-browser]
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
+    steps:
+    - name: Every browser passed
+      env:
+        BROWSERS: ${{ needs.e2e-browser.result }}
+      run: |
+        echo "e2e-browser: $BROWSERS"
+        [ "$BROWSERS" = "success" ]
 
   stripe-e2e:
     # ubuntu-latest became 26.04, which Playwright 1.55.1 refuses ("does not
