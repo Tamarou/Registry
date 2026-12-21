@@ -128,8 +128,7 @@ subtest 'the as-tenant cookie is held to the same rule' => sub {
     # And the positive half, without which this subtest passes on main too --
     # there the cookie simply never worked (req->cookie returns an OBJECT, which
     # stringified to "as-tenant=<slug>" and failed the slug regex), so "not
-    # honoured" was true for the wrong reason. t/playwright/payment-smoke.spec.js
-    # sets this cookie expecting to be routed to a tenant, and never was.
+    # honoured" was true for the wrong reason.
     my $member = Registry::DAO::User->find($dao->db, { username => 'member_of_target' });
     my $c2 = $t->app->build_controller;
     $c2->req->headers->cookie('as-tenant=target_tenant');

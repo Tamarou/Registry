@@ -4,6 +4,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { execSync, spawnSync } = require('child_process');
+const { tenantBase, loginWithToken } = require('./journey_helpers');
 
 // ---------------------------------------------------------------------------
 // Helper: run the Perl setup script and return parsed JSON.
@@ -33,18 +34,6 @@ function seedPaymentData(testDB) {
   }
 
   return JSON.parse(output);
-}
-
-// ---------------------------------------------------------------------------
-// Helper: authenticate via magic link (mirrors camp-registration.spec.js).
-// Navigates to /auth/magic/<token>, waits for the confirm button, clicks it,
-// and waits for the redirect to complete.
-// ---------------------------------------------------------------------------
-async function loginWithMagicLink(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
 }
 
 // ---------------------------------------------------------------------------
@@ -95,7 +84,7 @@ test.describe('Payment happy path', () => {
       //    session-checkout run with the child's seat held, so next_step()
       //    returns payment).
       // -----------------------------------------------------------------------
-      // What the browser saw, for the step-6 failure message: the card form
+      // What the browser saw, for the step-5 failure message: the card form
       // has failed to mount in CI with no other sign, and a Content-Security-
       // Policy refusal or a Stripe.js error shows only in the browser.
       // Redacted: Stripe's request URLs carry the PaymentIntent client_secret.
@@ -116,29 +105,18 @@ test.describe('Payment happy path', () => {
       seededConnectAccount = data.connect_account;
 
       // -----------------------------------------------------------------------
-      // 2. Log in via magic link (auth endpoint uses registry schema; token lives
-      //    there).  Sets the session cookie so subsequent requests are authed.
+      // 2. Sign the parent in with their magic link on the seeded tenant's own
+      //    host, where the parent and the token live in the tenant's schema.
       // -----------------------------------------------------------------------
-      await loginWithMagicLink(registryPage, parent.token);
+      const base = tenantBase(tenant_slug);
+      await loginWithToken(registryPage, parent.token, base);
 
       // -----------------------------------------------------------------------
-      // 3. Set the as-tenant cookie so subsequent requests route to the tenant
-      //    schema.  The cookie is only honoured for authenticated sessions, so
-      //    this must come after step 2.
-      // -----------------------------------------------------------------------
-      await registryPage.context().addCookies([{
-        name:   'as-tenant',
-        value:  tenant_slug,
-        domain: '127.0.0.1',
-        path:   '/',
-      }]);
-
-      // -----------------------------------------------------------------------
-      // 4. Navigate directly to the pre-seeded run's payment step.
+      // 3. Navigate directly to the pre-seeded run's payment step.
       //    The run already holds the child's seat and owes the cart's charge,
       //    so next_step() returns payment.
       // -----------------------------------------------------------------------
-      await registryPage.goto(`/session-checkout/${run_id}/payment`);
+      await registryPage.goto(`${base}/session-checkout/${run_id}/payment`);
       await registryPage.waitForLoadState('networkidle');
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
@@ -147,7 +125,7 @@ test.describe('Payment happy path', () => {
       await captureScreens(registryPage, 'session-checkout/payment-summary', testInfo);
 
       // -----------------------------------------------------------------------
-      // 5. Submit the pay form to trigger Stripe intent creation.
+      // 4. Submit the pay form to trigger Stripe intent creation.
       //    The server responds inline (stay path) with the Stripe Payment Element.
       // -----------------------------------------------------------------------
       const payBtn = registryPage.locator('#workflow-content form button[type="submit"]').first();
@@ -158,7 +136,7 @@ test.describe('Payment happy path', () => {
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
       // -----------------------------------------------------------------------
-      // 6. Wait for the Stripe Payment Element iframe to mount inside #payment-element.
+      // 5. Wait for the Stripe Payment Element iframe to mount inside #payment-element.
       //    Stripe.js loads asynchronously; allow up to 30 s.
       // -----------------------------------------------------------------------
       try {
@@ -196,7 +174,7 @@ test.describe('Payment happy path', () => {
       await captureScreens(registryPage, 'session-checkout/payment-element-mounted', testInfo);
 
       // -----------------------------------------------------------------------
-      // 7. Fill the Stripe test card (4242... instant approval, no 3DS) inside
+      // 6. Fill the Stripe test card (4242... instant approval, no 3DS) inside
       //    the Stripe-hosted iframe.  Selectors target the input names the
       //    Payment Element gives its card fields.
       // -----------------------------------------------------------------------
@@ -224,7 +202,7 @@ test.describe('Payment happy path', () => {
       await expect(postalCode).toHaveValue('10001');
 
       // -----------------------------------------------------------------------
-      // 8. Submit the Stripe form.  stripe.confirmPayment() processes the card and
+      // 7. Submit the Stripe form.  stripe.confirmPayment() processes the card and
       //    redirects the browser to the return_url, onto which Stripe appends
       //    payment_intent.  The GET handler hands that intent to the payment step,
       //    which triggers handle_payment_callback and advances the run to
@@ -245,14 +223,14 @@ test.describe('Payment happy path', () => {
       await captureScreens(registryPage, 'session-checkout/booked', testInfo);
 
       // -----------------------------------------------------------------------
-      // 9. Assert the workflow reached the booked page.
+      // 8. Assert the workflow reached the booked page.
       // -----------------------------------------------------------------------
       await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
 
       // -----------------------------------------------------------------------
-      // 10. Assert via psql that an active booking (entitlement) exists in the
-      //     TENANT schema for the child (mirrors the DB assertion pattern in
-      //     tenant-signup.spec.js).
+      // 9. Assert via psql that an active booking (entitlement) exists in the
+      //    TENANT schema for the child (mirrors the DB assertion pattern in
+      //    tenant-signup.spec.js).
       // -----------------------------------------------------------------------
       const dbUrl = testDB.dbUrl;
 
