@@ -61,8 +61,9 @@ Plan: `docs/superpowers/plans/2026-12-22-platform-offer-tooling.md`.
      import, or the workflow's deletion. Members are the shipped workflow
      files, not every registry-authored row. Shipping or retiring a workflow
      publishes no version of an offer tenants hold and moves no holder.
-   - **Registry's own per-workflow run rights** are published through the DAO at
-     import, as tenants' are, not by the SQL trigger that does it today.
+   - **Registry's own per-workflow run rights** are published through the DAO
+     wherever a registry workflow is created (import and Workflow Builder), as
+     tenants' are, not by the SQL trigger that does it today.
    - **Other bundles** are made in the operator-only `resource-bundles` workflow.
      Their members are run rights only. Once a published version names one, its
      membership is fixed, so only the shipped bundle changes after publication.

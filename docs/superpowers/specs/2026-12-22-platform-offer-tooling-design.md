@@ -149,8 +149,9 @@ entry points.
   transaction.)
 - **Registry's own run rights go through the DAO.** Today a trigger on
   `registry.workflows` (`workflow_registry_run_right`) drafts and publishes
-  registry's per-workflow offer in SQL at every import. Import calls the same
-  DAO path tenants' workflows use instead, and the trigger goes.
+  registry's per-workflow offer in SQL on every insert of a registry workflow.
+  Every path that creates one (import and Workflow Builder's `CreateWorkflow`)
+  calls the same DAO path tenants' workflows use instead, and the trigger goes.
 - **A workflow deleted in SQL** (as the retire migrations do) gets its membership
   closed by an `AFTER DELETE` trigger on `registry.workflows`, so a migration
   cannot leave a member pointing at nothing.
