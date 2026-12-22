@@ -100,27 +100,30 @@ entry points.
 
 ### 1. Bundles
 
-- Bundles are created and edited through a workflow, `resource-bundles`, on the
-  same terms as offers: the run belongs to the owner, and ending a membership
-  closes its range and never deletes it. A later offer that grants only *some*
-  workflows names a bundle made there.
+- Bundles are created and edited through a workflow, `resource-bundles`, which
+  only operators may run. Ending a membership closes its range and never deletes
+  it. A later offer that grants only *some* workflows names a bundle made there.
+- A bundle's members are run rights only, never a priced or metered resource.
+- Once a published version names a bundle, that bundle's membership is fixed,
+  with one exception: the shipped bundle, which changes only as §2 says. A
+  narrower or different grant is a new bundle named by a new version, so an
+  operator's edit never changes what an existing holder agreed to.
 - A bundle is a `registry.resources` row (for example name `bundle:shipped
   workflows`, kind `unbounded`) plus membership rows in a new table,
   `registry.resource_bundle_members (bundle_id, resource_id, in_effect tstzrange)`:
   - append-only, except that an open range may be closed once;
   - enforced by trigger, like the other pricing tables;
   - members never overlap within a bundle;
-  - registry schema only, excluded from `clone_schema` as the pricing tables are.
+  - cloned into every tenant schema like every other PriceOps table
+    (`clone_schema` copies every table).
 - **"A version grants resource R at time T"** becomes:
   - R is the version's `resource_id`; or
   - R is in its `offer_version_resources`; or
   - R is a member, in effect at T, of a bundle that either of those names.
 
-  One SQL function, for example `registry.version_grants(version_id, resource_name, at)`,
-  owns that rule. Every current reader of `offer_version_resources` uses it:
-  `MeteringEvent::entitlements_for`, `OfferVersion::platform_terms_row_for_tenant`
-  and its all-tenants twin, `Entitlement`, `Tenant::_granted_workflows`,
-  `Resource` and `AdminDashboardOverview`. No reader keeps its own copy of the join.
+  One definition of that rule, in the database, owns it, in whichever schema the
+  version lives. Every reader of `offer_version_resources` uses it, in the DAO
+  and in database functions alike. No reader keeps its own copy of the join.
 - An allowance or meter may name a resource that a bundle covers. `publish`'s
   "allowances name covered resources" check uses the same rule at publish time.
 
@@ -136,12 +139,14 @@ entry points.
 - **A workflow deleted in SQL** (as the retire migrations do) gets its membership
   closed by an `AFTER DELETE` trigger on `registry.workflows`, so a migration
   cannot leave a member pointing at nothing.
-- **Fresh deploys:** sqitch runs before `workflow import`, so the bundle starts
-  empty and import fills it in the same deploy.
+- **Fresh deploys:** sqitch runs before `workflow import`, so §3's migration
+  seeds membership from v6's set before any workflow row exists. Import
+  therefore decides who left the rule from the bundle's open members, not from
+  workflow rows.
 - `solo-lists-every-shipped-workflow.t` becomes "the bundle's open members equal
   the shipped workflows less `never_copied`".
 
-### 3. Solo v7: the last hand-written move
+### 3. Solo v7: the last migration that moves holders
 
 - One migration publishes Solo v7. It is v6 exactly, plus the bundle **added**
   to its resource set. v6's explicit run-right list stays on v7.
@@ -182,8 +187,10 @@ entry points.
 - *(My call, from the builder check.)* Publishing a new version of a platform
   offer also requires the `operator` right (`Registry::Guard`), as the other
   cross-tenant tools do: `platform-fee-refund-exception`, `platform-revenue` and
-  `platform-usage`. Admin of the registry tenant alone is not enough to change
-  every future tenant's pricing.
+  `platform-usage`. Today the operator right is held only by the registry
+  tenant, so operators are exactly the registry tenant's admins. The check
+  stops a tenant admin from publishing a platform offer, and it follows the data
+  if the right moves.
 - **A new version starts as a full copy of the current one:**
   - resource, resource set or bundle;
   - every payment plan column;
@@ -236,9 +243,12 @@ entry points.
   - `resource_bundle_members`.
 
   Membership is the DAO's and the trigger's job, not a migration's.
-- **Exceptions:** a short allowlist with a reason per entry. It starts empty.
-- This replaces the interim guard idea. Once v7 lands there is no future
-  hand-written move to guard.
+- **The rule it enforces:** no migration after v7 publishes a version or moves
+  a holder. A migration may write those tables only to re-express terms that are
+  already published in a new shape (an expand), with a guard proving the terms
+  identical.
+- **Exceptions:** an allowlist, one entry per such migration, each with its
+  reason. It starts empty.
 
 ### 7. Related fix: looking up terms at a past time
 
@@ -301,8 +311,6 @@ assume a version has exactly one plan of one kind.
 ## Left to the builder
 
 - The exact bundle resource name and kind, and the membership table's column names.
-- Whether `version_grants` is a SQL function or a DAO SQL fragment like
-  `in_effect_sql`. It must be one definition either way.
 - The layout of the `platform-terms-change` screens, within the design system.
 - How `offer-publishing`'s screens present allowance amounts and meter prices.
 - Which ended entitlement states §7's past-time lookup counts. The earlier moves

@@ -62,8 +62,8 @@ tenants selling to families.
    version's "runs while unpaid" set. Paying the owed invoices lifts the pause.
 4. A move up applies at once, prorated. A move down applies at the end of the
    paid cycle.
-5. Solo becomes a $0 recurring fee + 2.5% share + its existing meters and
-   allowances, with identical money (a workflow-list-free shape change).
+5. Solo's published terms are re-expressed as a $0 recurring fee + 2.5% share +
+   its existing meters and allowances, with identical money and no holder moved.
 6. `offer-publishing` authors all of it.
 
 ## Non-goals
@@ -230,18 +230,17 @@ They replace `one-time-payment`, `percentage-of-sales-payment` and the
 instalment-plan step. The existing policy steps stay. Copying a version forward
 (ADR 009's `copy_forward_terms`) copies every system, option and usage term.
 
-### Solo v8
+### Solo in the new shape
 
-One migration publishes Solo v8:
-- the same money as v7: a `recurring` system at $0 per month, a `revenue_share`
-  of 0.025, and v7's meters and allowances, all with `beyond: stop`;
-- its unpaid set is empty;
-- it moves v7 holders.
+Solo's published versions are not republished. One expand migration
+re-expresses each published version's terms in the new tables:
+- a `recurring` system at $0 per month;
+- a `revenue_share` of 0.025;
+- the version's meters and allowances, with `beyond: stop`.
 
-The money is identical, and this is the shape change ADR 009's migration ban
-must allowlist, with a reason. Builder's call: publish v8 through
-`offer-publishing` with an operator in a release step instead, and allowlist
-nothing.
+Each holder's choices are backfilled to match. A guard proves the money
+identical. This is the kind of migration ADR 009's ban allows as a named
+exception; it publishes no version and moves no holder.
 
 Each tenant gets a Stripe subscription with a $0 base and the metered items, so
 recurring pricing later needs no new Stripe objects per tenant. The $0 metered
@@ -266,8 +265,6 @@ subscriptions exist already.
 3. **Up or down by price per day.** Is this the right test when a move changes the
    share or limits as well as the price? An alternative is to let the target
    option declare it.
-4. **Solo v8's route:** a migration with an allowlist entry, or published through
-   the tool.
 
 ## Left to the builder
 

@@ -75,8 +75,10 @@ offered. Recurring billing isn't built
      tenant's stamped platform share as the application fee.
 6. **Moving up is immediate and prorated.** Moving down is scheduled for the end
    of the cycle, and the entitlement moves when Stripe reports it.
-7. **Solo v8 has the same money in the new shape:** $0 recurring + 2.5% share +
-   v7's usage with `beyond: stop`.
+7. **Solo keeps its versions.** An expand migration re-expresses each published
+   Solo version as $0 recurring + 2.5% share + its usage with `beyond: stop`,
+   guarded identical. It publishes no version and moves no holder (ADR 009's
+   named exception).
 8. **Expand then contract.** `offer_version_payment_plans` and
    `entitlements.payment_plan_id` are read alongside the new tables, then
    dropped in a later PR.
@@ -90,4 +92,4 @@ offered. Recurring billing isn't built
 - Stripe subscriptions exist for every recurring holder. The $0 metered
   subscriptions become the base for platform memberships.
 - Open questions go to assessment: allowance period default, layaway abandonment,
-  the up/down test, and Solo v8's route.
+  and the up/down test.

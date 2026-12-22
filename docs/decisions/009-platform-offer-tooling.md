@@ -7,6 +7,9 @@
 
 **Date:** 2026-12-22
 
+**Amends:** ADR 004 (a), whose consequence "a workflow added later is granted
+only when an offer version lists it" this replaces for the shipped workflows.
+
 **Asked:** the PriceOps re-audit, GitHub issue #579 (pillar 5 violated for the
 platform's own offer).
 
@@ -36,6 +39,10 @@ Plan: `docs/superpowers/plans/2026-12-22-platform-offer-tooling.md`.
   - `offer-publishing` refuses any offer with allowances or meters
     (`PublishOfferVersion.pm:113-119`).
   - No DAO moves a tenant between platform versions.
+- **ADR 004 (a) rejected a data-driven set because it "breaks immutability".**
+  The membership history below answers that. A version still names exactly
+  what it grants (the bundle), and what the bundle held at any time stays
+  recorded, so "what could this holder run at T" keeps one answer.
 - **Most bumps weren't pricing changes.** Four of the five bumps followed a
   shipped or retired workflow, because each version lists run rights one by one
   (perigrin's 2026-11-26 ruling built the grant into the offer).
@@ -53,15 +60,19 @@ Plan: `docs/superpowers/plans/2026-12-22-platform-offer-tooling.md`.
      membership. Shipping or retiring a workflow publishes no version and moves
      no holder.
    - **Other bundles** are made in the operator-only `resource-bundles` workflow.
-2. **One rule for what a version grants.** `OfferVersion->grants_sql` is
-   resource, set, or a bundle member in effect at T. It replaces every
-   hand-written join in the DAO and in database functions.
+     Their members are run rights only. Once a published version names one, its
+     membership is fixed, so only the shipped bundle changes after publication.
+2. **One rule for what a version grants.** A version grants a resource at T if
+   it names it, or names a bundle that held it at T. That rule has one
+   definition, in the database, used by every DAO reader and every database
+   function that asks, in every schema.
 3. **Solo v7 is the last migration that moves holders.**
    - It is v6 plus the bundle, keeping v6's explicit list so the release still
      serving during a deploy loses no run right.
    - Its guard compares every column.
-   - Afterwards `t/database/no-pricing-in-migrations.t` refuses any migration
-     that writes offers, versions, entitlements or membership.
+   - Afterwards no migration publishes a version or moves a holder, and a test
+     enforces it. A migration may still re-express already-published terms in a
+     new shape, with a guard proving them identical, as a named exception.
 4. **Operators publish platform versions through `offer-publishing`.**
    - Copying forward carries every term.
    - Publishing a platform offer needs the `operator` right.
@@ -80,5 +91,5 @@ Plan: `docs/superpowers/plans/2026-12-22-platform-offer-tooling.md`.
 - Pillar 5 holds for the platform offer, and the five copy-forward migrations
   become history.
 - Several pricing versions will be held at once. That is intended.
-- `grants_sql` becomes the place where ADR 010's pause clause goes.
+- The grants rule is the one place any later condition on a grant goes.
 - Docs `publishing-offers.md` §5 and `priceops-model.md` are corrected to match.

@@ -5,6 +5,8 @@
 
 **Status:** Accepted
 
+**Amended by:** ADR 009 (proposed 2026-12-22), for the shipped workflows' grant.
+
 **Date:** 2026-11-22
 
 **Asked:** in the Claude Code session that executes the `priceops-day-one` chain,
