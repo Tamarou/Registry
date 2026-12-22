@@ -97,6 +97,7 @@ holder of the version. None is chosen.
 |---|---|---|
 | `revenue_share` | `fraction` | as the application fee on each of the holder's own sales, as Solo's share is now |
 | `recurring` | `price_cents`, `currency`, cycle | nothing to collect: until recurring billing is decided, publish refuses any price but 0 |
+| `fixed_price` | `price_cents`, `currency` | at acceptance, or through its chosen option, as one-time and instalment plans are now |
 
 Until recurring billing and paid overage are decided, publish also refuses a
 meter priced above 0 (the billing sweep cannot bill one,
@@ -113,7 +114,6 @@ What kind of entitlement a holder gets follows from its version's systems:
 | no `fixed_price` | accepted (`Entitlement->accept`, as share plans are now) | one per holder per offer (a membership) |
 
 This replaces deciding by the one chosen plan's kind.
-| `fixed_price` | `price_cents`, `currency` | at acceptance, or through its chosen option, as one-time and instalment plans are now |
 
 Usage stays on `offer_version_meters` and the version's allowances, unchanged.
 
