@@ -58,8 +58,9 @@ Plan: `docs/superpowers/plans/2026-12-22-platform-offer-tooling.md`.
    - **Membership:** `workflow import` keeps the `bundle:shipped workflows`
      membership current, and a delete trigger closes a deleted workflow's
      membership. Only positive evidence closes one: a complete, error-free
-     import, or the workflow's deletion. Shipping or retiring a workflow
-     publishes no version and moves no holder.
+     import, or the workflow's deletion. Members are the shipped workflow
+     files, not every registry-authored row. Shipping or retiring a workflow
+     publishes no version of an offer tenants hold and moves no holder.
    - **Registry's own per-workflow run rights** are published through the DAO at
      import, as tenants' are, not by the SQL trigger that does it today.
    - **Other bundles** are made in the operator-only `resource-bundles` workflow.

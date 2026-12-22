@@ -34,8 +34,8 @@ fix is to separate the two.
 
 ## Goals
 
-1. Shipping or retiring a workflow never publishes an offer version and never
-   moves a holder.
+1. Shipping or retiring a workflow never publishes a version of an offer tenants
+   hold and never moves a holder.
 2. A platform operator publishes a new Solo version for a pricing change through
    `offer-publishing`, the same tool tenants use for their own offers.
 3. A tenant on older terms can see the current terms and accept them, through one
@@ -132,9 +132,12 @@ entry points.
 
 ### 2. Who is in "shipped workflows"
 
-- **Members:** every workflow `authored_by = 'registry'` that is not a draft and
-  is not in `Registry::WorkflowDivergence::never_copied`. This is the rule
-  `t/priceops/solo-lists-every-shipped-workflow.t` enforces today.
+- **Members:** every workflow Registry ships as a file under `workflows/` that
+  is not a draft and is not in `Registry::WorkflowDivergence::never_copied`.
+  Membership is decided by the shipped files, for opening and closing alike,
+  never by `registry.workflows` rows: a workflow the registry tenant builds in
+  Workflow Builder is a registry row with no file, and is not shipped. This is
+  the set `t/priceops/solo-lists-every-shipped-workflow.t` reads today.
 - **`workflow import`** (the Workflow DAO, not a trigger) opens a membership
   for each such workflow that has none open, and closes the open membership of
   any workflow that left the rule. `never_copied` stays in Perl.
