@@ -5,7 +5,7 @@
 
 **Status:** Accepted
 
-**Amended by:** ADR 009 (proposed 2026-12-22), for the shipped workflows' grant.
+**Amended by:** ADR 009 (accepted 2026-12-22), for the shipped workflows' grant and for how existing holders move to newer terms (only by accepting them).
 
 **Date:** 2026-11-22
 

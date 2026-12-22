@@ -3,7 +3,7 @@
 
 # ADR 009: Platform Offer Tooling
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, at revision `075118c0`, through crochet:assess (converged in round 5). Minute: `docs/assessments/009-platform-offer-tooling.md`.
 
 **Date:** 2026-12-22
 
