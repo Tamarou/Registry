@@ -94,6 +94,22 @@ holder of the version. None is chosen.
 |---|---|---|
 | `revenue_share` | `fraction` | as the application fee on each of the holder's own sales, as Solo's share is now |
 | `recurring` | `price_cents`, `currency`, cycle | nothing to collect: until recurring billing is decided, publish refuses any price but 0 |
+
+Until recurring billing and paid overage are decided, publish also refuses a
+meter priced above 0 (the billing sweep cannot bill one,
+`MeterBillingSetup.pm:207-210`). It also refuses a `fixed_price` combined with
+any other system, because no path collects a price from an accepting holder.
+
+### What an entitlement is
+
+What kind of entitlement a holder gets follows from its version's systems:
+
+| Version carries | How it is entered | How many at once |
+|---|---|---|
+| a `fixed_price` | bought: payment, then grant (as one-time and instalment plans are now) | many (seats) |
+| no `fixed_price` | accepted (`Entitlement->accept`, as share plans are now) | one per holder per offer (a membership) |
+
+This replaces deciding by the one chosen plan's kind.
 | `fixed_price` | `price_cents`, `currency` | at acceptance, or through its chosen option, as one-time and instalment plans are now |
 
 Usage stays on `offer_version_meters` and the version's allowances, unchanged.
@@ -116,22 +132,30 @@ A system with one option needs no choice.
 |---|---|
 | `one_time` plan | a `fixed_price` system (the version's `price_cents`), option `in_full` |
 | `instalments` plan | that system's `instalments` option |
-| `percentage_of_sales` plan | a `revenue_share` system |
+| `percentage_of_sales` plan | a `revenue_share` system, plus a `recurring` system, monthly, at the version's `price_cents` |
 
 An entitlement's `payment_plan_id` becomes its choice on the matching system.
 
 Today a version's plans are alternatives. One that offers a share *or* a price
 as alternatives has no equivalent combination, so the re-expression refuses it.
 It does not make both apply. (Whether any exists is the migration's first
-check.)
+check.) A share version priced above $0 is refused too: it would be a recurring
+fee Registry cannot collect.
+
+A share version's price is its monthly fee because signup already presents it
+that way. `TenantPayment` passes it as `monthly_amount`, and the signup page
+reads "$0/month plus 2.5% of what you collect". The fee and its cycle are terms
+its holders saw.
 
 ### Re-expression
 
 - **What it covers:** one expand migration re-expresses every published version,
   in `registry` and in every tenant schema. That includes Solo, the platform's
   offers to itself (run rights, `operator`) and tenants' own offers.
-- **Solo** becomes a `recurring` system at $0 per month plus a `revenue_share` of
-  0.025, with its meters and allowances unchanged.
+- **Solo**, by the mapping (no rule names it), becomes a `recurring` system at $0
+  per month plus a `revenue_share` of 0.025, with its meters and allowances
+  unchanged. Platform payment processing becomes a $0 monthly fee plus a 0 share
+  by the same row.
 - **Guard:** for every holder, what it pays and what it is granted are the same
   before and after.
 - **The exception it uses:** ADR 009 Decision 3's named exception. It publishes

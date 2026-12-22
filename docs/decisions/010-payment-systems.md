@@ -52,21 +52,35 @@ rest arrives as separate decisions, each with its Stripe behaviour checked.
    - `fixed_price` offers `in_full` or `instalments`. An instalment option has a
      fixed count and a fixed total.
    - An open-ended schedule is a recurring fee.
-3. **Until recurring billing is decided, a recurring fee is $0.** Publishing
-   refuses any other price, so nothing can be authored that Registry cannot
-   collect.
-4. **Today's plans map onto systems:**
+3. **Until recurring billing and paid overage are decided, publishing refuses
+   what Registry cannot collect:**
+   - a recurring fee above $0;
+   - a meter price above $0;
+   - a fixed price combined with any other system.
+4. **What an entitlement is follows from its version's systems:**
+   - A version with a fixed price is bought, by paying then being granted, and
+     may be held many times (seats).
+   - A version without one is accepted, and is held once at a time per holder
+     (a membership).
+
+   No code asks for an offer's name to decide this.
+5. **Today's plans map onto systems:**
    - one-time → a fixed price paid in full;
    - instalments → that fixed price's instalment option;
-   - percentage of sales → a revenue share.
+   - percentage of sales → a revenue share, plus a monthly recurring fee at the
+     version's price.
+
+   Signup already shows a share version's price as a monthly amount ("$0/month
+   plus 2.5% of what you collect"), so the fee is a term its holders accepted.
+   A share version priced above $0 is refused, as Decision 3 requires.
 
    A version offering a share *or* a price as alternatives has no equivalent
    combination, so it is refused, not converted.
-5. **Every published version in every schema is re-expressed in place.**
+6. **Every published version in every schema is re-expressed in place.**
    - Each holder's money and grants are unchanged.
    - It uses ADR 009's named exception: no version is published, no holder moves.
    - The old plan columns go in a later contract.
-6. **Every workflow that publishes an offer authors systems.** That is
+7. **Every workflow that publishes an offer authors systems.** That is
    `offer-publishing`, and also the setup workflows that publish through the
    same step.
 
