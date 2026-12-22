@@ -40,7 +40,7 @@ fix is to separate the two.
    `offer-publishing`, the same tool tenants use for their own offers.
 3. A tenant on older terms can see the current terms and accept them, through one
    DAO path that is the only way an entitlement moves between platform versions.
-4. No future sqitch migration writes offers, offer versions or entitlements.
+4. No future sqitch migration publishes an offer version or moves a holder (§6).
 
 ## Non-goals
 
@@ -103,7 +103,10 @@ entry points.
 - Bundles are created and edited through a workflow, `resource-bundles`, which
   only operators may run. Ending a membership closes its range and never deletes
   it. A later offer that grants only *some* workflows names a bundle made there.
-- A bundle's members are run rights only, never a priced or metered resource.
+- A bundle's members are run rights only (no `payment processing`, no
+  `email sending`). An allowance on a member lapses with its membership: a
+  workflow leaving the shipped bundle is the workflow leaving, not a limit
+  changing.
 - Once a published version names a bundle, that bundle's membership is fixed,
   with one exception: the shipped bundle, which changes only as §2 says. A
   narrower or different grant is a new bundle named by a new version, so an
@@ -134,8 +137,17 @@ entry points.
   `t/priceops/solo-lists-every-shipped-workflow.t` enforces today.
 - **`workflow import`** (the Workflow DAO, not a trigger) opens a membership
   for each such workflow that has none open, and closes the open membership of
-  any workflow that left the rule. It runs in the import's transaction, and
-  `never_copied` stays in Perl.
+  any workflow that left the rule. `never_copied` stays in Perl.
+- **Only positive evidence closes a membership:** a full import of the shipped
+  workflow files that loaded every file without error and found the workflow
+  absent, a draft or `never_copied`; or the delete trigger below. An import of
+  some files, or one in which any file failed to load, opens memberships and
+  closes none. (Each file imports in its own transaction; there is no import
+  transaction.)
+- **Registry's own run rights go through the DAO.** Today a trigger on
+  `registry.workflows` (`workflow_registry_run_right`) drafts and publishes
+  registry's per-workflow offer in SQL at every import. Import calls the same
+  DAO path tenants' workflows use instead, and the trigger goes.
 - **A workflow deleted in SQL** (as the retire migrations do) gets its membership
   closed by an `AFTER DELETE` trigger on `registry.workflows`, so a migration
   cannot leave a member pointing at nothing.
@@ -163,7 +175,7 @@ entry points.
     because there is nothing left to run. Later workflows arrive through the
     bundle.
 - **Seeding the bundle:** the same migration opens one membership for each
-  run-right resource in v6's set. This is the one migration allowed to write
+  run-right resource in v6's set. This is the one migration that seeds
   membership. After it, `workflow import` keeps membership in step: it closes
   members that left the shipped rule and opens new ones.
 - It moves v6 holders onto v7. This is a workflow-list change, so by the rule it
