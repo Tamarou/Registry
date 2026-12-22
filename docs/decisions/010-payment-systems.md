@@ -35,8 +35,13 @@ Design: `docs/superpowers/specs/2026-12-22-payment-systems-design.md`.
 
 A version's payment plans are alternatives. Each holder picks one (one-time,
 percentage of sales or instalments), and it is recorded as
-`entitlements.payment_plan_id`. Nothing can express a price plus a share plus
-usage terms.
+`entitlements.payment_plan_id`. A version can already carry a price, a share
+plan and usage terms; Solo does. But two things are missing:
+- The price's meaning, once or each month, is not a stored term. It follows from
+  the chosen plan's kind and from what signup's page says.
+- A price and a share cannot both apply to one holder as distinct charges.
+
+So a registration fee plus a membership, or a paid tier, cannot be expressed.
 
 The first draft of this ADR was six decisions in one, several resting on Stripe
 behaviour stated wrongly (assessment round 1). This ADR keeps the model. The
@@ -88,7 +93,11 @@ rest arrives as separate decisions, each with its Stripe behaviour checked.
 
 - Solo reads as what it is: a $0 membership with a 2.5% share and its usage
   limits.
-- A paid tier still waits on the recurring-billing decision.
+- **Nothing new becomes publishable under this decision.** Publish still allows
+  only what it allows today: a fixed price alone, or a share and usage with a $0
+  monthly fee. What it buys is stored terms (what each charge is and when it
+  recurs), which the later decisions build on. The first new offer, a paid tier,
+  comes with recurring billing.
 - Every reader of payment plans moves to systems.
 - The later decisions, in order:
   - recurring billing;

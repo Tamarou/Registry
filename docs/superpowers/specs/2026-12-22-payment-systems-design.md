@@ -16,7 +16,8 @@ percentage of sales, or instalments. Real offers combine charges:
   limits.
 - **A tenant's camp** might charge a registration fee plus a monthly membership.
 
-The model can express none of these. This design makes an offer a combination
+The model cannot express the second or the third. It expresses the first only
+by convention: Solo's "$0 a month" is signup's wording, not a stored term. This design makes an offer a combination
 of **payment systems**, for every seller: the platform selling to tenants, and
 tenants selling to families.
 
@@ -59,8 +60,10 @@ get its own ADR.
 
 ## Goals
 
-1. An offer version combines any of `revenue_share`, `recurring` and
-   `fixed_price`, and its usage terms (meters and allowances, as today).
+1. The model holds any combination of `revenue_share`, `recurring` and
+   `fixed_price`, with usage terms (meters and allowances, as today). Until the
+   later decisions, publish allows only a fixed price alone, or a share and usage
+   with a $0 monthly fee: the shapes publishable today, now as stored terms.
 2. The same model, tables and authoring steps serve platform→tenant and
    tenant→family.
 3. Every published version, in every schema, is re-expressed in the new shape
