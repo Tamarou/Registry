@@ -502,7 +502,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # Lives here rather than on the signup step because signup must NOT send it.
     # Signup is anonymous, the team-member addresses on the form are whatever the
-    # caller typed, and delivery is real now -- Postmark in production -- so
+    # caller typed, and delivery is real now, so
     # mailing them made an unauthenticated form into an outbound mailer for
     # attacker-chosen recipients, carrying our sending domain and a working
     # magic link (#438). #289 predicted this would become real "the day that

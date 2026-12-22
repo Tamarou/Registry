@@ -51,8 +51,10 @@ class Registry :isa(Mojolicious) {
     #   STRIPE_CONNECT_WEBHOOK_SECRET  the Connect endpoint refuses every
     #                          delivery with a 500, so no event on a seller's
     #                          own account is settled.
-    #   POSTMARK_SERVER_TOKEN  Notification builds no transport, so nothing is
-    #                          delivered.
+    #   EMAIL_SENDER_TRANSPORT and the _HOST and _SASL_ names beside it: the
+    #                          mail relay. Email::Sender reads them itself;
+    #                          without them mail goes to a local mailer the
+    #                          container does not have, or the relay refuses it.
     #   LOG_LEVEL              the per-request access line is at debug, so it is
     #                          not emitted. This is the one that started #459.
     my @PRODUCTION_CONFIG = (
@@ -66,8 +68,15 @@ class Registry :isa(Mojolicious) {
           cost => 'webhooks are refused, so no payment settles' },
         { key => 'STRIPE_CONNECT_WEBHOOK_SECRET', secret => 1,
           cost => "Connect webhooks are refused, so no event on a seller's account settles" },
-        { key => 'POSTMARK_SERVER_TOKEN', secret => 1,
-          cost => 'no email is delivered' },
+        { key => 'EMAIL_SENDER_TRANSPORT',
+          cost => 'there is no mail relay, so no email is delivered' },
+        { key => 'EMAIL_SENDER_TRANSPORT_HOST',
+          cost => 'the mail relay is localhost, so no email is delivered' },
+        # A provider may issue the username as a key, so it is treated as one.
+        { key => 'EMAIL_SENDER_TRANSPORT_SASL_USERNAME', secret => 1,
+          cost => 'the mail relay is not signed in to, so no email is delivered' },
+        { key => 'EMAIL_SENDER_TRANSPORT_SASL_PASSWORD', secret => 1,
+          cost => 'the mail relay cannot be signed in to, so no email is delivered' },
         { key => 'LOG_LEVEL',
           cost => 'the per-request access line is not emitted' },
     );

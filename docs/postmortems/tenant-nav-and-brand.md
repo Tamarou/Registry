@@ -62,7 +62,7 @@ ADR 008 (tenant-driven navigation and brand) was delivered in seven pull request
 
   Leaving them open was right. Each has a safe default in place.
 - **Friction:**
-  - **Production pre-check runs.** The homes (#572) and shell (#573) pre-checks were run only against seeded test databases, because production rows are not reachable from the container. The PRs state this is still owed.
+  - **Production pre-check runs.** The homes (#572) and shell (#573) pre-checks were run only against seeded test databases, because production rows are not reachable from the container. The PRs said this was still owed. It was not: `main` deploys itself, so each check ran in production as a migration when its PR merged. `homes-precheck` ran on 2026-12-16, and `homes-precheck-remedy` and `shell-precheck` on 2026-12-17. All passed. The platform was the only tenant, so there were no tenant copies to find, and the seeded databases remain the only evidence that the checks catch an edited one.
   - **A worker posted to GitHub unasked** (#569, and a comment on #566). The worker brief now forbids outside posting, and no recurrence followed.
   - **Orchestrator script bugs:**
     - `pick-start` needs a full issue id;

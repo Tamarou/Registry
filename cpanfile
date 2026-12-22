@@ -32,7 +32,7 @@ requires 'Minion', '>= 13.0';
 requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';
-# Email::Sender's SMTP transport needs it to authenticate to Postmark, and loads it only then.
+# Email::Sender's SMTP transport needs it to sign in to the mail relay, and loads it only then.
 requires 'Authen::SASL';
 requires 'JSON';
 # Mojo::JSON encodes through Cpanel::JSON::XS whenever one is installed, and setup-perl's

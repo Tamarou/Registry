@@ -143,6 +143,19 @@ for the pre-deploy checks, running the bootstrap by hand and verifying it.
 **Email Configuration:**
 - `NOTIFICATION_FROM_EMAIL` - The platform's From address, `noreply@tinyartempire.com` in `render.yaml`
 
+The mail relay is any SMTP provider. Email::Sender reads these itself. Set them
+in the dashboard on both `registry-app` and `registry-worker`:
+
+- `EMAIL_SENDER_TRANSPORT` - `SMTP`
+- `EMAIL_SENDER_TRANSPORT_HOST` - The provider's SMTP host
+- `EMAIL_SENDER_TRANSPORT_PORT` - Its port, usually `587`
+- `EMAIL_SENDER_TRANSPORT_SSL` - `starttls` for port 587, `ssl` for port 465
+- `EMAIL_SENDER_TRANSPORT_SASL_USERNAME` - The SMTP username
+- `EMAIL_SENDER_TRANSPORT_SASL_PASSWORD` - The SMTP password (secret)
+
+At boot, production logs an error naming the transport, host, username or
+password if it is missing.
+
 #### 3. Services Deployed
 
 The blueprint creates:
