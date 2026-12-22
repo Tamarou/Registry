@@ -221,6 +221,7 @@ Architecture decisions are recorded in `docs/decisions/`. A decision is accepted
 - [ADR 008 assessment](docs/assessments/008-tenant-driven-navigation-and-brand.md): tenant-configured navigation and brand, accepted 2026-12-14.
 - [ADR 008 plan assessment (milestone `tenant-nav-and-brand`)](docs/assessments/tenant-nav-and-brand.md): the implementation plan for ADR 008, accepted 2026-12-15.
 - [ADR 009 assessment](docs/assessments/009-platform-offer-tooling.md): platform offer tooling (bundles, publish, accept), accepted 2026-12-22.
+- [ADR 010 assessment](docs/assessments/010-payment-systems.md): payment systems, the composition model, accepted 2026-12-22.
 
 ## Development Workflow
 

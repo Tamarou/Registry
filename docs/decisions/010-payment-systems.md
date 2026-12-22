@@ -3,7 +3,7 @@
 
 # ADR 010: Payment Systems
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, at revision `fe5fbf02`, through crochet:assess (converged in round 4). Minute: `docs/assessments/010-payment-systems.md`.
 
 **Date:** 2026-12-22
 

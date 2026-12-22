@@ -1,6 +1,6 @@
 # Payment Systems
 
-**Status:** Draft for crochet:assess (round 2: narrowed to the composition model)
+**Status:** Accepted with ADR 010, 2026-12-22 (narrowed to the composition model in assessment round 2)
 **Date:** 2026-12-22
 **Builds on:** `docs/superpowers/specs/2026-12-22-platform-offer-tooling-design.md` (ADR 009)
 **Decided in:** https://claude.ai/code/session_01V7rs98q3bwA7Cs9ZBpVuL5
