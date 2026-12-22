@@ -1,6 +1,6 @@
 # Payment Systems
 
-**Status:** Draft for crochet:assess
+**Status:** Draft for crochet:assess (round 2: narrowed to the composition model)
 **Date:** 2026-12-22
 **Builds on:** `docs/superpowers/specs/2026-12-22-platform-offer-tooling-design.md` (ADR 009)
 **Decided in:** https://claude.ai/code/session_01V7rs98q3bwA7Cs9ZBpVuL5
@@ -49,225 +49,157 @@ tenants selling to families.
 - **Authoring is workflows.** The authoring screens are the `offer-publishing`
   workflow, which "should make them easy to rebuild".
 
+## Scope
+
+This design decides the composition model, and nothing after it. Round 1 of the
+assessment showed the first draft was six decisions in one, several resting on
+Stripe behaviour stated wrongly. The rulings above stand. What builds on the
+model is listed under "Later decisions", with what round 1 found, and each will
+get its own ADR.
+
 ## Goals
 
-1. An offer version combines any of:
-   - revenue share;
-   - recurring fee;
-   - fixed price (in full, instalments, layaway);
-   - usage (allowance, then a hard stop or overage per unit or in packs).
-2. The same model, tables, workflow and Stripe paths serve platform→tenant and
-   tenant→family. Only who collects, and where, differs.
-3. An unpaid recurring fee pauses what the entitlement grants, except the
-   version's "runs while unpaid" set. Paying the owed invoices lifts the pause.
-4. A move up applies at once, prorated. A move down applies at the end of the
-   paid cycle.
-5. Solo's published terms are re-expressed as a $0 recurring fee + 2.5% share +
-   its existing meters and allowances, with identical money and no holder moved.
-6. `offer-publishing` authors all of it.
+1. An offer version combines any of `revenue_share`, `recurring` and
+   `fixed_price`, and its usage terms (meters and allowances, as today).
+2. The same model, tables and authoring steps serve platform→tenant and
+   tenant→family.
+3. Every published version, in every schema, is re-expressed in the new shape
+   with each holder's money unchanged and no holder moved.
+4. Every workflow that publishes an offer authors systems.
 
 ## Non-goals
 
-- Barter or trade. The design leaves room for it (a new system kind), and builds none.
-- Paid overage on Solo. Solo keeps its hard 200-email stop (ruling).
-- Taxes, coupons, discounts and trials.
-- Currency mixing within one recurring fee.
+- Charging a recurring fee above $0 (recurring billing is a later decision).
+- Pause, moves, paid overage and layaway (later decisions).
+- Barter, taxes, coupons, discounts and trials.
 
 ## Anti-goals
 
-- **A buyer's price, cycle, share or limits change without their accepting**
+- **A buyer's price, share or limits change without their accepting**
   (ADR 009).
-- **Instalments that never end.** An open-ended or totalless payment schedule is a
-  recurring fee and must be authored as one, never as instalments.
-- **Pricing knowledge in code.** No code branches on a system kind's *values* or an
-  offer's name. Code asks the version what it carries.
-- **A pause that locks the payer out of paying.**
+- **Instalments that never end.** An open-ended schedule is a recurring fee and
+  is authored as one, never as instalments.
+- **Pricing knowledge in code.** No code branches on an offer's name or a
+  system's values. Code asks the version what it carries.
+- **An authorable charge Registry cannot collect.**
 
 ## The model
 
 ### Payment systems
 
-A version carries **payment systems**, each one row of
-`offer_version_payment_systems (id, offer_version_id, kind, …)`. Every system
-applies to every holder of the version, and none is chosen.
+A version carries payment systems, one row each. Every system applies to every
+holder of the version. None is chosen.
 
-| Kind | Fields | Collected |
+| Kind | Terms | Collected today |
 |---|---|---|
-| `revenue_share` | `fraction` | as an application fee on each of the holder's own sales (Stripe `application_fee_amount`, or `application_fee_percent` on subscriptions) |
-| `recurring` | `price_cents`, `currency` | every cycle, by a Stripe subscription on the seller's account |
-| `fixed_price` | `price_cents`, `currency` | once, at acceptance or through one of its options |
+| `revenue_share` | `fraction` | as the application fee on each of the holder's own sales, as Solo's share is now |
+| `recurring` | `price_cents`, `currency`, cycle | nothing to collect: until recurring billing is decided, publish refuses any price but 0 |
+| `fixed_price` | `price_cents`, `currency` | at acceptance, or through its chosen option, as one-time and instalment plans are now |
 
-Usage stays where it is: `offer_version_meters` (unit prices) and the version's
-allowances. What changes is that each allowance or meter now says what happens
-past the allowance (§Usage).
+Usage stays on `offer_version_meters` and the version's allowances, unchanged.
 
 ### Buyer options
 
-Some systems let the buyer choose how to pay. These are
-`offer_version_payment_options (id, payment_system_id, kind, …)`, and the
-entitlement records the chosen option per system
-(`entitlement_payment_choices`).
+A buyer chooses only among one system's options, and the entitlement records the
+choice per system.
 
-| System | Option kinds | Fields |
-|---|---|---|
-| `recurring` | `cycle` | `interval` (`week`, `month`, `year`), `interval_count`. A version may offer monthly and yearly as two options, each with its own `price_cents`. |
-| `fixed_price` | `in_full`, `instalments`, `layaway` | instalments: `count`, `cadence`, `surcharge_pct`. Layaway: `count`, `cadence`. Both have a fixed total. |
+| System | Options |
+|---|---|
+| `fixed_price` | `in_full`; `instalments` (`count`, `cadence`, `surcharge_pct`). An instalment option has a fixed count and a fixed total. |
+| `recurring` | one cycle, monthly, until recurring billing decides the others |
 
 A system with one option needs no choice.
 
 ### Mapping from today
 
-- **`one_time` plan:** a `fixed_price` system with an `in_full` option.
-- **`instalments` plan:** an `instalments` option on that same system.
-- **`percentage_of_sales` plan:** a `revenue_share` system.
+| Today | Becomes |
+|---|---|
+| `one_time` plan | a `fixed_price` system (the version's `price_cents`), option `in_full` |
+| `instalments` plan | that system's `instalments` option |
+| `percentage_of_sales` plan | a `revenue_share` system |
 
-The version's `price_cents` is the fixed price. Existing entitlements' `payment_plan_id`
-maps to a choice.
+An entitlement's `payment_plan_id` becomes its choice on the matching system.
 
-Migration is expand then contract:
-- the new tables are written alongside;
-- readers move;
-- `offer_version_payment_plans` and `payment_plan_id` go in a later PR.
+Today a version's plans are alternatives. One that offers a share *or* a price
+as alternatives has no equivalent combination, so the re-expression refuses it.
+It does not make both apply. (Whether any exists is the migration's first
+check.)
 
-### Usage
+### Re-expression
 
-Each allowance gains `beyond`:
-
-- **`stop`:** today's hard limit, and the default.
-- **`per_unit`:** the meter's `unit_price_cents` past the allowance. Billed in
-  arrears on the recurring subscription as a Stripe graduated tiered price: the
-  first tier is free up to the allowance, the next is the unit price. A version
-  without a recurring system can't sell `per_unit`; publish refuses it.
-- **`packs`:** `pack_units` and `pack_price_cents`. Buying a pack is a one-time
-  charge that adds `pack_units` to the holder's remaining allowance until the
-  cycle ends. It's an invoice item on the subscription, or a PaymentIntent
-  where there is none.
-
-  `pack_conditions` uses the existing conditions vocabulary; email's is
-  `holder_has_verified_domain`, which `lifted_by` already supports.
-
-`per_unit` and `packs` may both be set ("both"). Packs are used first, then
-per unit.
-
-**Allowance period:** today's allowances are lifetime (Solo's 200 bulk emails).
-Each allowance gains `period`: `lifetime` (today's) or `cycle` (it resets each
-recurring cycle; this needs a recurring system).
-
-### Runs while unpaid
-
-Each version can carry a set of resources (`offer_version_unpaid_resources`:
-resources, run rights or bundles) that its grant keeps while the entitlement is
-paused. It is authored in `offer-publishing`, and empty means everything
-pauses.
-
-### Pausing
-
-- **Owed invoices are already tracked.** Entitlements record each failed Stripe
-  invoice they owe (`Entitlement` owed invoices, the missed-payment policy:
-  keep and owe, end, or grace).
-- **A recurring system's missed-payment policy is `pause`.** It is new, and the
-  default for recurring: once Stripe's retries are exhausted (the
-  subscription goes `unpaid`), the entitlement is **paused** (`paused_at` set,
-  state stays `active`).
-- **What a paused entitlement grants:** only its version's unpaid set.
-  `grants_sql` (ADR 009) gains an "and not paused, or the resource is in the
-  unpaid set" clause, so every reader gets it.
-- **Lifting the pause:** paying every owed invoice clears `paused_at` (the
-  existing owed-invoice clearing).
-- **Metering continues** for exempt uses. Refused uses record nothing, because
-  nothing was used.
-- **Paying is never blocked.** Sign-in and the platform's invoice payment run as
-  the platform tenant (ruling). A family paying a tenant's invoice is a
-  Stripe-hosted invoice link and runs no tenant workflow.
-
-### Who collects
-
-| Seller → holder | Recurring and fixed price | Revenue share on the holder's sales |
-|---|---|---|
-| platform → tenant | platform's Stripe account, customer = tenant | n/a (the tenant's share is on the tenant's sales below) |
-| tenant → family | tenant's connected account (direct charges, ADR 003) | the tenant's platform `revenue_share`, stamped at sale, as `application_fee_percent` on the subscription or `application_fee_amount` on charges (the instalment precedent, ADR 005 §7c) |
-
-A tenant's own `revenue_share` to the platform applies to every sale the tenant
-makes, recurring family memberships included.
-
-### Moving between versions
-
-- **Up** (a higher-priced recurring option or version): applies at once. The Stripe
-  subscription is updated with `proration_behavior=create_prorations`, the
-  entitlement moves at that instant, and allowances move with it.
-- **Down:** scheduled. A pending move is recorded, and the Stripe subscription
-  schedule's next phase is the new price at `current_period_end`. The
-  entitlement moves when Stripe reports the phase change (the webhook), not when
-  Registry's clock says so.
-- **Up or down** is decided by comparing the recurring price per day of each
-  option. Equal counts as up.
-- **Tenants** move with `platform-terms-change` (ADR 009). **Families** move with
-  `entitlement-change`, whose change policy already governs which moves are
-  allowed.
-
-### Layaway
-
-- Acceptance creates the entitlement **pending** (new state `layaway`), and the
-  Stripe schedule collects the parts.
-- It **grants nothing until the final part is paid**, then becomes `active`
-  with its `in_effect` starting then.
-- **A missed part pauses the schedule.** The missed-payment policy (keep and
-  owe, end, grace) applies, and ending refunds per the version's refund policy.
-- **Seats:** a finite resource is held for the layaway holder (an existing hold),
-  so the seat is there when paid. The hold expires with the layaway's last due
-  date plus grace.
+- **What it covers:** one expand migration re-expresses every published version,
+  in `registry` and in every tenant schema. That includes Solo, the platform's
+  offers to itself (run rights, `operator`) and tenants' own offers.
+- **Solo** becomes a `recurring` system at $0 per month plus a `revenue_share` of
+  0.025, with its meters and allowances unchanged.
+- **Guard:** for every holder, what it pays and what it is granted are the same
+  before and after.
+- **The exception it uses:** ADR 009 Decision 3's named exception. It publishes
+  no version and moves no holder.
+- **What stays the same:**
+  - Solo's re-expressed recurring system carries no missed-payment term, because
+    none exists yet.
+  - Allowances inside `policies` are left as published.
+- **Contract:** `offer_version_payment_plans` and `entitlements.payment_plan_id`
+  go in a later PR, once every reader has moved.
 
 ### Authoring
 
-`offer-publishing` gets steps per system:
-- a choose-systems step;
-- one step per chosen system: revenue share, recurring (options), fixed price
-  (options);
-- a usage step (allowances with `beyond`, `period`, packs and conditions);
-- a runs-while-unpaid step.
-
-They replace `one-time-payment`, `percentage-of-sales-payment` and the
-instalment-plan step. The existing policy steps stay. Copying a version forward
-(ADR 009's `copy_forward_terms`) copies every system, option and usage term.
-
-### Solo in the new shape
-
-Solo's published versions are not republished. One expand migration
-re-expresses each published version's terms in the new tables:
-- a `recurring` system at $0 per month;
-- a `revenue_share` of 0.025;
-- the version's meters and allowances, with `beyond: stop`.
-
-Each holder's choices are backfilled to match. A guard proves the money
-identical. This is the kind of migration ADR 009's ban allows as a named
-exception; it publishes no version and moves no holder.
-
-Each tenant gets a Stripe subscription with a $0 base and the metered items, so
-recurring pricing later needs no new Stripe objects per tenant. The $0 metered
-subscriptions exist already.
+Every workflow that publishes through `PublishOfferVersion` authors systems:
+`offer-publishing`, `session-setup` and `in-studio-class-setup`. Their price and
+plan steps become a step per system (revenue share, recurring, fixed price with
+its options). The policy steps stay. ADR 009's copy-forward copies every system
+and option.
 
 ## Constraints
 
-- **ADR 003:** Stripe is the source of truth for billing. Pauses, cycle ends and
-  down-moves follow Stripe events, never Registry's clock.
-- **ADR 005 §7c:** one-time fees round half to even, and subscription fees
-  follow Stripe.
-- **Migrations:** expand/contract, and no SQL outside the DAO.
-- **ADR 009:** `grants_sql` is the one grants rule, and holders keep the terms
-  they agreed to.
+- **ADR 003.** Direct charges go on the seller's account, the share is the
+  application fee, and Stripe is the source of truth.
+- **ADR 005 §7c.** Fee rounding is unchanged, because no new charge kind is
+  collected.
+- **ADR 009.**
+  - There is one grants rule, and this design does not change it.
+  - Holders keep their terms.
+  - The migration exception applies.
+- **Migrations and SQL.** Migrations are expand/contract, and there is no SQL
+  outside the DAO.
 
-## Open for assessment
+## Later decisions
 
-1. **Whether an allowance's `period` defaults to `cycle` for new offers.** Solo
-   keeps `lifetime`.
-2. **Layaway abandonment.** When a layaway ends unpaid, is the money already paid
-   refunded per the refund policy, or kept? The design says per policy.
-3. **Up or down by price per day.** Is this the right test when a move changes the
-   share or limits as well as the price? An alternative is to let the target
-   option declare it.
+Each needs its own ADR. perigrin's rulings above still bind each one. Round 1
+found the following, recorded here so that work starts from it.
+
+1. **Recurring billing** (a price above $0, cycles).
+   - Metered prices are monthly. On the pinned API all items of a subscription
+     share one interval, so a weekly or yearly fee can't join the existing
+     metered subscription.
+   - A paid fee needs a card, and signup takes none.
+2. **Pause while unpaid.**
+   - What happens after retries fail is the account's Dashboard setting: cancel,
+     unpaid, past due or pause. On a tenant's Standard account that setting is
+     the tenant's own.
+   - By default Stripe returns to `active` when only the latest invoice is paid.
+   - Still to rule: whether paused cycles are owed.
+   - A pause is a fact about one entitlement, and it needs a history (from T1 to
+     T2), so it isn't a flag on the version-level grants rule.
+   - Sign-in on a tenant's site is sent and metered as that tenant
+     (`Controller/Auth.pm:115-142`), which contradicts the ruling's premise.
+3. **Moving between versions.**
+   - `create_prorations` collects nothing until the next invoice, while a lower
+     share would apply at once.
+   - A scheduled move down can meet ADR 009's refusal of a version that is no
+     longer current. Does acceptance pin the version?
+4. **Paid overage.**
+   - A graduated tier can't count what Registry's allowances count: labels,
+     `lifted_by`, per-holder counting, bulk-only.
+   - A lifetime allowance would be free again every period.
+   - With packs and per-unit together, pack units would be billed twice.
+5. **Layaway.**
+   - Pausing a schedule doesn't hold its clock.
+   - A new entitlement state touches every `state = 'active'` reader.
 
 ## Left to the builder
 
-- Table and column names beyond those fixed here.
+- Table and column names.
 - The step templates, within the design system.
-- How the existing payment-plan readers are sequenced onto systems across PRs.
+- How the payment-plan readers are sequenced onto systems across PRs.

@@ -1,11 +1,13 @@
 # ABOUTME: Architecture Decision Record for offers as combinations of payment systems, for every seller.
-# ABOUTME: Records perigrin's rulings of 2026-12-22: revenue share, recurring, fixed price (instalments, layaway), usage; pause while unpaid.
+# ABOUTME: Decides the composition model only; recurring billing, pause, moves, overage and layaway are later decisions.
 
 # ADR 010: Payment Systems
 
 **Status:** Proposed
 
 **Date:** 2026-12-22
+
+**Depends on:** ADR 009.
 
 **Asked:** whether tenants have monthly memberships (they don't), during the
 ADR 009 design.
@@ -17,79 +19,66 @@ ADR 009 design.
 - "tenants use the same offer / price ops infrastructure for building offers for
   their products/services that we use for building tenant offers".
 - A tenant membership is "a monthly price, revenue share, and a set of defined fees
-  for usage". Solo is "a 0/mo membership but that could change", and Pro has a
-  monthly charge, higher limits and a different split.
-- A move down takes effect "at the end of the paid cycle … it may not be a month".
-- Unpaid is "paused until they pay". Billed usage stops, and the offer creation
-  workflow defines which workflows are exempt.
-- Overage is sold per unit and in packs ("Both"). Email packs require a verified
-  domain. No paid overage on the initial Solo.
-- Fixed prices may offer instalments and layaway, "Both options should be
-  available".
-- Authoring is the `offer-publishing` workflow.
+  for usage". Solo is "a 0/mo membership but that could change".
+- Authoring is workflows.
+
+His rulings on what builds on the model (pause, moves, overage, layaway) are in
+the design. They bind the later decisions, and this ADR decides none of them.
 
 Everything else here is the author's design built on those rulings.
 
 Design: `docs/superpowers/specs/2026-12-22-payment-systems-design.md`.
-Depends on: ADR 009.
 
 ---
 
 ## Context
 
-A version's payment plans are alternatives: the buyer picks one of one-time,
-percentage of sales and instalments. Nothing can express a price plus a share
-plus usage fees, so Pro, tenant memberships and family memberships can't be
-offered. Recurring billing isn't built
-(`docs/architecture/priceops-model.md`, "Not yet built").
+A version's payment plans are alternatives. Each holder picks one (one-time,
+percentage of sales or instalments), and it is recorded as
+`entitlements.payment_plan_id`. Nothing can express a price plus a share plus
+usage terms.
+
+The first draft of this ADR was six decisions in one, several resting on Stripe
+behaviour stated wrongly (assessment round 1). This ADR keeps the model. The
+rest arrives as separate decisions, each with its Stripe behaviour checked.
 
 ## Decisions
 
-1. **A version carries payment systems that all apply:**
-   - `revenue_share`;
-   - `recurring`;
-   - `fixed_price`.
-   
-   Usage stays on meters and allowances. Barter is a future kind.
-2. **Buyer choices are options within a system:**
-   - recurring cycles (week, month or year, with a count);
-   - fixed-price `in_full`, `instalments` (access at once) and `layaway` (access
-     when paid).
-   
-   Both kinds of option have a fixed count and total.
-3. **Allowances say what happens beyond them:**
-   - `stop` (the default);
-   - `per_unit` (a Stripe graduated tier);
-   - `packs` (a one-time charge, with conditions such as `holder_has_verified_domain`);
-   - or both.
-   
-   Each allowance also has a `period`: `lifetime` or per `cycle`.
-4. **Unpaid recurring pauses.**
-   - Once Stripe's retries are exhausted, the entitlement is paused, and it
-     grants only its version's "runs while unpaid" set.
-   - The pause clause lives in `grants_sql`.
-   - Paying every owed invoice lifts it.
-5. **One infrastructure, two collectors.**
-   - Platform→tenant charges are on the platform's Stripe account.
-   - Tenant→family charges are on the tenant's connected account, with the
-     tenant's stamped platform share as the application fee.
-6. **Moving up is immediate and prorated.** Moving down is scheduled for the end
-   of the cycle, and the entitlement moves when Stripe reports it.
-7. **Solo keeps its versions.** An expand migration re-expresses each published
-   Solo version as $0 recurring + 2.5% share + its usage with `beyond: stop`,
-   guarded identical. It publishes no version and moves no holder (ADR 009's
-   named exception).
-8. **Expand then contract.** `offer_version_payment_plans` and
-   `entitlements.payment_plan_id` are read alongside the new tables, then
-   dropped in a later PR.
+1. **A version carries payment systems, and every system applies to every
+   holder.**
+   - The kinds are `revenue_share`, `recurring` and `fixed_price`.
+   - Usage stays on meters and allowances, unchanged.
+2. **A buyer chooses only among one system's options.**
+   - `fixed_price` offers `in_full` or `instalments`. An instalment option has a
+     fixed count and a fixed total.
+   - An open-ended schedule is a recurring fee.
+3. **Until recurring billing is decided, a recurring fee is $0.** Publishing
+   refuses any other price, so nothing can be authored that Registry cannot
+   collect.
+4. **Today's plans map onto systems:**
+   - one-time → a fixed price paid in full;
+   - instalments → that fixed price's instalment option;
+   - percentage of sales → a revenue share.
+
+   A version offering a share *or* a price as alternatives has no equivalent
+   combination, so it is refused, not converted.
+5. **Every published version in every schema is re-expressed in place.**
+   - Each holder's money and grants are unchanged.
+   - It uses ADR 009's named exception: no version is published, no holder moves.
+   - The old plan columns go in a later contract.
+6. **Every workflow that publishes an offer authors systems.** That is
+   `offer-publishing`, and also the setup workflows that publish through the
+   same step.
 
 ## Consequences
 
-- Pro, tenant memberships and family memberships become authorable with no code
-  change.
-- Every reader of payment plans (checkout, refunds, instalments, fee calculation)
-  moves to payment systems.
-- Stripe subscriptions exist for every recurring holder. The $0 metered
-  subscriptions become the base for platform memberships.
-- Open questions go to assessment: allowance period default, layaway abandonment,
-  and the up/down test.
+- Solo reads as what it is: a $0 membership with a 2.5% share and its usage
+  limits.
+- A paid tier still waits on the recurring-billing decision.
+- Every reader of payment plans moves to systems.
+- The later decisions, in order:
+  - recurring billing;
+  - pause while unpaid;
+  - moving between versions;
+  - paid overage;
+  - layaway.
