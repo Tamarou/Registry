@@ -179,6 +179,7 @@ test.describe('messages', () => {
     const seen = await composing(page, testDB, subject);
     await page.selectOption('#scope', 'session');
     await page.selectOption('#scope', 'child-specific');
+    await expect(page.locator('#session-selector')).toBeHidden();
     await page.locator('#child_search').pressSequentially('Kid');
     await expect(page.locator('#child_results')).toHaveText('Child search functionality would go here');
     await page.selectOption('#scope', 'tenant-wide');
@@ -207,6 +208,86 @@ test.describe('messages', () => {
     await expect(titles).toHaveText(['Snow day']);
     expect(new URL(page.url()).searchParams.get('type')).toBe('announcement');
     await loadElsewhere(page, 'compose-message');
+    expect(errors).toEqual([]);
+  });
+
+  // Sends the family's parent a new unread message.
+  function sendUnread(testDB) {
+    const subject = `Unread ${uniqueTag()}`;
+    const id = helper(testDB, ['send-message', tenant.slug, tenant.adminId, tenant.family.parent, subject]);
+    return { subject, id };
+  }
+
+  // The parent's inbox, and the page's script errors.
+  async function openInbox(page, testDB) {
+    const errors = await signIn(page, testDB, tenant.family.parent);
+    await page.goto('/messages');
+    return errors;
+  }
+
+  // A sent message's card on the inbox, the answer to the request its button and link send, and
+  // what the server has stored.
+  function inInbox(page, testDB, { subject, id }) {
+    const card = page.locator('.message-card', { hasText: subject });
+    return {
+      card,
+      button: card.getByRole('button', { name: 'Mark as Read' }),
+      dot: card.locator('.item-dot'),
+      link: card.getByRole('link', { name: subject }),
+      answered: () => page.waitForResponse((response) =>
+        new URL(response.url()).pathname === `/messages/${id}/mark_read`),
+      isRead: () => queryJson(testDB, tenant.slug,
+        'SELECT read_at IS NOT NULL AS read FROM message_recipients WHERE message_id = ?', id)[0].read,
+    };
+  }
+
+  test('messages: Mark as Read marks the message read', async ({ page, testDB }) => {
+    const [first, second] = [sendUnread(testDB), sendUnread(testDB)];
+    const errors = await openInbox(page, testDB);
+    const message = inInbox(page, testDB, first);
+    const badge = page.locator('.unread-count');
+    const unread = parseInt(await badge.textContent(), 10);
+
+    const answered = message.answered();
+    await message.button.click();
+    expect((await answered).status()).toBe(200);
+    await expect(message.button).toHaveCount(0);
+    await expect(message.dot).toHaveCount(0);
+    await expect(message.card).not.toHaveClass(/is-unread/);
+    await expect(badge).toHaveText(`${unread - 1} unread`);
+    expect(message.isRead()).toBeTruthy();
+
+    await page.reload();
+    await expect(message.card).toBeVisible();
+    await expect(message.button).toHaveCount(0);
+    await expect(message.dot).toHaveCount(0);
+
+    // The subject's link sends the same request; opening it in a new tab keeps this page to hear the answer.
+    const linked = inInbox(page, testDB, second);
+    const followed = linked.answered();
+    await linked.link.click({ modifiers: ['Control'] });
+    expect((await followed).status(), "the link's request").toBe(200);
+    expect(errors).toEqual([]);
+  });
+
+  test('messages: a refused Mark as Read leaves the message unread', async ({ page, testDB }) => {
+    const sent = sendUnread(testDB);
+    const errors = await openInbox(page, testDB);
+    const message = inInbox(page, testDB, sent);
+    // A token the session does not hold, so the server itself refuses.
+    await page.locator('meta[name="csrf-token"]').evaluate((meta) => meta.setAttribute('content', 'stale'));
+
+    const answered = message.answered();
+    await message.button.click();
+    const response = await answered;
+    expect(response.status()).toBe(403);
+    await response.finished();
+    // Nothing on the page is due to change, so give the script a moment to have changed it.
+    await page.waitForTimeout(500);
+    await expect(message.button).toBeVisible();
+    await expect(message.dot).toBeVisible();
+    await expect(message.card).toHaveClass(/is-unread/);
+    expect(message.isRead()).toBeFalsy();
     expect(errors).toEqual([]);
   });
 });
