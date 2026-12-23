@@ -179,6 +179,7 @@ test.describe('messages', () => {
     const seen = await composing(page, testDB, subject);
     await page.selectOption('#scope', 'session');
     await page.selectOption('#scope', 'child-specific');
+    await expect(page.locator('#session-selector')).toBeHidden();
     await page.locator('#child_search').pressSequentially('Kid');
     await expect(page.locator('#child_results')).toHaveText('Child search functionality would go here');
     await page.selectOption('#scope', 'tenant-wide');
