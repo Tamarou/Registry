@@ -134,11 +134,10 @@ Registry is production-ready with the following features implemented:
       it, or when the selling tenant's Stripe account is not ready, a priced
       cart is refused with a message to the user and nothing is enrolled;
       only a $0 cart completes without Stripe.
-- [ ] Configure email delivery: set `POSTMARK_SERVER_TOKEN` in the
-      Render dashboard (sync: false in render.yaml). Notifications route
-      through Postmark's SMTP relay when this is present; the address in
-      `NOTIFICATION_FROM_EMAIL` must match a verified sender signature
-      in your Postmark account.
+- [ ] Configure email delivery: set the `EMAIL_SENDER_TRANSPORT` variables
+      (listed in DEPLOYMENT.md) to your provider's SMTP relay, in the Render
+      dashboard, on both `registry-app` and `registry-worker`. The provider
+      must allow sending from the address in `NOTIFICATION_FROM_EMAIL`.
 - [ ] Set up SSL certificates for HTTPS
 - [ ] Configure backup strategy for PostgreSQL database
 - [ ] Set up monitoring and alerting for application health

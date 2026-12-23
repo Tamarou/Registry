@@ -409,7 +409,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # Deliberately NOT sending the invitations here.
         #
         # Signup is anonymous, the team-member addresses are whatever the caller
-        # typed on the form, and delivery is real now -- Postmark in production.
+        # typed on the form, and delivery is real now.
         # Mailing them made an unauthenticated form into an outbound mailer for
         # attacker-chosen recipients, carrying our sending domain and a working
         # magic link into a tenant the recipient never asked to join (#438).
