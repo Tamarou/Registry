@@ -97,7 +97,7 @@ subtest 'as-tenant cannot move a connector path, however it is spelled' => sub {
         return $c->tenant;
     };
     is $tenant_at->('/admin/dashboard'), 'othertenant', 'positive control: a member acts as the other tenant elsewhere';
-    is $tenant_at->($_), 'registry', "stays at the host's tenant: $_" for '/mcp', '/oauth/register', '/.well-known/oauth-authorization-server', @encoded;
+    is $tenant_at->($_), 'registry', "stays at the host's tenant: $_" for '/mcp', '/oauth/authorize', '/oauth/register', '/.well-known/oauth-authorization-server', @encoded;
 };
 
 subtest 'as-tenant cookie cannot move the metadata to another tenant' => sub {
