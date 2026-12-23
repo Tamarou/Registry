@@ -16,17 +16,21 @@
 
 | participant | ids | rounds |
 |---|---|---|
-| codebase lens | C, CN, CO | 1 to 3 |
+| codebase lens | C, CN, CO, CP | 1 to 4 |
 | architecture, security and direction lens | D, DN, DO | 1 to 3 |
 | fresh reader | F, FN | 2, 3 |
-| second fresh reader | G | 3 |
+| second fresh reader | G, GN | 3, 4 |
+| third fresh reader | H | 4 |
 
 Round 1 read `0f6ce512`. Both recommended **modify**. Round 2 read `fd98e4f0`: codebase **modify**
 (CN1), direction **accept**, fresh reader **modify** (F1). Nobody promoted a
 residual. Round 3 read `e51262ca`: direction **accept**, first fresh reader
 **accept**, codebase **modify** (CO1), second fresh reader **modify** (G1).
 Blocking findings by round: 8, 2, 2. The later four are all tests the plan
-missed or could not run as written; none concerns the direction.
+missed or could not run as written; none concerns the direction. Round 4 read
+`b67396e9`: codebase and second fresh reader **accept**; third fresh reader,
+asked to look for unnamed tests in every task, **modify** (H1). The direction
+lens and first fresh reader hold nothing and were not resumed.
 
 ## Ledger
 
@@ -65,10 +69,12 @@ missed or could not run as written; none concerns the direction.
 | F3 | residual | Task 5 | with C11: the test tenant needs `accept_solo` to receive its templates | carried |
 | F5 | residual | Pull request 2 | as C12: check the new files answer on the static address | carried |
 | F6 | residual | plan for tenants' own components | an operator acting as a tenant sees that tenant's pages on the platform's address | carried |
-| CO1 | blocking | Task 6 | `t/controller/workflow-csrf.t` also reads the shell's inline script, and the plan did not name it | answered in the plan, awaiting release |
-| G1 | blocking; same matter as F2, which its raiser holds residual | Task 8 | the browser tests could not reach a payment form, so they could never pass | answered in the plan, awaiting release |
+| CO1 | blocking | Task 6 | `t/controller/workflow-csrf.t` also reads the shell's inline script, and the plan did not name it | released in round 4 at `b67396e9` |
+| G1 | blocking; same matter as F2, which its raiser holds residual | Task 8 | the browser tests could not reach a payment form, so they could never pass | released in round 4 at `b67396e9` |
 | CO2, FN1b, G4 | residual | Task 5 | `%shipped` must come from every file under `templates/`, not only the names given to an import | carried to refinement |
 | DO1, FN1a | residual | Task 5 | mark rows with no file "(no template file)" in the log; for those, confirm nothing renders the row, then leave or delete it | carried |
 | G2 | residual | Pull request 2 | as C12 and F5; consider shipping the new script files in pull request 1. Rows carried over by hand must not name files that are not shipped yet | carried |
 | G3 | residual | Task 5 | as C11 and F3: use `accept_solo` | carried |
 | G5 | residual | Task 4 | return an explicit argument before calling `_host_tenant`, or it recurses on a custom domain | carried |
+| H1 | blocking | Task 1 | `t/unit/no-utility-classes.t` would fail once the component is built from elements, unnamed until Task 2 | answered in the plan, awaiting release |
+| GN1, CP1 | residual | Task 8 | the render helper needs a real run, a dummy publishable key, the app's address on the controller, and the app's own `Content-Security-Policy` on the served page | carried to refinement |

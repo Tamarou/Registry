@@ -86,7 +86,7 @@ Most likely to bite first. Each is pinned by a test in the task named.
 
 **Files:**
 - Modify: `public/js/components/workflow-progress.js` (`render`)
-- Test: `t/playwright/browser-protection.spec.js` (create); existing `t/frontend/workflow-progress.t`, `t/frontend/js-fixes.t`
+- Test: `t/playwright/browser-protection.spec.js` (create); `t/unit/no-utility-classes.t`; existing `t/frontend/workflow-progress.t`, `t/frontend/js-fixes.t`
 
 **Interfaces:**
 - Consumes: the attributes `layouts/workflow` writes: `data-current-step`, `data-total-steps`, `data-step-names`, `data-step-urls`, `data-completed-steps`.
@@ -125,7 +125,8 @@ test('a step name is shown as text, never run as HTML', async ({ page }) => {
 
 - [ ] **Step 2: Run it.** Expected: FAIL, with `ran` true and `imgs` 2.
 - [ ] **Step 3: Rebuild `render()`** with `document.createElement`, `textContent` and `setAttribute`. The stylesheet goes in a `<style>` element through `textContent`. Use `replaceChildren` on the shadow root. Only give a step an `href` when `new URL(stepUrl, location.href).origin === location.origin`.
-- [ ] **Step 4: Run** the browser test, `t/frontend/workflow-progress.t`, `t/frontend/js-fixes.t` and `t/playwright/workflow-layout-visual.spec.js`. Expected: PASS.
+  `t/unit/no-utility-classes.t` ("script-toggled classes stay defined") will then see the component's class names and fail, because it looks for them only in `app.css`. They are styled inside the component. Change the test to accept a class that the same script's own stylesheet defines, and add a case showing that a class defined in neither place still fails. Do not add the component's rules to `app.css`.
+- [ ] **Step 4: Run** the browser test, `t/unit/no-utility-classes.t`, `t/frontend/workflow-progress.t`, `t/frontend/js-fixes.t` and `t/playwright/workflow-layout-visual.spec.js`. Expected: PASS.
 - [ ] **Step 5: Commit** `Show workflow step names as text`
 
 ### Task 2: Remove the unused form-builder component
