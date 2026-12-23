@@ -1048,34 +1048,6 @@ Custom element: `<workflow-progress>`
 </workflow-progress>
 ```
 
-### Form Builder Component
-
-Custom element: `<form-builder>`
-
-#### Features
-- Dynamic form generation from JSON Schema
-- Automatic validation
-- Support for multiple field types
-- Error messaging
-- HTMX-compatible form submission
-
-#### Field Types Supported
-- `text`, `email`, `tel`, `url`
-- `textarea`
-- `select` (with options)
-- `radio`, `checkbox`
-- `date`, `time`, `datetime-local`
-- `number`, `range`
-
-#### Usage Example
-```html
-<form-builder
-    data-schema='<%= $form_schema_json %>'
-    data-action="/api/submit"
-    data-method="POST">
-</form-builder>
-```
-
 ## 17. Data Attribute Conventions
 
 ### Layout Control
