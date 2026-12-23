@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-23-markdown-pages-design.md`, sections "Browser protection", "Which pages" (its last paragraph) and "Storing pages" ("Rows edited today").
 
+> **Refined 2026-12-23** into the git-zhi milestone `browser-protection`, whose issues are newer than this plan where they differ. The main difference is three pull requests, not two: the checks (with `confirm.js` and its forms), then the script files alone, then the pages that use them. Production serves scripts from a separate site, so the files must be there first.
+
 ## Where this sits
 
 The design is eight separate pieces of work. Each gets its own plan, written when the one before has landed, because each settles names the next depends on:
