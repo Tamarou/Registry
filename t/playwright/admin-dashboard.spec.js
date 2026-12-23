@@ -125,4 +125,110 @@ test.describe('Admin dashboard', () => {
     await expect(registryPage).not.toHaveTitle(/Admin Dashboard/);
     await captureScreens(registryPage, 'auth/admin-dashboard-unauthenticated-redirect', testInfo);
   });
+
+  // An admin of the tenant, signed in, on the dashboard with its panels loaded.
+  async function openDashboard(page, testDB) {
+    const data = seedAdminData(testDB);
+    await loginWithToken(page, data.token);
+    await page.goto('/admin/dashboard');
+    await page.waitForLoadState('networkidle');
+  }
+
+  const trendsRequest = (page, period) =>
+    page.waitForRequest((r) => r.url().includes(`/admin/dashboard/enrollment_trends?period=${period}`),
+      { timeout: 10000 });
+
+  // The dashboard as HTMX delivers it: its fragment, swapped into another page of the shell.
+  const swapInDashboard = (page) => Promise.all([
+    trendsRequest(page, 'month'),
+    page.evaluate(() => window.htmx.ajax('GET', '/admin-dashboard', { target: '#main', swap: 'innerHTML' })),
+  ]).then(() => page.waitForLoadState('networkidle'));
+
+  test('each chart button requests its period', async ({ registryPage, testDB }) => {
+    await openDashboard(registryPage, testDB);
+
+    for (const [name, period] of [['Week', 'week'], ['Month', 'month'], ['Quarter', 'quarter']]) {
+      await Promise.all([
+        trendsRequest(registryPage, period),
+        registryPage.getByRole('button', { name, exact: true }).click(),
+      ]);
+    }
+  });
+
+  test('Message Parents opens the form and Cancel closes and clears it', async ({ registryPage, testDB }) => {
+    await openDashboard(registryPage, testDB);
+    const modal = registryPage.locator('#bulk-message-modal');
+    await expect(modal).toBeHidden();
+
+    await registryPage.getByRole('button', { name: 'Message Parents' }).click();
+    await expect(modal).toBeVisible();
+    await modal.locator('#bulk-subject').fill('Snow day');
+
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toBeHidden();
+    await expect(modal.locator('#bulk-subject')).toHaveValue('');
+  });
+
+  test('Export Data opens its menu and clicking elsewhere closes it', async ({ registryPage, testDB }) => {
+    await openDashboard(registryPage, testDB);
+    const menu = registryPage.locator('#export-dropdown');
+    await expect(menu).toBeHidden();
+
+    await registryPage.getByRole('button', { name: 'Export Data' }).click();
+    await expect(menu).toBeVisible();
+
+    await registryPage.getByRole('heading', { name: 'Admin Dashboard' }).click();
+    await expect(menu).toBeHidden();
+  });
+
+  test('a dashboard swapped in by HTMX gets its chart', async ({ registryPage, testDB }) => {
+    const data = seedAdminData(testDB);
+    await loginWithToken(registryPage, data.token);
+    const errors = [];
+    registryPage.on('pageerror', (e) => errors.push(e.message));
+    await registryPage.goto('/admin/domains');
+
+    await swapInDashboard(registryPage);
+    await swapInDashboard(registryPage);
+    expect(await registryPage.evaluate(() =>
+      Boolean(window.Chart.getChart(document.getElementById('enrollment-chart')))),
+    'the canvas now on the page has a chart').toBe(true);
+
+    let sent = 0;
+    registryPage.on('request', (r) => {
+      if (r.url().includes('/admin/dashboard/send_bulk_message')) sent += 1;
+    });
+    registryPage.on('dialog', (d) => d.accept());
+    await registryPage.getByRole('button', { name: 'Message Parents' }).click();
+    const modal = registryPage.locator('#bulk-message-modal');
+    await modal.locator('#bulk-scope').selectOption('tenant-wide');
+    await modal.locator('#bulk-subject').fill('Snow day');
+    await modal.locator('#bulk-message').fill('No class today.');
+    await modal.getByRole('button', { name: 'Send Message' }).click();
+    await registryPage.waitForLoadState('networkidle');
+    await registryPage.waitForTimeout(1000);
+
+    expect(sent, 'one message sent for one submit').toBe(1);
+    expect(errors, 'no script error').toEqual([]);
+  });
+
+  test('the buttons work after the dashboard is swapped in again', async ({ registryPage, testDB }) => {
+    await openDashboard(registryPage, testDB);
+    await swapInDashboard(registryPage);
+    await swapInDashboard(registryPage);
+
+    const modal = registryPage.locator('#bulk-message-modal');
+    await registryPage.getByRole('button', { name: 'Message Parents' }).click();
+    await expect(modal).toBeVisible();
+    await modal.locator('#bulk-subject').fill('Snow day');
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toBeHidden();
+    await expect(modal.locator('#bulk-subject')).toHaveValue('');
+
+    const menu = registryPage.locator('#export-dropdown');
+    await registryPage.getByRole('button', { name: 'Export Data' }).click();
+    await expect(menu).toBeVisible();
+    await registryPage.getByRole('heading', { name: 'Admin Dashboard' }).click();
+    await expect(menu).toBeHidden();
+  });
 });
