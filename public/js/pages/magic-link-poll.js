@@ -33,6 +33,8 @@
         fetch('/auth/magic/poll/' + hash, { credentials: 'same-origin' })
             .then(function (res) { return res.json(); })
             .then(function (data) {
+                // Polls can overlap: once one answer has stopped the polling, later ones do nothing.
+                if (intervalId === null) return;
                 var status = data.status;
                 if (status === 'verified') {
                     stopPolling();

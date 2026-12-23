@@ -130,13 +130,14 @@ test.describe('sign-in', () => {
     return { ...staff, base: tenantBase(staff.tenant) };
   }
 
-  // The page shown after asking for a link. Its polls get `seen.answer`; `seen` counts them and
-  // keeps the POSTs sent from the page.
+  // The page shown after asking for a link. Its polls get `seen.answer`, or what it resolves to;
+  // `seen` counts them and keeps the POSTs sent from the page.
   async function askForLink(page, staff, answer) {
     const seen = { answer, polls: 0, posts: [] };
     await page.route('**/auth/magic/poll/*', async (route) => {
       seen.polls++;
-      await (seen.answer === 'offline' ? route.abort() : route.fulfill(seen.answer));
+      const reply = await seen.answer;
+      await (reply === 'offline' ? route.abort() : route.fulfill(reply));
     });
     await page.goto(`${staff.base}/auth/login`);
     await page.fill('#email', staff.email);
@@ -148,6 +149,29 @@ test.describe('sign-in', () => {
     expect(seen.hash).toBeTruthy();
     return seen;
   }
+
+  // From here the page's clock moves only when told to.
+  async function stopClock(page) {
+    await page.clock.install({ time: 0 });
+    await page.clock.pauseAt(1000);
+  }
+
+  const isPoll = (request) => /\/auth\/magic\/poll\/[^/]+$/.test(request.url());
+
+  // Moves the clock to the next poll, which gets `answer`, and waits until its answer has arrived.
+  async function nextPoll(page, seen, answer) {
+    seen.answer = answer;
+    const answered = page.waitForEvent(answer === 'offline' ? 'requestfailed' : 'requestfinished', isPoll);
+    await page.clock.runFor(2000);
+    await answered;
+    await settled(page);
+  }
+
+  // Sends a request from the page and waits for its answer. By then the page has acted on every
+  // earlier answer, and the requests it made before this one have been seen.
+  const settled = (page) => page.evaluate(async () => {
+    await (await fetch('/js/confirm.js', { cache: 'no-store' })).text();
+  });
 
   test('sign-in: a verified magic link completes once', async ({ page, testDB }) => {
     // The completion is held for two more polls' time, so the page is still there to send a second.
@@ -167,24 +191,41 @@ test.describe('sign-in', () => {
     expect(seen.posts[0].postDataJSON()).toEqual({ csrf_token: token });
   });
 
+  test('sign-in: overlapping verified answers complete once', async ({ page, testDB }) => {
+    // An empty answer leaves the page in place, free to send a second completion.
+    await page.route('**/auth/magic/poll/*/complete', (route) => route.fulfill({ status: 204 }));
+    await stopClock(page);
+    const seen = await askForLink(page, newStaff(testDB));
+    const release = [];
+    for (const polls of [1, 2]) {
+      seen.answer = new Promise((resolve) => { release.push(() => resolve({ json: { status: 'verified' } })); });
+      await page.clock.runFor(2000);
+      await expect.poll(() => seen.polls).toBe(polls);
+    }
+
+    for (const answer of release) {
+      const answered = page.waitForEvent('requestfinished', isPoll);
+      answer();
+      await answered;
+      await expect.poll(() => seen.posts.length).toBeGreaterThan(0);
+      await settled(page);
+    }
+    expect(seen.posts.map((post) => new URL(post.url()).pathname))
+      .toEqual([`/auth/magic/poll/${seen.hash}/complete`]);
+  });
+
   test('sign-in: an unopened magic link completes nothing', async ({ page, testDB }) => {
     const staff = newStaff(testDB);
-    // The clock moves only when told to, one poll at a time.
-    await page.clock.install({ time: 0 });
-    await page.clock.pauseAt(1000);
+    await stopClock(page);
     for (const last of ['consumed', 'not_found']) {
       const seen = await askForLink(page, staff);
       const url = page.url();
       const answers = [{ json: { status: 'pending' } }, 'offline', { status: 500, body: 'no' }, { json: {} },
         { json: { status: last } }];
-      for (const answer of answers) {
-        seen.answer = answer;
-        const answered = page.waitForEvent(answer === 'offline' ? 'requestfailed' : 'requestfinished',
-          (request) => request.url().includes('/auth/magic/poll/'));
-        await page.clock.runFor(2000);
-        await answered;
-      }
+      for (const answer of answers) await nextPoll(page, seen, answer);
+
       await page.clock.runFor(10000);
+      await settled(page);
       expect(seen.polls, `every other answer polls again, ${last} does not`).toBe(answers.length);
       expect(seen.posts).toEqual([]);
       expect(page.url()).toBe(url);
