@@ -216,8 +216,8 @@ subtest 'a new version pre-fills every payment and policy screen from the curren
 };
 
 # An offer on Solo v1's terms, which has every policy and declines one-time
-# payment; the seeded email sending has only a refund policy and declines a
-# share of sales. Not Solo itself: its current version buys a set, which
+# payment; the seeded email sending has only refund and expiry policies and
+# declines a share of sales. Not Solo itself: its current version buys a set, which
 # offer-publishing cannot version (offer-basics sells one resource).
 my $solo = Registry::DAO::Offer->create( $db, { name => 'Solo terms' } )->draft( $db, {
     resource_id   => '00000000-0000-0000-0001-000000000001',
@@ -277,6 +277,7 @@ subtest 'choosing another offer replaces every copied term, clearing those it la
         'one-time-payment'            => { one_time => 'offered' },
         'percentage-of-sales-payment' => { percentage_of_sales => 'declined' },
         'refund-policy'               => { refund => 'none' },
+        'expiry-policy'               => { expiry => 'never' },
     } );
 };
 

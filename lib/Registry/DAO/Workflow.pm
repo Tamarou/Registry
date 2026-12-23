@@ -222,7 +222,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             per_booking_cap      => 1,
             conditions           => [ { kind => 'holder_is_offerer' } ],
             payment_plans        => [ { id => 'one_time', kind => 'one_time' } ],
-            policies             => { refund => { kind => 'none' } },
+            policies             => { refund => { kind => 'none' }, expiry => { kind => 'never' } },
             meters               => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
         } )->publish($db);
         my $entitlement = Registry::DAO::Entitlement->create( $db, {
