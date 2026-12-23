@@ -16,12 +16,12 @@ $ENV{DB_URL} = $test_db->uri;
 
 my $t = Test::Mojo->new('Registry');
 
-subtest 'landing feature icon has emoji font-family' => sub {
+subtest 'feature icon has emoji font-family' => sub {
     $t->get_ok('/css/app.css')
       ->status_is(200)
       ->content_like(
-          qr/\.landing-feature-icon[^}]*font-family[^}]*(?:Apple Color Emoji|Noto Color Emoji|emoji)[^}]*\}/s,
-          'landing-feature-icon specifies emoji font-family'
+          qr/^\.feature-icon\s*\{[^}]*font-family[^}]*(?:Apple Color Emoji|Noto Color Emoji|emoji)[^}]*\}/ms,
+          '.feature-icon specifies emoji font-family'
       );
 };
 
