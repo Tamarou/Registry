@@ -30,7 +30,7 @@ that cannot run code, so that editing can be opened to them.
   landing page, or a route-only page such as the domains page.
 - **Page source:** the Markdown that describes a page's content.
 - **Platform web component:** a named part Registry supplies, such as a program
-  list. A tenant places it in a page with a tag and sets its attributes.
+  list. A tenant places it in a page with a named block and sets its options.
 - **Tenant-built workflow:** one a tenant makes with the workflow builder.
 - **Shipped page:** the version of a page that comes with Registry.
 - **Contract:** what a page must contain, and may use, for its step to work.
@@ -95,6 +95,14 @@ Any of these makes it a failure, even if it works:
    viewing it can. A custom domain does not prevent that, because a tenant's
    public, sign-in, parent and admin pages share the one domain.
 
+**How is a platform web component written?**
+
+1. **As a named block (chosen by perigrin, 2026-12-23).** It looks like the form
+   blocks, needs no quotes or closing tag, and a page then contains no HTML at
+   all, so every piece of HTML can be refused.
+2. **As an HTML tag.** Familiar to web developers, but the checker would have to
+   tell allowed HTML from the rest.
+
 **How do we add what Markdown UI's syntax lacks?**
 
 1. **Extend the syntax (my call).** One source says everything about a field.
@@ -109,7 +117,10 @@ Any of these makes it a failure, even if it works:
 
 Wear clothes that can get messy!
 
-<program-list heading="Open for registration" location="main-studio"></program-list>
+``` program-list
+# Open for registration
+location main-studio
+```
 ````
 
 A form page, here the location form:
@@ -117,12 +128,11 @@ A form page, here the location form:
 ````markdown
 ## Add a location
 
-```markdown-ui-widget
-form location "Continue"
-  text-input name "Name" required=yes
-  select time_zone @time_zones label="Time zone" required=yes
-  text-input street_address "Street"
-  number-input capacity "Capacity" min=1
+``` form location "Continue"
+text-input name "Name" required=yes
+select time_zone @time_zones label="Time zone" required=yes
+text-input street_address "Street"
+number-input capacity "Capacity" min=1
 ```
 ````
 
@@ -132,14 +142,14 @@ There are three things beyond ordinary Markdown.
 
 `{{tenant.name}}` inserts one value. The page's contract lists the names it may
 use; an unknown name is an error on saving. A value is always inserted as text,
-never as Markdown or HTML, and works in text, link text and platform web
-component attributes. It cannot be used in a link's address.
+never as Markdown or HTML, and works in text, link text, and the heading and options of a platform web component. It cannot be used in a link's address.
 
 ### 2. Form blocks
 
-A fenced block tagged `markdown-ui-widget` holds a form or a field, in Markdown
-UI's one-line form or as JSON. The tag is Markdown UI's own, kept so its syntax
-works here unchanged. We accept their syntax for `form`, `text-input`,
+A block named `form` holds a form: its id and button text on the first line, then
+one field per line. A block named `markdown-ui-widget`, which is Markdown UI's
+own name for these, is accepted too and holds the same thing as they write it,
+including as JSON. That keeps text copied from their tools working. We accept their syntax for `form`, `text-input`,
 `button-group`, `select`, `select-multi` and `slider`. `button-group` becomes
 radio buttons. Their charts, quizzes and questions are refused with a message
 that says Registry does not support them.
@@ -171,11 +181,28 @@ Rules:
   every answer**, exactly as now. Removing `min=1` from a page does not let a
   zero through.
 
-### 3. Platform web component tags
+### 3. Platform web component blocks
 
-A platform web component is a tag with a hyphen in its name, alone on its line,
-with a blank line before and after, and nothing inside it. Any other HTML is an
-error, including comments, `<script>`, `<style>` and `<iframe>`.
+```` markdown
+``` program-list
+# Open for registration
+location main-studio
+```
+````
+
+- The word after the backticks names the platform web component.
+- A line starting with `# ` is its heading. There can be one, and it is plain
+  text. The component picks the heading level that fits the page.
+- Every other line is an option: its name, a space, then its value, which runs to
+  the end of the line. Quotes are not needed.
+- Every option can be left out unless the component says it is required. A block
+  with none is just its name.
+- An unknown name or option is an error, with the nearest known one suggested. A
+  block with no name is ordinary preformatted text.
+
+**No HTML is allowed in a page,** including comments, `<script>`, `<style>` and
+`<iframe>`. The browser still receives a real web component: the server writes the
+`<program-list>` tag.
 
 Links and images:
 
@@ -188,8 +215,8 @@ Links and images:
 Each platform web component is a Registry class that declares:
 
 - its **name** and a sentence for the editor's list;
-- its **attributes**, each with a type: text, number, yes/no, one of a fixed
-  set, or one of the tenant's records by its slug. No attribute takes HTML, an
+- its **options**, each with a type: text, number, yes/no, one of a fixed
+  set, or one of the tenant's records by its slug. No option takes HTML, an
   address, a style, or an event such as `onclick`;
 - **who may see it**, by role;
 - **how it gets its data**, through DAO methods and the request's own tenant and
@@ -199,7 +226,7 @@ Each platform web component is a Registry class that declares:
 
 Rules:
 
-- **The server puts real HTML inside the tag.** The script improves it. This
+- **The server puts real HTML inside the tag it writes.** The script improves it. This
   keeps pages working without JavaScript and lets the Claude connector read
   them.
 - **A platform web component checks the person itself,** every time. Placing an
@@ -436,7 +463,7 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 - **The parser:** every construct above, every refusal, and line numbers.
   Include Markdown UI's own examples for the form blocks we accept.
 - **Attack cases:** scripts, event attributes, `javascript:` links, HTML in
-  values, attributes and JSON, badly nested blocks, `.ep` tags such as
+  values, options and JSON, badly nested blocks, `.ep` tags such as
   `<%= 1 %>`, and very large or deeply nested input. Each is refused or shown as
   plain text.
 - **Previews:** plant a child and a payer with unmistakable names, preview every
@@ -477,9 +504,9 @@ still uses its `.ep` file.
 ## Later
 
 - **Tenants' own components,** in a sandboxed frame without `allow-same-origin`,
-  given only the attributes the tenant sets, and never on sign-in or payment
-  pages. The tag syntax leaves room: these names would carry a prefix that
-  Registry's never use.
+  given only the options the tenant sets, and never on sign-in or payment
+  pages. The block syntax leaves room: these names would carry a prefix
+  that Registry's never use.
 - A visual editor.
 - Emails.
 
