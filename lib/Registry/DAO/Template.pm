@@ -6,6 +6,7 @@ use Object::Pad;
 class Registry::DAO::Template :isa(Registry::DAO::Object) {
     use Digest::SHA qw( sha256_hex );
     use Mojo::Util   qw( decode );
+    use Registry::InlineScript;
 
     field $id :param :reader;
     field $name :param :reader;
@@ -148,6 +149,15 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
         return $template;
     }
 
+    # The slug of each tenant whose schema has a templates table. A half-made
+    # tenant has none, and boot must not stop for it.
+    my sub _tenants_with_templates ($db) {
+        require Registry::DAO::Tenant;
+        return map { $_->{slug} } grep {
+            $_->{present} && $db->query( 'SELECT to_regclass(?)', $db->dbh->quote_identifier( $_->{slug} ) . '.templates' )->array->[0]
+        } Registry::DAO::Tenant->slugs_with_schema_presence($db);
+    }
+
     # Carry registry's current templates into every tenant's copies. A copy is
     # made with registry's row, stamp included, so a copy whose content still
     # hashes to its stamp is unedited and follows registry; an edited one,
@@ -155,13 +165,10 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
     # longer has are left alone. Run after registry's own import, at boot and
     # by `registry template import registry`. Returns how many copies moved.
     sub refresh_tenant_copies ( $class, $db ) {
-        require Registry::DAO::Tenant;
         my $sha = sub ($col) {"encode(sha256(convert_to($col, 'UTF8')), 'hex')"};
         my $moved = 0;
-        for my $tenant ( Registry::DAO::Tenant->slugs_with_schema_presence($db) ) {
-            my $schema = $db->dbh->quote_identifier( $tenant->{slug} );
-            # A half-made tenant has no table to refresh, and boot must not stop for it.
-            next unless $tenant->{present} && $db->query( 'SELECT to_regclass(?)', "$schema.templates" )->array->[0];
+        for my $slug ( _tenants_with_templates($db) ) {
+            my $schema = $db->dbh->quote_identifier($slug);
             $moved += $db->query( qq{
                 UPDATE $schema.templates t
                    SET content    = r.content,
@@ -174,5 +181,30 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
             } )->rows;
         }
         return $moved;
+    }
+
+    # Every stored row, in registry and each tenant, that a deploy's import will
+    # not bring up to date: its content is not what its stamp names, it has no
+    # stamp, or no file of its name is shipped. $shipped has a key for each
+    # template file's name. Returns { schema, name, inline_script, no_file }
+    # for each, by schema then name; inline_script is 1 when the row holds
+    # something the browser policy stops. Run after refresh_tenant_copies.
+    sub edited_rows ( $class, $db, $shipped ) {
+        my @edited;
+        for my $slug ( sort 'registry', _tenants_with_templates($db) ) {
+            my $schema = $db->dbh->quote_identifier($slug);
+            my $rows   = $db->query( "SELECT name, content, metadata->>'imported_sha256' AS stamp FROM $schema.templates" )->hashes;
+            for my $row ( sort { $a->{name} cmp $b->{name} } @$rows ) {
+                my $no_file = $shipped->{ $row->{name} } ? 0 : 1;
+                next if !$no_file && ( $row->{stamp} // '' ) eq _sha( $row->{content} );
+                push @edited, {
+                    schema        => $slug,
+                    name          => $row->{name},
+                    inline_script => Registry::InlineScript::find( $row->{content} ) ? 1 : 0,
+                    no_file       => $no_file,
+                };
+            }
+        }
+        return @edited;
     }
 }

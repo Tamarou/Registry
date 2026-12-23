@@ -261,6 +261,29 @@ templates into that tenant. Do not run a bare `./registry template import
 <tenant>` for this: it imports every file and overwrites each of the tenant's
 unstamped copies that differs from its file, edits included.
 
+Step 3 then prints one `edited template:` line for each stored row that a
+deploy will not update, in `registry` or in a tenant. The row was edited, has
+no import stamp, or has no template file any more:
+
+```
+edited template: example_tenant location-management/list-or-create
+edited template: example_tenant tenant-signup/users (has an inline script)
+edited template: example_tenant old-workflow/old-step (no template file)
+```
+
+No such line means every stored row is up to date. A line can end with either
+mark, or both:
+
+- `(has an inline script)`: the row's text holds a script, an event attribute
+  such as `onclick`, or something else that a browser stops once the page
+  policy refuses inline scripts. It would stop working without an error on the
+  page. Before that policy deploys, carry the row over by hand: put the
+  template file's current text in the row, with the tenant's own changes made
+  again and no inline script.
+- `(no template file)`: `templates/` no longer has a file of that name, so
+  nothing will ever update the row. Confirm that nothing renders it (no
+  workflow step or page names it), then leave it or delete it.
+
 The boot log shows the outcome:
 
 ```
