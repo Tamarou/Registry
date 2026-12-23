@@ -38,56 +38,61 @@
             <input type="hidden" name="admin_user_type" value="admin">
         </section>
 
-        <section class="team-members-section">
+        %# The next index is the highest one rendered plus one, which a gap in the rows does not change.
+        % my $team_members = stash('team_members') // [];
+        <section class="team-members-section" data-repeat data-next-index="<%= $#$team_members + 1 %>">
             <h3>Additional Team Members <span class="optional">(Optional)</span></h3>
             <p>Invite additional team members to your organization. They'll receive email invitations to set up their accounts.</p>
 
-            <div id="team-members-list">
-            % my $team_members = stash('team_members') // [];
-            % for my $i (0 .. $#$team_members) {
-                % my $member = $team_members->[$i];
-                <div class="team-member-card" data-member-index="<%= $i %>">
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label for="member_name_<%= $i %>">Full Name</label>
-                            <input type="text" id="member_name_<%= $i %>" 
-                                   name="team_members[<%= $i %>][name]"
-                                   value="<%= $member->{name} // '' %>"
-                                   placeholder="Team member name">
-                        </div>
-                        
-                        <div class="form-field">
-                            <label for="member_email_<%= $i %>">Email Address</label>
-                            <input type="email" id="member_email_<%= $i %>" 
-                                   name="team_members[<%= $i %>][email]"
-                                   value="<%= $member->{email} // '' %>"
-                                   placeholder="email@example.com">
-                        </div>
+            %# One member's row: rendered here for each member stored, and in the template for the ones added.
+            % my $row = begin
+            % my ($index, $member) = @_;
+            <div class="team-member-card" data-row-item>
+                <div class="form-row">
+                    <div class="form-field">
+                        <label for="member_name_<%= $index %>">Full Name</label>
+                        <input type="text" id="member_name_<%= $index %>"
+                               name="team_members[<%= $index %>][name]"
+                               value="<%= $member->{name} // '' %>"
+                               placeholder="Team member name">
                     </div>
-                    
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label for="member_role_<%= $i %>">Role</label>
-                            <select id="member_role_<%= $i %>" name="team_members[<%= $i %>][user_type]">
-                                <option value="staff" <%= $member->{user_type} eq 'staff' ? 'selected' : '' %>>
-                                    Staff - Basic access to manage programs and students
-                                </option>
-                                <option value="admin" <%= $member->{user_type} eq 'admin' ? 'selected' : '' %>>
-                                    Administrator - Full access to all features
-                                </option>
-                            </select>
-                        </div>
-                        
-                        <div class="form-actions">
-                            <button type="button" class="remove-member-btn" 
-                                    onclick="removeMember(<%= $i %>)">Remove</button>
-                        </div>
+
+                    <div class="form-field">
+                        <label for="member_email_<%= $index %>">Email Address</label>
+                        <input type="email" id="member_email_<%= $index %>"
+                               name="team_members[<%= $index %>][email]"
+                               value="<%= $member->{email} // '' %>"
+                               placeholder="email@example.com">
                     </div>
                 </div>
+
+                <div class="form-row">
+                    <div class="form-field">
+                        <label for="member_role_<%= $index %>">Role</label>
+                        <select id="member_role_<%= $index %>" name="team_members[<%= $index %>][user_type]">
+                            <option value="staff" <%= ($member->{user_type} // 'staff') eq 'staff' ? 'selected' : '' %>>
+                                Staff - Basic access to manage programs and students
+                            </option>
+                            <option value="admin" <%= ($member->{user_type} // 'staff') eq 'admin' ? 'selected' : '' %>>
+                                Administrator - Full access to all features
+                            </option>
+                        </select>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" class="remove-member-btn" data-remove-row>Remove</button>
+                    </div>
+                </div>
+            </div>
+            % end
+            <div id="team-members-list" data-rows>
+            % for my $i (0 .. $#$team_members) {
+                <%= $row->($i, $team_members->[$i]) %>
             % }
-        </div>
+            </div>
+            <template data-row><%= $row->('__INDEX__', {}) %></template>
         
-        <button type="button" id="add-member-btn" class="secondary-btn">
+        <button type="button" id="add-member-btn" data-add-row class="secondary-btn">
             + Add Team Member
         </button>
     </section>
@@ -98,59 +103,4 @@
 </form>
 </section>
 
-<script>
-let memberIndex = <%= scalar(@{stash('team_members') // []}) %>;
-
-document.getElementById('add-member-btn').addEventListener('click', function() {
-    const container = document.getElementById('team-members-list');
-    const memberCard = document.createElement('div');
-    memberCard.className = 'team-member-card';
-    memberCard.setAttribute('data-member-index', memberIndex);
-    
-    memberCard.innerHTML = `
-        <div class="form-row">
-            <div class="form-field">
-                <label for="member_name_${memberIndex}">Full Name</label>
-                <input type="text" id="member_name_${memberIndex}" 
-                       name="team_members[${memberIndex}][name]"
-                       placeholder="Team member name">
-            </div>
-            
-            <div class="form-field">
-                <label for="member_email_${memberIndex}">Email Address</label>
-                <input type="email" id="member_email_${memberIndex}" 
-                       name="team_members[${memberIndex}][email]"
-                       placeholder="email@example.com">
-            </div>
-        </div>
-        
-        <div class="form-row">
-            <div class="form-field">
-                <label for="member_role_${memberIndex}">Role</label>
-                <select id="member_role_${memberIndex}" name="team_members[${memberIndex}][user_type]">
-                    <option value="staff">Staff - Basic access to manage programs and students</option>
-                    <option value="admin">Administrator - Full access to all features</option>
-                </select>
-            </div>
-            
-            <div class="form-actions">
-                <button type="button" class="remove-member-btn" 
-                        onclick="removeMember(${memberIndex})">Remove</button>
-            </div>
-        </div>
-    `;
-    
-    container.appendChild(memberCard);
-    memberIndex++;
-});
-
-function removeMember(index) {
-    const memberCard = document.querySelector(`[data-member-index="${index}"]`);
-    if (memberCard) {
-        memberCard.remove();
-    }
-}
-
-// Form submits normally via its action and method attributes
-</script>
-
+<script src="<%= static_url %>/js/pages/repeat-rows.js"></script>
