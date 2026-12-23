@@ -8,9 +8,12 @@ use Registry::DAO::Workflow;
 use Registry::DAO::Tenant;
 use Carp qw(croak);
 
-    method process ( $db, $, $run = undef ) {
+    method process ( $db, $form_data, $run = undef ) {
         $run //= do { my ($w) = $self->workflow($db); $w->latest_run($db) };
-        my $data       = $run->data;
+
+        # The review page may change the name and slug, the answers refused here for being taken.
+        my $data = { $run->data->%* };
+        length( $form_data->{$_} // '' ) and $data->{$_} = $form_data->{$_} for qw( name slug );
 
         # Validate required fields
         croak "Missing required field: name" unless $data->{name};
@@ -36,6 +39,15 @@ use Carp qw(croak);
         # no workflow.
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $author = $db->query('SELECT current_schema()')->array->[0];
+
+        # A tenant's row under a slug Registry ships would run on the tenant's
+        # own right and render the shipped pages, whether or not its plan
+        # grants them (#569).
+        return { stay => 1, errors => ["$data->{slug} is a slug Registry already uses. Choose another slug."] }
+          if $author ne 'registry' && Registry::DAO::Workflow->shipped_slug( $db, $data->{slug} );
+        my @taken = grep { Registry::DAO::Workflow->find( $db, { $_ => $data->{$_} } ) } qw( name slug );
+        return { stay => 1, errors => [ map { "A workflow with the $_ $data->{$_} already exists. Choose another $_." } @taken ] }
+          if @taken;
 
         # Create the new workflow
         my $new_workflow = Registry::DAO::Workflow->create(

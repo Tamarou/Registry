@@ -133,6 +133,11 @@ takes one on the new version. It is data, not code.
 A written workflow gets the roles of `workflow-creation` itself (admin and
 staff), and it cannot be marked public.
 
+A tenant cannot write a workflow under a slug Registry ships, whether the slug
+has a platform workflow or only `<slug>/...` templates. Workflow Builder refuses
+it and asks for another slug. Otherwise the tenant's row, run on its own right,
+would render shipped pages its plan does not include (#569).
+
 The storefront (section 3) is the first of its two workflows that is present,
 enabled and passes `can_run`.
 
@@ -201,9 +206,10 @@ order. The gate asks the questions in this order, and the first "no" decides.
    `Registry::Guard::%PAGE_AUTHORITY`, and declares it on its template's first
    line (`% page_requires('operator')`). A visitor failing the guard of any
    `<slug>/...` page gets **403** (reason `authority`), whoever authored the
-   tenant's row and whatever classes it names. A tenant admin who authors a
-   `tenant-signup` row through `workflow-creation` is refused this way (#566);
-   the public mark does not bypass it.
+   tenant's row and whatever classes it names. `workflow-creation` refuses a
+   tenant the slug in the first place (section 2), and a tenant's
+   `tenant-signup` row that exists anyway is refused this way (#566); the
+   public mark does not bypass it.
 
 A landing page (`<slug>/index`) renders with no run, from its first step's
 `landing_data`, which is told who is asking. A page whose authority is not the

@@ -11,7 +11,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows tenant_authored_row );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -96,15 +96,9 @@ subtest 'fragment flag does not leak' => sub {
     full_page_ok( get_page( $other->{path} ), $other, 'then another page, plain' );
 };
 
-# Authors a workflow in the tenant's own schema through the shipped workflow-creation workflow.
+# A tenant-authored row in the tenant's own schema, written directly: workflow-creation refuses a shipped slug.
 sub author ( $wf_slug, @steps ) {
-    my ($wc) = Registry::DAO::Workflow->find( $tdb, { slug => 'workflow-creation' } );
-    my $p    = Registry::WorkflowProcessor->new( dao => $dao->connect_schema($slug) );
-    my $run  = $p->new_run( $wc, { name => "Mine $wf_slug", slug => $wf_slug, description => 'authored by the tenant',
-        steps => [ map { { slug => $_->[0], class => $_->[1] } } @steps ] } );
-    $p->process_workflow_run_step( $run, $wc->get_step( $tdb, { slug => $_ } ), {} ) for qw( landing info complete );
-    my ($authored) = Registry::DAO::Workflow->find( $tdb, { slug => $wf_slug } );
-    return $authored;
+    return tenant_authored_row( $tdb, $wf_slug, map { { slug => $_->[0], class => $_->[1] } } @steps );
 }
 
 subtest 'fragments keep page authority' => sub {
