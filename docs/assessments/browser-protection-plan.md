@@ -3,7 +3,13 @@
 
 # Assessment minute: the browser protection plan
 
-**Status:** in session.
+**Recommendation: accept.** Converged in round 5, at `cce395f5`. No blocking finding is held, none was raised in round 5 and none was promoted.
+
+## The three axes
+
+1. **Codebase:** aligned. Every inline script and event attribute in the templates belongs to a task, and every existing test found to depend on moved code is named.
+2. **Architecture:** aligned. It changes ADR 001's script policy in the direction that ADR calls long term, and conflicts with no other decision found.
+3. **Direction:** aligned. It is live before tenants can save pages, which the approved design requires.
 
 | | |
 |---|---|
@@ -20,7 +26,8 @@
 | architecture, security and direction lens | D, DN, DO | 1 to 3 |
 | fresh reader | F, FN | 2, 3 |
 | second fresh reader | G, GN | 3, 4 |
-| third fresh reader | H | 4 |
+| third fresh reader | H, HN | 4, 5 |
+| closing fresh reader | J | 5 |
 
 Round 1 read `0f6ce512`. Both recommended **modify**. Round 2 read `fd98e4f0`: codebase **modify**
 (CN1), direction **accept**, fresh reader **modify** (F1). Nobody promoted a
@@ -30,7 +37,10 @@ Blocking findings by round: 8, 2, 2. The later four are all tests the plan
 missed or could not run as written; none concerns the direction. Round 4 read
 `b67396e9`: codebase and second fresh reader **accept**; third fresh reader,
 asked to look for unnamed tests in every task, **modify** (H1). The direction
-lens and first fresh reader hold nothing and were not resumed.
+lens and first fresh reader hold nothing and were not resumed. Round 5 read
+`cce395f5`: third and closing fresh readers **accept**. The codebase lens and the
+second fresh reader had accepted in round 4 and were not resumed, so they did not
+read the one-paragraph change to Task 1.
 
 ## Ledger
 
@@ -76,5 +86,10 @@ lens and first fresh reader hold nothing and were not resumed.
 | G2 | residual | Pull request 2 | as C12 and F5; consider shipping the new script files in pull request 1. Rows carried over by hand must not name files that are not shipped yet | carried |
 | G3 | residual | Task 5 | as C11 and F3: use `accept_solo` | carried |
 | G5 | residual | Task 4 | return an explicit argument before calling `_host_tenant`, or it recurses on a custom domain | carried |
-| H1 | blocking | Task 1 | `t/unit/no-utility-classes.t` would fail once the component is built from elements, unnamed until Task 2 | answered in the plan, awaiting release |
+| H1 | blocking | Task 1 | `t/unit/no-utility-classes.t` would fail once the component is built from elements, unnamed until Task 2 | released in round 5 at `cce395f5` |
 | GN1, CP1 | residual | Task 8 | the render helper needs a real run, a dummy publishable key, the app's address on the controller, and the app's own `Content-Security-Policy` on the served page | carried to refinement |
+| HN1 | residual | Task 1 | the class checker should read only the component's stylesheet, or a selector in its code would count as a definition | carried to refinement |
+| J1 | residual | Task 4 | as C7: send real requests, or set the URL's host too | carried |
+| J2 | residual | Task 3 | say where the app records which handlers went through the helper | carried |
+| J3 | residual | Task 2 | `utf8-encoding.t` has two harmless uses of `outcome-form`, not one | carried |
+| J4 | residual | Task 10 | the dashboard script should run at once, as Task 9 says of its scripts, so a swapped-in page gets its chart | carried |
