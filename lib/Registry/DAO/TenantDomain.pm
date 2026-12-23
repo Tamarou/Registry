@@ -5,6 +5,7 @@ use Object::Pad;
 
 class Registry::DAO::TenantDomain :isa(Registry::DAO::Object) {
     use Carp qw(croak);
+    use Registry::Utility::BaseDomain qw(base_domains);
 
     field $id :param :reader;
     field $tenant_id :param :reader;
@@ -41,8 +42,11 @@ class Registry::DAO::TenantDomain :isa(Registry::DAO::Object) {
             unless $domain =~ /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\z/i;
         return 'Cannot use IP addresses' if $domain =~ /\A\d+\.\d+\.\d+\.\d+\z/;
         return 'Cannot use localhost' if $domain =~ /\blocalhost\b/i;
-        return 'Subdomains of tinyartempire.com are managed automatically'
-            if $domain =~ /\.tinyartempire\.com\z/i;
+        for my $base ( base_domains() ) {
+            return "$base is the platform's own domain" if lc $domain eq $base;
+            return "Subdomains of $base are managed automatically"
+                if $domain =~ /\.\Q$base\E\z/i;
+        }
         return undef;  # valid
     }
 

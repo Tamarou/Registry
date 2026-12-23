@@ -48,7 +48,13 @@ sub session_cookie ( $t, %session ) {
 
 sub set_cookie ($t) { $t->tx->res->headers->header('Set-Cookie') }
 
-subtest 'static files set no cookie' => sub {
+# A tenant's host, and the platform's own address: the tenant helper reads the
+# session only on the second, to see who is asking for another tenant.
+sub on_each_host ( $name, $code ) {
+    subtest "$name, on $_" => sub { $code->( Host => $_ ) } for $H{Host}, 'localhost';
+}
+
+on_each_host 'static files set no cookie' => sub (%H) {
     my $t = client();
     my @sessions = (
         [ 'no cookie'            => undef ],
@@ -96,7 +102,7 @@ sub marks ($t) {
     return sub { $marked };
 }
 
-subtest 'a backslash path is not sessionless' => sub {
+on_each_host 'a backslash path is not sessionless' => sub (%H) {
     # Mojolicious::Static refuses a path holding a backslash even when a file answers to it,
     # so the request reaches the routes, which read the session.
     my $t      = client();
@@ -110,7 +116,7 @@ subtest 'a backslash path is not sessionless' => sub {
     ok defined set_cookie($t), 'and its session was read and written back';
 };
 
-subtest 'the static prefix is honoured' => sub {
+on_each_host 'the static prefix is honoured' => sub (%H) {
     my $t      = client();
     my $marked = marks($t);
     $t->app->static->prefix('/static');
@@ -122,7 +128,7 @@ subtest 'the static prefix is honoured' => sub {
     is $marked->(), 0, 'so it is not marked sessionless';
 };
 
-subtest 'a write to a static path is not sessionless' => sub {
+on_each_host 'a write to a static path is not sessionless' => sub (%H) {
     my $t      = client();
     my $marked = marks($t);
     $t->post_ok( '/favicon.svg' => \%H )->status_is( 403, 'a tokenless POST is refused' )

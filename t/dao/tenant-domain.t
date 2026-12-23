@@ -12,6 +12,7 @@ use Test::Registry::Fixtures;
 
 use Registry::DAO::TenantDomain;
 use Registry::DAO::Tenant;
+use Registry::Utility::BaseDomain;
 
 my $tdb = Test::Registry::DB->new;
 my $dao = $tdb->db;
@@ -214,6 +215,24 @@ subtest 'domain format validation' => sub {
     for my $d (@invalid) {
         my $err = Registry::DAO::TenantDomain->validate_domain($d);
         ok($err, "invalid domain rejected: $d");
+    }
+};
+
+subtest 'a platform base domain cannot be added' => sub {
+    my $error_for = sub ($domain) { Registry::DAO::TenantDomain->validate_domain($domain) };
+
+    for my $configured ( undef, 'tinyartempire.com, Second-Platform.example' ) {
+        local $ENV{REGISTRY_BASE_DOMAINS} = $configured;
+        delete $ENV{REGISTRY_BASE_DOMAINS} unless defined $configured;
+
+        for my $base ( Registry::Utility::BaseDomain::base_domains() ) {
+            ok $error_for->($_), "refused: $_"
+                for $base, uc $base, "www.$base", "WWW.\u$base", "dance.$base", "a.b.$base";
+        }
+        is $error_for->('dance.tinyartempire.com'),
+            'Subdomains of tinyartempire.com are managed automatically', 'a subdomain keeps its message';
+        is $error_for->("not$_"), undef, "allowed: not$_, which only ends the same way"
+            for grep { /\./ } Registry::Utility::BaseDomain::base_domains();
     }
 };
 

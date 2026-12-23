@@ -77,8 +77,7 @@ subtest 'Redirect loop is prevented when host already matches canonical' => sub 
 
 subtest 'Custom domain resolves to correct tenant' => sub {
     # Insert a verified domain for the dance_stars tenant.
-    # The domain uses a www. prefix so _extract_tenant_from_subdomain returns
-    # nothing and the custom domain lookup runs.
+    # It is under no platform base domain, so _host_tenant looks it up.
     # Once the lookup resolves dance_stars (which has canonical_domain set),
     # a request on www.dance-stars.com triggers the canonical redirect to
     # dance-stars.com, confirming the correct tenant was resolved.
