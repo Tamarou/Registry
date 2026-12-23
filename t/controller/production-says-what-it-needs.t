@@ -24,6 +24,8 @@ my %RELAY = (
 
 # Boot an app and return the structured lines it wrote while starting up.
 sub boot_lines ( %env ) {
+    %env = ( SERVICE_TYPE => undef, %env );    # unset boots as the web service
+
     # Saved and restored by hand, not with `local`. `local $ENV{$_} = ... for ...`
     # is a statement-modifier loop, so each localisation unwinds at the end of
     # that statement and nothing persists into the call below -- which made the
@@ -173,6 +175,44 @@ subtest 'production output never contains the connect secret value' => sub {
     my $all = join "\n", map { $_->{message} // '' } @$lines;
     unlike $all, qr/whsec_connect_do_not_echo_me/, 'the secret itself is not in the log';
     like $all, qr/STRIPE_CONNECT_WEBHOOK_SECRET=set/, 'only that it is set';
+};
+
+# The worker drains queued jobs: it answers no webhook and serves no request, so
+# asking it for their settings was three false errors on every boot.
+subtest 'the worker is asked only for what it uses' => sub {
+    my %worker = (
+        SERVICE_TYPE                  => 'worker',
+        BASE_URL                      => 'https://example.test',
+        STRIPE_SECRET_KEY             => 'sk_test_boot',
+        STRIPE_WEBHOOK_SECRET         => undef,
+        STRIPE_CONNECT_WEBHOOK_SECRET => undef,
+        LOG_LEVEL                     => undef,
+    );
+    my $errors = sub ($lines) {
+        [ map { $_->{message} // '' } grep { ( $_->{level} // '' ) eq 'error' } @$lines ];
+    };
+
+    my $lines = boot_lines( %worker, %RELAY );
+    is_deeply $errors->($lines), [], 'configured as render.yaml has it, nothing is missing';
+    my ($config) = grep { ( $_->{message} // '' ) =~ /effective configuration/ } @$lines;
+    like $config->{message}, qr/STRIPE_SECRET_KEY=set/, 'it still states what it runs with';
+    unlike $config->{message}, qr/WEBHOOK_SECRET|LOG_LEVEL/, 'and leaves out what it does not use';
+
+    my $unmailed = $errors->( boot_lines( %worker, map { $_ => undef } keys %RELAY ) );
+    is scalar @$unmailed, scalar keys %RELAY, 'the mail relay it sends through is still asked for';
+};
+
+subtest 'the web service is asked for all of it' => sub {
+    my $all = join "\n", map { $_->{message} // '' }
+        grep { ( $_->{level} // '' ) eq 'error' }
+        @{ boot_lines(
+            SERVICE_TYPE                  => 'web',
+            STRIPE_WEBHOOK_SECRET         => undef,
+            STRIPE_CONNECT_WEBHOOK_SECRET => undef,
+            LOG_LEVEL                     => undef,
+        ) };
+    like $all, qr/^\Q$_\E is not set/m, "$_ is named"
+        for qw( STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET LOG_LEVEL );
 };
 
 done_testing;
