@@ -4,7 +4,7 @@
 
 **Goal:** A script or event attribute written into a Registry page does not run, and acting as another tenant is not honoured on a tenant's address.
 
-**Architecture:** This is step 1 of 8 in the Markdown pages design, and useful without the rest. Every inline script and event attribute moves into files under `public/js/`, with page data passed in `data-*` attributes; then the script policy drops `'unsafe-inline'`. Separately, the page-authority check covers every template handler, and acting as another tenant works only on the platform's own address. Two pull requests, the second after the first has deployed.
+**Architecture:** This is step 1 of 9 in the Markdown pages design, and useful without the rest. Every inline script and event attribute moves into files under `public/js/`, with page data passed in `data-*` attributes; then the script policy drops `'unsafe-inline'`. Separately, the page-authority check covers every template handler, and acting as another tenant works only on the platform's own address. Two pull requests, the second after the first has deployed.
 
 **Tech Stack:** Perl 5.42, Object::Pad, Mojolicious, HTMX 2, plain browser JavaScript, `prove`, Playwright.
 
@@ -14,18 +14,19 @@
 
 ## Where this sits
 
-The design is eight separate pieces of work. Each gets its own plan, written when the one before has landed, because each settles names the next depends on:
+The design is nine separate pieces of work. Each gets its own plan, written when the one before has landed, because each settles names the next depends on:
 
 1. **Browser protection (this plan)**
 2. Parser and checker
 3. Rendering, contracts and storage, proven on two pages
 4. The page editor
 5. Photos
-6. Workflows tenants build
-7. Converting the remaining pages
-8. Stop running `.ep` from the database
+6. A tenant's own styles
+7. Workflows tenants build
+8. Converting the remaining pages
+9. Stop running `.ep` from the database
 
-#576 starts after 8.
+#576 starts after 9.
 
 ## What this does not stop
 
