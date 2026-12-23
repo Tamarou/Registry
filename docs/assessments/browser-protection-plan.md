@@ -62,7 +62,7 @@ read the one-paragraph change to Task 1.
 | C12, D5 | residual | Pull request 2 | the scripts come from a separate static site, so a page can briefly name a file that is not there yet. Check the static address after merging | carried |
 | C13 | residual | Task 11 | the policy fixture must also cover contexts a spec makes itself | carried |
 | D6 | residual | Task 6 | a crafted name can run script on the people page today; do `confirm.js` and that form first, in pull request 1 | carried |
-| D7 | residual | Task 4 | a pending or failed custom domain counts as the platform's address | carried |
+| D7 | residual | Task 4 | a pending or failed custom domain counts as the platform's address | settled at refinement by the plan's author: switching is refused on any host a tenant has claimed, whatever the row's status, except the platform's own base domains, which are always the platform's (chain review, A1) |
 | D8 | residual | Task 11 | amend ADR 001 with a dated section; do not rewrite its reasons | carried |
 | D9 | residual | Task 2 | record perigrin's agreement to delete `form-builder`, and correct the design's line | perigrin agreed, 2026-12-23 |
 | CN1, DN1 | blocking; the direction lens stood aside, knowing of no page that uses such a row | Task 5 | a row whose template file was deleted would not be listed, so the log could say "none" wrongly | released in round 3 at `e51262ca` |
