@@ -116,6 +116,7 @@ my @CHANGES = qw(
     remove-old-layout-rows
     program-creation-admin-only
     tenant-message-reach
+    remove-leftover-template-rows
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
