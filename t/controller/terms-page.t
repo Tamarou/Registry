@@ -68,7 +68,7 @@ subtest 'terms page states the final terms' => sub {
     is Registry::Terms::VERSION, '2026-12-05', 'the terms in force are the version effective 2026-12-05';
     $t->get_ok('/terms')->status_is(200)
       ->element_exists( q{[data-terms-version="2026-12-05"]}, 'the page carries that version marker' )
-      ->element_exists_not( '.notification.warning', 'no DRAFT banner' );
+      ->element_exists_not( '.alert, [role="alert"]', 'no DRAFT banner' );
     my $text = $t->tx->res->dom->at('article')->all_text =~ s/\s+/ /gr;
     unlike $text, qr/\bDRAFT\b/, 'the page does not call itself a draft';
     like $text, qr/Tamarou LLC/,                 'it names the operator';
