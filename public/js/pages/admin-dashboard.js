@@ -1,10 +1,14 @@
 // ABOUTME: The admin dashboard's behaviour: the enrollment chart, the bulk message form, the export menu,
 // ABOUTME: the five-minute refresh and the feedback on the publish controls.
 (function () {
+    // Shared by every load of this file on the page.
+    const page = window.adminDashboard || (window.adminDashboard = { listening: false, chartRequests: 0 });
+
     // Each load of this file finds a new canvas: on a full page, or in a dashboard HTMX swapped in.
     function initializeChart() {
         const canvas = document.getElementById('enrollment-chart');
-        if (!canvas) { return; }
+        // The chart library may not have loaded; the rest of the page works without it.
+        if (!canvas || !window.Chart) { return; }
 
         new Chart(canvas.getContext('2d'), {
             type: 'line',
@@ -34,12 +38,15 @@
     }
 
     function updateChart(period) {
+        if (!window.Chart) { return; }
+        // Answers can arrive out of order: only the one to the latest request is drawn.
+        const request = ++page.chartRequests;
         fetch(`/admin/dashboard/enrollment_trends?period=${period}`)
             .then(response => response.json())
             .then(data => {
                 const canvas = document.getElementById('enrollment-chart');
                 const chart = canvas && Chart.getChart(canvas);
-                if (!chart) { return; }
+                if (!chart || request !== page.chartRequests) { return; }
                 chart.data.labels = data.labels;
                 chart.data.datasets[0].data = data.data;
                 chart.update();
@@ -51,11 +58,14 @@
 
     // HTMX can load this file again on the same page. Everything below is set up once, on the
     // document, and looks its elements up when it runs, since a swap replaces them.
-    if (window.adminDashboardListening) { return; }
-    window.adminDashboardListening = true;
+    if (page.listening) { return; }
+    page.listening = true;
 
+    // Also runs after a send is answered, by when the dashboard may have been swapped out.
     function closeBulkMessageModal() {
-        document.getElementById('bulk-message-modal').classList.add('hidden');
+        const modal = document.getElementById('bulk-message-modal');
+        if (!modal) { return; }
+        modal.classList.add('hidden');
         document.getElementById('bulk-message-form').reset();
     }
 
