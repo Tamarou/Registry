@@ -24,15 +24,39 @@ Browser → dance-stars.com (CNAME) → Render edge (TLS termination)
 The existing `tenant` helper in `lib/Registry.pm` resolves tenants in order:
 
 1. Explicit param passed to helper
-2. `X-As-Tenant` request header
-3. `as-tenant` cookie
-4. Subdomain extraction (`_extract_tenant_from_subdomain`)
-5. **Custom domain lookup** ← NEW (query `tenant_domains` by `Host` header)
-6. Fallback to `registry`
+2. `X-As-Tenant` request header, only on the platform's own address
+3. `as-tenant` cookie, only on the platform's own address
+4. The tenant the host names (`_host_tenant`): a subdomain of a platform base
+   domain, or a verified custom domain in `tenant_domains`
+5. Fallback to `registry`
 
-Custom domain lookup is a database query on every request where steps 1–4
-return nothing. An index on `tenant_domains.domain` keeps this sub-millisecond.
-Optimize with caching later if needed.
+The host is worked out first, because it decides whether steps 2 and 3 are read
+at all. Its case, its port and a final dot make no difference. The custom domain
+lookup is one database query per request, made only when the host is neither a
+platform base domain nor a subdomain of one. An index on `tenant_domains.domain`
+keeps this sub-millisecond.
+
+#### Acting as another tenant
+
+An operator can act as any tenant, so a script on one tenant's page must not be
+able to ask for another. The header and the cookie therefore work only on
+the platform's own address, which is a host that names no tenant, or names
+`registry`:
+
+| Host | Header and cookie |
+|---|---|
+| A platform base domain (`REGISTRY_BASE_DOMAINS`), or `www.` and one, whatever rows `tenant_domains` holds | Read |
+| `registry.<base domain>`, or a custom domain of `registry`, verified or not | Read |
+| A host with no row in `tenant_domains`, not under a base domain | Read |
+| A tenant's subdomain | Ignored |
+| A tenant's verified custom domain | Ignored |
+| A tenant's `pending` or `failed` custom domain | Ignored, though the host still resolves to `registry` |
+| Any custom domain, when the lookup fails | Ignored, and the host resolves to `registry` |
+
+An operator who acts as a tenant with a canonical domain is redirected to that
+domain (see "Redirect Behavior"). Acting as a tenant stops applying there: the
+host names the tenant, so the header and cookie are ignored, and the operator's
+session belongs to the platform's address and does not follow.
 
 ### Canonical Domain
 
@@ -134,8 +158,9 @@ All calls go to `https://api.render.com/v1/services/{serviceId}/custom-domains/`
 
 When a tenant admin enters a new domain:
 
-1. Validate domain format (basic syntax check, no IP addresses, no
-   `tinyartempire.com` subdomains)
+1. Validate domain format (basic syntax check, no IP addresses, and no platform
+   base domain: every domain in `REGISTRY_BASE_DOMAINS` is refused, itself and
+   any name under it)
 2. Check uniqueness in `tenant_domains` table
 3. `POST /custom-domains` with `{ "name": "dance-stars.com" }`
 4. Store the returned `id` as `render_domain_id`
@@ -233,16 +258,15 @@ All routes require `admin` role via `require_role`.
 
 ### Changes to `lib/Registry.pm`
 
-**Tenant resolution** (add between step 4 and 5):
+**Tenant resolution** (step 4 of the chain):
 
 ```perl
-# After _extract_tenant_from_subdomain returns undef or 'registry':
-# Check tenant_domains table for a custom domain match
-my $host = $c->req->url->to_abs->host;
-my $tenant_domain = Registry::DAO::TenantDomain->find_by_domain($db, $host);
-if ($tenant_domain && $tenant_domain->status eq 'verified') {
-    $tenant_slug = $tenant_domain->tenant_slug;
-}
+# In _host_tenant, when $host is neither a base domain nor a subdomain of one:
+my $domain = Registry::DAO::TenantDomain->find_by_domain( $db, $host )
+    or return ( undef, 'none' );
+my $slug = Registry::DAO::Tenant->find( $db, { id => $domain->tenant_id } )->slug;
+return ( $slug, 'domain' ) if $domain->status eq 'verified';
+return ( undef, $slug eq 'registry' ? 'none' : 'unverified' );
 ```
 
 **Canonical domain redirect** (new `before_dispatch` hook, after tenant
@@ -334,7 +358,9 @@ will need to re-register them."
 | Scenario | Behavior |
 |----------|----------|
 | Domain already registered to another tenant | "This domain is already in use." |
-| Domain is a `tinyartempire.com` subdomain | "Subdomains of tinyartempire.com are managed automatically." |
+| Domain is a platform base domain (`REGISTRY_BASE_DOMAINS`) | "`<base domain>` is the platform's own domain" |
+| Domain is any name under a platform base domain, `www.` included | "Subdomains of `<base domain>` are managed automatically" |
+| Domain contains `localhost` | "Cannot use localhost" |
 | Invalid domain format | "Please enter a valid domain name." |
 | Render API error on add | "Unable to register domain. Please try again." + log error |
 | Render API error on verify | "Verification check failed. Please try again." + log error |

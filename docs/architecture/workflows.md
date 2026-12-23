@@ -145,7 +145,10 @@ started (a step URL, or a GET that resumes the visitor's own run) is not
 refused for the allowance its own start spent; every other refusal still
 applies to it. The tenant is the one the request resolves to (`$c->tenant`),
 so a form `__tenant_slug`, an `X-As-Tenant` header or an `as-tenant` cookie
-naming another tenant borrows nothing. A lookup that errors refuses and is
+naming another tenant borrows nothing. The header and cookie work only on
+the platform's own address: a host that names no tenant, or names `registry`.
+On a tenant's subdomain or custom domain, verified or not, they are ignored
+(`docs/specs/custom-domains.md`, "Acting as another tenant"). A lookup that errors refuses and is
 logged: the gate fails closed. The platform tenant `registry` passes the same
 way, by holding its own run rights and resources, never by a slug check.
 `t/security/workflow-run-requires-entitlement.t` and

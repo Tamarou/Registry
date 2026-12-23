@@ -44,7 +44,7 @@ subtest 'hyphens still become underscores' => sub {
     ok schema_exists('hyphen_co'), 'and the schema matches the stored slug';
 };
 
-# Every routing path already assumes lowercase: _extract_tenant_from_subdomain
+# Every routing path already assumes lowercase: _host_tenant
 # lowercases the Host header, and the tenant helper's own regex is
 # /\A[a-z][a-z0-9_]{0,62}\z/. A mixed-case tenant could never have been reached
 # even if clone_schema had managed to build it.
