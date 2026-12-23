@@ -211,17 +211,26 @@ test.describe('messages', () => {
     expect(errors).toEqual([]);
   });
 
-  // Sends the family's parent a new unread message and opens the inbox on it; returns its card,
-  // the request its button and link send, and what the server has stored.
-  async function unreadMessage(page, testDB) {
-    const { parent } = tenant.family;
+  // Sends the family's parent a new unread message.
+  function sendUnread(testDB) {
     const subject = `Unread ${uniqueTag()}`;
-    const id = helper(testDB, ['send-message', tenant.slug, tenant.adminId, parent, subject]);
-    const errors = await signIn(page, testDB, parent);
+    const id = helper(testDB, ['send-message', tenant.slug, tenant.adminId, tenant.family.parent, subject]);
+    return { subject, id };
+  }
+
+  // The parent's inbox, and the page's script errors.
+  async function openInbox(page, testDB) {
+    const errors = await signIn(page, testDB, tenant.family.parent);
     await page.goto('/messages');
+    return errors;
+  }
+
+  // A sent message's card on the inbox, the answer to the request its button and link send, and
+  // what the server has stored.
+  function inInbox(page, testDB, { subject, id }) {
     const card = page.locator('.message-card', { hasText: subject });
     return {
-      errors, card,
+      card,
       button: card.getByRole('button', { name: 'Mark as Read' }),
       dot: card.locator('.item-dot'),
       link: card.getByRole('link', { name: subject }),
@@ -233,8 +242,9 @@ test.describe('messages', () => {
   }
 
   test('messages: Mark as Read marks the message read', async ({ page, testDB }) => {
-    helper(testDB, ['send-message', tenant.slug, tenant.adminId, tenant.family.parent, 'Still unread']);
-    const message = await unreadMessage(page, testDB);
+    const [first, second] = [sendUnread(testDB), sendUnread(testDB)];
+    const errors = await openInbox(page, testDB);
+    const message = inInbox(page, testDB, first);
     const badge = page.locator('.unread-count');
     const unread = parseInt(await badge.textContent(), 10);
 
@@ -253,15 +263,17 @@ test.describe('messages', () => {
     await expect(message.dot).toHaveCount(0);
 
     // The subject's link sends the same request; opening it in a new tab keeps this page to hear the answer.
-    const linked = await unreadMessage(page, testDB);
+    const linked = inInbox(page, testDB, second);
     const followed = linked.answered();
     await linked.link.click({ modifiers: ['Control'] });
     expect((await followed).status(), "the link's request").toBe(200);
-    expect(message.errors.concat(linked.errors)).toEqual([]);
+    expect(errors).toEqual([]);
   });
 
   test('messages: a refused Mark as Read leaves the message unread', async ({ page, testDB }) => {
-    const message = await unreadMessage(page, testDB);
+    const sent = sendUnread(testDB);
+    const errors = await openInbox(page, testDB);
+    const message = inInbox(page, testDB, sent);
     // A token the session does not hold, so the server itself refuses.
     await page.locator('meta[name="csrf-token"]').evaluate((meta) => meta.setAttribute('content', 'stale'));
 
@@ -276,6 +288,6 @@ test.describe('messages', () => {
     await expect(message.dot).toBeVisible();
     await expect(message.card).toHaveClass(/is-unread/);
     expect(message.isRead()).toBeFalsy();
-    expect(message.errors).toEqual([]);
+    expect(errors).toEqual([]);
   });
 });
