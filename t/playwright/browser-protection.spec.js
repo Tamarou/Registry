@@ -122,3 +122,91 @@ test.describe('confirm', () => {
     expect(seen.posts[0].headers()['hx-request'], 'HTMX sent it').toBe('true');
   });
 });
+
+test.describe('messages', () => {
+  const { loginToken, loginWithToken, queryJson, seedFamily, helper, uniqueTag } = require('./journey_helpers');
+  const tenant = {};
+  test.use({ baseURL: async ({}, use) => use(tenant.base) });
+
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    // The family's student holds a booking, so a tenant-wide message has someone to reach.
+    tenant.family = seedFamily(testDB, tenant.slug);
+  });
+
+  // Signs `userId` in on the tenant and collects the page's script errors.
+  async function signIn(page, testDB, userId) {
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await loginWithToken(page, loginToken(testDB, tenant.slug, userId), tenant.base);
+    return errors;
+  }
+
+  // Each page's script does nothing, without an error, on the other page.
+  async function loadElsewhere(page, script) {
+    await page.addScriptTag({ url: `/js/pages/${script}.js` });
+  }
+
+  // The compose page with everything but the recipients filled in, and the questions it asks.
+  async function composing(page, testDB, subject) {
+    const seen = { errors: await signIn(page, testDB, tenant.adminId), asked: [], posts: 0 };
+    page.on('dialog', async (dialog) => { seen.asked.push(dialog.message()); await dialog.accept(); });
+    page.on('request', (request) => { if (request.method() === 'POST') seen.posts++; });
+    await page.goto('/messages');
+    await page.selectOption('#message_type', 'announcement');
+    await page.fill('#subject', subject);
+    await page.fill('#body', 'Bring food');
+    return seen;
+  }
+
+  test('messages: compose asks for a session', async ({ page, testDB }) => {
+    const seen = await composing(page, testDB, 'Picnic');
+    await page.selectOption('#scope', 'session');
+    await expect(page.locator('#session-selector')).toBeVisible();
+    for (const other of ['program', 'location', 'child']) {
+      await expect(page.locator(`#${other}-selector`)).toBeHidden();
+    }
+    await page.click('#send-now');
+    expect(seen.asked).toEqual(['Please select a specific target for your message scope.']);
+    expect(seen.posts, 'nothing is sent').toBe(0);
+    await loadElsewhere(page, 'inbox');
+    expect(seen.errors).toEqual([]);
+  });
+
+  test('messages: changing the scope does not block sending', async ({ page, testDB }) => {
+    const subject = `Picnic ${uniqueTag()}`;
+    const seen = await composing(page, testDB, subject);
+    await page.selectOption('#scope', 'session');
+    await page.selectOption('#scope', 'child-specific');
+    await page.locator('#child_search').pressSequentially('Kid');
+    await expect(page.locator('#child_results')).toHaveText('Child search functionality would go here');
+    await page.selectOption('#scope', 'tenant-wide');
+    await expect(page.locator('#recipients-count')).toContainText('recipients will receive this message');
+    await page.click('#send-now');
+    await page.waitForLoadState('networkidle');
+    expect(seen.asked).toEqual([]);
+    expect(queryJson(testDB, tenant.slug,
+      'SELECT scope FROM messages WHERE subject = ? AND sent_at IS NOT NULL', subject))
+      .toEqual([{ scope: 'tenant-wide' }]);
+    expect(seen.errors).toEqual([]);
+  });
+
+  test('messages: the inbox filters by type', async ({ page, testDB }) => {
+    const { parent } = tenant.family;
+    for (const subject of ['Snow day', 'New hours']) {
+      helper(testDB, ['send-message', tenant.slug, tenant.adminId, parent, subject]);
+    }
+    execSql(testDB, tenant.slug, "UPDATE messages SET message_type = 'announcement' WHERE subject = ?", 'Snow day');
+    const errors = await signIn(page, testDB, parent);
+    await page.goto('/messages');
+    const titles = page.locator('.message-card .item-title');
+    await expect(titles).toHaveText(['New hours', 'Snow day']);
+    await page.selectOption('#type-filter', 'announcement');
+    await page.click('#apply-filters');
+    await expect(titles).toHaveText(['Snow day']);
+    expect(new URL(page.url()).searchParams.get('type')).toBe('announcement');
+    await loadElsewhere(page, 'compose-message');
+    expect(errors).toEqual([]);
+  });
+});
