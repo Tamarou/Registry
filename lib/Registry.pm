@@ -129,7 +129,8 @@ class Registry :isa(Mojolicious) {
         return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
     }
 
-    # The handlers registered with add_page_handler, which alone writes this.
+    # Each handler registered with add_page_handler, by name: the code the
+    # renderer was given. Only add_page_handler writes it.
     field %page_handlers;
 
     # Registers a template handler with the check for authority in the page: a
@@ -139,23 +140,22 @@ class Registry :isa(Mojolicious) {
     # Two handlers are left alone: epl compiles what ep hands it and nothing
     # selects it by name, and csv writes data from the stash and never reads a page.
     method add_page_handler ( $handler_name, $code ) {
-        $page_handlers{$handler_name} = 1;
-        $self->renderer->add_handler( $handler_name => sub ( $renderer, $c, $output, $options ) {
-            my $name = defined $options->{inline} ? undef : $renderer->template_name($options);
-            if ( defined $name and my $guard = Registry::Guard::page_authority( $name =~ s/\.\w+\.\w+\z//r ) ) {
-                # Set aside while the guard is asked: a refusal leaves this
-                # sub, and the 403 page must not render through this handler.
-                my $chosen = delete $c->stash->{handler};
-                $c->page_requires($guard);
-                $c->stash->{handler} = $chosen;
-            }
+        $page_handlers{$handler_name} = sub ( $renderer, $c, $output, $options ) {
+            # The template asked for, not its file name, which a variant or the handler's own name changes.
+            my $guard = defined $options->{inline} ? undef : Registry::Guard::page_authority( $options->{template} );
+            $c->page_requires($guard) if $guard;
             return $code->( $renderer, $c, $output, $options );
-        } );
+        };
+        $self->renderer->add_handler( $handler_name => $page_handlers{$handler_name} );
         return $self;
     }
 
-    # The sorted names of the handlers registered with add_page_handler.
-    method page_handlers { return sort keys %page_handlers }
+    # The sorted names of the handlers registered with add_page_handler, less
+    # any the renderer has since been given other code for.
+    method page_handlers {
+        my $serving = $self->renderer->handlers;
+        return sort grep { ( $serving->{$_} // '' ) eq $page_handlers{$_} } keys %page_handlers;
+    }
 
     method startup {
         # Replace default Mojolicious logger with structured JSON logger.
@@ -936,8 +936,8 @@ class Registry :isa(Mojolicious) {
         # (errors/forbidden) in the shell, or alone to an htmx request, which
         # already sits in a page and swaps it in where the request's content
         # would have gone (layouts/app's htmx-config swaps a 403); no reload,
-        # which a refused panel would repeat. None of a refused page's own choices (layout,
-        # title, content blocks) reach it. 403 rather than 404 on the
+        # which a refused panel would repeat. None of a refused page's own choices (handler,
+        # layout, title, content blocks) reach it. 403 rather than 404 on the
         # platform's screens too: hiding a route from a signed-in tenant admin
         # buys nothing, since they can read the same refusal from the status
         # code either way. Returns 0.
@@ -948,7 +948,7 @@ class Registry :isa(Mojolicious) {
                     $c->render( json => { error => 'Forbidden' }, status => 403 );
                     return 0;
                 }
-                delete $c->stash->@{qw( layout extends title mojo.content )};
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
                 $c->render( template => 'errors/forbidden', format => 'html', status => 403,
                     layout => $headers->header('HX-Request') ? undef : 'app' );
                 return 0;
@@ -1021,7 +1021,7 @@ class Registry :isa(Mojolicious) {
                 }
                 # To htmx, the page without the shell: the shell's htmx config swaps a 403 where the content would
                 # have gone. No HX-Refresh, which would have a refused load-triggered panel request itself forever.
-                delete $c->stash->@{qw( layout extends title mojo.content )};
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
                 return $c->render( template => 'workflow-not-included', format => 'html', status => 403, message => $copy,
                     layout => $c->req->headers->header('HX-Request') ? undef : 'app' );
             }

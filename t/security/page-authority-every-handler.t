@@ -8,6 +8,7 @@ use warnings;
 use experimental qw(signatures);
 use lib qw(lib t/lib);
 
+use Mojo::File qw( tempdir );
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
@@ -31,24 +32,56 @@ my $tenant_admin = Registry::DAO::User->create( $db,
 $tenant->add_user( $db, $tenant_admin, 1, 'admin' );
 $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $tenant_admin->id );
 
-# A client signed in as $user, or nobody, for an app with a handler of its own and a route that
-# renders any name through it.
+# The renderer takes a variant into the file name only when that file is there.
+my $variants = tempdir;
+$variants->child("$LISTED.html+phone.probe")->tap( sub { $_->dirname->make_path } )->spew('');
+
+# A client signed in as $user, or nobody, for an app with handlers of its own and routes that
+# render any name through one of them.
 sub client ( $user = undef ) {
     my $t   = Test::Registry::Mojo->new('Registry');
     my $app = $t->app;
     $t->ua->max_redirects(0);
-    $app->add_page_handler( probe => sub ( $r, $c, $output, $options ) { $$output = 'PROBE' } );
+    $app->add_page_handler( $_ => sub ( $r, $c, $output, $options ) { $$output = 'PROBE' } ) for qw( probe probe-two );
+    # A page that is not listed, whose own content asks a guard.
+    $app->add_page_handler( asks => sub ( $r, $c, $output, $options ) {
+        $c->page_requires('platform_admin');
+        $$output = 'PROBE';
+    } );
+    push $app->renderer->paths->@*, "$variants";
+    $app->renderer->warmup;
     my $routes = $app->routes;
-    $routes->get('/handler-probe/*name')
-        ->to( cb => sub ($c) { $c->render( template => $c->param('name'), handler => 'probe' ) } );
+    $routes->get('/handler-probe/*name')->to( cb => sub ($c) {
+        $c->render( template => $c->param('name'), handler => $c->param('handler') // 'probe', variant => $c->param('variant') );
+    } );
+    $routes->get('/not-included-probe')->to( cb => sub ($c) {
+        $c->stash( handler => 'probe' );
+        $c->render_not_included;
+    } );
     # Ahead of the /:workflow catch-alls.
-    unshift $routes->children->@*, pop $routes->children->@*;
+    unshift $routes->children->@*, splice( $routes->children->@*, -2 );
     authenticate_as( $t, $user ) if $user;
     return $t;
 }
 
 subtest 'a visitor is refused a listed page' => sub {
     client()->get_ok("/handler-probe/$LISTED")->status_is(403)->content_unlike(qr/PROBE/);
+};
+
+subtest 'the file name a handler or a variant makes does not hide the page' => sub {
+    my $t = client();
+    for my $query (qw( handler=probe-two variant=phone )) {
+        $t->get_ok("/handler-probe/$LISTED?$query")->status_is( 403, "403 with $query" )
+          ->content_unlike( qr/PROBE/, "none of the page with $query" );
+    }
+};
+
+subtest 'a refusal page is not rendered by the handler of the page refused' => sub {
+    my $t = client();
+    $t->get_ok('/handler-probe/probe/open?handler=asks')->status_is( 403, 'an unlisted page that asks a guard' )
+      ->element_exists( 'main.shell-main [data-refusal] h1', 'gets the 403 page' );
+    $t->get_ok('/not-included-probe')->status_is( 403, 'a page the plan leaves out' )
+      ->element_exists( 'main.shell-main .error-page h1', 'gets the not-included page' );
 };
 
 subtest 'an admin of another tenant is refused' => sub {
@@ -81,6 +114,10 @@ subtest 'every handler is registered through the check' => sub {
     is_deeply unchecked($app), [], 'and no handler was added another way';
     $app->renderer->add_handler( stray => sub { } );
     is_deeply unchecked($app), ['stray'], 'one that is added another way is named';
+    $app->add_page_handler( stray => sub { } );
+    is_deeply unchecked($app), [], 'and is not once it is registered through the check';
+    $app->renderer->add_handler( stray => sub { } );
+    is_deeply unchecked($app), ['stray'], 'and one put back in place of a checked one is named';
 };
 
 done_testing;
