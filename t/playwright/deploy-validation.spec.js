@@ -1,7 +1,9 @@
 // ABOUTME: Post-deploy browser validation tests against the live production site.
-// ABOUTME: Verifies rendering, styling, content, encoding, and CTA functionality after deployment.
+// ABOUTME: Verifies rendering, styling, content, encoding, CTAs and served script files after deployment.
 
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
 
 // These tests run against the live site -- no testDB or registryPage fixtures.
 // Use the DEPLOY_VALIDATION_URL env var or default to tinyartempire.com.
@@ -107,5 +109,36 @@ test.describe('Deploy validation: tenant-signup workflow', () => {
     // Check for the common mojibake pattern from arrow characters
     const bodyText = await page.locator('body').innerText();
     expect(bodyText).not.toContain('â');
+  });
+});
+
+test.describe('Deploy validation: static site', () => {
+  // The static site deploys on its own, so the check polls while it catches up.
+  // Polling is the retry: repeating the test as well would not fit in the CI
+  // job's 10 minutes, about 5 of which go on setup and waiting for the app.
+  test.describe.configure({ retries: 0, timeout: 180000 });
+
+  test('static site serves every script file as committed', async ({ request }) => {
+    const front = await request.get(BASE_URL);
+    const src = (await front.text()).match(/<script[^>]*\ssrc="([^"]*\/js\/theme\.js)"/);
+    expect(src, `no script ending /js/theme.js on ${BASE_URL}`).not.toBeNull();
+    const themeUrl = new URL(src[1], front.url());
+
+    const jsDir = path.join(__dirname, '../../public/js');
+    const files = fs.readdirSync(jsDir, { recursive: true })
+      .filter(file => file.endsWith('.js') && !file.startsWith(`vendor${path.sep}`));
+
+    await expect(async () => {
+      const problems = [];
+      for (const file of files) {
+        const response = await request.get(new URL(file, themeUrl).href);
+        if (response.status() !== 200) {
+          problems.push(`${file}: answered ${response.status()}`);
+        } else if (!(await response.body()).equals(fs.readFileSync(path.join(jsDir, file)))) {
+          problems.push(`${file}: differs from the committed file`);
+        }
+      }
+      expect(problems, `script files at ${new URL('.', themeUrl)}`).toEqual([]);
+    }).toPass({ timeout: Number(process.env.STATIC_WAIT_MS || 150000), intervals: [1000, 5000, 10000] });
   });
 });
