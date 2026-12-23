@@ -28,6 +28,14 @@
         window.location.href = url.toString();
     });
 
+    // Tells the server the reader has read a message, with the page's own CSRF token.
+    function markRead(messageId) {
+        return fetch(`/messages/${messageId}/mark_read`, {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').getAttribute('content') }
+        });
+    }
+
     // Mark as read functionality
     document.querySelectorAll('.mark-read-btn').forEach(button => {
         button.addEventListener('click', async function(e) {
@@ -35,25 +43,20 @@
             const messageId = this.dataset.messageId;
 
             try {
-                const response = await fetch(`/messages/${messageId}/mark_read`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    }
-                });
+                const response = await markRead(messageId);
 
                 if (response.ok) {
-                    // Remove the unread indicator and button
+                    // Remove the unread indicator and button. The card is found first: a
+                    // removed button has none.
+                    const messageCard = this.closest('.message-card');
+                    messageCard.classList.remove('is-unread');
+                    messageCard.querySelector('.item-dot').remove();
                     this.remove();
-                    const messageCard = this.closest('.is-unread');
-                    if (messageCard) {
-                        messageCard.classList.remove('is-unread');
-                    }
 
                     // Update unread count
                     const unreadBadge = document.querySelector('.unread-count');
                     if (unreadBadge) {
-                        const currentCount = parseInt(unreadBadge.textContent.split(' ')[0]);
+                        const currentCount = parseInt(unreadBadge.textContent, 10);
                         if (currentCount > 1) {
                             unreadBadge.textContent = `${currentCount - 1} unread`;
                         } else {
@@ -75,12 +78,7 @@
 
             if (isUnread) {
                 try {
-                    await fetch(`/messages/${messageId}/mark_read`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        }
-                    });
+                    await markRead(messageId);
                 } catch (error) {
                     console.error('Failed to mark message as read:', error);
                 }
