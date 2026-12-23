@@ -4,6 +4,13 @@ Status: draft for perigrin's approval, 2026-12-23. Issue: #576 (which absorbed #
 
 Base commit: `main` at a7c7395a.
 
+**Built after `2026-12-23-markdown-pages-design.md`** (branch `markdown-pages`),
+called "the pages design" here. perigrin, 2026-12-23: "the 576 design needs the
+template work as a pre-condition". This design assumes it is finished: pages are
+Markdown, no template is run from the database, and workflows tenants build have
+pages of their own. Check the claims below about today's code again before
+planning, because that work changes much of it.
+
 Extends `2026-11-25-claude-connector-design.md`, called "the connector design"
 here. Where the two disagree, this one wins; see "What this changes in the
 connector design".
@@ -23,7 +30,10 @@ should have to write a tool for each job.
   programs, classes, sessions, locations and offers, and read their pages.
 - The platform's admin can do the same for the platform: read the tenants,
   revenue, usage, runbook and settings pages, and create a tenant.
-- A workflow added or customised later works with no connector change.
+- A workflow added or customised later works with no connector change, including
+  one a tenant builds.
+- An admin can edit their tenant's pages by talking to Claude, through the page
+  editor and under its checks.
 - A person can see afterwards what was done, when, by whom and through which app.
 
 ## Non-goals
@@ -35,7 +45,6 @@ should have to write a tool for each job.
   until there is a separate decision about fields, roles and logging. This
   design keeps them off. Staff names and emails are allowed: setting up a class
   means choosing who teaches it.
-- **Editing templates.** A platform template is code that runs on the server.
 - **Replacing the ten existing read tools.** They return exact figures and stay
   as they are.
 - **Markdown output for those tools.** That is #563.
@@ -115,7 +124,7 @@ A step comes back as structured data:
 - **Panels.** Part of a page that loads by itself afterwards, such as each panel
   on the platform home, is not in the text. It is given as the name of the page
   it shows, which Claude can then read.
-- **Private details are left out.** A template marks an element that shows a
+- **Private details are left out.** A platform web component marks an element that shows a
   child's or family's details, and the reader replaces it with "[hidden: a
   person's details]". The first uses are the payer's name and email on the
   platform runbook, and names on the admin dashboard's waitlist and
@@ -184,8 +193,7 @@ importing never updates an existing workflow.
 | Reason | Effect | Steps |
 |---|---|---|
 | `money` | Claude can bring a run here, but not submit the step | every step that charges, refunds or approves a refund: the checkout and booking payment steps, a change's payment and completion, refund application, request approval, the platform fee refund exception |
-| `people` | Claude cannot read or submit the step | steps that are about particular children, families or account holders: the day view, make-up booking, the list on the people page, the refund and change choosers, request approval |
-| `code` | Claude cannot read or submit the step | the template editor |
+| `people` | Claude cannot read or submit the step | steps that are about particular children, families or account holders: the day view, make-up booking, the list on the people page, the refund and change choosers, request approval; the answers people give to workflows a tenant built |
 | `agreement` | Claude can bring a run here, but not submit the step | a step whose form takes agreement to terms from the person themselves |
 
 The people page's stop covers its list only. Its "Add a user" task can be started
@@ -196,7 +204,7 @@ to the person, so the link works once they are signed in. `list_workflows` says
 in advance where each workflow will stop.
 
 **Keeping the list honest.** A test finds every shipped step class whose code
-can reach Stripe, a family member, an account holder or a template's source, and
+can reach Stripe, a family member, an account holder or people's answers, and
 fails unless the class declares a reason or is listed with why it needs none.
 A second test plants a child and a payer with unmistakable names, reads every
 page and step the connector allows, and fails if either name appears.
@@ -317,6 +325,8 @@ Each is a pull request that stands on its own.
 - **No money:** the walk uses a Stripe key that would fail if it were called.
 - **Real templates and database**, as the project requires. No mocks of
   Registry's own code.
+- **Page previews:** read through the connector as every role, they show no real
+  person.
 - **By hand:** perigrin creates a tenant and publishes an offer from claude.ai.
 
 ## What this changes in the connector design
@@ -343,4 +353,4 @@ a tenant can exist with no workflows, a state nothing handles today.
 - The text limit for a page, and how tables are laid out as text.
 - The wording of tool descriptions and the consent page.
 - How the "awaiting agreement" page looks.
-- How a template marks a private element.
+- How a platform web component marks a private element.
