@@ -419,7 +419,7 @@ their studio to their home page. Should image upload be part of day one?
 Recommended: yes. A public home page without photos is a poor one.
 
 **2. Workflows tenants write themselves.** The workflow builder saves a workflow
-and its steps, but nothing gives those steps a page, so from the code they appear
-to have nothing to show. This format could fix that, by giving each step a
+and its steps, but nothing gives those steps a page: opening a newly built one
+returns a server error (tried 2026-12-23). This format could fix that, by giving each step a
 starter page its author can edit. Should that be part of day one? Recommended:
 no, straight after. Until then the builder should be hidden from tenants.
