@@ -2,7 +2,7 @@
 
 > **For agentic workers:** perigrin has chosen crochet for this plan (2026-12-23): assess it, refine it into a git-zhi milestone, review the chain, then execute. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A browser refuses any script written into a Registry page, and neither a page nor a tenant's address can be used to reach another tenant.
+**Goal:** A script or event attribute written into a Registry page does not run, and acting as another tenant is not honoured on a tenant's address.
 
 **Architecture:** This is step 1 of 8 in the Markdown pages design, and useful without the rest. Every inline script and event attribute moves into files under `public/js/`, with page data passed in `data-*` attributes; then the script policy drops `'unsafe-inline'`. Separately, the page-authority check covers every template handler, and acting as another tenant works only on the platform's own address. Two pull requests, the second after the first has deployed.
 
@@ -25,13 +25,22 @@ The design is eight separate pieces of work. Each gets its own plan, written whe
 
 #576 starts after 8.
 
+## What this does not stop
+
+Later plans must not assume more than the goal says. HTML that gets into a page can still, without any script:
+
+- send HTMX requests as the person viewing it, through attributes such as `hx-post` and `hx-headers`. On the platform's own address, for an operator, that includes acting as another tenant;
+- send a form to another site.
+
+**The Markdown format closes this for tenant text, by refusing raw HTML (plan 2).** That refusal is needed for its own sake and must not be relaxed because this policy exists. Also still open is one tenant's subdomain planting a cookie for the platform's address; see "Not in this plan".
+
 ## Global Constraints
 
 - **100% pass rate, pristine output.** No skips, no TODO tests, no new warnings.
 - **No mocks of Registry's own code.** Third-party HTTP (Stripe) only. Never a live Stripe key.
 - **No SQL outside `lib/Registry/DAO/`**, `lib/Registry/DAO.pm`.
 - **No migrations** are needed. If a task seems to need one, stop and report.
-- **Behaviour does not change.** A script moved to a file does what it did inline, with the same words in its messages.
+- **Behaviour does not change,** except where a task says so. A script moved to a file does what it did inline, with the same words in its messages.
 - **How a page script is written.** One file per behaviour in `public/js/pages/`. Wrapped in a function that runs at once, so HTMX can load it twice on one page without redeclaring anything. No `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, or `onclick`-style properties. Data comes from `data-*` attributes, never from script text.
 - **How a page loads it.** `<script src="<%= static_url %>/js/pages/NAME.js"></script>` where the inline script was, with no `defer` or `async`, so the page's elements exist and order is kept.
 - **Every new file starts with two `ABOUTME:` lines** (`//` in JavaScript).
@@ -49,7 +58,7 @@ Most likely to bite first. Each is pinned by a test in the task named.
 - **A page reached by an HTMX swap,** not a full load: its script must still run, and running twice must not send anything twice. (Task 8, for the payment page)
 - **A tenant's custom domain when the domain lookup fails:** acting as another tenant must be refused, not allowed. (Task 4)
 - **A template row edited in production** that still holds an inline script: it would silently stop working once the policy changes. It must be named in the deploy log first. (Task 5)
-- **A script that fails to load or is blocked:** the payment form must not submit to nowhere and lose the person's place. The other forms still submit normally. (Task 8)
+- **A payment script that fails to load,** Stripe's or ours: the form has no address of its own, so the browser would reload the page and lose the person's place. Its button must stay disabled until the script is ready. (Task 8)
 
 ## File Structure
 
@@ -61,7 +70,7 @@ Most likely to bite first. Each is pinned by a test in the task named.
 | `public/js/pages/passkeys.js` | passkey sign-in and registration |
 | `public/js/pages/magic-link-poll.js` | waits for a magic link to be opened |
 | `public/js/pages/stripe-payment.js` | the payment form on three pages |
-| `public/js/pages/compose-message.js`, `inbox.js`, `show-message.js` | the message pages |
+| `public/js/pages/compose-message.js`, `inbox.js` | the message pages |
 | `public/js/pages/repeat-rows.js` | add and remove rows cloned from a `<template>` |
 | `public/js/pages/slug-from-name.js` | fills a slug from a name |
 | `public/js/pages/choose-locations.js`, `configure-location.js` | enable the button when the form is ready |
@@ -114,7 +123,7 @@ test('a step name is shown as text, never run as HTML', async ({ page }) => {
 });
 ```
 
-- [ ] **Step 2: Run it.** Expected: FAIL, `imgs` is 1.
+- [ ] **Step 2: Run it.** Expected: FAIL, with `ran` true and `imgs` 2.
 - [ ] **Step 3: Rebuild `render()`** with `document.createElement`, `textContent` and `setAttribute`. The stylesheet goes in a `<style>` element through `textContent`. Use `replaceChildren` on the shadow root. Only give a step an `href` when `new URL(stepUrl, location.href).origin === location.origin`.
 - [ ] **Step 4: Run** the browser test, `t/frontend/workflow-progress.t`, `t/frontend/js-fixes.t` and `t/playwright/workflow-layout-visual.spec.js`. Expected: PASS.
 - [ ] **Step 5: Commit** `Show workflow step names as text`
@@ -167,9 +176,9 @@ Today the check wraps the `ep` handler only, so a page served by another handler
   - rendering `platform-tenants/index` with `handler => 'probe'`, as a visitor, gives 403 and a body without `PROBE`;
   - as an admin of the platform tenant, the same render gives 200 and `PROBE`;
   - an unlisted name, `probe/open`, gives 200 and `PROBE` to a visitor;
-  - every handler in `$app->renderer->handlers` other than `epl` and `probe` is `ep`, so a handler added without the helper fails the test with its name.
+  - every handler in `$app->renderer->handlers` was registered through the helper, except `epl` and `csv`. A handler added any other way fails the test with its name.
 - [ ] **Step 2: Run it.** Expected: FAIL, no helper `add_page_handler`.
-- [ ] **Step 3: Implement.** Move the existing wrapper's body into the helper, and register the `ep` handler through it. `epl` compiles what `ep` hands it and is never chosen by name, so it is left alone.
+- [ ] **Step 3: Implement.** Move the existing wrapper's body into the helper, and register the `ep` handler through it. Two handlers are left alone, by name and with the reason in a comment: `epl` compiles what `ep` hands it and nothing selects it by name, and `csv` writes data from the stash and never reads a page.
 - [ ] **Step 4: Run** it with `t/security/page-authority-declared.t`, `t/security/tenant-authored-slug-gains-nothing.t`, `t/controller/forbidden-page.t`. Expected: PASS.
 - [ ] **Step 5: Commit** `Check page authority for every template handler`
 
@@ -209,22 +218,22 @@ The platform's own address is a host that names no tenant, or names `registry`. 
 - Test: `t/dao/template-edited-rows.t` (create)
 
 **Interfaces:**
-- Produces: `Registry::DAO::Template->edited_rows($db)`, returning a list of `{ schema => $slug, name => $name, inline_script => 0|1 }` sorted by schema then name. Later plans use it before converting each page.
+- Produces: `Registry::DAO::Template->edited_rows($db)`, returning a list of `{ schema => $slug, name => $name, inline_script => 0|1 }` sorted by schema then name: every stored row, in `registry` and each tenant, that an import will not bring up to date. Later plans use it before converting each page.
 
-An edited row keeps its old text. If that text has an inline script, the new policy stops it without a word. Nobody can query production's database from a session, but its deploy log can be read.
+An edited row keeps its old text, and so does a tenant's copy with no import stamp, even one nobody edited. If that text has an inline script, the new policy stops it without a word. Nobody can query production's database from a session, but its deploy log can be read.
 
 - [ ] **Step 1: Write the failing test.** Import templates, provision a tenant, then:
   - with nothing edited, `edited_rows` is empty;
   - change `registry`'s `auth/login` to contain `<script>alert(1)</script>`, and the tenant's `location-management/list-or-create` to plain text. Expect exactly those two, with `inline_script` 1 and 0;
-  - a row with no stamp whose text differs from its file's current registry row is listed;
+  - a tenant row with no stamp is listed whether or not it equals `registry`'s row, because no import will ever refresh it;
   - a `<script src="...">`, and a `<script type="application/ld+json">`, are not inline scripts; an `onclick="..."` is;
   - running `template import registry` prints `edited template: registry auth/login (has an inline script)` and `edited template: <tenant> location-management/list-or-create`.
 - [ ] **Step 2: Run it.** Expected: FAIL, no method `edited_rows`.
-- [ ] **Step 3: Implement.** Reuse the class's `_sha` and the schema loop of `refresh_tenant_copies`. A row is edited when its content no longer matches its `imported_sha256`, or when it has none and differs from `registry`'s row.
+- [ ] **Step 3: Implement.** Reuse the class's `_sha` and the schema loop of `refresh_tenant_copies`. That loop covers tenants only, so add `registry`. A row is listed when its content does not match its `imported_sha256`, or when it has no `imported_sha256`. (Importing stamps every `registry` row that has a file, so an unstamped one there has no file.)
 - [ ] **Step 4: Run** it with `t/dao/template-tenant-refresh.t`. Expected: PASS.
 - [ ] **Step 5: Commit** `Name edited template rows when templates are imported`
 
-**After pull request 1 deploys:** read the deploy log. Any row marked `has an inline script` is carried over by hand, with perigrin, before pull request 2 merges. With none, go on.
+**After pull request 1 deploys:** read the deploy log. Any row marked `has an inline script` is carried over by hand, with perigrin, before pull request 2 merges. With none, go on. Read it again after pull request 2 deploys, since a row can be edited in between.
 
 ---
 
@@ -256,13 +265,13 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 **Files:**
 - Create: `public/js/pages/passkeys.js`, `public/js/pages/magic-link-poll.js`
 - Modify: `templates/auth/login.html.ep`, `templates/auth/register-passkey.html.ep`, `templates/auth/magic-link-sent.html.ep`
-- Test: existing `t/playwright/passkeys.spec.js`, `t/playwright/auth-journeys.spec.js`
+- Test: `t/playwright/browser-protection.spec.js`; existing `t/playwright/passkeys.spec.js`, `t/playwright/auth-journeys.spec.js`
 
 `passkeys.js` holds the shared `b64urlToBuf`, `bufToB64url` and `postJson` once. It sets up sign-in when `#passkey-login-btn` exists and registration when `#register-passkey-btn` does. `magic-link-poll.js` already reads its token from `#poll-target`.
 
-- [ ] **Step 1: Run the two existing specs** to record that they pass before the change.
+- [ ] **Step 1: Write the missing browser test,** since no spec covers the polling: answer `/auth/magic/poll/*` with `{"status":"verified"}` and expect one POST to `/auth/magic/poll/<hash>/complete` carrying `csrf_token`. Run it and the two existing specs. Expected: PASS on the inline version.
 - [ ] **Step 2: Move the scripts** and load the files.
-- [ ] **Step 3: Run the specs again.** Expected: PASS, unchanged. Then break `passkeys.js` with a `throw` on its first line and confirm `passkeys.spec.js` fails, which shows it exercises the file. Remove the `throw`.
+- [ ] **Step 3: Run the specs again.** Expected: PASS, unchanged. Then put a `throw` on the first line of each file in turn and confirm a test fails: `passkeys.spec.js` for the first, the new test for the second. Remove both.
 - [ ] **Step 4: Commit** `Move the sign-in scripts to files`
 
 ### Task 8: Payment
@@ -270,7 +279,7 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 **Files:**
 - Create: `public/js/pages/stripe-payment.js`
 - Modify: `templates/session-checkout/payment.html.ep`, `templates/in-studio-booking/payment.html.ep`, `templates/entitlement-change/pay.html.ep`
-- Test: `t/controller/payment-page-data.t` (create), `t/playwright/browser-protection.spec.js`, `t/playwright/payment-smoke.spec.js`
+- Test: `t/controller/payment-page-data.t` (create), `t/controller/payment-element-stripe-account.t`, `t/playwright/browser-protection.spec.js`, `t/playwright/payment-smoke.spec.js`
 
 **Interfaces:**
 - Consumes: `form#payment-form` with `data-publishable-key`, `data-stripe-account`, `data-client-secret`, `data-return-url`, and `#payment-element`.
@@ -278,16 +287,17 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 - [ ] **Step 1: Write the failing tests.**
   - Perl, for each of the three pages at its payment step (reuse the setup in each workflow's existing payment test): the form carries the four attributes, with the values the inline script had, and the page has no inline script.
   - Browser, with `https://js.stripe.com/v3/` answered by a stub that records its calls: `Stripe` receives the key and `{ stripeAccount }`, `elements` receives the client secret, and submitting calls `confirmPayment` once with the return URL. Load the same page through an HTMX swap, submit, and `confirmPayment` is again called once.
-  - Browser, with that address blocked: the page shows `The payment form could not load. Reload the page to try again.` in `role="alert"`, and its button is disabled.
+  - Browser, with `/js/pages/stripe-payment.js` blocked: the button is disabled, and pressing Enter in the form sends nothing.
+  - Browser, with Stripe's address blocked: the page shows `The payment form could not load. Reload the page to try again.` in `role="alert"`, and its button is disabled.
 - [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Mark the form with `data-ready` once set up, and return early if it is there. A `confirmPayment` error still uses `alert`, as now.
-- [ ] **Step 4: Run** all three, and each workflow's existing payment tests. Update `payment-smoke.spec.js` only where it copies the inline script. Expected: PASS.
+- [ ] **Step 3: Implement.** The templates render the button `disabled`, and the script enables it once Stripe's form is mounted. Mark the form with `data-ready` once set up, and return early if it is there. A `confirmPayment` error still uses `alert`, as now.
+- [ ] **Step 4: Run** all three, and each workflow's existing payment tests. `t/controller/payment-element-stripe-account.t` reads the account out of the inline script's text and will fail: change those assertions to read `data-stripe-account`, and keep its hostile-account case, now proving the value is escaped in the attribute. Expected: PASS.
 - [ ] **Step 5: Commit** `Move the payment script to one file`
 
 ### Task 9: Messages, and forms that change as you fill them in
 
 **Files:**
-- Create: `public/js/pages/compose-message.js`, `inbox.js`, `show-message.js`, `repeat-rows.js`, `slug-from-name.js`, `choose-locations.js`, `configure-location.js`, `signup-review.js`, `landing.js`
+- Create: `public/js/pages/compose-message.js`, `inbox.js`, `repeat-rows.js`, `slug-from-name.js`, `choose-locations.js`, `configure-location.js`, `signup-review.js`, `landing.js`
 - Modify: `templates/messages/{compose,parent_inbox,show}.html.ep`, `templates/tenant-signup/{users,review}.html.ep`, `templates/workflow-creation/info.html.ep`, `templates/program-location-assignment/{choose-locations,configure-location}.html.ep`, `templates/index.html.ep`
 - Test: `t/playwright/browser-protection.spec.js`; existing `t/playwright/tenant-team.spec.js`, `tenant-signup.spec.js`, `jordan-landing-journey.spec.js`
 
@@ -300,10 +310,10 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 - [ ] **Step 1: Write the failing browser tests.**
   - Team page: add two members, remove the first added, add another. The field names are unique, and submitting stores the two that remain.
   - Workflow builder: add two steps, remove one, submit. The review page lists the steps that remain. Typing a name fills an empty slug.
-  - Message page: its send and delete buttons read the message's id from `data-message-id`, and dismissing the question sends nothing.
+  - Message page: a draft shows staff no "Send Now", "Edit", "Edit Schedule" or "Delete Draft".
   - Compose: choosing "session" shows only the session field, and submitting without one asks for it.
-- [ ] **Step 2: Run them.** Expected: the `data-message-id` test fails. The others may pass already; they guard the move.
-- [ ] **Step 3: Move the scripts.** In `show`, put `data-message-id` on both buttons and load the file for staff only. Its parent branch does nothing, so drop it. In `signup-review.js`, drop the `FormData` that is built and never sent. In `compose-message.js`, set the placeholder line through `textContent`. The two location scripts and `signup-review.js` wait for `DOMContentLoaded` today; in a file loaded after the form they run at once.
+- [ ] **Step 2: Run them.** Expected: the message page test fails. The others may pass already; they guard the move.
+- [ ] **Step 3: Move the scripts.** In `messages/show`, remove the script and the buttons it serves, and add no file: they call `POST /messages/:id/send`, `DELETE /messages/:id` and `/messages/:id/edit`, and Registry has none of those routes, so they have never worked. Building them is separate work. In `signup-review.js`, drop the `FormData` that is built and never sent. In `compose-message.js`, set the placeholder line through `textContent`. The two location scripts and `signup-review.js` wait for `DOMContentLoaded` today; in a file loaded after the form they run at once.
 - [ ] **Step 4: Run** those tests and `t/controller/workflow-builder.t`, `t/controller/message*.t`. Expected: PASS.
 - [ ] **Step 5: Commit** `Move the message and form scripts to files`
 
