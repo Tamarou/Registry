@@ -13,10 +13,6 @@ use experimental 'signatures';
 # matches its file fails the run, so the list cannot go stale.
 my $WORKPLACE = q{marketing line: the studio is where the artist makes art, not the customer organisation (G13)};
 my @EXCEPTIONS = (
-    { file => 'templates/index.html.ep',                       phrase => 'get back to the studio',  reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'More Studio Time',        reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'More Time in the Studio', reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'your studio time',        reason => $WORKPLACE },
     { file => 'templates/tenant-signup/index.html.ep',         phrase => 'get back to the studio',  reason => $WORKPLACE },
     { file => 'templates/tenant-signup/landing.html.ep',       phrase => 'get back to the studio',  reason => $WORKPLACE },
     { file => 'templates/registry-storefront/landing.html.ep', phrase => 'More studio time',        reason => $WORKPLACE },

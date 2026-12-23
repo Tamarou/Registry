@@ -114,9 +114,8 @@ my @MOVED = (
       templates/workflow-not-included.html.ep
     ),
 
-    # The storefronts and the landing page, which keep no_container and their background effects
+    # The storefronts, which keep no_container and their background effects
     qw(
-      templates/index.html.ep
       templates/registry-storefront/landing.html.ep
       templates/tenant-storefront/program-listing.html.ep
     ),
