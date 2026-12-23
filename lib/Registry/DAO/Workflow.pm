@@ -37,6 +37,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # The first-step metadata keys that make a workflow a home (set_home, home_of).
     our @HOME_KEYS = qw( home_for home_rank menu );
 
+    # Whether Registry ships anything at $slug: a workflow of registry's, or a
+    # template a page there would render (<slug>/...), which can outlive its workflow.
+    sub shipped_slug ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = $1)
+                OR EXISTS (SELECT 1 FROM registry.templates WHERE starts_with(name, $1 || '/'))
+        }, $slug )->array->[0];
+    }
+
     # Every workflow in $schema (already quoted), as rows of id, slug,
     # first_step, roles and public (Registry::WorkflowDivergence).
     sub rows_in_schema ( $class, $db, $schema ) {

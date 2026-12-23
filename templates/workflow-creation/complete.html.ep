@@ -1,30 +1,49 @@
-% layout 'workflow';
-% title 'Workflow Created Successfully';
+%# ABOUTME: workflow-creation's last screen: what will be created, and the button that creates it.
+%# ABOUTME: The name and slug stay editable here, since a taken one is refused at this step.
+% extends 'layouts/workflow';
+% title 'Review your workflow';
+% stash description => 'Nothing is created until you press Create workflow.';
+% my $data = $run->data;
 
-<div class="success-message">
-        <p>Your new workflow "<%= $run->data->{name} %>" has been created successfully.</p>
-        <p>Workflow slug: <strong><%= $run->data->{slug} %></strong></p>
-    </div>
-    
-    <div class="workflow-summary">
-        <h2>Workflow Summary</h2>
-        <p><strong>Description:</strong> <%= $run->data->{description} %></p>
-        
-        <h3>Steps:</h3>
-        <ul>
-        <% foreach my $step (@{$run->data->{steps}}) { %>
-            <li>
-                <strong><%= $step->{slug} %></strong>: <%= $step->{description} %>
-                <br>
-                Class: <%= $step->{class} %>
-            </li>
-        <% } %>
-        </ul>
-    </div>
-    
-    <div class="next-actions">
-        <p>What would you like to do next?</p>
-        <a href="/" class="btn btn-primary">Return to Dashboard</a>
-        <a href="<%= url_for('workflow_start', workflow => $run->data->{slug}) %>" class="btn btn-primary">Test This Workflow</a>
-        <a href="<%= url_for('workflow_start', workflow => 'workflow-creation') %>" class="btn btn-primary">Create Another Workflow</a>
-    </div>
+% if (my @errors = @{ stash('errors') // [] }) {
+<div class="alert alert-error" role="alert">
+  <ul>
+  % for my $error (@errors) {
+    <li><%= ref $error ? $error->{message} : $error %></li>
+  % }
+  </ul>
+</div>
+% }
+
+<section class="card">
+  <h2><%= $data->{name} %></h2>
+  <dl>
+    <dt>Description</dt>
+    <dd><%= $data->{description} %></dd>
+    <dt>Steps</dt>
+    <dd>
+      <ol>
+      % for my $step (@{ $data->{steps} // [] }) {
+        <li><%= $step->{slug} %><%= length($step->{description} // '') ? ": $step->{description}" : '' %></li>
+      % }
+      </ol>
+    </dd>
+  </dl>
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <div class="form-group">
+    <label for="name">Workflow name</label>
+    <input type="text" id="name" name="name" value="<%= $data->{name} %>" required>
+  </div>
+
+  <div class="form-group">
+    <label for="slug">Workflow slug</label>
+    <input type="text" id="slug" name="slug" value="<%= $data->{slug} %>" required>
+    <small>The workflow's address. A slug Registry already uses cannot be taken.</small>
+  </div>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Create workflow</button>
+  </div>
+</form>

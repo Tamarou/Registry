@@ -13,7 +13,7 @@ use Test::More;
 use Test::Exception;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows tenant_authored_row );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
 use Registry::DAO::Tenant;
@@ -77,16 +77,10 @@ my $as_admin = client($admin);
 my $as_anon  = client();
 my $as_alex  = client($alex);
 
-# Authors a workflow in the tenant's own schema through the shipped workflow-creation workflow,
-# as #566's probe does: the new row takes workflow-creation's roles and the tenant's own run right.
+# A tenant-authored row under $wf_slug, as #566's probe left one. workflow-creation refuses a shipped
+# slug now (#569), so the row is written directly: these pages must hold whatever row is there.
 sub author ( $wf_slug, @steps ) {
-    my ($wc) = Registry::DAO::Workflow->find( $tdb, { slug => 'workflow-creation' } );
-    my $p    = Registry::WorkflowProcessor->new( dao => $dao->connect_schema($slug) );
-    my $run  = $p->new_run( $wc, { name => "Mine $wf_slug", slug => $wf_slug, description => 'authored by the tenant',
-        steps => [ map { { slug => $_->[0], class => $_->[1] } } @steps ] } );
-    $p->process_workflow_run_step( $run, $wc->get_step( $tdb, { slug => $_ } ), {} ) for qw( landing info complete );
-    my ($authored) = Registry::DAO::Workflow->find( $tdb, { slug => $wf_slug } );
-    return $authored;
+    return tenant_authored_row( $tdb, $wf_slug, map { { slug => $_->[0], class => $_->[1] } } @steps );
 }
 
 # Sets the class the tenant's row names for its first step.

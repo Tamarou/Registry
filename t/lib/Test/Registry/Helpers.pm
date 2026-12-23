@@ -17,6 +17,7 @@ package Test::Registry::Helpers {
             join_tenant          => __PACKAGE__->can('join_tenant'),
             as_platform_copy     => __PACKAGE__->can('as_platform_copy'),
             own_run_right        => __PACKAGE__->can('own_run_right'),
+            tenant_authored_row  => __PACKAGE__->can('tenant_authored_row'),
             process_workflow                 => __PACKAGE__->can('process_workflow'),
             platform_solo_offer_version_id =>
               __PACKAGE__->can('platform_solo_offer_version_id'),
@@ -181,6 +182,23 @@ package Test::Registry::Helpers {
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => $schema } )
           or die 'own_run_right: the schema is no tenant\'s';
         return Registry::DAO::Workflow->grant_own_run_right( $db, $tenant, $workflow );
+    }
+
+    # A workflow row $slug authored by the tenant whose schema $db is on, with the steps, roles and run right
+    # workflow-creation gives one, but not its refusal of a slug Registry ships. For tests of what such a row reaches.
+    sub tenant_authored_row ( $db, $slug, @steps ) {
+        require Registry::DAO::Workflow;
+        $db = $db->db if $db isa Registry::DAO;
+        my $workflow = Registry::DAO::Workflow->create( $db, {
+            name        => "Mine $slug",
+            slug        => $slug,
+            description => 'authored by the tenant',
+            roles       => Registry::DAO::Workflow->find( $db, { slug => 'workflow-creation' } )->roles,
+            authored_by => $db->query('SELECT current_schema()')->array->[0],
+        } );
+        $workflow->add_step( $db, $_ ) for @steps;
+        own_run_right( $db, $workflow );
+        return Registry::DAO::Workflow->find( $db, { id => $workflow->id } );
     }
 
     # Make $user a member of the tenant $slug -- the platform tenant, whose
