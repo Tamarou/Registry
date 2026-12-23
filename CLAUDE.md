@@ -100,6 +100,7 @@ class Foo :isa(Bar) {
   - Controller tests in `t/controller/`
   - User journey tests in `t/user-journeys/`
   - **Test-only infrastructure belongs in `t/lib/` files** - NEVER add test-specific methods or infrastructure to core production classes. Test helpers, mocks, and specialized test infrastructure should be isolated in the test directory structure.
+- **Scripts come from files**: scripts go in `public/js/`, one file per behaviour in `public/js/pages/`, loaded with `<script src="<%= static_url %>/js/pages/NAME.js"></script>` and given their data in `data-*` attributes. No inline script, event attribute, `javascript:` link or `hx-on`: the browser refuses them, and `t/unit/no-inline-scripts.t` fails. The static site deploys on its own, so a page that must not break gets its new script file in an earlier release.
 - **Template Extension**: Every page renders in the shell, `layouts/app` (`% layout 'app'`). Workflow steps and landing pages take `extends 'layouts/workflow'`, which itself extends `layouts/app` and adds the workflow heading, progress and `data-layout="workflow"`. Under HTMX (`HX-Request: true`, not boosted) both `layout` and `extends` are skipped, so a step answers with its fragment alone.
 
 ### Important Notes

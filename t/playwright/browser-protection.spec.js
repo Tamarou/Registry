@@ -1,7 +1,7 @@
 // ABOUTME: Text and addresses written into a Registry page are shown as they are and never run,
 // ABOUTME: and a form with data-confirm sends nothing without a yes, checked in a real browser.
 const { test, expect } = require('./fixtures/base');
-const { newTenant, signedInState, execSql, seedTenant, tenantBase, loginWithToken } = require('./journey_helpers');
+const { newTenant, signedInState, execSql, seedTenant, tenantBase, loginWithToken, PLATFORM } = require('./journey_helpers');
 
 test('a step name is shown as text, never run as HTML', async ({ page }) => {
   await page.goto('/tenant-signup');
@@ -874,5 +874,69 @@ test.describe('sign-in', () => {
     const begun = page.waitForRequest('**/auth/webauthn/register/begin');
     await page.click('#register-passkey-btn');
     expect((await begun).method()).toBe('POST');
+  });
+});
+
+test.describe('policy', () => {
+  const INLINE = '<script>window.ran = 1</script><img src=x onerror="window.ran = 1">';
+  const REFUSED = [
+    expect.objectContaining({ directive: 'script-src-attr', blocked: 'inline' }),
+    expect.objectContaining({ directive: 'script-src-elem', blocked: 'inline' }),
+  ];
+
+  // Takes the refused scripts out of the fixture's list, once there are as many as `INLINE` holds.
+  async function takeRefused(refusedScripts) {
+    await expect.poll(() => refusedScripts.length).toBe(REFUSED.length);
+    return refusedScripts.splice(0).sort((a, b) => a.directive.localeCompare(b.directive));
+  }
+
+  // Opens the terms page on `page` with INLINE written into its HTML, under the headers the app sent.
+  async function openWithInline(page) {
+    await page.route('**/terms', async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      expect(html).toContain('</main>');
+      await route.fulfill({ response, body: html.replace('</main>', `${INLINE}</main>`) });
+    });
+    await page.goto('/terms');
+    await expect(page.locator('main img[src="x"]'), 'the text is in the page').toBeAttached();
+  }
+
+  test('policy: a script or event attribute written into a page does not run', async ({ page, refusedScripts }) => {
+    await openWithInline(page);
+    expect(await takeRefused(refusedScripts)).toEqual(REFUSED);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('policy: a script or event attribute swapped in by HTMX does not run', async ({ page, refusedScripts }) => {
+    await page.goto('/tenant-signup');
+    await page.route('**/inline-fragment', (route) => route.fulfill({ contentType: 'text/html', body: INLINE }));
+    await page.evaluate(() => window.htmx.ajax('GET', '/inline-fragment', { target: '#main', swap: 'innerHTML' }));
+    await expect(page.locator('#main script'), 'HTMX put the script into the page').toBeAttached();
+    expect(await takeRefused(refusedScripts)).toEqual(REFUSED);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test.describe('in a context the spec made', () => {
+    let early;
+    test.beforeAll(async ({ browser, refusedScripts }) => {
+      const page = await browser.newPage({ baseURL: PLATFORM });
+      await openWithInline(page);
+      early = await takeRefused(refusedScripts);
+      await page.close();
+    });
+
+    test('policy: a violation in a context the spec made is seen', async ({ browser, refusedScripts }) => {
+      expect(early, 'in one a beforeAll made').toEqual(REFUSED);
+      const context = await browser.newContext({ baseURL: PLATFORM });
+      await openWithInline(await context.newPage());
+      expect(await takeRefused(refusedScripts), 'in one the test made').toEqual(REFUSED);
+      await context.close();
+    });
+
+    test('policy: a violation the test does not expect fails it', async ({ page }) => {
+      test.fail();
+      await openWithInline(page);
+    });
   });
 });
