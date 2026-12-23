@@ -49,8 +49,8 @@ class WorkflowProgress extends HTMLElement {
     }
 
     render() {
-        const styles = `
-            <style>
+        const style = document.createElement('style');
+        style.textContent = `
                 :host {
                     display: block;
                     margin: 1rem 0;
@@ -202,61 +202,80 @@ class WorkflowProgress extends HTMLElement {
                         font-size: 0.75rem;
                     }
                 }
-            </style>
         `;
 
-        const steps = [];
+        const nav = document.createElement('nav');
+        nav.className = 'progress-container';
+        nav.setAttribute('role', 'navigation');
+        nav.setAttribute('aria-label', 'Workflow progress');
+
         for (let i = 1; i <= this.totalSteps; i++) {
-            const stepName = this.stepNames[i - 1] || `Step ${i}`;
-            const stepUrl = this.stepUrls[i - 1] || '';
-            const isCompleted = this.completedSteps.includes(i) || i < this.currentStep;
-            const isCurrent = i === this.currentStep;
-            const isUpcoming = i > this.currentStep;
-
-            let stepClass = '';
-            let tabIndex = '-1';
-            let ariaLabel = '';
-            
-            if (isCompleted) {
-                stepClass = 'completed';
-                tabIndex = '0';
-                ariaLabel = `Go to completed ${stepName}`;
-            } else if (isCurrent) {
-                stepClass = 'current';
-                ariaLabel = `Current step: ${stepName}`;
-            } else {
-                stepClass = 'upcoming';
-                ariaLabel = `Upcoming step: ${stepName}`;
-            }
-
-            const stepElement = `
-                <${isCompleted && stepUrl ? 'a' : 'div'}
-                    class="step ${stepClass}"
-                    ${isCompleted && stepUrl ? `href="${stepUrl}"` : ''}
-                    tabindex="${tabIndex}"
-                    role="${isCompleted && stepUrl ? 'link' : 'text'}"
-                    aria-label="${ariaLabel}"
-                    data-step="${i}">
-                    <span class="step-number" aria-hidden="true">${i}</span>
-                    <span class="step-name">${stepName}</span>
-                    <span class="sr-only">${ariaLabel}</span>
-                </${isCompleted && stepUrl ? 'a' : 'div'}>
-            `;
-
-            steps.push(stepElement);
+            nav.append(this.buildStep(i));
 
             // Add separator except after last step
             if (i < this.totalSteps) {
-                steps.push('<div class="separator" aria-hidden="true"></div>');
+                const separator = document.createElement('div');
+                separator.className = 'separator';
+                separator.setAttribute('aria-hidden', 'true');
+                nav.append(separator);
             }
         }
 
-        this.shadowRoot.innerHTML = `
-            ${styles}
-            <nav class="progress-container" role="navigation" aria-label="Workflow progress">
-                ${steps.join('')}
-            </nav>
-        `;
+        this.shadowRoot.replaceChildren(style, nav);
+    }
+
+    // Step names and addresses are typed by a tenant's admin, so they go in as text and attribute
+    // values, never as HTML.
+    buildStep(i) {
+        const stepName = this.stepNames[i - 1] || `Step ${i}`;
+        const stepUrl = this.stepUrls[i - 1] || '';
+        const isCompleted = this.completedSteps.includes(i) || i < this.currentStep;
+        const isLink = isCompleted && this.isOnThisSite(stepUrl);
+
+        let state = 'upcoming';
+        let ariaLabel = `Upcoming step: ${stepName}`;
+        if (isCompleted) {
+            state = 'completed';
+            ariaLabel = `Go to completed ${stepName}`;
+        } else if (i === this.currentStep) {
+            state = 'current';
+            ariaLabel = `Current step: ${stepName}`;
+        }
+
+        const step = document.createElement(isLink ? 'a' : 'div');
+        step.className = `step ${state}`;
+        if (isLink) step.setAttribute('href', stepUrl);
+        step.setAttribute('tabindex', isCompleted ? '0' : '-1');
+        step.setAttribute('role', isLink ? 'link' : 'text');
+        step.setAttribute('aria-label', ariaLabel);
+        step.setAttribute('data-step', i);
+
+        const number = document.createElement('span');
+        number.className = 'step-number';
+        number.setAttribute('aria-hidden', 'true');
+        number.textContent = i;
+
+        const name = document.createElement('span');
+        name.className = 'step-name';
+        name.textContent = stepName;
+
+        const label = document.createElement('span');
+        label.className = 'sr-only';
+        label.textContent = ariaLabel;
+
+        step.append(number, name, label);
+        return step;
+    }
+
+    // Whether a step address is on this site. An empty or unreadable address is not, and neither
+    // is a javascript: one, whose origin is never this page's.
+    isOnThisSite(stepUrl) {
+        if (!stepUrl) return false;
+        try {
+            return new URL(stepUrl, location.href).origin === location.origin;
+        } catch {
+            return false;
+        }
     }
 
     setupEventListeners() {
