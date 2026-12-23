@@ -1117,6 +1117,16 @@ Custom element: `<form-builder>`
 <button data-size="xl">Extra Large</button>
 ```
 
+### Asking Before a Risky Action
+```html
+<!-- Sent only after a yes -->
+<form method="post" action="/admin/domains/42/remove" data-confirm="Remove domain example.com? This cannot be undone.">
+```
+
+A form that needs a yes first carries its question in `data-confirm`. The shell's `confirm.js`
+asks it when the form is submitted; a no sends nothing, by HTMX either. It covers forms added to
+the page later. No page uses `onsubmit` or `onclick` for this.
+
 ## 18. Integration with Registry Application
 
 ### Current Implementation Status
