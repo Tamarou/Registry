@@ -1,0 +1,379 @@
+# Tenants edit their own pages in Markdown: design
+
+Status: draft for perigrin's approval, 2026-12-23.
+
+Base commit: `main` at a7c7395a.
+
+Replaces one ruling in ADR 008: that only the platform operator may change a
+template. The rest of ADR 008 stands.
+
+## Intent
+
+perigrin, 2026-12-23:
+
+- "How can we make templates safer?"
+- "We can build our own Perl template engine for markdown UI markdown syntax"
+- "The tenants *must* be able to edit their own templates from day one"
+- "We need to be able to embed web components into the markdown templates"
+- "let's limit to platform managed widgets only initially"
+
+A Registry template is `.ep`: Perl that runs on the server. All tenants share
+one database role (ADR 006), so whoever can save one can read every tenant's
+data. That is why saving is closed to tenants today. Tenants need a page format
+that cannot run code, so that editing can be opened to them.
+
+## Words used here
+
+- **Page:** what a person sees at one address: a workflow step, a workflow's
+  landing page, or a route-only page such as the domains page.
+- **Page source:** the Markdown that describes a page's content.
+- **Widget:** a named part Registry supplies, such as a program list. A tenant
+  places it in a page with a tag and sets its attributes.
+- **Shipped page:** the version of a page that comes with Registry.
+- **Contract:** what a page must contain, and may use, for its step to work.
+
+"Day one" means before the first tenant other than the platform goes live.
+
+## Goals
+
+- A tenant's admin can change the words, order, headings and form fields of
+  every page the tenant owns, and choose which widgets appear and how.
+- Nothing an admin can save runs code, on the server or in a browser.
+- An admin cannot save a page that stops its step from working.
+- A tenant that has not edited a page always gets the current shipped page.
+- The platform edits its own pages the same way. It is a tenant.
+- Every page works without JavaScript wherever it does today.
+
+## Non-goals
+
+- **Components written by tenants.** Later, and only in a sandboxed frame. See
+  "Later".
+- **Loops, conditions or expressions in a page.** Widgets do that work.
+- **New pages.** Tenants edit the pages that exist. A workflow a tenant writes
+  gets pages as it does today.
+- **Styling.** Name, logo and accent stay in Brand settings. No CSS or class
+  names in a page source.
+- **The frame around a page:** layout, menu, header and footer.
+- **Emails.**
+- **A visual editor.** Day one is a text box with a preview.
+
+## Anti-goals
+
+Any of these makes it a failure, even if it works:
+
+- Text a tenant saved reaches the Perl template compiler by any path.
+- A mistake in a page is silently dropped, so the author thinks it worked.
+- A widget shows someone a record they could not otherwise see.
+- An edited page takes registrations or payments but loses what was entered.
+- A platform-only path appears for something a tenant also does.
+
+## Approaches
+
+**What can tenants write?**
+
+1. **Markdown with ready-made widgets (chosen).** Tenants control words, order,
+   fields and widget settings. They cannot redesign the inside of a widget.
+2. **Markdown with loops and conditions.** More control over how each record is
+   shown. We would be building a programming language, and tenants would have to
+   learn it.
+3. **Sandbox the `.ep` templates we have.** Perl cannot be sandboxed reliably.
+
+**Whose widgets?**
+
+1. **Registry's only (chosen: "platform managed widgets only initially").**
+2. **Tenants' own as well.** A script on a page can do whatever the person
+   viewing it can. A custom domain does not prevent that, because a tenant's
+   public, sign-in, parent and admin pages share the one domain.
+
+**How do we add what Markdown UI's syntax lacks?**
+
+1. **Extend the syntax (my call).** One source says everything about a field.
+   Pages using our additions will not display properly in Markdown UI's tools.
+2. **Keep it pure, with rules in a second file.** Tenants would edit two things
+   that must agree.
+
+## What a page looks like
+
+````markdown
+# Spring classes at {{tenant.name}}
+
+Wear clothes that can get messy!
+
+<program-list heading="Open for registration" location="main-studio"></program-list>
+````
+
+A form page, here the location form:
+
+````markdown
+## Add a location
+
+```markdown-ui-widget
+form location "Continue"
+  text-input name "Name" required=yes
+  select time_zone @time_zones label="Time zone" required=yes
+  text-input street_address "Street"
+  number-input capacity "Capacity" min=1
+```
+````
+
+There are three things beyond ordinary Markdown.
+
+### 1. Values
+
+`{{tenant.name}}` inserts one value. The page's contract lists the names it may
+use; an unknown name is an error on saving. A value is always inserted as text,
+never as Markdown or HTML, and works in text, link text and widget attributes.
+It cannot be used in a link's address.
+
+### 2. Form blocks
+
+A fenced block tagged `markdown-ui-widget` holds a Markdown UI widget, as its
+one-line form or as JSON. We accept their syntax for `form`, `text-input`,
+`button-group`, `select`, `select-multi` and `slider`. `button-group` becomes
+radio buttons. Their charts, quizzes and question widgets are refused with a
+message that says Registry does not support them.
+
+We add:
+
+| Need | Written as |
+|---|---|
+| A rule or label | `key=value` after the positional parts: `required=yes`, `min=1`, `max=12`, `step=0.5`, `maxlength=80`, `label="Time zone"`, `help="..."` |
+| A choice whose label and saved value differ | `[mon="Monday" tue="Tuesday"]` |
+| Choices from the tenant's records | `@time_zones`, `@locations`; the contract lists the names |
+| More kinds of field | `textarea`, `number-input`, `email-input`, `tel-input`, `date-input`, `time-input`, `datetime-input`, `checkbox`, `file-input` |
+
+Rules:
+
+- `key=value` is always ours. Their syntax gives `=` no meaning, so the only
+  text of theirs we read differently is an unquoted word containing `=`.
+- JSON takes the same keys. A key we do not know is an error.
+- **A field that does not parse is an error naming its line.** Markdown UI
+  silently drops it.
+- A field with no label is an error. Their short form has no place for one on
+  `select`, `button-group` and `slider`, which is why `label=` exists. A block
+  copied from their tools may need a label added.
+- The server fills in what the author must not control: where the form posts,
+  its CSRF token, hidden values the step needs, and whatever the person already
+  entered. A saved answer wins over a default.
+- Each field shows its own error, and the form shows a summary.
+- Rules in a page are for the person filling it in. **The step still checks
+  every answer**, exactly as now. Removing `min=1` from a page does not let a
+  zero through.
+
+### 3. Widget tags
+
+A widget is a tag with a hyphen in its name, alone on its line, with a blank
+line before and after, and nothing inside it. Any other HTML is an error,
+including comments, `<script>`, `<style>` and `<iframe>`.
+
+Links and images:
+
+- A link may go to a relative address, `https`, `http`, `mailto` or `tel`.
+  Anything else, such as `javascript:`, is an error.
+- An image must be one Registry serves. See the open question on photos.
+
+## Widgets
+
+Each widget is a Registry class that declares:
+
+- its **name** and a sentence for the editor's list;
+- its **attributes**, each with a type: text, number, yes/no, one of a fixed
+  set, or one of the tenant's records by its slug. No attribute takes HTML, an
+  address, a style, or an event such as `onclick`;
+- **who may see it**, by role;
+- **how it gets its data**, through DAO methods and the request's own tenant and
+  person. SQL stays in the DAO layer;
+- its **server HTML**, from an `.ep` file shipped with Registry;
+- its **script**, if any, as a file Registry serves.
+
+Rules:
+
+- **The server puts real HTML inside the tag.** The script improves it. This
+  keeps pages working without JavaScript and lets the Claude connector read
+  them.
+- **A widget checks the person itself,** every time. Placing an admin widget on
+  the public home page shows visitors nothing.
+- **Form fields inside a widget are in the ordinary page,** not a shadow root,
+  so they submit normally.
+- **A record that has since been deleted** makes the widget show nothing to
+  visitors. The editor lists the page as needing attention.
+- Scripts build text as text, never by joining HTML strings. The existing
+  `workflow-progress` and `form-builder` components break this rule and are
+  fixed first.
+
+**Every converted page starts simple.** A complicated part of a page, such as the
+checkout cart or an admin chart, moves whole into one widget. It can be split
+into smaller widgets later, when a tenant asks. This is what makes converting
+every page practical.
+
+## Contracts
+
+A page's contract is code, declared with its step class, or with its controller
+for a page that is not a step. It lists:
+
+- the values and named lists the page may use;
+- the widgets it may use beyond the general ones;
+- the fields and widgets it **must** have. The payment page must keep the payment
+  widget, and the checkout must keep the agreement;
+- any fixed text it must show, such as the price. That comes from a widget, so
+  the tenant cannot reword what Registry has to say exactly.
+
+A field the step does not know is an error on saving, because its answer would
+be lost.
+
+A test renders every shipped page against its contract, so the two cannot drift
+apart.
+
+## Storing pages
+
+- **Shipped pages are files,** next to the `.ep` files they replace. They are
+  read from disk and never copied into the database.
+- **Only edits are stored,** in a new table in each tenant's schema. Each save
+  adds a version with the page's name, the source, who saved it and when.
+  Nothing is overwritten.
+- **To show a page:** use the tenant's current version if there is one,
+  otherwise the shipped file.
+
+This has three useful results:
+
+- A tenant that has not edited a page needs no refresh. There is no copy to go
+  stale.
+- The platform's edits change the platform's pages only. Today, an edit to the
+  platform's row can reach other tenants.
+- **Tenant text is never in the `templates` table,** so no mistake in choosing a
+  renderer can compile it as Perl. During a deploy the release still serving
+  does not know about the new table, so it cannot misread it either.
+
+**When `.ep` stops coming from the database.** Once pages are converted, nothing
+needs to run Perl from a database row. The `.ep` files that remain (layouts,
+widget insides and platform-only pages) are served from disk only, the operator's
+`.ep` editor goes, and the `DBTemplates` plugin with it. Before that step, check
+production's `templates` rows against the files, and carry over any edit by hand.
+The table itself is dropped in a later release.
+
+## Editing
+
+The existing Template Editor workflow becomes the page editor. It keeps its slug,
+`template-editor`, and is for a tenant's admins.
+
+- **List:** every page the tenant owns, by the name people see, marked as
+  shipped, edited, or needing attention.
+- **Edit:** a text box, with the page's values, lists, fields and widgets listed
+  beside it, each with an example to copy.
+- **Preview:** the page as it would look to the admin, with the tenant's real
+  records. Its forms cannot be submitted.
+- **Save:** refused with every error and its line number. The text is kept. If
+  someone else saved the page since it was opened, the save is refused and both
+  versions are shown.
+- **History:** see any earlier version and restore it. Restoring adds a version.
+- **Use Registry's version:** stops using the edit. The history stays.
+
+**When Registry changes a page a tenant has edited,** the tenant's version stays.
+If a new release changes the contract so that the edited page no longer meets
+it, people see the shipped page instead, and the admin is told on their home
+page and in the editor what to add. A page that cannot work is never shown.
+
+## Which pages
+
+**Every page a tenant's people see**, about 135 of today's 170 template files.
+The first piece of work is the exact list, kept as a test: each page is either
+converted or listed as Registry's own, with a reason.
+
+Registry's own, not editable by other tenants:
+
+- layouts, error pages, and shared pieces that are not pages;
+- the platform's pages: `platform-*`, tenant signup, its public site and terms.
+  The platform can edit its own public site as any tenant can;
+- pages where Registry or an app asks for permission: app consent and Stripe
+  connection;
+- the page editor itself, so a bad edit cannot lock an admin out.
+
+Sign-in and payment pages can be edited around the parts their contracts
+require.
+
+## Browser protection
+
+Two layers sit behind the format, in case something gets through.
+
+- **No inline scripts.** The script policy drops `'unsafe-inline'`, so a browser
+  refuses any script or `onclick` written into a page. Inline scripts and event
+  attributes move out of about 22 templates into files. With none left, no
+  per-response code is needed. `object-src 'none'` and `base-uri 'none'` are
+  added. Structured data (`application/ld+json`) is not a script and stays.
+- **No switching tenants from a page.** A person who belongs to several tenants
+  can act as another through the `X-As-Tenant` header or `as-tenant` cookie. The
+  builder tests whether a script on one tenant's page could use this, and closes
+  it if so.
+
+Inline styles stay allowed; pages cannot contain any.
+
+Both apply to every page, and must be live before any tenant can save.
+
+## The Claude connector (#576)
+
+That design stops Claude at the template editor because a template is code. A
+page source is not, so once `.ep` editing is gone:
+
+- the `code` stop is lifted, and Claude can help an admin edit a page through the
+  same workflow, checks and history;
+- its non-goal "Editing templates" is removed.
+
+The connector still reads the rendered form. Nothing else in it changes.
+
+## Testing
+
+- **The parser:** every construct above, every refusal, and line numbers. Include
+  Markdown UI's own examples for the widgets we accept.
+- **Attack cases:** scripts, event attributes, `javascript:` links, HTML in
+  values, attributes and JSON, badly nested blocks, `.ep` tags such as
+  `<%= 1 %>`, and very large or deeply nested input. Each is refused or shown as
+  plain text.
+- **Widgets:** each one viewed as a visitor, parent, staff member, admin and
+  another tenant's admin.
+- **Journeys, in a browser:** an admin edits the storefront, previews, saves,
+  sees it as a visitor, and restores it. A parent registers through an edited
+  checkout page.
+- **Converted pages:** the existing tests for each page pass unchanged, except
+  where they check markup the conversion was meant to change.
+- Real database and templates. No mocks of Registry's own code. Every migration
+  only adds.
+
+## Order
+
+1. **Browser protection,** and the two existing components. Useful on its own.
+2. **The parser and checker,** with no database or web code in them, so they
+   could become a CPAN module later.
+3. **Rendering, contracts and storage,** proven on two pages: the location form
+   and the storefront.
+4. **The editor,** opened to tenant admins for converted pages.
+5. **Converting the rest,** an area at a time: storefront, checkout and booking;
+   family pages; staff pages; admin tasks; dashboards; sign-in.
+6. **Stop running `.ep` from the database.**
+
+Day one needs steps 1 to 5. Each step is one or more pull requests, and the site
+works throughout, because a page not yet converted still uses its `.ep` file.
+
+## Later
+
+- **Tenants' own components,** in a sandboxed frame without
+  `allow-same-origin`, given only the attributes the tenant sets, and never on
+  sign-in or payment pages. The tag syntax leaves room: these names would carry
+  a prefix that Registry's never use.
+- A visual editor.
+- Emails.
+
+## Left to the builder
+
+- The Markdown library. It must give a syntax tree with line numbers, so that
+  checks work on structure and not on text patterns. `CommonMark` is the first
+  candidate; it needs the `libcmark` library in the Docker image.
+- Names of classes, tables and file extensions.
+- Caching parsed pages.
+- Limits on source size and nesting.
+- The first list of widgets, taken from the pages being converted.
+
+## Open question for perigrin
+
+**Photos.** Registry stores a tenant's logo and no other image, and pages may
+only show images Registry serves. So on day one a tenant could not add a photo of
+their studio to their home page. Should image upload be part of day one?
