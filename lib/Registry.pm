@@ -129,6 +129,34 @@ class Registry :isa(Mojolicious) {
         return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
     }
 
+    # The handlers registered with add_page_handler, which alone writes this.
+    field %page_handlers;
+
+    # Registers a template handler with the check for authority in the page: a
+    # template Registry::Guard::%PAGE_AUTHORITY lists is refused before it
+    # renders, whether the file or a stored row (which may lack the template's
+    # own declaration) would be served. The renderer's own add_handler skips it.
+    # Two handlers are left alone: epl compiles what ep hands it and nothing
+    # selects it by name, and csv writes data from the stash and never reads a page.
+    method add_page_handler ( $handler_name, $code ) {
+        $page_handlers{$handler_name} = 1;
+        $self->renderer->add_handler( $handler_name => sub ( $renderer, $c, $output, $options ) {
+            my $name = defined $options->{inline} ? undef : $renderer->template_name($options);
+            if ( defined $name and my $guard = Registry::Guard::page_authority( $name =~ s/\.\w+\.\w+\z//r ) ) {
+                # Set aside while the guard is asked: a refusal leaves this
+                # sub, and the 403 page must not render through this handler.
+                my $chosen = delete $c->stash->{handler};
+                $c->page_requires($guard);
+                $c->stash->{handler} = $chosen;
+            }
+            return $code->( $renderer, $c, $output, $options );
+        } );
+        return $self;
+    }
+
+    # The sorted names of the handlers registered with add_page_handler.
+    method page_handlers { return sort keys %page_handlers }
+
     method startup {
         # Replace default Mojolicious logger with structured JSON logger.
         # Level defaults to the LOG_LEVEL environment variable, falling back to 'info'.
@@ -199,19 +227,9 @@ class Registry :isa(Mojolicious) {
         # DB-stored templates as first-class renderer citizens
         $self->plugin('Mojolicious::Plugin::DBTemplates');
 
-        # Authority in the page: a template Registry::Guard::%PAGE_AUTHORITY
-        # lists is refused before it renders, whether the file or a stored row
-        # (which may lack the template's own declaration) would be served.
-        # Wraps the handler DBTemplates installed, so every render by name
-        # (pages, includes, layouts) passes through it.
-        my $ep_handler = $self->renderer->handlers->{ep};
-        $self->renderer->add_handler( ep => sub ( $renderer, $c, $output, $options ) {
-            my $name = defined $options->{inline} ? undef : $renderer->template_name($options);
-            if ( defined $name and my $guard = Registry::Guard::page_authority( $name =~ s/\.\w+\.\w+\z//r ) ) {
-                $c->page_requires($guard);
-            }
-            return $ep_handler->( $renderer, $c, $output, $options );
-        } );
+        # The handler DBTemplates installed serves every page, include and
+        # layout by name, so it goes back through the check.
+        $self->add_page_handler( ep => $self->renderer->handlers->{ep} );
 
         # An HTMX request answers with the page's body alone, for every page:
         # HX-Request: true marks it, unless the request is boosted or restores
