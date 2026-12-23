@@ -64,14 +64,14 @@ read the one-paragraph change to Task 1.
 | D6 | residual | Task 6 | a crafted name can run script on the people page today; do `confirm.js` and that form first, in pull request 1 | carried |
 | D7 | residual | Task 4 | a pending or failed custom domain counts as the platform's address | carried |
 | D8 | residual | Task 11 | amend ADR 001 with a dated section; do not rewrite its reasons | carried |
-| D9 | residual | Task 2 | record perigrin's agreement to delete `form-builder`, and correct the design's line | carried; perigrin was told on 2026-12-23 and has not yet answered |
+| D9 | residual | Task 2 | record perigrin's agreement to delete `form-builder`, and correct the design's line | perigrin agreed, 2026-12-23 |
 | CN1, DN1 | blocking; the direction lens stood aside, knowing of no page that uses such a row | Task 5 | a row whose template file was deleted would not be listed, so the log could say "none" wrongly | released in round 3 at `e51262ca` |
 | F1 | blocking | Task 6 | `t/controller/app-layout.t` reads the shell's inline script and would fail from Task 6 on, unnamed | released in round 3 at `e51262ca` |
 | CN2 | residual | Task 9 | "Edit Schedule" shows only on a scheduled message, so test one draft and one scheduled | carried to refinement |
 | CN3 | residual | Task 9 | "Save Draft" on the compose page does nothing; remove it with the others | carried |
 | CN4, F4 | residual | Task 5 | "no import" should be "no deploy" | taken up with CN1 |
 | DN2 | residual | Task 8 | only the Stripe form's button starts disabled; `session-checkout/payment` has a second, plain Pay button that must not | carried |
-| DN3 | residual | Task 9 | record sending, editing and deleting drafts as separate work, and tell perigrin | perigrin told 2026-12-23 |
+| DN3 | residual | Task 9 | record sending, editing and deleting drafts as separate work, and tell perigrin | perigrin agreed to remove the dead buttons, 2026-12-23 |
 | DN4a | residual | after pull request 2 | open `/platform/jobs` too: it gets the same policy and no browser test covers it | carried |
 | DN4b | residual | plan 3 | `shipped_slug` must stop reading the `templates` table no later than the first conversion | carried to plan 3 |
 | DN4c | residual | plan 5 | serve photos with `nosniff` and a fixed image type | carried to plan 5 |

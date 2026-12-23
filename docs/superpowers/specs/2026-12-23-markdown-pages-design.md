@@ -242,9 +242,9 @@ Rules:
   a shadow root, so they submit normally.
 - **A record that has since been deleted** makes the platform web component show
   nothing to visitors. The editor lists the page as needing attention.
-- Scripts build text as text, never by joining HTML strings. The existing
-  `workflow-progress` and `form-builder` components break this rule and are
-  fixed first.
+- Scripts build text as text, never by joining HTML strings. Two
+  existing components break this rule. `workflow-progress` is fixed first;
+  `form-builder`, which nothing uses, is deleted (perigrin, 2026-12-23).
 
 **Every converted page starts simple.** A complicated part of a page, such as
 the checkout cart or an admin chart, moves whole into one platform web
