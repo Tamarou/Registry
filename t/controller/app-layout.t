@@ -145,6 +145,14 @@ subtest 'the layout carries the merged head' => sub {
       ->element_exists( '.shell > #probe-body', 'the page sits in the shell' );
 };
 
+subtest 'the shell loads confirm.js before nav-sheet.js' => sub {
+    my $scripts = probe( client(), '/al-probe' )->tx->res->dom->find('body > script')->map( sub ($script) {
+        ( $script->attr('src') // 'inline' ) =~ s{.*(?=/js/)}{}r;
+    } )->to_array;
+    is_deeply [ @$scripts[ 0 .. 2 ] ], [ 'inline', '/js/confirm.js', '/js/components/nav-sheet.js' ],
+        'after the inline CSRF script';
+};
+
 subtest 'the bar for the signed in' => sub {
     my $t = probe( client(), '/al-probe', user => $on_tenant{admin} );
     $t->element_exists( 'a.shell-brand[href="/admin-dashboard"][data-brand] .brand-name', "the brand links to the admin's home" )
