@@ -11,15 +11,13 @@ const path = require('path');
 const ROOT = path.join(__dirname, '../..');
 
 // Serves the checkout's public/ behind a front page that loads /js/theme.js.
-// `alter` may replace one file's content: null means the site does not have it.
+// `alter` may replace one response's content: null means the site does not have it.
 async function serveSite(alter = (url, body) => body) {
   const server = http.createServer((req, res) => {
-    if (req.url === '/') {
-      res.end('<!DOCTYPE html><script src="/js/theme.js"></script>');
-      return;
-    }
     const file = path.join(ROOT, 'public', req.url);
-    const body = fs.existsSync(file) ? alter(req.url, fs.readFileSync(file)) : null;
+    let body = null;
+    if (req.url === '/') body = alter(req.url, '<!DOCTYPE html><script src="/js/theme.js"></script>');
+    else if (fs.existsSync(file)) body = alter(req.url, fs.readFileSync(file));
     res.statusCode = body ? 200 : 404;
     res.end(body);
   });
@@ -77,4 +75,13 @@ test('static check: a changed file fails and is named', async () => {
 
   expect(code, output).not.toBe(0);
   expect(output).toContain('components/nav-sheet.js: differs from the committed file');
+});
+
+test('static check: a front page that fails once is retried', async () => {
+  let fetches = 0;
+  const { code, output } = await runDeployCheck(
+    (url, body) => url === '/' && fetches++ === 0 ? null : body);
+
+  expect(fetches, output).toBeGreaterThan(1);
+  expect(code, output).toBe(0);
 });
