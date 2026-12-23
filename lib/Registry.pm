@@ -57,6 +57,9 @@ class Registry :isa(Mojolicious) {
     #                          container does not have, or the relay refuses it.
     #   LOG_LEVEL              the per-request access line is at debug, so it is
     #                          not emitted. This is the one that started #459.
+    #
+    # web_only marks what only the web service uses: it answers the webhooks and
+    # writes the access line. The worker is not asked for those.
     my @PRODUCTION_CONFIG = (
         { key => 'DB_URL', secret => 1,
           cost => 'the app falls back to postgresql://localhost/registry' },
@@ -64,9 +67,9 @@ class Registry :isa(Mojolicious) {
           cost => 'magic-link URLs are built with an empty base' },
         { key => 'STRIPE_SECRET_KEY', secret => 1,
           cost => 'every priced payment is refused' },
-        { key => 'STRIPE_WEBHOOK_SECRET', secret => 1,
+        { key => 'STRIPE_WEBHOOK_SECRET', secret => 1, web_only => 1,
           cost => 'webhooks are refused, so no payment settles' },
-        { key => 'STRIPE_CONNECT_WEBHOOK_SECRET', secret => 1,
+        { key => 'STRIPE_CONNECT_WEBHOOK_SECRET', secret => 1, web_only => 1,
           cost => "Connect webhooks are refused, so no event on a seller's account settles" },
         { key => 'EMAIL_SENDER_TRANSPORT',
           cost => 'there is no mail relay, so no email is delivered' },
@@ -77,7 +80,7 @@ class Registry :isa(Mojolicious) {
           cost => 'the mail relay is not signed in to, so no email is delivered' },
         { key => 'EMAIL_SENDER_TRANSPORT_SASL_PASSWORD', secret => 1,
           cost => 'the mail relay cannot be signed in to, so no email is delivered' },
-        { key => 'LOG_LEVEL',
+        { key => 'LOG_LEVEL', web_only => 1,
           cost => 'the per-request access line is not emitted' },
     );
 
@@ -87,7 +90,12 @@ class Registry :isa(Mojolicious) {
         my @effective;
         my @missing;
 
+        # Unset is web, as in docker-entrypoint.sh.
+        my $is_web = ( $ENV{SERVICE_TYPE} || 'web' ) eq 'web';
+
         for my $var (@PRODUCTION_CONFIG) {
+            next if $var->{web_only} && !$is_web;
+
             my $value = $ENV{ $var->{key} };
             my $set   = defined $value && length $value;
 
