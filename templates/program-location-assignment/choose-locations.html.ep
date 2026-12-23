@@ -46,19 +46,4 @@
     </div>
 </form>
 
-<script>
-// Ensure at least one location is selected
-document.addEventListener('DOMContentLoaded', function() {
-    const form = document.querySelector('form');
-    const checkboxes = document.querySelectorAll('input[name="location_ids"]');
-    const submitBtn = document.querySelector('button[type="submit"]');
-
-    function validateSelection() {
-        const checked = Array.from(checkboxes).some(cb => cb.checked);
-        submitBtn.disabled = !checked || checkboxes.length === 0;
-    }
-
-    checkboxes.forEach(cb => cb.addEventListener('change', validateSelection));
-    validateSelection(); // Initial check
-});
-</script>
+<script src="<%= static_url %>/js/pages/choose-locations.js"></script>

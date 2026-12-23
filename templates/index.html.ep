@@ -167,22 +167,4 @@
   </footer>
 </div>
 
-<script>
-  // Add optimized parallax effect to floating shapes using requestAnimationFrame
-  var ticking = false;
-  window.addEventListener('scroll', function() {
-    if (!ticking) {
-      window.requestAnimationFrame(function() {
-        var scrolled = window.pageYOffset;
-        var shapes = document.querySelectorAll('.landing-shape');
-
-        shapes.forEach(function(shape, index) {
-          var speed = index === 0 ? 0.5 : 0.3;
-          shape.style.transform = 'translateY(' + (scrolled * speed) + 'px)';
-        });
-        ticking = false;
-      });
-      ticking = true;
-    }
-  });
-</script>
+<script src="<%= static_url %>/js/pages/landing.js"></script>
