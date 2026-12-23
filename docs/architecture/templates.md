@@ -138,6 +138,13 @@ Common helpers available in all templates:
    - Test with various data scenarios
    - Verify accessibility compliance
 
+5. **Scripts**:
+   - Put scripts in `public/js/`, one file per behaviour in `public/js/pages/`
+   - Load the file where the script is needed, and give it its data in `data-*` attributes:
+     `<script src="<%= static_url %>/js/pages/inbox.js"></script>`
+   - Write no inline script, event attribute (`onclick`), `javascript:` link or `hx-on`: the browser refuses them, and `t/unit/no-inline-scripts.t` fails
+   - The static site deploys on its own, so a page that must not break gets its new script file in an earlier release
+
 ### Common Patterns
 
 1. **Form Templates**:
@@ -202,7 +209,7 @@ To propagate template changes across environments:
    - Variables are properly escaped
 
 2. **Content Security**:
-   - CSP headers are enforced
+   - CSP headers are enforced: a script written into a template does not run, whether in a template file or in a stored row edited in the template editor
    - User input is sanitized
    - Template injection is prevented
 
