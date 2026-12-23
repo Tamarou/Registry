@@ -247,7 +247,7 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 **Files:**
 - Create: `public/js/csrf.js`, `public/js/confirm.js`
 - Modify: `templates/layouts/app.html.ep`, `templates/admin/domains/_row.html.ep`, `templates/template-editor/editor.html.ep`, `templates/user-creation/index.html.ep`
-- Test: `t/playwright/browser-protection.spec.js`, `t/controller/confirm-actions.t` (create), `t/controller/app-layout.t`
+- Test: `t/playwright/browser-protection.spec.js`, `t/controller/confirm-actions.t` (create), `t/controller/app-layout.t`, `t/controller/workflow-csrf.t`
 
 **Interfaces:**
 - Produces: `<form data-confirm="question">`. `confirm.js` listens for `submit` on `document` in the capture phase, so it also covers forms HTMX adds later. A "no" calls `preventDefault` and `stopImmediatePropagation`. It ignores forms without the attribute. Later pages use this instead of an event attribute.
@@ -258,8 +258,8 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
   - Browser: a form added by an HTMX swap contains a `csrf_token` field.
 - [ ] **Step 2: Run them.** Expected: FAIL, no `data-confirm`.
 - [ ] **Step 3: Implement.** Move the layout's inline script unchanged into `csrf.js`. Load both files where that script was, before `nav-sheet.js`.
-  `t/controller/app-layout.t` finds four strings in the shell's inline script and will fail: change it to check that the page loads `csrf.js` and `confirm.js` before `nav-sheet.js`, and that `public/js/csrf.js` holds those four strings.
-- [ ] **Step 4: Run** both, with `t/controller/app-layout.t`, `t/playwright/shell.spec.js` and `t/playwright/custom-domains.spec.js`. Expected: PASS.
+  Two existing tests read the shell's inline script and will fail. `t/controller/workflow-csrf.t` finds two of its strings in the signup page: change it to check that the page loads `csrf.js`. `t/controller/app-layout.t` finds four: change it to check that the page loads `csrf.js` and `confirm.js` before `nav-sheet.js`, and that `public/js/csrf.js` holds those four strings.
+- [ ] **Step 4: Run** both, with `t/controller/app-layout.t`, `t/controller/workflow-csrf.t`, `t/playwright/shell.spec.js` and `t/playwright/custom-domains.spec.js`. Expected: PASS.
 - [ ] **Step 5: Commit** `Move the shell's scripts to files and ask with data-confirm`
 
 ### Task 7: Sign-in
@@ -279,7 +279,7 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 ### Task 8: Payment
 
 **Files:**
-- Create: `public/js/pages/stripe-payment.js`
+- Create: `public/js/pages/stripe-payment.js`, `t/playwright/render_payment_page.pl`
 - Modify: `templates/session-checkout/payment.html.ep`, `templates/in-studio-booking/payment.html.ep`, `templates/entitlement-change/pay.html.ep`
 - Test: `t/controller/payment-page-data.t` (create), `t/controller/payment-element-stripe-account.t`, `t/playwright/browser-protection.spec.js`, `t/playwright/payment-smoke.spec.js`
 
@@ -288,6 +288,7 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 
 - [ ] **Step 1: Write the failing tests.**
   - Perl, for each of the three pages at its payment step (reuse the setup in each workflow's existing payment test): the form carries the four attributes, with the values the inline script had, and the page has no inline script.
+  - The browser cases cannot get a payment form from the running server: it makes one only after Stripe creates a payment, and the browser run has no Stripe key. So `render_payment_page.pl <template>` prints one of the three real templates, in its real layout, rendered with a `step_data` hash the way `t/controller/payment-element-stripe-account.t` ("hostile account value is escaped") does, plus a `fragment` option that leaves the layout off. The spec serves that HTML at an address on the app's own origin through `page.route`, for the full load and the HTMX swap. Run each case for all three templates.
   - Browser, with `https://js.stripe.com/v3/` answered by a stub that records its calls: `Stripe` receives the key and `{ stripeAccount }`, `elements` receives the client secret, and submitting calls `confirmPayment` once with the return URL. Load the same page through an HTMX swap, submit, and `confirmPayment` is again called once.
   - Browser, with `/js/pages/stripe-payment.js` blocked: the button is disabled, and pressing Enter in the form sends nothing.
   - Browser, with Stripe's address blocked: the page shows `The payment form could not load. Reload the page to try again.` in `role="alert"`, and its button is disabled.
