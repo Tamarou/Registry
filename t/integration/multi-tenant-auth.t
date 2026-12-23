@@ -42,7 +42,6 @@ subtest 'Credentials isolated between tenant schemas' => sub {
         username  => 'alpha_user',
         email     => 'alpha@example.com',
         name      => 'Alpha User',
-        password  => 'test_password',
     });
 
     ok($user_a, 'User created in tenant_alpha schema');
@@ -80,7 +79,6 @@ subtest 'Tokens generated in different schemas are independent' => sub {
         username  => 'alpha_user',
         email     => 'alpha_in_b@example.com',
         name      => 'Alpha User in B',
-        password  => 'test_password',
     });
 
     ok($user_b, 'User with same username created in tenant_beta schema');

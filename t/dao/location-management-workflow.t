@@ -31,7 +31,6 @@ my $existing_user = Registry::DAO::User->create($db, {
     username  => 'existing_contact',
     email     => 'contact@test.local',
     user_type => 'staff',
-    password  => 'x',
 });
 
 my $seeded_location = Registry::DAO::Location->create($db, { time_zone => 'America/New_York',

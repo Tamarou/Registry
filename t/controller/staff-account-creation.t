@@ -82,8 +82,8 @@ subtest 'the form offers the account type' => sub {
 subtest 'the chosen user_type reaches the account' => sub {
     create_user_through_workflow(
         {
-            username  => 'jamie.instructor',
-            password  => 'correct-horse-battery',
+            name     => 'Jamie Instructor',
+            email     => 'jamie.instructor@test.com',
             user_type => 'staff',
         }
     );
@@ -96,8 +96,8 @@ subtest 'the chosen user_type reaches the account' => sub {
 subtest 'a user_type the database forbids falls back to parent' => sub {
     create_user_through_workflow(
         {
-            username  => 'mallory.wizard',
-            password  => 'correct-horse-battery',
+            name     => 'Mallory Wizard',
+            email     => 'mallory.wizard@test.com',
             user_type => 'wizard',
         }
     );
@@ -142,8 +142,8 @@ subtest 'a staff member cannot create an administrator' => sub {
     # this subtest did, and it passed with the gate removed.
     create_user_through_workflow(
         {
-            username  => 'mallory.escalated',
-            password  => 'correct-horse-battery',
+            name     => 'Mallory Escalated',
+            email     => 'mallory.escalated@test.com',
             user_type => 'admin',
         },
         $st,
@@ -184,8 +184,8 @@ subtest 'a forged caller identity does not satisfy the gate' => sub {
     # Claim to be an admin in the same POST that asks for an admin account.
     create_user_through_workflow(
         {
-            username          => 'mallory.forged',
-            password          => 'correct-horse-battery',
+            name              => 'Mallory Forged',
+            email             => 'mallory.forged@test.com',
             user_type         => 'admin',
             'user[user_type]' => 'admin',
             'user[role]'      => 'admin',

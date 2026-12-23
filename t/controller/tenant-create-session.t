@@ -79,7 +79,6 @@ END {
             $t,
             '/user-creation' => {
                 username => 'Bob',
-                password => 'password',
             },
             { 'X-As-Tenant' => $tenant->slug }
         );

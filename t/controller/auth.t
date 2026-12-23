@@ -36,7 +36,6 @@ subtest 'POST /auth/magic/request shows confirmation' => sub {
         username => 'magic_ctrl_user',
         email    => 'magic_ctrl@example.com',
         name     => 'Magic Ctrl User',
-        password => 'test_password',
     });
     Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 

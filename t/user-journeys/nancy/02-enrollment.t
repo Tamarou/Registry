@@ -54,7 +54,6 @@ subtest 'Nancy parent account was created' => sub {
     ok( $nancy,                          'Nancy user created' );
     is( $nancy->email,     'nancy@family.example', 'Email correct' );
     is( $nancy->user_type, 'parent',               'User type is parent' );
-    ok( !$nancy->passhash, 'No password hash (passwordless)' );
 };
 
 subtest 'Nancy authenticates via magic link' => sub {

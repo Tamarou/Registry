@@ -21,7 +21,6 @@ my $user = Registry::DAO::User->create($db, {
     username => 'magic_link_test_user',
     email    => 'magic@example.com',
     name     => 'Magic Link Tester',
-    password => 'test_password',
 });
 
 subtest 'Generate a magic link token' => sub {
@@ -194,7 +193,6 @@ subtest 'Cascade delete with user' => sub {
         username => 'temp_magic_user',
         email    => 'tempmagic@example.com',
         name     => 'Temp User',
-        password => 'test_password',
     });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db, {

@@ -19,7 +19,6 @@ $db->query("SET search_path TO registry, public");
 my $user = Registry::DAO::User->create($db, {
     username => 'centsuser',
     email    => 'cents@example.com',
-    password => 'password123',
     name     => 'Cents User',
 });
 
