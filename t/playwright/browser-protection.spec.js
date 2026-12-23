@@ -411,7 +411,8 @@ test.describe('payment', () => {
       await open(page, testDB, baseURL, workflow);
       await expect(page.locator(PAY_BUTTON)).toBeDisabled();
       const sent = [];
-      page.on('request', (request) => sent.push(request.url()));
+      // The browser may fetch one of the layout's fonts late, when the new field first needs it.
+      page.on('request', (request) => { if (request.resourceType() !== 'font') sent.push(request.url()); });
       // Stripe's fields are not there, so a field of the test's own takes the Enter.
       await page.locator('#payment-element').evaluate((place) => place.append(document.createElement('input')));
       await page.locator('#payment-element input').press('Enter');
