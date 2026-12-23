@@ -129,7 +129,9 @@ A step comes back as structured data:
 - Buttons with a name and value, such as `action=publish`, are a choice field.
 - Hidden fields are never shown. `submit_step` fills them from the freshly
   rendered form.
-- A file or password field makes the step browser-only.
+- A file or password field makes the step browser-only. No shipped workflow has
+  a password field once the add-user form loses its unused one (a separate pull
+  request), so adding a member of staff works in conversation. This is a safeguard.
 
 ### Submitting
 
@@ -182,9 +184,12 @@ importing never updates an existing workflow.
 | Reason | Effect | Steps |
 |---|---|---|
 | `money` | Claude can bring a run here, but not submit the step | every step that charges, refunds or approves a refund: the checkout and booking payment steps, a change's payment and completion, refund application, request approval, the platform fee refund exception |
-| `people` | Claude cannot read or submit the step | steps that are about particular children, families or account holders: the day view, make-up booking, the people page, the refund and change choosers, request approval |
+| `people` | Claude cannot read or submit the step | steps that are about particular children, families or account holders: the day view, make-up booking, the list on the people page, the refund and change choosers, request approval |
 | `code` | Claude cannot read or submit the step | the template editor |
 | `agreement` | Claude can bring a run here, but not submit the step | a step whose form takes agreement to terms from the person themselves |
+
+The people page's stop covers its list only. Its "Add a user" task can be started
+and run, because the person gives those details themselves.
 
 At a stop, the tool returns the reason and a link to that step. The run belongs
 to the person, so the link works once they are signed in. `list_workflows` says
