@@ -13,6 +13,7 @@ use Test::Registry::DB;
 
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Tenant;
+use Registry::DAO::TenantDomain;
 use Test::Registry::OperatorRight qw( revoke_operator restore_operator grant_in_schema );
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -29,6 +30,17 @@ for my $file (@files) {
 }
 
 my $t = Test::Registry::Mojo->new('Registry');
+
+# What the host allows is asked of real requests (tenants_on, below): Mojolicious
+# fills in the request URL's host only for those. This signs in $signed_in and
+# notes the tenant the request got. Added before the first request, because
+# Mojolicious puts its dispatcher last then and runs no hook added later.
+my ( $signed_in, $got_tenant );
+$t->app->hook( around_dispatch => sub ( $next, $c ) {
+    $c->session( user_id => $signed_in->id ) if $signed_in;
+    $next->();
+    $got_tenant = $c->tenant;
+} );
 
 # Create a second tenant to switch to
 eval {
@@ -268,6 +280,82 @@ subtest 'an operator grant in a tenant own schema copy confers no acting as anot
 
 subtest 'an unauthenticated request with the header is not switched' => sub {
     isnt acting_as( undef, 'target_tenant' ), 'target_tenant', 'no session, no switch';
+};
+
+# The tenant $user gets on $host when asking for target_tenant, by header and by cookie.
+sub tenants_on ( $user, $host ) {
+    $signed_in = $user;
+    return map {
+        $got_tenant = undef;
+        $t->reset_session->ua->get( '/health' => { Host => $host, %$_ } );
+        $got_tenant;
+    } { 'X-As-Tenant' => 'target_tenant' }, { Cookie => 'as-tenant=target_tenant' };
+}
+
+sub gets_on ( $user, $host, $expected, $name ) {
+    my ( $by_header, $by_cookie ) = tenants_on( $user, $host );
+    is $by_header, $expected, "$name, by header";
+    is $by_cookie, $expected, "$name, by cookie";
+}
+
+my $host_tenant = Registry::DAO::Tenant->create( $dao->db, { name => 'Host Tenant', slug => 'host_tenant' } );
+$dao->db->query( 'SELECT clone_schema(?)', $_ ) for qw( host_tenant target_tenant );
+
+# Inserted directly: validate_domain refuses the platform's own domains.
+for my $row (
+    [ $host_tenant, 'host-tenant.example',   'verified' ],
+    [ $host_tenant, 'pending-host.example',  'pending' ],
+    [ $host_tenant, 'failed-host.example',   'failed' ],
+    [ $host_tenant, 'tinyartempire.com',     'pending' ],
+    [ $host_tenant, 'www.tinyartempire.com', 'pending' ],
+    [ Registry::DAO::Tenant->platform( $dao->db ), 'platform-home.example',    'verified' ],
+    [ Registry::DAO::Tenant->platform( $dao->db ), 'platform-pending.example', 'pending' ],
+) {
+    my ( $owner, $domain, $status ) = @$row;
+    Registry::DAO::TenantDomain->create( $dao->db,
+        { tenant_id => $owner->id, domain => $domain, status => $status } );
+}
+
+subtest 'the host decides whether switching is allowed' => sub {
+    my $admin = Registry::DAO::User->find( $dao->db, { username => 'platform_admin_hdr' } );
+    my @every_member = (
+        [ 'localhost',             'target_tenant', 'the platform address switches' ],
+        [ 'host_tenant.localhost', 'host_tenant',   "a tenant's subdomain does not" ],
+        [ 'host-tenant.example',   'host_tenant',   "a tenant's custom domain does not" ],
+    );
+    gets_on( $admin, @$_ ) for @every_member,
+        [ 'platform-home.example',    'target_tenant', "the platform's custom domain switches" ],
+        [ 'pending-host.example',     'registry',      "a tenant's pending domain does not" ],
+        [ 'failed-host.example',      'registry',      "a tenant's failed domain does not" ],
+        [ 'platform-pending.example', 'target_tenant', "the platform's pending domain switches" ],
+        [ 'tinyartempire.com',        'target_tenant', "a base domain switches, whoever's row names it" ],
+        [ 'www.tinyartempire.com',    'target_tenant', 'and so does its www name' ];
+
+    my $member = Registry::DAO::User->create( $dao->db, {
+        name => 'Both', username => 'member_of_both', email => 'member_of_both@example.com', user_type => 'admin' } );
+    $_->add_user( $dao->db, $member, 0, 'admin' )
+        for $host_tenant, Registry::DAO::Tenant->find( $dao->db, { slug => 'target_tenant' } );
+    gets_on( $member, $_->@[ 0, 1 ], "a member of both: $_->[2]" ) for @every_member;
+
+    # Renamed for real, so the app's own lookup fails.
+    $dao->db->query('ALTER TABLE registry.tenant_domains RENAME TO tenant_domains_away');
+    my @got = eval { tenants_on( $admin, 'host-tenant.example' ) };
+    my $error = $@;
+    $dao->db->query('ALTER TABLE registry.tenant_domains_away RENAME TO tenant_domains');
+    is $error, '', 'a failed lookup raises nothing';
+    is_deeply \@got, [ 'registry', 'registry' ], 'and switches nothing';
+};
+
+subtest 'a stranger cannot switch on the platform address' => sub {
+    my $stranger = Registry::DAO::User->find( $dao->db, { username => 'member_of_other' } );
+    gets_on( $stranger, 'localhost', 'registry', 'no operator right and no membership' );
+};
+
+subtest 'another spelling of a tenant host does not allow switching' => sub {
+    my $admin = Registry::DAO::User->find( $dao->db, { username => 'platform_admin_hdr' } );
+    gets_on( $admin, $_, 'host_tenant', $_ ) for
+        'HOST-TENANT.EXAMPLE', 'host-tenant.example:8080', 'host-tenant.example.', 'Host-Tenant.Example.:8080',
+        'HOST_TENANT.LOCALHOST', 'host_tenant.localhost.:8080';
 };
 
 done_testing;

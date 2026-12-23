@@ -64,7 +64,7 @@
                 </form>
             % }
             <form method="post" action="/admin/domains/<%= $domain->id %>/remove"
-                  onsubmit="return confirm('Remove domain <%= $domain->domain %>? This cannot be undone.')"
+                  data-confirm="Remove domain <%= $domain->domain %>? This cannot be undone."
                   style="display:inline">
                 <button type="submit" class="btn-link is-danger">
                     Remove

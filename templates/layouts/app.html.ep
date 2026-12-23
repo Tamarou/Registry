@@ -8,7 +8,7 @@
 %#   stash no_container               the page in a bare <main>, full width, for pages that set their own (storefronts)
 %#   stash own_main                   the page brings its own <main> (the workflow layout); the shell adds none
 %#   content 'head'                   more <head>, after the stylesheets, the brand and the CSRF meta
-%#   content 'javascript'             scripts at the end of <body>, after HTMX's CSRF wiring and the sheet script
+%#   content 'javascript'             scripts at the end of <body>, after HTMX's CSRF wiring, confirm.js and the sheet script
 %#   content                          the page
 %# The menu is never a page's: a link the bar should carry belongs in a home's menu.
 %#
@@ -113,6 +113,7 @@
             }
         });
     </script>
+    <script src="<%= static_url %>/js/confirm.js"></script>
     <script src="<%= static_url %>/js/components/nav-sheet.js"></script>
     <%= content 'javascript' %>
 </body>
