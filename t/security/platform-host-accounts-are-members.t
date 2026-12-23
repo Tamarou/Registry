@@ -45,7 +45,7 @@ subtest 'a parent who signs up on the platform host is a platform member as pare
 subtest 'staff the platform creates through user-creation are platform staff' => sub {
     my ( $wf, $step ) = workflow_with( $db, 'platform-user-creation', 'Registry::DAO::WorkflowSteps::CreateUser' );
     my $run = $wf->new_run($db);
-    $run->update_data( $db, { username => 'platform_new_staff', user_type => 'staff', __tenant_slug => 'registry' } );
+    $run->update_data( $db, { name => 'New Staff', email => 'platform_new_staff@test.com', user_type => 'staff', __tenant_slug => 'registry' } );
     $step->process( $db, {}, $run );
 
     my $user = Registry::DAO::User->find( $db, { username => 'platform_new_staff' } );

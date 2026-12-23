@@ -26,8 +26,8 @@ my $db = $t->db;
 
 use constant Token => 'Registry::DAO::OAuthToken';
 
-my $admin  = Registry::DAO::User->create( $db, { username => 'oauth_tok_admin', email => 'tok@example.com', name => 'T', password => 'pw' } );
-my $friend = Registry::DAO::User->create( $db, { username => 'oauth_tok_friend', email => 'friend@example.com', name => 'F', password => 'pw' } );
+my $admin  = Registry::DAO::User->create( $db, { username => 'oauth_tok_admin', email => 'tok@example.com', name => 'T' } );
+my $friend = Registry::DAO::User->create( $db, { username => 'oauth_tok_friend', email => 'friend@example.com', name => 'F' } );
 my $ok     = 'https://claude.ai/api/mcp/auth_callback';
 my $client = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$ok] } );
 my $other  = Registry::DAO::OAuthClient->register( $db, { client_name => 'Other', redirect_uris => [$ok] } );

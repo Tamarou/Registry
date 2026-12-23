@@ -66,7 +66,7 @@ my sub create_user ( $username, $headers = {}, $form = {} ) {
     my $url = $at->get_ok('/user-creation')->status_is(200)->tx->res->dom->at('form[action]')->{action};
     $url = $at->post_ok( $url => form => {} )->status_is(302)->tx->res->headers->location;
     $url = $at->get_ok($url)->status_is(200)->tx->res->dom->at('form[action]')->{action};
-    $url = $at->post_ok( $url => form => { username => $username, password => 'correct-horse-battery', user_type => 'staff' } )
+    $url = $at->post_ok( $url => form => { name => $username, email => "$username\@test.com", user_type => 'staff' } )
       ->status_is(302)->tx->res->headers->location;
     $url = $at->get_ok($url)->status_is(200)->tx->res->dom->at('form[action]')->{action};
     $at->post_ok( $url => $headers => form => $form );

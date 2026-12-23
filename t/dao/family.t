@@ -29,13 +29,11 @@ $db->db->query('SELECT clone_schema(dest_schema => ?)', $tenant->slug);
 # Create test parent users (in registry schema)
 my $parent1 = Test::Registry::Fixtures::create_user($db, {
     username => 'parent1',
-    password => 'password123',
     user_type => 'parent',
 });
 
 my $parent2 = Test::Registry::Fixtures::create_user($db, {
     username => 'parent2', 
-    password => 'password123',
     user_type => 'parent',
 });
 
@@ -200,7 +198,6 @@ subtest 'Multiple children check' => sub {
     my $registry_db = $db->schema('registry');
     my $single_parent = Test::Registry::Fixtures::create_user($registry_db, {
         username => 'single_parent',
-        password => 'password123',
         user_type => 'parent',
     });
     

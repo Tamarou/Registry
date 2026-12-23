@@ -35,7 +35,6 @@ subtest 'invite magic link lands on a passkey page that renders' => sub {
         email     => 'invited@example.com',
         name      => 'Invited Team Member',
         user_type => 'staff',
-        password  => 'test_password',
     } );
     # An invitee is a member before the link is sent: People#invite only reaches listed members.
     Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{staff} );

@@ -23,7 +23,6 @@ my $USER_N = 0;
             $dao->db,
             {
                 username => 'testuser' . ++$USER_N,
-                password => 'password123',
                 email    => "'; DROP TABLE users; --",
                 name     => 'Malicious User'
             }
@@ -56,7 +55,6 @@ my $USER_N = 0;
         $dao->db,
         {
             username => 'testuser',
-            password => 'password123',
             email    => 'test@example.com',
             name     => 'Test User'
         }
@@ -81,7 +79,6 @@ my $USER_N = 0;
         $dao->db,
         {
             username => 'testuser' . ++$USER_N,
-            password => 'password123',
             email    => 'xss@test.com',
             name     => '<script>alert("XSS")</script>'
         }
@@ -103,7 +100,6 @@ my $USER_N = 0;
             $dao->db,
             {
                 username => 'testuser' . ++$USER_N,
-                password => 'password123',
                 email    => $very_long_string . '@example.com',
                 name     => $very_long_string
             }
@@ -127,7 +123,6 @@ my $USER_N = 0;
         $dao->db,
         {
             username => 'testuser' . ++$USER_N,
-            password => 'password123',
             email    => 'special@example.com',
             name     => "User with $special_chars"
         }
@@ -156,7 +151,6 @@ my $USER_N = 0;
         $dao->db,
         {
             username => 'testuser' . ++$USER_N,
-            password => 'password123',
             email    => 'unicode@example.com',
             name     => $unicode_name
         }
@@ -173,7 +167,6 @@ my $USER_N = 0;
             $dao->db,
             {
                 username => 'testuser' . ++$USER_N,
-                password => 'password123',
                 email    => "test\x00\@example.com",
                 name     => "Test\x00User"
             }
@@ -209,7 +202,6 @@ my $USER_N = 0;
                 $dao->db,
                 {
                     username => 'testuser' . ++$USER_N,
-                    password => 'password123',
                     email    => $email,
                     name     => 'Test User'
                 }
@@ -242,7 +234,6 @@ my $USER_N = 0;
         $dao->db,
         {
             username => 'testuser' . ++$USER_N,
-            password => 'password123',
             email    => 'integrity@test.com',
             name     => 'Integrity Test'
         }
