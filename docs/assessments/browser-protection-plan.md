@@ -16,23 +16,26 @@
 
 | participant | ids | rounds |
 |---|---|---|
-| codebase lens | C | 1 |
-| architecture, security and direction lens | D | 1 |
+| codebase lens | C, CN | 1, 2 |
+| architecture, security and direction lens | D, DN | 1, 2 |
+| fresh reader | F | 2 |
 
-Round 1 read `0f6ce512`. Both recommended **modify**.
+Round 1 read `0f6ce512`. Both recommended **modify**. Round 2 read `fd98e4f0`: codebase **modify**
+(CN1), direction **accept**, fresh reader **modify** (F1). Nobody promoted a
+residual.
 
 ## Ledger
 
 | id | class | section | consequence if it ships | status |
 |---|---|---|---|---|
-| C1, D2 | blocking | Task 3 | the "every handler is `ep`" test cannot pass: the app has a `csv` handler (`lib/Registry.pm:256`) | answered in the plan, awaiting release |
-| C2 | blocking | Task 8 | `payment-element-stripe-account.t` reads the inline script and would fail while the plan expects a pass | answered, awaiting release |
-| C3, D4 | blocking | Review Focus, Task 8 | if our own payment script does not load, the Pay button reloads the page | answered, awaiting release |
-| C4 | blocking | Task 9 | the red step cannot be red, and the message buttons call routes that do not exist | answered, awaiting release |
-| C5 | blocking | Task 7 | sign-in from a second device could break with every check green | answered, awaiting release |
-| C6 | blocking | Task 1 | the stated failure is wrong: `imgs` is 2 | answered, awaiting release |
-| D1 | blocking | Goal, Task 4 | later plans would rely on protection this does not give | answered, awaiting release |
-| D3 | blocking | Task 5 | the deploy log could say "none" while a tenant's unstamped copy is about to break | answered, awaiting release |
+| C1, D2 | blocking | Task 3 | the "every handler is `ep`" test cannot pass: the app has a `csv` handler (`lib/Registry.pm:256`) | released in round 2 at `fd98e4f0` |
+| C2 | blocking | Task 8 | `payment-element-stripe-account.t` reads the inline script and would fail while the plan expects a pass | released in round 2 at `fd98e4f0` |
+| C3, D4 | blocking | Review Focus, Task 8 | if our own payment script does not load, the Pay button reloads the page | released in round 2 at `fd98e4f0` |
+| C4 | blocking | Task 9 | the red step cannot be red, and the message buttons call routes that do not exist | released in round 2 at `fd98e4f0` |
+| C5 | blocking | Task 7 | sign-in from a second device could break with every check green | released in round 2 at `fd98e4f0` |
+| C6 | blocking | Task 1 | the stated failure is wrong: `imgs` is 2 | released in round 2 at `fd98e4f0` |
+| D1 | blocking | Goal, Task 4 | later plans would rely on protection this does not give | released in round 2 at `fd98e4f0` |
+| D3 | blocking | Task 5 | the deploy log could say "none" while a tenant's unstamped copy is about to break | released in round 2 at `fd98e4f0` |
 | C7 | residual | Task 4 | the custom-domain rows need a real request: `url->to_abs->host` is undef on a bare controller | carried to refinement |
 | C8 | residual | Task 4 | `t/dao/dao-accessor-contract.t` also sends the header and is not listed | carried |
 | C9 | residual | Task 4 | an operator acting as a tenant with a canonical domain is redirected to it; the documents should say so | carried |
@@ -44,3 +47,17 @@ Round 1 read `0f6ce512`. Both recommended **modify**.
 | D7 | residual | Task 4 | a pending or failed custom domain counts as the platform's address | carried |
 | D8 | residual | Task 11 | amend ADR 001 with a dated section; do not rewrite its reasons | carried |
 | D9 | residual | Task 2 | record perigrin's agreement to delete `form-builder`, and correct the design's line | carried; perigrin was told on 2026-12-23 and has not yet answered |
+| CN1, DN1 | blocking; the direction lens stood aside, knowing of no page that uses such a row | Task 5 | a row whose template file was deleted would not be listed, so the log could say "none" wrongly | answered in the plan, awaiting release |
+| F1 | blocking | Task 6 | `t/controller/app-layout.t` reads the shell's inline script and would fail from Task 6 on, unnamed | answered in the plan, awaiting release |
+| CN2 | residual | Task 9 | "Edit Schedule" shows only on a scheduled message, so test one draft and one scheduled | carried to refinement |
+| CN3 | residual | Task 9 | "Save Draft" on the compose page does nothing; remove it with the others | carried |
+| CN4, F4 | residual | Task 5 | "no import" should be "no deploy" | taken up with CN1 |
+| DN2 | residual | Task 8 | only the Stripe form's button starts disabled; `session-checkout/payment` has a second, plain Pay button that must not | carried |
+| DN3 | residual | Task 9 | record sending, editing and deleting drafts as separate work, and tell perigrin | perigrin told 2026-12-23 |
+| DN4a | residual | after pull request 2 | open `/platform/jobs` too: it gets the same policy and no browser test covers it | carried |
+| DN4b | residual | plan 3 | `shipped_slug` must stop reading the `templates` table no later than the first conversion | carried to plan 3 |
+| DN4c | residual | plan 5 | serve photos with `nosniff` and a fixed image type | carried to plan 5 |
+| F2 | residual | Task 8 | the browser run has no Stripe key, so say how a test reaches the payment form: serve the rendered template through `page.route` | carried |
+| F3 | residual | Task 5 | with C11: the test tenant needs `accept_solo` to receive its templates | carried |
+| F5 | residual | Pull request 2 | as C12: check the new files answer on the static address | carried |
+| F6 | residual | plan for tenants' own components | an operator acting as a tenant sees that tenant's pages on the platform's address | carried |

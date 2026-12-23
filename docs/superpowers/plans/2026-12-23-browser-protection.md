@@ -218,18 +218,19 @@ The platform's own address is a host that names no tenant, or names `registry`. 
 - Test: `t/dao/template-edited-rows.t` (create)
 
 **Interfaces:**
-- Produces: `Registry::DAO::Template->edited_rows($db)`, returning a list of `{ schema => $slug, name => $name, inline_script => 0|1 }` sorted by schema then name: every stored row, in `registry` and each tenant, that an import will not bring up to date. Later plans use it before converting each page.
+- Produces: `Registry::DAO::Template->edited_rows( $db, \%shipped )`, where `%shipped` has a key for each template file's name, returning a list of `{ schema => $slug, name => $name, inline_script => 0|1 }` sorted by schema then name: every stored row, in `registry` and each tenant, that a deploy's import will not bring up to date. Later plans use it before converting each page.
 
 An edited row keeps its old text, and so does a tenant's copy with no import stamp, even one nobody edited. If that text has an inline script, the new policy stops it without a word. Nobody can query production's database from a session, but its deploy log can be read.
 
 - [ ] **Step 1: Write the failing test.** Import templates, provision a tenant, then:
   - with nothing edited, `edited_rows` is empty;
   - change `registry`'s `auth/login` to contain `<script>alert(1)</script>`, and the tenant's `location-management/list-or-create` to plain text. Expect exactly those two, with `inline_script` 1 and 0;
-  - a tenant row with no stamp is listed whether or not it equals `registry`'s row, because no import will ever refresh it;
+  - a tenant row with no stamp is listed whether or not it equals `registry`'s row, because no deploy will refresh it;
+  - a row that matches its stamp but whose template file is gone is listed, in `registry` and in the tenant: nothing updates it either;
   - a `<script src="...">`, and a `<script type="application/ld+json">`, are not inline scripts; an `onclick="..."` is;
   - running `template import registry` prints `edited template: registry auth/login (has an inline script)` and `edited template: <tenant> location-management/list-or-create`.
 - [ ] **Step 2: Run it.** Expected: FAIL, no method `edited_rows`.
-- [ ] **Step 3: Implement.** Reuse the class's `_sha` and the schema loop of `refresh_tenant_copies`. That loop covers tenants only, so add `registry`. A row is listed when its content does not match its `imported_sha256`, or when it has no `imported_sha256`. (Importing stamps every `registry` row that has a file, so an unstamped one there has no file.)
+- [ ] **Step 3: Implement.** Reuse the class's `_sha` and the schema loop of `refresh_tenant_copies`. That loop covers tenants only, so add `registry`. A row is listed when its content does not match its `imported_sha256`, when it has no `imported_sha256`, or when `templates/` has no file of its name. The caller passes the names of the shipped files, so the method reads no disk: `edited_rows( $db, \%shipped )`.
 - [ ] **Step 4: Run** it with `t/dao/template-tenant-refresh.t`. Expected: PASS.
 - [ ] **Step 5: Commit** `Name edited template rows when templates are imported`
 
@@ -246,7 +247,7 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
 **Files:**
 - Create: `public/js/csrf.js`, `public/js/confirm.js`
 - Modify: `templates/layouts/app.html.ep`, `templates/admin/domains/_row.html.ep`, `templates/template-editor/editor.html.ep`, `templates/user-creation/index.html.ep`
-- Test: `t/playwright/browser-protection.spec.js`, `t/controller/confirm-actions.t` (create)
+- Test: `t/playwright/browser-protection.spec.js`, `t/controller/confirm-actions.t` (create), `t/controller/app-layout.t`
 
 **Interfaces:**
 - Produces: `<form data-confirm="question">`. `confirm.js` listens for `submit` on `document` in the capture phase, so it also covers forms HTMX adds later. A "no" calls `preventDefault` and `stopImmediatePropagation`. It ignores forms without the attribute. Later pages use this instead of an event attribute.
@@ -257,7 +258,8 @@ Tasks 6 to 10 each remove inline scripts and leave every page working under toda
   - Browser: a form added by an HTMX swap contains a `csrf_token` field.
 - [ ] **Step 2: Run them.** Expected: FAIL, no `data-confirm`.
 - [ ] **Step 3: Implement.** Move the layout's inline script unchanged into `csrf.js`. Load both files where that script was, before `nav-sheet.js`.
-- [ ] **Step 4: Run** both, with `t/playwright/shell.spec.js` and `t/playwright/custom-domains.spec.js`. Expected: PASS.
+  `t/controller/app-layout.t` finds four strings in the shell's inline script and will fail: change it to check that the page loads `csrf.js` and `confirm.js` before `nav-sheet.js`, and that `public/js/csrf.js` holds those four strings.
+- [ ] **Step 4: Run** both, with `t/controller/app-layout.t`, `t/playwright/shell.spec.js` and `t/playwright/custom-domains.spec.js`. Expected: PASS.
 - [ ] **Step 5: Commit** `Move the shell's scripts to files and ask with data-confirm`
 
 ### Task 7: Sign-in
