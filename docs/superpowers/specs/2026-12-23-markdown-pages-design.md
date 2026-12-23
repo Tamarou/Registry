@@ -1,6 +1,6 @@
 # Tenants edit their own pages in Markdown: design
 
-Status: draft for perigrin's approval, 2026-12-23.
+Status: approved by perigrin, 2026-12-23, with photo upload on day one.
 
 Base commit: `main` at a7c7395a.
 
@@ -142,17 +142,19 @@ There are three things beyond ordinary Markdown.
 
 `{{tenant.name}}` inserts one value. The page's contract lists the names it may
 use; an unknown name is an error on saving. A value is always inserted as text,
-never as Markdown or HTML, and works in text, link text, and the heading and options of a platform web component. It cannot be used in a link's address.
+never as Markdown or HTML, and works in text, link text, and the heading and
+options of a platform web component. It cannot be used in a link's address.
 
 ### 2. Form blocks
 
-A block named `form` holds a form: its id and button text on the first line, then
-one field per line. A block named `markdown-ui-widget`, which is Markdown UI's
-own name for these, is accepted too and holds the same thing as they write it,
-including as JSON. That keeps text copied from their tools working. We accept their syntax for `form`, `text-input`,
-`button-group`, `select`, `select-multi` and `slider`. `button-group` becomes
-radio buttons. Their charts, quizzes and questions are refused with a message
-that says Registry does not support them.
+A block named `form` holds a form: its id and button text on the first line,
+then one field per line. A block named `markdown-ui-widget`, which is Markdown
+UI's own name for these, is accepted too and holds the same thing as they write
+it, including as JSON. That keeps text copied from their tools working. We
+accept their syntax for `form`, `text-input`, `button-group`, `select`,
+`select-multi` and `slider`. `button-group` becomes radio buttons. Their charts,
+quizzes and questions are refused with a message that says Registry does not
+support them.
 
 We add:
 
@@ -193,31 +195,35 @@ location main-studio
 - The word after the backticks names the platform web component.
 - A line starting with `# ` is its heading. There can be one, and it is plain
   text. The component picks the heading level that fits the page.
-- Every other line is an option: its name, a space, then its value, which runs to
-  the end of the line. Quotes are not needed.
+- Every other line is an option: its name, a space, then its value, which runs
+  to the end of the line. Quotes are not needed.
 - Every option can be left out unless the component says it is required. A block
   with none is just its name.
 - An unknown name or option is an error, with the nearest known one suggested. A
   block with no name is ordinary preformatted text.
 
-**No HTML is allowed in a page,** including comments, `<script>`, `<style>` and
-`<iframe>`. The browser still receives a real web component: the server writes the
-`<program-list>` tag.
+**Raw HTML is refused,** including comments, `<script>`, `<style>` and
+`<iframe>`. This is a deliberate departure from Markdown: CommonMark allows raw
+HTML, so a valid Markdown document can be refused here. Pages are CommonMark
+without raw HTML, and the editor says so. The error names the line and suggests
+a platform web component where one fits. HTML inside a code span or code block
+is text and is fine. The browser still receives a real web component: the server
+writes the `<program-list>` tag.
 
 Links and images:
 
 - A link may go to a relative address, `https`, `http`, `mailto` or `tel`.
   Anything else, such as `javascript:`, is an error.
-- An image must be one Registry serves. See the open question on photos.
+- An image must be one of the tenant's own photos. See "Photos".
 
 ## Platform web components
 
 Each platform web component is a Registry class that declares:
 
 - its **name** and a sentence for the editor's list;
-- its **options**, each with a type: text, number, yes/no, one of a fixed
-  set, or one of the tenant's records by its slug. No option takes HTML, an
-  address, a style, or an event such as `onclick`;
+- its **options**, each with a type: text, number, yes/no, one of a fixed set,
+  or one of the tenant's records by its slug. No option takes HTML, an address,
+  a style, or an event such as `onclick`;
 - **who may see it**, by role;
 - **how it gets its data**, through DAO methods and the request's own tenant and
   person. SQL stays in the DAO layer;
@@ -226,9 +232,9 @@ Each platform web component is a Registry class that declares:
 
 Rules:
 
-- **The server puts real HTML inside the tag it writes.** The script improves it. This
-  keeps pages working without JavaScript and lets the Claude connector read
-  them.
+- **The server puts real HTML inside the tag it writes.** The script improves
+  it. This keeps pages working without JavaScript and lets the Claude connector
+  read them.
 - **A platform web component checks the person itself,** every time. Placing an
   admin-only platform web component on the public home page shows visitors
   nothing.
@@ -320,14 +326,35 @@ one to the public waits until there is protection against spam.
 Adding it to a menu stays with the operator, as ADR 008 has it.
 
 **Reading the answers.** Admins get an answers page for each workflow they
-built: one row each time someone finishes it, with who, when and what they said. Only finished runs
-are listed. It is a page like any other, made of a platform web component.
-Answers may be about children, so staff do not see them, and Claude cannot read
-this page until there is a decision on families' details.
+built: one row each time someone finishes it, with who, when and what they said.
+Only finished runs are listed. It is a page like any other, made of a platform
+web component. Answers may be about children, so staff do not see them, and
+Claude cannot read this page until there is a decision on families' details.
 
 **Address clashes later.** If Registry ships a workflow at an address a tenant
 already uses, the tenant's keeps it and the operator is told. This is checked
 before the new workflow is granted to tenants.
+
+## Photos
+
+An admin uploads photos and uses them in any page as ordinary Markdown images:
+`![Children at the pottery wheel](pottery-wheel)`, where the address is the
+photo's name.
+
+- **Day one accepts** JPEG, PNG and WebP, up to a size limit. The content is
+  checked, not the file name. SVG is refused, because it can hold scripts.
+- **Hidden details are removed.** Phone photos often record where they were
+  taken, and these may show children. Each upload is saved again as a fresh
+  image, at a sensible size, without them. An upload that cannot be read as an
+  image is refused.
+- **A description is required** in the page, for people who cannot see the
+  photo.
+- **Stored with the tenant's own data,** as the logo is, because the web
+  server's disk does not survive a deploy. Only that tenant's site serves them.
+- **Photos are public.** Anyone with the address can see one, and the upload
+  page says so.
+- **A photo a page uses cannot be deleted** until the page stops using it.
+- An unknown photo name is an error on saving.
 
 ## Storing pages
 
@@ -463,9 +490,8 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 - **The parser:** every construct above, every refusal, and line numbers.
   Include Markdown UI's own examples for the form blocks we accept.
 - **Attack cases:** scripts, event attributes, `javascript:` links, HTML in
-  values, options and JSON, badly nested blocks, `.ep` tags such as
-  `<%= 1 %>`, and very large or deeply nested input. Each is refused or shown as
-  plain text.
+  values, options and JSON, badly nested blocks, `.ep` tags such as `<%= 1 %>`,
+  and very large or deeply nested input. Each is refused or shown as plain text.
 - **Previews:** plant a child and a payer with unmistakable names, preview every
   page as every role, and fail if either name appears.
 - **Platform web components:** each one viewed as a visitor, parent, staff
@@ -477,6 +503,8 @@ too, because its steps now have pages. Its answers page is off limits, as above.
   cannot.
 - **Plain pages:** answers that break the page's rules, fields the page did not
   have, reserved names, and an edit saved while someone is filling in the form.
+- **Photos:** a photo with a recorded location comes back without it; a script
+  or SVG named `.jpg` is refused; another tenant's photo is not served.
 - **Converted pages:** the existing tests for each page pass unchanged, except
   where they check markup the conversion was meant to change.
 - Real database and templates. No mocks of Registry's own code. Every migration
@@ -491,22 +519,23 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront.
 4. **The editor,** opened to tenant admins for converted pages.
-5. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
-6. **Converting the rest,** an area at a time: storefront, checkout and booking;
+5. **Photos.**
+6. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
+7. **Converting the rest,** an area at a time: storefront, checkout and booking;
    family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
    public site and signup.
-7. **Stop running `.ep` from the database.**
+8. **Stop running `.ep` from the database.**
 
-Day one needs steps 1 to 6; #576 starts after step 7. Each step is one or more
+Day one needs steps 1 to 7; #576 starts after step 8. Each step is one or more
 pull requests, and the site works throughout, because a page not yet converted
 still uses its `.ep` file.
 
 ## Later
 
 - **Tenants' own components,** in a sandboxed frame without `allow-same-origin`,
-  given only the options the tenant sets, and never on sign-in or payment
-  pages. The block syntax leaves room: these names would carry a prefix
-  that Registry's never use.
+  given only the options the tenant sets, and never on sign-in or payment pages.
+  The block syntax leaves room: these names would carry a prefix that Registry's
+  never use.
 - A visual editor.
 - Emails.
 
@@ -517,13 +546,7 @@ still uses its `.ep` file.
   candidate; it needs the `libcmark` library in the Docker image.
 - Names of classes, tables and file extensions.
 - Caching parsed pages.
+- The image library, and the photo size limits.
 - Limits on source size and nesting.
 - The first list of platform web components, taken from the pages being
   converted.
-
-## Open question for perigrin
-
-**Photos.** Registry stores a tenant's logo and no other image, and pages may
-only show images Registry serves. So on day one a tenant could not add a photo
-of their studio to their home page. Should image upload be part of day one?
-Recommended: yes. A public home page without photos is a poor one.
