@@ -16,6 +16,8 @@ perigrin, 2026-12-23:
 - "The tenants *must* be able to edit their own templates from day one"
 - "We need to be able to embed web components into the markdown templates"
 - "let's limit to platform managed widgets only initially"
+- "Workflows tenants build is a day one target for templates … the 576 design
+  needs the template work as a pre-condition"
 
 A Registry template is `.ep`: Perl that runs on the server. All tenants share
 one database role (ADR 006), so whoever can save one can read every tenant's
@@ -27,8 +29,9 @@ that cannot run code, so that editing can be opened to them.
 - **Page:** what a person sees at one address: a workflow step, a workflow's
   landing page, or a route-only page such as the domains page.
 - **Page source:** the Markdown that describes a page's content.
-- **Widget:** a named part Registry supplies, such as a program list. A tenant
-  places it in a page with a tag and sets its attributes.
+- **Platform web component:** a named part Registry supplies, such as a program
+  list. A tenant places it in a page with a tag and sets its attributes.
+- **Tenant-built workflow:** one a tenant makes with the workflow builder.
 - **Shipped page:** the version of a page that comes with Registry.
 - **Contract:** what a page must contain, and may use, for its step to work.
 
@@ -37,20 +40,26 @@ that cannot run code, so that editing can be opened to them.
 ## Goals
 
 - A tenant's admin can change the words, order, headings and form fields of
-  every page the tenant owns, and choose which widgets appear and how.
+  every page the tenant owns, and choose which platform web components appear
+  and how.
 - Nothing an admin can save runs code, on the server or in a browser.
 - An admin cannot save a page that stops its step from working.
 - A tenant that has not edited a page always gets the current shipped page.
 - The platform edits its own pages the same way. It is a tenant.
 - Every page works without JavaScript wherever it does today.
+- A tenant can build a workflow, write its pages, open it to the people it is
+  for, and read their answers.
 
 ## Non-goals
 
 - **Components written by tenants.** Later, and only in a sandboxed frame. See
   "Later".
-- **Loops, conditions or expressions in a page.** Widgets do that work.
-- **New pages.** Tenants edit the pages that exist. Workflows a tenant writes are
-  the second open question.
+- **Loops, conditions or expressions in a page.** Platform web components do
+  that work.
+- **Pages outside a workflow.** A new page comes from building a workflow; one
+  step is enough.
+- **Changing a built workflow's steps.** Its pages can be edited at any time.
+  Adding, removing or reordering steps comes later.
 - **Styling.** Name, logo and accent stay in Brand settings. No CSS or class
   names in a page source.
 - **The frame around a page:** layout, menu, header and footer.
@@ -63,7 +72,7 @@ Any of these makes it a failure, even if it works:
 
 - Text a tenant saved reaches the Perl template compiler by any path.
 - A mistake in a page is silently dropped, so the author thinks it worked.
-- A widget shows someone a record they could not otherwise see.
+- A platform web component shows someone a record they could not otherwise see.
 - An edited page takes registrations or payments but loses what was entered.
 - A platform-only path appears for something a tenant also does.
 
@@ -71,14 +80,15 @@ Any of these makes it a failure, even if it works:
 
 **What can tenants write?**
 
-1. **Markdown with ready-made widgets (chosen).** Tenants control words, order,
-   fields and widget settings. They cannot redesign the inside of a widget.
+1. **Markdown with platform web components (chosen).** Tenants control words,
+   order, fields and platform web component settings. They cannot redesign the
+   inside of a platform web component.
 2. **Markdown with loops and conditions.** More control over how each record is
    shown. We would be building a programming language, and tenants would have to
    learn it.
 3. **Sandbox the `.ep` templates we have.** Perl cannot be sandboxed reliably.
 
-**Whose widgets?**
+**Whose web components?**
 
 1. **Registry's only (chosen: "platform managed widgets only initially").**
 2. **Tenants' own as well.** A script on a page can do whatever the person
@@ -122,16 +132,17 @@ There are three things beyond ordinary Markdown.
 
 `{{tenant.name}}` inserts one value. The page's contract lists the names it may
 use; an unknown name is an error on saving. A value is always inserted as text,
-never as Markdown or HTML, and works in text, link text and widget attributes.
-It cannot be used in a link's address.
+never as Markdown or HTML, and works in text, link text and platform web
+component attributes. It cannot be used in a link's address.
 
 ### 2. Form blocks
 
-A fenced block tagged `markdown-ui-widget` holds a Markdown UI widget, as its
-one-line form or as JSON. We accept their syntax for `form`, `text-input`,
+A fenced block tagged `markdown-ui-widget` holds a form or a field, in Markdown
+UI's one-line form or as JSON. The tag is Markdown UI's own, kept so its syntax
+works here unchanged. We accept their syntax for `form`, `text-input`,
 `button-group`, `select`, `select-multi` and `slider`. `button-group` becomes
-radio buttons. Their charts, quizzes and question widgets are refused with a
-message that says Registry does not support them.
+radio buttons. Their charts, quizzes and questions are refused with a message
+that says Registry does not support them.
 
 We add:
 
@@ -160,11 +171,11 @@ Rules:
   every answer**, exactly as now. Removing `min=1` from a page does not let a
   zero through.
 
-### 3. Widget tags
+### 3. Platform web component tags
 
-A widget is a tag with a hyphen in its name, alone on its line, with a blank
-line before and after, and nothing inside it. Any other HTML is an error,
-including comments, `<script>`, `<style>` and `<iframe>`.
+A platform web component is a tag with a hyphen in its name, alone on its line,
+with a blank line before and after, and nothing inside it. Any other HTML is an
+error, including comments, `<script>`, `<style>` and `<iframe>`.
 
 Links and images:
 
@@ -172,9 +183,9 @@ Links and images:
   Anything else, such as `javascript:`, is an error.
 - An image must be one Registry serves. See the open question on photos.
 
-## Widgets
+## Platform web components
 
-Each widget is a Registry class that declares:
+Each platform web component is a Registry class that declares:
 
 - its **name** and a sentence for the editor's list;
 - its **attributes**, each with a type: text, number, yes/no, one of a fixed
@@ -191,48 +202,105 @@ Rules:
 - **The server puts real HTML inside the tag.** The script improves it. This
   keeps pages working without JavaScript and lets the Claude connector read
   them.
-- **A widget checks the person itself,** every time. Placing an admin widget on
-  the public home page shows visitors nothing.
-- **Form fields inside a widget are in the ordinary page,** not a shadow root,
-  so they submit normally.
-- **A record that has since been deleted** makes the widget show nothing to
-  visitors. The editor lists the page as needing attention.
+- **A platform web component checks the person itself,** every time. Placing an
+  admin-only platform web component on the public home page shows visitors
+  nothing.
+- **Form fields inside a platform web component are in the ordinary page,** not
+  a shadow root, so they submit normally.
+- **A record that has since been deleted** makes the platform web component show
+  nothing to visitors. The editor lists the page as needing attention.
 - Scripts build text as text, never by joining HTML strings. The existing
   `workflow-progress` and `form-builder` components break this rule and are
   fixed first.
 
-**Every converted page starts simple.** A complicated part of a page, such as the
-checkout cart or an admin chart, moves whole into one widget. It can be split
-into smaller widgets later, when a tenant asks. This is what makes converting
-every page practical.
+**Every converted page starts simple.** A complicated part of a page, such as
+the checkout cart or an admin chart, moves whole into one platform web
+component. It can be split into smaller platform web components later, when a
+tenant asks. This is what makes converting every page practical.
 
 ## Contracts
 
-A page's contract is code, kept by page name (`location-management/details`), not
-by step class: some classes serve several pages, and steps on the plain base
+A page's contract is code, kept by page name (`location-management/details`),
+not by step class: some classes serve several pages, and steps on the plain base
 class have no class of their own to hold one. It lists:
 
 - the values and named lists the page may use;
-- the widgets it may use beyond the general ones;
+- the platform web components it may use beyond the general ones;
 - **every field its step reads,** each marked required or optional;
-- the widgets it **must** have. The payment page must keep the payment widget,
-  and the checkout must keep the agreement;
-- any fixed text it must show, such as the price. That comes from a widget, so
-  the tenant cannot reword what Registry has to say exactly.
+- the platform web components it **must** have. The payment page must keep the
+  payment component, and the checkout must keep the agreement;
+- any fixed text it must show, such as the price. That comes from a platform web
+  component, so the tenant cannot reword what Registry has to say exactly.
 
 A field the step does not read is an error on saving, because its answer would
 be lost.
 
-**Leaving out an optional field must not erase what is stored.** Some steps treat
-a missing answer as a blank one: the location step rebuilds the whole address
-from what was sent. So before the step runs, the server fills in the current
-value of any optional field the page did not show. For a new record that is
-blank. The form carries a signed note of which page version it came from, so an
-edit saved while someone is filling in the form cannot confuse this. The example
-form above, which leaves out the city, is the test case.
+**Leaving out an optional field must not erase what is stored.** Some steps
+treat a missing answer as a blank one: the location step rebuilds the whole
+address from what was sent. So before the step runs, the server fills in the
+current value of any optional field the page did not show. For a new record that
+is blank. The form carries a signed note of which page version it came from, so
+an edit saved while someone is filling in the form cannot confuse this. The
+example form above, which leaves out the city, is the test case.
 
 A test renders every shipped page against its contract, so the two cannot drift
 apart.
+
+## Workflows a tenant builds
+
+Today the builder saves a workflow and its steps, but four things stop it being
+useful:
+
+- Its steps have no pages. Opening a newly built one returns a server error
+  (tried 2026-12-23).
+- Only admins can open it, because it copies the builder's own roles.
+- Nothing shows the answers people give.
+- A step given the address `review` runs tenant signup's checks, which sit in
+  the web controller. They move into signup's own step.
+
+**Building one.** The builder asks for a name, an address, who it is for, and
+the steps. It no longer shows Perl class names. Each step has a name and a kind.
+
+**Kinds of step.** A plain page, which collects the fields its author writes, or
+a shipped kind that Registry has marked as usable here. A shipped kind needs its
+own contract for this use, since many expect a cart or a booking that another
+step made. Day one offers the plain page and "add a user". The server refuses
+any other kind when the workflow is saved, not just in the form. This narrows
+ADR 002, which lets a tenant use any shipped step class.
+
+**Starter pages.** Each step gets a page when the workflow is created: its name
+as a heading and an empty form with a button. The author goes straight to the
+page editor. These pages have no shipped version to return to; their history
+starts at the starter page.
+
+**The contract of a plain page:**
+
+- exactly one form block, which may have no fields, so there is always a way on;
+- any field names the author likes, in lower case, except names Registry uses
+  itself, such as `user_id`. Two steps cannot use the same field name, because
+  the later answer would replace the earlier one;
+- the values and platform web components allowed on any page.
+
+**The page is the rule here.** No step class checks a plain page's answers, so
+the server checks them against the page version the person was shown: required
+fields, limits, choices and types. A field that page did not have is dropped.
+
+**Who it is for.** The author picks one or more of parents, students, staff and
+admins. Everyone chosen must be signed in. The default is admins only. Opening
+one to the public waits until there is protection against spam.
+
+**Getting to it.** The workflow has its own address, so any page can link to it.
+Adding it to a menu stays with the operator, as ADR 008 has it.
+
+**Reading the answers.** Admins get an answers page for each workflow they
+built: one row each time someone finishes it, with who, when and what they said. Only finished runs
+are listed. It is a page like any other, made of a platform web component.
+Answers may be about children, so staff do not see them, and Claude cannot read
+this page until there is a decision on families' details.
+
+**Address clashes later.** If Registry ships a workflow at an address a tenant
+already uses, the tenant's keeps it and the operator is told. This is checked
+before the new workflow is granted to tenants.
 
 ## Storing pages
 
@@ -259,50 +327,53 @@ shown. So before each conversion, compare that page's row in every schema with
 its file, and carry any edit over by hand.
 
 **When `.ep` stops coming from the database.** Once pages are converted, nothing
-needs to run Perl from a database row. The `.ep` files that remain (layouts,
-widget insides and Registry's own pages) are served from disk only. These go:
+needs to run Perl from a database row. The `.ep` files that remain (layouts, the
+insides of platform web components and Registry's own pages) are served from
+disk only. These go:
 
 - the operator's `.ep` editor and the `DBTemplates` plugin;
 - the second path in `Registry::Controller::render`, which compiles a step's
   stored template directly. Nothing was found that reaches it, but it is a way
   to the compiler;
 - the use of the `templates` table to decide which slugs Registry has taken
-  (`Workflow->shipped_slug`, #569). It reads the shipped files instead. This must
-  change no later than the first conversion, or some slugs lose their protection.
+  (`Workflow->shipped_slug`, #569). It reads the shipped files instead. This
+  must change no later than the first conversion, or some slugs lose their
+  protection.
 
 The table itself is dropped in a later release.
 
 ## Editing
 
-The existing Template Editor workflow becomes the page editor. It keeps its slug,
-`template-editor`, and is for a tenant's admins.
+The existing Template Editor workflow becomes the page editor. It keeps its
+slug, `template-editor`, and is for a tenant's admins.
 
 - **List:** every page the tenant owns, by the name people see, marked as
   shipped, edited, or needing attention.
-- **Edit:** a text box, with the page's values, lists, fields and widgets listed
-  beside it, each with an example to copy.
-- **Preview:** the page as a visitor, parent, staff member or admin would see it;
-  the author picks which. The tenant's own programs, classes, locations and
-  prices are real. **Anything about a person, a booking or a payment is made up,**
-  supplied by each widget and contract. This is what lets a checkout page be
-  previewed without a cart, and it keeps families' details out of previews. The
-  preview's forms cannot be submitted.
+- **Edit:** a text box, with the page's values, lists, fields and platform web
+  components listed beside it, each with an example to copy.
+- **Preview:** the page as a visitor, parent, staff member or admin would see
+  it; the author picks which. The tenant's own programs, classes, locations and
+  prices are real. **Anything about a person, a booking or a payment is made
+  up,** supplied by each platform web component and contract. This is what lets
+  a checkout page be previewed without a cart, and it keeps families' details
+  out of previews. The preview's forms cannot be submitted.
 - **Save:** refused with every error and its line number. The text is kept. If
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
 - **History:** see any earlier version and restore it. Restoring adds a version.
 - **Use Registry's version:** stops using the edit. The history stays.
 
-**When Registry changes a page a tenant has edited,** the tenant's version stays.
-If a new release changes the contract so that the edited page no longer meets
-it, people see the shipped page instead, and the admin is told on their home
-page and in the editor what to add. A page that cannot work is never shown.
+**When Registry changes a page a tenant has edited,** the tenant's version
+stays. If a new release changes the contract so that the edited page no longer
+meets it, people see the shipped page instead, and the admin is told on their
+home page and in the editor what to add. A page that cannot work is never shown.
 
 ## Which pages
 
-**Every page a tenant's people see**, about 135 of today's 170 template files.
-The first piece of work is the exact list, kept as a test: each page is either
-converted or listed as Registry's own, with a reason.
+**Every page a tenant's people see**, about 135 of today's 170 template files,
+plus the pages of workflows tenants build. The first piece of work is the exact
+list, kept as a test: each page is either converted or listed as Registry's own,
+with a reason.
 
 Registry's own, not editable by other tenants:
 
@@ -334,10 +405,11 @@ Two layers sit behind the format, in case something gets through.
   per-response code is needed. `object-src 'none'` and `base-uri 'none'` are
   added. Structured data (`application/ld+json`) is not a script and stays.
 - **No switching tenants from a tenant's page.** The `X-As-Tenant` header and
-  `as-tenant` cookie are honoured on any address. They let a person act as another
-  tenant they belong to, and a platform operator act as **any** tenant. A script
-  on one tenant's page, opened by a signed-in operator, might therefore reach
-  them all. They are honoured only on the platform's own address from now on.
+  `as-tenant` cookie are honoured on any address. They let a person act as
+  another tenant they belong to, and a platform operator act as **any** tenant.
+  A script on one tenant's page, opened by a signed-in operator, might therefore
+  reach them all. They are honoured only on the platform's own address from now
+  on.
 
 Inline styles stay allowed; pages cannot contain any.
 
@@ -345,31 +417,39 @@ Both apply to every page, and must be live before any tenant can save.
 
 ## The Claude connector (#576)
 
+**#576 is built after this.** perigrin, 2026-12-23: it "needs the template work
+as a pre-condition".
+
 That design stops Claude at the template editor because a template is code. A
 page source is not, so once `.ep` editing is gone:
 
-- the `code` stop is lifted, and Claude can help an admin edit a page through the
-  same workflow, checks and history. This is safe for families' details only
+- the `code` stop is lifted, and Claude can help an admin edit a page through
+  the same workflow, checks and history. This is safe for families' details only
   because previews never show a real person;
 - its non-goal "Editing templates" is removed.
 
-The connector still reads the rendered form. Nothing else in it changes.
+The connector still reads the rendered form. A tenant-built workflow works in it
+too, because its steps now have pages. Its answers page is off limits, as above.
 
 ## Testing
 
-- **The parser:** every construct above, every refusal, and line numbers. Include
-  Markdown UI's own examples for the widgets we accept.
+- **The parser:** every construct above, every refusal, and line numbers.
+  Include Markdown UI's own examples for the form blocks we accept.
 - **Attack cases:** scripts, event attributes, `javascript:` links, HTML in
   values, attributes and JSON, badly nested blocks, `.ep` tags such as
   `<%= 1 %>`, and very large or deeply nested input. Each is refused or shown as
   plain text.
 - **Previews:** plant a child and a payer with unmistakable names, preview every
   page as every role, and fail if either name appears.
-- **Widgets:** each one viewed as a visitor, parent, staff member, admin and
-  another tenant's admin.
+- **Platform web components:** each one viewed as a visitor, parent, staff
+  member, admin and another tenant's admin.
 - **Journeys, in a browser:** an admin edits the storefront, previews, saves,
   sees it as a visitor, and restores it. A parent registers through an edited
-  checkout page.
+  checkout page. An admin builds a workflow, writes its pages and opens it to
+  parents; a parent completes it; the admin reads the answers and a staff member
+  cannot.
+- **Plain pages:** answers that break the page's rules, fields the page did not
+  have, reserved names, and an edit saved while someone is filling in the form.
 - **Converted pages:** the existing tests for each page pass unchanged, except
   where they check markup the conversion was meant to change.
 - Real database and templates. No mocks of Registry's own code. Every migration
@@ -384,20 +464,22 @@ The connector still reads the rendered form. Nothing else in it changes.
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront.
 4. **The editor,** opened to tenant admins for converted pages.
-5. **Converting the rest,** an area at a time: storefront, checkout and booking;
+5. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
+6. **Converting the rest,** an area at a time: storefront, checkout and booking;
    family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
    public site and signup.
-6. **Stop running `.ep` from the database.**
+7. **Stop running `.ep` from the database.**
 
-Day one needs steps 1 to 5. Each step is one or more pull requests, and the site
-works throughout, because a page not yet converted still uses its `.ep` file.
+Day one needs steps 1 to 6; #576 starts after step 7. Each step is one or more
+pull requests, and the site works throughout, because a page not yet converted
+still uses its `.ep` file.
 
 ## Later
 
-- **Tenants' own components,** in a sandboxed frame without
-  `allow-same-origin`, given only the attributes the tenant sets, and never on
-  sign-in or payment pages. The tag syntax leaves room: these names would carry
-  a prefix that Registry's never use.
+- **Tenants' own components,** in a sandboxed frame without `allow-same-origin`,
+  given only the attributes the tenant sets, and never on sign-in or payment
+  pages. The tag syntax leaves room: these names would carry a prefix that
+  Registry's never use.
 - A visual editor.
 - Emails.
 
@@ -409,17 +491,12 @@ works throughout, because a page not yet converted still uses its `.ep` file.
 - Names of classes, tables and file extensions.
 - Caching parsed pages.
 - Limits on source size and nesting.
-- The first list of widgets, taken from the pages being converted.
+- The first list of platform web components, taken from the pages being
+  converted.
 
-## Open questions for perigrin
+## Open question for perigrin
 
-**1. Photos.** Registry stores a tenant's logo and no other image, and pages may
-only show images Registry serves. So on day one a tenant could not add a photo of
-their studio to their home page. Should image upload be part of day one?
+**Photos.** Registry stores a tenant's logo and no other image, and pages may
+only show images Registry serves. So on day one a tenant could not add a photo
+of their studio to their home page. Should image upload be part of day one?
 Recommended: yes. A public home page without photos is a poor one.
-
-**2. Workflows tenants write themselves.** The workflow builder saves a workflow
-and its steps, but nothing gives those steps a page: opening a newly built one
-returns a server error (tried 2026-12-23). This format could fix that, by giving each step a
-starter page its author can edit. Should that be part of day one? Recommended:
-no, straight after. Until then the builder should be hidden from tenants.
