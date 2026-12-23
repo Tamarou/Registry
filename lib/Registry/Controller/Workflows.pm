@@ -923,13 +923,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return Registry::DAO::Tenant->available_slug_for_name($db, $name);
     }
     
-    method _slug_exists($db, $slug) {
-        my $result = $db->query('SELECT COUNT(*) FROM registry.tenants WHERE slug = ?', $slug);
-        return $result->array->[0] > 0;
-    }
-    
-    
-
     method start_continuation {
         # The target is a workflow slug in its own right, so it needs the same
         # role check the /:workflow guard applies -- otherwise a callcc out of
