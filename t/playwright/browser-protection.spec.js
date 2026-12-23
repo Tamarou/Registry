@@ -122,3 +122,50 @@ test.describe('confirm', () => {
     expect(seen.posts[0].headers()['hx-request'], 'HTMX sent it').toBe('true');
   });
 });
+
+test.describe('csrf', () => {
+  // Opens a page on the shell and swaps in, through HTMX, a form that starts a signup. The
+  // server puts a token in every form it renders, so this fragment is one it did not: only the
+  // shell's script can give the form its token. Returns the form, its address, the page's token
+  // and the headers HTMX sent.
+  async function swapInForm(page) {
+    await page.goto('/tenant-signup');
+    const action = await page.locator('form.start-form').getAttribute('action');
+    const token = await page.locator('meta[name="csrf-token"]').getAttribute('content');
+    expect(token).toBeTruthy();
+
+    let headers;
+    await page.route('**/csrf-fragment', (route) => {
+      headers = route.request().headers();
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<form id="swapped" method="post" action="${action}"><button>Start from the swap</button></form>`,
+      });
+    });
+    await page.evaluate(() => window.htmx.ajax('GET', '/csrf-fragment', { target: '#main', swap: 'innerHTML' }));
+    const form = page.locator('#main form#swapped');
+    await expect(form).toBeVisible();
+    return { form, action, token, headers };
+  }
+
+  test('csrf: a form added by an HTMX swap carries the token', async ({ page }) => {
+    const { form, token, headers } = await swapInForm(page);
+    const field = form.locator('input[type="hidden"][name="csrf_token"]');
+    await expect(field).toHaveCount(1);
+    await expect(field).toHaveValue(token);
+    expect(headers['hx-request'], 'HTMX sent the request').toBe('true');
+    expect(headers['x-csrf-token'], 'with the token').toBe(token);
+  });
+
+  test('csrf: a swapped-in form is accepted by the server', async ({ page }) => {
+    const { form, action } = await swapInForm(page);
+    const refused = await page.request.post(action, { form: { csrf_token: 'wrong' }, maxRedirects: 0 });
+    expect(refused.status(), 'the route refuses a wrong token').toBe(403);
+    expect(await refused.text()).toBe('CSRF token validation failed');
+
+    const answered = page.waitForResponse((response) => response.request().method() === 'POST');
+    await form.getByRole('button').click();
+    expect((await answered).status(), 'the form is taken, and the signup starts').toBe(302);
+    await expect(page).toHaveURL(/\/tenant-signup\/[^/]+\/profile$/);
+  });
+});
