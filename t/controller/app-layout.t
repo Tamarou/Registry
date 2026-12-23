@@ -140,12 +140,22 @@ subtest 'the layout carries the merged head' => sub {
       ->element_exists( '.shell > #probe-body', 'the page sits in the shell' );
 };
 
-subtest 'the shell loads csrf.js then confirm.js' => sub {
-    my $t = probe( client(), '/al-probe' );
-    my $scripts = $t->tx->res->dom->find('body > script')->map( sub ($script) {
+# The addresses of the scripts at the end of <body>, in order, without the static site's.
+sub body_scripts ($t) {
+    return $t->tx->res->dom->find('body > script')->map( sub ($script) {
         ( $script->attr('src') // 'inline' ) =~ s{.*(?=/js/)}{}r;
     } )->to_array;
-    is_deeply [ @$scripts[ 0 .. 2 ] ], [ '/js/csrf.js', '/js/confirm.js', '/js/components/nav-sheet.js' ],
+}
+
+subtest 'the shell loads confirm.js before nav-sheet.js' => sub {
+    my $scripts = body_scripts( probe( client(), '/al-probe' ) );
+    is_deeply [ grep { m{/(?:confirm|nav-sheet)\.js\z} } @$scripts ],
+        [ '/js/confirm.js', '/js/components/nav-sheet.js' ], 'each once, in that order';
+};
+
+subtest 'the shell loads csrf.js then confirm.js' => sub {
+    my $t = probe( client(), '/al-probe' );
+    is_deeply [ body_scripts($t)->@[ 0 .. 2 ] ], [ '/js/csrf.js', '/js/confirm.js', '/js/components/nav-sheet.js' ],
         'both before nav-sheet.js';
     $t->element_exists_not( 'body > script[src$="/js/csrf.js"]:is([defer], [async])', 'csrf.js runs in its place' )
       ->get_ok('/js/csrf.js')->status_is( 200, 'csrf.js is served' )
