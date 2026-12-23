@@ -2,7 +2,8 @@
 
 Status: approved by perigrin, 2026-12-23, with photo upload on day one. Added the
 same day, at perigrin's direction: a tenant's own styles, for the whole public
-site, and versions, so that a release never changes a tenant's site unasked.
+site, and themes with versions, so that a release never changes a tenant's site
+unasked.
 
 Base commit: `main` at a7c7395a.
 
@@ -79,7 +80,8 @@ Any of these makes it a failure, even if it works:
 - A platform web component shows someone a record they could not otherwise see.
 - An edited page takes registrations or payments but loses what was entered.
 - A platform-only path appears for something a tenant also does.
-- A release changes a tenant's page, layout or workflow without asking.
+- A release changes a tenant's site without asking, or mixes parts of two
+  versions.
 - A tenant's stylesheet locks its admin out, or hides what a family is agreeing
   to or paying.
 
@@ -367,17 +369,16 @@ photo's name.
 
 - **Shipped pages are files,** next to the `.ep` files they replace. They are
   read from disk and never copied into the database.
-- **Only edits are stored,** in a new table in each tenant's schema. Each save
-  adds a version with the page's name, the source, who saved it and when.
-  Nothing is overwritten.
-- **To show a page:** use the tenant's own version if there is one, otherwise the
-  shipped version the tenant is on. See "Versions and upgrades".
+- **Only a tenant's own theme is stored,** in a new table in each tenant's
+  schema. Each save adds a revision of one page, with the page's name, the
+  source, who saved it and when. Nothing is overwritten.
+- **To show a page:** use the tenant's own theme if it has one, otherwise the
+  files of the version it is on. See "Themes and versions".
 
 This has three useful results:
 
-- A tenant's schema holds the number of the shipped version it is on, not a copy
-  of the text. There is no copy to go stale, or to replace at every start as
-  there is today.
+- A tenant on Registry's theme holds a version number, not a copy of the text.
+  There is no copy to go stale, or to replace at every start as there is today.
 - The platform's edits change the platform's pages only. Today, an edit to the
   platform's row can reach other tenants.
 - **Tenant text is never in the `templates` table,** so no mistake in choosing a
@@ -404,65 +405,70 @@ disk only. These go:
 
 The table itself is dropped in a later release.
 
-## Versions and upgrades
+## Themes and versions
 
 perigrin, 2026-12-23: customers get snapshots of their templates and layouts "so
-we can't break them with updates", and "if they've never overridden it we can
-prompt them if they'd like to upgrade … we should do the same with workflow
-changes".
+we can't break them with updates". "One version number per release, tenants pin
+to the version … it's more an entire template bundle as well … like a theme or a
+skin … you pick the version and you get all the components … or you choose to
+write your own and you're now responsible for the whole kit and caboodle".
 
-**What has a version.** Two kinds of thing, each moving as a whole:
+**A theme is one bundle with one version number:** pages, layouts, base styles,
+shipped workflows and their steps, contracts, and every platform web component
+with its script. The parts are made for each other and are never mixed between
+versions. A tenant is always in one of two states:
 
-- **a workflow with its pages,** because a new step needs its page, and a page
-  needs the fields its step reads;
-- **the site's frame:** the layout, header, menu, footer and base styles.
+| | Registry's theme | Its own theme |
+|---|---|---|
+| **What it is** | a version it picked | a copy it made of one version, now its own |
+| **Editing pages** | not without making its own theme | any page |
+| **New versions** | asked if it wants to upgrade | not offered. It can see what a new version changed and do the same itself |
+| **Who keeps the pages working** | Registry | the tenant |
 
-A released version never changes, apart from the fixes below. Registry keeps it
-as files for as long as a tenant is on it. A tenant's schema records which
-version it is on; a new tenant starts on the newest. **They are files and not
-copies in the tenant's schema** because a layout is Perl, and nothing stored for
-a tenant may ever run as code.
+**Registry's theme.** A new tenant starts on the newest version and stays on it.
+When a newer one is released its admin is asked, with what changed and a preview
+of their site on it: **Upgrade** or **Not now**. Nothing changes until they
+answer. One button goes back.
 
-**When a newer version is released:**
+**Its own theme.** The first edit to a page asks: "Make this site your own? You
+can change every page. Registry will no longer upgrade it for you." Yes copies
+the version's page sources into the tenant's schema. They are Markdown, so they
+are safe to store. An admin can go back to Registry's theme at any time by
+picking a version; their own theme is kept.
 
-| The tenant has | What its admin sees |
-|---|---|
-| never changed it | "A new version is ready": what changed, a preview with their own styles, and **Upgrade** or **Not now** |
-| changed a page, the steps or the styles for it | the same notice, saying which of their changes it touches, with the two side by side. Their version stays until they take the new one or edit theirs. Nothing is merged for them |
-
-- Until they answer, nothing changes. "Not now" hides the notice until the next
-  version; the choice stays in settings.
-- An upgrade can be undone with one button. Their own versions are kept.
-- Several workflows can be upgraded together.
-- The platform's own site takes new versions without being asked, except where
-  it has changed something.
+- **Components and layouts come from the version it was copied from,** pinned.
+  They are Registry's code and layouts are Perl, so a tenant cannot store them.
+  It places and styles them. Writing components of its own comes later, in the
+  sandboxed frame.
+- **Brand settings are not part of a theme.** Name, logo and accent carry across.
+- **A stylesheet alone does not make it its own theme.** It sits on top of
+  Registry's, and the upgrade preview shows the two together.
+- **Workflows a tenant built are its own** on either kind of theme. The preview
+  names any page of theirs that would not work on the new version.
 
 **A workflow someone is part way through** finishes on the version it started
-on. An upgrade affects those started afterwards.
+on.
 
-**What reaches everyone without asking:** a security hole, a payment or a
-registration that goes wrong, and wording the law requires. Each is made in
-every version still in use, as small as it can be, and the admin is told. A new
-feature or a better layout is never one of these.
+**What reaches every version in use without asking,** a tenant's own theme
+included: a security hole, a payment or registration that goes wrong in
+Registry's code, and wording the law requires where Registry supplies it. The
+admin is told.
 
-**Platform web components are not versioned.** They are live code, the same for
-every tenant. So their options, the fields they send and their class names must
-keep working for every version still in use. A test renders each of those
-versions against the current components and contracts, and fails a release that
-breaks one. This is the running cost of the promise: a version costs work until
-the last tenant leaves it, so new ones should be few.
+**What it costs.** Each version is kept as files, with its component code, until
+no tenant is on it, and is tested until then. A database change must keep every
+version in use working, not only the previous release. So a theme version is
+released on purpose and seldom. It is not every deploy.
 
 **My calls, to check while reading**
 
 - Nobody is ever moved by force on day one. A rule for retiring old versions can
   wait until one is a burden.
-- A version no tenant is on is removed from the files. Git keeps it.
-- Staff do not see the notice. Only admins do.
+- The platform's own site is on a theme like any tenant's.
+- Only admins are asked.
 
-The version a tenant is on is recorded from step 3, since it cannot be worked out
-later. The notice and upgrades for the frame and shipped workflows' pages come
-with the editor, and for workflow steps with step 7. All of it is in place before
-the first tenant goes live.
+The version is recorded, and components are built inside a versioned bundle,
+from step 3. Making a theme and upgrading come with the editor. All of it is in
+place before the first tenant goes live.
 
 ## Editing
 
@@ -483,14 +489,13 @@ slug, `template-editor`, and is for a tenant's admins.
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
 - **History:** see any earlier version and restore it. Restoring adds a version.
-- **Use Registry's version:** stops using the edit. The history stays.
+- **Start this page again:** puts back the page as it came with the theme. The
+  history stays.
 
-**When Registry changes a page a tenant has edited,** the tenant's version stays,
-and so does the contract it was written to: see "Versions and upgrades". Before
-an upgrade that their page would not fit, the admin is shown what to add. If a
-fix that must reach everyone makes an edited page unable to work, people see the
-shipped page instead, and the admin is told on their home page and in the editor.
-A page that cannot work is never shown.
+**If a fix that must reach everyone makes a tenant's own page unable to work,**
+people see that page from the version its theme was copied from, and the admin is
+told on their home page and in the editor what to add. A page that cannot work is
+never shown.
 
 ## A tenant's own styles
 
@@ -530,8 +535,8 @@ line number and the reason. Nothing is dropped silently.
 ### Names to style
 
 - Each platform web component declares its class names, and the editor lists
-  them. **They are a promise:** a test holds the list, and a change to it is
-  treated as a change to a contract.
+  them. **They stay the same within a version:** a test holds the list for each.
+  What a new version renames is listed when the admin is asked.
 - The header, menu, footer and page body have declared names too, and each page
   carries one made from its own name.
 - Any block takes an option, `class`, with a name the tenant chooses. It is
@@ -540,8 +545,8 @@ line number and the reason. Nothing is dropped silently.
 - Registry's colours, spacing and type sizes are documented as CSS variables.
   Changing those is the safest way to restyle the site, and the editor starts
   with an example that does.
-- Any other class in the page is Registry's. It stays as it is until the tenant
-  upgrades, and may change then.
+- Any other class in the page is Registry's, and may change in a new version
+  without being listed.
 
 ### My calls, to check while reading
 
@@ -640,10 +645,11 @@ too, because its steps now have pages. Its answers page is off limits, as above.
   shrinking and making them see-through, on the part and on what holds it.
   Outside addresses are refused in every form CSS allows. One tenant's
   stylesheet never loads on another's address.
-- **Versions:** release a new version of a workflow, a page and the frame. A
-  tenant's pages and steps are the same until its admin upgrades, whether or not
-  they had changed anything; then it is the new one; then undo brings the old
-  one back. Someone part way through a workflow finishes it as it was.
+- **Themes:** release a version that changes a page, the layout, a workflow and a
+  component. A tenant on the old one sees none of it until its admin upgrades,
+  then all of it, and one button goes back. A tenant with its own theme is not
+  offered it, and the server refuses it too. Someone part way through a workflow
+  finishes it as it was. The main journeys run on every version in use.
 - **Converted pages:** the existing tests for each page pass unchanged, except
   where they check markup the conversion was meant to change.
 - Real database and templates. No mocks of Registry's own code. Every migration
