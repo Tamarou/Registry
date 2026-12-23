@@ -49,8 +49,8 @@ that cannot run code, so that editing can be opened to them.
 - **Components written by tenants.** Later, and only in a sandboxed frame. See
   "Later".
 - **Loops, conditions or expressions in a page.** Widgets do that work.
-- **New pages.** Tenants edit the pages that exist. A workflow a tenant writes
-  gets pages as it does today.
+- **New pages.** Tenants edit the pages that exist. Workflows a tenant writes are
+  the second open question.
 - **Styling.** Name, logo and accent stay in Brand settings. No CSS or class
   names in a page source.
 - **The frame around a page:** layout, menu, header and footer.
@@ -208,18 +208,28 @@ every page practical.
 
 ## Contracts
 
-A page's contract is code, declared with its step class, or with its controller
-for a page that is not a step. It lists:
+A page's contract is code, kept by page name (`location-management/details`), not
+by step class: some classes serve several pages, and steps on the plain base
+class have no class of their own to hold one. It lists:
 
 - the values and named lists the page may use;
 - the widgets it may use beyond the general ones;
-- the fields and widgets it **must** have. The payment page must keep the payment
-  widget, and the checkout must keep the agreement;
+- **every field its step reads,** each marked required or optional;
+- the widgets it **must** have. The payment page must keep the payment widget,
+  and the checkout must keep the agreement;
 - any fixed text it must show, such as the price. That comes from a widget, so
   the tenant cannot reword what Registry has to say exactly.
 
-A field the step does not know is an error on saving, because its answer would
+A field the step does not read is an error on saving, because its answer would
 be lost.
+
+**Leaving out an optional field must not erase what is stored.** Some steps treat
+a missing answer as a blank one: the location step rebuilds the whole address
+from what was sent. So before the step runs, the server fills in the current
+value of any optional field the page did not show. For a new record that is
+blank. The form carries a signed note of which page version it came from, so an
+edit saved while someone is filling in the form cannot confuse this. The example
+form above, which leaves out the city, is the test case.
 
 A test renders every shipped page against its contract, so the two cannot drift
 apart.
@@ -244,11 +254,22 @@ This has three useful results:
   renderer can compile it as Perl. During a deploy the release still serving
   does not know about the new table, so it cannot misread it either.
 
+**Rows edited today.** Converting a page stops its old `templates` row being
+shown. So before each conversion, compare that page's row in every schema with
+its file, and carry any edit over by hand.
+
 **When `.ep` stops coming from the database.** Once pages are converted, nothing
 needs to run Perl from a database row. The `.ep` files that remain (layouts,
-widget insides and platform-only pages) are served from disk only, the operator's
-`.ep` editor goes, and the `DBTemplates` plugin with it. Before that step, check
-production's `templates` rows against the files, and carry over any edit by hand.
+widget insides and Registry's own pages) are served from disk only. These go:
+
+- the operator's `.ep` editor and the `DBTemplates` plugin;
+- the second path in `Registry::Controller::render`, which compiles a step's
+  stored template directly. Nothing was found that reaches it, but it is a way
+  to the compiler;
+- the use of the `templates` table to decide which slugs Registry has taken
+  (`Workflow->shipped_slug`, #569). It reads the shipped files instead. This must
+  change no later than the first conversion, or some slugs lose their protection.
+
 The table itself is dropped in a later release.
 
 ## Editing
@@ -260,8 +281,12 @@ The existing Template Editor workflow becomes the page editor. It keeps its slug
   shipped, edited, or needing attention.
 - **Edit:** a text box, with the page's values, lists, fields and widgets listed
   beside it, each with an example to copy.
-- **Preview:** the page as it would look to the admin, with the tenant's real
-  records. Its forms cannot be submitted.
+- **Preview:** the page as a visitor, parent, staff member or admin would see it;
+  the author picks which. The tenant's own programs, classes, locations and
+  prices are real. **Anything about a person, a booking or a payment is made up,**
+  supplied by each widget and contract. This is what lets a checkout page be
+  previewed without a cart, and it keeps families' details out of previews. The
+  preview's forms cannot be submitted.
 - **Save:** refused with every error and its line number. The text is kept. If
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
@@ -282,14 +307,22 @@ converted or listed as Registry's own, with a reason.
 Registry's own, not editable by other tenants:
 
 - layouts, error pages, and shared pieces that are not pages;
-- the platform's pages: `platform-*`, tenant signup, its public site and terms.
-  The platform can edit its own public site as any tenant can;
+- the platform's back office (`platform-*`) and Registry's terms, whose text is
+  tied to a version people agreed to. These stay `.ep` files;
 - pages where Registry or an app asks for permission: app consent and Stripe
   connection;
 - the page editor itself, so a bad edit cannot lock an admin out.
 
+The platform's public site and tenant signup are the platform's own pages. They
+are converted, last, and the platform's admin edits them as any tenant edits
+theirs.
+
 Sign-in and payment pages can be edited around the parts their contracts
 require.
+
+**Who may see a page is still decided before it is rendered.** Today one check
+(`%PAGE_AUTHORITY`) is attached to the `.ep` renderer only. It moves to cover
+every renderer before the first page is converted.
 
 ## Browser protection
 
@@ -300,10 +333,11 @@ Two layers sit behind the format, in case something gets through.
   attributes move out of about 22 templates into files. With none left, no
   per-response code is needed. `object-src 'none'` and `base-uri 'none'` are
   added. Structured data (`application/ld+json`) is not a script and stays.
-- **No switching tenants from a page.** A person who belongs to several tenants
-  can act as another through the `X-As-Tenant` header or `as-tenant` cookie. The
-  builder tests whether a script on one tenant's page could use this, and closes
-  it if so.
+- **No switching tenants from a tenant's page.** The `X-As-Tenant` header and
+  `as-tenant` cookie are honoured on any address. They let a person act as another
+  tenant they belong to, and a platform operator act as **any** tenant. A script
+  on one tenant's page, opened by a signed-in operator, might therefore reach
+  them all. They are honoured only on the platform's own address from now on.
 
 Inline styles stay allowed; pages cannot contain any.
 
@@ -315,7 +349,8 @@ That design stops Claude at the template editor because a template is code. A
 page source is not, so once `.ep` editing is gone:
 
 - the `code` stop is lifted, and Claude can help an admin edit a page through the
-  same workflow, checks and history;
+  same workflow, checks and history. This is safe for families' details only
+  because previews never show a real person;
 - its non-goal "Editing templates" is removed.
 
 The connector still reads the rendered form. Nothing else in it changes.
@@ -328,6 +363,8 @@ The connector still reads the rendered form. Nothing else in it changes.
   values, attributes and JSON, badly nested blocks, `.ep` tags such as
   `<%= 1 %>`, and very large or deeply nested input. Each is refused or shown as
   plain text.
+- **Previews:** plant a child and a payer with unmistakable names, preview every
+  page as every role, and fail if either name appears.
 - **Widgets:** each one viewed as a visitor, parent, staff member, admin and
   another tenant's admin.
 - **Journeys, in a browser:** an admin edits the storefront, previews, saves,
@@ -340,14 +377,16 @@ The connector still reads the rendered form. Nothing else in it changes.
 
 ## Order
 
-1. **Browser protection,** and the two existing components. Useful on its own.
+1. **Browser protection,** the two existing components, and the page check that
+   covers every renderer. Useful on its own.
 2. **The parser and checker,** with no database or web code in them, so they
    could become a CPAN module later.
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront.
 4. **The editor,** opened to tenant admins for converted pages.
 5. **Converting the rest,** an area at a time: storefront, checkout and booking;
-   family pages; staff pages; admin tasks; dashboards; sign-in.
+   family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
+   public site and signup.
 6. **Stop running `.ep` from the database.**
 
 Day one needs steps 1 to 5. Each step is one or more pull requests, and the site
@@ -372,8 +411,15 @@ works throughout, because a page not yet converted still uses its `.ep` file.
 - Limits on source size and nesting.
 - The first list of widgets, taken from the pages being converted.
 
-## Open question for perigrin
+## Open questions for perigrin
 
-**Photos.** Registry stores a tenant's logo and no other image, and pages may
+**1. Photos.** Registry stores a tenant's logo and no other image, and pages may
 only show images Registry serves. So on day one a tenant could not add a photo of
 their studio to their home page. Should image upload be part of day one?
+Recommended: yes. A public home page without photos is a poor one.
+
+**2. Workflows tenants write themselves.** The workflow builder saves a workflow
+and its steps, but nothing gives those steps a page, so from the code they appear
+to have nothing to show. This format could fix that, by giving each step a
+starter page its author can edit. Should that be part of day one? Recommended:
+no, straight after. Until then the builder should be hidden from tenants.
