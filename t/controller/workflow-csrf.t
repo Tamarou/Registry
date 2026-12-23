@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Tests that the workflow layout includes HTMX CSRF token configuration.
-# ABOUTME: Verifies htmx:configRequest event listener and X-CSRF-Token header injection.
+# ABOUTME: Tests that a workflow page loads csrf.js, which puts the CSRF token in forms and HTMX requests.
+# ABOUTME: The shell loads it once for every page; app-layout.t checks what the file holds.
 
 use 5.42.0;
 use warnings;
@@ -24,10 +24,11 @@ $db->import_workflows(['workflows/tenant-signup.yml']);
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper(dao => sub { $db });
 
-# Verify the workflow layout includes HTMX CSRF configuration
-$t->get_ok('/tenant-signup')
-  ->status_is(200)
-  ->content_like(qr/htmx:configRequest/, 'Layout includes HTMX config request event')
-  ->content_like(qr/X-CSRF-Token/, 'Layout configures CSRF header for HTMX');
+subtest 'a workflow page loads csrf.js' => sub {
+    $t->get_ok('/tenant-signup')
+      ->status_is(200)
+      ->element_exists( 'body[data-layout="workflow"]', 'the page is on the workflow layout' )
+      ->element_count_is( 'script[src$="/js/csrf.js"]', 1, 'and loads the file once' );
+};
 
 done_testing;
