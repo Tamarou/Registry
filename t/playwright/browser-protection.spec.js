@@ -122,3 +122,179 @@ test.describe('confirm', () => {
     expect(seen.posts[0].headers()['hx-request'], 'HTMX sent it').toBe('true');
   });
 });
+
+// The running server makes a payment form only once Stripe has made a payment, and this run has no
+// Stripe key. So each real page is rendered by render_payment_page.pl and served at an address of
+// the app's own, under the app's own policy, with a stub in place of Stripe's script.
+test.describe('payment', () => {
+  const { execFileSync } = require('child_process');
+  test.describe.configure({ timeout: 120000 });
+  const KEY = 'pk_test_dummy';
+  const FIRST = { account: 'acct_first', secret: 'pi_first_secret_1' };
+  const SECOND = { account: 'acct_second', secret: 'pi_second_secret_2' };
+  const PAGES = { 'session-checkout': 'payment', 'in-studio-booking': 'payment', 'entitlement-change': 'pay' };
+  const PAY_BUTTON = '#payment-form button[type="submit"]';
+  const NOT_LOADED = 'The payment form could not load. Reload the page to try again.';
+
+  // Records what the page asks of Stripe. confirmPayment gives the next of stripeAnswers; with none
+  // left it stays unanswered, as a payment that is still going through or leaving for the bank is.
+  const STRIPE_STUB = `
+    window.stripeCalls = window.stripeCalls || [];
+    window.stripeAnswers = window.stripeAnswers || [];
+    window.Stripe = function (key, options) {
+      stripeCalls.push({ call: 'Stripe', key, options });
+      return {
+        elements(given) {
+          const id = stripeCalls.push({ call: 'elements', given });
+          return { id, given, create: (type) => ({ mount(place) {
+            const el = typeof place === 'string' ? document.querySelector(place) : place;
+            stripeCalls.push({ call: 'mount', type, place: el.id,
+              disabled: el.closest('form').querySelector('button').disabled });
+          } }) };
+        },
+        confirmPayment({ elements, confirmParams }) {
+          stripeCalls.push({ call: 'confirmPayment', key, options, elements: elements.id,
+            given: elements.given, confirmParams });
+          return stripeAnswers.length ? Promise.resolve(stripeAnswers.shift()) : new Promise(() => {});
+        },
+      };
+    };`;
+
+  const rendered = {};
+  function render(testDB, baseURL, workflow, payment, ...fragment) {
+    const args = [`${workflow}/${PAGES[workflow]}`, baseURL, payment.account, payment.secret, ...fragment];
+    return rendered[args] ??= execFileSync('carton', ['exec', 'perl', 't/playwright/render_payment_page.pl', ...args],
+      { cwd: process.cwd(), env: { ...process.env, DB_URL: testDB.dbUrl }, encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+
+  // Serves `html` at `path` on the app's origin, with the policy the app sends.
+  async function serve(page, path, html) {
+    const policy = (await page.request.get('/tenant-signup')).headers()['content-security-policy'];
+    expect(policy, 'the app sends a policy').toContain('script-src');
+    await page.route(path, (route) => route.fulfill({
+      contentType: 'text/html; charset=utf-8', headers: { 'Content-Security-Policy': policy }, body: html }));
+  }
+
+  const answerStripe = (page) => page.route('https://js.stripe.com/v3/',
+    (route) => route.fulfill({ contentType: 'text/javascript', body: STRIPE_STUB }));
+
+  // Opens the whole page for the first payment.
+  async function open(page, testDB, baseURL, workflow) {
+    await serve(page, '/payment-page', render(testDB, baseURL, workflow, FIRST));
+    await page.goto('/payment-page');
+  }
+
+  // Swaps the form for `payment` into the open page with HTMX, and waits for it to be ready.
+  async function swap(page, testDB, baseURL, workflow, payment) {
+    const path = `/payment-fragment-${payment.account}`;
+    await serve(page, path, render(testDB, baseURL, workflow, payment, 'fragment'));
+    await page.evaluate((url) => window.htmx.ajax('GET', url, { target: '#workflow-content', swap: 'innerHTML' }), path);
+    await expect(page.locator(`#payment-form[data-client-secret="${payment.secret}"][data-ready]`)).toBeAttached();
+  }
+
+  // The calls the page has made to Stripe, all of them or those named `name`.
+  const calls = (page, name) => page.evaluate(
+    (wanted) => window.stripeCalls.filter(({ call }) => !wanted || call === wanted), name);
+
+  // The confirmPayment call for `payment`, returning to the step the rendered form names.
+  async function confirmation(page, baseURL, workflow, payment) {
+    const returnUrl = await page.locator('#payment-form').getAttribute('data-return-url');
+    expect(returnUrl).toMatch(new RegExp(`^${baseURL}/${workflow}/[0-9a-f-]{36}/${PAGES[workflow]}$`));
+    return { call: 'confirmPayment', key: KEY, options: { stripeAccount: payment.account }, elements: expect.any(Number),
+      given: { clientSecret: payment.secret }, confirmParams: { return_url: returnUrl } };
+  }
+
+  for (const workflow of Object.keys(PAGES)) {
+    test(`payment: the form is confirmed once with the right values: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await answerStripe(page);
+      await open(page, testDB, baseURL, workflow);
+      await expect(page.locator(PAY_BUTTON)).toBeEnabled();
+      await page.locator(PAY_BUTTON).click();
+      expect(await calls(page)).toEqual([
+        { call: 'Stripe', key: KEY, options: { stripeAccount: FIRST.account } },
+        { call: 'elements', given: { clientSecret: FIRST.secret } },
+        { call: 'mount', type: 'payment', place: 'payment-element', disabled: true },
+        await confirmation(page, baseURL, workflow, FIRST),
+      ]);
+      expect(new URL(page.url()).pathname, 'the page stays').toBe('/payment-page');
+    });
+
+    test(`payment: a form loaded by an HTMX swap is confirmed once: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await answerStripe(page);
+      await page.goto('/tenant-signup');
+      await swap(page, testDB, baseURL, workflow, FIRST);
+      // Our script running a second time over the same form adds nothing.
+      await page.evaluate(() => new Promise((loaded) => {
+        const again = document.createElement('script');
+        again.src = '/js/pages/stripe-payment.js';
+        again.onload = loaded;
+        document.body.append(again);
+      }));
+      await page.locator(PAY_BUTTON).click();
+      expect(await calls(page, 'elements')).toHaveLength(1);
+      expect(await calls(page, 'confirmPayment')).toEqual([await confirmation(page, baseURL, workflow, FIRST)]);
+    });
+
+    test(`payment: with our script blocked, nothing is sent: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await answerStripe(page);
+      await page.route('**/js/pages/stripe-payment.js', (route) => route.abort());
+      await open(page, testDB, baseURL, workflow);
+      await expect(page.locator(PAY_BUTTON)).toBeDisabled();
+      const sent = [];
+      page.on('request', (request) => sent.push(request.url()));
+      // Stripe's fields are not there, so a field of the test's own takes the Enter.
+      await page.locator('#payment-element').evaluate((place) => place.append(document.createElement('input')));
+      await page.locator('#payment-element input').press('Enter');
+      await page.waitForTimeout(500);
+      expect(sent).toEqual([]);
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test(`payment: with Stripe blocked, the page says so: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await page.route('https://js.stripe.com/**', (route) => route.abort());
+      await open(page, testDB, baseURL, workflow);
+      await expect(page.getByRole('alert')).toHaveText(NOT_LOADED);
+      await expect(page.locator(PAY_BUTTON)).toBeDisabled();
+    });
+
+    test(`payment: a declined card can be tried again: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      const shown = [];
+      page.on('dialog', async (dialog) => { shown.push(dialog.message()); await dialog.accept(); });
+      await answerStripe(page);
+      await open(page, testDB, baseURL, workflow);
+      await page.evaluate(() => window.stripeAnswers.push({ error: { message: 'Your card was declined.' } }));
+      await page.locator(PAY_BUTTON).click();
+      await expect.poll(() => shown).toEqual(['Your card was declined.']);
+      expect(new URL(page.url()).pathname, 'the person stays on the page').toBe('/payment-page');
+      await page.locator(PAY_BUTTON).click();
+      const again = await confirmation(page, baseURL, workflow, FIRST);
+      expect(await calls(page, 'confirmPayment')).toEqual([again, again]);
+    });
+
+    test(`payment: a replaced form pays its own payment: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await answerStripe(page);
+      await open(page, testDB, baseURL, workflow);
+      const first = await confirmation(page, baseURL, workflow, FIRST);
+      await swap(page, testDB, baseURL, workflow, SECOND);
+      await page.locator(PAY_BUTTON).click();
+      const second = await confirmation(page, baseURL, workflow, SECOND);
+      expect(second.confirmParams, 'the forms return to different runs').not.toEqual(first.confirmParams);
+      expect(await calls(page, 'confirmPayment')).toEqual([second]);
+    });
+
+    test(`payment: pressing Pay twice confirms the same payment twice: ${workflow}`, async ({ page, testDB, baseURL }) => {
+      await answerStripe(page);
+      await open(page, testDB, baseURL, workflow);
+      await page.locator(PAY_BUTTON).click();
+      await expect(page.locator(PAY_BUTTON), 'while the first is unanswered').toBeEnabled();
+      await page.locator(PAY_BUTTON).click();
+      expect(await calls(page, 'elements')).toEqual([{ call: 'elements', given: { clientSecret: FIRST.secret } }]);
+      const confirmed = await calls(page, 'confirmPayment');
+      const expected = await confirmation(page, baseURL, workflow, FIRST);
+      expect(confirmed).toEqual([expected, expected]);
+      expect(confirmed[1].elements, 'the same elements').toBe(confirmed[0].elements);
+      await expect(page.locator(PAY_BUTTON)).toBeEnabled();
+    });
+  }
+});
