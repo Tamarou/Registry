@@ -1,27 +1,41 @@
+# ABOUTME: user-creation's last step: creates the account from its name, email and type, and can send its invitation.
+# ABOUTME: Refuses an address someone here already has, and an administrator made by anyone but one.
 use 5.42.0;
 use utf8;
 use Object::Pad;
 
 use Registry::DAO;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
 use Registry::DAO::Workflow;
 
 class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep) {
     use experimental 'keyword_any';
 
-    method process ( $db, $, $run = undef ) {
+    method process ( $db, $form_data, $run = undef ) {
         $run //= do { my ($w) = $self->workflow($db); $w->latest_run($db) };
 
-        my $data = $run->data;
+        # The review page may correct the name and address, and nothing else: the
+        # account type is the one the earlier page asked for.
+        my $data = { $run->data->%* };
+        !ref $form_data->{$_} && length( $form_data->{$_} // '' ) and $data->{$_} = $form_data->{$_} for qw( name email );
+        my ( $name, $email ) = map { ref $_ ? '' : ( $_ // '' ) =~ s/\A\s+|\s+\z//gr } $data->@{qw( name email )};
 
-        # Check for tenant context from workflow run data
-        my $user_db = $db;
+        # Sign-in is by a link sent to this address, so an account without one is
+        # an account nobody can use.
+        my $why = !length $name                              ? 'Give their name.'
+            : $email !~ /\A[^\s\@]+\@[^\s\@]+\.[^\s\@]+\z/ ? 'Give an email address they can sign in with.'
+            : $self->_email_taken( $db, $email )             ? "Someone here already has the address $email."
+            :                                                  undef;
+        return { stay => 1, errors => [$why] } if $why;
 
-        # Pass both the database connection and tenant context to User::create
-        # Only include defined values to avoid null constraint violations
-        my %user_data = ( __tenant_slug => $data->{__tenant_slug} );
-        for my $field (qw(username password)) {
-            $user_data{$field} = $data->{$field} if defined $data->{$field};
-        }
+        my %user_data = (
+            __tenant_slug  => $data->{__tenant_slug},
+            name           => $name,
+            email          => $email,
+            username       => Registry::DAO::User->username_for_email( $db, $email ),
+            invite_pending => 1,
+        );
 
         # The form chooses what kind of account this is; without it every
         # account created here is a parent, because that is the column
@@ -54,26 +68,9 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
             $user_data{user_type} = $data->{user_type};
         }
 
-        # Generate a default username if none provided (required by database constraint)
-        if (!defined $user_data{username}) {
-            # Use a timestamp-based username to ensure uniqueness
-            my $timestamp = time();
-            my $rand = int(rand(10000));
-            $user_data{username} = "user_${timestamp}_${rand}";
-        }
-
-        my $user = Registry::DAO::User->create( $user_db, \%user_data );
-        require Registry::DAO::Tenant;
+        my $user = Registry::DAO::User->create( $db, \%user_data );
         Registry::DAO::Tenant->admit_new_account( $db, $user, $data->{__tenant_slug} );
-
-        $run->update_data(
-            $db,
-            {
-                password => '',
-                passhash => $user->passhash,
-                id       => $user->id,
-            }
-        );
+        $run->update_data( $db, { id => $user->id } );
 
         if ( $run->has_continuation ) {
             my ($continuation) = $run->continuation($db);
@@ -82,6 +79,20 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
             $continuation->update_data( $db, { users => $users } );
         }
 
+        # Asked for on the review page. A send that fails leaves the account marked
+        # as not invited, and the people page offers to send it again.
+        if ( $form_data->{send_invitation} ) {
+            my $slug   = $data->{__tenant_slug} // $db->query('SELECT current_schema()')->array->[0];
+            my $tenant = Registry::DAO::Tenant->find( $db, { slug => $slug } );
+            my $caller = ref $data->{user} eq 'HASH' ? $data->{user} : {};
+            $tenant->invite_user( $db, $user, $caller->{name} || $caller->{username} || '' ) if $tenant;
+        }
+
         return { user => $user->id };
+    }
+
+    # Addresses are unique in a tenant, whatever their case.
+    method _email_taken ( $db, $email ) {
+        return $db->query( 'SELECT 1 FROM user_profiles WHERE lower(email) = lower(?)', $email )->rows;
     }
 }

@@ -36,7 +36,7 @@ sub sign_up ($slug) {
     $run->process( $db, $run->next_step($db), {} );
     $run->process( $db, $run->next_step($db), { slug => $slug, name => "Studio $slug" } );
     $run->process( $db, $run->next_step($db),
-        { users => [ { username => "${slug}_owner", password => 'pw' . ++$made } ] } );
+        { users => [ { username => "${slug}_owner" . ++$made } ] } );
     my $offer = eval { platform_solo_offer_version_id($dao) } // '';
     my $review = $run->process( $db, $run->next_step($db), { terms_accepted => 1, offer_version => $offer } );
     return ( $run, $review, Registry::DAO::Tenant->find( $db, { slug => $slug } ) );

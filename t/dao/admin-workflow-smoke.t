@@ -39,7 +39,6 @@ my $admin = Registry::DAO::User->create($db, {
     username => 'victoria',
     email    => 'victoria@example.com',
     user_type => 'staff',
-    password => 'test123',
 });
 
 my $program_type = Registry::DAO::ProgramType->create($db, {

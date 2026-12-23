@@ -37,7 +37,6 @@ my $admin = $dao->create(User => {
     name      => 'Admin',
     email     => 'setup@test.local',
     user_type => 'admin',
-    password  => 'x',
 });
 join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
@@ -121,7 +120,6 @@ my $staff = $dao->create(User => {
     name      => 'Staff',
     email     => 'setup-staff@test.local',
     user_type => 'staff',
-    password  => 'x',
 });
 join_tenant( $dao, $staff, 'staff' );
 my $staff_t = Test::Registry::Mojo->new('Registry');

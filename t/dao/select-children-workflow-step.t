@@ -36,7 +36,6 @@ my $workflow = as_platform_copy( $dao,
 my $parent = Registry::DAO::User->create($db, {
     email    => 'parent@example.com',
     username => 'testparent',
-    password => 'password123',
     name => 'Test Parent',
     user_type => 'parent'
 });
@@ -307,8 +306,7 @@ subtest 'HTMX response for add child' => sub {
 # handed.
 subtest 'the step supplies the run family children, not the template' => sub {
     my $other = Registry::DAO::User->create($db, {
-        email => 'sc-other@example.com', username => 'scother',
-        password => 'password123', name => 'Other Parent', user_type => 'parent' });
+        email => 'sc-other@example.com', username => 'scother', name => 'Other Parent', user_type => 'parent' });
     Registry::DAO::Family->add_child($db, $other->id, {
         child_name => 'Not Yours', birth_date => '2015-06-15', grade => '3',
         medical_info => {}, emergency_contact => { name => 'x', phone => '5' } });
@@ -328,8 +326,7 @@ subtest 'the step supplies the run family children, not the template' => sub {
 # choice naming any other family's child is refused entire.
 subtest "another family's child cannot be chosen" => sub {
     my $other = Registry::DAO::User->create($db, {
-        email => 'sc-stranger@example.com', username => 'scstranger',
-        password => 'password123', name => 'Stranger Parent', user_type => 'parent' });
+        email => 'sc-stranger@example.com', username => 'scstranger', name => 'Stranger Parent', user_type => 'parent' });
     my $theirs = Registry::DAO::Family->add_child($db, $other->id, {
         child_name => 'Their Child', birth_date => '2015-06-15', grade => '3',
         medical_info => {}, emergency_contact => { name => 'x', phone => '5' } });

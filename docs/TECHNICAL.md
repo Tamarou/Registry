@@ -9,8 +9,7 @@ designed with flexibility and maintainability in mind.
 - **Core Language**: Perl 5.42 with Object::Pad feature classes
 - **Web Framework**: Mojolicious
 - **Database**: PostgreSQL with Mojo::Pg
-- **Authentication**: Multi-layer security (Crypt::Passphrase)
-  - Argon2 and Bcrypt password hashing
+- **Authentication**: Passkeys and emailed sign-in links; there are no passwords
 - **Frontend Interactions**: HTMX for lightweight, dynamic interfaces
 
 ## Deployment Options

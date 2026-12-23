@@ -22,7 +22,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username => 'ceremony_user',
     email    => 'ceremony@example.com',
     name     => 'Ceremony User',
-    password => 'test_password',
 } );
 Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );    # sign-in needs a role here
 

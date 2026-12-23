@@ -25,7 +25,6 @@ my $user = Registry::DAO::User->create($db->db, {
     email     => 'apiauth@example.com',
     name      => 'API Auth User',
     user_type => 'admin',
-    password  => 'test_password',
 });
 
 subtest 'Valid bearer token authenticates' => sub {

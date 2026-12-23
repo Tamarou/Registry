@@ -29,7 +29,6 @@ my $admin = $dao->create(User => {
     name      => 'Export Admin',
     email     => 'export_admin@test.local',
     user_type => 'admin',
-    password  => 'x',
 });
 join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
