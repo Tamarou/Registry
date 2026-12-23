@@ -834,11 +834,11 @@ test.describe('sign-in', () => {
     }
 
     for (const answer of release) {
-      const answered = page.waitForEvent('requestfinished', isPoll);
       answer();
-      await answered;
       await expect.poll(() => seen.posts.length).toBeGreaterThan(0);
-      await settled(page);
+      // Not a wait for the poll to finish: a browser may drop the second once the page is submitting
+      // the first completion. This gives the page time to act on an answer that does arrive.
+      await page.waitForTimeout(500);
     }
     expect(seen.posts.map((post) => new URL(post.url()).pathname))
       .toEqual([`/auth/magic/poll/${seen.hash}/complete`]);
