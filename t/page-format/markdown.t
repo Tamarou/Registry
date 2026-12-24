@@ -281,6 +281,42 @@ subtest 'an address with a space' => sub {
     }
 };
 
+subtest 'photos' => sub {
+    is_deeply [ parse('![Children at the wheel](pottery-wheel)')->nodes('image') ], [ {
+        type => 'image', line => 1, photo => 'pottery-wheel', title => '',
+        children => [ { type => 'text', line => 1, text => 'Children at the wheel' } ],
+    } ], 'a photo is known by its name';
+
+    for my $described ( '![{{a}}](wheel)', '![`x`](wheel)', '![*Kids*](wheel)', '![Kids](2)', '![Kids](a-2-b)', "![Kids][r]\n\n[r]: wheel" ) {
+        my $page = parse($described);
+        is_deeply [ $page->errors, scalar $page->nodes('image') ], [ [], 1 ], "$described is a photo";
+    }
+
+    for my $wrong (
+        '![](pottery-wheel)', '![ ](wheel)', '![&nbsp;](wheel)', '![Kids](https://a.example/x.png)', '![Kids](<Pottery Wheel>)',
+        '![Kids](Wheel)', '![Kids](/wheel)', '![Kids](wheel.png)', '![Kids](a--b)', '![Kids](-a)', '![Kids](a-)', '![Kids](a_b)',
+        '![Kids](caf&eacute;)', '![Kids](a&#10;)', '![Kids]()', '![Kids](javascript:x)', '![Kids]({{a}})', '![](Wheel)',
+        "![Kids][r]\n\n[r]: Wheel",
+        )
+    {
+        my $page = parse("Fine\n\na $wrong");
+        is_deeply errors("Fine\n\na $wrong"), ['3 image'], "$wrong is one error, on its line";
+        is join( '', map { $_->{text} } $page->nodes('text') ) , 'Finea ', '... and is left out, with its description';
+    }
+
+    my $page = parse('![Kids {{Bad}}](wheel)');
+    is_deeply errors('![Kids {{Bad}}](wheel)'), ['1 value'], 'a mistake in a description is an error';
+    is scalar $page->nodes('image'), 1, '... and the photo stays';
+    is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 link', '1 image' ],
+        'mistakes in the description of a refused photo are reported too';
+    is_deeply errors('![<b>](wheel)'), [ '1 html', '1 image' ], 'HTML is no description';
+    is_deeply errors("a\n![b\n{{Bad}}](Wheel)"), [ '2 image', '3 value' ], 'a refused photo is on the line where it starts';
+
+    $page = parse('![a ![b](Wheel) c](kiln) [![d](oven)](javascript:x)');
+    is_deeply [ map { $_->{code} } @{ $page->errors } ], [ 'image', 'link' ], 'a refused photo in a photo, and a photo in a refused link';
+    is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... leave the photos that are right';
+};
+
 subtest 'errors name their line' => sub {
     is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
         # Pottery

@@ -32,6 +32,9 @@ my %FIELDS = (
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
 
+# A photo's name. It is never an address, so a photo cannot come from another site.
+my $PHOTO = qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/;
+
 # The error for a piece of HTML, or nothing when it is only closing tags whose
 # elements were already reported on this page. %$reported collects those.
 my sub _html_errors ( $html, $line, $reported ) {
@@ -118,6 +121,16 @@ my sub _address_problem ($url) {
     return;
 }
 
+# Whether an image's description says anything. This asks CommonMark's node,
+# because the tree may lack a part that was refused.
+my sub _is_described ($image) {
+    my $walk = $image->iterator;
+    while ( my ( $event, $part ) = $walk->next ) {
+        return 1 if $part->get_type_string =~ /\A(?:text|code)\z/ && $part->get_literal =~ /\S/;
+    }
+    return;
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
@@ -178,6 +191,16 @@ sub parse ( $class, $source ) {
             if ( $type eq 'link' && defined( my $problem = _address_problem( $done->{url} ) ) ) {
                 splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
                 $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+            }
+
+            if ( $type eq 'image' && !( $done->{photo} =~ $PHOTO && _is_described($from) ) ) {
+                pop @{ $open[-1]{children} };
+                $refuse->( {
+                    line    => $done->{line},
+                    code    => 'image',
+                    message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
+                        . ' and the name of one of your photos in small letters, digits and single hyphens.',
+                } );
             }
             if ($has_lines_of_text) {
                 _give_range( $from, $line, @inside );
