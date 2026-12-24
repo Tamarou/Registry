@@ -4,9 +4,7 @@ use 5.42.0;
 
 package Registry::PageFormat::Values;
 
-use Registry::PageFormat::Kinds qw(cut);
-
-my $NAME = qr/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/;
+use Registry::PageFormat::Kinds qw(%NAMES cut);
 
 # read($text, $line) -> (\@parts, \@errors). The parts are text and value
 # nodes, in order. Every part and error gets the line given.
@@ -24,7 +22,7 @@ sub read ( $class, $text, $line ) {
     # stands would count the characters before it every time.
     for my $piece ( split /(\{\{.*?(?:\}\}|(?=\{\{)|\z))/s, $text ) {
         my ( $inside, $closed ) = $piece =~ /\A\{\{(.*?)(\}\})?\z/s;
-        if ( $closed && trim($inside) =~ $NAME ) {
+        if ( $closed && trim($inside) =~ $NAMES{value} ) {
             $keep->();
             push @parts, { type => 'value', line => $line, name => trim($inside) };
             next;

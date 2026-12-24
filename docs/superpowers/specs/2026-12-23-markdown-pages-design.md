@@ -680,7 +680,8 @@ too, because its steps now have pages. Its answers page is off limits, as above.
    `form-builder`, and the page check that covers every renderer. Useful on its
    own.
 2. **The parser and checker,** with no database or web code in them, so they
-   could become a CPAN module later.
+   could become a CPAN module later. Built; the format is described in
+   [pages.md](../../architecture/pages.md).
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront.
 4. **The editor,** opened to tenant admins for converted pages.

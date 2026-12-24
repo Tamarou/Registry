@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any min);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(%KINDS cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS %NAMES $FORM cut wrong_word);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Nearest;
 
@@ -40,6 +40,28 @@ my %TYPES = (
     },
 );
 
+# What the name of each thing holds, to say so of a wrong one. %NAMES has the rules.
+my $ID_HOLDS   = 'letters, digits, hyphens and underscores, starting with a letter, 64 at most';
+my %NAME_HOLDS = (
+    value     => 'small letters, digits and underscores, in parts joined by dots that each start with a letter',
+    list      => 'small letters, digits and underscores, starting with a letter and with no @',
+    photo     => 'small letters, digits and single hyphens',
+    form      => $ID_HOLDS,
+    field     => $ID_HOLDS,
+    component => 'small letters, digits and single hyphens, starting with a letter, and is not form or markdown-ui-widget',
+    option    => 'small letters, digits and hyphens, starting with a letter',
+);
+
+# Dies when one of these names cannot be used in a page: nothing an author wrote
+# would then be right.
+my sub check_names ( $where, $what, @names ) {
+    my $may_be  = $NAMES{$what};
+    my ($wrong) = sort( ( grep { $_ !~ $may_be } @names ), $what eq 'component' ? grep { $_ =~ $FORM } @names : () );
+    return if !defined $wrong;
+    my $shown = $what eq 'component' ? 'platform web component' : $what;
+    croak qq($where cannot hold the $shown "$wrong", which no page can use: such a name holds only $NAME_HOLDS{$what});
+}
+
 # A hash in the contract, copied. It may be left out, and holds only the keys
 # it takes, if they are given: a key misspelt there would go unseen for long.
 my sub hash_in ( $given, $where, @takes ) {
@@ -64,12 +86,14 @@ my sub list_in ( $given, $where ) {
 
 my sub fields_in ( $given, $where ) {
     my %fields = hash_in( $given, "The fields of $where" );
+    check_names( $where, 'field', keys %fields );
     $_ = { hash_in( $_, "A field of $where", 'required' ) } for values %fields;
     return listing(%fields);
 }
 
 my sub options_in ( $given, $where ) {
     my %options = hash_in( $given, "The options of $where" );
+    check_names( $where, 'option', keys %options );
     for my $option ( values %options ) {
         my %of = hash_in( $option, "An option of $where", qw(type choices required) );
         my $type = $of{type} // 'text';
@@ -94,9 +118,11 @@ my sub options_in ( $given, $where ) {
 my sub read_contract ($contract) {
     my %of = hash_in( $contract, 'The contract', qw(values lists photos forms components) );
     my %may_use = map { $_ => list_in( $of{$_}, "The $_ of the contract" ) } qw(values lists photos);
+    check_names( 'The contract', $_ =~ s/s\z//r, @{ $may_use{$_}{names} } ) for sort keys %may_use;
     for my $case ( [ forms => fields => \&fields_in ], [ components => options => \&options_in ] ) {
         my ( $kind, $parts, $read ) = @$case;
         my %things = hash_in( $of{$kind}, "The $kind of the contract" );
+        check_names( 'The contract', $kind =~ s/s\z//r, keys %things );
         for my $name ( keys %things ) {
             my $where = "$name in the $kind of the contract";
             my %thing = hash_in( $things{$name}, $where, 'required', $parts );

@@ -4,6 +4,8 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::PageFormat::Line {
+    use Registry::PageFormat::Kinds qw($LIST_NAME);
+
     my $SPACE = qr/[ \t\x{a0}]/;
     my $CURLY = qr/[\x{2018}-\x{201f}]/;
 
@@ -78,9 +80,9 @@ class Registry::PageFormat::Line {
     # The name of a list, after its @.
     my sub ref_name ($line) {
         return { is => 'ref', name => $1 }
-            if $$line =~ /\G([a-z][a-z0-9_]*+)(?=$SPACE|\z)/gc;
+            if $$line =~ /\G($LIST_NAME)(?=$SPACE|\z)/gc;
         return problem($line)
-            if $$line =~ /\G(?:[a-z][a-z0-9_]*+(?=[,\s])|[a-z0-9_]*+(?=$CURLY))/gc;
+            if $$line =~ /\G(?:$LIST_NAME(?=[,\s])|[a-z0-9_]*+(?=$CURLY))/gc;
         return ( undef, $MESSAGE{name} );
     }
 

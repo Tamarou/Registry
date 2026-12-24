@@ -15,7 +15,6 @@
 |---|---|
 | Subject | `docs/superpowers/plans/2026-12-24-page-parser.md` |
 | Revisions read | `307a9bb1`, `a5d61237`, `516c5186` |
-| Model | opus for every participant |
 | Drafter | the session that wrote the plan, so not counted as independent |
 | Spec check | `paad` is not installed; the participants covered contradictions, ambiguity and security |
 
