@@ -1,0 +1,379 @@
+# ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, refused HTML, the lines errors name, and unclosed blocks.
+# ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
+use 5.42.0;
+use List::Util qw(min);
+use Test::More;
+use Time::HiRes qw(clock);
+use Registry::PageFormat;
+use Registry::PageFormat::Values;
+
+sub parse ($source) { return Registry::PageFormat->parse($source) }
+
+# The page's mistakes, each as "line code", or "line-to code" when only a range is known.
+sub errors ($source) {
+    return [ map { join( '-', $_->{line}, $_->{to} // () ) . " $_->{code}" } @{ parse($source)->errors } ];
+}
+
+# Every node of the page, in page order.
+sub all_nodes ($document) {
+    my @todo = $document->tree;
+    my @seen;
+    while ( my $node = shift @todo ) {
+        push @seen, $node;
+        unshift @todo, @{ $node->{children} // [] };
+    }
+    return @seen;
+}
+
+subtest 'ordinary Markdown gives only the listed types' => sub {
+    is_deeply parse('# Hi *you*')->tree, {
+        type     => 'document',
+        line     => 1,
+        children => [ {
+            type     => 'heading',
+            line     => 1,
+            level    => 1,
+            children => [
+                { type => 'text', line => 1, text => 'Hi ' },
+                { type => 'emph', line => 1, children => [ { type => 'text', line => 1, text => 'you' } ] },
+            ],
+        } ],
+        },
+        'a heading';
+
+    my $page = parse(<<~'PAGE');
+        Pottery for kids
+        ================
+
+        Come **and** play,  
+        or *watch* `the wheel`
+        with [us](/classes "Our classes").
+
+        > Loved it.
+
+        - clay
+        - glaze
+
+        3. wash
+
+        4. dry
+
+        ![Children at the wheel](pottery-wheel "At work")
+
+        ---
+
+        ```
+        open 9 to 5
+        ```
+
+            indented
+        PAGE
+
+    is_deeply $page->errors, [], 'no error';
+
+    my %holds = (
+        ( map { $_ => ['children'] } qw(document paragraph block_quote item emph strong) ),
+        ( map { $_ => ['text'] } qw(text code code_block) ),
+        ( map { $_ => [] } qw(softbreak linebreak thematic_break) ),
+        heading => [qw(children level)],
+        list    => [qw(children ordered start tight)],
+        link    => [qw(children title url)],
+        image   => [qw(children photo title)],
+    );
+    my %seen;
+    for my $node ( all_nodes($page) ) {
+        $seen{ $node->{type} }++;
+        is_deeply [ sort keys %$node ], [ sort qw(type line), @{ $holds{ $node->{type} } // ['a listed type'] } ],
+            "what a $node->{type} holds";
+        like $node->{line}, qr/\A[1-9][0-9]*\z/, "a $node->{type} has a line";
+    }
+    is_deeply [ sort keys %seen ], [ sort keys %holds ], 'each type was found, and no other';
+
+    my $only = sub ($type) {
+        return [ map { my %node = %$_; delete @node{qw(type children)}; \%node } $page->nodes($type) ];
+    };
+    is_deeply $only->('list'),
+        [ { line => 10, ordered => 0, start => 0, tight => 1 }, { line => 13, ordered => 1, start => 3, tight => 0 } ], 'lists';
+    is_deeply $only->('link'),       [ { line => 6, url => '/classes', title => 'Our classes' } ],    'a link';
+    is_deeply $only->('image'),      [ { line => 17, photo => 'pottery-wheel', title => 'At work' } ], 'an image';
+    is_deeply $only->('code'),       [ { line => 5, text => 'the wheel' } ],                           'a code span';
+    is_deeply $only->('linebreak'),  [ { line => 4 } ],                                                'a line break';
+    is_deeply $only->('softbreak'),  [ { line => 5 } ],                                                'a wrapped line';
+    is_deeply $only->('code_block'), [ { line => 21, text => "open 9 to 5\n" }, { line => 25, text => "indented\n" } ],
+        'code blocks';
+
+    for my $wrong ( undef, ['# Hi'] ) {
+        ok !eval { parse($wrong); 1 }, 'something other than a string is a mistake in the caller, so it dies';
+        like $@, qr/\Aparse needs the page's source as a string at \Q$0\E/, 'and says so where it was called';
+    }
+};
+
+subtest 'values' => sub {
+    is_deeply parse('Hello {{ tenant.name }}!')->tree->{children}[0]{children}, [
+        { type => 'text',  line => 1, text => 'Hello ' },
+        { type => 'value', line => 1, name => 'tenant.name' },
+        { type => 'text',  line => 1, text => '!' },
+        ],
+        'a value between two pieces of text';
+
+    for my $case (
+        [ 'link text',              '[Visit {{tenant.name}}](/)',               'link' ],
+        [ 'a heading',              '# {{tenant.name}}',                        'heading' ],
+        [ 'an image description',   '![The wheel at {{tenant.name}}](wheel)',   'image' ],
+        [ 'emphasis',               'Welcome to *{{tenant.name}}*',             'emph' ],
+        )
+    {
+        my ( $where, $source, $type ) = @$case;
+        my $page = parse($source);
+        my ($holder) = $page->nodes($type);
+        is_deeply $holder->{children}[-1], { type => 'value', line => 1, name => 'tenant.name' }, "a value in $where";
+        is_deeply $page->errors, [], '... with no error';
+    }
+    is_deeply [ map { $_->{name} } parse('{{a}}{{b_2.c}}')->nodes('value') ], [ 'a', 'b_2.c' ], 'two values side by side';
+    is_deeply [ map { $_->{name} } parse('{{ a_b_c.d_e }}')->nodes('value') ], ['a_b_c.d_e'],
+        'underscores, which CommonMark may cut text at';
+
+    for my $code ( '`{{tenant.name}}`', "```\n{{tenant.name}}\n```" ) {
+        my $page = parse($code);
+        is_deeply [ map { $_->{text} =~ s/\n\z//r } $page->nodes('code'), $page->nodes('code_block') ], ['{{tenant.name}}'],
+            'code stays code';
+        is_deeply [ $page->nodes('value'), @{ $page->errors } ], [], '... with no value and no error';
+    }
+
+    for my $wrong ( '{{}}', '{{Tenant}}', '{{a..b}}', '{{<%= 1 %>}}', '{{ a b }}', 'Hi {{tenant.name', '{{tenant.name}' ) {
+        my $page = parse("Fine\n\n$wrong");
+        is_deeply errors("Fine\n\n$wrong"), ['3 value'], "$wrong is one error, on its line";
+        is join( '', map { $_->{text} } $page->nodes('text') ), "Fine$wrong", '... and stays as typed';
+        is_deeply [ $page->nodes('value') ], [], '... with no value';
+    }
+    my $page = parse('{{a and {{b}}');
+    is_deeply [ map { $_->{name} } $page->nodes('value') ], ['b'], 'one that is never closed does not hide the next';
+    is scalar @{ $page->errors }, 1, '... and is one error';
+
+    # Four times the text takes four times as long when the time grows with the
+    # length, and sixteen when it grows with its square. The accent makes Perl
+    # count characters and not bytes.
+    my $time = sub ($times) {
+        my $text = "\x{2019}" . '{{' x $times;
+        return min map { my $from = clock(); Registry::PageFormat::Values->read( $text, 1 ); clock() - $from } 1 .. 3;
+    };
+    cmp_ok $time->(100_000), '<', 8 * $time->(25_000), 'the time to read a text grows with its length, not with its square';
+
+    is_deeply errors(qq{Fine\n\n[us](/classes "At {{tenant.name}}")}),   ['3 value'], 'a link title cannot hold a value';
+    is_deeply errors(qq{Fine\n\n![us](wheel "{{a}} and {{b}}")}), ['3 value'], 'nor can the title of an image';
+};
+
+subtest 'raw HTML is refused' => sub {
+    for my $case (
+        [ '<b>x</b>',            'b' ],
+        [ 'a <B class="c">x',    'b' ],
+        [ '</b>',                'b' ],
+        [ 'a </b> c',            'b' ],
+        [ '<script>',            'script' ],
+        [ "<div\nid=x>\ny",      'div' ],
+        [ '<program-list>',      'program-list' ],
+        [ '![a <i>photo</i>](wheel)', 'i' ],
+        [ '<!-- x -->',          undef ],
+        [ 'a <!-- x --> b',      undef ],
+        [ '<?php',               undef ],
+        [ '<!DOCTYPE html>',     undef ],
+        [ '<![CDATA[x]]>',       undef ],
+        )
+    {
+        my ( $html, $tag ) = @$case;
+        my $page = parse("Fine\n\n$html\n");
+        is_deeply [ map { [ @$_{qw(line code tag)} ] } @{ $page->errors } ], [ [ 3, 'html', $tag ] ], "$html is one error";
+        is exists $page->errors->[0]{tag}, defined $tag, '... with a tag only when it is an element';
+        is_deeply [ grep { ( $_->{text} // '' ) =~ /[<>]/ || $_->{type} =~ /html/ } all_nodes($page) ], [], '... and is not in the tree';
+    }
+
+    is_deeply errors("<b>a</b> <b>c</b>"), [ '1 html', '1 html' ], 'each opening tag is an error';
+    is_deeply errors("<div>\n<p>\n\nHi\n\n</p>\n</div>\n"), [ '1 html', '6 html' ],
+        'closing tags on their own lines, of which one was not reported yet';
+    is_deeply errors("<div>\n\n<div>\n\nHi\n\n</div>\n</div>\n"), [ '1 html', '3 html' ], 'and when all were reported';
+    is_deeply errors("<div>\n\nHi\n\n</div><script>x</script>\n"), [ '1 html', '5 html' ],
+        'a closing tag does not hide the HTML after it';
+    is_deeply errors("<div>\n\nHi\n\n</div>\nlost words\n"), [ '1 html', '5 html' ], 'nor words that are left out with it';
+
+    for my $code ( '`<b>x</b>`', "```\n<b>x</b>\n```" ) {
+        my $page = parse($code);
+        is_deeply [ map { $_->{text} =~ s/\n\z//r } $page->nodes('code'), $page->nodes('code_block') ], ['<b>x</b>'],
+            'HTML in code is text';
+        is_deeply $page->errors, [], '... and no error';
+    }
+};
+
+subtest 'errors name their line' => sub {
+    is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
+        # Pottery
+
+        > See {{Tenant}}
+
+        Come and play.
+
+        - clay
+        - glaze
+          and <b>fire</b>
+
+        Bring:
+
+        an apron
+        and {{lunch}
+        PAGE
+
+    for my $case (
+        [ "[a]: /x\n[b]: /y\ntext <b>",             '1-3 html', 'after two link addresses' ],
+        [ "a `x\ny` <b>",                           '1-2 html', 'after a code span broken over two lines' ],
+        [ "[l](/a\n\"t\") <b>",                     '1-2 html', 'after a link with its title on the next line' ],
+        [ "a\\\nb <b>",                             '2 html',   'after a line that ends in a backslash' ],
+        [ "a  \nb <b>",                             '2 html',   'after a line that ends in two spaces' ],
+        [ "Hi <b>\n===",                            '1 html',   'in an underlined heading' ],
+        [ "Hi\nyou <b>\n---",                       '2 html',   'in an underlined heading of two lines' ],
+        [ "[a]: /x\nHi <b>\n===",                   '1-3 html', 'in an underlined heading after a link address' ],
+        [ "Hi <b>\n===\n\n\nCome",                 '1 html',   'in an underlined heading with blank lines after it' ],
+        [ "[a]: /x\nHi <b>\n===\n\n\nCome",       '1-3 html', 'the same, after a link address' ],
+        [ "Hi <b>\n===\nCome",                    '1 html',   'in an underlined heading with text right after it' ],
+        [ "[a]: /x\nHi <b>\n===\nCome",           '1-3 html', 'the same, after a link address' ],
+        [ "Hi <b>\n---\n---",                     '1 html',   'in an underlined heading with a line right after it' ],
+        [ "Hi <b>\n---\n \n- a",                  '1 html',   'in an underlined heading before a list' ],
+        [ "a [l\nm](/a \"{{b}}\")",                 '1 value',  'in the title of a link whose text wraps' ],
+        [ "a [l\nm {{B}}](/a)",                     '2 value',  'in the text of a link that wraps' ],
+        [ "a `x\ny` {{B}}\n\nb {{C}}",              '1-2 value', '4 value', 'and the paragraph after it is counted afresh' ],
+        )
+    {
+        my ( $source, @lines ) = @$case;
+        my $where = pop @lines;
+        is_deeply errors($source),        \@lines, $where;
+        is_deeply errors( "Fine\n\n" . $source =~ s/^/> /mgr ), [ map { s/(\d+)/$1 + 2/ger } @lines ],
+            "$where, in a quote further down";
+    }
+};
+
+subtest 'nodes name their line' => sub {
+    my $where = sub ( $source, @types ) {
+        my $page = parse($source);
+        return [ map { my $type = $_; map { join '-', $type, $_->{line}, $_->{to} // () } $page->nodes($type) } @types ];
+    };
+    is_deeply $where->( "Fine\n\na `x\ny` {{b}} *c*\nd\n\n{{e}}", qw(paragraph text code value emph softbreak) ),
+        [
+        qw(paragraph-1 paragraph-3 paragraph-7), 'text-1', ('text-3-5') x 5,
+        'code-3-5', 'value-3-5', 'value-7', 'emph-3-5', 'softbreak-3-5',
+        ],
+        'after a code span that wraps, each has the range of its paragraph, and the paragraph its own line';
+    is_deeply $where->( "a\n{{b}}", 'value' ), ['value-2'], 'and only its line when that is known';
+    is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-1', 'value-1-3' ], 'the same in a heading';
+};
+
+subtest 'a block that is never closed' => sub {
+    my $open = parse("One\n\nTwo\n``` form signup\n<b>\n{{\n\nThree\n");
+    is_deeply [ map { "$_->{line} $_->{code} $_->{lost}" } @{ $open->errors } ], ['4 unclosed form'],
+        'one error, where it opened, and none for what follows';
+    is_deeply [ map { $_->{text} } all_nodes($open) ], [ undef, undef, 'One', undef, 'Two' ], 'what follows is not read';
+
+    for my $case ( [ 'form', 'form' ], [ 'markdown-ui-widget', 'form' ], [ 'program-list', 'component' ], [ '', undef ] ) {
+        my ( $name, $lost ) = @$case;
+        my $error = parse("```$name\nx\n")->errors->[0];
+        is $error->{lost}, $lost, "what is lost with a block named '$name'";
+        is exists $error->{lost}, defined $lost, '... if anything';
+    }
+
+    for my $case (
+        [ "```\nx",                         '1 unclosed',           'at the end of the page' ],
+        [ "```",                            '1 unclosed',           'on the page\'s last line' ],
+        [ "```\n\n\n",                      '1 unclosed',           'and followed by blank lines' ],
+        [ "````\nx\n```\n",                 '1 unclosed',           'closed with too few marks' ],
+        [ "~~~\nx\n```\n",                  '1 unclosed',           'closed with other marks' ],
+        [ "```\n    ```\nx\n",              '1 unclosed',           'closed with marks indented too far to count' ],
+        [ "``` form a\n``` form a\n",       '1 unclosed',           'followed by its own opening line again' ],
+        [ "> ``` form x\n> a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its quote' ],
+        [ "> ```\n> a\nafter <i>",          '1 unclosed', '3 html', 'cut off by the line after its quote' ],
+        [ "- ``` form x\n  a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its list item' ],
+        [ "- ```\n  a\n- after <i>",        '1 unclosed', '3 html', 'cut off by the next list item' ],
+        [ "- a\n\n  > ```\n  > a\n\nb <i>", '3 unclosed', '6 html', 'cut off by the end of a quote in a list' ],
+        )
+    {
+        my ( $source, @found ) = @$case;
+        my $how = pop @found;
+        is_deeply errors($source), \@found, "a block $how";
+        is_deeply [ parse($source)->nodes('code_block') ], [], '... is not in the tree';
+    }
+
+    for my $case (
+        [ "```\nx\n```",                      "x\n",             'closed on the last line, with no newline after it' ],
+        [ "```\n```\n",                       '',                'empty' ],
+        [ "```\n\n\n```\n",                   "\n\n",            'of blank lines' ],
+        [ "~~~\nx\n~~~\n",                    "x\n",             'fenced with tildes' ],
+        [ "```\nx\n`````  \n",                "x\n",             'closed with more marks than it needs' ],
+        [ "- a\n\n  > ```\n  > x\n  > ```\n", "x\n",             'closed inside a quote inside a list' ],
+        [ "> - ```\n>   x\n>   ```\n\nafter", "x\n",             'closed inside a list inside a quote' ],
+        [ "    x\n\n\n\n",                    "x\n",             'indented, then three blank lines' ],
+        [ "    x\n\n\n    y\n\nafter",        "x\n\n\ny\n",      'indented, with blank lines between its lines' ],
+        [ "    ```\n",                        "```\n",           'indented, whose text is three backticks' ],
+        [ "\tx  \n\n",                        "x  \n",           'indented with a tab' ],
+        [ "> \x{e9}\n>\n>     \x{e9}\n>\n>\n", "\x{e9}\n",       'indented in a quote' ],
+        [ "1.      x\n\n\n\n",                " x\n",            'indented in a list, with a space more' ],
+        [ "\x{feff}    x\n\n\n\n",            "x\n",             'indented, after a byte-order mark' ],
+        [ "    x\0y\n\n\n\n",                 "x\x{fffd}y\n",    'indented, holding a character no page can hold' ],
+        )
+    {
+        my ( $source, $text, $how ) = @$case;
+        my $page = parse($source);
+        is_deeply $page->errors, [], "a block $how has no error";
+        is_deeply [ map { $_->{text} } $page->nodes('code_block') ], [$text], '... and keeps its text';
+    }
+};
+
+subtest 'pasted text' => sub {
+    for my $case ( [ 'a vertical tab', "\x0b" ], [ 'a form feed', "\x0c" ] ) {
+        my ( $what, $mark ) = @$case;
+        my $source = "```$mark\n```$mark\n\nafter <b>\n\n{{\n";
+        is_deeply errors($source), [ '4 html', '6 value' ], "$what after a block's marks does not hide the rest of the page";
+        is_deeply errors( $source =~ s/^/> /mgr ), [ '4 html', '6 value' ], '... nor in a quote';
+        is_deeply errors("```$mark\nx\n"), ['1 unclosed'], '... and a block never closed is still an error';
+        is_deeply [ map { $_->{text} } parse("Come${mark}and play")->nodes('text') ], ['Come and play'], '... and it is a space in text';
+    }
+
+    my $source = <<~"PAGE";
+        # Caf\x{e9} {{tenant.name}}
+
+        \x{201c}Come\x{201d}\x{a0}and\tplay,
+        it\x{2019}s <b>fun</b>
+
+        ```
+        open\t9 to 5
+        ```
+
+            by the door
+
+
+
+        {{Tenant}}
+        PAGE
+    my $page = parse($source);
+    is_deeply errors($source), [ '4 html', '14 value' ], 'the page has two mistakes';
+
+    for my $case (
+        [ 'Windows line endings',             $source =~ s/\n/\r\n/gr ],
+        [ 'a byte-order mark',                "\x{feff}$source" ],
+        [ 'both',                             "\x{feff}" . $source =~ s/\n/\r\n/gr ],
+        )
+    {
+        my ( $what, $pasted ) = @$case;
+        is_deeply parse($pasted)->tree,   $page->tree,   "$what: the same tree";
+        is_deeply parse($pasted)->errors, $page->errors, "$what: the same mistakes";
+    }
+
+    is_deeply [ map { $_->{text} } $page->nodes('text') ],
+        [ "Caf\x{e9} ", "\x{201c}Come\x{201d}\x{a0}and\tplay,", "it\x{2019}s ", 'fun', '{{Tenant}}' ],
+        'accents, curly quotes, a non-breaking space and a tab are kept';
+    is_deeply [ map { $_->{text} } $page->nodes('code_block') ], [ "open\t9 to 5\n", "by the door\n" ], 'and so is a tab in a block';
+    is_deeply [ map { $_->{name} } parse("{{\x{a0}tenant.name }}")->nodes('value') ], ['tenant.name'],
+        'a non-breaking space just inside the braces is a space';
+
+    for my $empty ( '', "\n \n", "\x{feff}" ) {
+        is_deeply parse($empty)->tree, { type => 'document', line => 1, children => [] }, 'an empty page is an empty tree';
+        is_deeply parse($empty)->errors, [], '... with no error';
+    }
+};
+
+done_testing;
