@@ -8,6 +8,7 @@ use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
+use Registry::PageFormat::Kinds qw(cut);
 use Registry::PageFormat::Values;
 
 # The types that have children.
@@ -275,7 +276,7 @@ sub parse ( $class, $source ) {
                 $refuse->( {
                     line    => $at,
                     code    => 'form',
-                    message => qq(The id "$form->{id}" is already used by another form on this page: give each form its own.),
+                    message => qq(The id "@{[ cut( $form->{id} ) ]}" is already used by another form on this page: give each form its own.),
                 } ) if $form_ids{ $form->{id} }++;
                 next;
             }

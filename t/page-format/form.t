@@ -6,6 +6,7 @@ use List::Util qw(min);
 use Test::More;
 use Time::HiRes qw(clock);
 use Registry::PageFormat;
+use Registry::PageFormat::Form;
 
 binmode $_, ':encoding(UTF-8)'
     for Test::More->builder->output, Test::More->builder->failure_output;
@@ -280,6 +281,10 @@ subtest 'text in a place needs quotes' => sub {
         [ 'textarea x "X" "" Hello there',                  '"Hello there"' ],
         [ 'text-input full name "Full name"',               'full_name' ],
         [ 'text-input full name label="Full name"',         'full_name' ],
+        [ 'select size [a b] Label "Size"',                 'label="Size"' ],
+        [ 'select size [a b] required label="Size"',        'required=yes' ],
+        [ 'select-multi s [min max] min max label="S"',     '[min max]' ],
+        [ 'select s label="S" choices=[min max] min',       'default="min"' ],
         [ 'select shirt size [a b] label="Size"',           'shirt_size' ],
 
         # The name of a key
@@ -344,7 +349,7 @@ subtest 'text in a place needs quotes' => sub {
         like $page->errors->[0]{message}, qr/\Q$shows\E/, "... that shows $shows";
         is scalar @{ fields_of($page) }, 1, '... and the field is kept';
     }
-    is_deeply errors_of( page_of('number-input a "A" min 1 max 10') ), [ '2 field', '2 field' ], 'two keys with no = are two errors';
+    is_deeply errors_of( page_of('number-input a "A" min 1 max 10') ), ['2 field'], 'of two keys with no =, the first is told';
 
     for my $line ( 'dropdown', 'Email address:', '- (note)' ) {
         my $page = page_of($line);
@@ -354,20 +359,69 @@ subtest 'text in a place needs quotes' => sub {
     }
 };
 
-# Four times the text takes four times as long when the time grows with the
-# length, and sixteen when it grows with its square.
-subtest 'time to read a line' => sub {
-    for my $piece ( '"a\\', 'a ', '"a" ', "'a ", 'required ', 'a=1 ', "\x{200b}", '\\"' ) {
-        my $time = sub ($length) {
-            my $line = 'text-input x ' . $piece x ( $length / length $piece );
-            return min map {
+# Reading a line has to take time that grows with its length, and its messages
+# must not grow at all. Each piece is typed over and over to fill the line.
+subtest 'long lines' => sub {
+    my @keys   = qw(label help required placeholder default choices min max step maxlength);
+    my @named  = map { ( $_, "$_:", "($_)", "[$_]", ucfirst, "$_=", "$_=1", qq($_="a") ) } @keys;
+    my @pieces = (
+        'min:', 'help:', 'Label',
+        '"a"', '"a\\', '[a', '[a b]', '@a', 'a,', 'a', '1', '1,', "'a", '{{', '{{a}}', '\\"', "\x{200b}", "a\x{200b}", 'a=1', "\x{2019}",
+    );
+    my $slowest = [ 0, '' ];
+    for my $start ( 'text-input x "X"', 'number-input x "X"', 'select x', "select x [min max] label=\"\x{2019}\"", 'slider x', 'a' ) {
+        my ( @slow, @big );
+        for my $piece ( @pieces, $start =~ /number/ ? @named : () ) {
+            for my $line ( map { "$start " . $_ x ( 100_000 / length ) } "$piece ", $piece ) {
                 my $from = clock();
-                Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
-                clock() - $from
-            } 1 .. 3;
-        };
-        cmp_ok $time->(80_000), '<', 8 * $time->(20_000) + 0.02, 'grows with its length: ' . $piece =~ s/\P{ASCII}/<hidden>/r;
+                my ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
+                my $time = clock() - $from;
+                $slowest = [ $time, "$start $piece" ] if $time > $slowest->[0];
+                push @slow, "$piece: $time" if $time > 2;
+                push @big,  $piece if 3_000 < length join '', map { $_->{message} } @$errors;
+            }
+        }
+        is_deeply [ map {s/\P{ASCII}/?/gr} @slow ], [], 'none is slow after ' . $start =~ s/\P{ASCII}/?/gr;
+        is_deeply [ map {s/\P{ASCII}/?/gr} @big ],  [], '... nor has long messages';
     }
+    note sprintf 'the slowest took %.2f s: %s', $slowest->[0], $slowest->[1] =~ s/\P{ASCII}/?/gr;
+
+    # Words that differ, so that each is a mistake of its own
+    my ( undef, $errors ) = Registry::PageFormat::Form->read(
+        name => 'form', rest => 'a', line => 2, text => 'text-input x "X" ' . join ' ', map {"key$_=1"} 1 .. 9_000 );
+    cmp_ok scalar @$errors, '<=', 10, 'thousands of unknown keys on a line give a few messages';
+
+    for my $line ( 'min: 5', 'a b', 'text-input x Your name', 'text-input x "X" min:' ) {
+        my $from = clock();
+        my $page = page_of( ($line) x 5_000 );
+        cmp_ok clock() - $from, '<', 5, "5,000 lines of $line are read in time";
+        cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 5_000 * 500, '... with messages of a few words each';
+    }
+};
+
+# What was typed is cut in a message, which would otherwise be as long as it.
+subtest 'long words' => sub {
+    my $long = 'abcdefghij' x 20;
+    my $cut  = substr( $long, 0, 60 ) . "\x{2026}";
+    for my $line (
+        "$long x", "text-input x $long", "text-input x \"X\" \"\" \"\" \"$long\"", "text-input x \"X\" $long=1",
+        "text-input x label=$long $long", "text-input x label $long", "text-input x help=1 \"X\" $long", "text-input x placeholder: $long",
+        "select x $long [a]", "select x [$long $long] label=\"X\"", "select x [a] $long label=\"X\"", "select x label=\"X\" [$long]", "select x label=\"X\" \@$long",
+        "select-multi x [a] $long b label=\"X\"", "number-input x \"X\" min=${long}\x{200b}", 'number-input x "X" ' . '1' x 200,
+        'number-input x "X" min=' . '1' x 200 . ',', "text-input $long\x{200b} \"X\"", "text-input $long Name",
+        )
+    {
+        my @messages = map { $_->{message} } @{ page_of($line)->errors };
+        ok @messages > 0, substr( $line, 0, 40 ) =~ s/\P{ASCII}/?/gr . ' is an error';
+        unlike "@messages", qr/([a-j1]){61}/, '... that quotes 60 characters at most';
+    }
+    like page_of("$long x")->errors->[0]{message}, qr/"\Q$cut\E"/, 'what is cut ends in three dots';
+    for my $opening ( "a $long", "$long\x{200b}", "a $long \"Go\"", 'x' x 40 . ' ' . 'x' x 23 . ' "Go"', 'x' x 64 . ' Go' ) {
+        unlike parse("``` form $opening\n```\n")->errors->[0]{message}, qr/[a-jx]{61}/, 'and so in the opening line';
+    }
+    my $id = 'x' x 64;
+    unlike page_of( (qq(text-input $id "X")) x 2 )->errors->[0]{message}, qr/x{61}/, '... in a repeated field id';
+    unlike parse("``` form $id\n```\n" x 2)->errors->[0]{message},        qr/x{61}/, '... and in a repeated form id';
 };
 
 subtest 'what is no mistake' => sub {
@@ -382,6 +436,9 @@ subtest 'what is no mistake' => sub {
         "text-input x \"X\" \"\" \"caf\x{e9}\" maxlength=4",
         'select x @zones "required" label="X"',
         'select x [min max] "min" label="X"',
+        'select x [min max] min label="X"',
+        'select x [Label b] Label label="X"',
+        'select-multi x [min max] max label="X"',
         'text-input x "required" "label: here"',
         ( map {qq(date-input x "X" $_)} qw(2024-02-29 2000-02-29) ),
         'text-input x "{ not a value }"',
