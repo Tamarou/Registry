@@ -474,6 +474,10 @@ subtest 'JSON in a block for the short form' => sub {
             is $page->errors->[0]{lost}, 'form', '... and that a form is lost';
         }
     }
+    for my $json ( "\x{feff}{ \"id\": \"a\" }", "\x{200b}\n [\x{200b}{ \"id\": \"a\" }]" ) {
+        like parse("``` form a\n$json\n```\n")->errors->[0]{message}, qr/``` markdown-ui-widget, with nothing after it/,
+            'so does it after a character that cannot be seen';
+    }
     is_deeply errors_of( parse("``` markdown-ui-widget\n{ \"type\": \"form\", \"id\": \"a\", \"fields\": [] }\n```\n") ), [], 'and in that block it is right';
     is_deeply errors_of( page_of($_) ), ['2 field'], "$_ is no JSON" for '{{tenant.name}}', '[red blue]';
 };

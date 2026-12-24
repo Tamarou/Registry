@@ -64,6 +64,12 @@ my %MESSAGE = (
     json     => 'A form in JSON needs a block of its own kind: change this line to ``` markdown-ui-widget, with nothing after it.',
 );
 
+# How JSON starts, a character that cannot be seen before it or not. A form block
+# may start so and hold none: with a {{value}}, or with a list of choices.
+my $UNSEEN  = qr/(?:\s|$HIDDEN)*+/;
+my $JSON    = qr/\A$UNSEEN[\{\[]/;
+my $NO_JSON = qr/\A$UNSEEN(?:\{\{|\[$UNSEEN(?!\{))/;
+
 # A line in parts, as Line->read gives them, or undef and a message. This knows
 # two mistakes that Line does not: its message for them would not help.
 my sub read_line ($line) {
@@ -383,7 +389,7 @@ my sub read_theirs ( $rest, $text, $line ) {
     return $refuse->( $MESSAGE{named} ) if $rest =~ $SEEN;
 
     my ( $kind, $say, $read ) = ( '', \%MESSAGE );
-    if ( $text =~ /\A(?:\s|$HIDDEN)*+[\{\[]/ ) {
+    if ( $text =~ $JSON ) {
         my ( $json, $lines, $message ) = read_json($text);
         return $refuse->( $message, $line + $lines ) if !$json;
         return $refuse->( $JSON{list} ) if $json->{is} eq 'list';
@@ -416,9 +422,9 @@ sub read ( $class, %args ) {
     my ( $name, $rest, $text, $line ) = @args{qw(name rest text line)};
     return read_theirs( $rest, $text, $line ) if $name ne 'form';
 
-    # No line of the short form starts like this, so it is JSON pasted here.
-    return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] )
-        if $text =~ /\A\s*+(?:\{(?!\{)|\[\s*+\{)/;
+    if ( $text =~ $JSON && $text !~ $NO_JSON ) {
+        return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] );
+    }
 
     my ( $id, $submit, @wrong ) = read_opening($rest);
     return form_with( $line - 1, $id, $submit, [ fields_in( $text, $line ) ], @wrong );
