@@ -150,6 +150,12 @@ subtest 'values' => sub {
     is_deeply [ map { $_->{name} } $page->nodes('value') ], ['b'], 'one that is never closed does not hide the next';
     is scalar @{ $page->errors }, 1, '... and is one error';
 
+    my $long = 'Abcdefghij' x 20;
+    for my $where ( 'Hi %s', '# %s', '[%s](/)' ) {
+        my ($error) = @{ parse( sprintf $where, "{{$long}}" )->errors };
+        like $error->{message}, qr/\A\{\{\Q@{[ substr $long, 0, 58 ]}\E\x{2026} is not/, sprintf 'a long name is cut in the message, in ' . $where, 'text';
+    }
+
     # Four times the text takes four times as long when the time grows with the
     # length, and sixteen when it grows with its square. The accent makes Perl
     # count characters and not bytes.
