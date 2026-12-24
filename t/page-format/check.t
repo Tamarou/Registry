@@ -245,6 +245,9 @@ subtest 'one mistake, one error' => sub {
         [ '1 option', '2 component' ], '... nor a mistake in one option that another is missing';
     is_deeply codes( "``` program-list\n```\n\n``` program-list\n- sort\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
         [ '1 option', '5 component' ], '... nor an option that cannot be read that an earlier component lacks one';
+    is_deeply codes( join( "\n", '``` form a', ( map {"text-input f$_ \"F\""} 1 .. 100 ), 'text-input x "X"', '```', '' ),
+        { forms => { a => { fields => { ( map { +"f$_" => {} } 1 .. 100 ), x => { required => 1 } } } } } ), ['1 form'],
+        'a field past the 100th was not read, so it is not missing';
     is_deeply codes( "``` form\n```\n", \%two ), ['1 form'], 'a lost form may hold what follows it, so no component is missing either';
     is_deeply codes( "``` program-list\n\n``` form b\n", \%two ), ['1 unclosed'], 'nor a form when a component is never closed';
     is_deeply codes( "``` Payment-form\n```\n", \%two ), ['1 component'], '... or has a name that cannot be read';

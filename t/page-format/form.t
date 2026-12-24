@@ -557,8 +557,14 @@ subtest 'how many' => sub {
     $page = page_of(@lines);
     is_deeply errors_of($page), ['1 form'], '101 are one error, on the opening line';
     like $page->errors->[0]{message}, qr/100 fields/, '... that says how many there may be';
-    ok !exists $page->errors->[0]{lost}, '... and the form is not lost';
-    is scalar @{ fields_of($page) }, 101, '... nor any of its fields';
+    like $page->errors->[0]{message}, qr/not read/, '... and what happens to the rest';
+    is_deeply [ @{ $page->errors->[0] }{qw(lost form)} ], [qw(field a)], '... and that a field of this form is lost, but not the form';
+    is scalar @{ fields_of($page) }, 100, '... which has the first 100';
+    is_deeply errors_of( page_of( @lines[ 0 .. 199 ], ('a') x 50_000 ) ), ['1 form'], 'nothing more is said of the lines after them';
+    my $json = '{ "type": "form", "id": "a", "fields": [' . join( ', ', map {qq({ "type": "text-input", "id": "f$_", "label": "F" })} 1 .. 100 ) . ', 5, 5] }';
+    $page = parse("```markdown-ui-widget\n$json\n```\n");
+    is_deeply errors_of($page), ['1 form'], '... nor in JSON';
+    is scalar @{ fields_of($page) }, 100, '... which has the first 100 too';
 
     my $list = join ' ', 1 .. 200;
     $page = page_of(qq(select x [$list] label="X"));
