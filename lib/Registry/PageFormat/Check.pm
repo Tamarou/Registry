@@ -115,12 +115,17 @@ my sub error_at ( $node, $code, $say ) {
 }
 
 # The error for a name that the listing does not hold. $problem and $instead are
-# a sentence and how it ends when no name is near. A name in %$used would be
-# there twice, so it is not suggested. $shown says how the name is written.
-my sub unknown ( $node, $code, $name, $names, $problem, $instead, $shown = '%s', $used = {} ) {
+# a sentence and how it ends when no name is near. $shown says how the name is
+# written. Of the names as near as each other, one that is required and not in
+# %$is_there is the one meant. A name that is there would be there twice, so it
+# is not suggested, unless it $may_repeat.
+my sub unknown ( $node, $code, $name, $listing, $problem, $instead, $shown = '%s', $is_there = {}, $may_repeat = 0 ) {
     my @near;    # the name to suggest, once looked for
     my $near = sub {
-        @near = scalar Registry::PageFormat::Nearest::nearest( $name, grep { !$used->{$_} } @$names ) if !@near;
+        return $near[0] if @near;
+        my @needed = grep { !$is_there->{$_} } @{ $listing->{required} };
+        my @others = grep { $may_repeat || !$is_there->{$_} } @{ $listing->{names} };
+        @near = scalar Registry::PageFormat::Nearest::nearest( $name, @needed, @others );
         return $near[0];
     };
     my $say = sub {
@@ -189,13 +194,13 @@ my sub wrong_option ( $option, $about ) {
 
 my sub check_values ( $values, @nodes ) {
     return map {
-        unknown( $_, 'unknown_value', $_->{name}, $values->{names}, 'This page has no value called `%s`', 'take it out, or write the words themselves', '{{%s}}' )
+        unknown( $_, 'unknown_value', $_->{name}, $values, 'This page has no value called `%s`', 'take it out, or write the words themselves', '{{%s}}' )
     } grep { !$values->{about}{ $_->{name} } } @nodes;
 }
 
 my sub check_photos ( $photos, @nodes ) {
     return map {
-        unknown( $_, 'unknown_photo', $_->{photo}, $photos->{names}, 'There is no photo called `%s`', 'use the name of one of your photos, or take it out' )
+        unknown( $_, 'unknown_photo', $_->{photo}, $photos, 'There is no photo called `%s`', 'use the name of one of your photos, or take it out' )
     } grep { !$photos->{about}{ $_->{photo} } } @nodes;
 }
 
@@ -206,7 +211,7 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
         last if @errors > $MOST;
         my $about = $forms->{about}{ $form->{id} };
         if ( !$about ) {
-            push @errors, unknown( $form, 'unknown_form', $form->{id}, $forms->{names},
+            push @errors, unknown( $form, 'unknown_form', $form->{id}, $forms,
                 'This page does not read a form called `%s`, so its answers would be lost', 'take it out', '%s', \%is_there );
             next;
         }
@@ -220,10 +225,10 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
         my @found;
         for my $field (@known) {
             last if @found > $MOST;
-            push @found, unknown( $field, 'unknown_field', $field->{id}, $fields->{names},
+            push @found, unknown( $field, 'unknown_field', $field->{id}, $fields,
                 'This step does not read `%s`, so the answer would be lost', 'take this field out', '%s', \%has )
                 if !$fields->{about}{ $field->{id} };
-            push @found, unknown( $field, 'unknown_list', $field->{list}, $lists->{names},
+            push @found, unknown( $field, 'unknown_list', $field->{list}, $lists,
                 'There is no list called `%s`', 'write the choices themselves in brackets', '@%s' )
                 if defined $field->{list} && !$lists->{about}{ $field->{list} };
         }
@@ -235,9 +240,9 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
     return @errors;
 }
 
-my sub check_components ( $components, $known, @nodes ) {
-    my @names    = sort 'form', @{ $components->{names} };    # a form is a block too, so it may be the one meant
-    my @mistakes = @{ $known->{in_component} };               # the lines of those not passed yet
+my sub check_components ( $components, $is_there, $known, @nodes ) {
+    my %blocks   = ( %$components, names => [ sort 'form', @{ $components->{names} } ] );    # a form is a block too, so it may be the one meant
+    my @mistakes = @{ $known->{in_component} };                                              # the lines of those not passed yet
     my @errors;
     for my $number ( keys @nodes ) {
         last if @errors > $MOST;
@@ -255,8 +260,8 @@ my sub check_components ( $components, $known, @nodes ) {
 
         my $about = $components->{about}{$name};
         if ( !$about ) {
-            push @errors, unknown( $component, 'unknown_component', $name, \@names,
-                'This page cannot hold a platform web component called `%s`', 'take the block out, or only its name to show it as it is typed' );
+            push @errors, unknown( $component, 'unknown_component', $name, \%blocks,
+                'This page cannot hold a platform web component called `%s`', 'take the block out, or only its name to show it as it is typed', '%s', $is_there, 1 );
             next;
         }
 
@@ -266,7 +271,7 @@ my sub check_components ( $components, $known, @nodes ) {
             last if @found > $MOST;
             my $takes = $options->{about}{ $option->{name} };
             if ( !$takes ) {
-                push @found, unknown( $option, 'option', $option->{name}, $options->{names},
+                push @found, unknown( $option, 'option', $option->{name}, $options,
                     "The platform web component `$name` does not have the option `%s`", 'take it out', '%s', \%has );
                 next;
             }
@@ -301,16 +306,17 @@ sub check ( $class, $document, $contract ) {
     my @components = $document->nodes('component');
     my $known      = known_from( @{ $document->errors } );
 
-    # The names on the page, or undef when a block is lost that may be one of them.
-    my $forms_there      = { map { $_->{id} => 1 } @forms };
-    my $components_there = { map { listed_name( $_, $may_use{components}, $known ) => 1 } @components };
-    undef $forms_there      if $known->{is_partial} || $known->{lost}{form};
-    undef $components_there if $known->{is_partial} || $known->{lost}{component};
+    # The names on the page.
+    my %forms_there      = map { $_->{id} => 1 } @forms;
+    my %components_there = map { listed_name( $_, $may_use{components}, $known ) => 1 } @components;
 
     my @wrong_forms        = check_forms( @may_use{qw(forms lists)}, $known, @forms );
-    my @wrong_components   = check_components( $may_use{components}, $known, @components );
+    my @wrong_components   = check_components( $may_use{components}, \%components_there, $known, @components );
     my @unknown_forms      = grep { $_->{code} eq 'unknown_form' } @wrong_forms;
     my @unknown_components = grep { $_->{code} eq 'unknown_component' } @wrong_components;
+
+    # A block that is lost may be the one that seems to be missing.
+    my $may_be_lost = sub ($kind) { return $known->{is_partial} || $known->{lost}{$kind} };
 
     my $page   = { line => 1 };
     my @errors = sort { $a->{line} <=> $b->{line} } (
@@ -319,10 +325,10 @@ sub check ( $class, $document, $contract ) {
         check_photos( $may_use{photos}, $document->nodes('image') ),
         @wrong_forms,
         @wrong_components,
-        missing( $page, 'missing_form', $may_use{forms}, $forms_there, \@unknown_forms, sub ($id) {
+        missing( $page, 'missing_form', $may_use{forms}, $may_be_lost->('form') ? undef : \%forms_there, \@unknown_forms, sub ($id) {
             return "This page needs the form `$id`: add a block that starts with ` ``` form $id`.";
         } ),
-        missing( $page, 'missing_component', $may_use{components}, $components_there, \@unknown_components, sub ($name) {
+        missing( $page, 'missing_component', $may_use{components}, $may_be_lost->('component') ? undef : \%components_there, \@unknown_components, sub ($name) {
             return "This page needs the platform web component `$name`: add a block that starts with ` ``` $name`.";
         } ),
     );

@@ -291,7 +291,26 @@ subtest 'a name typed wrongly is not also missing' => sub {
     is_deeply codes( $two->(qw(phone2 phone)), \%contract ), ['3 unknown_field'], '... though it need not be required';
     is_deeply codes( $two->(qw(age)), \%contract ), [ '1 missing_field', '2 unknown_field' ], 'a name that is like none leaves the one that is missing';
     is_deeply codes( "``` form a\ntext-input phone \"P\"\n```\n\n``` form b\n```\n", { forms => { map { $_ => $contract{forms}{location} } qw(a b) } } ),
-        [ '1 missing_field', '2 unknown_field', '5 missing_field' ], '... and phone, as near to phone1, leaves phone2 missing here and in another form';
+        [ '2 unknown_field', '5 missing_field' ], '... nor one that another form lacks';
+
+    # Of names as near as each other, the one meant is the one that is missing.
+    for my $case (
+        [ 'a field',              "``` form location\ntext-input phone \"P\"\n```\n\n$component",                                  '2 unknown_field',     'phone2' ],
+        [ 'an option',            "``` a\nlimitz 5\n```\n",   { components => { a => { options => { limita => {}, limitb => {%needs} } } } }, '2 option',            'limitb' ],
+        [ 'a form',               "``` form areaz\n```\n",     { forms => { areaa => {}, areab => {%needs} } },                 '1 unknown_form',      'areab' ],
+        [ 'a component',          "``` areaz\n```\n",          { components => { areaa => {}, areab => {%needs} } },            '1 unknown_component', 'areab' ],
+        [ '... unless it is there', "``` areaz\n```\n\n``` areab\n```\n", { components => { areaa => {}, areab => {%needs} } }, '1 unknown_component', 'areaa' ],
+        )
+    {
+        my ( $what, $page, $may, $error, $near ) = ref $case->[2] ? @$case : ( @$case[ 0, 1 ], \%contract, @$case[ 2, 3 ] );
+        is_deeply codes( $page, $may ), [$error], "$what like two names is one error";
+        like message( $page, $may ), qr/Did you mean `$near`\?/, "... and suggests $near";
+    }
+
+    # The name of a list is no field, though it may be spelt as one.
+    my %same = ( lists => ['city'], forms => { a => { fields => { city => {%needs}, zone => {} } } } );
+    is_deeply codes( "``` form a\nselect zone \@citty label=\"Z\"\n```\n", \%same ), [ '1 missing_field', '2 unknown_list' ],
+        'the name of a list typed wrongly does not hide a field that is missing';
 };
 
 subtest 'the name suggested' => sub {
