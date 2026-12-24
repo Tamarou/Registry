@@ -2,7 +2,9 @@
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
 use utf8;
+use List::Util qw(min);
 use Test::More;
+use Time::HiRes qw(clock);
 use Registry::PageFormat;
 
 binmode $_, ':encoding(UTF-8)'
@@ -57,13 +59,13 @@ subtest 'every kind' => sub {
         # The kind, what it takes, then the same field in order and as pairs.
         ( map { [ $_, \%text, @text ] } qw(text-input email-input tel-input textarea) ),
         [ 'number-input', { label => 'A', placeholder => '5', default => '1.5', min => '-2', max => '10', step => '0.5' },
-            'A 5 1.5 min=-2 max=10 step=0.5', 'label=A placeholder=5 default=1.5 min=-2 max=10 step=0.5' ],
+            '"A" "5" 1.5 min=-2 max=10 step=0.5', 'label=A placeholder=5 default=1.5 min=-2 max=10 step=0.5' ],
         [ 'date-input', { label => 'A', default => '2026-05-02', min => '2026-05-01', max => '2026-05-31' },
-            'A 2026-05-02 min=2026-05-01 max=2026-05-31', 'default=2026-05-02 min=2026-05-01 max=2026-05-31 label=A' ],
+            '"A" 2026-05-02 min=2026-05-01 max=2026-05-31', 'default=2026-05-02 min=2026-05-01 max=2026-05-31 label=A' ],
         [ 'time-input', { label => 'A', default => '09:30', min => '00:00', max => '23:59' },
-            'A 09:30 min=00:00 max=23:59', 'default=09:30 min=00:00 max=23:59 label=A' ],
+            '"A" 09:30 min=00:00 max=23:59', 'default=09:30 min=00:00 max=23:59 label=A' ],
         [ 'datetime-input', { label => 'A', default => '2026-05-01T09:30', min => '2026-05-01T09:00', max => '2026-06-01T08:00' },
-            'A 2026-05-01T09:30 min=2026-05-01T09:00 max=2026-06-01T08:00',
+            '"A" 2026-05-01T09:30 min=2026-05-01T09:00 max=2026-06-01T08:00',
             'default=2026-05-01T09:30 min=2026-05-01T09:00 max=2026-06-01T08:00 label=A' ],
         ( map { [ $_, { label => 'A', @red, default => 'b' }, '[red b=Blue] b label=A', 'choices=[red b=Blue] default=b label=A' ] }
                 qw(select button-group) ),
@@ -76,9 +78,9 @@ subtest 'every kind' => sub {
         [ 'slider', { label => 'A', min => 0, max => 10, step => 2, default => 4 },
             '0 10 2 4 label=A', 'min=0 max=10 step=2 default=4 label=A' ],
         [ 'slider', { label => 'A', min => 0, max => 10, step => 1 }, '0 10 label=A', 'min=0 max=10 label=A' ],
-        [ 'checkbox', { label => 'A', default => 1 }, 'A yes', 'default=yes label=A' ],
-        [ 'checkbox', { label => 'A', default => 0 }, 'A no',  'default=no label=A' ],
-        [ 'file-input', { label => 'A' }, 'A', 'label=A' ],
+        [ 'checkbox', { label => 'A', default => 1 }, '"A" yes', 'default=yes label=A' ],
+        [ 'checkbox', { label => 'A', default => 0 }, '"A" no',  'default=no label=A' ],
+        [ 'file-input', { label => 'A' }, '"A"', 'label=A' ],
     );
     my %takes;
     for my $case (@kinds) {
@@ -111,9 +113,9 @@ subtest 'every kind' => sub {
             is_deeply fields_of($page), fields_of( page_of( $start{$kind} ) ), '... and the rest of the field is kept';
         }
     }
-    like page_of('text-input x X max_length=80')->errors->[0]{message}, qr/did you mean maxlength/, 'the nearest is suggested';
-    like page_of('number-input x X Max=5')->errors->[0]{message},       qr/did you mean max\?/,     '... also for a capital letter';
-    like page_of('file-input x X class=big')->errors->[0]{message},     qr/label, help and required/, 'or what it takes, when none is near';
+    like page_of('text-input x "X" max_length=80')->errors->[0]{message}, qr/did you mean maxlength/, 'the nearest is suggested';
+    like page_of('number-input x "X" Max=5')->errors->[0]{message},       qr/did you mean max\?/,     '... also for a capital letter';
+    like page_of('file-input x "X" class=big')->errors->[0]{message},     qr/label, help and required/, 'or what it takes, when none is near';
 };
 
 subtest 'mistakes in a field' => sub {
@@ -123,6 +125,10 @@ subtest 'mistakes in a field' => sub {
         # The line, what its message says, and what is still known of the field, when that is more than its label X.
         [ 'txt-input x "X"',                             qr/"txt-input".*did you mean text-input\?/, {} ],
         [ 'dropdown x "X"',                              qr/"dropdown".*text-input/, {} ],
+        [ 'slider x 0 10 20 label="X"',                  qr/step.*larger/, { label => 'X', min => 0, max => 10, step => 20 } ],
+        [ 'slider x 0 0.5 label="X"',                    qr/step.*larger.*1 when left out/, { label => 'X', min => 0, max => 0.5, step => 1 } ],
+        [ 'number-input x "X" min=1 max=3 step=2.5',     qr/step.*larger/, { label => 'X', min => 1, max => 3, step => 2.5 } ],
+        [ 'text-input x "X" "" "Hello" maxlength=4',     qr/default.*maxlength/, { label => 'X', placeholder => '', default => 'Hello', maxlength => 4 } ],
         [ 'text-input x',                                qr/label="\.\.\."/, {} ],
         [ 'select x [a b]',                              qr/label="\.\.\."/, { choices => [ map { { value => $_, label => $_ } } qw(a b) ] } ],
         [ 'text-input x ""',                             qr/label="\.\.\."/, {} ],
@@ -156,7 +162,7 @@ subtest 'mistakes in a field' => sub {
         [ 'slider x max=5 label="X"',                    qr/min=/, { label => 'X', max => 5, step => 1 } ],
 
         ( map { [ "date-input x \"X\" $_", qr/default.*2026-05-01/ ] }
-                qw(2026-02-30 2026-02-29 1900-02-29 2026-04-31 2026-00-10 2026-01-00 2026-13-01 0000-01-01 2026-5-1 01/05/2026 2026-05-01T09:30) ),
+                qw(2026-02-30 2026-02-29 1900-02-29 2100-02-29 2026-04-31 2026-00-10 2026-01-00 2026-13-01 0000-01-01 2026-5-1 01/05/2026 2026-05-01T09:30) ),
         ( map { [ "time-input x \"X\" $_", qr/default.*09:30/ ] } qw(25:00 24:00 09:60 9:30 09:30:00 9am) ),
         ( map { [ "datetime-input x \"X\" $_", qr/default.*2026-05-01T09:30/ ] } '2026-02-30T09:30', '2026-05-01T24:00', '2026-05-01', '"2026-05-01 09:30"' ),
 
@@ -178,12 +184,12 @@ subtest 'mistakes in a field' => sub {
 
         [ 'text-input x "X" label="Y"',                  qr/label.*twice/ ],
         [ 'text-input x label="X" label="Y"',            qr/label.*twice/ ],
-        [ 'text-input x required=yes "X"',               qr/"X".*before/, { label => 'X', required => 1 } ],
-        [ 'text-input x label="X" "Y"',                  qr/"Y".*before/, { label => 'X', placeholder => 'Y' } ],
-        [ 'select x label="X" [a]',                      qr/before/, { label => 'X', choices => [ { value => 'a', label => 'a' } ] } ],
-        [ 'text-input x label=X marks the spot',         qr/"marks".*quotes/, { label => 'X', placeholder => 'marks', default => 'the' } ],
+        [ 'text-input x required=yes "X"',               qr/label="X"/, { label => 'X', required => 1 } ],
+        [ 'text-input x label="X" "Y"',                  qr/placeholder="Y"/, { label => 'X', placeholder => 'Y' } ],
+        [ 'select x label="X" [a]',                      qr/choices=\[a\]/, { label => 'X', choices => [ { value => 'a', label => 'a' } ] } ],
+        [ 'text-input x label=X marks the spot',         qr/quotes.*label="X marks the spot"/ ],
         [ 'file-input x "X" "Y" "Z"',                    qr/"Y"/ ],
-        [ 'text-input x "X" "" "" more',                 qr/"more"/, { label => 'X', placeholder => '', default => '' } ],
+        [ 'text-input x "X" "" "" more',                 qr/no place for "more"/, { label => 'X', placeholder => '', default => '' } ],
 
         [ 'text-input x "{{tenant.name}}"',              qr/\{\{value\}\}/, {} ],
         [ 'text-input x {{ tenant.name }}',              qr/\{\{value\}\}/, {} ],
@@ -262,14 +268,109 @@ subtest 'mistakes in a field' => sub {
     is_deeply errors_of( page_of('text-input x "X" min=1 required=maybe default="{ {"') ), [ '2 field', '2 field' ], 'two mistakes are two errors';
 };
 
+subtest 'text in a place needs quotes' => sub {
+    for my $case (
+
+        # The line, what its message shows, and what it must not say.
+        [ 'text-input First Name',                          'text-input First "Name"' ],
+        [ 'text-input email Email address',                 'text-input email "Email address"' ],
+        [ 'text-input email Email address required=yes',    '"Email address"' ],
+        [ 'text-input x "X" e.g. Ann',                      '"e.g. Ann"' ],
+        [ 'text-input n "Name" // note',                    '"// note"' ],
+        [ 'textarea x "X" "" Hello there',                  '"Hello there"' ],
+        [ 'text-input full name "Full name"',               'full_name' ],
+        [ 'text-input full name label="Full name"',         'full_name' ],
+        [ 'select shirt size [a b] label="Size"',           'shirt_size' ],
+
+        # The name of a key
+        [ 'text-input email label: "Email"',                'label="Email"' ],
+        [ 'text-input email label "Email"',                 'label="Email"' ],
+        [ 'text-input email label Email address',           'label="Email address"' ],
+        [ 'text-input n "Name" maxlength 80',               'maxlength=80' ],
+        [ 'text-input n "Name" maxlength:80',               'maxlength=80' ],
+        [ 'text-input x "X" required',                      'required=yes' ],
+        [ 'text-input x "X" required:',                     'required=yes' ],
+        [ 'text-input x "X" Required',                      'required=yes' ],
+        [ 'text-input x "X" required yes',                  'required=yes' ],
+        [ 'text-input x required "X"',                      'required=yes' ],
+        [ 'text-input x "X" "" "" required',                'required=yes' ],
+        [ 'text-input x "X" min 5',                         'does not take min' ],
+        [ 'checkbox c "C" required',                        'required=yes' ],
+        [ 'file-input c "C" required',                      'required=yes' ],
+        [ 'select s @sizes required label="S"',             'required=yes' ],
+        [ 'select s [a b] required label="S"',              'required=yes' ],
+        [ 'select s choices [a b] label="S"',               'choices=[a b]' ],
+        [ 'number-input a "A" min=1 max 10',                'max=10' ],
+
+        # Values of another key
+        [ 'number-input age "Age" 1 100',                   'min=1 max=100' ],
+        [ 'number-input age "Age" 5',                       'min=5 or max=5 or default=5' ],
+        [ 'number-input age "Age" min=1 100',               'max=100 or default=100' ],
+        [ 'slider n label="N" 1 10',                        'min=1 max=10' ],
+        [ 'date-input d "D" 2026-01-01 2026-12-31',         'max=2026-12-31' ],
+        [ 'checkbox c label="C" yes',                       'default=yes' ],
+
+        # A label first, or last, where the kind has no place for one
+        [ 'select size "Size" [small large]',               'label="Size"' ],
+        [ 'select size Size [small large]',                 'label="Size"' ],
+        [ 'select size [red blue] "Size"',                  'label="Size"' ],
+        [ 'select size [red blue] Shirt size',              'label="Shirt size"' ],
+        [ 'select size @sizes "Size"',                      'label="Size"' ],
+        [ 'select-multi size "Size" @sizes',                'label="Size"' ],
+        [ 'slider n "How many" 1 10',                       'label="How many"' ],
+        [ 'slider n 1 10 "How many"',                       'label="How many"' ],
+        [ 'slider n min=1 max=10 "How many"',               'label="How many"' ],
+        [ 'select s @cities New York label="S"',            '"New York"' ],
+        [ 'select s @cities default=New York label="S"',    'default="New York"' ],
+        [ 'text-input x "X" say \"hi',                      undef ],
+        )
+    {
+        my ( $line, $shows ) = @$case;
+        my $page = page_of($line);
+        is_deeply errors_of($page), ['2 field'], "$line is one error";
+        like $page->errors->[0]{message}, qr/\Q$shows\E/, "... that shows $shows" if defined $shows;
+        is scalar @{ fields_of($page) }, 1, '... and the field is kept';
+    }
+    is_deeply errors_of( page_of('number-input a "A" min 1 max 10') ), [ '2 field', '2 field' ], 'two keys with no = are two errors';
+
+    for my $line ( 'dropdown', 'Email address:', '- (note)' ) {
+        my $page = page_of($line);
+        is_deeply errors_of($page), ['2 field'], "$line is one error";
+        like $page->errors->[0]{message}, qr/no kind of field/, '... for the kind';
+        is $page->errors->[0]{lost}, 'field', '... and a field is lost';
+    }
+};
+
+# Four times the text takes four times as long when the time grows with the
+# length, and sixteen when it grows with its square.
+subtest 'time to read a line' => sub {
+    for my $piece ( '"a\\', 'a ', '"a" ', "'a ", 'required ', 'a=1 ', "\x{200b}", '\\"' ) {
+        my $time = sub ($length) {
+            my $line = 'text-input x ' . $piece x ( $length / length $piece );
+            return min map {
+                my $from = clock();
+                Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
+                clock() - $from
+            } 1 .. 3;
+        };
+        cmp_ok $time->(80_000), '<', 8 * $time->(20_000) + 0.02, 'grows with its length: ' . $piece =~ s/\P{ASCII}/<hidden>/r;
+    }
+};
+
 subtest 'what is no mistake' => sub {
     for my $line (
         q(text-input x "Parent's name"),
-        q(text-input x Parent's),
         q(text-input x "'90s music" help="Say 'rock' or 'pop'"),
         qq(text-input x "Family \x{1f468}\x{200d}\x{1f469}\x{200d}\x{1f467}"),
         'select x [a="Same" b="Same"] label="X"',
         'number-input x "X" "" 5',
+        'slider x 0.1 0.3 0.2 label="X"',
+        'slider x "0" "10" label="X"',
+        "text-input x \"X\" \"\" \"caf\x{e9}\" maxlength=4",
+        'select x @zones "required" label="X"',
+        'select x [min max] "min" label="X"',
+        'text-input x "required" "label: here"',
+        ( map {qq(date-input x "X" $_)} qw(2024-02-29 2000-02-29) ),
         'text-input x "{ not a value }"',
         )
     {
@@ -300,7 +401,6 @@ subtest 'the opening line' => sub {
     for my $case (
         [ 'form location "Continue"',      'location', 'Continue' ],
         [ 'form location "Save & go"',     'location', 'Save & go' ],
-        [ 'form location Save',            'location', 'Save' ],
         [ 'form location',                 'location', 'Continue' ],
         [ 'form location ""',              'location', 'Continue' ],
         [ 'form location " "',             'location', 'Continue' ],
@@ -328,9 +428,17 @@ subtest 'the opening line' => sub {
         [ 'form my.form "Go"',                  qr/id.*form location "Continue"/ ],
         [ "form my\x{200b}form \"Go\"",         qr/cannot be seen.*"myform"/ ],
         [ 'form a "Go" now',                    qr/only the words of its button/, 'a' ],
-        [ 'form a Save changes',                qr/only the words of its button/, 'a' ],
+        [ 'form a Save',                        qr/form a "Save"/, 'a' ],
+        [ 'form a Save changes',                qr/form a "Save changes"/, 'a' ],
+        [ 'form Contact us',                    qr/form Contact "us"/, 'Contact' ],
+        [ 'form contact us "Send"',             qr/contact_us/, 'contact' ],
+        [ 'form "contact" "Send"',              qr/id.*no quotes/ ],
+        [ 'form id="contact" "Send"',           qr/id.*no quotes/ ],
+        [ 'form "Send" contact',                qr/id.*no quotes/ ],
         [ 'form a "Go" required=yes',           qr/only the words of its button/, 'a' ],
         [ 'form a submit="Go"',                 qr/only the words of its button/, 'a' ],
+        [ 'form a Save "changes" now',          qr/a_Save/, 'a' ],
+        [ 'form a submit: "Go"',                qr/only the words of its button/, 'a' ],
         [ 'form a [Go]',                        qr/only the words of its button/, 'a' ],
         [ 'form a "Join {{tenant.name}}"',      qr/\{\{value\}\}/, 'a' ],
         [ 'form a "Go" {{b}}',                  qr/\{\{value\}\}/, 'a' ],

@@ -33,10 +33,14 @@ my %KINDS = (
 # The type of each key that has the same one in every kind.
 my %TYPE_OF = (
     ( map { $_ => 'text' } qw(label placeholder help) ),
+    choices   => 'list',
     required  => 'yes_no',
     step      => 'above_zero',
     maxlength => 'whole',
 );
+
+# Every key there is.
+my %IS_KEY = map { $_ => 1 } @EVERY, map { ( @{ $_->{order} }, @{ $_->{also} // [] } ) } values %KINDS;
 
 my $MAX_FIELDS  = 100;
 my $MAX_CHOICES = 200;
@@ -60,22 +64,30 @@ my sub is_day ($text) {
 
 my $ANY = sub ($text) { return 1 };
 
-# Each type of value: what it must be, for a message, and which text is one.
+# Each type of value: what it must be, for a message, an example, and which text
+# is one. A type that is_text may need quotes, and one that is_quoted always does
+# where it stands in a place of its own, not after a key.
 my %TYPES = (
-    text       => { must_be => 'text, in quotes when it has a space, as in "Two words"', is => $ANY },
-    choice     => { must_be => 'one of the choices', is => $ANY },
-    choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', is => $ANY },
-    yes_no     => { must_be => 'yes or no', is => sub ($text) { return $text =~ /\A(?:yes|no)\z/ } },
-    number     => { must_be => 'a number, such as 5 or -1.5', is => sub ($text) { return $text =~ $NUMBER } },
-    above_zero => { must_be => 'a number above 0, such as 0.5', is => sub ($text) { return $text =~ $NUMBER && $text > 0 } },
-    whole      => { must_be => 'a whole number above 0, such as 80', is => sub ($text) { return $text =~ /\A0*[1-9][0-9]*\z/ } },
-    date       => { must_be => 'a day that exists, written as 2026-05-01', is => \&is_day },
-    time       => { must_be => 'a time from 00:00 to 23:59, written as 09:30', is => sub ($text) { return $text =~ /\A$TIME\z/ } },
+    text       => { must_be => 'text in straight double quotes', such_as => '"..."', is => $ANY, is_text => 1, is_quoted => 1 },
+    choice     => { must_be => 'one of the choices', such_as => 'red', is => $ANY, is_text => 1 },
+    choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', such_as => 'red', is => $ANY, is_text => 1 },
+    list       => { must_be => 'a list in brackets, as in [red blue], or the name of one, as in @time_zones', such_as => '[red blue]' },
+    yes_no     => { must_be => 'yes or no', such_as => 'yes', is => sub ($text) { return $text =~ /\A(?:yes|no)\z/ } },
+    number     => { must_be => 'a number, such as 5 or -1.5', such_as => '5', is => sub ($text) { return $text =~ $NUMBER } },
+    above_zero => { must_be => 'a number above 0, such as 0.5', such_as => '0.5', is => sub ($text) { return $text =~ $NUMBER && $text > 0 } },
+    whole      => { must_be => 'a whole number above 0, such as 80', such_as => '80', is => sub ($text) { return $text =~ /\A0*[1-9][0-9]*\z/ } },
+    date       => { must_be => 'a day that exists, written as 2026-05-01', such_as => '2026-05-01', is => \&is_day },
+    time       => { must_be => 'a time from 00:00 to 23:59, written as 09:30', such_as => '09:30', is => sub ($text) { return $text =~ /\A$TIME\z/ } },
     datetime   => {
         must_be => 'a day that exists and a time, written as 2026-05-01T09:30',
+        such_as => '2026-05-01T09:30',
         is      => sub ($text) { return $text =~ /\A(.*)T$TIME\z/ && is_day("$1") },
     },
 );
+
+# The keys a kind of field takes, and the type of each.
+my sub keys_of ($kind) { return uniq( @{ $KINDS{$kind}{order} }, @{ $KINDS{$kind}{also} // [] }, @EVERY ) }
+my sub type_of ( $kind, $key ) { return $TYPE_OF{$key} // $KINDS{$kind}{answer} // 'text' }
 
 # What to say when something a field needs is not there.
 my %MISSING = (
@@ -104,10 +116,23 @@ my sub wrong_word ( $word, $message ) {
     return 'There is a character here that cannot be seen: delete "' . ( $word =~ s/$HIDDEN//gr ) . '" and type it again.';
 }
 
+my $TWICE = sub ($key) { return "This field has its $key twice: take one out." };
+
+my sub wrong_type ( $key, $type ) { return "The $key of this field must be $TYPES{$type}{must_be}." }
+
+my sub unknown_key ( $kind, $key ) {
+    my @takes = keys_of($kind);
+    my $near  = Registry::PageFormat::Nearest::nearest( $key, @takes );
+    return "This $kind does not take $key: "
+        . ( defined $near ? "did you mean $near?" : 'it takes ' . join( ', ', @takes[ 0 .. $#takes - 1 ] ) . " and $takes[-1]." );
+}
+
 # A line in parts, as Line->read gives them, or undef and a message. This knows
 # two mistakes that Line does not: its message for them would not help.
 my sub read_line ($line) {
-    my $unquoted = $line =~ s/"[^"\\]*+(?:\\.[^"\\]*+)*+(?:"|\z)//gr;
+
+    # A string that never closes runs to the end, so that none is read twice.
+    my $unquoted = $line =~ s/"[^"\\]*+(?:\\.[^"\\]*+)*+\\?(?:"|\z)//gsr;
     return ( undef, $MESSAGE{single} ) if $unquoted =~ /(?<![^\s\[=,])'/;
 
     my ( $parts, $message ) = Registry::PageFormat::Line->read($line);
@@ -116,56 +141,188 @@ my sub read_line ($line) {
     return ( $parts, $message );
 }
 
-# The parts after a field's id by their keys, and a message for each mistake in
-# how they are placed.
-my sub place ( $kind, @parts ) {
-    my @order = @{ $KINDS{$kind}{order} };
-    my ( %given, @wrong, $is_after_pair, $is_told );
-    for my $part (@parts) {
+# A part as a person would write it.
+my sub as_written ($part) {
+    return '@' . $part->{name} if $part->{is} eq 'ref';
+    return $part->{text} if $part->{is} eq 'word';
+    return '"' . ( $part->{text} =~ s/(["\\])/\\$1/gr ) . '"' if $part->{is} eq 'string';
+    return '[' . join( ' ', map { my $item = $_; join '=', map { /\A[^\s"\[\]=,]+\z/ ? $_ : qq("$_") } uniq( @$item{qw(value label)} ) } @{ $part->{items} } ) . ']';
+}
+
+# Whether a part may stand in the place of a value of this type. Text there
+# needs quotes: without them, words meant as something else would be taken for it.
+my sub fits ( $type, $part ) {
+    return $part->{is} eq 'list' || $part->{is} eq 'ref' if $type eq 'list';
+    return $part->{is} eq 'string' if $TYPES{$type}{is_quoted};
+    return $TYPES{$type}{is}->( $part->{text} ) if defined $part->{text};
+    return $type eq 'choices' && $part->{is} eq 'list';
+}
+
+# The words in a row among @$parts from number $from, as one string part, and
+# how many they are. The name of a key ends them.
+my sub words_in ( $parts, $from ) {
+    my @words;
+    for my $at ( $from .. $#$parts ) {
+        my $part = $parts->[$at];
+        last if $part->{is} ne 'word' || @words && $IS_KEY{ $part->{text} };
+        push @words, $part->{text};
+    }
+    return ( { is => 'string', text => join ' ', @words }, scalar @words );
+}
+
+# The key that a word names, and what follows a colon in it, or nothing. In
+# capitals it is one only where the word $has_no_place.
+my sub key_named ( $part, $has_no_place ) {
+    return if $part->{is} ne 'word';
+    my ( $key, $value ) = $part->{text} =~ /\A([A-Za-z]+)(?::(.*))?\z/ or return;
+    $key = lc $key if $has_no_place;
+    return $IS_KEY{$key} ? ( $key, $value // '' ) : ();
+}
+
+# What to say when the name of a key stands alone, with no = after it. $after
+# is the number among @$parts of the one that follows it.
+my sub key_alone ( $kind, $key, $value, $is_there, $may_be_text, $parts, $after ) {
+    my @takes = keys_of($kind);
+    return unknown_key( $kind, $key ) if !any { $_ eq $key } @takes;
+    return $TWICE->($key) if $is_there;
+
+    my $type = type_of( $kind, $key );
+    my ( $words, $many ) = words_in( $parts, $after );
+    my $next = $value ne '' ? { is => 'word', text => $value } : $many && $TYPES{$type}{is_quoted} ? $words : $parts->[$after];
+    $next = { is => 'string', text => $next->{text} } if $next && defined $next->{text} && $TYPES{$type}{is_quoted};
+    my $shown = $next && $next->{is} ne 'pair' && fits( $type, $next ) ? as_written($next) : $TYPES{$type}{such_as};
+    my $word  = $value eq '' ? $key : "$key:$value";
+    return "Write $key with = and its value, as in $key=$shown" . ( $may_be_text ? qq(, or "$word" in quotes if you mean the word itself.) : '.' );
+}
+
+# What is wrong with a part where it stands, or nothing when it may stand there.
+# $at is its number among @$parts, $key the key of its place, if one is left,
+# $given what was placed before it, and $pairs the keys that are written with =.
+my sub misplaced ( $kind, $id, $parts, $at, $key, $given, $pairs ) {
+    my ( $part, @after ) = @$parts[ $at .. $#$parts ];
+    my $before  = $at ? $parts->[ $at - 1 ] : undef;
+    my $type    = defined $key ? type_of( $kind, $key ) : undef;
+    my $is_late = any { $_->{is} eq 'pair' } @$parts[ 0 .. $at - 1 ];
+    my $does_fit = defined $type && fits( $type, $part );
+    my $is_word  = $part->{is} eq 'word';
+    my ( $words, $many ) = words_in( $parts, $at );
+    my $text  = $is_word ? $words : $part;
+    my $shown = as_written($text);
+    my $answer = $KINDS{$kind}{answer} // 'text';
+
+    # label=Time zone
+    if ( $is_word && $before && $before->{is} eq 'pair' && $before->{part}{is} eq 'word' && $IS_KEY{ $before->{key} } ) {
+        my $all = { is => 'string', text => "$before->{part}{text} $words->{text}" };
+        return "Text of more than one word needs straight double quotes: write $before->{key}=" . as_written($all) . '.'
+            if $TYPES{ type_of( $kind, $before->{key} ) }{is_text};
+    }
+
+    # A number, day, time, yes or no that belongs to a key
+    if ( $is_word && !$TYPES{$answer}{is_text} && $TYPES{$answer}{is}->( $part->{text} ) && ( $is_late || !$does_fit ) ) {
+        my @takes = keys_of($kind);
+        my @left  = grep { my $name = $_; !$given->{$name} && !$pairs->{$name} && any { $_ eq $name } @takes } qw(min max default);
+        my $next  = $after[0];
+        my $both  = @left > 1 && $left[1] eq 'max' && $next && $next->{is} eq 'word' && $TYPES{$answer}{is}->( $next->{text} );
+        return 'Write this with its key, as in '
+            . ( $both ? "min=$part->{text} max=$next->{text}." : join( ' or ', map {"$_=$part->{text}"} @left ) . '.' )
+            if @left;
+    }
+
+    # An id of two words
+    if ( $at == 0 && $is_word && defined $key && !$does_fit ) {
+        my $one  = join '_', $id, split ' ', $words->{text};
+        my $next = $after[ $many - 1 ];
+        my $has_label = $pairs->{label} || $given->{label};
+        return "An id is one word: write $one, or "
+            . ( $has_label ? 'take ' . as_written($words) . ' out.' : $key eq 'label' ? "put $shown in straight double quotes if it is the label." : "write label=$shown if it is the label." )
+            if $one =~ $ID && ( $pairs->{$key} || $next && fits( $type, $next ) );
+    }
+
+    # A label where the kind has no place for one
+    if ( defined $part->{text} && !$given->{label} && !$pairs->{label} && !any { $_ eq 'label' } @{ $KINDS{$kind}{order} } ) {
+        my %is_choice = map { $_ => 1 } map { @$_{qw(value label)} } @{ ( $given->{choices} // {} )->{items} // [] };
+        my $is_label =
+            !defined $type ? 1
+            : $type eq 'list' ? !$is_word || any { fits( 'list', $_ ) } @after
+            : $does_fit       ? $TYPES{$type}{is_text} && !$is_choice{ $part->{text} }
+            :                   1;
+        return "The label of a $kind has to be written with its key: write label=$shown if $shown is the label." if $is_label;
+    }
+
+    if ($is_late) {
+        my $fitting = first { my $name = $_; !$given->{$name} && !$pairs->{$name} && fits( type_of( $kind, $name ), $text ) } @{ $KINDS{$kind}{order} };
+        return "After a part with = every part needs its key: "
+            . ( defined $fitting ? "write $fitting=$shown, or take $shown out." : "take $shown out." );
+    }
+    return "This $kind has no place for $shown: take it out." if !defined $key;
+    return $TWICE->($key) if $pairs->{$key};
+    return 'Text needs straight double quotes: write ' . ( $at ? '' : "$kind $id " ) . "$shown."
+        if $is_word && ( $TYPES{$type}{is_quoted} || $TYPES{$type}{is_text} && $many > 1 );
+    return $does_fit ? undef : wrong_type( $key, $type );
+}
+
+# The parts after a field's id by their keys, a message for each mistake in how
+# they are placed, and whether there is one that leaves the rest uncertain.
+# After such a one the rest is kept where it fits, and nothing is said of it.
+my sub place ( $kind, $id, @parts ) {
+    my @free  = @{ $KINDS{$kind}{order} };
+    my %pairs = map { $_->{key} => 1 } grep { $_->{is} eq 'pair' } @parts;
+    my ( %given, @wrong, $is_unsure, $is_unsure_of_keys );
+    for my $at ( keys @parts ) {
+        my $part = $parts[$at];
         if ( $part->{is} eq 'pair' ) {
-            $is_after_pair = 1;
-            push @wrong, "This field has its $part->{key} twice: take one out." if $given{ $part->{key} };
+            push @wrong, $TWICE->( $part->{key} ) if $given{ $part->{key} } && !$is_unsure;
             $given{ $part->{key} } //= $part->{part};
             next;
         }
 
-        # One that comes too late still gets a place, so that nothing is called missing.
-        shift @order while $is_after_pair && @order && $given{ $order[0] };
-        my $key = shift @order;
-        $given{$key} = $part if defined $key;
-        next if defined $key && !$is_after_pair || $is_told++;
+        shift @free while @free && $given{ $free[0] };
+        my $key  = $free[0];
+        my $type = defined $key ? type_of( $kind, $key ) : undef;
+        my $does_fit = defined $type && fits( $type, $part );
 
-        my $what = defined $part->{text} ? qq("$part->{text}") : 'the list';
-        push @wrong, wrong_word( $part->{text} // '',
-            $is_after_pair
-            ? "Put $what before the parts written with =, and put text of more than one word in quotes."
-            : "This $kind has no place for $what: take it out, or put text of more than one word in quotes." );
+        if ( !$is_unsure_of_keys && ( my ( $named, $value ) = key_named( $part, !$does_fit ) ) ) {
+            push @wrong, key_alone( $kind, $named, $value, $given{$named} || $pairs{$named}, defined $type && $TYPES{$type}{is_text}, \@parts, $at + 1 );
+            $is_unsure = 1;
+            next;
+        }
+        if ( !$is_unsure && defined( my $message = misplaced( $kind, $id, \@parts, $at, $key, \%given, \%pairs ) ) ) {
+            push @wrong, $part->{is} eq 'word' ? wrong_word( $part->{text}, $message ) : $message;
+            $is_unsure = $is_unsure_of_keys = 1;
+        }
+        $given{$key} = $part if $does_fit;
     }
-    return ( \%given, @wrong );
+    return ( \%given, $is_unsure, @wrong );
 }
 
-# The fields as they were written, one { line, kind, id, given, wrong } for
-# each. given holds the parts by their keys, as Line gives them, and wrong a
+# Whether any of these parts holds a {{.
+my sub holds_value (@parts) {
+    return any { /\{\{/ } map { $_->{text} // (), map { @$_{qw(value label)} } @{ $_->{items} // [] } } map { $_->{part} // $_ } @parts;
+}
+
+# The fields as they were written, one { line, kind, id, given, wrong,
+# is_unsure } for each. given holds the parts by their keys, as Line gives them, and wrong a
 # message for each mistake made in writing them. given is undef when the line
 # cannot be read, or when what follows the kind and id cannot be placed.
+# is_unsure says that something was misplaced, so that what seems to be missing
+# may only be that.
 my sub fields_in ( $text, $line ) {
     my @fields;
     for my $written ( split /\n/, $text ) {
         next if $written !~ $SEEN;
         my ( $kind, $id ) = split ' ', $written;
         my ( $parts, $message ) = read_line($written);
-        my ( $given, @wrong ) = ( undef, $message // () );
-        ( $given, @wrong ) = place( $kind, @$parts[ 2 .. $#$parts ] )
-            if $parts && $KINDS{$kind} && @$parts > 1 && $parts->[1]{is} eq 'word';
-        push @fields, { line => $line, kind => $kind, id => $id, given => $given, wrong => \@wrong };
+        my ( $given, $is_unsure, @wrong ) = ( undef, undef, $message // () );
+        if ( $parts && holds_value(@$parts) ) {
+            @wrong = $MESSAGE{value};
+        }
+        elsif ( $parts && $KINDS{$kind} && @$parts > 1 && $parts->[1]{is} eq 'word' ) {
+            ( $given, $is_unsure, @wrong ) = place( $kind, $id, @$parts[ 2 .. $#$parts ] );
+        }
+        push @fields, { line => $line, kind => $kind, id => $id, given => $given, is_unsure => $is_unsure, wrong => \@wrong };
     }
     continue { $line++ }
     return @fields;
-}
-
-# Whether any of these parts holds a {{.
-my sub holds_value (@parts) {
-    return any { /\{\{/ } map { $_->{text} // (), map { @$_{qw(value label)} } @{ $_->{items} // [] } } @parts;
 }
 
 # The choices of a field, or undef and a message.
@@ -197,7 +354,7 @@ my sub read_value ( $key, $type, $part ) {
     my $items = $part->{items};
     return [ map { $_->{value} } @$items ] if $type eq 'choices' && $items && !grep { $_->{value} ne $_->{label} } @$items;
 
-    return ( undef, wrong_word( $text // '', "The $key of this field must be $TYPES{$type}{must_be}." ) );
+    return ( undef, wrong_word( $text // '', wrong_type( $key, $type ) ) );
 }
 
 # What is wrong between the values of a field, or nothing.
@@ -211,6 +368,16 @@ my sub check_together ( $answer, $values ) {
     return 'The default of this field is above its max: change one of them.' if $is_above->( $default, $max );
     return 'The default of this field is below its min: change one of them.' if $is_above->( $min, $default );
 
+    if ( defined $min && defined $max && defined $values->{step} ) {
+
+        # Decimals are not kept exactly, so 0.3 - 0.1 is a little less than 0.2.
+        my $step = $values->{step};
+        return 'The step of this field is larger than the distance from its min to its max: change one of them. A step is 1 when left out.'
+            if $step - ( $max - $min ) > $step * 1e-9;
+    }
+    return 'The default of this field is longer than its maxlength allows: change one of them.'
+        if defined $default && defined $values->{maxlength} && length $default > $values->{maxlength};
+
     return if !$values->{choices} || !defined $default;
     my %is_choice = map { $_->{value} => 1 } @{ $values->{choices} };
     my $other     = first { !$is_choice{$_} } ref $default ? @$default : $default;
@@ -219,17 +386,16 @@ my sub check_together ( $answer, $values ) {
 }
 
 # What a field holds, by key, and a message for each mistake in it.
-my sub check_values ( $kind, $given ) {
+my sub check_values ( $kind, $given, $is_unsure ) {
     my $about = $KINDS{$kind};
-    my @takes = uniq( @{ $about->{order} }, @{ $about->{also} // [] }, @EVERY );
+    my @takes = keys_of($kind);
     my %values = %{ $about->{unless_given} // {} };
     my ( @wrong, %is_there );
     for my $key ( sort keys %$given ) {
         my $part = $given->{$key};
         if ( !any { $_ eq $key } @takes ) {
             my $near = Registry::PageFormat::Nearest::nearest( $key, @takes );
-            push @wrong, "This $kind does not take $key: "
-                . ( defined $near ? "did you mean $near?" : 'it takes ' . join( ', ', @takes[ 0 .. $#takes - 1 ] ) . " and $takes[-1]." );
+            push @wrong, unknown_key( $kind, $key );
             $is_there{$near} = 1 if defined $near;
             next;
         }
@@ -238,10 +404,12 @@ my sub check_values ( $kind, $given ) {
             $values{list} = $part->{name};
             next;
         }
-        my ( $value, $message ) = $key eq 'choices' ? read_choices($part) : read_value( $key, $TYPE_OF{$key} // $about->{answer}, $part );
+        my ( $value, $message ) = $key eq 'choices' ? read_choices($part) : read_value( $key, type_of( $kind, $key ), $part );
         push @wrong, $message // ();
         $values{$key} = $value if defined $value;
     }
+    return ( \%values, @wrong ) if $is_unsure;
+
     push @wrong, map { $MISSING{$_} } grep { !$is_there{$_} } 'label', @{ $about->{needs} // [] };
     push @wrong, check_together( $about->{answer}, \%values );
     return ( \%values, @wrong );
@@ -250,7 +418,7 @@ my sub check_values ( $kind, $given ) {
 # One of fields_in, checked: the field as a page's tree holds it, and a message
 # for each mistake.
 my sub check_field ($field) {
-    my ( $line, $kind, $id, $given ) = @$field{qw(line kind id given)};
+    my ( $line, $kind, $id, $given, $is_unsure ) = @$field{qw(line kind id given is_unsure)};
     my @wrong = @{ $field->{wrong} };
     my %known = ( line => $line, kind => $kind, id => $id );
     return ( \%known, @wrong ) if @wrong && !$given;    # the line cannot be read
@@ -260,13 +428,13 @@ my sub check_field ($field) {
     if ( !$KINDS{$kind} ) {
         my @kinds = sort keys %KINDS;
         my $near  = Registry::PageFormat::Nearest::nearest( $kind, @kinds );
-        push @wrong, wrong_word( $kind, qq(There is no kind of field called "$kind": )
-                . ( defined $near ? "did you mean $near?" : 'start the line with one of ' . join( ', ', @kinds ) . '.' ) );
+        return ( \%known, wrong_word( $kind, qq(There is no kind of field called "$kind": )
+                . ( defined $near ? "did you mean $near?" : 'start the line with one of ' . join( ', ', @kinds ) . '.' ) ) );
     }
     push @wrong, wrong_word( $id // '', $MESSAGE{field_id} ) if ( $id // '' ) !~ $ID;
     return ( \%known, @wrong ) if !$given;
 
-    my ( $values, @wrong_values ) = check_values( $kind, $given );
+    my ( $values, @wrong_values ) = check_values( $kind, $given, $is_unsure );
     return ( { %$values, %known }, @wrong, @wrong_values );
 }
 
@@ -276,19 +444,30 @@ my sub read_opening ($rest) {
     my ( $parts, $unread ) = read_line($rest);
     my ( undef, $button, @more ) = @{ $parts // [] };
 
-    # CommonMark takes the backslash out of \", so text that holds one now has
-    # more quotation marks than the two around it, and may still be readable.
-    $unread = $MESSAGE{button} if $rest =~ tr/"// > 2;
-    $unread = $MESSAGE{value}  if $rest =~ /\{\{/;
-
     my ($id) = split ' ', $rest;
     my $is_id = ( $id // '' ) =~ $ID;
-    my @wrong = $unread // (
-        ( $is_id ? () : wrong_word( $id // '', $MESSAGE{form_id} ) ),
-        ( @more || $button && !defined $button->{text} ? $MESSAGE{button} : () ),
-    );
-    my $submit = $button->{text} // '';
-    return ( $is_id ? $id : undef, $submit =~ $SEEN ? $submit : 'Continue', @wrong );
+    my $submit = $button ? $button->{text} // '' : '';
+    $submit = 'Continue' if $submit !~ $SEEN;
+    my @read = ( $is_id ? $id : undef, $submit );
+
+    return ( @read, $MESSAGE{value} ) if $rest =~ /\{\{/;
+    return ( @read, wrong_word( $id // '', $MESSAGE{form_id} ) ) if $parts && !$is_id;
+
+    # CommonMark takes the backslash out of \", so text that holds one now has
+    # more quotation marks than the two around it, and may still be readable.
+    return ( @read, $MESSAGE{button} ) if $rest =~ tr/"// > 2;
+    return ( @read, $unread ) if !$parts;
+    return @read if !$button;
+
+    if ( $button->{is} eq 'word' ) {
+        my ( $words, $many ) = words_in( $parts, 1 );
+        my $shown = as_written($words);
+        return ( @read, "Button text needs straight double quotes: write form $id $shown." ) if $many > @more;
+        my $one = join '_', $id, split ' ', $words->{text};
+        return ( @read, "An id is one word: write $one, or put all the words of the button in one pair of straight double quotes." )
+            if $one =~ $ID && $more[ $many - 1 ]{is} eq 'string';
+    }
+    return ( @read, @more || !defined $button->{text} ? $MESSAGE{button} : () );
 }
 
 # read( name => ..., rest => ..., text => ..., line => ... ) -> ( $form | undef, \@errors )
