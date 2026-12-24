@@ -411,7 +411,8 @@ test.describe('payment', () => {
       await open(page, testDB, baseURL, workflow);
       await expect(page.locator(PAY_BUTTON)).toBeDisabled();
       const sent = [];
-      page.on('request', (request) => sent.push(request.url()));
+      // The browser may fetch one of the layout's fonts late, when the new field first needs it.
+      page.on('request', (request) => { if (request.resourceType() !== 'font') sent.push(request.url()); });
       // Stripe's fields are not there, so a field of the test's own takes the Enter.
       await page.locator('#payment-element').evaluate((place) => place.append(document.createElement('input')));
       await page.locator('#payment-element input').press('Enter');
@@ -833,11 +834,11 @@ test.describe('sign-in', () => {
     }
 
     for (const answer of release) {
-      const answered = page.waitForEvent('requestfinished', isPoll);
       answer();
-      await answered;
       await expect.poll(() => seen.posts.length).toBeGreaterThan(0);
-      await settled(page);
+      // Not a wait for the poll to finish: a browser may drop the second once the page is submitting
+      // the first completion. This gives the page time to act on an answer that does arrive.
+      await page.waitForTimeout(500);
     }
     expect(seen.posts.map((post) => new URL(post.url()).pathname))
       .toEqual([`/auth/magic/poll/${seen.hash}/complete`]);
