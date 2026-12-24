@@ -6,7 +6,7 @@ package Registry::PageFormat;
 
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
-use List::Util qw(any);
+use List::Util qw(any first);
 use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
@@ -20,6 +20,13 @@ my %HOLDS_OTHERS = map { $_ => 1 } qw(document paragraph heading block_quote lis
 # How much a page may hold: characters, and levels inside each other.
 my $MAX_LENGTH = 102_400;
 my $MAX_LEVELS = 20;
+my $TOO_DEEP   = 'Too many quotes, lists, links, photos or pieces of emphasis stand inside each other here: use 20 levels at most.';
+
+# What CommonMark takes time over that grows with the square of a page: quotes
+# and lists inside each other, for every line after them, and descriptions of
+# photos left open, for every link after them. A page has none of it near this.
+my $MOST_MARKS = 200;
+my $MOST_PAIRS = 50_000_000;
 
 # The types that are a level.
 my %IS_LEVEL = map { $_ => 1 } qw(block_quote list emph strong link image);
@@ -52,6 +59,38 @@ my $FORM = qr/\A(?:form|markdown-ui-widget)\z/;
 
 # A photo's name. It is never an address, so a photo cannot come from another site.
 my $PHOTO = qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/;
+
+# The two subs below look at the page's source before CommonMark does, and are the
+# only ones that do. They protect CommonMark itself, which would take a minute over
+# some pages. So they may refuse a page, and never decide what a page means.
+
+# Whether a line may open more than $MOST_MARKS quotes and lists inside each other.
+# Two columns of space before a mark can stand for one opened on a line above.
+my sub _is_deep ($line) {
+    my $deep = 0;
+    while ( $line =~ /\G([ \t]*+)(?:>|([-+*]|[0-9]{1,9}[.)])(?=[ \t]|\z))/gc ) {
+        my ( $space, $mark ) = ( $1, $2 );
+
+        # The rest may be one dividing line, such as * * *.
+        return if defined $mark && $mark =~ /[-*]/ && $line =~ /\G[ \t]*+(?:\Q$mark\E[ \t]*+){2,}+\z/;
+        $deep += 1 + int( ( length($space) + 3 * $space =~ tr/\t// ) / 2 );
+        return 1 if $deep > $MOST_MARKS;
+    }
+    return;
+}
+
+# The first line of a paragraph with so many photos and links that each open ![
+# may be passed for each ] after it, or nothing. A blank line ends a paragraph.
+my sub _crowded_line ($lines) {
+    my ( $first, $photos, $ends ) = ( 1, 0, 0 );
+    for my $number ( keys @$lines ) {
+        ( $first, $photos, $ends ) = ( $number + 2, 0, 0 ) if $lines->[$number] !~ /[^ \t]/;
+        $photos += () = $lines->[$number] =~ /!\[/g;
+        $ends   += $lines->[$number] =~ tr/]//;
+        return $first if $photos * $ends > $MOST_PAIRS;
+    }
+    return;
+}
 
 # The error for a piece of HTML, or nothing when it is only closing tags whose
 # elements were already reported on this page. %$reported collects those.
@@ -211,16 +250,19 @@ sub parse ( $class, $source ) {
     $source =~ tr/\x0b\x0c/ /;
 
     my $mistakes = Registry::PageFormat::Mistakes->new;
-    if ( length $source > $MAX_LENGTH ) {
-        $mistakes->add( {
-            line    => 1,
-            code    => 'too_long',
-            message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.',
-        } );
+    my $unread   = sub ( $line, $code, $message ) {
+        $mistakes->add( { line => $line, code => $code, message => $message } );
         return Registry::PageFormat::Document->new( tree => { type => 'document', line => 1, children => [] }, mistakes => $mistakes );
-    }
+    };
+    return $unread->( 1, 'too_long', 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.' )
+        if length $source > $MAX_LENGTH;
 
     my @lines = split /\n/, $source;
+    my $deep  = first { _is_deep( $lines[$_] ) } keys @lines;
+    return $unread->( $deep + 1, 'too_deep', $TOO_DEEP ) if defined $deep;
+    my $crowded = _crowded_line( \@lines );
+    return $unread->( $crowded, 'too_deep', 'There are too many photos and links in this paragraph to read it: put a blank line between some of them.' )
+        if defined $crowded;
 
     my ( $tree, @open );
     my %form_ids;     # the ids of the forms so far
@@ -272,7 +314,7 @@ sub parse ( $class, $source ) {
             $refuse->( {
                 line    => $line // $from->get_start_line,
                 code    => 'too_deep',
-                message => 'Too many quotes, lists, links, photos or pieces of emphasis stand inside each other here: use 20 levels at most.',
+                message => $TOO_DEEP,
             } ) if !$was_too_deep++;
             $line++ if $ends_line;
             next;

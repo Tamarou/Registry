@@ -430,6 +430,27 @@ subtest 'limits' => sub {
     is_deeply errors("x\n\n$deep> a\n\n<b>\n\n$deep> a"), [ '3 too_deep', '5 html' ], 'two places too deep are one error, at the first';
 };
 
+subtest 'a page that would take too long to read' => sub {
+    for my $row ( '> ' x 201, '>' x 201, '* - ' x 101, '1. ' x 201, '- > ' x 101, ' ' x 400 . '- a', "\t" x 100 . '+ a', '> ' x 100 . ' ' x 201 . '- a', '* ' x 200 . '- a' ) {
+        my $page = parse("Hi {{Bad}}\n\n$row a\n\n<b>\n");
+        is_deeply [ map {"$_->{line} $_->{code}"} @{ $page->errors } ], ['3 too_deep'], substr( $row, 0, 8 ) =~ s/\t/ /gr . '... is one error, on its line';
+        is_deeply $page->tree->{children}, [], '... and the page is not read';
+    }
+    for my $row ( '> ' x 200, '* - ' x 100, '1. ' x 200 ) {
+        is_deeply errors("$row a\n\n<b>\n"), [ '1 too_deep', '3 html' ], 'a page with ' . substr( $row, 0, 4 ) . '... 200 deep is read';
+    }
+    for my $row ( '* ' x 5_000, '-' x 5_000, '- ' x 5_000 . '-', '> ' . '* ' x 5_000, '1. ' . '- ' x 5_000, ' ' x 5_000 . 'a', '-' x 5_000 . 'a', '1' x 5_000, 'a ' . '> ' x 5_000 ) {
+        is_deeply errors("Hi\n\n$row\n"), [], substr( $row, 0, 8 ) . '... is not deep';
+    }
+
+    my $crowd = '![' x 8_000 . '[]()' x 8_000;
+    my $page  = parse("Hi\n\nYou\n$crowd\n");
+    is_deeply [ map {"$_->{line} $_->{code}"} @{ $page->errors } ], ['3 too_deep'], 'photos never closed before thousands of links are one error, where their paragraph starts';
+    like $page->errors->[0]{message}, qr/blank line/, '... that says what to do';
+    is_deeply errors($_), [], 'many right links or photos are read'
+        for '[a](/b) ' x 12_800, '[a](b)' x 14_000, '![a](b)' x 5_000, "![a](b)\n\n" x 11_000, "[![a](b)](/c)\n" x 4_000;
+};
+
 subtest 'more mistakes than are told' => sub {
     is_deeply errors( "{{A}}\n\n" x 100 ), [ map { 2 * $_ + 1 . ' value' } 0 .. 99 ], '100 are all told';
     is_deeply errors( "{{A}}\n\n" x 101 ), [ ( map { 2 * $_ + 1 . ' value' } 0 .. 99 ), '201 too_many' ], 'one more is told of on its line';

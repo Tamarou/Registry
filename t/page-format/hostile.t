@@ -202,6 +202,27 @@ subtest 'huge pages' => sub {
         soon_ok( shown($piece), substr $piece x $FULL, 0, $FULL );
     }
     soon_ok( 'emphasis inside emphasis', '*a ' x 25_000 . '*' x 25_000 );
+
+    # These took CommonMark from 2 to 45 seconds, and are refused before it reads them.
+    for my $case (
+        [ 'lists on one line and blank lines',           '* - ' x 12_800 . "\n" x 51_000 ],
+        [ 'numbers on one line and blank lines',         '1. ' x 17_000 . "\n" x 51_000 ],
+        [ 'quotes on one line and emphasis',             '> ' x 25_600 . 'a*' x 25_600 ],
+        [ 'lists over several lines and blank lines',    join( '', map { ' ' x ( 400 * $_ ) . '* - ' x 100 . "\n" } 0 .. 14 ) . "\n" x 50_000 ],
+        [ 'photos left open and links with no words',    '![' x 20_000 . '[]()' x 15_600 ],
+        [ 'photos left open and links',                  '![' x 25_600 . '[a](b)' x 8_500 ],
+        )
+    {
+        my $errors = soon_ok(@$case);
+        is scalar @$errors, 1, '... and is one error';
+        is $errors->[0]{code}, 'too_deep', '... for its depth';
+    }
+
+    # The most that is not refused, and the slowest that a search of many shapes found.
+    soon_ok( 'as many lists as are read and blank lines', '* - ' x 100 . "\n" x 102_000 );
+    soon_ok( 'as many photos left open as are read',      '![' x 5_000 . '[]()' x 9_900 );
+    soon_ok( shown($_), substr $_ x $FULL, 0, $FULL ) for "_\n", "<\n", "(\n", "*\n";
+    soon_ok( 'lines that grow', substr join( '', map { "_\n" x $_ . '*a_ ' } 1 .. 320 ), 0, $FULL );
     soon_ok( 'one line of a form', fill( $_, "``` form all\ntext-input x ", "\n```\n" ) ) for 'a ', '"a" ', 'a="b" ', '[a ', '"', '\\"';
     soon_ok( 'long lines in a form', "``` form all\n" . "text-input x \"@{[ 'a' x 9_900 ]}\"\n" x 10 . "```\n" );
     soon_ok( 'JSON lists in each other', fill( '[',      "``` markdown-ui-widget\n", "\n```\n" ) );
