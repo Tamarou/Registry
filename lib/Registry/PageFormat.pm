@@ -49,14 +49,19 @@ my sub _html_errors ( $html, $line, $reported ) {
 
 # CommonMark loses count of lines inside a paragraph or heading, so parse counts
 # the breaks. When the block covers more lines than its breaks explain, the
-# line of an error in it cannot be known: it gets the block's first and last.
-my sub _give_range ( $block, $reached, @errors ) {
+# line of a node or error in it cannot be known: it gets the block's first and last.
+# $lines are the page's lines.
+my sub _give_range ( $block, $reached, $lines, @inside ) {
     my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
 
-    # A heading over more than one line has its underline as the last.
-    my $explained = $block->get_type_string eq 'heading' && $last > $first ? $reached + 1 : $reached;
-    return if $last <= $explained;
-    @$_{qw(line to)} = ( $first, $last ) for @errors;
+    # A heading over more than one line has its underline as the last, but
+    # CommonMark also counts the blank lines after it, which in a quote hold a >.
+    if ( $block->get_type_string eq 'heading' && $last > $first ) {
+        $last-- while ( $lines->[ $last - 1 ] // '' ) =~ /\A[ \t>]*\z/;
+        $reached++;
+    }
+    return if $last <= $reached;
+    @$_{qw(line to)} = ( $first, $last ) for @inside;
     return;
 }
 
@@ -112,8 +117,13 @@ sub parse ( $class, $source ) {
     my ( $tree, @open, @errors );
     my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
-    my $before;       # and how many errors there were before it
+    my @inside;       # and the nodes and errors in it
     my $text = '';    # text not yet looked through for values
+
+    my $refuse = sub (@wrong) {
+        push @errors, @wrong;
+        push @inside, @wrong if defined $line;
+    };
 
     my $walk = CommonMark->parse_document($source)->iterator;
     while ( my ( $event, $from ) = $walk->next ) {
@@ -127,44 +137,47 @@ sub parse ( $class, $source ) {
         if ( length $text ) {
             my ( $parts, $wrong ) = Registry::PageFormat::Values->read( $text, $line );
             push @{ $open[-1]{children} }, @$parts;
-            push @errors, @$wrong;
+            push @inside, @$parts;
+            $refuse->(@$wrong);
             $text = '';
         }
 
         my $has_lines_of_text = $type eq 'paragraph' || $type eq 'heading';
 
         if ( $event == EVENT_EXIT ) {
-            pop @open;
+            pop @open if $HOLDS_OTHERS{$type};    # as on entry: a type not listed was never put there
             if ($has_lines_of_text) {
-                _give_range( $from, $line, @errors[ $before .. $#errors ] );
+                _give_range( $from, $line, \@lines, @inside );
                 undef $line;
+                @inside = ();
             }
             next;
         }
 
-        ( $line, $before ) = ( $from->get_start_line, scalar @errors ) if $has_lines_of_text;
+        $line = $from->get_start_line if $has_lines_of_text;
         my $at = $line // $from->get_start_line;
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
-            push @errors, _html_errors( $from->get_literal, $at, \%reported );
+            $refuse->( _html_errors( $from->get_literal, $at, \%reported ) );
             next;
         }
 
         if ( $type eq 'code_block' && !_is_indented( $from, \@lines ) && !_is_closed($from) ) {
-            push @errors, _unclosed_error($from);
+            $refuse->( _unclosed_error($from) );
             next;
         }
 
         # Nothing CommonMark reads today comes here: this keeps out what a later version may add.
         my $fields = $FIELDS{$type};
         if ( !$fields ) {
-            push @errors, { line => $at, code => 'unsupported', message => 'A page cannot hold what is written here: write it another way.' };
+            $refuse->( { line => $at, code => 'unsupported', message => 'A page cannot hold what is written here: write it another way.' } );
             next;
         }
 
         my $node = { type => $type, line => $at, $fields->($from) };
         push @{ $open[-1]{children} }, $node if @open;
-        push @errors, { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' }
+        push @inside, $node if defined $line && !$has_lines_of_text;
+        $refuse->( { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' } )
             if ( $node->{title} // '' ) =~ /\{\{/;
         if ( $HOLDS_OTHERS{$type} ) {
             $node->{children} = [];

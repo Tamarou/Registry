@@ -1,8 +1,11 @@
 # ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, refused HTML, the lines errors name, and unclosed blocks.
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
+use List::Util qw(min);
 use Test::More;
+use Time::HiRes qw(clock);
 use Registry::PageFormat;
+use Registry::PageFormat::Values;
 
 sub parse ($source) { return Registry::PageFormat->parse($source) }
 
@@ -147,6 +150,15 @@ subtest 'values' => sub {
     is_deeply [ map { $_->{name} } $page->nodes('value') ], ['b'], 'one that is never closed does not hide the next';
     is scalar @{ $page->errors }, 1, '... and is one error';
 
+    # Four times the text takes four times as long when the time grows with the
+    # length, and sixteen when it grows with its square. The accent makes Perl
+    # count characters and not bytes.
+    my $time = sub ($times) {
+        my $text = "\x{2019}" . '{{' x $times;
+        return min map { my $from = clock(); Registry::PageFormat::Values->read( $text, 1 ); clock() - $from } 1 .. 3;
+    };
+    cmp_ok $time->(100_000), '<', 8 * $time->(25_000), 'the time to read a text grows with its length, not with its square';
+
     is_deeply errors(qq{Fine\n\n[us](/classes "At {{tenant.name}}")}),   ['3 value'], 'a link title cannot hold a value';
     is_deeply errors(qq{Fine\n\n![us](wheel "{{a}} and {{b}}")}), ['3 value'], 'nor can the title of an image';
 };
@@ -218,6 +230,9 @@ subtest 'errors name their line' => sub {
         [ "Hi <b>\n===",                            '1 html',   'in an underlined heading' ],
         [ "Hi\nyou <b>\n---",                       '2 html',   'in an underlined heading of two lines' ],
         [ "[a]: /x\nHi <b>\n===",                   '1-3 html', 'in an underlined heading after a link address' ],
+        [ "Hi <b>\n===\n\n\nCome",                 '1 html',   'in an underlined heading with blank lines after it' ],
+        [ "[a]: /x\nHi <b>\n===\n\n\nCome",       '1-3 html', 'the same, after a link address' ],
+        [ "Hi <b>\n---\n \n- a",                  '1 html',   'in an underlined heading before a list' ],
         [ "a [l\nm](/a \"{{b}}\")",                 '1 value',  'in the title of a link whose text wraps' ],
         [ "a [l\nm {{B}}](/a)",                     '2 value',  'in the text of a link that wraps' ],
         [ "a `x\ny` {{B}}\n\nb {{C}}",              '1-2 value', '4 value', 'and the paragraph after it is counted afresh' ],
@@ -229,6 +244,21 @@ subtest 'errors name their line' => sub {
         is_deeply errors( "Fine\n\n" . $source =~ s/^/> /mgr ), [ map { s/(\d+)/$1 + 2/ger } @lines ],
             "$where, in a quote further down";
     }
+};
+
+subtest 'nodes name their line' => sub {
+    my $where = sub ( $source, @types ) {
+        my $page = parse($source);
+        return [ map { my $type = $_; map { join '-', $type, $_->{line}, $_->{to} // () } $page->nodes($type) } @types ];
+    };
+    is_deeply $where->( "Fine\n\na `x\ny` {{b}} *c*\nd\n\n{{e}}", qw(paragraph text code value emph softbreak) ),
+        [
+        qw(paragraph-1 paragraph-3 paragraph-7), 'text-1', ('text-3-5') x 5,
+        'code-3-5', 'value-3-5', 'value-7', 'emph-3-5', 'softbreak-3-5',
+        ],
+        'after a code span that wraps, each has the range of its paragraph, and the paragraph its own line';
+    is_deeply $where->( "a\n{{b}}", 'value' ), ['value-2'], 'and only its line when that is known';
+    is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-1', 'value-1-3' ], 'the same in a heading';
 };
 
 subtest 'a block that is never closed' => sub {
