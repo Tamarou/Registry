@@ -11,6 +11,9 @@ use Registry::PageFormat::Values;
 my $NAME        = qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/;
 my $OPTION_NAME = qr/\A[a-z][a-z0-9-]*\z/;
 
+# A character that cannot be seen, or a space.
+my $UNSEEN = qr/(?:\s|$HIDDEN)/;
+
 my %MESSAGE = (
     name => 'The name of a platform web component holds only small letters, digits and single hyphens, with no spaces, and starts with a letter, as in program-list:'
         . ' write it that way, or take it out to show this block as it is typed.',
@@ -33,7 +36,7 @@ my sub read_heading ($written) {
 my sub quoted ($text) { return '"' . $text =~ s/(["\\])/\\$1/gr . '"' }
 
 # The value of an option, how a message shows it, and what is wrong with its
-# quotes, if anything: curly or open. Straight ones around all of it are not
+# quotes, if anything: curly, open, or hidden for a character beside them. Straight ones around all of it are not
 # part of it, and inside them \" is a quotation mark, as in forms.
 my sub read_value ($typed) {
     if ( $typed =~ /\A"([^"\\]*+(?:\\.[^"\\]*+)*+)"\z/ ) {
@@ -53,7 +56,15 @@ my sub read_value ($typed) {
         $text =~ s/\\(["\\])/$1/g;
         return ( $text, quoted($text), 'open' );
     }
-    return ( $1, quoted($1), 'open' ) if $typed =~ /\A[\x{201c}-\x{201f}]([^"\x{201c}-\x{201f}]*+)\z/;
+    my ($unclosed) = $typed =~ /\A[\x{201c}-\x{201f}]([^"\x{201c}-\x{201f}]*+)\z/;
+    return ( $unclosed, quoted($unclosed), 'open' ) if defined $unclosed;
+
+    # What cannot be seen beside quotes would make them part of the value.
+    my $bare = $typed =~ s/\A$UNSEEN++|(?<!$UNSEEN)$UNSEEN++\z//gr;
+    if ( $bare ne $typed ) {
+        my ( $value, $shown ) = __SUB__->($bare);
+        return ( $value, $shown, 'hidden' ) if $value ne $bare;
+    }
     return ( $typed, $typed );
 }
 
@@ -88,6 +99,8 @@ my sub read_option ( $written, $has_heading ) {
     return ( $name, $value, wrong_word( $typed, qq(Write a space and a value after "$option", as in "location main-studio"$keep.) ) ) if $is_empty;
     return ( $name, $value, wrong_word( $typed, "An option is its name in small letters, digits and hyphens, then a space and its value: write $option$keep." ) )
         if $sign ne '' || $name ne $typed;
+    return ( $name, $value, "There is a character beside the quotes of this value that cannot be seen: delete the line and type it again, as in $option." )
+        if ( $slip // '' ) eq 'hidden';
     return ( $name, $value, "Use straight quotes in place of curly ones, as in $option, or none: to show them, put them inside straight quotes." )
         if ( $slip // '' ) eq 'curly';
     return ( $name, $value, "The quote before this value is never closed: put one after it too, as in $option, or take it out." ) if defined $slip;

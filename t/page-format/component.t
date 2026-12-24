@@ -220,6 +220,11 @@ subtest 'what a message offers' => sub {
     }
     like $message->("text \x{201c}"), qr/value after "text"/, '... that asks for a value when there is only a curly quote';
 
+    for my $written ( "\"Hi\"\x{200b}", "\x{feff}\"Hi\"", "\"Hi\" \x{200b}", "\x{201c}Hi\x{201d}\x{200b}", "\x{200b}\"Hi" ) {
+        like $message->("text $written"), qr/cannot be seen.*as in text "Hi"\./, '... that says what keeps the quotes in the value';
+        is component_of( page_of("text $written") )->{options}[0]{text}, 'Hi', '... while the option is read without them';
+    }
+    is_deeply errors_of( page_of("text \"Hi\" \x{263a}\x{fe0f}") ), [], 'a hidden character away from the quotes is no mistake';
     like $message->('location: "main'), qr/write location "main",/, '... that offers it closed when a sign is wrong too';
     like $message->('text "'),          qr/value after "text"/,     '... that asks for a value when there is only a quote';
 
