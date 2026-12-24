@@ -39,7 +39,7 @@
         </section>
 
         %# The next index is the highest one rendered plus one, which a gap in the rows does not change.
-        % my $team_members = stash('team_members') // [];
+        % my $team_members = stash('team_members') || [];
         <section class="team-members-section" data-repeat data-next-index="<%= $#$team_members + 1 %>">
             <h3>Additional Team Members <span class="optional">(Optional)</span></h3>
             <p>Invite additional team members to your organization. They'll receive email invitations to set up their accounts.</p>
@@ -85,6 +85,8 @@
                 </div>
             </div>
             % end
+            %# Sent with every form, so removing the last member removes them from what is stored.
+            <input type="hidden" name="team_members" value="">
             <div id="team-members-list" data-rows>
             % for my $i (0 .. $#$team_members) {
                 <%= $row->($i, $team_members->[$i]) %>

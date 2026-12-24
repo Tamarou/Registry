@@ -46,7 +46,7 @@
                     % if ($message->sent_at) {
                         <%= $when->($message->sent_at, '%B %d, %Y at %I:%M %p') %>
                     % } elsif ($message->scheduled_for) {
-                        Scheduled for <%= $when->($message->scheduled_for, '%B %d, %Y at %I:%M %p') %>
+                        Scheduled for <%= DateTime::Format::Pg->parse_timestamptz($message->scheduled_for)->set_time_zone('UTC')->strftime('%B %d, %Y at %I:%M %p UTC') %>
                     % } else {
                         Draft
                     % }
