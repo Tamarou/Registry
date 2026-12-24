@@ -32,6 +32,8 @@ my %JSON = (
     label    => 'A field needs a label: add "label": "..." with the words to show beside it.',
     choices  => 'This field needs choices: write them as in "choices": ["red", "blue"], where one may be'
         . ' { "value": "red", "label": "Dark red" }, or name a list in small letters, digits and underscores, as in "choices": "@time_zones".',
+    choice   => 'Each choice must be text in double quotes, as in "choices": ["1", "2"], or a value and a label'
+        . ' in double quotes and nothing else, as in { "value": "1", "label": "One" }.',
     min      => 'A slider needs its lowest number: add one, as in "min": 1.',
     max      => 'A slider needs its highest number: add one, as in "max": 10.',
     field_id => 'A field needs an id, as in "id": "name": letters, digits, - and _, starting with a letter, and no more than 64.',
@@ -54,6 +56,7 @@ my %MESSAGE = (
     value    => 'A form cannot hold a {{value}}: write the words out.',
     single   => 'Use straight double quotes, as in "Name", in place of single quotes.',
     hidden   => 'There is a character in this line that cannot be seen: delete the line and type it again.',
+    no_name  => 'A key here has no name: write one before its colon, or take the key out.',
     null     => 'A form cannot hold the character \u0000: take it out.',
     named    => 'Write nothing after the name of this block: start the form on the line below, as in form location "Continue".',
     no_form  => 'This block must hold a form: write a first line such as form location "Continue", and its fields below.',
@@ -78,6 +81,17 @@ my sub read_line ($line) {
 my sub cannot_hold (@parts) {
     my @texts = map { $_->{text} // (), map { @$_{qw(value label)} } @{ $_->{items} // [] } } map { $_->{part} // $_ } @parts;
     return ( any { /\{\{/ } @texts ) ? $MESSAGE{value} : ( any { /\0/ } @texts ) ? $MESSAGE{null} : ();
+}
+
+# What to say of text that must be on one line and is not, or nothing. Only JSON
+# can hold such text, and a browser would send it back changed.
+my sub not_one_line ( $what, @texts ) {
+    return ( any { /[\n\r]/ } @texts ) ? "The $what must be on one line: take out the \\n or \\r in it." : undef;
+}
+
+# The message for a key that JSON gives and $what does not take.
+my sub wrong_key ( $what, $key, @takes ) {
+    return $key =~ $SEEN ? wrong_word( $key, unknown_key( $what, $key, @takes ) ) : $MESSAGE{no_name};
 }
 
 # The fields as they were written, one { line, kind, id, given, wrong, is_unsure }
@@ -124,6 +138,7 @@ my sub fields_in_json ( $list, $line ) {
 
 # The choices of a field, or undef and a message.
 my sub read_choices ( $part, $say ) {
+    return ( undef, $say->{choice} ) if $part->{has_wrong_item};
     my $items = $part->{items} // [];
     return ( undef, $say->{choices} ) if !@$items;
     return ( undef, "A list can hold $MAX_CHOICES choices at most: take some out." ) if @$items > $MAX_CHOICES;
@@ -131,6 +146,9 @@ my sub read_choices ( $part, $say ) {
     # Without a value, a choice could not be told from no answer.
     return ( undef, 'Each choice needs words to show and a value to save: fill in the empty one, or take it out.' )
         if any { $_->{label} !~ $SEEN || $_->{value} !~ $SEEN } @$items;
+
+    my $not_one_line = not_one_line( 'words and the value of each choice', map { @$_{qw(value label)} } @$items );
+    return ( undef, $not_one_line ) if $not_one_line;
 
     my %times;
     my $twice = first { $times{ $_->{value} }++ } @$items;
@@ -142,6 +160,11 @@ my sub read_choices ( $part, $say ) {
 my sub read_value ( $key, $type, $part, $field ) {
     my $text = $part->{text};
     return ( undef, $field->{say}{label} ) if $key eq 'label' && defined $text && $text !~ $SEEN;
+
+    if ( $TYPES{$type}{is_text} && $key ne 'help' && !( $key eq 'default' && $KINDS{ $field->{kind} }{has_lines} ) ) {
+        my $not_one_line = not_one_line( "$key of this field", $text // (), map { $_->{value} } @{ $part->{items} // [] } );
+        return ( undef, $not_one_line ) if $not_one_line;
+    }
 
     if ( defined $text && $TYPES{$type}{is}->($text) ) {
         return $type eq 'yes_no' ? ( $text eq 'yes' ? 1 : 0 ) : $type eq 'choices' ? [$text] : $text;
@@ -198,7 +221,7 @@ my sub check_values ($field) {
         if ( !any { $_ eq $key } @takes ) {
             my $near = Registry::PageFormat::Nearest::nearest( $key, @takes ) // 'label';    # as in name="Your name"
             next if @wrong >= $MOST_TOLD;
-            push @wrong, wrong_word( $key, unknown_key( "This $kind", $key, $field->{is_json} ? qw(type id) : (), @takes ) );
+            push @wrong, wrong_key( "This $kind", $key, $field->{is_json} ? qw(type id) : (), @takes );
             $is_there{$near} = 1;
             next;
         }
@@ -285,10 +308,11 @@ my sub read_top (%of) {
     my $is_id  = text_of($id) =~ $ID;
     push @wrong, wrong_word( text_of($id), $JSON{form_id} ) if !$is_id && !$cannot;
     push @wrong, $JSON{submit} if $submit && $submit->{is} ne 'string';
+    push @wrong, not_one_line( 'text of the button', text_of($submit) ) // ();
     push @wrong, $JSON{fields} if $fields && $fields->{is} ne 'list';
 
     my @unknown = sort keys %of;
-    push @wrong, map { wrong_word( $_, unknown_key( 'A form', $_, qw(type id submitLabel fields) ) ) } splice @unknown, 0, $MOST_TOLD;
+    push @wrong, map { wrong_key( 'A form', $_, qw(type id submitLabel fields) ) } splice @unknown, 0, $MOST_TOLD;
 
     my $words = text_of($submit) =~ $SEEN ? text_of($submit) : 'Continue';
     return ( $is_id ? $id->{text} : undef, $words, !$fields ? [] : $fields->{is} eq 'list' ? $fields->{of} : undef, @wrong );

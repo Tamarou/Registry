@@ -7,7 +7,7 @@ package Registry::PageFormat::Slips;
 
 use Exporter   qw(import);
 use List::Util qw(any first uniq);
-use Registry::PageFormat::Kinds qw(%KINDS %TYPES %IS_KEY $ID keys_of type_of fits cut wrong_word wrong_type unknown_key twice);
+use Registry::PageFormat::Kinds qw(%KINDS %TYPES %IS_KEY $ID keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 our @EXPORT_OK = qw(as_written words_in);
 
@@ -101,6 +101,8 @@ class Registry::PageFormat::Slips {
         my ( $words, $many ) = $self->words_from($at);
         my $text  = $is_word ? $words : $part;
         my $shown = as_written($text);
+
+        return wrong_type( $key, $type ) if defined $type && $TYPES{$type}{is_number} && $self->is_free($key) && is_long_number( $part->{text} // '' );
 
         # label=Time zone
         my $before = $at ? $parts->[ $at - 1 ] : { is => 'none' };

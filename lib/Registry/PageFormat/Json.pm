@@ -12,10 +12,11 @@ use Registry::PageFormat::Line;
 
 our @EXPORT_OK = qw(read_json part_for);
 
-# What to say of JSON that cannot be read, by what the module says of it.
+# What to say of JSON that cannot be read, by what the module says of it. That
+# is matched without the piece of the page that the module puts at its end.
 my @WHY = (
     [ qr/\ADuplicate keys/      => 'The name that stands here is already used inside the same { }: take one of the two out.' ],
-    [ qr/maximum nesting/       => 'Too many { or [ stand inside each other here: take some out.' ],
+    [ qr/\bmaximum nesting\b/   => 'Too many { or [ stand inside each other here: take some out.' ],
     [ qr/\Ainvalid character/   => 'Text needs its closing quotation mark on the line it starts on: add it, or write \n for a new line inside the text and \t for a tab.' ],
     [ qr/surrogate|hex|escape/  => 'There is a \ in this text that does not belong there: write \\\\ for a \ itself, \" for a quotation mark, and any other character, one written with \u too, as it is.' ],
     [ qr/\Agarbage/             => 'There is something here after the end of the JSON: take it out, and write a second form in a block of its own.' ],
@@ -31,21 +32,32 @@ my @CHARACTERS = (
     [ qr/[\x{201a}-\x{201f}]/       => 'Use plain double quotes, as in "id", in place of curly quotes.' ],
 );
 
-# The number as it would be typed. Perl writes a small one as 1e-05.
-my sub typed ($number) {
-    return "$number" =~ /e-/ ? sprintf( '%.20f', $number ) =~ s/0+\z//r : "$number";
+# How far 1e3 may move the point. A number moved further has too many digits.
+my $MOST_MOVED = 30;
+
+# A number as the short form would have it: 1e3 written out, and others as they are.
+my sub written_out ($number) {
+    my ( $sign, $whole, $part, $moved ) = $number =~ /\A(-?)([0-9]+)(?:\.([0-9]+))?[eE]([-+]?[0-9]+)\z/ or return $number;
+    return $number if abs $moved > $MOST_MOVED;
+    my $digits = $whole . ( $part // '' );
+    my $point  = length($whole) + $moved;
+    $digits = '0' x -$point . $digits, $point = 0 if $point < 0;
+    $digits .= '0' x ( $point - length $digits ) if $point > length $digits;
+    my $before = substr( $digits, 0, $point ) =~ s/\A0+(?=.)//r;
+    my $after  = substr( $digits, $point ) =~ s/(?<!0)0+\z//r;
+    return $sign . ( length $before ? $before : '0' ) . ( length $after ? ".$after" : '' );
 }
 
-# What was read, as { is, and text or of }. The module gives a large number as
-# a string, so only the types that it gives apart tell the two from each other.
-my sub plain ( $value, $type ) {
+# What was read, as { is, and text or of }. $type is the type of each value, as
+# the module gives them. A number stands for its place in @$numbers.
+my sub plain ( $value, $type, $numbers ) {
     no warnings 'recursion';    # the module stops at 512 levels
-    return { is => 'object', of => { map { $_ => __SUB__->( $value->{$_}, $type->{$_} ) } keys %$value } } if ref $value eq 'HASH';
-    return { is => 'list', of => [ map { __SUB__->( $value->[$_], $type->[$_] ) } keys @$value ] } if ref $value eq 'ARRAY';
+    return { is => 'object', of => { map { $_ => __SUB__->( $value->{$_}, $type->{$_}, $numbers ) } keys %$value } } if ref $value eq 'HASH';
+    return { is => 'list', of => [ map { __SUB__->( $value->[$_], $type->[$_], $numbers ) } keys @$value ] } if ref $value eq 'ARRAY';
     return { is => 'null' } if !defined $value;
     return { is => 'bool',   text => $value ? 'yes' : 'no' } if $type == JSON_TYPE_BOOL;
     return { is => 'string', text => $value } if $type == JSON_TYPE_STRING;
-    return { is => 'number', text => typed($value) };
+    return { is => 'number', text => written_out( $numbers->[$value] ) };
 }
 
 # read_json($text) -> what it holds, or undef, how many lines stand before the
@@ -56,12 +68,19 @@ sub read_json ($text) {
     # the look behind, a long run of spaces would be tried from each of them.
     $text =~ s/(?<!\s)\s++\z//;
 
-    my ( $value, $type );
-    my $is_read = eval { $value = Cpanel::JSON::XS->new->decode( $text, $type ); 1 };
-    return plain( $value, $type ) if $is_read;
+    my $json = Cpanel::JSON::XS->new;
+    if ( eval { $json->decode($text); 1 } ) {
 
-    my $error = $@;
-    my ($offset) = $error =~ /at character offset ([0-9]+)/;
+        # The module would round a long number. Now that the text is known to be
+        # JSON, each number in it can give way to its place in a list of them.
+        my @numbers;
+        $text =~ s/("[^"\\]*+(?:\\.[^"\\]*+)*+")|(-?[0-9][0-9.eE+-]*+)/$1 \/\/ push( @numbers, $2 ) - 1/ge;
+        my $value = $json->decode( $text, my $type );
+        return plain( $value, $type, \@numbers );
+    }
+
+    my ( $error, $offset ) = $@ =~ /\A(.*?),? at character offset ([0-9]+)/s;
+    $error //= '';
     my $before   = substr $text, 0, $offset // 0;
     my $there    = substr $text, $offset // 0, 1;
     my ($why) = ( ( grep { $error =~ $_->[0] } @WHY ), ( grep { $there =~ $_->[0] } @CHARACTERS ) );
@@ -94,7 +113,7 @@ sub part_for ( $type, $written ) {
 
     # What is chosen at first is named by its value alone.
     my @items = map { $type eq 'list' || $_->{is} eq 'string' ? choice_in($_) : undef } @{ $written->{of} };
-    return ( grep { !defined } @items ) ? $nothing : { is => 'list', items => \@items };
+    return ( grep { !defined } @items ) ? { is => 'nothing', has_wrong_item => 1 } : { is => 'list', items => \@items };
 }
 
 1;

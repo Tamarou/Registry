@@ -8,7 +8,7 @@ use Exporter   qw(import);
 use List::Util qw(uniq);
 use Registry::PageFormat::Nearest;
 
-our @EXPORT_OK = qw(%KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits cut wrong_word wrong_type unknown_key twice);
+our @EXPORT_OK = qw(%KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 # What each kind of field takes: in order after its id, and then only as
 # key=value. answer is the type of its answer, so of its default, min and max.
@@ -31,6 +31,9 @@ our %KINDS = (
     'checkbox'   => { answer => 'yes_no', order => [qw(label default)] },
     'file-input' => { order  => ['label'] },
 );
+
+# The only kind whose default may be more than one line.
+$KINDS{textarea}{has_lines} = 1;
 
 # Kinds that Markdown UI has and a page cannot hold, and what to say of one.
 our %IS_REFUSED = map { $_ => 1 }
@@ -59,6 +62,10 @@ my $TIME   = qr/(?:[01][0-9]|2[0-3]):[0-5][0-9]/;
 # hold, and one that can be seen.
 our $HIDDEN = qr/[\p{Default_Ignorable_Code_Point}\p{Cc}]/;
 our $SEEN   = qr/(?!$HIDDEN)\S/;
+
+# Whether this is a number with no more digits than Perl and a browser both keep.
+my $MOST_DIGITS = 15;
+my sub is_number ($text) { return $text =~ $NUMBER && $text =~ tr/0-9// <= $MOST_DIGITS }
 
 # Whether a day such as 2026-02-28 exists.
 my sub is_day ($text) {
@@ -111,23 +118,21 @@ our %TYPES = (
     number => {
         has_order => 1,
         is_number => 1,
-        must_be   => 'a number, such as 5 or -1.5',
-        in_json   => 'a number of no more than 15 digits, such as 5 or -1.5',
+        must_be   => 'a number of no more than 15 digits, such as 5 or -1.5',
         such_as   => '5',
-        is        => sub ($text) { return $text =~ $NUMBER },
+        is        => sub ($text) { return is_number($text) },
     },
     above_zero => {
         is_number => 1,
-        must_be   => 'a number above 0, such as 0.5',
-        in_json   => 'a number above 0 of no more than 15 digits, such as 0.5',
+        must_be   => 'a number above 0 of no more than 15 digits, such as 0.5',
         such_as   => '0.5',
-        is        => sub ($text) { return $text =~ $NUMBER && $text > 0 },
+        is        => sub ($text) { return is_number($text) && $text > 0 },
     },
     whole => {
         is_number => 1,
-        must_be   => 'a whole number above 0, such as 80',
+        must_be   => 'a whole number above 0 of no more than 15 digits, such as 80',
         such_as   => '80',
-        is        => sub ($text) { return $text =~ /\A0*[1-9][0-9]*\z/ },
+        is        => sub ($text) { return is_number($text) && $text =~ /\A0*[1-9][0-9]*\z/ },
     },
     date => {
         has_order => 1,
@@ -151,6 +156,9 @@ our %TYPES = (
         is        => sub ($text) { return $text =~ /\A(.*)T$TIME\z/ && is_day("$1") },
     },
 );
+
+# Whether this would be a number, had it fewer digits.
+sub is_long_number ($text) { return $text =~ $NUMBER && !is_number($text) }
 
 # The keys a kind of field takes, and the type of each.
 sub keys_of ($kind) { return uniq( @{ $KINDS{$kind}{order} }, @{ $KINDS{$kind}{also} // [] }, @EVERY ) }

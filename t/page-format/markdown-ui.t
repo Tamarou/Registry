@@ -127,8 +127,8 @@ subtest 'both ways give the same' => sub {
             '{ "type": "select", "id": "a", "label": "Zone", "choices": "@time_zones", "default": "Europe/Paris", "required": true }' ],
         'select-multi' => [ 'select-multi a [red "dark blue"] red label="Colours"',
             '{ "type": "select-multi", "id": "a", "label": "Colours", "choices": ["red", "dark blue"], "default": "red" }' ],
-        'slider' => [ 'slider a 0 1 0.25 0.5 label="How much" help="Guess"',
-            '{ "type": "slider", "id": "a", "label": "How much", "min": 0, "max": "1", "step": 0.25, "default": 0.50, "help": "Guess" }' ],
+        'slider' => [ 'slider a 0 1.0 0.25 0.50 label="How much" help="Guess"',
+            '{ "type": "slider", "id": "a", "label": "How much", "min": 0, "max": "1.0", "step": 0.25, "default": 0.50, "help": "Guess" }' ],
     );
     for my $kind ( sort keys %pairs ) {
         my ( $short, $json ) = @{ $pairs{$kind} };
@@ -301,12 +301,15 @@ subtest 'our keys in JSON' => sub {
         { line => 1, kind => 'textarea', id => 'i', label => 'Say "hi"', default => "One\nTwo" },
     ], 'each key gives its data';
 
-    my $choice = qr/"choices": \["red", "blue"\]/;
+    my $choice = qr/needs choices.*"choices": \["red", "blue"\]/;
+    my $quoted = qr/Each choice must be text in double quotes/i;
     for my $case (
 
         # The kind, its keys besides type and id, and what the message says
         [ 'text-input',   '"label": "X", "max_length": 5',            qr/max_length.*did you mean maxlength\?/ ],
         [ 'text-input',   '"label": "X", "class": "big"',             qr/class.*it takes type, id, label/ ],
+        [ 'text-input',   '"label": "X", "": 1',                      qr/key here has no name/ ],
+        [ 'text-input',   '"label": "X", " \u200b": 1',               qr/key here has no name/ ],
         [ 'text-input',   '"name": "X"',                              qr/does not take name/ ],
         [ 'number-input', '"label": "X", "min": 1e999',               qr/min.*a number/ ],
         [ 'number-input', '"label": "X", "min": 123456789012345678.5', qr/min.*no more than 15 digits/ ],
@@ -337,11 +340,11 @@ subtest 'our keys in JSON' => sub {
         [ 'select',       '"label": "X", "choices": "red"',           $choice ],
         [ 'select',       '"label": "X", "choices": "@Time Zones"',   qr/small letters/ ],
         [ 'select',       '"label": "X", "choices": { "a": "b" }',    $choice ],
-        [ 'select',       '"label": "X", "choices": [1, 2]',          $choice ],
-        [ 'select',       '"label": "X", "choices": ["a", null]',     $choice ],
-        [ 'select',       '"label": "X", "choices": ["a", ["b"]]',    $choice ],
-        [ 'select',       '"label": "X", "choices": [{ "value": "a", "label": "b", "id": "c" }]', $choice ],
-        [ 'select',       '"label": "X", "choices": [{ "value": "a", "label": 5 }]', $choice ],
+        [ 'select',       '"label": "X", "choices": [1, 2]',          $quoted ],
+        [ 'select',       '"label": "X", "choices": ["a", null]',     $quoted ],
+        [ 'select',       '"label": "X", "choices": ["a", ["b"]]',    $quoted ],
+        [ 'select',       '"label": "X", "choices": [{ "value": "a", "label": "b", "id": "c" }]', $quoted ],
+        [ 'select',       '"label": "X", "choices": [{ "value": "a", "label": 5 }]', $quoted ],
         [ 'select',       '"label": "X", "choices": [{ "value": "a" }]', qr/words to show and a value/ ],
         [ 'select',       '"label": "X", "choices": ["a", "b"], "default": "c"', qr/"c" is not one of the choices/ ],
         [ 'select',       '"label": "X", "choices": ["1", "2"], "default": 1',   qr/default.*double quotes/ ],
@@ -386,6 +389,7 @@ subtest 'our keys in JSON' => sub {
 
     for my $case (
         [ '"submit": "Go"',                 qr/A form does not take submit: .*submitLabel/ ],
+        [ '"": "Go"',                       qr/key here has no name/ ],
         [ '"submitlabel": "Go"',            qr/did you mean submitLabel\?/ ],
         [ '"submitLabel": 5',               qr/submitLabel.*text in double quotes/ ],
         [ '"submitLabel": null',            qr/submitLabel.*text in double quotes/ ],
@@ -401,6 +405,94 @@ subtest 'our keys in JSON' => sub {
     }
 };
 
+# The JSON module repeats some of the page in what it says of a mistake.
+subtest 'words of the page in broken JSON' => sub {
+    my $plain = qr/\AThis JSON cannot be read: /;
+    for my $words ( 'Duplicate keys', 'maximum nesting', 'invalid character', 'surrogate', 'hex', 'escape', 'garbage', 'at character offset 0' ) {
+        for my $case (
+            [ qq({\n"label": 'Fire $words' }), qr/\AUse double quotes.*single quotes/ ],
+            [ qq({\n"choices": ["red" "$words"] }),  $plain ],
+            [ qq({\n"a": 1 "$words": 2 }),           $plain ],
+            [ qq({\n"a": $words }),                  $plain ],
+            )
+        {
+            one_error_ok( block( $case->[0] ), '3 form', $case->[1], $case->[0] =~ s/\n/ /r );
+        }
+    }
+    for my $character ( "\x{200b}", "\x{a0}", "'", "\x{2019}", "\x{201c}" ) {
+        my $name = sprintf 'U+%04X', ord $character;
+        one_error_ok( block(qq({\n"a": x$character$character })),           '3 form', $plain, "$name after what cannot be read" );
+        one_error_ok( block(qq({\n"a": ["$character" "$character"] })),     '3 form', $plain, "$name in the text around it" );
+    }
+};
+
+subtest 'numbers' => sub {
+    for my $case (
+
+        # The number, and whether it can be a number, a step and a length
+        [ '5', 1, 1, 1 ], [ '1.0', 1, 1, 0 ], [ '0.50', 1, 1, 0 ], [ '-1.5', 1, 0, 0 ], [ '0.00001', 1, 1, 0 ], [ '0', 1, 0, 0 ],
+        [ '123456789012345', 1, 1, 1 ], [ '12345678.1234567', 1, 1, 0 ], [ '-123456789012345', 1, 0, 0 ],
+        ( map { [ $_, 0, 0, 0 ] } '123456789.123456789', '0.1234567890123456', '1234567890123456', '12345678901234567', '123456789012345678',
+            '1234567890123456789', '12345678901234567890', '100000000000000000000', '-1234567890123456', '1.0000000000000001' ),
+        )
+    {
+        my ( $number, @is_good ) = @$case;
+        for my $key (qw(max step maxlength)) {
+            my $is_good = shift @is_good;
+            my $kind    = $key eq 'maxlength' ? 'text-input' : 'number-input';
+            my $start   = qq({ "type": "$kind", "id": "a", "label": "A", "$key":);
+            my @pages   = ( block(qq(form a\n$kind a "A" $key=$number)), json_form("$start $number }"), json_form(qq($start "$number" })) );
+            is_deeply [ map { $_->{fields}[0]{$key} } map { form_of($_) } @pages ], [ ( $is_good ? $number : undef ) x 3 ],
+                "$key $number " . ( $is_good ? 'is kept as written' : 'is refused' ) . ' in the short form, in JSON and in a string there';
+            is_deeply [ map { scalar @{ $_->errors } } @pages ], [ ( $is_good ? 0 : 1 ) x 3 ], '... with as many errors';
+            next if $number !~ /[0-9.]{17}/;
+            like $_->errors->[0]{message}, qr/no more than 15 digits/, '... that say how long it may be' for @pages;
+        }
+    }
+    for my $case ( [ '1e3', '1000' ], [ '1E+3', '1000' ], [ '1.5e1', '15' ], [ '-2.50e0', '-2.5' ], [ '1e-5', '0.00001' ], [ '12.5e-1', '1.25' ], [ '0e5', '0' ], [ '1e14', '1' . '0' x 14 ] ) {
+        my $page = json_form(qq({ "type": "number-input", "id": "a", "label": "A", "max": $case->[0] }));
+        is_deeply errors_of($page), [], "$case->[0] is a number";
+        is form_of($page)->{fields}[0]{max}, $case->[1], "... that is kept as $case->[1]";
+    }
+    for my $number ( '1e15', '1e-15', '1e999', '1e-999', '1e' . '9' x 80_000, '1.2345678901234567e3' ) {
+        my $page = json_form(qq({ "type": "number-input", "id": "a", "label": "A", "max": $number }));
+        one_error_ok( $page, '1 field', qr/max.*no more than 15 digits/, substr $number, 0, 20 );
+    }
+    for my $line ( 'slider a 1234567890123456 5 label="A"', 'slider a 1 1234567890123456 label="A"', 'number-input a "A" "" 1234567890123456' ) {
+        my $page = block("form a\n$line");
+        is_deeply errors_of($page), ['3 field'], "$line is one error";
+        like $page->errors->[0]{message}, qr/no more than 15 digits/, '... that says how long a number may be';
+    }
+    my $page = json_form(q({ "type": "text-input", "id": "a", "label": "1 \"2\" 3.5e1", "default": "\\\\", "maxlength": 7 }));
+    is_deeply form_of($page)->{fields}, [ { line => 1, kind => 'text-input', id => 'a', label => '1 "2" 3.5e1', default => '\\', maxlength => 7 } ],
+        'digits in text are left alone';
+};
+
+subtest 'line breaks in JSON' => sub {
+    for my $break ( '\n', '\r', '\r\n', '\u000a' ) {
+        for my $case (
+            [ 'text-input',   qq("label": "A${break}b"),                                  'label' ],
+            [ 'text-input',   qq("label": "A", "placeholder": "a${break}b"),              'placeholder' ],
+            [ 'textarea',     qq("label": "A", "placeholder": "a${break}b"),              'placeholder' ],
+            [ 'textarea',     qq("label": "A${break}"),                                   'label' ],
+            [ 'text-input',   qq("label": "A", "default": "a${break}b"),                  'default' ],
+            [ 'select',       qq("label": "A", "choices": "\@z", "default": "a${break}b"), 'default' ],
+            [ 'select-multi', qq("label": "A", "choices": "\@z", "default": ["a${break}b"]), 'default' ],
+            [ 'select',       qq("label": "A", "choices": ["a${break}b"]),                'choice' ],
+            [ 'select',       qq("label": "A", "choices": [{ "value": "a", "label": "a${break}b" }]), 'choice' ],
+            [ 'select',       qq("label": "A", "choices": [{ "value": "a${break}b", "label": "a" }]), 'choice' ],
+            )
+        {
+            my ( $kind, $keys, $what ) = @$case;
+            one_error_ok( json_form(qq({ "type": "$kind", "id": "x", $keys })), '1 field', qr/$what.*one line/i, "$kind $keys" );
+        }
+        my $page = block(qq({ "type": "form", "id": "a", "submitLabel": "Go${break}now" }));
+        one_error_ok( $page, '1 form', qr/button.*one line/, "a button with $break" );
+        is form_of($page)->{id}, 'a', '... in a form that is kept';
+        is_deeply errors_of( json_form(qq({ "type": "textarea", "id": "x", "label": "A", "default": "a${break}b" })) ), [], 'the default of a textarea may hold one';
+    }
+};
+
 subtest 'long JSON' => sub {
     my $start = '{ "type": "form", "id": "a", "fields": [';
     my $x     = '"type": "text-input", "id": "x"';
@@ -412,6 +504,8 @@ subtest 'long JSON' => sub {
         'a long type of block'    => '{ "type": "' . 'k' x 90_000 . '" }',
         'a long id'               => '{ "type": "form", "id": "' . 'k' x 90_000 . '" }',
         'a long number'           => qq($start { "type": "slider", "id": "x", "label": "X", "min": 1, "max": ) . '9' x 90_000 . ', "default": 0 } ] }',
+        'numbers'                 => qq($start { $x, "label": "X", "max": [) . join( ',', (12) x 30_000 ) . '] } ] }',
+        'escapes in text'         => qq($start { $x, "label": "{{) . '\\\\' x 24_000 . '" } ] }',
         'choices'                 => qq($start { "type": "select", "id": "x", "label": "X", "choices": [) . join( ', ', map {qq("$_")} 1 .. 9_000 ) . '] } ] }',
         'an open quotation mark'  => '{ "' . 'a' x 90_000,
         'many brackets'           => '[' x 90_000,
