@@ -13,10 +13,4 @@
 
     terms.addEventListener('change', update);
     update();
-
-    create.addEventListener('click', function (event) {
-        if (terms.checked) return;
-        event.preventDefault();
-        alert('Please accept the Terms of Service and Privacy Policy to continue.');
-    });
 })();
