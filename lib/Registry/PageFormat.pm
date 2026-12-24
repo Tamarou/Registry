@@ -50,14 +50,13 @@ my sub _html_errors ( $html, $line, $reported ) {
 # CommonMark loses count of lines inside a paragraph or heading, so parse counts
 # the breaks. When the block covers more lines than its breaks explain, the
 # line of a node or error in it cannot be known: it gets the block's first and last.
-# $lines are the page's lines.
-my sub _give_range ( $block, $reached, $lines, @inside ) {
+my sub _give_range ( $block, $reached, @inside ) {
     my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
 
-    # A heading over more than one line has its underline as the last, but
-    # CommonMark also counts the blank lines after it, which in a quote hold a >.
+    # A heading over more than one line is an underlined one. CommonMark ends it
+    # on the line after its underline, which parse makes sure there is.
     if ( $block->get_type_string eq 'heading' && $last > $first ) {
-        $last-- while ( $lines->[ $last - 1 ] // '' ) =~ /\A[ \t>]*\z/;
+        $last--;
         $reached++;
     }
     return if $last <= $reached;
@@ -125,7 +124,8 @@ sub parse ( $class, $source ) {
         push @inside, @wrong if defined $line;
     };
 
-    my $walk = CommonMark->parse_document($source)->iterator;
+    # The blank line at the end is for _give_range.
+    my $walk = CommonMark->parse_document("$source\n\n")->iterator;
     while ( my ( $event, $from ) = $walk->next ) {
         my $type = $from->get_type_string;
 
@@ -147,7 +147,7 @@ sub parse ( $class, $source ) {
         if ( $event == EVENT_EXIT ) {
             pop @open if $HOLDS_OTHERS{$type};    # as on entry: a type not listed was never put there
             if ($has_lines_of_text) {
-                _give_range( $from, $line, \@lines, @inside );
+                _give_range( $from, $line, @inside );
                 undef $line;
                 @inside = ();
             }
