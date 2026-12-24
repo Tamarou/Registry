@@ -86,6 +86,15 @@ subtest 'a call that is wrong' => sub {
         [ 'choices with no type',     $page, { components => { a => { options => { b => { choices => ['1'] } } } } }, qr/choices/ ],
         [ 'one of nothing',           $page, { components => { a => { options => { b => { type => 'one_of' } } } } }, qr/choices/ ],
 
+        # Of many wrong things the first by name is told, and by its name.
+        [ 'options of no type',       $page, { components => { c => { options => { map { $_ => { type => 'date' } } 'a' .. 'k' } } } }, qr/The option a of c .* the type date/ ],
+        [ 'options one of nothing',   $page, { components => { c => { options => { map { $_ => { type => 'one_of' } } 'a' .. 'k' } } } }, qr/The option a of c .*choices/ ],
+        [ 'options with choices',     $page, { components => { c => { options => { map { $_ => { choices => [1] } } 'a' .. 'k' } } } }, qr/The option a of c .*choices/ ],
+        [ 'choices in no list',       $page, { components => { c => { options => { map { $_ => { type => 'one_of', choices => 'd' } } 'a' .. 'k' } } } }, qr/choices of the option a of c / ],
+        [ 'options misspelt',         $page, { components => { c => { options => { map { $_ => { tpye => 'text' } } 'a' .. 'k' } } } }, qr/The option a of c .*tpye/ ],
+        [ 'fields misspelt',          $page, { forms => { c => { fields => { map { $_ => { type => 'text' } } 'a' .. 'k' } } } },       qr/The field a of c .*type/ ],
+        [ 'components in no hash',    $page, { components => { map { $_ => [] } 'a' .. 'k' } },                 qr/a in the components of the contract must be a hash/ ],
+
         # A name that no page can use. The message gives its kind, the name, and what one may hold.
         [ 'a value named so',         $page, { values => ['tenantName'] },                                      qr/value "tenantName".*dots/ ],
         [ 'a list named so',          $page, { lists => ['time-zones'] },                                       qr/list "time-zones".*underscores/ ],

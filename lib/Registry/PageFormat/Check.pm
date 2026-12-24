@@ -70,24 +70,25 @@ my sub list_in ( $given, $where ) {
 my sub fields_in ( $given, $where ) {
     my %fields = hash_in( $given, "The fields of $where" );
     check_names( $where, 'field', keys %fields );
-    $_ = { hash_in( $_, "A field of $where", 'required' ) } for values %fields;
+    $fields{$_} = { hash_in( $fields{$_}, "The field $_ of $where", 'required' ) } for sort keys %fields;
     return listing(%fields);
 }
 
 my sub options_in ( $given, $where ) {
     my %options = hash_in( $given, "The options of $where" );
     check_names( $where, 'option', keys %options );
-    for my $option ( values %options ) {
-        my %of = hash_in( $option, "An option of $where", qw(type choices required) );
+    for my $name ( sort keys %options ) {
+        my $which = "The option $name of $where";
+        my %of    = hash_in( $options{$name}, $which, qw(type choices required) );
         my $type = $of{type} // 'text';
-        croak "An option of $where has the type $type: it can be @{[ sort keys %OPTION_TYPES ]}" if !$OPTION_TYPES{$type};
-        croak "An option of $where has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
-        $option = { %{ $OPTION_TYPES{$type} }, required => $of{required} };
+        croak "$which has the type $type: it can be @{[ sort keys %OPTION_TYPES ]}" if !$OPTION_TYPES{$type};
+        croak "$which has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
+        my $option = $options{$name} = { %{ $OPTION_TYPES{$type} }, required => $of{required} };
         next if $type ne 'one_of';
 
         my $choices = $of{choices} // [];
-        my $listing = list_in( $choices, "The choices of an option of $where" );
-        croak "An option of $where is one_of, so it needs choices" if !@$choices;
+        my $listing = list_in( $choices, "The choices of the option $name of $where" );
+        croak "$which is one_of, so it needs choices" if !@$choices;
         my $shown = join ', ', map {"`$_`"} @$choices > $MOST_CHOICES ? @$choices[ 0 .. $MOST_CHOICES - 1 ] : @$choices;
         $option->{must_be} = @$choices > $MOST_CHOICES ? "one of its choices, such as $shown" : @$choices > 1 ? "one of $shown" : $shown;
         $option->{such_as} = $choices->[0];
@@ -106,7 +107,7 @@ my sub read_contract ($contract) {
         my ( $kind, $parts, $read ) = @$case;
         my %things = hash_in( $of{$kind}, "The $kind of the contract" );
         check_names( 'The contract', $kind =~ s/s\z//r, keys %things );
-        for my $name ( keys %things ) {
+        for my $name ( sort keys %things ) {
             my $where = "$name in the $kind of the contract";
             my %thing = hash_in( $things{$name}, $where, 'required', $parts );
             $things{$name} = { %thing, $parts => $read->( $thing{$parts}, $where ) };
