@@ -7,7 +7,7 @@ covers:
 # Pages in Markdown
 
 This is the format in which a tenant's admin will write a page. It cannot run
-code, so it is safe to let anyone write in it.
+code, so a page cannot use a script to harm Registry or the people who read it.
 
 **Nothing uses the format yet.** Registry can read such a page and list its
 mistakes, but there is no editor for it yet, so no admin can save such a page
@@ -60,6 +60,14 @@ These marks are called Markdown. Many other programs use them too.
 
 Start each line at the left edge. A line that starts with four spaces after a
 blank line is shown as you typed it, marks and all.
+
+Lines with no blank line between them run together into one paragraph. To start a
+new line without a new paragraph, as in a postal address, end the line before it
+with a backslash: `\`.
+
+Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. Leave a
+blank line above a row of dashes, or the text above it becomes a heading. To show
+a mark such as `*` itself, put a backslash before it: `\*`.
 
 Registry adds three things of its own: [values](#values), [forms](#forms) and
 [platform web components](#platform-web-components).
@@ -212,14 +220,18 @@ select size choices=[small large] default=small label="T-shirt size"
 - Write a number in digits, such as `5` or `-1.5`, with no more than 15 of them.
   Every digit you type counts, zeros too.
 - Write a day as year, month and day: `2026-05-01`.
-- Write a time with 24 hours: `15:30`, not 3:30 pm.
+- Write a time with 24 hours and two digits for the hour: `15:30`, not 3:30 pm,
+  and `09:30`, not 9:30.
 - Write a day and a time with a `T` between them: `2026-05-01T15:30`.
 
 The default cannot be below the `min` or above the `max`. If you give a number a
 `step`, choose a default that fits it. With `min=0 step=5`, 10 fits and 7 does
 not. Registry does not warn you, but a browser may then refuse to send the form.
 
-A slider always needs its `min` and `max`. Its step is 1 if you leave it out.
+A slider always needs its `min` and `max`. Its step is 1 if you leave it out, so
+give a smaller `step` if its `min` and `max` are less than 1 apart.
+
+A default cannot be longer than the `maxlength`.
 
 #### Choices
 
@@ -261,6 +273,11 @@ options.
 - **Each option** goes on its own line: its name, a space, then its value. The
   value is the rest of the line.
 
+Some options take only one kind of value: a number in digits, `yes` or `no`, one
+word from a list, or a short name. A short name is how Registry refers to one of
+your own things, such as a location. It has no spaces or capitals: `main-hall`,
+not `Main Hall`.
+
 An option needs no quotes. You can put quotes around the whole value, straight
 ones as in a form, but they are not shown, so `location "main-hall"` means the same as
 `location main-hall`. If you want people to see quotes around the whole value,
@@ -290,7 +307,8 @@ own options. A platform web component cannot go inside a form.
 ```
 
 Put the words people see in square brackets. Put the address straight after them
-in round brackets, with no space between the two.
+in round brackets, with no space between the two. A web address on its own is not
+a link.
 
 | To lead to | Start the address with |
 |---|---|
@@ -327,7 +345,7 @@ To show HTML or any other marks as you typed them, put them between backticks,
 or in a block with no name:
 
 ````markdown
-To open the side door, type `*555*` on the keypad.
+Write this on the label: `<child's name>, <class>`.
 
 ```
 Monday      3:30 to 5:00
@@ -556,6 +574,20 @@ multiple-choice-question swim "Can your child swim?" [yes no]
 To let people choose one answer, use a `button-group` or a `select`.
 Code: `unsupported`.
 
+**A kind of field that does not exist**
+
+> There is no kind of field called "text-imput": did you mean text-input?
+
+<!-- error: field -->
+````markdown
+``` form contact "Send"
+text-imput name "Your name"
+```
+````
+
+Correct the first word of the line. A form holds only fields, so put any other
+text above or below the block. Code: `field`.
+
 **A list the page does not have**
 
 > There is no list called `@location`. Did you mean `@locations`?
@@ -708,11 +740,11 @@ The page does not work without it. Put it back. Code: `missing_component`.
 
 #### When there is too much
 
-| The mistake | What to do | Code |
+| The message starts with | What to do | Code |
 |---|---|---|
-| The page is too long | Shorten it, or make two pages of it | `too_long` |
-| Too many quotations, lists or other marks inside each other | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
-| The page has more mistakes than Registry lists | Fix those in the list, then check the page again | `too_many` |
+| `This page is too long to read` | Shorten it, or make two pages of it | `too_long` |
+| `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
+| `This page has more mistakes than the 100 told here` | Fix those in the list, then check the page again | `too_many` |
 
 ## For developers
 
@@ -748,7 +780,8 @@ they are called wrongly: `parse` without a string, `check` without a document or
 with a contract that is not valid.
 
 **Show a page only when `check` returns no errors.** The tree of a page with
-errors lacks whatever was refused. A page that is too long has an empty tree.
+errors is not safe to show: some of what was refused is left out, and some is
+kept as text or in part. A page that is too long has an empty tree.
 
 ### An error
 
@@ -760,7 +793,7 @@ errors lacks whatever was refused. A page that is too long has an empty tree.
 |---|---|
 | `line` | The line of the mistake, from 1 |
 | `code` | One of the codes in [How to fix a mistake](#how-to-fix-a-mistake) |
-| `message` | One sentence for the admin. It quotes 60 characters at most of anything that was typed |
+| `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
 | `lost` | Only when something could not be put in the tree: `form`, `component` or `field` |
@@ -804,8 +837,9 @@ The parser copies only these types out of CommonMark's tree. Anything else is an
 error with the code `unsupported`, so a new version of CommonMark cannot bring
 something new into a page.
 
-Text in the tree is plain characters, and may hold `<`, `&` and quotation marks.
-**Escape it when you write HTML.**
+Everything that was typed is in the tree as plain characters: text, labels,
+addresses and titles. Any of it may hold `<`, `&` and quotation marks. **Escape
+all of it when you write HTML, in attributes too.**
 
 A `title` is the text in quotes that Markdown allows after an address, as in
 `(/classes "Spring classes")`. It cannot hold a `{{value}}`.
@@ -867,7 +901,7 @@ The types of an option:
 | `number` | Digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
-| `record` | The short name of a record: small letters, digits, hyphens and underscores. Whether the record exists is not checked |
+| `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. Whether the record exists is not checked |
 
 A key that a contract does not take makes `check` die, so a misspelling there is
 found at once.
@@ -928,7 +962,8 @@ Both give the same tree as a `form` block, and the same rules hold. In JSON:
 - Text cannot hold a line break (`\n` or `\r`), because the field in the browser
   has one line and would send it back changed. `help` and the default of a
   `textarea` can.
-- A number keeps the digits it was written with, and has 15 at most.
+- A number keeps the digits it was written with, except that `1e3` is written out
+  as `1000`. It has 15 digits at most.
 - A mistake in a field is given the line where the block starts, and its message
   names the field. If the JSON itself cannot be read, the error has the line where
   reading stopped.
@@ -944,7 +979,7 @@ take its `form`, `text-input`, `button-group`, `select`, `select-multi` and
 | Has charts, quizzes and questions | Refuses them, with the code `unsupported` |
 | A field may stand alone | A field must be in a form, because nothing else would send its answer |
 | An id may be left out | A field must have an id, because it names the answer |
-| Has no place for a label on some kinds | Every field must have a label |
+| Its short form has no place for a label on some kinds | Every field must have a label |
 | One word of text may go without quotes | A label, placeholder, text default or button in its place must have them |
 | Skips a field it cannot read | Reports it as an error |
 | Draws the form with a script | The server will write ordinary HTML fields, so a form will work without JavaScript |
@@ -955,8 +990,9 @@ our additions.
 ### For whoever writes contracts and pages next
 
 - **A component that has fields brings its own form and button.** A component
-  cannot sit inside a form block. Leave the fields it supplies out of the
-  contract, or `check` will ask the page for them.
+  cannot sit inside a form block. Leave the form and fields it supplies out
+  of the contract's `forms`: `check` does not see them, so it would report a
+  required one as missing.
 - **A field's id cannot hold brackets.** A step that reads names such as
   `location_configs[1][capacity]` needs a component that writes those fields, or
   must change to flat names.
