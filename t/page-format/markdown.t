@@ -151,4 +151,44 @@ subtest 'values' => sub {
     is_deeply errors(qq{Fine\n\n![us](wheel "{{a}} and {{b}}")}), ['3 value'], 'nor can the title of an image';
 };
 
+subtest 'raw HTML is refused' => sub {
+    for my $case (
+        [ '<b>x</b>',            'b' ],
+        [ 'a <B class="c">x',    'b' ],
+        [ '</b>',                'b' ],
+        [ 'a </b> c',            'b' ],
+        [ '<script>',            'script' ],
+        [ "<div\nid=x>\ny",      'div' ],
+        [ '<program-list>',      'program-list' ],
+        [ '![a <i>photo</i>](wheel)', 'i' ],
+        [ '<!-- x -->',          undef ],
+        [ 'a <!-- x --> b',      undef ],
+        [ '<?php',               undef ],
+        [ '<!DOCTYPE html>',     undef ],
+        [ '<![CDATA[x]]>',       undef ],
+        )
+    {
+        my ( $html, $tag ) = @$case;
+        my $page = parse("Fine\n\n$html\n");
+        is_deeply [ map { [ @$_{qw(line code tag)} ] } @{ $page->errors } ], [ [ 3, 'html', $tag ] ], "$html is one error";
+        is exists $page->errors->[0]{tag}, defined $tag, '... with a tag only when it is an element';
+        is_deeply [ grep { ( $_->{text} // '' ) =~ /[<>]/ || $_->{type} =~ /html/ } all_nodes($page) ], [], '... and is not in the tree';
+    }
+
+    is_deeply errors("<b>a</b> <b>c</b>"), [ '1 html', '1 html' ], 'each opening tag is an error';
+    is_deeply errors("<div>\n<p>\n\nHi\n\n</p>\n</div>\n"), [ '1 html', '6 html' ],
+        'closing tags on their own lines, of which one was not reported yet';
+    is_deeply errors("<div>\n\n<div>\n\nHi\n\n</div>\n</div>\n"), [ '1 html', '3 html' ], 'and when all were reported';
+    is_deeply errors("<div>\n\nHi\n\n</div><script>x</script>\n"), [ '1 html', '5 html' ],
+        'a closing tag does not hide the HTML after it';
+    is_deeply errors("<div>\n\nHi\n\n</div>\nlost words\n"), [ '1 html', '5 html' ], 'nor words that are left out with it';
+
+    for my $code ( '`<b>x</b>`', "```\n<b>x</b>\n```" ) {
+        my $page = parse($code);
+        is_deeply [ map { $_->{text} =~ s/\n\z//r } $page->nodes('code'), $page->nodes('code_block') ], ['<b>x</b>'],
+            'HTML in code is text';
+        is_deeply $page->errors, [], '... and no error';
+    }
+};
+
 done_testing;

@@ -29,11 +29,30 @@ my %FIELDS = (
     image => sub ($from) { return ( photo => $from->get_url, title => $from->get_title ) },
 );
 
+# An element's name, as CommonMark reads one.
+my $TAG = qr/[a-z][a-z0-9-]*/i;
+
+# The error for a piece of HTML, or nothing when it is only closing tags whose
+# elements were already reported on this page. %$reported collects those.
+my sub _html_errors ( $html, $line, $reported ) {
+    return if $html =~ m{\A(?:\s*</$TAG\s*>)+\s*\z} && !grep { !$reported->{ lc $_ } } $html =~ m{</($TAG)}g;
+
+    my ($tag) = $html =~ m{\A\s*</?($TAG)};
+    $reported->{ lc $tag } = 1 if defined $tag;
+    return {
+        line    => $line,
+        code    => 'html',
+        message => 'A page cannot hold HTML: take it out, and write what you need in Markdown.',
+        ( defined $tag ? ( tag => lc $tag ) : () ),
+    };
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
 
     my ( $tree, @open, @errors );
+    my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
     my $text = '';    # text not yet looked through for values
 
@@ -62,9 +81,23 @@ sub parse ( $class, $source ) {
         }
 
         $line = $from->get_start_line if $has_lines_of_text;
-        my $node = { type => $type, line => $line // $from->get_start_line, $FIELDS{$type}->($from) };
+        my $at = $line // $from->get_start_line;
+
+        if ( $type eq 'html_block' || $type eq 'html_inline' ) {
+            push @errors, _html_errors( $from->get_literal, $at, \%reported );
+            next;
+        }
+
+        # Nothing CommonMark reads today comes here: this keeps out what a later version may add.
+        my $fields = $FIELDS{$type};
+        if ( !$fields ) {
+            push @errors, { line => $at, code => 'unsupported', message => 'A page cannot hold what is written here: write it another way.' };
+            next;
+        }
+
+        my $node = { type => $type, line => $at, $fields->($from) };
         push @{ $open[-1]{children} }, $node if @open;
-        push @errors, { line => $node->{line}, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' }
+        push @errors, { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' }
             if ( $node->{title} // '' ) =~ /\{\{/;
         if ( $HOLDS_OTHERS{$type} ) {
             $node->{children} = [];
