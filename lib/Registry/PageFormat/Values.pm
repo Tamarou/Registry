@@ -4,6 +4,8 @@ use 5.42.0;
 
 package Registry::PageFormat::Values;
 
+use Registry::PageFormat::Kinds qw(cut);
+
 my $NAME = qr/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/;
 
 # read($text, $line) -> (\@parts, \@errors). The parts are text and value
@@ -33,7 +35,7 @@ sub read ( $class, $text, $line ) {
             line    => $line,
             code    => 'value',
             message => $closed
-            ? "$piece is not the name of a value: a name holds only small letters, numbers, underscores and dots, as in {{tenant.name}}."
+            ? cut($piece) . ' is not the name of a value: a name holds only small letters, numbers, underscores and dots, as in {{tenant.name}}.'
             : 'This {{ has no }} after it: write a value as {{tenant.name}}.',
         };
     }

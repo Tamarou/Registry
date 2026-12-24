@@ -3,6 +3,7 @@
 use 5.42.0;
 use utf8;
 use Test::More;
+use Time::HiRes qw(clock);
 use Registry::PageFormat;
 
 binmode $_, ':encoding(UTF-8)'
@@ -112,6 +113,109 @@ subtest 'values' => sub {
     is_deeply errors_of($page), [ '2 value', '3 value' ], 'a wrong name is one error, on its line';
     is component_of($page)->{heading}[0]{text}, 'At {{Tenant}}', '... and stays in the heading as typed';
     is_deeply [ map { $_->{text} } @{ component_of($page)->{options} } ], [ 'Hi {{Tenant}}', 'name' ], '... and in the option';
+};
+
+subtest 'mistakes' => sub {
+    my $name_it = qr/small letters, digits and hyphens/;
+    for my $case (
+
+        # Line 4 of the page, what its message must say, and the option that is read from it, if any.
+        [ '# Again',                     qr/one heading/ ],
+        [ '# Again {{Tenant}}',          qr/one heading/ ],
+        [ '#Again',                      qr/"# Open for registration"/ ],
+        [ '## Again',                    qr/"# Open for registration"/ ],
+        [ '#',                           qr/"# Open for registration"/ ],
+        [ "# \x{200b}",                  qr/"# Open for registration"/ ],
+        [ 'sort day',                    qr/"sort" is here twice/ ],
+        [ 'sort {{Tenant}}',             qr/"sort" is here twice/ ],
+        [ 'location',                    qr/after "location"/,                    'location ' ],
+        [ "location \x{200b}",           qr/after "location"/,                    'location ' ],
+        [ 'location:',                   qr/after "location"/,                    'location ' ],
+        [ 'location=',                   qr/after "location"/,                    'location ' ],
+        [ 'location: main-studio',       qr/as in "location main-studio"/,        'location main-studio' ],
+        [ 'location=main-studio',        qr/as in "location main-studio"/,        'location main-studio' ],
+        [ 'location = main-studio',      qr/as in "location main-studio"/,        'location main-studio' ],
+        [ 'location :main-studio',       qr/as in "location main-studio"/,        'location main-studio' ],
+        [ 'Location main-studio',        qr/as in "location main-studio"/,        'location main-studio' ],
+        [ 'max_days 5',                  qr/as in "max-days 5"/,                  'max-days 5' ],
+        [ "loca\x{ad}tion main-studio",  qr/cannot be seen: delete "location"/,   'location main-studio' ],
+        [ '- location main-studio',      $name_it ],
+        [ '"location" main-studio',      $name_it ],
+        [ '2nd main-studio',             $name_it ],
+        [ '= main-studio',               $name_it ],
+        [ "caf\x{e9} main-studio",       $name_it ],
+        [ '{{tenant.name}} main-studio', $name_it ],
+        )
+    {
+        my ( $line, $message, $read ) = @$case;
+        my $shown = $line =~ s/\P{ASCII}/?/gr;
+        my $page  = page_of( '# Open', 'sort name', $line );
+        is_deeply errors_of($page), ['4 component'], "$shown is one error, on its line";
+        like $page->errors->[0]{message}, $message, '... that says what to do';
+        ok !exists $page->errors->[0]{lost}, '... and does not lose the block';
+        is_deeply [ sort map {"$_->{name} $_->{text}"} @{ component_of($page)->{options} } ], [ $read // (), 'sort name' ],
+            '... while the options are read';
+        is component_of($page)->{heading}[0]{text}, 'Open', '... and the heading';
+    }
+    is_deeply component_of( page_of('location') )->{options}, [ { line => 2, name => 'location', text => '', parts => [] } ],
+        'an option with no value stays, and is empty';
+    is component_of( page_of( '#Open', '# Late' ) )->{heading}[0]{text}, 'Late', 'a heading typed wrongly is not the first of two';
+
+    for my $rest ( '# Open', 'location main', '"Open"', '{{a}}' ) {
+        my $page = parse("Hi\n\n``` program-list $rest\nsort name\n```\n");
+        is_deeply errors_of($page), ['3 component'], "$rest after the name is one error, on the opening line";
+        like $page->errors->[0]{message}, qr/below/, '... that says where it goes';
+        ok !exists $page->errors->[0]{lost}, '... and does not lose the block';
+        is component_of($page)->{options}[0]{text}, 'name', '... whose options are read';
+    }
+
+    for my $name ( qw(Program-list program_list program- 1list program--list -list program-list: Form {{a}}), "program\x{200b}-list", 'Program list' ) {
+        my $page  = parse("Hi\n\n``` $name\n#Open\nlocation\n```\n\n{{Tenant}}\n");
+        my $shown = $name =~ s/\P{ASCII}/?/gr;
+        is_deeply errors_of($page), [ '3 component', '8 value' ], "a block named $shown is one error, on its opening line";
+        is $page->errors->[0]{lost}, 'component', '... that says a component is lost';
+        is_deeply [ map { $page->nodes($_) } qw(component code_block) ], [], '... and gives no component';
+    }
+    like parse("``` program_list\n```\n")->errors->[0]{message},         qr/as in program-list/,               'the message shows such a name';
+    like parse("``` program\x{200b}-list\n```\n")->errors->[0]{message}, qr/cannot be seen: delete "program-list"/, '... or what is hidden in it';
+};
+
+# What was typed is cut in a message, and the time to read a page grows with
+# its length, not with its square.
+subtest 'long lines and many lines' => sub {
+    my $long = 'abcdefghij' x 20;
+    for my $line ( "sort a\nsort $long\n$long a\n$long a", "$long=a", "$long: $long", "Sort $long", $long, "$long\x{200b} a", "text {{$long A}}", "# {{$long A}}" ) {
+        my @messages = map { $_->{message} } @{ page_of($line)->errors };
+        ok @messages > 0, substr( $line, 0, 20 ) =~ s/\n/, /gr . ' is an error';
+        unlike "@messages", qr/[a-j]{61}/, '... that quotes 60 characters at most';
+    }
+    unlike parse("``` $long $long\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, 'and so on the opening line';
+    unlike parse("``` $long\x{200b}\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, '... and for its name';
+
+    my $slowest = 0;
+    my $read_in_time = sub ( $what, $source ) {
+        my $from = clock();
+        my $page = parse( substr $source, 0, 102_390 );
+        $page->nodes('value');
+        my $time = clock() - $from;
+        $slowest = $time if $time > $slowest;
+        cmp_ok $time, '<', 3, "$what is read in time";
+        my $size = length join '', map { $_->{message} } @{ $page->errors };
+        cmp_ok $size, '<', 60 * 102_400, '... with short messages';
+    };
+    for my $piece ( ' ', "\x{2019} ", 'a', 'a ', '#', '# ', '=', ':', 'a:', '_', '{{', '{{a}}', '{{A}}', "\x{200b}", "\x{200b} " ) {
+        my $shown = $piece =~ s/\P{ASCII}/?/gr;
+        my $fill  = $piece x ( 100_000 / length $piece );
+        $read_in_time->( "a line of '$shown'",     "``` a\n${fill}x\n```\n" );
+        $read_in_time->( "a value of '$shown'",    "``` a\ntext x${fill}x\n```\n" );
+        $read_in_time->( "a heading of '$shown'",  "``` a\n# x${fill}x\n```\n" );
+        $read_in_time->( "a name of '$shown'",     "``` a$fill\n```\n" );
+        $read_in_time->( "what follows as '$shown'", "``` a x$fill\n```\n" );
+    }
+    $read_in_time->( 'many options', "``` a\n" . join( '', map {"o$_ {{a}}\n"} 1 .. 7_000 ) . "```\n" );
+    $read_in_time->( "many lines of '$_'", "``` a\n" . "$_\n" x ( 100_000 / ( 1 + length ) ) . "```\n" ) for 'a', 'a b', '#', '# a', 'A:b', '{{a}}', '';
+    $read_in_time->( 'many components', "``` a\n# {{a}}\n```\n" x 5_900 );
+    note sprintf 'the slowest took %.2f s', $slowest;
 };
 
 done_testing;
