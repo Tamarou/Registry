@@ -47,7 +47,11 @@ class Registry::PageFormat::Line {
         return problem($line) unless $$line =~ /\G"/gc;
         return ( undef, $MESSAGE{open_text} )
             unless $$line =~ /\G([^"\\]*+(?:\\.[^"\\]*+)*+)"/gcs;
-        return { is => 'string', text => $1 =~ s/\\(["\\])/$1/gr };
+
+        # A copy, because s///r on $1 itself, with $1 in the replacement, can
+        # overwrite the text it is reading.
+        my $string = $1;
+        return { is => 'string', text => $string =~ s/\\(["\\])/$1/gr };
     }
 
     # The rest of a list, after its [.

@@ -170,4 +170,26 @@ subtest 'lines that cannot' => sub {
     }
 };
 
+# Each line is read after another one, because what was read must not be
+# spoilt by, or spoil, the line before it.
+subtest 'lines read one after another' => sub {
+    my @table = (
+        [ '"Director’s C:\\\\ “best”"', 'Director’s C:\\ “best”' ],
+        [ '"“best” C:\\\\"',            '“best” C:\\' ],
+        [ '"say \"hi\" to us"',         'say "hi" to us' ],
+        [ '"C:\\\\ is a disk"',         'C:\\ is a disk' ],
+    );
+    for my $row ( @table, @table ) {
+        my ( $line, $text ) = @$row;
+        my ($parts) = Registry::PageFormat::Line->read($line);
+        is( $parts->[0]{text}, $text, "<$line>" );
+    }
+
+    for my $line ( 'label="Director’s C:\\\\ “best”", required=yes', 'label="“best” C:\\\\", required=yes' ) {
+        my ( $parts, $message ) = eval { Registry::PageFormat::Line->read($line) };
+        is( $@, '', "<$line> does not die" );
+        like( $message, qr/no comma/, "<$line> says what to do" );
+    }
+};
+
 done_testing;
