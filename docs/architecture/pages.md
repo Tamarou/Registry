@@ -895,9 +895,9 @@ Everything that was typed is in the tree as plain characters: text, labels,
 addresses and titles. Any of it may hold `<`, `&` and quotation marks. **Escape
 all of it when you write HTML, in attributes too.**
 
-`tight` is 1 when no blank line stands between the items of a list: write the
-paragraphs in such a list without `<p>`. A `softbreak` is a line break in the
-source, shown as a space. A `linebreak` is one that people see. A `url` starts
+`tight` is 1 when no blank line stands between the items of a list, or between the
+parts of one item: write the paragraphs in such a list without `<p>`. A
+`softbreak` is a line break in the source, shown as a space. A `linebreak` is one that people see. A `url` starts
 with `https:`, `http:`, `mailto:` or `tel:`, in capitals or not, or is an address
 on this site. That one may lack its `/`, as in `classes`, `#top` or `example.com`.
 
@@ -1002,7 +1002,8 @@ tell authors to quote all text, because that is always right.
 ### Forms in JSON
 
 Markdown UI's own block name, `markdown-ui-widget`, is accepted, so that a form
-copied from its tools can be used. It holds a form in JSON:
+copied from its tools can be used. It holds a form in JSON, which a `form` block
+does not take:
 
 ````markdown
 ``` markdown-ui-widget
@@ -1094,6 +1095,6 @@ in this document and checks it.
 To add an example, put it in a fenced block marked `markdown`. A block of Perl
 is marked `perl` and is not tested. Any other mark makes the test fail.
 
-An example must have no mistakes under the contract in that test. To show a mistake, put
-`<!-- error: CODE -->` on the line above the block, and quote the message above
+An example must have no mistakes under the contract in that test.
+To show a mistake, put `<!-- error: CODE -->` on the line above the block, and quote the message above
 that. The test fails if the page gives any other code or message.

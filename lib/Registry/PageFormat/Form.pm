@@ -61,6 +61,7 @@ my %MESSAGE = (
     named    => 'Write nothing after the name of this block: start the form on the line below, as in form location "Continue".',
     no_form  => 'This block must hold a form: write a first line such as form location "Continue", and its fields below.',
     alone    => 'A field must stand in a form: write a line such as form contact "Send" above this one.',
+    json     => 'A form in JSON needs a block of its own kind: change this line to ``` markdown-ui-widget, with nothing after it.',
 );
 
 # A line in parts, as Line->read gives them, or undef and a message. This knows
@@ -414,6 +415,11 @@ my sub read_theirs ( $rest, $text, $line ) {
 sub read ( $class, %args ) {
     my ( $name, $rest, $text, $line ) = @args{qw(name rest text line)};
     return read_theirs( $rest, $text, $line ) if $name ne 'form';
+
+    # No line of the short form starts like this, so it is JSON pasted here.
+    return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] )
+        if $text =~ /\A\s*+(?:\{(?!\{)|\[\s*+\{)/;
+
     my ( $id, $submit, @wrong ) = read_opening($rest);
     return form_with( $line - 1, $id, $submit, [ fields_in( $text, $line ) ], @wrong );
 }

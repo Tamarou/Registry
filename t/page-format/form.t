@@ -465,6 +465,19 @@ subtest 'another block before this one is closed' => sub {
     }
 };
 
+subtest 'JSON in a block for the short form' => sub {
+    for my $json ( '{ "type": "form", "id": "a", "fields": [] }', "\n  {\n  \"id\": \"a\"\n}", '[{ "type": "text-input" }]' ) {
+        for my $opening ( 'form a "Go"', 'form' ) {
+            my $page = parse("Hi\n\n``` $opening\n$json\n```\n");
+            is_deeply errors_of($page), ['3 form'], "one error, on the opening line, for $opening and $json";
+            like $page->errors->[0]{message}, qr/``` markdown-ui-widget, with nothing after it/, '... that says which block takes JSON';
+            is $page->errors->[0]{lost}, 'form', '... and that a form is lost';
+        }
+    }
+    is_deeply errors_of( parse("``` markdown-ui-widget\n{ \"type\": \"form\", \"id\": \"a\", \"fields\": [] }\n```\n") ), [], 'and in that block it is right';
+    is_deeply errors_of( page_of($_) ), ['2 field'], "$_ is no JSON" for '{{tenant.name}}', '[red blue]';
+};
+
 subtest 'the opening line' => sub {
     for my $case (
         [ 'form location "Continue"',      'location', 'Continue' ],
