@@ -236,7 +236,7 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
   - A page that keeps its contract gives `[]`.
   - Each `unknown_*` error names the thing, its line, and the nearest known one within two letters, or no suggestion when none is near.
   - A field the contract does not list is `unknown_field`, "This step does not read `citty`, so the answer would be lost. Did you mean `city`?" A required one that is not in its form is `missing_field` on the form's line, also when it sits in another form on the page. A form the contract does not list is `unknown_form`. A required one the page lacks, even one with no fields, is `missing_form` on line 1. An optional one left out is fine.
-  - An option the component does not declare, a required one left out, and a value of the wrong type for each of the five types are `option` errors.
+  - An option the component does not declare, a required one left out, and a value of the wrong type for each of the other four types are `option` errors. `text` accepts anything.
   - A required component that is absent is `missing_component` on line 1.
   - HTML whose tag is a known component adds how to write it: "Write it as a block that starts with ` ``` program-list`."
   - With no contract key at all, a page using a value, a photo, a form and a component gives one error for each: what is not listed is not allowed.
