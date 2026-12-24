@@ -62,7 +62,7 @@ Every node is a plain hash with `type` and `line`. A type not listed here cannot
 
 A field is `{ line, kind, id, label, help, required, placeholder, default, min, max, step, maxlength, choices, list }`, holding only what its kind takes; `default` is a list for `select-multi`. A choice is `{ value, label }`. `list` is the name after `@`, given instead of `choices`. An option is `{ line, name, text, parts }`, where `parts` are `text` and `value` nodes.
 
-An error is `{ line, code, message }`, plus `tag` for refused HTML. Codes: `too_long too_deep html link image value unclosed form field component unsupported unknown_value unknown_list unknown_photo unknown_field missing_field unknown_component missing_component option too_many`.
+An error is `{ line, code, message }`, plus `tag` for refused HTML, and `to`, a last line, when only a range is known. CommonMark loses count inside a paragraph that has a link definition, or a code span, tag or link broken across lines. Such a paragraph covers more lines than its breaks explain, and every error in it then names the paragraph's first and last line. Codes: `too_long too_deep html link image value unclosed form field component unsupported unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many`.
 
 ---
 
@@ -75,7 +75,7 @@ An error is `{ line, code, message }`, plus `tag` for refused HTML. Codes: `too_
 **Interfaces:**
 - Produces: `CommonMark` 0.310100 in `local/`, and libcmark wherever Registry is built or run.
 
-**Before this merges:** the cloud environment's setup script needs `libcmark-dev`, or `carton install` fails there and no session can start. The orchestrator proposes that change to perigrin. It is not a worker's to make.
+The cloud environment's setup script already installs `libcmark-dev` (perigrin approved it, 2026-12-24).
 
 - [ ] **Step 1: Write the failing test** `t/page-format/library.t`:
 
@@ -110,9 +110,10 @@ is_deeply \@seen, [ [ 5, "a \x{e9}\n" ] ], 'a block inside a list inside a quote
   - Values: `Hello {{ tenant.name }}!` gives `text`, `value` named `tenant.name`, `text`. It also works in link text, headings and image descriptions. `` `{{tenant.name}}` `` stays code.
   - `{{}}`, `{{Tenant}}`, `{{a..b}}`, `{{<%= 1 %>}}` and an unmatched `{{` each give one `value` error on their line. A name matches `/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/`.
   - HTML: `<b>x</b>`, `<!-- x -->`, `<script>`, `<?php`, `<!DOCTYPE html>` and `<![CDATA[x]]>` each give an `html` error with its line, and a `tag` for elements. No node holds the HTML.
-  - Links: `/classes`, `classes`, `#top`, `?page=2`, `https://a.example`, `http://a.example`, `mailto:a@b.example` and `tel:+15550100` are accepted. `javascript:x`, `JaVaScRiPt:x`, `java&#115;cript:x`, `data:text/html,x`, `vbscript:x`, `file:///x`, `//evil.example`, `/\evil.example`, an empty address, and an address holding `{{` each give one `link` error. All are tried as inline, reference and `<...>` links.
+  - Links: `/classes`, `classes`, `#top`, `?page=2`, `https://a.example`, `http://a.example`, `mailto:a@b.example` and `tel:+15550100` are accepted. `javascript:x`, `JaVaScRiPt:x`, `java&#115;cript:x`, `data:text/html,x`, `vbscript:x`, `file:///x`, `//evil.example`, `/\evil.example`, an empty address, and an address holding `{{` each give one `link` error. Each is written as `[x](<address>)` and as `[x][r]` with `[r]: <address>`. The full addresses are tried as bare `<address>` as well.
   - Images: `![Children at the wheel](pottery-wheel)` gives `photo => 'pottery-wheel'`. No description, and an address not matching `/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/`, each give an `image` error.
   - Lines: with a mistake on lines 3, 9 and 14 of one page, inside a quote and a list as well, the errors name 3, 9 and 14.
+  - `[a]: /x`, `[b]: /y`, `text <b>` on three lines gives an error with `line` 1 and `to` 3. A code span broken over two lines before the `<b>`, and a link whose title is on its second line, each give 1 and 2. A heading underlined with `===` gives its own line and no `to`.
   - A block opened on line 4 and never closed gives one `unclosed` error on line 4 and no other error from inside it. One closed on the page's last line, with no newline after it, gives none.
   - The same page with `\n`, with `\r\n`, and with a leading `\x{feff}` gives the same tree. `\x{a0}` and a tab survive in text.
   - 102,401 characters gives one `too_long` error and an empty tree. 21 nested quotes give one `too_deep` error.
@@ -134,12 +135,12 @@ is_deeply \@seen, [ [ 5, "a \x{e9}\n" ] ], 'a block inside a list inside a quote
 - [ ] **Step 1: Write the failing test**, a table of line and result:
   - `text-input name "Full name" "" x` gives a word, a word, a string, an **empty string**, a word. The reference parser loses the empty one, which would move `x` into its place.
   - `"say \"hi\" \\ bye"` gives `say "hi" \ bye`.
-  - `[Docker "Redis Cache"]` and `["Docker", "Redis Cache"]` give the same items, with value and label equal. `[mon="Monday" tue=Tuesday]` gives values `mon` and `tue` with those labels. `[]` gives no items.
+  - `[Docker "Redis Cache"]` and `["Docker", "Redis Cache"]` give the same items, with value and label equal. `[mon="Monday" tue=Tuesday]` gives values `mon` and `tue` with those labels, and `full_until_cutoff`, `tenant-wide` and `7` work as values too. `[]` gives no items.
   - `@time_zones` gives a ref. `label="Time zone"`, `min=1`, `default=[a b]` and `help="a = b"` give pairs. `"a=b"` is a string.
   - These give a message: `"unclosed`, `[a "b`, `a]`, `[a [b]]`, `label=`, `@`, `"a"b`, and `“Name”` in curly quotes, whose message contains `straight quotes`.
   - Tabs, runs of spaces and `\x{a0}` between parts all separate them.
 - [ ] **Step 2:** Run it. Expected: FAIL.
-- [ ] **Step 3: Implement** `read` with one `\G.../gc` scanner. A key matches `/[a-z]+/`; a ref's name matches `/[a-z][a-z0-9_]*/`.
+- [ ] **Step 3: Implement** `read` with one `\G.../gc` scanner. A pair's key matches `/[a-z]+/`; a ref's name matches `/[a-z][a-z0-9_]*/`. In a list, a choice's value is any run without spaces, commas, quotes, brackets or `=`, and commas separate as spaces do.
 - [ ] **Step 4:** Run it. Expected: PASS. Commit.
 
 ### Task 4: Form blocks
@@ -175,10 +176,11 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
   - One bad line in the middle does not lose the fields around it, or their errors.
   - The form's own line: `form location "Continue"` gives id and submit. No id, an id already used on the page, and anything after the button text each give a `form` error. Submit is `Continue` when left out.
   - A form with no fields is accepted. One with 101 gives a `form` error, and a list with 201 choices a `field` error.
-- [ ] **Step 2: Write** `markdown-ui.t`. Save sections 3.4 and 5.1 to 5.6 of the specification as `spec-0.4.md`, with its address and version at the top. For each example of the form widgets, in short form and in JSON:
-  - it gives the same data whichever way it is written;
-  - the only errors are the ones the design expects: no label on `select`, `button-group` and `slider`, and a lone field outside a form, whose message says to put it in one.
-  - Every chart, quiz and question example gives one `unsupported` error, "Registry does not support charts, quizzes or questions."
+- [ ] **Step 2: Write** `markdown-ui.t`. Save sections 3.4 and 5.1 to 5.13 of the specification as `spec-0.4.md`, with its address and version at the top.
+  - Each form widget's example, copied into a form by the test, gives exactly the data written beside it. The only errors are for a missing label, on the short forms of `select`, `select-multi`, `button-group` and `slider`, and on the JSON fields that have none.
+  - Copied as it stands, an example that is not in a form gives one `form` error, whose message says to put it in one.
+  - Six pairs of our own, one for each widget and each with a label, give the same data in short form and in JSON.
+  - Every chart, quiz and question example, all of 5.7 to 5.13, gives one `unsupported` error, "Registry does not support charts, quizzes or questions."
   - Broken JSON gives one `form` error with the right line. The shapes in Review Focus 4 each give one error. An unknown JSON key is an error. JSON takes our keys, `required` as true or false, choices as strings or `{ "value", "label" }`, and `"choices": "@time_zones"`.
 - [ ] **Step 3:** Run both. Expected: FAIL.
 - [ ] **Step 4: Implement.** Turn JSON and the short form into one list of `{ line, kind, given }` first, then check that list in one place, so a rule cannot hold for one and not the other. A JSON field's line is its block's first line. A calendar day is checked by arithmetic, with no date module.
@@ -220,21 +222,23 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
 {   values     => [ 'tenant.name' ],
     lists      => [ 'time_zones' ],
     photos     => [ 'pottery-wheel' ],
-    fields     => { name => { required => 1 }, city => {} },
-    components => { 'program-list' => { options => { location => { type => 'record', required => 1 } } } },
-    must_have  => [ 'payment-form' ] }
+    forms      => { location => { name => { required => 1 }, city => {} } },
+    components => { 'program-list' => { options => { location => { type => 'record', required => 1 } } },
+                    'payment-form' => { required => 1 } } }
 ```
+
+  `forms` is by form id, because a browser sends one form at a time: a step that needs two fields together must find them in one form. A form or component marked `required`, and any form with a required field, must be on the page.
 
   Option types: `text`, `number`, `yes_no`, `one_of` (with `choices`) and `record`. Only `text` may hold a value.
 
 - [ ] **Step 1: Write the failing test:**
   - A page that keeps its contract gives `[]`.
   - Each `unknown_*` error names the thing, its line, and the nearest known one within two letters, or no suggestion when none is near.
-  - A field the contract does not list is `unknown_field`, "This step does not read `citty`, so the answer would be lost. Did you mean `city`?" A required one that is not in any form is `missing_field` on line 1. An optional one left out is fine.
+  - A field the contract does not list is `unknown_field`, "This step does not read `citty`, so the answer would be lost. Did you mean `city`?" A required one that is not in its form is `missing_field` on the form's line, also when it sits in another form on the page. A form the contract does not list is `unknown_form`. One it needs and the page lacks is `missing_form` on line 1. An optional one left out is fine.
   - An option the component does not declare, a required one left out, and a value of the wrong type for each of the five types are `option` errors.
-  - A `must_have` component that is absent is `missing_component` on line 1.
+  - A required component that is absent is `missing_component` on line 1.
   - HTML whose tag is a known component adds how to write it: "Write it as a block that starts with ` ``` program-list`."
-  - With no contract key at all, a page using a value, a list, a photo, a field and a component gives one error for each: what is not listed is not allowed.
+  - With no contract key at all, a page using a value, a photo, a form and a component gives one error for each: what is not listed is not allowed.
   - 150 mistakes give 100 errors in line order, then one `too_many`.
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement.** Nearness is edit distance, computed here; no new module.
@@ -250,7 +254,7 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
   - Every attack in the design's "Attack cases", placed in turn in a paragraph, a heading, link text, a link address, an image description, a form's button, a label, a choice, a JSON string, a component heading and an option. Each either gives an error or sits in the tree as text exactly as written, and no `link` in the tree has a refused address.
   - 102,400 characters of each of `[`, `![`, `*a_ `, `>`, `[a](b`, `<!--`, `` ` `` and `{{` parse in under two seconds each and do not die.
   - 3,000 pages, each a shipped example with random pieces cut, doubled or swapped, from a fixed seed: `parse` and `check` never die and never warn, and every error has a line within the page. A failure prints its seed.
-- [ ] **Step 2: Write** `examples.t`: both pages in the design's "What a page looks like", and every example in `docs/architecture/pages.md`, taken from the document itself, pass `check` with no errors under a contract written in the test.
+- [ ] **Step 2: Write** `examples.t`: both pages in the design's "What a page looks like", and every example in `docs/architecture/pages.md`, taken from the document itself, under a contract written in the test. An example passes with no errors, unless the line above it is `<!-- error: CODE -->`, when it gives exactly that code.
 - [ ] **Step 3: Write** `docs/architecture/pages.md`: the three additions to Markdown, the table of kinds of field, component blocks, every error code with an example that causes it, the contract, and how this differs from Markdown UI. Say that nothing uses the format yet.
 - [ ] **Step 4:** Run `carton exec prove -lr t/page-format`, then `carton exec prove -lr t/unit`. Expected: PASS with no warnings. Fix what fails in the module that owns it. Commit.
 

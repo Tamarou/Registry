@@ -182,8 +182,11 @@ Rules:
 - **A field that does not parse is an error naming its line.** Markdown UI
   silently drops it.
 - A field with no label is an error. Their short form has no place for one on
-  `select`, `button-group` and `slider`, which is why `label=` exists. A block
+  `select`, `select-multi`, `button-group` and `slider`, which is why `label=` exists. A block
   copied from their tools may need a label added.
+- **A field on its own, outside a form, is an error** that says to put it in one.
+  Their tools allow it, because a script reports each change. Ours has nowhere to
+  send the answer. (My call, 2026-12-24.)
 - The server fills in what the author must not control: where the form posts,
   its CSRF token, hidden values the step needs, and whatever the person already
   entered. A saved answer wins over a default.
