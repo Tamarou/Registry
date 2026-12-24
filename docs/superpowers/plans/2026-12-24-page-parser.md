@@ -62,7 +62,7 @@ Every node is a plain hash with `type` and `line`. A type not listed here cannot
 
 A field is `{ line, kind, id, label, help, required, placeholder, default, min, max, step, maxlength, choices, list }`, holding only what its kind takes; `default` is a list for `select-multi`. A choice is `{ value, label }`. `list` is the name after `@`, given instead of `choices`. An option is `{ line, name, text, parts }`, where `parts` are `text` and `value` nodes.
 
-An error is `{ line, code, message }`, plus `tag` for refused HTML, and `to`, a last line, when only a range is known. CommonMark loses count inside a paragraph that has a link definition, or a code span, tag or link broken across lines. Such a paragraph covers more lines than its breaks explain, and every error in it then names the paragraph's first and last line. Codes: `too_long too_deep html link image value unclosed form field component unsupported unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many`.
+An error is `{ line, code, message }`, plus `tag` for refused HTML, and `to`, a last line, when only a range is known. Inside a paragraph or heading, CommonMark's own line numbers are not used, because it loses count: a line is the paragraph's first plus the breaks passed so far. When the paragraph covers more lines than its breaks explain (a heading underlined with `===` or `---` always covers one more), every error in it names its first and last line. Codes: `too_long too_deep html link image value unclosed form field component unsupported unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many`.
 
 ---
 
@@ -111,15 +111,16 @@ is_deeply \@seen, [ [ 5, "a \x{e9}\n" ] ], 'a block inside a list inside a quote
   - `{{}}`, `{{Tenant}}`, `{{a..b}}`, `{{<%= 1 %>}}` and an unmatched `{{` each give one `value` error on their line. A name matches `/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/`.
   - HTML: `<b>x</b>`, `<!-- x -->`, `<script>`, `<?php`, `<!DOCTYPE html>` and `<![CDATA[x]]>` each give an `html` error with its line, and a `tag` for elements. No node holds the HTML.
   - Links: `/classes`, `classes`, `#top`, `?page=2`, `https://a.example`, `http://a.example`, `mailto:a@b.example` and `tel:+15550100` are accepted. `javascript:x`, `JaVaScRiPt:x`, `java&#115;cript:x`, `data:text/html,x`, `vbscript:x`, `file:///x`, `//evil.example`, `/\evil.example`, an empty address, and an address holding `{{` each give one `link` error. Each is written as `[x](<address>)` and as `[x][r]` with `[r]: <address>`. The full addresses are tried as bare `<address>` as well.
+  - `![Kids](my photo)`, `[x](/my page)` and `[Home]({{ tenant.url }})` are only text to CommonMark. Text holding `](` gives a `link` error that says an address cannot hold a space.
   - Images: `![Children at the wheel](pottery-wheel)` gives `photo => 'pottery-wheel'`. No description, and an address not matching `/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/`, each give an `image` error.
   - Lines: with a mistake on lines 3, 9 and 14 of one page, inside a quote and a list as well, the errors name 3, 9 and 14.
-  - `[a]: /x`, `[b]: /y`, `text <b>` on three lines gives an error with `line` 1 and `to` 3. A code span broken over two lines before the `<b>`, and a link whose title is on its second line, each give 1 and 2. A heading underlined with `===` gives its own line and no `to`.
+  - `[a]: /x`, `[b]: /y`, `text <b>` on three lines gives an error with `line` 1 and `to` 3. A code span broken over two lines before the `<b>`, and a link whose title is on its second line, each give 1 and 2. `a\` then `b <b>` gives 2 and no `to`. A heading underlined with `===` gives its own line and no `to`.
   - A block opened on line 4 and never closed gives one `unclosed` error on line 4 and no other error from inside it. One closed on the page's last line, with no newline after it, gives none.
   - The same page with `\n`, with `\r\n`, and with a leading `\x{feff}` gives the same tree. `\x{a0}` and a tab survive in text.
   - 102,401 characters gives one `too_long` error and an empty tree. 21 nested quotes give one `too_deep` error.
 - [ ] **Step 2: Write** `alone.t`: every file under `lib/Registry/PageFormat*` loads by itself, and afterwards `%INC` holds no `Registry/` file outside that tree, no `DBI.pm` and no `Mojolicious.pm`.
 - [ ] **Step 3:** Run both. Expected: FAIL, `Can't locate Registry/PageFormat.pm`.
-- [ ] **Step 4: Implement** `parse` and `Document`. Walk with CommonMark's iterator, not by recursion, so depth is counted before it can hurt. Join neighbouring `text` nodes before looking for `{{`. A `softbreak` reports line 0; give it the line of the text before it. Look at the scheme on `$node->get_url`, which CommonMark has already decoded, and refuse any address holding a backslash, a control character or a space.
+- [ ] **Step 4: Implement** `parse` and `Document`. Walk with CommonMark's iterator, not by recursion, so depth is counted before it can hurt. Join neighbouring `text` nodes before looking for `{{`. Look at the scheme on `$node->get_url`, which CommonMark has already decoded, and refuse any address holding a backslash, a control character or a space.
 - [ ] **Step 5:** Run both. Expected: PASS. Commit.
 
 ### Task 3: Reading one field line
@@ -222,19 +223,19 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
 {   values     => [ 'tenant.name' ],
     lists      => [ 'time_zones' ],
     photos     => [ 'pottery-wheel' ],
-    forms      => { location => { name => { required => 1 }, city => {} } },
+    forms      => { location => { required => 1, fields => { name => { required => 1 }, city => {} } } },
     components => { 'program-list' => { options => { location => { type => 'record', required => 1 } } },
                     'payment-form' => { required => 1 } } }
 ```
 
-  `forms` is by form id, because a browser sends one form at a time: a step that needs two fields together must find them in one form. A form or component marked `required`, and any form with a required field, must be on the page.
+  `forms` is by form id, because a browser sends one form at a time: a step that needs two fields together must find them in one form. A form or component marked `required` must be on the page. A form's required fields matter only when the form is there.
 
   Option types: `text`, `number`, `yes_no`, `one_of` (with `choices`) and `record`. Only `text` may hold a value.
 
 - [ ] **Step 1: Write the failing test:**
   - A page that keeps its contract gives `[]`.
   - Each `unknown_*` error names the thing, its line, and the nearest known one within two letters, or no suggestion when none is near.
-  - A field the contract does not list is `unknown_field`, "This step does not read `citty`, so the answer would be lost. Did you mean `city`?" A required one that is not in its form is `missing_field` on the form's line, also when it sits in another form on the page. A form the contract does not list is `unknown_form`. One it needs and the page lacks is `missing_form` on line 1. An optional one left out is fine.
+  - A field the contract does not list is `unknown_field`, "This step does not read `citty`, so the answer would be lost. Did you mean `city`?" A required one that is not in its form is `missing_field` on the form's line, also when it sits in another form on the page. A form the contract does not list is `unknown_form`. A required one the page lacks, even one with no fields, is `missing_form` on line 1. An optional one left out is fine.
   - An option the component does not declare, a required one left out, and a value of the wrong type for each of the five types are `option` errors.
   - A required component that is absent is `missing_component` on line 1.
   - HTML whose tag is a known component adds how to write it: "Write it as a block that starts with ` ``` program-list`."
@@ -254,8 +255,8 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
   - Every attack in the design's "Attack cases", placed in turn in a paragraph, a heading, link text, a link address, an image description, a form's button, a label, a choice, a JSON string, a component heading and an option. Each either gives an error or sits in the tree as text exactly as written, and no `link` in the tree has a refused address.
   - 102,400 characters of each of `[`, `![`, `*a_ `, `>`, `[a](b`, `<!--`, `` ` `` and `{{` parse in under two seconds each and do not die.
   - 3,000 pages, each a shipped example with random pieces cut, doubled or swapped, from a fixed seed: `parse` and `check` never die and never warn, and every error has a line within the page. A failure prints its seed.
-- [ ] **Step 2: Write** `examples.t`: both pages in the design's "What a page looks like", and every example in `docs/architecture/pages.md`, taken from the document itself, under a contract written in the test. An example passes with no errors, unless the line above it is `<!-- error: CODE -->`, when it gives exactly that code.
-- [ ] **Step 3: Write** `docs/architecture/pages.md`: the three additions to Markdown, the table of kinds of field, component blocks, every error code with an example that causes it, the contract, and how this differs from Markdown UI. Say that nothing uses the format yet.
+- [ ] **Step 2: Write** `examples.t`: both pages in the design's "What a page looks like", and every example in `docs/architecture/pages.md`, taken from the document itself, under contracts written in the test. An example passes with no errors, unless the line above it is `<!-- error: CODE -->`, when it gives exactly that code.
+- [ ] **Step 3: Write** `docs/architecture/pages.md`: the three additions to Markdown, the table of kinds of field, component blocks, every error code, with an example that causes it unless it takes more than a few lines (`too_long`, `too_deep` and `too_many` are tested elsewhere), the contract, and how this differs from Markdown UI. Say that nothing uses the format yet.
 - [ ] **Step 4:** Run `carton exec prove -lr t/page-format`, then `carton exec prove -lr t/unit`. Expected: PASS with no warnings. Fix what fails in the module that owns it. Commit.
 
 ## Not here
