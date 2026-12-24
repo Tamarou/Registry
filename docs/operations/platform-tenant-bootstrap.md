@@ -444,7 +444,7 @@ The header and cookie work only on the platform's own address: a host that names
 no tenant, or names `registry`. That is a platform base domain
 (`REGISTRY_BASE_DOMAINS`), `www.` or `registry.` and one, a custom domain of
 `registry`, or a host nobody has claimed, such as the service's own address at the
-hosting provider. The table in `docs/specs/custom-domains.md` lists every case. On a
+hosting provider. The table in `docs/specs/custom-domains.md` has the details. On a
 tenant's subdomain or custom domain they are ignored, unverified domains
 included, so a script on one tenant's page cannot ask for another.
 

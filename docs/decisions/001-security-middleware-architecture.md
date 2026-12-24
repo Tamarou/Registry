@@ -212,8 +212,8 @@ migration as a future task.
 ## Amendment, 2026-12-23
 
 Every script now comes from a file: under `public/js/`, Stripe's from
-`js.stripe.com`, or the job dashboard's own, which the app serves at
-`/platform/jobs`. No template holds an inline script, an event attribute, a
+`js.stripe.com`, or the job dashboard's own, which ships with Minion and which the
+app serves itself. No template holds an inline script, an event attribute, a
 `javascript:` address or an `hx-on`. So `'unsafe-inline'` is gone from
 `script-src`, and no nonce is needed: there is no inline script to give one to.
 

@@ -679,6 +679,15 @@ test.describe('forms that change as they are filled in', () => {
       await expect(page.locator('main dl ol li')).toHaveText(['landing', 'kept']);
     });
 
+    test('forms: a slug the browser restores is kept', async ({ page }) => {
+      await builderPage(page);
+      const slug = page.getByLabel('Workflow Slug:');
+      // As going Back does: the value is put back after the script has run, with no event.
+      await slug.evaluate((input) => { input.value = 'restored'; });
+      await page.getByLabel('Workflow Name:').fill('Our Winter Flow');
+      await expect(slug).toHaveValue('restored');
+    });
+
     test("rows: a removed row's index is never reused", async ({ page }) => {
       await builderPage(page);
       await addStep(page, 'one');
