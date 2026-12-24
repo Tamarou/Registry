@@ -62,8 +62,8 @@ Registry::DAO::Template->import_from_file( $dao, $_ )
         $run->next_step( $dao->db ),
         {
             users => [
-                { username => 'Alice', password => 'abc123' },
-                { username => 'Bob',   password => 'password' },
+                { username => 'Alice' },
+                { username => 'Bob' },
             ]
         }
     );

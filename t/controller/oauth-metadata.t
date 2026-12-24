@@ -85,17 +85,19 @@ subtest 'production mode names an https origin' => sub {
 my @encoded = ( '/%6Dcp', '/.well-known/%6Fauth-authorization-server', '/oauth/%72egister', '/%6Fauth/token' );
 
 subtest 'as-tenant cannot move a connector path, however it is spelled' => sub {
+    # On the platform's own address, the only one where as-tenant works at all:
+    # on a tenant's host these would hold without the connector rule.
     my $user = $other->{admin};
     my $tenant_at = sub ( $path, %opt ) {
         my $c = $t->app->build_controller;
         $c->req->url->parse($path);
-        $c->req->headers->host('sacp.localhost');
+        $c->req->headers->host('localhost');
         $c->req->headers->header( 'X-As-Tenant' => 'othertenant' );
         $c->session( user_id => $user->id );
         return $c->tenant;
     };
     is $tenant_at->('/admin/dashboard'), 'othertenant', 'positive control: a member acts as the other tenant elsewhere';
-    is $tenant_at->($_), 'sacp', "stays at the host's tenant: $_" for '/mcp', '/oauth/register', '/.well-known/oauth-authorization-server', @encoded;
+    is $tenant_at->($_), 'registry', "stays at the host's tenant: $_" for '/mcp', '/oauth/authorize', '/oauth/register', '/.well-known/oauth-authorization-server', @encoded;
 };
 
 subtest 'as-tenant cookie cannot move the metadata to another tenant' => sub {

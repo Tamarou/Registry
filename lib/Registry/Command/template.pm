@@ -72,18 +72,15 @@ class Registry::Command::template :isa(Mojolicious::Command) {
     method load ($schema = 'registry', @names) {
         my $dao = $self->app->dao($schema);
         my $dir = $self->app->home->child('templates');
-        my @files;
-        if (@names) {
-            # Every name is checked before any row is written.
-            for my $name (@names) {
-                die "not a template name: $name\n" unless $name =~ m{\A[\w-]+(?:/[\w-]+)*\z};
-                my $file = $dir->child("$name.html.ep");
-                die "no template file for $name\n" unless -f $file;
-                push @files, $file;
-            }
-        }
-        else {
-            @files = $dir->list_tree->grep(qr/\.html\.ep$/)->each;
+        my @shipped = $dir->list_tree->grep(qr/\.html\.ep$/)->each;
+        my @files   = @names ? () : @shipped;
+
+        # Every name is checked before any row is written.
+        for my $name (@names) {
+            die "not a template name: $name\n" unless $name =~ m{\A[\w-]+(?:/[\w-]+)*\z};
+            my $file = $dir->child("$name.html.ep");
+            die "no template file for $name\n" unless -f $file;
+            push @files, $file;
         }
 
         for my $file (@files) {
@@ -95,6 +92,15 @@ class Registry::Command::template :isa(Mojolicious::Command) {
         if ( $schema eq 'registry' ) {
             my $moved = Registry::DAO::Template->refresh_tenant_copies( $dao->db );
             say "Refreshed $moved tenant template copies";
+
+            # Name each row this import did not bring up to date. Every file counts
+            # as shipped, whichever templates the import was asked for.
+            my %shipped = map { $_->to_rel($dir) =~ s/\.html\.ep$//r => 1 } @shipped;
+            for my $row ( Registry::DAO::Template->edited_rows( $dao->db, \%shipped ) ) {
+                say "edited template: $row->{schema} $row->{name}",
+                  $row->{inline_script} ? ' (has an inline script)' : '',
+                  $row->{no_file}       ? ' (no template file)'     : '';
+            }
         }
         return;
     }

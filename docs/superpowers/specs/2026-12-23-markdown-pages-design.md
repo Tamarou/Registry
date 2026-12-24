@@ -657,8 +657,9 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 
 ## Order
 
-1. **Browser protection,** the two existing components, and the page check that
-   covers every renderer. Useful on its own.
+1. **Browser protection,** fixing `workflow-progress` and removing the unused
+   `form-builder`, and the page check that covers every renderer. Useful on its
+   own.
 2. **The parser and checker,** with no database or web code in them, so they
    could become a CPAN module later.
 3. **Rendering, contracts and storage,** proven on two pages: the location form

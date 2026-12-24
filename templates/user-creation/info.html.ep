@@ -3,19 +3,20 @@
 
 <article class="form-container">
     <header class="form-header">
-        <h1>Add New User</h1>
+        <h1>Add a user</h1>
         <p>Enter the details for the new user account.</p>
     </header>
 
     <form action="<%= $action %>" method="post" class="registry-form">
         <div class="form-group">
-            <label for="username">Username</label>
-            <input type="text" name="username" id="username" placeholder="Enter username" required />
+            <label for="name">Name</label>
+            <input type="text" name="name" id="name" required />
         </div>
 
         <div class="form-group">
-            <label for="password">Password</label>
-            <input type="password" name="password" id="password" placeholder="Enter password" required />
+            <label for="email">Email address</label>
+            <input type="email" name="email" id="email" required />
+            <small>They sign in with a link sent to this address.</small>
         </div>
 
         %# Without this the form could only ever make parents, whatever the
@@ -39,7 +40,7 @@
         </div>
 
         <div class="form-actions">
-            <button type="submit" class="btn btn-primary">Create User</button>
+            <button type="submit" class="btn btn-primary">Continue</button>
         </div>
     </form>
 </article>

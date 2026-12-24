@@ -30,7 +30,7 @@ my $t = Test::Registry::Mojo->new('Registry');
 sub make_user ( $username, $type ) {
     my $user = $dao->create( User => {
         username => $username, name => ucfirst $username,
-        email => "$username\@test.local", user_type => $type, password => 'x',
+        email => "$username\@test.local", user_type => $type,
     } );
     join_tenant( $dao, $user );
     return $user;

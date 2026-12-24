@@ -32,7 +32,7 @@ import_all_workflows($dao);
 sub person ( $username, $role ) {
     my $user = Registry::DAO::User->create( $db, {
         username => $username, name => "\u$username", user_type => $role,
-        email => "$username\@staff-prices.test", password => 'x' } );
+        email => "$username\@staff-prices.test" } );
     join_tenant( $dao, $user, $role );
     return $user;
 }

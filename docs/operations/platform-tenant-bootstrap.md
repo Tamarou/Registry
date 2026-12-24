@@ -261,6 +261,29 @@ templates into that tenant. Do not run a bare `./registry template import
 <tenant>` for this: it imports every file and overwrites each of the tenant's
 unstamped copies that differs from its file, edits included.
 
+Step 3 then prints one `edited template:` line for each stored row that a
+deploy will not update, in `registry` or in a tenant. The row was edited, has
+no import stamp, or has no template file any more:
+
+```
+edited template: example_tenant location-management/list-or-create
+edited template: example_tenant tenant-signup/users (has an inline script)
+edited template: example_tenant old-workflow/old-step (no template file)
+```
+
+No such line means every stored row is up to date. A line can end with either
+mark, or both:
+
+- `(has an inline script)`: the row's text holds a script, an event attribute
+  such as `onclick`, or something else that the page policy stops. That part of
+  the page does not work now, and the page shows no error. Carry the row over by
+  hand at once: put the
+  template file's current text in the row, with the tenant's own changes made
+  again and no inline script.
+- `(no template file)`: `templates/` no longer has a file of that name, so
+  nothing will ever update the row. Confirm that nothing renders it (no
+  workflow step or page names it), then leave it or delete it.
+
 The boot log shows the outcome:
 
 ```
@@ -405,7 +428,7 @@ The operator right is the resource named `operator`. A tenant that holds it
 lets its admins:
 
 - act as another tenant (the `X-As-Tenant` header or the `as-tenant` cookie),
-  provided the requested tenant exists;
+  provided the requested tenant exists and the request is on the platform's own address (below);
 - use `/platform/jobs`, Minion's job dashboard;
 - read `/platform-revenue`, the cross-tenant revenue view, and `/platform-usage`,
   the metered uses per tenant (`/platform/revenue` and `/platform/usage`
@@ -416,6 +439,19 @@ a member of that tenant whose membership role is `admin`. `users.user_type` is
 never read. Code asks the data (`Registry::DAO::Tenant->holds` and
 `admin_of_holder`), never the platform's slug or id, so removing the platform's
 holding refuses everyone, platform admins included.
+
+The header and cookie work only on the platform's own address: a host that names
+no tenant, or names `registry`. That is a platform base domain
+(`REGISTRY_BASE_DOMAINS`), `www.` or `registry.` and one, a custom domain of
+`registry`, or a host nobody has claimed, such as the service's own address at the
+hosting provider. The table in `docs/specs/custom-domains.md` has the details. On a
+tenant's subdomain or custom domain they are ignored, unverified domains
+included, so a script on one tenant's page cannot ask for another.
+
+An operator who acts as a tenant with a canonical domain is redirected to that
+domain with a 301. Acting as a tenant stops applying there: the header and cookie
+are ignored, and the operator's session does not follow from the platform's
+address.
 
 Only `registry` holds it. `operator-right-entitlement` seeds it as the
 platform's $0 one-time offer to itself, with the `holder_is_offerer`

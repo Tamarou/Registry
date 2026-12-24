@@ -22,10 +22,10 @@ my $db = $dao->db;
 
 my $admin = $dao->create( User => {
     username => 'ses_admin', name => 'Ses Admin', user_type => 'admin',
-    email => 'ses_admin@test.local', password => 'x' } );
+    email => 'ses_admin@test.local' } );
 my $staff = $dao->create( User => {
     username => 'ses_staff', name => 'Ses Staff', user_type => 'staff',
-    email => 'ses_staff@test.local', password => 'x' } );
+    email => 'ses_staff@test.local' } );
 my $parent = $dao->create( User => {
     username => 'ses_parent', name => 'Ses Parent', user_type => 'parent',
     email => 'ses_parent@test.local' } );

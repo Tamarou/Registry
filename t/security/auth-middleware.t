@@ -31,7 +31,6 @@ my $admin_user = Test::Registry::Fixtures::create_user(
     $dao->db,
     {
         username  => 'testadmin',
-        password  => 'AdminPass123!',
         name      => 'Test Admin',
         email     => 'admin@test.example',
         user_type => 'admin',
@@ -42,7 +41,6 @@ my $staff_user = Test::Registry::Fixtures::create_user(
     $dao->db,
     {
         username  => 'teststaff',
-        password  => 'StaffPass123!',
         name      => 'Test Staff',
         email     => 'staff@test.example',
         user_type => 'staff',
@@ -53,7 +51,6 @@ my $parent_user = Test::Registry::Fixtures::create_user(
     $dao->db,
     {
         username  => 'testparent',
-        password  => 'ParentPass123!',
         name      => 'Test Parent',
         email     => 'parent@test.example',
         user_type => 'parent',

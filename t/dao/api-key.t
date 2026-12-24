@@ -21,7 +21,6 @@ my $user = Registry::DAO::User->create($db, {
     username => 'api_key_test_user',
     email    => 'apikey@example.com',
     name     => 'API Key Tester',
-    password => 'test_password',
 });
 
 subtest 'Generate an API key' => sub {

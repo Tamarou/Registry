@@ -30,7 +30,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     email     => 'webauthn_ctrl@example.com',
     name      => 'WebAuthn Ctrl User',
     user_type => 'parent',
-    password  => 'test_password',
 } );
 
 # Inject current_user into every request. We use around_dispatch so this

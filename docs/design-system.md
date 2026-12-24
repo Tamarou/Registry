@@ -1048,34 +1048,6 @@ Custom element: `<workflow-progress>`
 </workflow-progress>
 ```
 
-### Form Builder Component
-
-Custom element: `<form-builder>`
-
-#### Features
-- Dynamic form generation from JSON Schema
-- Automatic validation
-- Support for multiple field types
-- Error messaging
-- HTMX-compatible form submission
-
-#### Field Types Supported
-- `text`, `email`, `tel`, `url`
-- `textarea`
-- `select` (with options)
-- `radio`, `checkbox`
-- `date`, `time`, `datetime-local`
-- `number`, `range`
-
-#### Usage Example
-```html
-<form-builder
-    data-schema='<%= $form_schema_json %>'
-    data-action="/api/submit"
-    data-method="POST">
-</form-builder>
-```
-
 ## 17. Data Attribute Conventions
 
 ### Layout Control
@@ -1116,6 +1088,19 @@ Custom element: `<form-builder>`
 <button data-size="lg">Large</button>
 <button data-size="xl">Extra Large</button>
 ```
+
+### Asking Before a Risky Action
+```html
+<!-- Sent only after a yes -->
+<form method="post" action="/admin/domains/42/remove" data-confirm="Remove domain example.com? This cannot be undone.">
+  <button type="submit" disabled>Remove</button>
+</form>
+```
+
+A form that needs a yes first carries its question in `data-confirm`. The shell's `confirm.js`
+asks it when the form is submitted; a no sends nothing, by HTMX either. Write the
+button `disabled`: `confirm.js` enables it, also in a form HTMX adds later, so if the script does
+not load the action cannot be sent unasked. No page uses `onsubmit` or `onclick` for this.
 
 ## 18. Integration with Registry Application
 

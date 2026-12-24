@@ -43,7 +43,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # EXECUTE in there quotes the name, so they are syntax errors.
     #
     # Routing already assumes the normalised form regardless.
-    # _extract_tenant_from_subdomain lowercases the Host header, and the tenant
+    # _host_tenant lowercases the Host header, and the tenant
     # helper's own regex is /\A[a-z][a-z0-9_]{0,62}\z/ -- so a mixed-case
     # tenant could never have been reached even had clone_schema built it.
     sub normalize_slug ( $class, $slug ) {
@@ -55,7 +55,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # A slug is three things at once, and each of them can be squatted:
     #
-    #   www         Registry.pm's _extract_tenant_from_subdomain returns undef
+    #   www         Registry.pm's _host_tenant returns undef
     #               for it explicitly, so a tenant provisioned as www could
     #               never be reached at its own URL. Inert by construction, and
     #               holding the name forever.

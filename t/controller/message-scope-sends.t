@@ -23,7 +23,7 @@ $ENV{DB_URL} = $test_db->uri;
 my $t     = Test::Registry::Mojo->new('Registry');
 my $admin = $dao->create( User => {
     username => 'send_admin', name => 'Send Admin', email => 'send_admin@test.local',
-    user_type => 'admin', password => 'x',
+    user_type => 'admin',
 } );
 join_tenant( $dao, $admin );
 authenticate_as( $t, $admin );

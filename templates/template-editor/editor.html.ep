@@ -53,10 +53,10 @@
     <button type="submit">Save</button>
   </form>
 
-  <form method="POST" action="<%= $action %>" onsubmit="return confirm('Revert to default content? Your changes will be lost.');">
+  <form method="POST" action="<%= $action %>" data-confirm="Revert to default content? Your changes will be lost.">
     <input type="hidden" name="action" value="revert">
     <input type="hidden" name="template_id" value="<%= $editing_template->id %>">
-    <button type="submit">Revert to Default</button>
+    <button type="submit" disabled>Revert to Default</button>
   </form>
   % } else {
   <p>Templates can only be changed by the platform operator.</p>

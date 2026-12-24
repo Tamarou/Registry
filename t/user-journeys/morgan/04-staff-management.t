@@ -90,17 +90,17 @@ my $acting_user = $dao->create(
     $next_url =
       $t->get_ok($next_url)->status_is(200)
       ->element_exists('form[action]')
-      ->element_exists('input[name="username"]')
+      ->element_exists('input[name="email"]')
       ->tx->res->dom->at('form[action]')->{action};
 
     # user_type is chosen on this form, and choosing it is the whole point of the
     # journey: without it the account takes the column default and Morgan's
-    # "teacher account" is a parent. The walk posted only username and password,
+    # "teacher account" is a parent. The walk once posted no account type,
     # and the assertion below only checked that a row existed.
     $next_url = $t->post_ok(
         $next_url => form => {
-            username  => 'alex.instructor',
-            password  => 'securepassword123',
+            name     => 'Alex Instructor',
+            email     => 'alex.instructor@test.com',
             user_type => 'staff',
         }
     )->status_is(302)->header_like( Location => qr/complete$/ )
@@ -184,8 +184,8 @@ my $acting_user = $dao->create(
 
     $next_url = $t->post_ok(
         $next_url => form => {
-            username  => 'sarah.instructor',
-            password  => 'securepassword456',
+            name     => 'Sarah Instructor',
+            email     => 'sarah.instructor@test.com',
             user_type => 'staff',
         }
     )->status_is(302)->tx->res->headers->location;

@@ -123,7 +123,6 @@ subtest 'create_account creates user without password and generates magic link t
     is $user->email, 'newuser@example.com', 'user has correct email';
 
     # Verify user has no password hash
-    ok !$user->passhash, 'user was created without a password hash';
 
     # Verify a magic link token was generated for this user with purpose 'login'
     my $tokens = $db->select('magic_link_tokens', '*', {

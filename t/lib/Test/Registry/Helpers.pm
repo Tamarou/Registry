@@ -251,7 +251,10 @@ package Test::Registry::Helpers {
     sub process_workflow ( $t, $start, $data, $headers = {}, ) {
         state %seen;    # only process each sub-workflow once
         my $url = $start;
+        my %visits;
         while ($url) {
+            # A step that refuses its answers sends the walk back to itself, with the same answers, for good.
+            die "process_workflow keeps returning to $url: the step refuses the data given\n" if ++$visits{$url} > 5;
             my $form_result = get_form( $t, $url, $headers );
             unless ($form_result) {
                 last; # No form found, exit gracefully

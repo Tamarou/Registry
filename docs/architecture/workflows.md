@@ -145,7 +145,10 @@ started (a step URL, or a GET that resumes the visitor's own run) is not
 refused for the allowance its own start spent; every other refusal still
 applies to it. The tenant is the one the request resolves to (`$c->tenant`),
 so a form `__tenant_slug`, an `X-As-Tenant` header or an `as-tenant` cookie
-naming another tenant borrows nothing. A lookup that errors refuses and is
+naming another tenant borrows nothing. The header and cookie work only on
+the platform's own address: a host that names no tenant, or names `registry`.
+On a tenant's subdomain or custom domain, verified or not, they are ignored
+(`docs/specs/custom-domains.md`, "Acting as another tenant"). A lookup that errors refuses and is
 logged: the gate fails closed. The platform tenant `registry` passes the same
 way, by holding its own run rights and resources, never by a slug check.
 `t/security/workflow-run-requires-entitlement.t` and
@@ -578,7 +581,7 @@ A tenant's navigation is built from its own workflow rows; there are no navigati
 - **Menu.** The `home_menu` helper reads the home's `menu` on every request and keeps only the well-formed entries whose slug `may_start_workflow` admits; `layouts/_menu` renders each as a plain link to `/<slug>`, grouped. Configuration can arrange and hide, never grant.
 - **Writing a home.** `Workflow->validate_home` holds every home, shipped or set, to that shape and to slugs that exist in the schema; `Workflow->set_home` writes the three keys onto the first step in one statement. The operator's `registry home show|set` command calls them. A home with no step class of its own uses `Registry::DAO::WorkflowSteps::Home`, whose `landing_data` is the menu.
 - **Panels.** Any page requested with `HX-Request` (not boosted, not a history restore) renders without its layout, whether it uses `% layout` or `% extends`. A home embeds other pages and fragment routes as `data-home-panel` elements with `hx-get`; pages no menu lists are reached that way, and `t/security/every-page-is-reached.t` fails on a page no home reaches.
-- **Authority in the page.** A page whose authority is not the tenant's declares `% page_requires('<guard>')` on its template's first line, mirrored in `Registry::Guard::%PAGE_AUTHORITY`; the renderer and `may_start_workflow` (reason `authority`) both ask it, whatever row the tenant holds under that slug.
+- **Authority in the page.** A page whose authority is not the tenant's declares `% page_requires('<guard>')` on its template's first line, mirrored in `Registry::Guard::%PAGE_AUTHORITY`; the renderer and `may_start_workflow` (reason `authority`) both ask it, whatever row the tenant holds under that slug. The renderer asks whichever handler serves the page: register a new template handler with `$app->add_page_handler( $name => $code )`, never with the renderer's own `add_handler`, or it would skip the check.
 
 ## YAML Examples
 

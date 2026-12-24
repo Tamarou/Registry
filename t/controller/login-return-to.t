@@ -32,7 +32,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username => 'return_to_user',
     email    => 'return_to@example.com',
     name     => 'Return To',
-    password => 'test_password',
 } );
 
 # Sign-in needs a role here (the platform), and a platform admin with nowhere to

@@ -32,7 +32,7 @@ sub make_user ( $type ) {
     $n++;
     my $user = $dao->create( User => {
         username => "rc_${type}_$n", name => "RC " . ucfirst($type) . " $n",
-        email => "rc_${type}_$n\@test.local", user_type => $type, password => 'x',
+        email => "rc_${type}_$n\@test.local", user_type => $type,
     } );
     join_tenant( $dao, $user );
     return $user;
