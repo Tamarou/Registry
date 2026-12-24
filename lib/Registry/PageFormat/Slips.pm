@@ -79,7 +79,7 @@ class Registry::PageFormat::Slips {
 
     # What to say when the name of a key stands alone, as number $at, with no = after it.
     method key_alone ( $at, $key, $value, $may_be_text ) {
-        return unknown_key( $kind, $key ) if !any { $_ eq $key } keys_of($kind);
+        return unknown_key( "This $kind", $key, keys_of($kind) ) if !any { $_ eq $key } keys_of($kind);
         return twice($key) if !$self->is_free($key);
 
         my $type = type_of( $kind, $key );
