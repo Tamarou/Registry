@@ -19,19 +19,25 @@ class Registry::PageFormat::Line {
         no_list   => 'There is a ] with no [ before it.',
         nested    => 'A list cannot hold another list.',
         name      => 'After @ write the name of a list in small letters, digits and underscores, starting with a letter, as in @time_zones.',
+        comma     => 'Put a space and no comma between the parts of a line.',
+        odd_space => 'There is a character here that looks like a space and is not one, so delete it and type a space.',
         space     => 'Put a space between the parts of a line, and put text that holds quotes or brackets in quotes.',
     );
 
     # Each reader below takes a reference to the line and starts at its pos. It
     # returns what it read, or undef and a message.
 
-    # Why nothing could be read here.
-    my sub problem ($line) {
+    # Why nothing could be read here. $before is the text just read: an odd
+    # number of double curly quotes in it means that one was meant to close it.
+    my sub problem ( $line, $before = '' ) {
         my $why =
-              $$line =~ /\G$CURLY/     ? 'curly'
-            : $$line =~ /\G=|\G(?<==)/ ? 'equals'
-            : $$line =~ /\G\]/         ? 'no_list'
-            :                            'space';
+              $$line =~ /\G$CURLY/                     ? 'curly'
+            : $before =~ tr/\x{201c}\x{201d}// % 2     ? 'curly'
+            : $$line =~ /\G=|\G(?<==)/                 ? 'equals'
+            : $$line =~ /\G\]/                         ? 'no_list'
+            : $$line =~ /\G,/                          ? 'comma'
+            : $$line =~ /\G\s/                         ? 'odd_space'
+            :                                            'space';
         return ( undef, $MESSAGE{$why} );
     }
 
@@ -52,7 +58,7 @@ class Registry::PageFormat::Line {
             return { is => 'list', items => \@items } if $$line =~ /\G\]/gc;
             return ( undef, $MESSAGE{open_list} ) if pos $$line == length $$line;
             return ( undef, $MESSAGE{nested} )   if $$line =~ /\G\[/;
-            return problem($line) if @items && !$apart;
+            return problem( $line, $items[-1]{label} ) if @items && !$apart;
 
             my ( $value, $message ) = text( $line, $VALUE );
             return ( undef, $message ) unless $value;
@@ -69,7 +75,9 @@ class Registry::PageFormat::Line {
     my sub ref_name ($line) {
         return { is => 'ref', name => $1 }
             if $$line =~ /\G([a-z][a-z0-9_]*+)(?=$SPACE|\z)/gc;
-        return ( undef, $MESSAGE{ $$line =~ /\G[a-z0-9_]*+$CURLY/ ? 'curly' : 'name' } );
+        return problem($line)
+            if $$line =~ /\G(?:[a-z][a-z0-9_]*+(?=[,\s])|[a-z0-9_]*+(?=$CURLY))/gc;
+        return ( undef, $MESSAGE{name} );
     }
 
     # Any part but a pair.
@@ -96,7 +104,7 @@ class Registry::PageFormat::Line {
             my ( $part, $message ) = part( \$text );
             return ( undef, $message ) unless $part;
             push @parts, $part;
-            return problem( \$text )
+            return problem( \$text, ( $part->{part} // $part )->{text} // '' )
                 unless $text =~ /\G$SPACE+/gc || pos $text == length $text;
         }
         return ( \@parts, undef );

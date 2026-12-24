@@ -62,6 +62,7 @@ subtest 'lines that can be read' => sub {
         [ 'placeholder=""',         pair( placeholder => str('') ) ],
         [ 'default=a@b.example',    pair( default    => word('a@b.example') ) ],
         [ 'max_length=80',          pair( max_length => word('80') ) ],
+        [ 'max-length=80',          pair( 'max-length' => word('80') ) ],
         [ 'Max=5',                  pair( Max        => word('5') ) ],
 
         # What separates parts
@@ -93,6 +94,8 @@ subtest 'lines that cannot' => sub {
     my $equals   = qr/\AWrite = /;
     my $name     = qr/\AAfter \@/;
     my $space    = qr/\APut a space/;
+    my $comma    = qr/no comma/;
+    my $odd      = qr/looks like a space/;
     my $open     = qr/no \[ before it/;
     my $close    = qr/needs a \] at its end/;
     my $nested   = qr/cannot hold another list/;
@@ -136,6 +139,17 @@ subtest 'lines that cannot' => sub {
         [ 'label="a"b',    $space ],
         [ '["a""b"]',      $space ],
         [ '["a"b]',        $space ],
+        [ '"say “hi”"x',   $space ],
+        [ '"it’s"x',       $space ],
+
+        [ 'label="x", required=yes',        $comma ],
+        [ 'select a [x y], required=yes',   $comma ],
+        [ 'select a @zones, required=yes',  $comma ],
+
+        [ qq("a"\x{2003}"b"),               $odd ],
+        [ qq(a\x{202f}b),                   $odd ],
+        [ qq([a\x{2003}b]),                 $odd ],
+        [ qq(\@zones\x{2003}b),             $odd ],
 
         [ '“Name”',        $curly ],
         [ '‘Name’',        $curly ],
@@ -144,6 +158,8 @@ subtest 'lines that cannot' => sub {
         [ '[mon=“Mon”]',   $curly ],
         [ 'name“Name”',    $curly ],
         [ '@“zones”',      $curly ],
+        [ 'label="Name” required="yes"',    $curly ],
+        [ '[mon="Monday” tue="Tuesday"]',   $curly ],
     );
 
     for my $row (@table) {
