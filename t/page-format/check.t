@@ -28,6 +28,9 @@ sub check ( $source, $contract = \%CONTRACT ) {
 
 sub codes ( $source, @contract ) { return [ map {"$_->{line} $_->{code}"} @{ check( $source, @contract ) } ] }
 
+# These as text, which shows any change to what is in them. In place of a list, explain gives 1.
+sub written (@things) { return join '', explain @things }
+
 # The one message about this page.
 sub message ( $source, @contract ) {
     my @errors = @{ check( $source, @contract ) };
@@ -61,9 +64,9 @@ subtest 'a page that keeps its contract' => sub {
     is_deeply check( $GOOD . $GOOD =~ s/.*?(?=``` program-list)//sr ), [], 'a platform web component may be on a page twice';
 
     my $contract = { forms => { a => {} }, components => { 'program-list' => { options => { limit => { type => 'number' } } } } };
-    my $before   = explain $contract;
+    my $before   = written($contract);
     check( "``` form a\ntext-input b \"B\"\n```\n\n``` form c\n```\n\n``` program-list\nlimit x\nsort y\n```\n", $contract );
-    is explain($contract), $before, 'checking does not change the contract';
+    is written($contract), $before, 'checking does not change the contract';
 };
 
 # These are faults in the code that calls check, not in a page.
@@ -79,6 +82,8 @@ subtest 'a call that is wrong' => sub {
         [ 'required misspelt',        $page, { components => { 'payment-form' => { requierd => 1 } } },         qr/requierd/ ],
         [ '... in a field',           $page, { forms => { a => { fields => { b => { requierd => 1 } } } } },    qr/requierd/ ],
         [ 'no such type',             $page, { components => { a => { options => { b => { type => 'date' } } } } },   qr/date/ ],
+        [ 'choices for a number',     $page, { components => { a => { options => { b => { type => 'number', choices => ['1'] } } } } }, qr/choices/ ],
+        [ 'choices with no type',     $page, { components => { a => { options => { b => { choices => ['1'] } } } } }, qr/choices/ ],
         [ 'one of nothing',           $page, { components => { a => { options => { b => { type => 'one_of' } } } } }, qr/choices/ ],
         )
     {
@@ -230,11 +235,70 @@ subtest 'one mistake, one error' => sub {
         [ '2 field', '5 missing_field' ], '... nor a field that is lost in one form that another lacks one';
     is_deeply codes( "``` program-list\n- sort\n```\n\n``` program-list\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
         [ '2 component', '5 option' ], '... nor an option that cannot be read that another component lacks one';
-    is_deeply codes( "``` form\n```\n", \%two ), [ '1 form', '1 missing_component' ], '... nor a lost form that a component is missing';
+    is_deeply codes( "``` program-list\nsort: day\n```\n", { components => { 'program-list' => { options => { sort => {}, location => { required => 1 } } } } } ),
+        [ '1 option', '2 component' ], '... nor a mistake in one option that another is missing';
+    is_deeply codes( "``` program-list\n```\n\n``` program-list\n- sort\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
+        [ '1 option', '5 component' ], '... nor an option that cannot be read that an earlier component lacks one';
+    is_deeply codes( "``` form\n```\n", \%two ), ['1 form'], 'a lost form may hold what follows it, so no component is missing either';
+    is_deeply codes( "```` form b\n\n``` payment-form\n```\n", \%two ), ['1 unclosed'], '... as when it is never closed';
 
     is_deeply codes( $form . $component . 'x' x 102_400, \%contract ), ['1 too_long'], 'a page that is too long';
     is_deeply codes( '> ' x 21 . "Hi\n\n``` form a\n```\n\n``` program-list\n```\n", \%contract ), ['1 too_deep'],
         '... or nested too deeply is not told of anything missing, because part of it was not read';
+};
+
+subtest 'a kind of field there is not' => sub {
+    my %contract = ( forms => { a => { fields => { name => { required => 1 }, city => {} } } } );
+    for my $line ( 'text input name "Name"', 'chart-line sales', 'Please fill this in' ) {
+        my $page = "``` form a\n$line\n```\n";
+        my @own  = map {"$_->{line} $_->{code}"} @{ Registry::PageFormat->parse($page)->errors };
+        is scalar @own, 1, "$line is one error of the page";
+        is_deeply codes( $page, \%contract ), \@own, '... and is told once, because its id is a guess';
+    }
+    is_deeply codes( "``` form a\ntext input name \"Name\"\ntext-input age \"Age\"\n```\n", \%contract ), [ '2 field', '3 unknown_field' ],
+        'it does not hide a field that is not read';
+    is_deeply codes( "``` form a\ntext input name \"Name\"\n```\n\n``` form b\n```\n", { forms => { %{ $contract{forms} }, b => $contract{forms}{a} } } ),
+        [ '2 field', '5 missing_field' ], '... nor that another form lacks one';
+};
+
+# Each of these breaks two rules with one slip.
+subtest 'a name typed wrongly is not also missing' => sub {
+    my %needs    = ( required => 1 );
+    my %contract = (
+        forms      => { location => { %needs, fields => { phone1 => {}, phone2 => {%needs} } } },
+        components => { 'program-list' => { %needs, options => { location => {%needs}, sort => {} } } },
+    );
+    my $form      = "``` form location\ntext-input phone2 \"P\"\n```\n\n";
+    my $component = "``` program-list\nlocation main\n```\n\n";
+    is_deeply codes( $form . $component, \%contract ), [], 'nothing is wrong';
+    for my $case (
+        [ 'a field',     'phone2',       'phonee2',       '2 unknown_field' ],
+        [ 'an option',   "\nlocation ",  "\nlocaton ",    '6 option' ],
+        [ 'a form',      'form location', 'form locaton', '1 unknown_form' ],
+        [ 'a component', 'program-list', 'programs-list', '5 unknown_component' ],
+        )
+    {
+        my ( $what, $right, $wrong, $error ) = @$case;
+        my $page = $form . $component =~ s/\Q$right\E/$wrong/r;
+        $page = $form =~ s/\Q$right\E/$wrong/r . $component if $page eq $form . $component;
+        is_deeply codes( $page, \%contract ), [$error], "$what is one error";
+        my ($near) = message( $page, \%contract ) =~ /Did you mean `(.*)`\?/;
+        is_deeply codes( $page =~ s/\Q@{[ trim($wrong) =~ s{^form }{}r ]}\E/$near/r, \%contract ), [], '... and what it suggests is right';
+    }
+
+    my $two = sub (@ids) { return join( "\n", '``` form location', ( map {"text-input $_ \"P\""} @ids ), '```', '' ) . "\n$component" };
+    like message( $two->(qw(phone1 phone)), \%contract ), qr/Did you mean `phone2`\?/, 'the name suggested is one that is not there yet';
+    is_deeply codes( $two->(qw(phone2 phone)), \%contract ), ['3 unknown_field'], '... though it need not be required';
+    is_deeply codes( $two->(qw(age)), \%contract ), [ '1 missing_field', '2 unknown_field' ], 'a name that is like none leaves the one that is missing';
+    is_deeply codes( "``` form a\ntext-input phone \"P\"\n```\n\n``` form b\n```\n", { forms => { map { $_ => $contract{forms}{location} } qw(a b) } } ),
+        [ '1 missing_field', '2 unknown_field', '5 missing_field' ], '... and phone, as near to phone1, leaves phone2 missing here and in another form';
+};
+
+subtest 'the name suggested' => sub {
+    for my $values ( [qw(cite city cits)], [qw(cits city cite)] ) {
+        like message( '{{citx}}', { values => $values } ), qr/`\{\{cite\}\}`\?/, 'a tie gives the same name, in whatever order the contract holds them';
+    }
+    unlike message( '{{q}}', { values => ['x'] } ), qr/Did you mean/, 'a name is not suggested when every letter would change';
 };
 
 subtest 'options' => sub {
@@ -308,13 +372,14 @@ subtest 'HTML for a known component' => sub {
     my $page     = Registry::PageFormat->parse("<Program-list>\n\n<b>Hi</b>\n");
     my $contract = { components => { 'program-list' => {} } };
     my ( $known, $other ) = map { $_->{message} } @{ $page->errors };
-    my $before = explain $page;
+    my $before = written( $page->tree, $page->errors );
+    like $before, qr/program-list/, 'the page is there to compare';
     is_deeply [ map { $_->{message} } @{ Registry::PageFormat::Check->check( $page, $contract ) } ],
         [ "$known Write it as a block that starts with ` ``` program-list`.", $other ], 'a tag named as a component says how to write it, and another does not';
-    is explain($page), $before, 'the page does not change';
+    is written( $page->tree, $page->errors ), $before, 'the page does not change';
     is message( '<program-list>', {} ), $known, 'a component the contract does not list is not offered';
-    $_->{message} = '' for @{ Registry::PageFormat::Check->check( $page, $contract ) };
-    is explain($page), $before, '... nor when the errors given are changed';
+    %$_ = () for @{ Registry::PageFormat::Check->check( $page, $contract ) };
+    is written( $page->tree, $page->errors ), $before, '... nor when the errors given are changed';
 };
 
 subtest 'a page of nothing but mistakes' => sub {
@@ -332,7 +397,7 @@ subtest 'a page of nothing but mistakes' => sub {
 # names it uses and its contract holds.
 subtest 'long names and many names' => sub {
     my $long = 'abcdefghij' x 20;
-    my %may  = ( components => { list => { options => { map { $_ => { type => $_, choices => ['a'] } } qw(number yes_no one_of record) } } }, forms => { a => {} } );
+    my %may  = ( components => { list => { options => { ( map { $_ => { type => $_ } } qw(number yes_no record) ), one_of => { type => 'one_of', choices => ['a'] } } } }, forms => { a => {} } );
     for my $page (
         "{{$long}}", "![A]($long)", "``` $long\n```", "``` list\n$long a\n```",
         ( map {"``` list\n$_ $long A\n```"} qw(number one_of record) ),
@@ -366,6 +431,8 @@ subtest 'long names and many names' => sub {
         [ 'forms that lack fields',       "``` form a\n```\n" x 6000 ],
         [ 'components that lack options', "``` a\n```\n" x 9000 ],
         [ 'fields',             join "\n", map { ( "``` form b$_", ( map {"select nmae_numbr_$_ \@nmae_numbr_$_ label=\"A\""} 1 .. 90 ), '```' ) } ( ('') x 20 ) ],
+        [ 'fields of one form',     join "\n", '``` form a', ( map {"text-input nmae_numbr_$_ \"A\""} 1 .. 3000 ), '```' ],
+        [ 'options of one component', join "\n", '``` a', ( map {"nmae-numbr-$_ x"} 1 .. 5000 ), '```' ],
         [ 'options',            "``` b\nsort nmae_numbr_1\n```\n" x 3000 ],
         [ 'forms that are right', "``` form b\n```\n" x 6000 ],
         [ 'an option as long as a page', "``` b\nsort " . 'x' x 100_000 . "\n```\n" ],

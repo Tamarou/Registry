@@ -1,5 +1,5 @@
 # ABOUTME: Finds the known name nearest to one that is not known, so that a message can suggest it.
-# ABOUTME: Near means two letters or fewer to add, take out or change.
+# ABOUTME: Near means two letters or fewer to add, take out or change, and fewer than were typed.
 use 5.42.0;
 
 package Registry::PageFormat::Nearest;
@@ -50,6 +50,7 @@ sub nearest ( $word, @known ) {
     my ( $nearest, $least );
     for my $name (@known) {
         my $distance = distance( $word, $name ) // next;
+        next if $distance >= length $word;    # nothing of it would be left
         ( $nearest, $least ) = ( $name, $distance ) if !defined $least || $distance < $least;
     }
     return $nearest;

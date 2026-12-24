@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS cut wrong_word);
 use Registry::PageFormat::Nearest;
 
 # How many errors are told at once.
@@ -72,6 +72,7 @@ my sub options_in ( $given, $where ) {
         my %of = hash_in( $option, "An option of $where", qw(type choices required) );
         my $type = $of{type} // 'text';
         croak "An option of $where has the type $type: it can be @{[ sort keys %TYPES ]}" if !$TYPES{$type};
+        croak "An option of $where has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
         $option = { %{ $TYPES{$type} }, required => $of{required} };
         next if $type ne 'one_of';
 
@@ -105,8 +106,9 @@ my sub read_contract ($contract) {
 }
 
 # An error found here is { line, code, say }, with to when only a range of lines
-# is known. say gives its message, and is called only for an error that is told:
-# looking for the nearest name takes time. Each sub below gives its errors in
+# is known. say gives its message, and near, for a name that is not known, the
+# name to suggest. Looking for that takes time, so they are called only for an
+# error that is told, or where a name is missing that may be the one meant. Each sub below gives its errors in
 # line order, and may stop when it has more than $MOST.
 my sub error_at ( $node, $code, $say ) {
     return { ( map { $_ => $node->{$_} } grep { exists $node->{$_} } qw(line to) ), code => $code, say => $say };
@@ -116,29 +118,38 @@ my sub error_at ( $node, $code, $say ) {
 # a sentence and how it ends when no name is near. A name in %$used would be
 # there twice, so it is not suggested. $shown says how the name is written.
 my sub unknown ( $node, $code, $name, $names, $problem, $instead, $shown = '%s', $used = {} ) {
-    return error_at( $node, $code, sub {
-        my $near = Registry::PageFormat::Nearest::nearest( $name, @$names );
+    my @near;    # the name to suggest, once looked for
+    my $near = sub {
+        @near = scalar Registry::PageFormat::Nearest::nearest( $name, grep { !$used->{$_} } @$names ) if !@near;
+        return $near[0];
+    };
+    my $say = sub {
         my $told = sprintf $problem, sprintf $shown, cut($name);
-        return $told . ( defined $near && !$used->{$near} ? '. Did you mean `' . sprintf( $shown, $near ) . '`?' : ": $instead." );
-    } );
+        return $told . ( defined $near->() ? '. Did you mean `' . sprintf( $shown, $near->() ) . '`?' : ": $instead." );
+    };
+    return { %{ error_at( $node, $code, $say ) }, near => $near };
 }
 
 # An error for each name that is required and not in %$is_there, or none when
-# $is_there is undef, because something could not be read that may be it.
-my sub missing ( $node, $code, $listing, $is_there, $say ) {
+# $is_there is undef, because something could not be read that may be it. Nor
+# for a name that one of @$found suggests, the errors for names not known in the
+# same place: putting that right puts this right.
+my sub missing ( $node, $code, $listing, $is_there, $found, $say ) {
     return if !$is_there;
-    my @errors;
-    for my $name ( @{ $listing->{required} } ) {
-        next if $is_there->{$name};
-        push @errors, error_at( $node, $code, sub { return $say->($name) } );
-        last if @errors > $MOST;
-    }
-    return @errors;
+    my @names = grep { !$is_there->{$_} } @{ $listing->{required} } or return;
+    my %is_meant = map { $_ => 1 } grep { defined } map { $_->{near}->() } grep { $_->{near} } @$found;
+    @names = grep { !$is_meant{$_} } @names;
+    splice @names, $MOST + 1 if @names > $MOST;
+    return map {
+        my $name = $_;
+        error_at( $node, $code, sub { return $say->($name) } )
+    } @names;
 }
 
-# What the document's own errors say of the page: which lines have one, what kind
-# of block is lost, which forms lost a field, on which lines a component has a
-# mistake inside it, and whether part of the page was not read at all.
+# What the document's own errors say of the page: which lines have one, what kinds
+# of block may be lost, which forms lost a field, on which lines a component has a
+# mistake inside it, and whether part of the page was not read at all. A form that
+# is lost because it was never closed may have a component in it.
 my sub known_from (@errors) {
     my %known = ( on_line => {}, lost => {}, lost_field => {}, in_component => [], is_partial => 0 );
     for my $error (@errors) {
@@ -146,6 +157,7 @@ my sub known_from (@errors) {
         $known{on_line}{$line} = 1;
         $known{is_partial} = 1 if $code eq 'too_long' || $code eq 'too_deep';
         $known{lost}{$lost} = 1 if defined $lost;
+        $known{lost}{component} = 1 if ( $lost // '' ) eq 'form';
         $known{lost_field}{ $error->{form} } = 1 if ( $lost // '' ) eq 'field' && defined $error->{form};
         push @{ $known{in_component} }, $line if $code eq 'component' && !defined $lost;
     }
@@ -199,20 +211,26 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
             next;
         }
 
-        my $fields      = $about->{fields};
-        my %has         = map { $_->{id} => 1 } @{ $form->{fields} };
-        my $is_all_read = !$known->{is_partial} && !$known->{lost_field}{ $form->{id} };
-        push @errors, missing( $form, 'missing_field', $fields, $is_all_read ? \%has : undef, sub ($id) {
-            return 'The form `' . cut( $form->{id} ) . "` needs a field with the id `$id`: add one to it, because its step reads the answer.";
-        } );
-        for my $field ( @{ $form->{fields} } ) {
-            push @errors, unknown( $field, 'unknown_field', $field->{id}, $fields->{names},
+        # Where the kind of a field is not known, its id is a guess: "text input name"
+        # has the id input. The document has an error for it.
+        my $fields   = $about->{fields};
+        my @known    = grep { $KINDS{ $_->{kind} } } @{ $form->{fields} };
+        my %has      = map { $_->{id} => 1 } @{ $form->{fields} };
+        my $is_known = !$known->{is_partial} && !$known->{lost_field}{ $form->{id} } && @known == @{ $form->{fields} };
+        my @found;
+        for my $field (@known) {
+            last if @found > $MOST;
+            push @found, unknown( $field, 'unknown_field', $field->{id}, $fields->{names},
                 'This step does not read `%s`, so the answer would be lost', 'take this field out', '%s', \%has )
                 if !$fields->{about}{ $field->{id} };
-            push @errors, unknown( $field, 'unknown_list', $field->{list}, $lists->{names},
+            push @found, unknown( $field, 'unknown_list', $field->{list}, $lists->{names},
                 'There is no list called `%s`', 'write the choices themselves in brackets', '@%s' )
                 if defined $field->{list} && !$lists->{about}{ $field->{list} };
         }
+        my @unread = grep { $_->{code} eq 'unknown_field' } @found;
+        push @errors, missing( $form, 'missing_field', $fields, $is_known ? \%has : undef, \@unread, sub ($id) {
+            return 'The form `' . cut( $form->{id} ) . "` needs a field with the id `$id`: add one to it, because its step reads the answer.";
+        } ), @found;
     }
     return @errors;
 }
@@ -243,19 +261,21 @@ my sub check_components ( $components, $known, @nodes ) {
         }
 
         my $options = $about->{options};
-        push @errors, missing( $component, 'option', $options, $is_all_read ? \%has : undef, sub ($option) {
-            return "The platform web component `$name` needs the option `$option`: add a line such as `$option $options->{about}{$option}{such_as}`.";
-        } );
+        my @found;
         for my $option ( @{ $component->{options} } ) {
+            last if @found > $MOST;
             my $takes = $options->{about}{ $option->{name} };
             if ( !$takes ) {
-                push @errors, unknown( $option, 'option', $option->{name}, $options->{names},
+                push @found, unknown( $option, 'option', $option->{name}, $options->{names},
                     "The platform web component `$name` does not have the option `%s`", 'take it out', '%s', \%has );
                 next;
             }
-            push @errors, error_at( $option, 'option', sub { return wrong_option( $option, $takes ) } )
+            push @found, error_at( $option, 'option', sub { return wrong_option( $option, $takes ) } )
                 if !$known->{on_line}{ $option->{line} } && is_wrong( $option, $takes );
         }
+        push @errors, missing( $component, 'option', $options, $is_all_read ? \%has : undef, \@found, sub ($option) {
+            return "The platform web component `$name` needs the option `$option`: add a line such as `$option $options->{about}{$option}{such_as}`.";
+        } ), @found;
     }
     return @errors;
 }
@@ -287,17 +307,22 @@ sub check ( $class, $document, $contract ) {
     undef $forms_there      if $known->{is_partial} || $known->{lost}{form};
     undef $components_there if $known->{is_partial} || $known->{lost}{component};
 
+    my @wrong_forms        = check_forms( @may_use{qw(forms lists)}, $known, @forms );
+    my @wrong_components   = check_components( $may_use{components}, $known, @components );
+    my @unknown_forms      = grep { $_->{code} eq 'unknown_form' } @wrong_forms;
+    my @unknown_components = grep { $_->{code} eq 'unknown_component' } @wrong_components;
+
     my $page   = { line => 1 };
     my @errors = sort { $a->{line} <=> $b->{line} } (
         ( map { {%$_} } @{ $document->errors } ),
         check_values( $may_use{values}, $document->nodes('value') ),
         check_photos( $may_use{photos}, $document->nodes('image') ),
-        check_forms( @may_use{qw(forms lists)}, $known, @forms ),
-        check_components( $may_use{components}, $known, @components ),
-        missing( $page, 'missing_form', $may_use{forms}, $forms_there, sub ($id) {
+        @wrong_forms,
+        @wrong_components,
+        missing( $page, 'missing_form', $may_use{forms}, $forms_there, \@unknown_forms, sub ($id) {
             return "This page needs the form `$id`: add a block that starts with ` ``` form $id`.";
         } ),
-        missing( $page, 'missing_component', $may_use{components}, $components_there, sub ($name) {
+        missing( $page, 'missing_component', $may_use{components}, $components_there, \@unknown_components, sub ($name) {
             return "This page needs the platform web component `$name`: add a block that starts with ` ``` $name`.";
         } ),
     );
@@ -305,6 +330,7 @@ sub check ( $class, $document, $contract ) {
     for my $error (@errors) {
         my $tag = $error->{tag};
         $error->{message} .= " Write it as a block that starts with ` ``` $tag`." if defined $tag && $may_use{components}{about}{$tag};
+        delete $error->{near};
         my $say = delete $error->{say} // next;
         $error->{message} = $say->();
     }

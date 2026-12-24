@@ -29,6 +29,10 @@ is nearest(qw(xylophone name city)), undef, 'nothing near';
 is nearest(qw(abcd wxyd)),           undef, 'three letters changed';
 is nearest(qw(city city_id)),        undef, 'a name three letters longer is skipped';
 is nearest(qw(city_id city)),        undef, '... and one three letters shorter';
+is nearest(qw(q x)),                 undef, 'as many letters to change as were typed';
+is nearest(qw(ab a)),                'a',   '... but one of two is near';
+is nearest(qw(ab ba abcd)),          undef, '... and two of two are not';
+is nearest(qw(abc cb)),              'cb',  'two of three are near';
 is nearest('city'),                  undef, 'no known name';
 is_deeply [ Registry::PageFormat::Nearest::nearest(qw(xylophone city)) ], [undef], 'undef in a list too';
 
