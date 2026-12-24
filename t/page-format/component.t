@@ -139,6 +139,8 @@ subtest 'signs and quotes that belong to a value' => sub {
         [ "text \x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}", "\x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}" ],
         [ "text \"\x{201c}Hi\x{201d}\"", "\x{201c}Hi\x{201d}" ],
         [ "text \x{2019}90s music",     "\x{2019}90s music" ],
+        [ 'text C:\\',                  'C:\\' ],
+        [ 'text "C:\\\\"',              'C:\\' ],
         )
     {
         my ( $line, $value ) = @$case;
@@ -200,6 +202,7 @@ subtest 'what a message offers' => sub {
         [ 'text "Hi you',     'Hi you',     'text "Hi you"' ],
         [ 'text "Say \"hi\"', 'Say "hi"',   'text "Say \"hi\""' ],
         [ 'text "a\\',        'a\\',        'text "a\\\\"' ],
+        [ 'text "C:\"',      'C:"',        'text "C:\""' ],
         [ "text \"Say \x{201c}hi\x{201d}", "Say \x{201c}hi\x{201d}", "text \"Say \x{201c}hi\x{201d}\"" ],
         )
     {
@@ -209,6 +212,7 @@ subtest 'what a message offers' => sub {
         is_deeply errors_of( page_of($offer) ), [], '... and what is offered is no mistake';
         is component_of( page_of($offer) )->{options}[0]{text}, $value, '... with the same value';
     }
+
     like $message->('location: "main'), qr/write location "main",/, '... that offers it closed when a sign is wrong too';
     like $message->('text "'),          qr/value after "text"/,     '... that asks for a value when there is only a quote';
 
