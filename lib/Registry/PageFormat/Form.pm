@@ -5,7 +5,7 @@ use 5.42.0;
 package Registry::PageFormat::Form;
 
 use List::Util qw(any first);
-use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key twice);
+use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key);
 use Registry::PageFormat::Json qw(read_json part_for written_out);
 use Registry::PageFormat::Line;
 use Registry::PageFormat::Nearest;

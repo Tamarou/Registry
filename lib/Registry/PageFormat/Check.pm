@@ -67,14 +67,14 @@ my sub list_in ( $given, $where ) {
     return listing( map { $_ => {} } @{ $given // [] } );
 }
 
-my sub fields_in ( $given, $where ) {
+my sub field_listing ( $given, $where ) {
     my %fields = hash_in( $given, "The fields of $where" );
     check_names( $where, 'field', keys %fields );
     $fields{$_} = { hash_in( $fields{$_}, "The field $_ of $where", 'required' ) } for sort keys %fields;
     return listing(%fields);
 }
 
-my sub options_in ( $given, $where ) {
+my sub option_listing ( $given, $where ) {
     my %options = hash_in( $given, "The options of $where" );
     check_names( $where, 'option', keys %options );
     for my $name ( sort keys %options ) {
@@ -103,7 +103,7 @@ my sub read_contract ($contract) {
     my %of = hash_in( $contract, 'The contract', qw(values lists photos forms components) );
     my %may_use = map { $_ => list_in( $of{$_}, "The $_ of the contract" ) } qw(values lists photos);
     check_names( 'The contract', $_ =~ s/s\z//r, @{ $may_use{$_}{names} } ) for sort keys %may_use;
-    for my $case ( [ forms => fields => \&fields_in ], [ components => options => \&options_in ] ) {
+    for my $case ( [ forms => fields => \&field_listing ], [ components => options => \&option_listing ] ) {
         my ( $kind, $parts, $read ) = @$case;
         my %things = hash_in( $of{$kind}, "The $kind of the contract" );
         check_names( 'The contract', $kind =~ s/s\z//r, keys %things );
@@ -192,7 +192,7 @@ my sub wrong_option ( $option, $about ) {
     return wrong_word( $text, $must . ( defined $near ? ". Did you mean `$near`?" : '.' ) );
 }
 
-my sub check_values ( $mistakes, $values, @nodes ) {
+my sub check_value_names ( $mistakes, $values, @nodes ) {
     for my $node ( grep { !$values->{about}{ $_->{name} } } @nodes ) {
         $mistakes->add( unknown( $node, 'unknown_value', $node->{name}, $values,
             'This page has no value called `%s`', 'take it out, or write the words themselves', '{{%s}}' ) );
@@ -315,7 +315,7 @@ sub check ( $class, $document, $contract ) {
     $mistakes->add(@own);
     $mistakes->count_more( $document->mistakes->count - @own );
 
-    check_values( $mistakes, $may_use{values}, $document->nodes('value') );
+    check_value_names( $mistakes, $may_use{values}, $document->nodes('value') );
     check_photos( $mistakes, $may_use{photos}, $document->nodes('image') );
     my @unknown_forms      = check_forms( $mistakes, @may_use{qw(forms lists)}, \%forms_there, $known, @forms );
     my @unknown_components = check_components( $mistakes, $may_use{components}, \%components_there, $known, @components );

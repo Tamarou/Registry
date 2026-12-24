@@ -1,5 +1,5 @@
-# ABOUTME: The kinds of field a form may hold, what each takes, and the types of value: the one table every rule reads.
-# ABOUTME: Also the messages about them that both the rules and the short form's reader give.
+# ABOUTME: What the page format's rules share: the kinds of field a form may hold, the types of value, and what each name may be.
+# ABOUTME: Also which characters cannot be seen, how a message quotes what was typed, and messages that more than one reader gives.
 use 5.42.0;
 
 package Registry::PageFormat::Kinds;
