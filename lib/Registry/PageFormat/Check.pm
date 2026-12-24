@@ -167,7 +167,7 @@ my sub listed_name ( $component, $components, $known ) {
 my sub holds_value ($option) { return any { $_->{type} eq 'value' } @{ $option->{parts} } }
 my sub is_wrong ( $option, $about ) { return $about->{is} && ( holds_value($option) || !$about->{is}->( $option->{text} ) ) }
 my sub wrong_option ( $option, $about ) {
-    my $must = "The option `$option->{name}` must be $about->{must_be}";
+    my $must = 'The option `' . cut( $option->{name} ) . "` must be $about->{must_be}";
     return "$must, and cannot hold a {{value}}: write it out." if holds_value($option);
 
     my $text = $option->{text};
@@ -199,11 +199,11 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
             next;
         }
 
-        my $fields = $about->{fields};
-        my %has    = map { $_->{id} => 1 } @{ $form->{fields} };
+        my $fields      = $about->{fields};
+        my %has         = map { $_->{id} => 1 } @{ $form->{fields} };
         my $is_all_read = !$known->{is_partial} && !$known->{lost_field}{ $form->{id} };
         push @errors, missing( $form, 'missing_field', $fields, $is_all_read ? \%has : undef, sub ($id) {
-            return "The form `$form->{id}` needs a field with the id `$id`: add one to it, because its step reads the answer.";
+            return 'The form `' . cut( $form->{id} ) . "` needs a field with the id `$id`: add one to it, because its step reads the answer.";
         } );
         for my $field ( @{ $form->{fields} } ) {
             push @errors, unknown( $field, 'unknown_field', $field->{id}, $fields->{names},
@@ -218,7 +218,8 @@ my sub check_forms ( $forms, $lists, $known, @nodes ) {
 }
 
 my sub check_components ( $components, $known, @nodes ) {
-    my @mistakes = @{ $known->{in_component} };    # the lines of those not passed yet
+    my @names    = sort 'form', @{ $components->{names} };    # a form is a block too, so it may be the one meant
+    my @mistakes = @{ $known->{in_component} };               # the lines of those not passed yet
     my @errors;
     for my $number ( keys @nodes ) {
         last if @errors > $MOST;
@@ -236,9 +237,7 @@ my sub check_components ( $components, $known, @nodes ) {
 
         my $about = $components->{about}{$name};
         if ( !$about ) {
-
-            # A form is a block too, so its name may be the one meant.
-            push @errors, unknown( $component, 'unknown_component', $name, [ sort 'form', @{ $components->{names} } ],
+            push @errors, unknown( $component, 'unknown_component', $name, \@names,
                 'This page cannot hold a platform web component called `%s`', 'take the block out, or only its name to show it as it is typed' );
             next;
         }
@@ -280,15 +279,15 @@ sub check ( $class, $document, $contract ) {
 
     my @forms      = $document->nodes('form');
     my @components = $document->nodes('component');
-    my $page       = { line => 1 };
     my $known      = known_from( @{ $document->errors } );
 
     # The names on the page, or undef when a block is lost that may be one of them.
-    my $forms_there = { map { $_->{id} => 1 } @forms };
+    my $forms_there      = { map { $_->{id} => 1 } @forms };
     my $components_there = { map { listed_name( $_, $may_use{components}, $known ) => 1 } @components };
     undef $forms_there      if $known->{is_partial} || $known->{lost}{form};
     undef $components_there if $known->{is_partial} || $known->{lost}{component};
 
+    my $page   = { line => 1 };
     my @errors = sort { $a->{line} <=> $b->{line} } (
         ( map { {%$_} } @{ $document->errors } ),
         check_values( $may_use{values}, $document->nodes('value') ),
