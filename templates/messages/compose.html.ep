@@ -11,15 +11,22 @@
 </div>
 % }
 
+% if (my $success = flash('success')) {
+<div class="alert alert-success" role="status"><%= $success %></div>
+% }
+
 % if (my $queued = stash('scheduled')) {
 % if (@$queued) {
 <section class="card" id="scheduled-messages">
     <div class="card-header"><h2>Scheduled messages</h2></div>
     <div class="card-body">
+% require DateTime::Format::Pg;
 % for my $m (@$queued) {
+%   my $at = DateTime::Format::Pg->parse_timestamptz($m->scheduled_for)->set_time_zone('UTC');
         <form action="<%= url_for('messages_cancel', id => $m->id) %>" method="POST">
             <span><%= $m->subject %></span>
-            <span class="badge"><%= $m->scheduled_for %></span>
+            %# compose-message.js shows it in the reader's own time.
+            <time class="badge" datetime="<%= $at->strftime('%Y-%m-%dT%H:%M:%SZ') %>"><%= $at->strftime('%B %d, %Y at %I:%M %p UTC') %></time>
             <button type="submit" class="btn btn-danger btn-sm">Cancel</button>
         </form>
 % }
@@ -69,7 +76,6 @@
                         <option value="program">Specific Program</option>
                         <option value="session">Specific Session</option>
                         <option value="location">Specific Location</option>
-                        <option value="child-specific">Individual Child</option>
                     </select>
                 </div>
 
@@ -125,16 +131,6 @@
                     </select>
                 </div>
 
-                <div id="child-selector" class="form-group hidden">
-                    <label for="child_id" class="form-label">
-                        Select Child
-                    </label>
-                    <input type="text" id="child_search"
-                           placeholder="Search for child by name...">
-                    <input type="hidden" id="child_id" name="child_id">
-                    <div id="child_results" class="scroll-box hidden"></div>
-                </div>
-
                 <!-- Recipients Preview -->
                 <div id="recipients-preview" class="form-group hidden">
                     <div class="panel-muted">
@@ -163,10 +159,12 @@
                     </div>
                     
                     <div id="schedule-options" class="hidden">
-                        <label for="scheduled_for" class="form-label">
+                        <label for="schedule_at" class="form-label">
                             Send at
                         </label>
-                        <input type="datetime-local" id="scheduled_for" name="scheduled_for">
+                        <input type="datetime-local" id="schedule_at" aria-describedby="schedule-zone">
+                        <small class="form-help" id="schedule-zone"></small>
+                        <input type="hidden" id="scheduled_for" name="scheduled_for">
                     </div>
                 </div>
             </div>

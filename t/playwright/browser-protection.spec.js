@@ -188,7 +188,7 @@ test.describe('messages', () => {
     const seen = await composing(page, testDB, 'Picnic');
     await page.selectOption('#scope', 'session');
     await expect(page.locator('#session-selector')).toBeVisible();
-    for (const other of ['program', 'location', 'child']) {
+    for (const other of ['program', 'location']) {
       await expect(page.locator(`#${other}-selector`)).toBeHidden();
     }
     await page.click('#send-now');
@@ -202,11 +202,8 @@ test.describe('messages', () => {
     const subject = `Picnic ${uniqueTag()}`;
     const seen = await composing(page, testDB, subject);
     await page.selectOption('#scope', 'session');
-    await page.selectOption('#scope', 'child-specific');
-    await expect(page.locator('#session-selector')).toBeHidden();
-    await page.locator('#child_search').pressSequentially('Kid');
-    await expect(page.locator('#child_results')).toHaveText('Child search functionality would go here');
     await page.selectOption('#scope', 'tenant-wide');
+    await expect(page.locator('#session-selector')).toBeHidden();
     await expect(page.locator('#recipients-count')).toContainText('recipients will receive this message');
     await page.click('#send-now');
     await page.waitForLoadState('networkidle');
@@ -215,6 +212,33 @@ test.describe('messages', () => {
       'SELECT scope FROM messages WHERE subject = ? AND sent_at IS NOT NULL', subject))
       .toEqual([{ scope: 'tenant-wide' }]);
     expect(seen.errors).toEqual([]);
+  });
+
+  test.describe('in New York', () => {
+    test.use({ timezoneId: 'America/New_York' });
+
+    test('messages: a message is scheduled in the sender\'s own time', async ({ page, testDB }) => {
+      const subject = `Later ${uniqueTag()}`;
+      const seen = await composing(page, testDB, subject);
+      await page.selectOption('#scope', 'tenant-wide');
+      await page.check('#schedule_later');
+      await expect(page.locator('#schedule-zone')).toContainText('America/New_York');
+      await page.click('#send-now');
+      await page.fill('#schedule_at', '2020-07-01T10:30');
+      await page.click('#send-now');
+      expect(seen.asked).toEqual(['Please select a date and time for scheduling.', 'Please select a time in the future.']);
+      expect(seen.posts, 'nothing is sent without a time to come').toBe(0);
+
+      await page.fill('#schedule_at', '2099-07-01T10:30');
+      await page.click('#send-now');
+      await expect(page.locator('.alert-success')).toContainText('scheduled');
+      const listed = page.locator('#scheduled-messages form', { hasText: subject });
+      await expect(listed.locator('time')).toHaveText(/Jul 1, 2099.*10:30.AM/);
+      expect(queryJson(testDB, tenant.slug,
+        `SELECT sent_at, to_char(scheduled_for AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at FROM messages WHERE subject = ?`, subject))
+        .toEqual([{ sent_at: null, at: '2099-07-01 14:30' }]);
+      expect(seen.errors).toEqual([]);
+    });
   });
 
   test('messages: the inbox filters by type', async ({ page, testDB }) => {

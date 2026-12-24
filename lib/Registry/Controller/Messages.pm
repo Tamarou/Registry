@@ -95,6 +95,14 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return;
     }
 
+    # The instant a posted time names, as Postgres reads it: ISO 8601 with a zone, as the page's script
+    # sends it, since only the browser knows the sender's. Undef for anything else, or a time gone by.
+    method _send_time ($posted) {
+        return unless $posted =~ /\A(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d(?:\.\d+)?)(Z|[+-]\d\d:\d\d)\z/;
+        my $at = eval { DateTime::Format::Pg->parse_timestamptz( "$1 $2" . ( $3 eq 'Z' ? '+00' : $3 ) ) } or return;
+        return $at > DateTime->now ? DateTime::Format::Pg->format_timestamptz($at) : undef;
+    }
+
     # Send a new message
     method create {
         my $user = $self->stash('current_user');
@@ -111,12 +119,17 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
         my $send_now = $self->param('send_now');
-        my $scheduled_for = $self->param('scheduled_for');
+        my $posted_time = $self->param('scheduled_for');
 
         unless ($subject && $body && $message_type && $scope) {
             return $self->render(json => {
                 error => 'Subject, body, message type, and scope are required'
             }, status => 400);
+        }
+        my $scheduled_for;
+        if ( length( $posted_time // '' ) ) {
+            $scheduled_for = $self->_send_time($posted_time)
+                // return $self->render( json => { error => 'The time to send at must be in the future' }, status => 400 );
         }
         my ( $ok, $reach ) = $self->_reach($db) or return;
 
@@ -142,8 +155,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
                 message_type => $message_type,
                 scope => $scope,
                 scope_id => $scope_id || undef,
-                scheduled_for => $scheduled_for ?
-                    DateTime::Format::Pg->parse_datetime($scheduled_for) : undef
+                scheduled_for => $scheduled_for,
             };
 
             # Send the message
@@ -158,11 +170,12 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
                 success => 1,
                 message_id => $message->id,
                 recipients_count => scalar(@recipient_ids),
-                sent_now => $send_now ? 1 : 0
+                sent_now => $send_now && !$scheduled_for ? 1 : 0
             };
 
             if ($self->accepts('', 'html')) {
-                $self->flash(success => "Message sent to " . scalar(@recipient_ids) . " recipients");
+                $self->flash( success => sprintf 'Message %s %d %s',
+                    $scheduled_for ? 'scheduled for' : 'sent to', scalar @recipient_ids, @recipient_ids == 1 ? 'recipient' : 'recipients' );
                 return $self->redirect_to('messages_index');
             } else {
                 return $self->render(json => $response);
