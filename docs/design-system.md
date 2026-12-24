@@ -1093,11 +1093,14 @@ Custom element: `<workflow-progress>`
 ```html
 <!-- Sent only after a yes -->
 <form method="post" action="/admin/domains/42/remove" data-confirm="Remove domain example.com? This cannot be undone.">
+  <button type="submit" disabled>Remove</button>
+</form>
 ```
 
 A form that needs a yes first carries its question in `data-confirm`. The shell's `confirm.js`
-asks it when the form is submitted; a no sends nothing, by HTMX either. It covers forms added to
-the page later. No page uses `onsubmit` or `onclick` for this.
+asks it when the form is submitted; a no sends nothing, by HTMX either. Write the
+button `disabled`: `confirm.js` enables it, also in a form HTMX adds later, so if the script does
+not load the action cannot be sent unasked. No page uses `onsubmit` or `onclick` for this.
 
 ## 18. Integration with Registry Application
 
