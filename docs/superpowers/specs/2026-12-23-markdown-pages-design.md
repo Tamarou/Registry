@@ -151,8 +151,9 @@ There are three things beyond ordinary Markdown.
 
 `{{tenant.name}}` inserts one value. The page's contract lists the names it may
 use; an unknown name is an error on saving. A value is always inserted as text,
-never as Markdown or HTML, and works in text, link text, and the heading and
-options of a platform web component. It cannot be used in a link's address.
+never as Markdown or HTML. It works in text, link text, a photo's description,
+and the heading and text options of a platform web component. It cannot be used
+in a form or in a link's address.
 
 ### 2. Form blocks
 
@@ -176,10 +177,10 @@ We add:
 
 Rules:
 
-- `key=value` is always ours. Their syntax gives `=` no meaning, so the only
-  text of theirs we read differently is an unquoted word containing `=`.
+- `key=value` is always ours. Their syntax gives `=` no meaning, so we read an
+  unquoted word containing `=` differently, and refuse unquoted text as below.
 - JSON takes the same keys. A key we do not know is an error.
-- **Text is always in quotes:** a label, a placeholder, the default of a text field
+- **Text that does not follow a key is always in quotes:** a label, a placeholder, the default of a text field
   and the button. Markdown UI lets one word go without, and then `text-input
   First Name` is a field named First with the label Name. (My call, 2026-12-24.
   Every example of theirs has the quotes.)
@@ -224,7 +225,8 @@ location main-studio
 - A line starting with `# ` is its heading. There can be one, and it is plain
   text. The component picks the heading level that fits the page.
 - Every other line is an option: its name, a space, then its value, which runs
-  to the end of the line. Quotes are not needed.
+  to the end of the line. Quotes are not needed. Straight ones around the whole
+  value are not part of it.
 - Every option can be left out unless the component says it is required. A block
   with none is just its name.
 - An unknown name or option is an error, with the nearest known one suggested. A
@@ -241,7 +243,8 @@ writes the `<program-list>` tag.
 Links and images:
 
 - A link may go to a relative address, `https`, `http`, `mailto` or `tel`.
-  Anything else, such as `javascript:`, is an error.
+  Anything else, such as `javascript:`, is an error. So is an address that starts
+  with `//` or `www.`, and a link with no words.
 - An image must be one of the tenant's own photos. See "Photos".
 
 ## Platform web components
@@ -708,12 +711,12 @@ still uses its `.ep` file.
 
 ## Left to the builder
 
-- The Markdown library. It must give a syntax tree with line numbers, so that
-  checks work on structure and not on text patterns. `CommonMark` is the first
-  candidate; it needs the `libcmark` library in the Docker image.
+- The Markdown library: `CommonMark`, chosen in step 2 because it gives a syntax
+  tree with line numbers. It needs the `libcmark` library in the Docker image.
 - Names of classes, tables and file extensions.
 - Caching parsed pages.
 - The image library, and the photo size limits.
-- Limits on source size and nesting.
+- Limits on source size and nesting: set in step 2, and listed in
+  [pages.md](../../architecture/pages.md#limits).
 - The first list of platform web components, taken from the pages being
   converted.
