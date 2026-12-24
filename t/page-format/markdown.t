@@ -223,6 +223,7 @@ subtest 'links' => sub {
     for my $address (
         '/classes', 'classes', '#top', '?page=2', 'https://a.example', 'http://a.example', 'mailto:a@b.example', 'tel:+15550100',
         'HTTPS://a.example', 'classes/a:b', '?at=10:30', '#a:b',
+        '/www.a.example', 'wwwa', 'www', 'classes/www.a', 'https://www.a.example', 'example.com',
         )
     {
         for my $way ( $ways->($address) ) {
@@ -239,6 +240,7 @@ subtest 'links' => sub {
         'javascript:x', 'JaVaScRiPt:x', 'java&#115;cript:x', 'data:text/html,x', 'vbscript:x', 'file:///x',
         '//evil.example', '/\evil.example', '', '{{tenant.url}}', '/classes/{{a}}',
         'java&#9;script:x', 'java&#10;script:x', '&#1;javascript:x', '&#32;javascript:x', '&#1;//evil.example', '&#x1f;//evil.example', '/a b', "/a\x{a0}b", '/a\\\\b', ':x',
+        'www.a.example', 'WWW.a.example/b', 'www.a.example:8080', 'www.',
         )
     {
         for my $way ( $ways->($address) ) {
@@ -266,6 +268,11 @@ subtest 'links' => sub {
     is_deeply errors("a\n[b\n{{Bad}} <b>](javascript:x)"), [ '2 link', '3 value', '3 html' ],
         'mistakes in its words are reported too, and it is on the line where it starts';
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
+};
+
+subtest 'an address of another site with no https://' => sub {
+    like parse('[map](www.a.example/b)')->errors->[0]{message}, qr{as in https://www\.a\.example/b\.}, 'the message shows it written out';
+    unlike parse( '[map](www.' . 'a' x 200 . ')' )->errors->[0]{message}, qr/a{60}/, '... and cuts a long one';
 };
 
 subtest 'an address with a space' => sub {
