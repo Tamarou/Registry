@@ -191,4 +191,44 @@ subtest 'raw HTML is refused' => sub {
     }
 };
 
+subtest 'errors name their line' => sub {
+    is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
+        # Pottery
+
+        > See {{Tenant}}
+
+        Come and play.
+
+        - clay
+        - glaze
+          and <b>fire</b>
+
+        Bring:
+
+        an apron
+        and {{lunch}
+        PAGE
+
+    for my $case (
+        [ "[a]: /x\n[b]: /y\ntext <b>",             '1-3 html', 'after two link addresses' ],
+        [ "a `x\ny` <b>",                           '1-2 html', 'after a code span broken over two lines' ],
+        [ "[l](/a\n\"t\") <b>",                     '1-2 html', 'after a link with its title on the next line' ],
+        [ "a\\\nb <b>",                             '2 html',   'after a line that ends in a backslash' ],
+        [ "a  \nb <b>",                             '2 html',   'after a line that ends in two spaces' ],
+        [ "Hi <b>\n===",                            '1 html',   'in an underlined heading' ],
+        [ "Hi\nyou <b>\n---",                       '2 html',   'in an underlined heading of two lines' ],
+        [ "[a]: /x\nHi <b>\n===",                   '1-3 html', 'in an underlined heading after a link address' ],
+        [ "a [l\nm](/a \"{{b}}\")",                 '1 value',  'in the title of a link whose text wraps' ],
+        [ "a [l\nm {{B}}](/a)",                     '2 value',  'in the text of a link that wraps' ],
+        [ "a `x\ny` {{B}}\n\nb {{C}}",              '1-2 value', '4 value', 'and the paragraph after it is counted afresh' ],
+        )
+    {
+        my ( $source, @lines ) = @$case;
+        my $where = pop @lines;
+        is_deeply errors($source),        \@lines, $where;
+        is_deeply errors( "Fine\n\n" . $source =~ s/^/> /mgr ), [ map { s/(\d+)/$1 + 2/ger } @lines ],
+            "$where, in a quote further down";
+    }
+};
+
 done_testing;

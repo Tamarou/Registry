@@ -47,6 +47,19 @@ my sub _html_errors ( $html, $line, $reported ) {
     };
 }
 
+# CommonMark loses count of lines inside a paragraph or heading, so parse counts
+# the breaks. When the block covers more lines than its breaks explain, the
+# line of an error in it cannot be known: it gets the block's first and last.
+my sub _give_range ( $block, $reached, @errors ) {
+    my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
+
+    # A heading over more than one line has its underline as the last.
+    my $explained = $block->get_type_string eq 'heading' && $last > $first ? $reached + 1 : $reached;
+    return if $last <= $explained;
+    @$_{qw(line to)} = ( $first, $last ) for @errors;
+    return;
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
@@ -54,6 +67,7 @@ sub parse ( $class, $source ) {
     my ( $tree, @open, @errors );
     my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
+    my $before;       # and how many errors there were before it
     my $text = '';    # text not yet looked through for values
 
     my $walk = CommonMark->parse_document($source)->iterator;
@@ -76,11 +90,14 @@ sub parse ( $class, $source ) {
 
         if ( $event == EVENT_EXIT ) {
             pop @open;
-            undef $line if $has_lines_of_text;
+            if ($has_lines_of_text) {
+                _give_range( $from, $line, @errors[ $before .. $#errors ] );
+                undef $line;
+            }
             next;
         }
 
-        $line = $from->get_start_line if $has_lines_of_text;
+        ( $line, $before ) = ( $from->get_start_line, scalar @errors ) if $has_lines_of_text;
         my $at = $line // $from->get_start_line;
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
