@@ -132,9 +132,10 @@ subtest 'signs and quotes that belong to a value' => sub {
         [ 'text "Hi" and "Bye"',        '"Hi" and "Bye"' ],
         [ 'text ""Hi""',                '""Hi""' ],
         [ 'text a \"b\"',               'a \"b\"' ],
-        [ 'text "Hi',                   '"Hi' ],
-        [ 'text "Hi\"',                 '"Hi\"' ],
-        [ 'text 6"',                    '6"' ],
+        [ 'text "Hi" she said',         '"Hi" she said' ],
+        [ 'text 5" pipe',               '5" pipe' ],
+        [ 'text a pipe of 5"',          'a pipe of 5"' ],
+        [ 'text main-studio"',          'main-studio"' ],
         [ "text \x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}", "\x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}" ],
         [ "text \"\x{201c}Hi\x{201d}\"", "\x{201c}Hi\x{201d}" ],
         [ "text \x{2019}90s music",     "\x{2019}90s music" ],
@@ -179,6 +180,23 @@ subtest 'what a message offers' => sub {
     }
     like $message->("location: \x{201c}main-studio\x{201d}"), qr/write location "main-studio",/, '... whose offer has no curly quotes';
     like $message->("text \x{2018}Say \"hi\"\x{2019}"), qr/text "Say \\"hi\\"",/, '... whose offer marks the quotes inside';
+
+    for my $case (
+        [ 'text "Hi',         'Hi',         'text "Hi"' ],
+        [ 'text "Hi you',     'Hi you',     'text "Hi you"' ],
+        [ 'text "Say \"hi\"', 'Say "hi"',   'text "Say \"hi\""' ],
+        [ 'text "a\\',        'a\\',        'text "a\\\\"' ],
+        [ "text \"Say \x{201c}hi\x{201d}", "Say \x{201c}hi\x{201d}", "text \"Say \x{201c}hi\x{201d}\"" ],
+        )
+    {
+        my ( $line, $value, $offer ) = @$case;
+        like $message->($line), qr/never closed.*as in \Q$offer\E,/, '... that offers the closed form';
+        is component_of( page_of($line) )->{options}[0]{text}, $value, '... while the option is read';
+        is_deeply errors_of( page_of($offer) ), [], '... and what is offered is no mistake';
+        is component_of( page_of($offer) )->{options}[0]{text}, $value, '... with the same value';
+    }
+    like $message->('location: "main'), qr/write location "main",/, '... that offers it closed when a sign is wrong too';
+    like $message->('text "'),          qr/value after "text"/,     '... that asks for a value when there is only a quote';
 
     for my $name ( 'program list', 'Program list' ) {
         like parse("``` $name\n```\n")->errors->[0]{message}, qr/no spaces.*as in program-list/, "$name is told that a name has no spaces";
@@ -245,6 +263,22 @@ subtest 'mistakes' => sub {
         is component_of($page)->{options}[0]{text}, 'name', '... whose options are read';
     }
 
+    # What follows a name of one word may be the rest of it. A name with a hyphen is whole.
+    for my $case (
+        [ 'program list',               'program-list' ],
+        [ 'big program list 2',         'big-program-list-2' ],
+        [ 'program "list"',             'program' ],
+        [ 'program List',               'program' ],
+        [ 'program # Open',             'program' ],
+        [ 'program-list location main', 'program-list' ],
+        )
+    {
+        my ( $opening, $name ) = @$case;
+        my $page = parse("``` $opening\nsort name\n```\n");
+        is_deeply errors_of($page), ['1 component'], "$opening is one error";
+        is component_of($page)->{name}, $name, "... and is kept as $name";
+    }
+
     for my $name ( qw(Program-list program_list program- 1list program--list -list program-list: Form {{a}}), "program\x{200b}-list", 'Program list' ) {
         my $page  = parse("Hi\n\n``` $name\n#Open\nlocation\n```\n\n{{Tenant}}\n");
         my $shown = $name =~ s/\P{ASCII}/?/gr;
@@ -260,7 +294,7 @@ subtest 'mistakes' => sub {
 # its length, not with its square.
 subtest 'long lines and many lines' => sub {
     my $long = 'abcdefghij' x 20;
-    for my $line ( "sort a\nsort $long\n$long a\n$long a", "$long=a", "$long: $long", "Sort $long", $long, "$long\x{200b} a", "text {{$long A}}", "$long \x{201c}$long\x{201d}", ucfirst($long), ucfirst("$long $long"), "# {{$long A}}" ) {
+    for my $line ( "sort a\nsort $long\n$long a\n$long a", "$long=a", "$long: $long", "Sort $long", $long, "$long\x{200b} a", "text {{$long A}}", "$long \x{201c}$long\x{201d}", "text \"$long", ucfirst($long), ucfirst("$long $long"), "# {{$long A}}" ) {
         my @messages = map { $_->{message} } @{ page_of($line)->errors };
         ok @messages > 0, substr( $line, 0, 20 ) =~ s/\n/, /gr . ' is an error';
         unlike "@messages", qr/[a-j]{61}/, '... that quotes 60 characters at most';
@@ -285,6 +319,7 @@ subtest 'long lines and many lines' => sub {
         $read_in_time->( "a line of '$shown'",     "``` a\n${fill}x\n```\n" );
         $read_in_time->( "a value of '$shown'",    "``` a\ntext x${fill}x\n```\n" );
         $read_in_time->( "a quoted '$shown'",      qq(``` a\ntext "$fill"\n```\n) );
+        $read_in_time->( "an open '$shown'",       "``` a\ntext \"$fill\n```\n" );
         $read_in_time->( "a curly '$shown'",       "``` a\ntext \x{201c}$fill\x{201d}\n```\n" );
         $read_in_time->( "a sign and '$shown'",    "``` a\ntext =$fill\n```\n" );
         $read_in_time->( "a heading of '$shown'",  "``` a\n# x${fill}x\n```\n" );

@@ -31,9 +31,9 @@ my sub read_heading ($written) {
 # Text in straight quotes.
 my sub quoted ($text) { return '"' . $text =~ s/(["\\])/\\$1/gr . '"' }
 
-# The value of an option, how a message shows it, and whether curly quotes stand
-# around it. Straight ones around all of it are not part of it, and inside them
-# \" is a quotation mark, as in forms.
+# The value of an option, how a message shows it, and what is wrong with its
+# quotes, if anything: curly or open. Straight ones around all of it are not
+# part of it, and inside them \" is a quotation mark, as in forms.
 my sub read_value ($typed) {
     if ( $typed =~ /\A"([^"\\]*+(?:\\.[^"\\]*+)*+)"\z/ ) {
         my $inside = $1;
@@ -44,7 +44,15 @@ my sub read_value ($typed) {
     # '90s, curls the other way from a single one that opens.
     my ($inside) = $typed =~ /\A(?!".*"\z)["\x{201c}-\x{201f}]([^"\x{201c}-\x{201f}]*+)["\x{201c}-\x{201f}]\z/;
     ($inside) = $typed =~ /\A[\x{2018}\x{201a}\x{201b}]([^\x{2018}-\x{201b}]*+)\x{2019}\z/ if !defined $inside;
-    return defined $inside ? ( $inside, quoted($inside), 1 ) : ( $typed, $typed );
+    return ( $inside, quoted($inside), 'curly' ) if defined $inside;
+
+    # A quotation mark anywhere else may be meant, as in 5" pipe.
+    if ( $typed =~ /\A"([^"\\]*+(?:\\.[^"\\]*+)*+\\?)\z/ ) {
+        my $text = $1;
+        $text =~ s/\\(["\\])/$1/g;
+        return ( $text, quoted($text), 'open' );
+    }
+    return ( $typed, $typed );
 }
 
 # The name and value of an option, and a message when it is written wrongly.
@@ -56,7 +64,7 @@ my sub read_option ($written) {
     # slips. Any other sign belongs to the value, as in text :) does.
     my ( $before, $sign, $after ) = $rest =~ /\A(\s*+)([:=]*+)(.*)\z/;
     ( $sign, $after ) = ( '', $sign . $after ) if $before ne '' && "$sign$after" !~ /\A[:=](?:\s|\z)/;
-    my ( $value, $shown, $is_curly ) = read_value( trim($after) );
+    my ( $value, $shown, $slip ) = read_value( trim($after) );
 
     # Capitals, underscores and what cannot be seen leave no doubt which name is
     # meant. What stands before :// is no name: that is an address.
@@ -76,7 +84,8 @@ my sub read_option ($written) {
     return ( $name, $value, wrong_word( $typed, "An option is its name in small letters, digits and hyphens, then a space and its value: write $option$keep." ) )
         if $sign ne '' || $name ne $typed;
     return ( $name, $value, "Use straight quotes in place of curly ones, as in $option, or none: to show them, put them inside straight quotes." )
-        if $is_curly;
+        if ( $slip // '' ) eq 'curly';
+    return ( $name, $value, "The quote before this value is never closed: put one after it too, as in $option, or take it out." ) if defined $slip;
     return ( $name, $value );
 }
 
@@ -97,7 +106,14 @@ sub read ( $class, %args ) {
         return $parts;
     };
 
-    $refuse->( $MESSAGE{opening} ) if $args{rest} =~ $SEEN;
+    if ( $args{rest} =~ $SEEN ) {
+        $refuse->( $MESSAGE{opening} );
+
+        # program list means program-list. What follows a name that has its
+        # hyphen is more likely an option.
+        my $joined = join '-', $args{name}, split ' ', $args{rest};
+        $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAME;
+    }
     for my $written ( map {trim($_)} split /\n/, $args{text} ) {
         $line++;
         next if $written !~ $SEEN;
