@@ -2,7 +2,6 @@
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
 use utf8;
-use List::Util qw(min);
 use Test::More;
 use Time::HiRes qw(clock);
 use Registry::PageFormat;
@@ -359,33 +358,8 @@ subtest 'text in a place needs quotes' => sub {
     }
 };
 
-# Reading a line has to take time that grows with its length, and its messages
-# must not grow at all. Each piece is typed over and over to fill the line.
+# Lines filled with one piece over and over are in hostile.t.
 subtest 'long lines' => sub {
-    my @keys   = qw(label help required placeholder default choices min max step maxlength);
-    my @named  = map { ( $_, "$_:", "($_)", "[$_]", ucfirst, "$_=", "$_=1", qq($_="a") ) } @keys;
-    my @pieces = (
-        'min:', 'help:', 'Label',
-        '"a"', '"a\\', '[a', '[a b]', '@a', 'a,', 'a', '1', '1,', "'a", '{{', '{{a}}', '\\"', "\x{200b}", "a\x{200b}", 'a=1', "\x{2019}",
-    );
-    my $slowest = [ 0, '' ];
-    for my $start ( 'text-input x "X"', 'number-input x "X"', 'select x', "select x [min max] label=\"\x{2019}\"", 'slider x', 'a' ) {
-        my ( @slow, @big );
-        for my $piece ( @pieces, $start =~ /number/ ? @named : () ) {
-            for my $line ( map { "$start " . $_ x ( 100_000 / length ) } "$piece ", $piece ) {
-                my $from = clock();
-                my ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
-                my $time = clock() - $from;
-                $slowest = [ $time, "$start $piece" ] if $time > $slowest->[0];
-                push @slow, "$piece: $time" if $time > 2;
-                push @big,  $piece if 3_000 < length join '', map { $_->{message} } @$errors;
-            }
-        }
-        is_deeply [ map {s/\P{ASCII}/?/gr} @slow ], [], 'none is slow after ' . $start =~ s/\P{ASCII}/?/gr;
-        is_deeply [ map {s/\P{ASCII}/?/gr} @big ],  [], '... nor has long messages';
-    }
-    note sprintf 'the slowest took %.2f s: %s', $slowest->[0], $slowest->[1] =~ s/\P{ASCII}/?/gr;
-
     # Words that differ, so that each is a mistake of its own
     my ( undef, $errors ) = Registry::PageFormat::Form->read(
         name => 'form', rest => 'a', line => 2, text => 'text-input x "X" ' . join ' ', map {"key$_=1"} 1 .. 9_000 );
