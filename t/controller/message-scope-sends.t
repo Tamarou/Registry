@@ -14,6 +14,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Sessions qw( make_session session_offer book_child );
 use Registry::DAO::Family;
+use Registry::DAO::Message;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -97,6 +98,34 @@ subtest 'a program send from the compose page reaches that program\'s payers' =>
     is_deeply got( $t->tx->res->json->{message_id} ), [ $mine->id ], 'it reached that program\'s payer only';
 
     $t->get_ok( '/messages/preview_recipients?scope=program&scope_id=' . $other_project )->status_is(200)->json_is( '/count' => 1 );
+};
+
+# Posts the compose form with $scheduled_for, as the page does: its one button is named send_now.
+sub schedule ($scheduled_for) {
+    return $t->post_ok( '/messages', \%json => form => { scope => 'program', program_id => $project, subject => 'Later',
+        body => 'Not yet', message_type => 'announcement', send_now => 1, scheduled_for => $scheduled_for } );
+}
+
+subtest 'a scheduled message waits for its time and then goes' => sub {
+    schedule('2099-07-01T14:30:00.000Z')->status_is(200)->json_is( '/sent_now' => 0 );
+    my $id  = $t->tx->res->json->{message_id};
+    my $row = $db->query( q{SELECT sent_at, extract(epoch FROM scheduled_for)::bigint AS at FROM messages WHERE id = ?}, $id )->hash;
+    is $row->{sent_at}, undef, 'not marked sent';
+    is $row->{at}, 4086599400, 'due at the instant given';
+    my $made = sub { $db->query( q{SELECT count(*) FROM notifications WHERE metadata->>'message_id' = ?}, $id )->array->[0] };
+    is $made->(), 0, 'nobody is told yet';
+
+    $db->update( 'messages', { scheduled_for => \"now() - interval '1 minute'" }, { id => $id } );
+    is_deeply( Registry::DAO::Message->send_due_scheduled($db), { sent => 1, held => 0 }, 'it is sent when due' );
+    ok $made->(), 'and the recipient is told';
+};
+
+subtest 'a time that is not one instant in the future is refused' => sub {
+    my $before = $db->select( 'messages', 'count(*)' )->array->[0];
+    for my $bad ( '2099-07-01T14:30', '2099-13-01T14:30:00Z', 'tomorrow', '2020-01-01T00:00:00Z' ) {
+        schedule($bad)->status_is( 400, "$bad is refused" )->json_like( '/error' => qr/time/ );
+    }
+    is $db->select( 'messages', 'count(*)' )->array->[0], $before, 'and no message was created';
 };
 
 subtest 'the compose page shows recipient names as text' => sub {

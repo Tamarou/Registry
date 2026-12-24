@@ -168,6 +168,28 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return $self->_persist_step_result( $db, $step, $step_result, $from );
     }
 
+    # Answers the earlier step $slug again and saves what it gives, leaving the run at $at, the step
+    # it stands on. Only a step $at->revises names is saved, and only while the run is still there: a
+    # request at the same moment may have moved it on. Returns the step's errors when it refuses.
+    method revise ( $db, $at, $slug, $new_data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        # The empty merge takes the run's row lock and re-reads its data.
+        $self->update_data( $db, {} );
+        my $latest = $db->select( 'workflow_runs', 'latest_step_id', { id => $id } )->array->[0];
+        return unless ( $latest // '' ) eq ( $latest_step_id // '' ) && grep { $_ eq $slug } $at->revises($self);
+
+        my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow_id, slug => $slug } )
+            // croak "no step $slug in this run's workflow";
+        my $result = $step->process( $db, $new_data, $self );
+        my $errors = $result->{_validation_errors} || $result->{errors};
+        return $errors if $errors;
+        delete $result->@{@TRANSIENT_KEYS};
+        $self->update_data( $db, $result );
+        $tx->commit if $tx;
+        return;
+    }
+
     method _persist_step_result ( $db, $step, $step_result, $from = undef ) {
         # Don't persist validation errors or advance the step pointer on
         # failure. The controller inspects these keys and redirects; the

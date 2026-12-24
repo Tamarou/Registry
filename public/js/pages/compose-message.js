@@ -6,7 +6,7 @@
     if (!document.getElementById('compose-form')) return;
 
     // Each scope has its own field; the one for the chosen scope is the id that is sent.
-    const SCOPE_FIELD = { program: 'program_id', session: 'session_id', location: 'location_id', 'child-specific': 'child_id' };
+    const SCOPE_FIELD = { program: 'program_id', session: 'session_id', location: 'location_id' };
     const scopeFields = () => Object.values(SCOPE_FIELD).map(n => document.querySelector(`[name="${n}"]`));
     function chosenScopeId(scope) {
         const field = SCOPE_FIELD[scope] && document.querySelector(`[name="${SCOPE_FIELD[scope]}"]`);
@@ -27,8 +27,6 @@
             document.getElementById('session-selector').classList.remove('hidden');
         } else if (scope === 'location') {
             document.getElementById('location-selector').classList.remove('hidden');
-        } else if (scope === 'child-specific') {
-            document.getElementById('child-selector').classList.remove('hidden');
         }
 
         // Clear scope_id when scope changes
@@ -54,8 +52,15 @@
         } else {
             scheduleOptions.classList.add('hidden');
             sendButton.textContent = 'Send Now';
-            document.getElementById('scheduled_for').value = '';
+            document.getElementById('schedule_at').value = '';
         }
+    });
+
+    // Times are typed and shown in the browser's zone, which the page names, and sent as an instant.
+    document.getElementById('schedule-zone').textContent =
+        `In your time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`;
+    document.querySelectorAll('#scheduled-messages time').forEach(time => {
+        time.textContent = new Date(time.dateTime).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
     });
 
     // Names and emails are text, never markup.
@@ -116,7 +121,7 @@
         const scopeId = chosenScopeId(scope);
 
         // Check if scope_id is required and provided
-        if (['program', 'session', 'location', 'child-specific'].includes(scope)) {
+        if (['program', 'session', 'location'].includes(scope)) {
             if (!scopeId) {
                 e.preventDefault();
                 alert('Please select a specific target for your message scope.');
@@ -127,24 +132,15 @@
         // Check scheduling
         const scheduleCheckbox = document.getElementById('schedule_later');
         const scheduledFor = document.getElementById('scheduled_for');
+        scheduledFor.value = '';
+        if (!scheduleCheckbox.checked) return;
 
-        if (scheduleCheckbox.checked && !scheduledFor.value) {
+        const at = new Date(document.getElementById('schedule_at').value);
+        if (isNaN(at) || at <= new Date()) {
             e.preventDefault();
-            alert('Please select a date and time for scheduling.');
+            alert(isNaN(at) ? 'Please select a date and time for scheduling.' : 'Please select a time in the future.');
             return;
         }
-    });
-
-    // Child search functionality (placeholder - would need backend endpoint)
-    document.getElementById('child_search').addEventListener('input', function() {
-        // This would typically make an AJAX call to search for children
-        // For now, just a placeholder
-        const results = document.getElementById('child_results');
-        if (this.value.length > 2) {
-            results.replaceChildren(line('Child search functionality would go here'));
-            results.classList.remove('hidden');
-        } else {
-            results.classList.add('hidden');
-        }
+        scheduledFor.value = at.toISOString();
     });
 })();
