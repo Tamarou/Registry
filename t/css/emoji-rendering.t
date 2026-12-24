@@ -10,26 +10,25 @@ defer { done_testing };
 use Test::Mojo;
 use Registry;
 use Test::Registry::DB;
+use Test::Registry::Helpers qw(import_all_workflows);
 
 my $test_db = Test::Registry::DB->new();
 $ENV{DB_URL} = $test_db->uri;
+import_all_workflows( $test_db->db );
 
 my $t = Test::Mojo->new('Registry');
 
-subtest 'landing feature icon has emoji font-family' => sub {
-    $t->get_ok('/css/app.css')
+subtest 'the signup page shows its emoji in the container the font rule names' => sub {
+    $t->get_ok('/tenant-signup')
       ->status_is(200)
-      ->content_like(
-          qr/\.landing-feature-icon[^}]*font-family[^}]*(?:Apple Color Emoji|Noto Color Emoji|emoji)[^}]*\}/s,
-          'landing-feature-icon specifies emoji font-family'
-      );
+      ->text_like( 'section[data-component="workflow-content"] .icon', qr/\p{Emoji_Presentation}/, 'an emoji in .icon' );
 };
 
 subtest 'workflow icon class has emoji font-family' => sub {
     $t->get_ok('/css/app.css')
       ->status_is(200)
       ->content_like(
-          qr/\.icon[^}]*font-family[^}]*(?:Apple Color Emoji|Noto Color Emoji|emoji)[^}]*\}/s,
+          qr/section\[data-component="workflow-content"\] \.icon\s*\{[^}]*font-family[^}]*(?:Apple Color Emoji|Noto Color Emoji|emoji)[^}]*\}/s,
           '.icon class specifies emoji font-family'
       );
 };

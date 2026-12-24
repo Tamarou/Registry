@@ -369,8 +369,7 @@ small {
    ======================================================================== */
 
 /* Dot grid - fixed, no animation (used on landing pages) */
-.grid-background,
-.landing-grid-background {
+.grid-background {
     position: fixed;
     top: -50px;
     left: -50px;
@@ -404,8 +403,7 @@ body[data-layout="workflow"]::before {
    ======================================================================== */
 
 /* Container for floating decorative shapes */
-.floating-shapes,
-.landing-floating-shapes {
+.floating-shapes {
     position: fixed;
     width: 100%;
     height: 100%;
@@ -415,15 +413,13 @@ body[data-layout="workflow"]::before {
 }
 
 /* Individual shape base style */
-.shape,
-.landing-shape {
+.shape {
     position: absolute;
     opacity: 0.3;
 }
 
 /* Shape 1 - blob, top-left */
-.shape-1,
-.landing-shape-1 {
+.shape-1 {
     width: 300px;
     height: 300px;
     background: var(--gradient-1);
@@ -434,8 +430,7 @@ body[data-layout="workflow"]::before {
 }
 
 /* Shape 2 - triangle, bottom-right */
-.shape-2,
-.landing-shape-2 {
+.shape-2 {
     width: 200px;
     height: 200px;
     background: var(--gradient-2);
@@ -511,13 +506,11 @@ body[data-layout="workflow"]::after {
 
 @media (max-width: 768px) {
     .grid-background,
-    .landing-grid-background,
     body[data-layout="workflow"]::before {
         animation-duration: 30s;
     }
 
     .shape,
-    .landing-shape,
     body[data-layout="workflow"]::after {
         animation-duration: 30s;
     }
