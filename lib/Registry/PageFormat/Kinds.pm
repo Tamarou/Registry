@@ -8,7 +8,7 @@ use Exporter   qw(import);
 use List::Util qw(uniq);
 use Registry::PageFormat::Nearest;
 
-our @EXPORT_OK = qw(%KINDS %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits cut wrong_word wrong_type unknown_key twice);
+our @EXPORT_OK = qw(%KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 # What each kind of field takes: in order after its id, and then only as
 # key=value. answer is the type of its answer, so of its default, min and max.
@@ -31,6 +31,14 @@ our %KINDS = (
     'checkbox'   => { answer => 'yes_no', order => [qw(label default)] },
     'file-input' => { order  => ['label'] },
 );
+
+# The only kind whose default may be more than one line.
+$KINDS{textarea}{has_lines} = 1;
+
+# Kinds that Markdown UI has and a page cannot hold, and what to say of one.
+our %IS_REFUSED = map { $_ => 1 }
+    qw(chart-line chart-bar chart-pie chart-scatter multiple-choice-question short-answer-question quiz);
+our $REFUSED = 'Registry does not support charts, quizzes or questions.';
 
 # The type of each key that has the same one in every kind.
 my %TYPE_OF = (
@@ -55,6 +63,10 @@ my $TIME   = qr/(?:[01][0-9]|2[0-3]):[0-5][0-9]/;
 our $HIDDEN = qr/[\p{Default_Ignorable_Code_Point}\p{Cc}]/;
 our $SEEN   = qr/(?!$HIDDEN)\S/;
 
+# Whether this is a number with no more digits than Perl and a browser both keep.
+my $MOST_DIGITS = 15;
+my sub is_number ($text) { return $text =~ $NUMBER && $text =~ tr/0-9// <= $MOST_DIGITS }
+
 # Whether a day such as 2026-02-28 exists.
 my sub is_day ($text) {
     my ( $year, $month, $day ) = $text =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/ or return;
@@ -68,25 +80,85 @@ my $ANY = sub ($text) { return 1 };
 # Each type of value: what it must be, for a message, an example, and which text
 # is one. A type that is_text may need quotes, and one that is_quoted always does
 # where it stands in a place of its own, not after a key. One that has_order can
-# have a min and a max.
+# have a min and a max. in_json is what it must be in JSON, where that differs,
+# and one that is_number may be a number there.
 our %TYPES = (
-    text       => { must_be => 'text in straight double quotes', such_as => '"..."', is => $ANY, is_text => 1, is_quoted => 1 },
-    choice     => { must_be => 'one of the choices, with no brackets', such_as => 'red', is => $ANY, is_text => 1 },
-    choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', such_as => 'red', is => $ANY, is_text => 1 },
-    list       => { must_be => 'a list in brackets, as in [red blue], or the name of one, as in @time_zones', such_as => '[red blue]' },
-    yes_no     => { must_be => 'yes or no', such_as => 'yes', is => sub ($text) { return $text =~ /\A(?:yes|no)\z/ } },
-    number     => { has_order => 1, must_be => 'a number, such as 5 or -1.5', such_as => '5', is => sub ($text) { return $text =~ $NUMBER } },
-    above_zero => { must_be => 'a number above 0, such as 0.5', such_as => '0.5', is => sub ($text) { return $text =~ $NUMBER && $text > 0 } },
-    whole      => { must_be => 'a whole number above 0, such as 80', such_as => '80', is => sub ($text) { return $text =~ /\A0*[1-9][0-9]*\z/ } },
-    date       => { has_order => 1, must_be => 'a day that exists, written as 2026-05-01', such_as => '2026-05-01', is => \&is_day },
-    time       => { has_order => 1, must_be => 'a time from 00:00 to 23:59, written as 09:30', such_as => '09:30', is => sub ($text) { return $text =~ /\A$TIME\z/ } },
-    datetime   => {
+    text => {
+        must_be   => 'text in straight double quotes',
+        in_json   => 'text in double quotes',
+        such_as   => '"..."',
+        is        => $ANY,
+        is_text   => 1,
+        is_quoted => 1,
+    },
+    choice => {
+        must_be => 'one of the choices, with no brackets',
+        in_json => 'one of the choices, in double quotes and with no brackets',
+        such_as => 'red',
+        is      => $ANY,
+        is_text => 1,
+    },
+    choices => {
+        must_be => 'one of the choices, or several in brackets, as in [red blue]',
+        in_json => 'one of the choices in double quotes, or several in brackets, as in ["red", "blue"]',
+        such_as => 'red',
+        is      => $ANY,
+        is_text => 1,
+    },
+    list => {
+        must_be => 'a list in brackets, as in [red blue], or the name of one, as in @time_zones',
+        such_as => '[red blue]',
+    },
+    yes_no => {
+        must_be => 'yes or no',
+        in_json => 'true or false, with no quotes',
+        such_as => 'yes',
+        is      => sub ($text) { return $text =~ /\A(?:yes|no)\z/ },
+    },
+    number => {
         has_order => 1,
-        must_be => 'a day that exists and a time, written as 2026-05-01T09:30',
-        such_as => '2026-05-01T09:30',
-        is      => sub ($text) { return $text =~ /\A(.*)T$TIME\z/ && is_day("$1") },
+        is_number => 1,
+        must_be   => 'a number of no more than 15 digits, such as 5 or -1.5',
+        such_as   => '5',
+        is        => sub ($text) { return is_number($text) },
+    },
+    above_zero => {
+        is_number => 1,
+        must_be   => 'a number above 0 of no more than 15 digits, such as 0.5',
+        such_as   => '0.5',
+        is        => sub ($text) { return is_number($text) && $text > 0 },
+    },
+    whole => {
+        is_number => 1,
+        must_be   => 'a whole number above 0 of no more than 15 digits, such as 80',
+        such_as   => '80',
+        is        => sub ($text) { return is_number($text) && $text =~ /\A0*[1-9][0-9]*\z/ },
+    },
+    date => {
+        has_order => 1,
+        must_be   => 'a day that exists, written as 2026-05-01',
+        in_json   => 'a day that exists, written as "2026-05-01"',
+        such_as   => '2026-05-01',
+        is        => \&is_day,
+    },
+    time => {
+        has_order => 1,
+        must_be   => 'a time from 00:00 to 23:59, written as 09:30',
+        in_json   => 'a time from 00:00 to 23:59, written as "09:30"',
+        such_as   => '09:30',
+        is        => sub ($text) { return $text =~ /\A$TIME\z/ },
+    },
+    datetime => {
+        has_order => 1,
+        must_be   => 'a day that exists and a time, written as 2026-05-01T09:30',
+        in_json   => 'a day that exists and a time, written as "2026-05-01T09:30"',
+        such_as   => '2026-05-01T09:30',
+        is        => sub ($text) { return $text =~ /\A(.*)T$TIME\z/ && is_day("$1") },
     },
 );
+
+# Whether this would be a number, had it fewer digits.
+sub is_long_number ($text) { return $text =~ $NUMBER && !is_number($text) }
 
 # The keys a kind of field takes, and the type of each.
 sub keys_of ($kind) { return uniq( @{ $KINDS{$kind}{order} }, @{ $KINDS{$kind}{also} // [] }, @EVERY ) }
@@ -113,12 +185,14 @@ sub wrong_word ( $word, $message ) {
 
 sub twice ($key) { return "This field has its $key twice: take one out." }
 
-sub wrong_type ( $key, $type ) { return "The $key of this field must be $TYPES{$type}{must_be}." }
+sub wrong_type ( $key, $type, $is_json = 0 ) {
+    return "The $key of this field must be " . ( $is_json && $TYPES{$type}{in_json} || $TYPES{$type}{must_be} ) . '.';
+}
 
-sub unknown_key ( $kind, $key ) {
-    my @takes = keys_of($kind);
-    my $near  = Registry::PageFormat::Nearest::nearest( $key, @takes );
-    return "This $kind does not take " . cut($key) . ': '
+# $what does not take $key, but @takes.
+sub unknown_key ( $what, $key, @takes ) {
+    my $near = Registry::PageFormat::Nearest::nearest( $key, @takes );
+    return "$what does not take " . cut($key) . ': '
         . ( defined $near ? "did you mean $near?" : 'it takes ' . join( ', ', @takes[ 0 .. $#takes - 1 ] ) . " and $takes[-1]." );
 }
 

@@ -42,6 +42,9 @@ my %FIELDS = (
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
 
+# The names of a block that holds a form: ours, and Markdown UI's.
+my $FORM = qr/\A(?:form|markdown-ui-widget)\z/;
+
 # A photo's name. It is never an address, so a photo cannot come from another site.
 my $PHOTO = qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/;
 
@@ -108,7 +111,7 @@ my sub _unclosed_error ($block) {
         line    => $block->get_start_line,
         code    => 'unclosed',
         message => 'This block is never closed: end it with a line that holds only the marks it starts with, such as ```.',
-        ( defined $name ? ( lost => $name =~ /\A(?:form|markdown-ui-widget)\z/ ? 'form' : 'component' ) : () ),
+        ( defined $name ? ( lost => $name =~ $FORM ? 'form' : 'component' ) : () ),
     };
 }
 
@@ -264,7 +267,7 @@ sub parse ( $class, $source ) {
 
         if ( $type eq 'code_block' ) {
             my ( $name, $rest ) = split ' ', $from->get_fence_info, 2;
-            if ( ( $name // '' ) eq 'form' ) {
+            if ( ( $name // '' ) =~ $FORM ) {
                 my ( $form, $wrong ) = Registry::PageFormat::Form->read(
                     name => $name,
                     rest => $rest // '',
@@ -275,7 +278,7 @@ sub parse ( $class, $source ) {
                 next if !$form;
                 push @{ $open[-1]{children} }, $form;
                 $refuse->( {
-                    line    => $at,
+                    line    => $form->{line},
                     code    => 'form',
                     message => qq(The id "@{[ cut( $form->{id} ) ]}" is already used by another form on this page: give each form its own.),
                 } ) if $form_ids{ $form->{id} }++;
