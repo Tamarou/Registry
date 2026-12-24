@@ -76,7 +76,13 @@ sub examples_in ($file) {
         my $type = $block->get_type_string;
         $section = words_of($block) if $type eq 'heading';
         $mark    = $block           if $type eq 'html_block';
-        next if $type ne 'code_block' || $block->get_fence_info ne 'markdown';
+        next if $type ne 'code_block' || $block->get_fence_info eq 'perl';
+
+        # Any other block must say that it is an example, or a slip in its mark would skip it unseen.
+        is $block->get_fence_info, 'markdown', "the block on line @{[ $block->get_start_line ]} of @{[ $file->basename ]} is marked as an example"
+            if $file eq $DOCUMENT;
+        next if $block->get_fence_info ne 'markdown';
+
 
         my %example = ( source => $block->get_literal, line => $block->get_start_line, section => $section );
         if ( $mark && $mark->get_start_line == $example{line} - 1 ) {
