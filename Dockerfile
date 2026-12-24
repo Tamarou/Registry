@@ -6,6 +6,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     postgresql-client \
     libpq-dev \
+    libcmark-dev \
     libxml2-dev \
     build-essential \
     git \
@@ -33,6 +34,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     postgresql-client \
     libpq-dev \
+    libcmark-dev \
     curl \
     libargon2-1 \
     libxml2 \

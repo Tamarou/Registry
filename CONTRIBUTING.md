@@ -52,6 +52,7 @@ sudo apt-get update
 sudo apt-get install -y \
     postgresql postgresql-contrib \
     libpq-dev \
+    libcmark-dev \
     build-essential \
     libargon2-dev \
     pkg-config \
@@ -61,7 +62,7 @@ sudo apt-get install -y \
 
 **macOS:**
 ```bash
-brew install postgresql libpq libargon2 pkg-config
+brew install postgresql libpq libargon2 pkg-config cmark
 ```
 
 #### 2. Install Perl Dependencies
