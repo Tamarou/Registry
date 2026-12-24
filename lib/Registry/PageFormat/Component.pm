@@ -5,11 +5,8 @@ use 5.42.0;
 package Registry::PageFormat::Component;
 
 use List::Util qw(any);
-use Registry::PageFormat::Kinds qw($HIDDEN $SEEN cut wrong_word);
+use Registry::PageFormat::Kinds qw(%NAMES $HIDDEN $SEEN cut wrong_word);
 use Registry::PageFormat::Values;
-
-my $NAME        = qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/;
-my $OPTION_NAME = qr/\A[a-z][a-z0-9-]*\z/;
 
 # A character that cannot be seen, or a space.
 my $UNSEEN = qr/(?:\s|$HIDDEN)/;
@@ -87,7 +84,7 @@ my sub read_option ( $written, $has_heading ) {
     # lc, which warns of half a character.
     my $name = $typed =~ s/$HIDDEN//gr =~ tr/A-Z_/a-z-/r;
     return ( undef, '', wrong_word( $typed, $MESSAGE{option} . ( $has_heading ? '.' : ', or with # and a space if it is the heading.' ) ) )
-        if $name !~ $OPTION_NAME || $rest =~ m{\A://};
+        if $name !~ $NAMES{option} || $rest =~ m{\A://};
 
     my $is_empty = $value !~ $SEEN;
     $value = '' if $is_empty;
@@ -117,7 +114,7 @@ sub read ( $class, %args ) {
     my $line     = $args{line} - 1;
     my $mistakes = $args{mistakes};
     my $refuse   = sub ( $message, @lost ) { $mistakes->add( { line => $line, code => 'component', message => $message, @lost } ) };
-    if ( $args{name} !~ $NAME ) {
+    if ( $args{name} !~ $NAMES{component} ) {
         $refuse->( wrong_word( $args{name}, $MESSAGE{name} ), lost => 'component' );
         return undef;
     }
@@ -136,7 +133,7 @@ sub read ( $class, %args ) {
         # program list means program-list. What follows a name that has its
         # hyphen is more likely an option.
         my $joined = join '-', $args{name}, split ' ', $args{rest};
-        $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAME;
+        $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAMES{component};
     }
     my @lines       = map {trim($_)} split /\n/, $args{text};
     my $has_heading = any { /\A#/ && defined( ( read_heading($_) )[0] ) } @lines;

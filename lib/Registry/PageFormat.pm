@@ -10,7 +10,7 @@ use List::Util qw(any first);
 use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw($HIDDEN $SEEN cut);
+use Registry::PageFormat::Kinds qw(%NAMES $FORM $HIDDEN $SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -53,12 +53,6 @@ my $BREAK = qr/\A(?:soft|line)break\z/;
 
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
-
-# The names of a block that holds a form: ours, and Markdown UI's.
-my $FORM = qr/\A(?:form|markdown-ui-widget)\z/;
-
-# A photo's name. It is never an address, so a photo cannot come from another site.
-my $PHOTO = qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/;
 
 # The two subs below look at the page's source before CommonMark does, and are the
 # only ones that do. They protect CommonMark itself, which would take a minute over
@@ -338,7 +332,8 @@ sub parse ( $class, $source ) {
                 }
             }
 
-            if ( $type eq 'image' && !( $done->{photo} =~ $PHOTO && _has_words($from) ) ) {
+            # A photo's name is never an address, so a photo cannot come from another site.
+            if ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo} && _has_words($from) ) ) {
                 pop @{ $open[-1]{children} };
                 $refuse->( {
                     line    => $done->{line},

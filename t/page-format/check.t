@@ -85,12 +85,62 @@ subtest 'a call that is wrong' => sub {
         [ 'choices for a number',     $page, { components => { a => { options => { b => { type => 'number', choices => ['1'] } } } } }, qr/choices/ ],
         [ 'choices with no type',     $page, { components => { a => { options => { b => { choices => ['1'] } } } } }, qr/choices/ ],
         [ 'one of nothing',           $page, { components => { a => { options => { b => { type => 'one_of' } } } } }, qr/choices/ ],
+
+        # A name that no page can use. The message gives its kind, the name, and what one may hold.
+        [ 'a value named so',         $page, { values => ['tenantName'] },                                      qr/value "tenantName".*dots/ ],
+        [ 'a list named so',          $page, { lists => ['time-zones'] },                                       qr/list "time-zones".*underscores/ ],
+        [ '... with its @',           $page, { lists => ['@time_zones'] },                                      qr/list "\@time_zones".*underscores/ ],
+        [ 'a photo named so',         $page, { photos => ['pottery_wheel'] },                                   qr/photo "pottery_wheel".*hyphens/ ],
+        [ 'a form named so',          $page, { forms => { 'my form' => {} } },                                  qr/form "my form".*64/ ],
+        [ 'a field named so',         $page, { forms => { a => { fields => { 'rooms[1]' => {} } } } },          qr/field "rooms\[1\]".*64/ ],
+        [ 'a component named so',     $page, { components => { program_list => {} } },                          qr/platform web component "program_list".*hyphens/ ],
+        [ '... as a form is',         $page, { components => { form => {} } },                                  qr/platform web component "form".*markdown-ui-widget/ ],
+        [ 'an option named so',       $page, { components => { a => { options => { max_items => {} } } } },     qr/option "max_items".*hyphens/ ],
         )
     {
         my ( $what, $document, $contract, $says ) = @$case;
         ok !eval { Registry::PageFormat::Check->check( $document, $contract ); 1 }, "$what dies";
         like $@, $says, '... and says which';
         like $@, qr/\Q@{[__FILE__]}\E/, '... and where it was called';
+    }
+};
+
+# The contract and the page must agree on what a name is. A name can be used when a
+# page that uses it has no error and holds that name, whatever a contract says.
+subtest 'a contract takes the names that a page can use, and no others' => sub {
+    my %kinds = (
+        value     => [ sub ($name) { return "{{$name}}" },                                  sub ($page) { return $page->nodes('value') },  'name',  sub ($name) { return { values => [$name] } } ],
+        list      => [ sub ($name) { return qq(``` form a\nselect b \@$name label="B"\n```) }, sub ($page) { return map { @{ $_->{fields} } } $page->nodes('form') }, 'list', sub ($name) { return { lists => [$name] } } ],
+        photo     => [ sub ($name) { return "![Clay]($name)" },                             sub ($page) { return $page->nodes('image') },  'photo', sub ($name) { return { photos => [$name] } } ],
+        form      => [ sub ($name) { return "``` form $name\n```" },                        sub ($page) { return $page->nodes('form') },   'id',    sub ($name) { return { forms => { $name => {} } } } ],
+        field     => [ sub ($name) { return qq(``` form a\ntext-input $name "B"\n```) },    sub ($page) { return map { @{ $_->{fields} } } $page->nodes('form') }, 'id', sub ($name) { return { forms => { a => { fields => { $name => {} } } } } } ],
+        component => [ sub ($name) { return "``` $name\n```" },                             sub ($page) { return $page->nodes('component') }, 'name', sub ($name) { return { components => { $name => {} } } } ],
+        option    => [ sub ($name) { return "``` a\n$name b\n```" },                        sub ($page) { return map { @{ $_->{options} } } $page->nodes('component') }, 'name', sub ($name) { return { components => { a => { options => { $name => {} } } } } } ],
+    );
+
+    # Every name of three characters or fewer from these, and some that are longer.
+    my @names = ('');
+    my @longer = @names;
+    for ( 1 .. 3 ) {
+        @longer = map { my $start = $_; map { $start . $_ } 'a', 'B', '1', '-', '_', '.', ' ', '"', "\x{e9}" } @longer;
+        push @names, @longer;
+    }
+    push @names, qw(form forms markdown-ui-widget label time_zones time-zones @time_zones tenant.first_name a.b.c rooms[1] {{a}} a--b), "a\n", "\na", "a\x{200b}",
+        map { 'a' x $_ } 63 .. 65;
+
+    my $page = Registry::PageFormat->parse('Hi');
+    for my $kind ( sort keys %kinds ) {
+        my ( $page_with, $things, $key, $contract_with ) = @{ $kinds{$kind} };
+        my ( %many, @differ );
+        for my $name (@names) {
+            my $document = Registry::PageFormat->parse( $page_with->($name) );
+            my $can_use  = !@{ $document->errors } && 1 == grep { ( $_->{$key} // '' ) eq $name } $things->($document);
+            my $is_taken = eval { Registry::PageFormat::Check->check( $page, $contract_with->($name) ); 1 };
+            $many{ $can_use ? 'used' : 'not used' }++;
+            push @differ, $name if !$can_use != !$is_taken;
+        }
+        is_deeply \@differ, [], "$kind: a contract and a page take the same names";
+        ok $many{used} && $many{'not used'}, '... and there are names of both sorts';
     }
 };
 
@@ -467,10 +517,10 @@ subtest 'a page of nothing but mistakes' => sub {
 # names it uses and its contract holds.
 subtest 'long names and many names' => sub {
     my $long = 'abcdefghij' x 20;
-    my %may  = ( components => { list => { options => { ( map { $_ => { type => $_ } } qw(number yes_no record) ), one_of => { type => 'one_of', choices => ['a'] } } } }, forms => { a => {} } );
+    my %may  = ( components => { list => { options => { ( map { $_ => { type => $_ } } qw(number record) ), 'one-of' => { type => 'one_of', choices => ['a'] } } } }, forms => { a => {} } );
     for my $page (
         "{{$long}}", "![A]($long)", "``` $long\n```", "``` list\n$long a\n```",
-        ( map {"``` list\n$_ $long A\n```"} qw(number one_of record) ),
+        ( map {"``` list\n$_ $long A\n```"} qw(number one-of record) ),
         "``` list\nnumber $long\x{200b}\n```",
         "``` form a\nselect b \@$long label=\"B\"\n```", '``` form ' . 'abcdefgh' x 8 . "\n```", "``` form a\ntext-input " . 'abcdefgh' x 8 . " \"B\"\n```",
         )
