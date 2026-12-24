@@ -158,6 +158,14 @@ sub parse ( $class, $source ) {
             push @{ $open[-1]{children} }, @$parts;
             push @inside, @$parts;
             $refuse->(@$wrong);
+
+            # A link or photo that CommonMark could not read comes back as text.
+            $refuse->( {
+                line    => $line,
+                code    => 'link',
+                message => 'This would show as it is typed, because an address cannot hold a space, a bracket or a quotation mark:'
+                    . ' correct the address, or put a space between ] and ( when no link is meant.',
+            } ) if $text =~ /\]\(/;
             $text = '';
         }
 

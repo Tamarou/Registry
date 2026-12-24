@@ -262,6 +262,25 @@ subtest 'links' => sub {
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
 };
 
+subtest 'an address with a space' => sub {
+    for my $source (
+        '![Kids](my photo)', '[x](/my page)', '[Home]({{ tenant.url }})', '\[x\](y)',
+        '[a *b*](/my page)', '[x](/my *page*)', '# [x](/my page)', '![a [x](/my page)](wheel)',
+        )
+    {
+        my $page = parse("Fine\n\n$source");
+        is_deeply errors("Fine\n\n$source"), ['3 link'], "$source is one error, on its line";
+        like $page->errors->[0]{message}, qr/address cannot hold a space/, '... that says why';
+        is_deeply [ $page->nodes('link') ], [], '... and is no link';
+    }
+    is_deeply errors("a\nb [x](/my page)\nc"), ['2 link'], 'the line is right inside a paragraph';
+    is_deeply errors("a [x](/my page)\nb [y](/my page)"), [ '1 link', '2 link' ], 'each line has its own error';
+
+    for my $source ( '`[x](/my page)`', "```\n[x](/my page)\n```", '    [x](/my page)', '\[x\] (y)', '[x] (y)' ) {
+        is_deeply errors($source), [], "$source is no error";
+    }
+};
+
 subtest 'errors name their line' => sub {
     is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
         # Pottery
