@@ -83,7 +83,8 @@ my sub read_option ( $written, $has_heading ) {
 
     # Capitals, underscores and what cannot be seen leave no doubt which name is
     # meant. What stands before :// is no name: that is an address.
-    my $name = lc( $typed =~ s/$HIDDEN//gr ) =~ tr/_/-/r;
+    # tr and not lc, which warns of half a character.
+    my $name = $typed =~ s/$HIDDEN//gr =~ tr/A-Z_/a-z-/r;
     return ( undef, '', wrong_word( $typed, $MESSAGE{option} . ( $has_heading ? '.' : ', or with # and a space if it is the heading.' ) ) )
         if $name !~ $OPTION_NAME || $rest =~ m{\A://};
 
@@ -92,7 +93,7 @@ my sub read_option ( $written, $has_heading ) {
     my $option = cut( $is_empty ? $name : "$name $shown" );
     my $keep   = $sign eq '' ? '' : ', or put the value in quotes if the ' . cut($sign) . ' is part of it';
 
-    if ( $sign eq '' && $typed ne $name && lc $typed eq $name && !$has_heading ) {
+    if ( $sign eq '' && $typed ne $name && $typed =~ tr/A-Z/a-z/r eq $name && !$has_heading ) {
         $option .= ', a space and its value' if $is_empty;
         return ( $name, $value, "Write $option if this is an option, or # " . cut($written) . ' if it is the heading.' );
     }

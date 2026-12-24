@@ -270,6 +270,12 @@ subtest 'links' => sub {
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
 };
 
+subtest 'half of a character in an address' => sub {
+    my $warnings = 0;
+    local $SIG{__WARN__} = sub { $warnings++ };
+    is_deeply [ @{ errors( '[x](' . chr(0xd83d) x 3 . ':x)' ) }, $warnings ], [ '1 link', 0 ], 'is one error and no warning';
+};
+
 subtest 'a link with no words' => sub {
     for my $source ( '[](/x)', '[ ](/x)', "[\x{a0}](/x)", "[\x{200b}](/x)", '[**&nbsp;**](/x)', "[][r]\n\n[r]: /x", '[` `](/x)' ) {
         my $page  = parse("Fine\n\na $source");

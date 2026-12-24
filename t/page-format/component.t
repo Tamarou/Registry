@@ -281,6 +281,12 @@ subtest 'mistakes' => sub {
             '... while the options are read';
         is component_of($page)->{heading}[0]{text}, 'Open', '... and the heading';
     }
+    {
+        my $warnings = 0;
+        local $SIG{__WARN__} = sub { $warnings++ };
+        my $page = page_of( chr(0xd83d) . ' main-studio' );
+        is_deeply [ @{ errors_of($page) }, $warnings ], [ '2 component', 0 ], 'half of a character, as a name, is one error and no warning';
+    }
     is_deeply component_of( page_of('location') )->{options}, [ { line => 2, name => 'location', text => '', parts => [] } ],
         'an option with no value stays, and is empty';
     for my $line ( '#Again', '## Again', '#', "# \x{200b}" ) {

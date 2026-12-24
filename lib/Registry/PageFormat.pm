@@ -153,14 +153,16 @@ my sub _address_problem ($url) {
     return 'An address that starts with // leads to another site: start it with https:// for that, or with one / for a page of this site.'
         if $url =~ m{\A//};
 
+    # Not /i, which warns of half a character.
+    my $small = $url =~ tr/A-Z/a-z/r;
     return 'An address that starts with www. leads to a page of this site: start it with https:// for another site, as in '
         . cut("https://$url") . '.'
-        if $url =~ /\Awww\./i;
+        if $small =~ /\Awww\./;
 
     # A colon after a /, ? or # does not end a scheme.
-    my ($scheme) = $url =~ m{\A([^/?#:]*):};
+    my ($scheme) = $small =~ m{\A([^/?#:]*):};
     return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
-        if defined $scheme && $scheme !~ /\A(?:https?|mailto|tel)\z/i;
+        if defined $scheme && $scheme !~ /\A(?:https?|mailto|tel)\z/;
     return;
 }
 
