@@ -240,6 +240,7 @@ subtest 'links' => sub {
         'javascript:x', 'JaVaScRiPt:x', 'java&#115;cript:x', 'data:text/html,x', 'vbscript:x', 'file:///x',
         '//evil.example', '/\evil.example', '', '{{tenant.url}}', '/classes/{{a}}',
         'java&#9;script:x', 'java&#10;script:x', '&#1;javascript:x', '&#32;javascript:x', '&#1;//evil.example', '&#x1f;//evil.example', '/a b', "/a\x{a0}b", '/a\\\\b', ':x',
+        "\x{200b}www.a.example", "ww\x{ad}w.a.example", "/a\x{2060}b", "\x{feff}/a",
         'www.a.example', 'WWW.a.example/b', 'www.a.example:8080', 'www.',
         )
     {

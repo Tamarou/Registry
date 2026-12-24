@@ -10,7 +10,7 @@ use List::Util qw(any);
 use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw($SEEN cut);
+use Registry::PageFormat::Kinds qw($HIDDEN $SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -149,7 +149,7 @@ my sub _address_problem ($url) {
 
     # A browser drops some of these, and reads a backslash as a slash.
     return 'The address of a link cannot hold a space, a backslash or a hidden character: take it out, or write a space as %20.'
-        if $url =~ /[\s\\\p{Cc}]/;
+        if $url =~ /[\s\\]|$HIDDEN/;
     return 'An address that starts with // leads to another site: start it with https:// for that, or with one / for a page of this site.'
         if $url =~ m{\A//};
 
