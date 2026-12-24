@@ -175,6 +175,17 @@ subtest 'what a message offers' => sub {
     unlike $message->('Max_days 5'), qr/# Max/, '... that offers no heading when more than capitals is wrong';
     unlike $message->('https://example.com/x'), qr{https //}, '... that does not take an address apart';
 
+    # A component has one heading, before the line or after it.
+    for my $line ( 'Open for registration', 'Welcome', '- sort day', "2nd\x{200b}" ) {
+        for my $page ( page_of( '# Open', $line ), page_of( $line, '# Open' ) ) {
+            my $shown = $line =~ s/\P{ASCII}/?/gr;
+            is scalar @{ $page->errors }, 1, "$shown beside a heading is one error";
+            unlike $page->errors->[0]{message}, qr/heading|# /, '... that offers no second heading';
+        }
+    }
+    like page_of( '# Open', 'Open for registration' )->errors->[0]{message}, qr/write open for registration\./, '... but the option';
+    like page_of( '#Open', 'Welcome' )->errors->[1]{message},                qr/# Welcome if /, 'a heading typed wrongly is not one yet';
+
     for my $quoted ( "\x{201c}main-studio\x{201d}", "\x{201d}main-studio\x{201d}", "\x{201c}main-studio\"", "\"main-studio\x{201d}", "\x{2018}main-studio\x{2019}" ) {
         my $curly = $message->("location $quoted");
         like $curly, qr/straight quotes.*location "main-studio", or none/, '... that offers straight quotes, or none';
@@ -213,10 +224,10 @@ subtest 'mistakes' => sub {
         # Line 4 of the page, what its message must say, and the option that is read from it, if any.
         [ '# Again',                     qr/one heading/ ],
         [ '# Again {{Tenant}}',          qr/one heading/ ],
-        [ '#Again',                      qr/"# Open for registration"/ ],
-        [ '## Again',                    qr/"# Open for registration"/ ],
-        [ '#',                           qr/"# Open for registration"/ ],
-        [ "# \x{200b}",                  qr/"# Open for registration"/ ],
+        [ '#Again',                      qr/one heading/ ],
+        [ '## Again',                    qr/one heading/ ],
+        [ '#',                           qr/one heading/ ],
+        [ "# \x{200b}",                  qr/one heading/ ],
         [ 'sort day',                    qr/"sort" is here twice/ ],
         [ 'sort {{Tenant}}',             qr/"sort" is here twice/ ],
         [ 'location',                    qr/after "location"/,                    'location ' ],
@@ -256,6 +267,11 @@ subtest 'mistakes' => sub {
     }
     is_deeply component_of( page_of('location') )->{options}, [ { line => 2, name => 'location', text => '', parts => [] } ],
         'an option with no value stays, and is empty';
+    for my $line ( '#Again', '## Again', '#', "# \x{200b}" ) {
+        my $page = page_of( 'sort name', $line );
+        is_deeply errors_of($page), ['3 component'], $line =~ s/\P{ASCII}/?/gr . ' is one error where there is no heading';
+        like $page->errors->[0]{message}, qr/"# Open for registration"/, '... that says how to write one';
+    }
     is component_of( page_of( '#Open', '# Late' ) )->{heading}[0]{text}, 'Late', 'a heading typed wrongly is not the first of two';
 
     for my $rest ( '# Open', 'location main', '"Open"', '{{a}}' ) {

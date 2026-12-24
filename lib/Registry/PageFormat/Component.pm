@@ -4,6 +4,7 @@ use 5.42.0;
 
 package Registry::PageFormat::Component;
 
+use List::Util qw(any);
 use Registry::PageFormat::Kinds qw($HIDDEN $SEEN cut wrong_word);
 use Registry::PageFormat::Values;
 
@@ -18,7 +19,7 @@ my %MESSAGE = (
     heading => 'Write a heading as one #, a space and its words, as in "# Open for registration".',
     second  => 'A platform web component has one heading: take this one out.',
     option  => 'Start this line with the name of an option in small letters, digits and hyphens, starting with a letter, then a space and its value,'
-        . ' as in "location main-studio", or with # and a space if it is the heading.',
+        . ' as in "location main-studio"',
 );
 
 # The words of a line that starts with #, or undef and a message.
@@ -56,8 +57,9 @@ my sub read_value ($typed) {
 }
 
 # The name and value of an option, and a message when it is written wrongly.
-# The name is undef when it cannot be told.
-my sub read_option ($written) {
+# The name is undef when it cannot be told. A line of a component that
+# $has_heading is not told how to be one.
+my sub read_option ( $written, $has_heading ) {
     my ( $typed, $rest ) = $written =~ /\A([^\s:=]*+)(.*)\z/;
 
     # location: main-studio, location=main-studio and location = main-studio are
@@ -70,14 +72,15 @@ my sub read_option ($written) {
     # Capitals, underscores and what cannot be seen leave no doubt which name is
     # meant. What stands before :// is no name: that is an address.
     my $name = lc( $typed =~ s/$HIDDEN//gr ) =~ tr/_/-/r;
-    return ( undef, '', wrong_word( $typed, $MESSAGE{option} ) ) if $name !~ $OPTION_NAME || $rest =~ m{\A://};
+    return ( undef, '', wrong_word( $typed, $MESSAGE{option} . ( $has_heading ? '.' : ', or with # and a space if it is the heading.' ) ) )
+        if $name !~ $OPTION_NAME || $rest =~ m{\A://};
 
     my $is_empty = $value !~ $SEEN;
     $value = '' if $is_empty;
     my $option = cut( $is_empty ? $name : "$name $shown" );
     my $keep   = $sign eq '' ? '' : ', or put the value in quotes if the ' . cut($sign) . ' is part of it';
 
-    if ( $sign eq '' && $typed ne $name && lc $typed eq $name ) {
+    if ( $sign eq '' && $typed ne $name && lc $typed eq $name && !$has_heading ) {
         $option .= ', a space and its value' if $is_empty;
         return ( $name, $value, "Write $option if this is an option, or # " . cut($written) . ' if it is the heading.' );
     }
@@ -115,19 +118,21 @@ sub read ( $class, %args ) {
         my $joined = join '-', $args{name}, split ' ', $args{rest};
         $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAME;
     }
-    for my $written ( map {trim($_)} split /\n/, $args{text} ) {
+    my @lines       = map {trim($_)} split /\n/, $args{text};
+    my $has_heading = any { /\A#/ && defined( ( read_heading($_) )[0] ) } @lines;
+    for my $written (@lines) {
         $line++;
         next if $written !~ $SEEN;
 
         if ( $written =~ /\A#/ ) {
             my ( $words, $message ) = read_heading($written);
-            $message //= $MESSAGE{second} if $component{heading};
+            $message = $MESSAGE{second} if $component{heading} || !defined $words && $has_heading;
             $refuse->($message) if defined $message;
             $component{heading} //= $cut_up->($words) if defined $words;
             next;
         }
 
-        my ( $name, $value, $message ) = read_option($written);
+        my ( $name, $value, $message ) = read_option( $written, $has_heading );
         $message = 'The option "' . cut($name) . '" is here twice: take one out.' if defined $name && $is_there{$name}++;
         $refuse->($message) if defined $message;
         next if !defined $name || $is_there{$name} > 1;
