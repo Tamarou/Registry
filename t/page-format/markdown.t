@@ -3,7 +3,8 @@
 use 5.42.0;
 use List::Util qw(min);
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Values;
 
@@ -163,7 +164,7 @@ subtest 'values' => sub {
     # count characters and not bytes.
     my $time = sub ($times) {
         my $text = "\x{2019}" . '{{' x $times;
-        return min map { my $from = clock(); Registry::PageFormat::Values->read( $text, 1 ); clock() - $from } 1 .. 3;
+        return min map { cpu_time( sub { Registry::PageFormat::Values->read( $text, 1 ) } ) } 1 .. 3;
     };
     cmp_ok $time->(100_000), '<', 8 * $time->(25_000), 'the time to read a text grows with its length, not with its square';
 

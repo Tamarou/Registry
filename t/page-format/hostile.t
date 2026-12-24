@@ -3,8 +3,10 @@
 use 5.42.0;
 use utf8;
 use List::Util qw(any min uniq);
-use Test::More;
 use Time::HiRes qw(clock);
+use Test::More;
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(cpu_time least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
 use Registry::PageFormat::Form;
@@ -15,7 +17,7 @@ binmode $_, ':encoding(UTF-8)'
 # As many characters as a page may have.
 my $FULL = 102_400;
 
-# The seconds that reading and checking a page may take.
+# The CPU seconds that reading and checking a page may take.
 my $SOON = 2;
 
 # What a tree may hold, and the errors a page may get.
@@ -95,14 +97,24 @@ sub fill ( $text, $before = '', $after = '' ) {
 # Reads and checks a page, and says whether that was soon enough and told in few words.
 sub soon_ok ( $what, $source ) {
     cmp_ok length $source, '<=', $FULL, "$what fits in a page" if length $source > $FULL;
-    my $from = clock();
-    my ($errors) = read_page($source);
-    my $time = clock() - $from;
-    cmp_ok $time, '<', $SOON, "a page of $what is read in time";
+    my $errors;
+    cmp_ok least_cpu_time( $SOON, sub { ($errors) = read_page($source) } ), '<', $SOON, "a page of $what is read in time";
     cmp_ok length( join '', map { $_->{message} } @$errors ), '<', 50_000, '... and told in few words';
     is wrong_in( $errors, lines_of($source) ), undef, '... each with a line of the page';
     return $errors;
 }
+
+# The tests of time are only worth something if what is slow fails them.
+subtest 'a slow page is not taken for a quick one' => sub {
+    my $tries = 0;
+    my $work  = sub { $tries++; my $until = clock() + 0.1; 1 while clock() < $until };
+    cmp_ok least_cpu_time( 0.05, $work ), '>=', 0.05, 'the best time of what is slow each time is over its limit';
+    is $tries, 3, '... after three tries';
+
+    my $is_later;
+    cmp_ok least_cpu_time( 0.05, sub { $work->() if !$is_later++ } ), '<', 0.05, 'what was slow only once is not';
+    cmp_ok cpu_time( sub { select undef, undef, undef, 0.2 } ), '<', 0.1, 'and time spent waiting is not counted';
+};
 
 subtest 'attacks' => sub {
     my @attacks = (
@@ -248,11 +260,12 @@ subtest 'long lines' => sub {
         'min:', 'help:', 'Label',
         '"a"', '"a\\', '[a', '[a b]', '@a', 'a,', 'a', '1', '1,', "'a", '{{', '{{a}}', '\\"', "\x{200b}", "a\x{200b}", 'a=1', "\x{2019}",
     );
-    my $time_of = sub ( $start, $piece, $length ) {
+    my $time_of = sub ( $start, $piece, $length, $limit = undef ) {
         my $line = "$start " . $piece x ( $length / length $piece );
-        my $from = clock();
-        my ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
-        return ( clock() - $from, length join '', map { $_->{message} } @$errors );
+        my $errors;
+        my $read = sub { ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 ) };
+        my $time = $limit ? least_cpu_time( $limit, $read ) : cpu_time($read);
+        return ( $time, length join '', map { $_->{message} } @$errors );
     };
 
     my ( $tried, $slowest, @slow, @big ) = ( 0, 0 );
@@ -266,7 +279,7 @@ subtest 'long lines' => sub {
             # A square of less than this is still soon enough for a full page. What
             # seems slow is timed again, in case something else ran beside it.
             next if $time < 0.015 || $time < 9 * ( $time_of->( $start, $piece, 2_500 ) )[0];
-            my $times = $time > 0.5 ? 1 : 5;
+            my $times = $time > 0.5 ? 3 : 5;
             my ( $long, $short ) = map { my $length = $_; min map { ( $time_of->( $start, $piece, $length ) )[0] } 1 .. $times } 10_000, 2_500;
             push @slow, "$shown: $long, and $short for a quarter" if $long > 0.015 && $long > 9 * $short;
             last START if @slow == 2;
@@ -279,7 +292,7 @@ subtest 'long lines' => sub {
     # The same as long as a page may be, once for each piece.
     ( @slow, @big ) = ();
     for my $piece ( map { ( "$_ ", $_ ) } @pieces, 'min', 'min=', 'min="a"', '(min)', '[min]' ) {
-        my ( $time, $size ) = $time_of->( 'number-input x "X"', $piece, 100_000 );
+        my ( $time, $size ) = $time_of->( 'number-input x "X"', $piece, 100_000, $SOON );
         $slowest = $time if $time > $slowest;
         push @slow, shown($piece) . ": $time" if $time > $SOON;
         push @big,  shown($piece) if $size > 3_000;

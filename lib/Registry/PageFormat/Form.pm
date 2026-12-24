@@ -14,6 +14,11 @@ use Registry::PageFormat::Slips qw(as_written words_in);
 my $MAX_FIELDS  = 100;
 my $MAX_CHOICES = 200;
 
+# Every kind of field, in order. A page may have tens of thousands of words in the
+# place of one, so these are not sorted for each.
+my @KINDS     = sort keys %KINDS;
+my $ANY_KIND  = 'use one of ' . join( ', ', @KINDS ) . '.';
+
 # How many mistakes of one line are told at once, when it holds many unknown keys.
 my $MOST_TOLD = 8;
 
@@ -268,10 +273,9 @@ my sub check_field ($field) {
     return ( \%known, $cannot ) if $cannot;
 
     if ( !$KINDS{$kind} ) {
-        my @kinds = sort keys %KINDS;
-        my $near  = Registry::PageFormat::Nearest::nearest( $kind, @kinds );
+        my $near = Registry::PageFormat::Nearest::nearest( $kind, @KINDS );
         return ( \%known, wrong_word( $kind, qq(There is no kind of field called "@{[ cut($kind) ]}": )
-                . ( defined $near ? "did you mean $near?" : 'use one of ' . join( ', ', @kinds ) . '.' ) ) );
+                . ( defined $near ? "did you mean $near?" : $ANY_KIND ) ) );
     }
     push @wrong, wrong_word( $id // '', $field->{say}{field_id} ) if ( $id // '' ) !~ $ID;
     return ( \%known, @wrong ) if !$given;

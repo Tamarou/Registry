@@ -3,7 +3,8 @@
 use 5.42.0;
 use utf8;
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
 
@@ -570,9 +571,8 @@ subtest 'long names and many names' => sub {
     {
         my ( $what, $source ) = @$case;
         my $page  = Registry::PageFormat->parse($source);
-        my $start = clock;
-        my $errors = Registry::PageFormat::Check->check( $page, \%large );
-        my $time   = clock() - $start;
+        my $errors;
+        my $time = least_cpu_time( 2, sub { $errors = Registry::PageFormat::Check->check( $page, \%large ) } );
         cmp_ok $time, '<', 2, "a page full of $what is checked in under 2 seconds";
         cmp_ok scalar( map { split //, $_->{message} } @$errors ), '<', 50_000, '... and told in few words';
     }

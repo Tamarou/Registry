@@ -2,7 +2,8 @@
 # ABOUTME: Near means two letters or fewer to add, take out or change.
 use 5.42.0;
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat::Nearest;
 
 sub nearest (@names) { return scalar Registry::PageFormat::Nearest::nearest(@names) }
@@ -38,8 +39,7 @@ is_deeply [ Registry::PageFormat::Nearest::nearest(qw(xylophone city)) ], [undef
 
 # A check asks this for each of the first 100 mistakes, so it must be quick when thousands of names are alike.
 my @alike = map { sprintf 'tenant.value_number_%04d', $_ } 1 .. 5000;
-my $start = clock;
-nearest( "tenant.valeu_numbr_$_", @alike ) for 8001 .. 8020;
-cmp_ok clock() - $start, '<', 2, '20 words are looked up among 5,000 long names that are alike in under 2 seconds';
+my $look_up = sub { nearest( "tenant.valeu_numbr_$_", @alike ) for 8001 .. 8020 };
+cmp_ok least_cpu_time( 2, $look_up ), '<', 2, '20 words are looked up among 5,000 long names that are alike in under 2 seconds';
 
 done_testing;

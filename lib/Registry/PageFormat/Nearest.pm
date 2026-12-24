@@ -7,7 +7,7 @@ package Registry::PageFormat::Nearest;
 my $NEAR = 2;
 
 # How many letters to add, take out or change to make one word the other, or
-# undef when that is more than $NEAR.
+# undef when that is more than $NEAR. Their lengths differ by no more than that.
 #
 # Letters that are the same at the start and at the end cost nothing, so they
 # are passed over. Then the first letters left differ, and so do the last: with
@@ -17,7 +17,6 @@ my sub distance ( $from, $to ) {
     return 0 if $from eq $to;
     my ( $long, $short ) = length $from < length $to ? ( $to, $from ) : ( $from, $to );
     my $longer_by = length($long) - length $short;
-    return if $longer_by > $NEAR;
 
     my $start = 0;
     $start++ while $start < length $short && substr( $long, $start, 1 ) eq substr( $short, $start, 1 );
@@ -48,9 +47,11 @@ my sub distance ( $from, $to ) {
 # nearest( $word, @known ) -> the known name nearest to $word, the first of a tie, or undef when none is near.
 sub nearest ( $word, @known ) {
     my ( $nearest, $least );
+    my $length = length $word;
     for my $name (@known) {
+        next if abs( length($name) - $length ) > $NEAR;    # most are passed over here, without a call
         my $distance = distance( $word, $name ) // next;
-        next if $distance >= length $word;    # nothing of it would be left
+        next if $distance >= $length;    # nothing of it would be left
         ( $nearest, $least ) = ( $name, $distance ) if !defined $least || $distance < $least;
     }
     return $nearest;
