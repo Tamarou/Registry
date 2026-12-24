@@ -12,6 +12,13 @@ use Registry::PageFormat::Values;
 # The types that have children.
 my %HOLDS_OTHERS = map { $_ => 1 } qw(document paragraph heading block_quote list item emph strong link image);
 
+# How much a page may hold: characters, and levels inside each other.
+my $MAX_LENGTH = 102_400;
+my $MAX_LEVELS = 20;
+
+# The types that are a level.
+my %IS_LEVEL = map { $_ => 1 } qw(block_quote list emph strong link image);
+
 # What each type that may appear in a tree holds, besides its type, line and
 # children. The names are CommonMark's own.
 my %FIELDS = (
@@ -143,6 +150,16 @@ sub parse ( $class, $source ) {
     # CommonMark takes these as spaces after an opening fence but not after a
     # closing one. A line break pasted from Word can arrive as the first.
     $source =~ tr/\x0b\x0c/ /;
+
+    return Registry::PageFormat::Document->new(
+        tree   => { type => 'document', line => 1, children => [] },
+        errors => [ {
+            line    => 1,
+            code    => 'too_long',
+            message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.',
+        } ],
+    ) if length $source > $MAX_LENGTH;
+
     my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
@@ -150,6 +167,8 @@ sub parse ( $class, $source ) {
     my $line;         # inside a paragraph or heading, the line reached so far
     my @inside;       # and the nodes and errors in it
     my $text = '';    # text not yet looked through for values
+    my $level = 0;    # how many levels are open, in the tree or left out of it
+    my $was_too_deep;
 
     my $refuse = sub (@wrong) {
         push @errors, @wrong;
@@ -163,7 +182,7 @@ sub parse ( $class, $source ) {
 
         # CommonMark cuts text into pieces, so join them before looking for {{.
         if ( $type eq 'text' ) {
-            $text .= $from->get_literal;
+            $text .= $from->get_literal if $level <= $MAX_LEVELS;
             next;
         }
         if ( length $text ) {
@@ -180,6 +199,22 @@ sub parse ( $class, $source ) {
                     . ' correct the address, or put a space between ] and ( when no link is meant.',
             } ) if $text =~ /\]\(/;
             $text = '';
+        }
+
+        # What is too deep is left out with all it holds: the level that starts it
+        # still counts when it closes, so nothing after it is left out too.
+        $level++ if $IS_LEVEL{$type} && $event == EVENT_ENTER;
+        my $is_too_deep = $level > $MAX_LEVELS;
+        $level-- if $IS_LEVEL{$type} && $event == EVENT_EXIT;
+        my $is_break = $type eq 'softbreak' || $type eq 'linebreak';
+        if ($is_too_deep) {
+            $refuse->( {
+                line    => $line // $from->get_start_line,
+                code    => 'too_deep',
+                message => 'Too many quotes, lists, links, photos or pieces of emphasis stand inside each other here: use 20 levels at most.',
+            } ) if !$was_too_deep++;
+            $line++ if $is_break && defined $line;
+            next;
         }
 
         my $has_lines_of_text = $type eq 'paragraph' || $type eq 'heading';
@@ -240,7 +275,7 @@ sub parse ( $class, $source ) {
             $tree //= $node;
             push @open, $node;
         }
-        $line++ if $type eq 'softbreak' || $type eq 'linebreak';
+        $line++ if $is_break;
     }
 
     return Registry::PageFormat::Document->new( tree => $tree, errors => \@errors );

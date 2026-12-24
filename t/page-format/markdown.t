@@ -317,6 +317,63 @@ subtest 'photos' => sub {
     is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... leave the photos that are right';
 };
 
+subtest 'limits' => sub {
+    my $empty = { type => 'document', line => 1, children => [] };
+
+    # The accent is one character and two bytes.
+    for my $letter ( 'a', "\x{e9}" ) {
+        is_deeply errors( $letter x 102_400 ), [], 'a page of 102,400 characters is read';
+        my $page = parse( $letter x 102_401 );
+        is_deeply [ map { "$_->{line} $_->{code}" } @{ $page->errors } ], ['1 too_long'], 'one more is one error';
+        is_deeply $page->tree, $empty, '... and nothing is read';
+    }
+    is_deeply errors( "<b>\n\n" x 30_000 ), ['1 too_long'], 'a page that is too long has no other error';
+    is_deeply errors( "\x{feff}" . "a\r\n" x 51_200 ), [], 'a line break counts once, however it is stored, and a byte-order mark does not';
+
+    is_deeply errors( '>' x 20 . ' a' ), [], '20 quotes in each other are read';
+    is_deeply errors( '>' x 21 . ' a' ), ['1 too_deep'], '21 are one error';
+    is_deeply errors( join '', map { '  ' x $_ . "- a\n" } 0 .. 19 ), [], '20 lists in each other are read, whose items are no levels';
+    is_deeply errors( join '', map { '  ' x $_ . "- a\n" } 0 .. 20 ), ['21 too_deep'], '21 are one error, where the last one opens';
+
+    my $photos = sub ($levels) { return '![' x $levels . 'a' . '](b)' x $levels };
+    is_deeply errors( $photos->(20) ), [], '20 photos in the description of each other are read';
+    is_deeply errors( $photos->(21) ), ['1 too_deep'], '21 are one error, and the 20th is not said to lack a description';
+    for my $inside ( '*a*', '**a**', '[a](/b)', '![a](b)' ) {
+        is_deeply errors( '> ' x 19 . $inside ), [], "$inside on the 20th level is read";
+        is_deeply errors( '> ' x 20 . $inside ), ['1 too_deep'], '... and is an error on the 21st';
+    }
+    is_deeply errors( '> ' x 20 . "# a\n" . '> ' x 20 . "\n" . '> ' x 20 . '`b`' ), [], 'headings, paragraphs and code are no levels';
+
+    # Whatever is left out, the rest of the page has to stay in its place.
+    my $deep = '> ' x 20;
+    for my $left_out (
+        "> a <b> {{B}} [x](y z) [x](javascript:y) ![](Z)", "> # a\n$deep> - b\n$deep>   - *c*\n$deep>\n$deep>   > d",
+        "> ```\n$deep> a\n$deep> ```\n$deep> ---\n$deep>     b", "> ``` form",
+        "- a\n$deep- b\n$deep\n$deep  c", '1. *a* [b](/c)', '>', '-',
+        )
+    {
+        my $before = "$deep$left_out\n\n";
+        my $after  = "after *{{b}}* [c](/d)\n\n> e";
+        my $page   = parse( $before . $after );
+        is_deeply [ map { $_->{code} } @{ $page->errors } ], ['too_deep'], 'one error, and none for what it holds';
+
+        my ( $quote, @rest ) = @{ $page->tree->{children} };
+        is_deeply \@rest, parse( "\n" x ( $before =~ tr/\n// ) . $after )->tree->{children}, '... and the page after it is whole';
+        my $levels = 0;
+        while ($quote) {
+            $levels++ if $quote->{type} eq 'block_quote';
+            $quote = $quote->{children}[0];
+        }
+        is $levels, 20, '... and nothing deeper is there';
+    }
+
+    my $source = "a\n*b\nc* {{d}}\n{{E}}" =~ s/^/$deep/mgr;
+    is_deeply errors($source), [ '2 too_deep', '4 value' ], 'lines are still counted where words on one line too many are left out';
+    is_deeply [ map { "$_->{line} " . ( $_->{text} // $_->{name} ) } map { parse($source)->nodes($_) } qw(text value) ],
+        [ '1 a', '3  ', '4 {{E}}', '3 d' ], '... and only they are';
+    is_deeply errors("x\n\n$deep> a\n\n<b>\n\n$deep> a"), [ '3 too_deep', '5 html' ], 'two places too deep are one error, at the first';
+};
+
 subtest 'errors name their line' => sub {
     is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
         # Pottery
