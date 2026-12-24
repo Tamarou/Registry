@@ -339,13 +339,13 @@ sub parse ( $class, $source ) {
             }
 
             # A photo's name is never an address, so a photo cannot come from another site.
-            if ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo} && _has_words($from) ) ) {
+            if ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo}{is} && _has_words($from) ) ) {
                 pop @{ $open[-1]{children} };
                 $refuse->( {
                     line    => $done->{line},
                     code    => 'image',
                     message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
-                        . ' and the name of one of your photos in small letters, digits and single hyphens.',
+                        . " and the name of one of your photos in $NAMES{photo}{holds}.",
                 } );
             }
             undef $line if $has_lines_of_text;

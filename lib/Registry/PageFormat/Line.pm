@@ -4,7 +4,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::PageFormat::Line {
-    use Registry::PageFormat::Kinds qw($LIST_NAME);
+    use Registry::PageFormat::Kinds qw(%NAMES $LIST_NAME);
 
     my $SPACE = qr/[ \t\x{a0}]/;
     my $CURLY = qr/[\x{2018}-\x{201f}]/;
@@ -20,7 +20,7 @@ class Registry::PageFormat::Line {
         open_list => 'A list that starts with [ needs a ] at its end.',
         no_list   => 'There is a ] with no [ before it.',
         nested    => 'A list cannot hold another list.',
-        name      => 'After @ write the name of a list in small letters, digits and underscores, starting with a letter, as in @time_zones.',
+        name      => 'After @ write the name of a list in ' . $NAMES{list}{holds} . ', as in @time_zones.',
         comma     => 'Put a space and no comma between the parts of a line.',
         odd_space => 'There is a character here that looks like a space and is not one, so delete it and type a space.',
         space     => 'Put a space between the parts of a line, and put text that holds quotes or brackets in quotes.',

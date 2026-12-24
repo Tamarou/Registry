@@ -22,7 +22,7 @@ sub read ( $class, $text, $line ) {
     # stands would count the characters before it every time.
     for my $piece ( split /(\{\{.*?(?:\}\}|(?=\{\{)|\z))/s, $text ) {
         my ( $inside, $closed ) = $piece =~ /\A\{\{(.*?)(\}\})?\z/s;
-        if ( $closed && trim($inside) =~ $NAMES{value} ) {
+        if ( $closed && trim($inside) =~ $NAMES{value}{is} ) {
             $keep->();
             push @parts, { type => 'value', line => $line, name => trim($inside) };
             next;

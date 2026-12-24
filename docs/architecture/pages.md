@@ -773,7 +773,7 @@ Correct the option's name, or take the line out. Code: `option`.
 
 **A value that does not fit**
 
-> The option `limit` must be a number written in digits, such as 5 or -1.5.
+> The option `limit` must be a number of no more than 15 digits, such as 5 or -1.5.
 
 <!-- error: option -->
 ````markdown
@@ -975,7 +975,7 @@ The types of an option:
 | Type | The value must be |
 |---|---|
 | `text` | Anything. This is the type when none is given, and the only one that may hold a `{{value}}` |
-| `number` | Digits, such as `5` or `-1.5` |
+| `number` | No more than 15 digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
 | `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. Whether the record exists is not checked |

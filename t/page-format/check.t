@@ -404,7 +404,7 @@ subtest 'options' => sub {
     my $with = sub (%more) { return { values => ['tenant.name'], components => { 'program-list' => { options => { %options, %more } } } } };
 
     for my $line (
-        'note Anything: *at* all, "even" 1', 'note Hi {{tenant.name}}', 'limit 5', 'limit "5"', 'limit -0.5', 'full yes', 'full no',
+        'note Anything: *at* all, "even" 1', 'note Hi {{tenant.name}}', 'limit 5', 'limit "5"', 'limit -0.5', 'limit 1234567890.12345', 'full yes', 'full no',
         'sort date', 'location main-hall', 'location 2nd_hall'
         )
     {
@@ -413,6 +413,7 @@ subtest 'options' => sub {
     for my $case (
         [ 'limit five',              qr/`limit`.*number.*such as 5/ ],
         [ 'limit 1,000',             qr/`limit`.*number/ ],
+        [ 'limit 1234567890.123456', qr/`limit`.*no more than 15 digits/ ],
         [ 'limit .5',                qr/`limit`.*number/ ],
         [ 'limit +5',                qr/`limit`.*number/ ],
         [ "limit 5\x{200b}",         qr/cannot be seen: delete "5"/ ],

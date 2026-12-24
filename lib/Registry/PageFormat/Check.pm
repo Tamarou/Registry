@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any min);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(%KINDS %NAMES $FORM cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM cut wrong_word);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Nearest;
 
@@ -19,19 +19,11 @@ my $MOST_NAMES = 101;
 my $MOST_CHOICES = 10;
 
 # The types an option of a platform web component may have: what each must be,
-# an example, and which text is one. An option that is one_of has its own choices.
-my %TYPES = (
+# an example, and which text is one. Those a form has too are the same there. An
+# option that is one_of has its own choices.
+my %OPTION_TYPES = (
+    ( map { $_ => $TYPES{$_} } qw(number yes_no) ),
     text   => { such_as => 'Welcome' },
-    number => {
-        must_be => 'a number written in digits, such as 5 or -1.5',
-        such_as => '5',
-        is      => sub ($text) { return $text =~ /\A-?[0-9]+(?:\.[0-9]+)?\z/ },
-    },
-    yes_no => {
-        must_be => 'yes or no, in small letters',
-        such_as => 'yes',
-        is      => sub ($text) { return $text =~ /\A(?:yes|no)\z/ },
-    },
     one_of => {},
     record => {
         must_be => 'the short name of a record, in small letters, digits, hyphens and underscores, starting with a letter or a digit, as in main-hall',
@@ -40,26 +32,17 @@ my %TYPES = (
     },
 );
 
-# What the name of each thing holds, to say so of a wrong one. %NAMES has the rules.
-my $ID_HOLDS   = 'letters, digits, hyphens and underscores, starting with a letter, 64 at most';
-my %NAME_HOLDS = (
-    value     => 'small letters, digits and underscores, in parts joined by dots that each start with a letter',
-    list      => 'small letters, digits and underscores, starting with a letter and with no @',
-    photo     => 'small letters, digits and single hyphens',
-    form      => $ID_HOLDS,
-    field     => $ID_HOLDS,
-    component => 'small letters, digits and single hyphens, starting with a letter, and is not form or markdown-ui-widget',
-    option    => 'small letters, digits and hyphens, starting with a letter',
-);
+# What a contract is told of a name besides what it holds.
+my %BESIDES = ( list => ' and with no @', component => ', and is not form or markdown-ui-widget' );
 
 # Dies when one of these names cannot be used in a page: nothing an author wrote
 # would then be right.
 my sub check_names ( $where, $what, @names ) {
-    my $may_be  = $NAMES{$what};
+    my $may_be  = $NAMES{$what}{is};
     my ($wrong) = sort( ( grep { $_ !~ $may_be } @names ), $what eq 'component' ? grep { $_ =~ $FORM } @names : () );
     return if !defined $wrong;
     my $shown = $what eq 'component' ? 'platform web component' : $what;
-    croak qq($where cannot hold the $shown "$wrong", which no page can use: such a name holds only $NAME_HOLDS{$what});
+    croak qq($where cannot hold the $shown "$wrong", which no page can use: such a name holds only $NAMES{$what}{holds}@{[ $BESIDES{$what} // '' ]});
 }
 
 # A hash in the contract, copied. It may be left out, and holds only the keys
@@ -97,9 +80,9 @@ my sub options_in ( $given, $where ) {
     for my $option ( values %options ) {
         my %of = hash_in( $option, "An option of $where", qw(type choices required) );
         my $type = $of{type} // 'text';
-        croak "An option of $where has the type $type: it can be @{[ sort keys %TYPES ]}" if !$TYPES{$type};
+        croak "An option of $where has the type $type: it can be @{[ sort keys %OPTION_TYPES ]}" if !$OPTION_TYPES{$type};
         croak "An option of $where has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
-        $option = { %{ $TYPES{$type} }, required => $of{required} };
+        $option = { %{ $OPTION_TYPES{$type} }, required => $of{required} };
         next if $type ne 'one_of';
 
         my $choices = $of{choices} // [];
