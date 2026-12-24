@@ -56,6 +56,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential \
@@ -137,6 +138,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential \
@@ -371,7 +373,7 @@ jobs:
     - name: Smoke-check the image
       run: |
         docker run --rm --entrypoint perl registry-ci \
-          -e 'use Mojolicious; use DBD::Pg; use IO::Socket::SSL; use Registry; print "ok\n"'
+          -e 'use Mojolicious; use DBD::Pg; use CommonMark; use IO::Socket::SSL; use Registry; print "ok\n"'
         # What the worker (`./registry minion worker`) loads
         docker run --rm --entrypoint perl registry-ci \
           -e 'use Minion; use Minion::Backend::Pg; use Mojolicious::Command::daemon; print "ok\n"'
@@ -432,6 +434,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential
@@ -511,7 +514,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential
 
     - name: Install dependencies and tools
       run: |
@@ -621,7 +624,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     - name: Install cpanm and Carton
       run: |
@@ -739,7 +742,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     - name: Install cpanm and Carton
       run: |
