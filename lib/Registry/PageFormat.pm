@@ -6,6 +6,7 @@ package Registry::PageFormat;
 
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
+use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
 use Registry::PageFormat::Kinds qw(cut);
@@ -278,6 +279,17 @@ sub parse ( $class, $source ) {
                     code    => 'form',
                     message => qq(The id "@{[ cut( $form->{id} ) ]}" is already used by another form on this page: give each form its own.),
                 } ) if $form_ids{ $form->{id} }++;
+                next;
+            }
+            if ( defined $name && $name ne 'markdown-ui-widget' ) {
+                my ( $component, $wrong ) = Registry::PageFormat::Component->read(
+                    name => $name,
+                    rest => $rest // '',
+                    text => $from->get_literal,
+                    line => $at + 1,
+                );
+                $refuse->(@$wrong);
+                push @{ $open[-1]{children} }, $component // ();
                 next;
             }
         }
