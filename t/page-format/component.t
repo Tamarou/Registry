@@ -139,6 +139,9 @@ subtest 'signs and quotes that belong to a value' => sub {
         [ "text \x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}", "\x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}" ],
         [ "text \"\x{201c}Hi\x{201d}\"", "\x{201c}Hi\x{201d}" ],
         [ "text \x{2019}90s music",     "\x{2019}90s music" ],
+        [ "text \x{2018}90s music",     "\x{2018}90s music" ],
+        [ "text \x{201c}Hi\x{201d} she said", "\x{201c}Hi\x{201d} she said" ],
+        [ "text \x{201c}Hi\" she said", "\x{201c}Hi\" she said" ],
         [ 'text C:\\',                  'C:\\' ],
         [ 'text "C:\\\\"',              'C:\\' ],
         )
@@ -203,6 +206,9 @@ subtest 'what a message offers' => sub {
         [ 'text "Say \"hi\"', 'Say "hi"',   'text "Say \"hi\""' ],
         [ 'text "a\\',        'a\\',        'text "a\\\\"' ],
         [ 'text "C:\"',      'C:"',        'text "C:\""' ],
+        [ "text \x{201c}Hi you",   'Hi you',   'text "Hi you"' ],
+        [ "text \x{201d}Hi",       'Hi',       'text "Hi"' ],
+        [ "text \x{201e}a\\",      'a\\',      'text "a\\\\"' ],
         [ "text \"Say \x{201c}hi\x{201d}", "Say \x{201c}hi\x{201d}", "text \"Say \x{201c}hi\x{201d}\"" ],
         )
     {
@@ -212,6 +218,7 @@ subtest 'what a message offers' => sub {
         is_deeply errors_of( page_of($offer) ), [], '... and what is offered is no mistake';
         is component_of( page_of($offer) )->{options}[0]{text}, $value, '... with the same value';
     }
+    like $message->("text \x{201c}"), qr/value after "text"/, '... that asks for a value when there is only a curly quote';
 
     like $message->('location: "main'), qr/write location "main",/, '... that offers it closed when a sign is wrong too';
     like $message->('text "'),          qr/value after "text"/,     '... that asks for a value when there is only a quote';

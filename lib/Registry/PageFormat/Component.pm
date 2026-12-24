@@ -53,6 +53,7 @@ my sub read_value ($typed) {
         $text =~ s/\\(["\\])/$1/g;
         return ( $text, quoted($text), 'open' );
     }
+    return ( $1, quoted($1), 'open' ) if $typed =~ /\A[\x{201c}-\x{201f}]([^"\x{201c}-\x{201f}]*+)\z/;
     return ( $typed, $typed );
 }
 
