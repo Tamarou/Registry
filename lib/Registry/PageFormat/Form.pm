@@ -6,7 +6,7 @@ package Registry::PageFormat::Form;
 
 use List::Util qw(any first);
 use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key twice);
-use Registry::PageFormat::Json qw(read_json part_for);
+use Registry::PageFormat::Json qw(read_json part_for written_out);
 use Registry::PageFormat::Line;
 use Registry::PageFormat::Nearest;
 use Registry::PageFormat::Slips qw(as_written words_in);
@@ -100,11 +100,12 @@ my sub wrong_key ( $what, $key, @takes ) {
 # cannot be read, or when what follows the kind and id cannot be placed.
 # is_unsure says that something was misplaced, so that what seems to be missing
 # may only be that. say holds the messages for the way it was written, and
-# is_json whether that was JSON.
+# is_json whether that was JSON. A form with too many has one more than it may hold.
 my sub fields_in ( $text, $line ) {
     my @fields;
     for my $written ( split /\n/, $text ) {
         next if $written !~ $SEEN;
+        last if @fields > $MAX_FIELDS;
         my ( $kind, $id ) = split ' ', $written;
         my ( $parts, $message ) = read_line($written);
         my ( $given, $is_unsure, @wrong ) = ( undef, undef, $message // () );
@@ -127,6 +128,7 @@ my sub text_of ($written) { return $written && $written->{is} eq 'string' ? $wri
 my sub fields_in_json ( $list, $line ) {
     my @fields;
     for my $written (@$list) {
+        last if @fields > $MAX_FIELDS;
         my %of = %{ $written->{is} eq 'object' ? $written->{of} : {} };
         my ( $kind, $id ) = map { text_of( delete $of{$_} ) } qw(type id);
         my $wrong = $written->{is} ne 'object' ? $JSON{field} : $kind eq '' ? $JSON{kind} : undef;
@@ -178,6 +180,11 @@ my sub read_value ( $key, $type, $part, $field ) {
     my ($before_comma) = ( $text // '' ) =~ /\A(.+),\z/;
     return ( undef, qq(Put a space and no comma after "@{[ cut($before_comma) ]}".) )
         if defined $before_comma && !$field->{is_json} && $TYPES{$type}{is} && $TYPES{$type}{is}->($before_comma);
+
+    # 1e3, which JSON takes as a number only without quotes
+    my $number = written_out( $text // '' );
+    return ( undef, "Write the $key of this field as $number: a number is written out, with no e in it." )
+        if $TYPES{$type}{is_number} && $TYPES{$type}{is}->($number);
     return ( undef, wrong_word( $text // '', wrong_type( $key, $type, $field->{is_json} ) ) );
 }
 
@@ -321,9 +328,20 @@ my sub read_top (%of) {
 # The form with these fields, or undef when its id or its list of fields is not
 # known, and every error in it. $line is the form's own.
 my sub form_with ( $line, $form_id, $submit, $written, @wrong_opening ) {
-    push @wrong_opening, "A form can hold $MAX_FIELDS fields at most: take some out, or ask for them on another page." if @{ $written // [] } > $MAX_FIELDS;
-    my @errors = map { { line => $line, code => 'form', message => $_ } } @wrong_opening;
+    my @errors  = map { { line => $line, code => 'form', message => $_ } } @wrong_opening;
     my $is_lost = !defined $form_id || !$written;
+
+    # What says that a field of this form is lost.
+    my @lost_field = ( lost => 'field', defined $form_id ? ( form => $form_id ) : () );
+    if ( @{ $written // [] } > $MAX_FIELDS ) {
+        push @errors, {
+            line    => $line,
+            code    => 'form',
+            message => "A form can hold $MAX_FIELDS fields at most, so the rest of these are not read: take some out, or ask for them on another page.",
+            @lost_field,
+        };
+        $written = [ @$written[ 0 .. $MAX_FIELDS - 1 ] ];
+    }
     $errors[0]{lost} = 'form' if $is_lost;
 
     my ( @fields, %used, $number );
@@ -333,7 +351,7 @@ my sub form_with ( $line, $form_id, $submit, $written, @wrong_opening ) {
         my $id = $field->{id} // '';
 
         # When its id is not known, the first of its errors says that a field is lost.
-        my @lost = $id =~ $ID ? () : ( lost => 'field', defined $form_id ? ( form => $form_id ) : () );
+        my @lost = $id =~ $ID ? () : @lost_field;
         if ( !@lost ) {
             push @wrong, qq(The id "@{[ cut($id) ]}" is already used in this form: give each field its own.) if $used{$id} && $written->{given};
             push @fields, $field if !$used{$id}++;

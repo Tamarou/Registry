@@ -139,6 +139,11 @@ subtest 'signs and quotes that belong to a value' => sub {
         [ "text \x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}", "\x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}" ],
         [ "text \"\x{201c}Hi\x{201d}\"", "\x{201c}Hi\x{201d}" ],
         [ "text \x{2019}90s music",     "\x{2019}90s music" ],
+        [ "text \x{2018}90s music",     "\x{2018}90s music" ],
+        [ "text \x{201c}Hi\x{201d} she said", "\x{201c}Hi\x{201d} she said" ],
+        [ "text \x{201c}Hi\" she said", "\x{201c}Hi\" she said" ],
+        [ 'text C:\\',                  'C:\\' ],
+        [ 'text "C:\\\\"',              'C:\\' ],
         )
     {
         my ( $line, $value ) = @$case;
@@ -161,6 +166,9 @@ subtest 'what a message offers' => sub {
     };
     like $message->('location: main-studio'), qr/in quotes if the : is part of it/, '... that says how to keep a colon';
     like $message->('location = main-studio'), qr/in quotes if the = is part of it/, '... or an equals sign';
+    like $message->('emoji=:smile:'),          qr/write emoji :smile:, or put the value in quotes if the = is part/, '... with only the first of two signs that differ taken out';
+    is component_of( page_of('emoji=:smile:') )->{options}[0]{text}, ':smile:', '... and out of the value';
+    is component_of( page_of('emoji::=x') )->{options}[0]{text},     '=x',      '... which may be one sign typed twice';
     like $message->('separator ='),            qr/in quotes if the = is part of it/, '... or one with nothing after it';
     like $message->('location="main-studio"'), qr/write location "main-studio",/,    '... with the quotes as typed';
     unlike $message->('max_days 5'),           qr/in quotes/, '... that says nothing of a sign when there is none';
@@ -171,6 +179,17 @@ subtest 'what a message offers' => sub {
     like $message->('Open for registration'), qr/write open for registration if /i, '... and the option';
     unlike $message->('Max_days 5'), qr/# Max/, '... that offers no heading when more than capitals is wrong';
     unlike $message->('https://example.com/x'), qr{https //}, '... that does not take an address apart';
+
+    # A component has one heading, before the line or after it.
+    for my $line ( 'Open for registration', 'Welcome', '- sort day', "2nd\x{200b}" ) {
+        for my $page ( page_of( '# Open', $line ), page_of( $line, '# Open' ) ) {
+            my $shown = $line =~ s/\P{ASCII}/?/gr;
+            is scalar @{ $page->errors }, 1, "$shown beside a heading is one error";
+            unlike $page->errors->[0]{message}, qr/heading|# /, '... that offers no second heading';
+        }
+    }
+    like page_of( '# Open', 'Open for registration' )->errors->[0]{message}, qr/write open for registration\./, '... but the option';
+    like page_of( '#Open', 'Welcome' )->errors->[1]{message},                qr/# Welcome if /, 'a heading typed wrongly is not one yet';
 
     for my $quoted ( "\x{201c}main-studio\x{201d}", "\x{201d}main-studio\x{201d}", "\x{201c}main-studio\"", "\"main-studio\x{201d}", "\x{2018}main-studio\x{2019}" ) {
         my $curly = $message->("location $quoted");
@@ -186,6 +205,10 @@ subtest 'what a message offers' => sub {
         [ 'text "Hi you',     'Hi you',     'text "Hi you"' ],
         [ 'text "Say \"hi\"', 'Say "hi"',   'text "Say \"hi\""' ],
         [ 'text "a\\',        'a\\',        'text "a\\\\"' ],
+        [ 'text "C:\"',      'C:"',        'text "C:\""' ],
+        [ "text \x{201c}Hi you",   'Hi you',   'text "Hi you"' ],
+        [ "text \x{201d}Hi",       'Hi',       'text "Hi"' ],
+        [ "text \x{201e}a\\",      'a\\',      'text "a\\\\"' ],
         [ "text \"Say \x{201c}hi\x{201d}", "Say \x{201c}hi\x{201d}", "text \"Say \x{201c}hi\x{201d}\"" ],
         )
     {
@@ -195,6 +218,13 @@ subtest 'what a message offers' => sub {
         is_deeply errors_of( page_of($offer) ), [], '... and what is offered is no mistake';
         is component_of( page_of($offer) )->{options}[0]{text}, $value, '... with the same value';
     }
+    like $message->("text \x{201c}"), qr/value after "text"/, '... that asks for a value when there is only a curly quote';
+
+    for my $written ( "\"Hi\"\x{200b}", "\x{feff}\"Hi\"", "\"Hi\" \x{200b}", "\x{201c}Hi\x{201d}\x{200b}", "\x{200b}\"Hi" ) {
+        like $message->("text $written"), qr/cannot be seen.*as in text "Hi"\./, '... that says what keeps the quotes in the value';
+        is component_of( page_of("text $written") )->{options}[0]{text}, 'Hi', '... while the option is read without them';
+    }
+    is_deeply errors_of( page_of("text \"Hi\" \x{263a}\x{fe0f}") ), [], 'a hidden character away from the quotes is no mistake';
     like $message->('location: "main'), qr/write location "main",/, '... that offers it closed when a sign is wrong too';
     like $message->('text "'),          qr/value after "text"/,     '... that asks for a value when there is only a quote';
 
@@ -210,10 +240,10 @@ subtest 'mistakes' => sub {
         # Line 4 of the page, what its message must say, and the option that is read from it, if any.
         [ '# Again',                     qr/one heading/ ],
         [ '# Again {{Tenant}}',          qr/one heading/ ],
-        [ '#Again',                      qr/"# Open for registration"/ ],
-        [ '## Again',                    qr/"# Open for registration"/ ],
-        [ '#',                           qr/"# Open for registration"/ ],
-        [ "# \x{200b}",                  qr/"# Open for registration"/ ],
+        [ '#Again',                      qr/one heading/ ],
+        [ '## Again',                    qr/one heading/ ],
+        [ '#',                           qr/one heading/ ],
+        [ "# \x{200b}",                  qr/one heading/ ],
         [ 'sort day',                    qr/"sort" is here twice/ ],
         [ 'sort {{Tenant}}',             qr/"sort" is here twice/ ],
         [ 'location',                    qr/after "location"/,                    'location ' ],
@@ -251,8 +281,19 @@ subtest 'mistakes' => sub {
             '... while the options are read';
         is component_of($page)->{heading}[0]{text}, 'Open', '... and the heading';
     }
+    {
+        my $warnings = 0;
+        local $SIG{__WARN__} = sub { $warnings++ };
+        my $page = page_of( chr(0xd83d) . ' main-studio' );
+        is_deeply [ @{ errors_of($page) }, $warnings ], [ '2 component', 0 ], 'half of a character, as a name, is one error and no warning';
+    }
     is_deeply component_of( page_of('location') )->{options}, [ { line => 2, name => 'location', text => '', parts => [] } ],
         'an option with no value stays, and is empty';
+    for my $line ( '#Again', '## Again', '#', "# \x{200b}" ) {
+        my $page = page_of( 'sort name', $line );
+        is_deeply errors_of($page), ['3 component'], $line =~ s/\P{ASCII}/?/gr . ' is one error where there is no heading';
+        like $page->errors->[0]{message}, qr/"# Open for registration"/, '... that says how to write one';
+    }
     is component_of( page_of( '#Open', '# Late' ) )->{heading}[0]{text}, 'Late', 'a heading typed wrongly is not the first of two';
 
     for my $rest ( '# Open', 'location main', '"Open"', '{{a}}' ) {
@@ -290,6 +331,19 @@ subtest 'mistakes' => sub {
     like parse("``` program\x{200b}-list\n```\n")->errors->[0]{message}, qr/cannot be seen: delete "program-list"/, '... or what is hidden in it';
 };
 
+subtest 'another block before this one is closed' => sub {
+    for my $next ( '``` form b "Go"', '``` program-list', '~~~ form b' ) {
+        my $page = parse("Hi\n\n``` program-list\nlocation main\n\n$next\ntext-input x \"X\"\n9 nine\n# A\n# B\n```\n");
+        is_deeply errors_of($page), ['6 unclosed'], "$next is one error, and nothing after it in the block is";
+        my $error = $page->errors->[0];
+        like $error->{message}, qr/`program-list` that starts on line 3 is not closed/, '... that names the block above and its line';
+        is $error->{lost}, 'component', '... and says that a component may be lost';
+        is_deeply [ map { $_->{name} } @{ component_of($page)->{options} } ], ['location'], '... while the component has the options above it';
+        is component_of($page)->{heading}, undef, '... and nothing below';
+    }
+    is_deeply errors_of( page_of( 'text "``` x"', 'note a ``` b', 'sort ~~~' ) ), [], 'a fence later in a line is text';
+};
+
 # What was typed is cut in a message, and the time to read a page grows with
 # its length, not with its square.
 subtest 'long lines and many lines' => sub {
@@ -299,6 +353,10 @@ subtest 'long lines and many lines' => sub {
         ok @messages > 0, substr( $line, 0, 20 ) =~ s/\n/, /gr . ' is an error';
         unlike "@messages", qr/[a-j]{61}/, '... that quotes 60 characters at most';
     }
+    my $many = page_of( ('-') x 51_000 )->errors;
+    is_deeply [ map {"$_->{line} $_->{code}"} @$many ], [ ( map {"$_ component"} 2 .. 101 ), '102 too_many' ], 'of 51,000 mistakes the first 100 are told';
+    like $many->[-1]{message}, qr/ 50900 more mistakes /, '... and the others are counted';
+
     unlike parse("``` $long $long\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, 'and so on the opening line';
     unlike parse("``` $long\x{200b}\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, '... and for its name';
 
@@ -311,7 +369,7 @@ subtest 'long lines and many lines' => sub {
         $slowest = $time if $time > $slowest;
         cmp_ok $time, '<', 3, "$what is read in time";
         my $size = length join '', map { $_->{message} } @{ $page->errors };
-        cmp_ok $size, '<', 60 * 102_400, '... with short messages';
+        cmp_ok $size, '<', 50_000, '... with short messages';
     };
     for my $piece ( ' ', "\x{2019} ", 'a', 'a ', '#', '# ', '=', ':', 'a:', '"', '\\"', '\\', "\x{201c}", "\x{2018}", '_', '{{', '{{a}}', '{{A}}', "\x{200b}", "\x{200b} " ) {
         my $shown = $piece =~ s/\P{ASCII}/?/gr;

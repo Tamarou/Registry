@@ -10,6 +10,8 @@ use Registry::PageFormat::Values;
 sub parse ($source) { return Registry::PageFormat->parse($source) }
 
 # The page's mistakes, each as "line code", or "line-to code" when only a range is known.
+sub shown ($source) { return $source =~ s/\n/\\n/gr }
+
 sub errors ($source) {
     return [ map { join( '-', $_->{line}, $_->{to} // () ) . " $_->{code}" } @{ parse($source)->errors } ];
 }
@@ -150,6 +152,12 @@ subtest 'values' => sub {
     is_deeply [ map { $_->{name} } $page->nodes('value') ], ['b'], 'one that is never closed does not hide the next';
     is scalar @{ $page->errors }, 1, '... and is one error';
 
+    my $long = 'Abcdefghij' x 20;
+    for my $where ( 'Hi %s', '# %s', '[%s](/)' ) {
+        my ($error) = @{ parse( sprintf $where, "{{$long}}" )->errors };
+        like $error->{message}, qr/\A\{\{\Q@{[ substr $long, 0, 58 ]}\E\x{2026} is not/, sprintf 'a long name is cut in the message, in ' . $where, 'text';
+    }
+
     # Four times the text takes four times as long when the time grows with the
     # length, and sixteen when it grows with its square. The accent makes Perl
     # count characters and not bytes.
@@ -217,6 +225,7 @@ subtest 'links' => sub {
     for my $address (
         '/classes', 'classes', '#top', '?page=2', 'https://a.example', 'http://a.example', 'mailto:a@b.example', 'tel:+15550100',
         'HTTPS://a.example', 'classes/a:b', '?at=10:30', '#a:b',
+        '/www.a.example', 'wwwa', 'www', 'classes/www.a', 'https://www.a.example', 'example.com',
         )
     {
         for my $way ( $ways->($address) ) {
@@ -233,6 +242,8 @@ subtest 'links' => sub {
         'javascript:x', 'JaVaScRiPt:x', 'java&#115;cript:x', 'data:text/html,x', 'vbscript:x', 'file:///x',
         '//evil.example', '/\evil.example', '', '{{tenant.url}}', '/classes/{{a}}',
         'java&#9;script:x', 'java&#10;script:x', '&#1;javascript:x', '&#32;javascript:x', '&#1;//evil.example', '&#x1f;//evil.example', '/a b', "/a\x{a0}b", '/a\\\\b', ':x',
+        '&#x200b;www.a.example', 'ww&#xad;w.a.example', '/a&#x2060;b', '&#xfeff;/a',
+        'www.a.example', 'WWW.a.example/b', 'www.a.example:8080', 'www.',
         )
     {
         for my $way ( $ways->($address) ) {
@@ -260,6 +271,50 @@ subtest 'links' => sub {
     is_deeply errors("a\n[b\n{{Bad}} <b>](javascript:x)"), [ '2 link', '3 value', '3 html' ],
         'mistakes in its words are reported too, and it is on the line where it starts';
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
+};
+
+subtest 'an address with nothing in it' => sub {
+    for my $case (
+        ( map { [ $_, 'https:', 'https://www.example.com' ] } 'https:', 'https:/', 'https://', 'HTTPS://', 'https://?a=1', 'https:///', 'https:#a' ),
+        [ 'http://', 'http:',   'http://www.example.com' ],
+        [ 'mailto:', 'mailto:', 'mailto:office@example.com' ],
+        [ 'tel:',    'tel:',    'tel:+15550100' ],
+        )
+    {
+        my ( $address, $scheme, $example ) = @$case;
+        is_deeply errors("[x]($address)"), ['1 link'], "$address is one error";
+        like parse("[x]($address)")->errors->[0]{message}, qr/missing after \Q$scheme\E, .* as in \Q$example\E\.\z/, '... that says what is missing';
+    }
+    is_deeply errors("[x]($_)"), [], "$_ is an address" for 'https://a', 'mailto:?subject=Hi', 'tel:1';
+};
+
+subtest 'half of a character in an address' => sub {
+    my $warnings = 0;
+    local $SIG{__WARN__} = sub { $warnings++ };
+    is_deeply [ @{ errors( '[x](' . chr(0xd83d) x 3 . ':x)' ) }, $warnings ], [ '1 link', 0 ], 'is one error and no warning';
+};
+
+subtest 'a link with no words' => sub {
+    for my $source ( '[](/x)', '[ ](/x)', "[\x{a0}](/x)", "[\x{200b}](/x)", '[**&nbsp;**](/x)', "[][r]\n\n[r]: /x", '[` `](/x)' ) {
+        my $page  = parse("Fine\n\na $source");
+        my $shown = $source =~ s/\P{ASCII}/?/gr;
+        is_deeply errors("Fine\n\na $source"), ['3 link'], "$shown is one error, on its line";
+        like $page->errors->[0]{message}, qr/no words/, '... that says why';
+        is_deeply [ $page->nodes('link') ], [], '... and no link';
+    }
+    for my $source ( '[a](/x)', '[*a*](/x)', '[`a`](/x)', '[{{tenant.name}}](/x)', '[![A wheel](wheel)](/x)' ) {
+        my $page = parse($source);
+        is_deeply $page->errors, [], "$source is no error";
+        is scalar $page->nodes('link'), 1, '... and is a link';
+    }
+    is_deeply errors('[![](wheel)](/x)'), ['1 image'], 'a photo in it that has no description is told of once, as a photo';
+    is_deeply errors('[<b></b>](/x)'), ['1 html'], '... and HTML in it as HTML';
+    is_deeply errors('[](javascript:x)'), ['1 link'], '... and an address that is wrong too as that';
+};
+
+subtest 'an address of another site with no https://' => sub {
+    like parse('[map](www.a.example/b)')->errors->[0]{message}, qr{as in https://www\.a\.example/b\.}, 'the message shows it written out';
+    unlike parse( '[map](www.' . 'a' x 200 . ')' )->errors->[0]{message}, qr/a{60}/, '... and cuts a long one';
 };
 
 subtest 'an address with a space' => sub {
@@ -309,6 +364,7 @@ subtest 'photos' => sub {
     is scalar $page->nodes('image'), 1, '... and the photo stays';
     is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 link', '1 image' ],
         'mistakes in the description of a refused photo are reported too';
+    is_deeply errors("![\x{200b}](wheel)"), ['1 image'], 'nor is a character that cannot be seen';
     is_deeply errors('![<b>](wheel)'), [ '1 html', '1 image' ], 'HTML is no description';
     is_deeply errors("a\n![b\n{{Bad}}](Wheel)"), [ '2 image', '3 value' ], 'a refused photo is on the line where it starts';
 
@@ -374,6 +430,40 @@ subtest 'limits' => sub {
     is_deeply errors("x\n\n$deep> a\n\n<b>\n\n$deep> a"), [ '3 too_deep', '5 html' ], 'two places too deep are one error, at the first';
 };
 
+subtest 'a page that would take too long to read' => sub {
+    for my $row ( '> ' x 201, '>' x 201, '* - ' x 101, '1. ' x 201, '- > ' x 101, ' ' x 400 . '- a', "\t" x 100 . '+ a', '> ' x 100 . ' ' x 201 . '- a', '* ' x 200 . '- a' ) {
+        my $page = parse("Hi {{Bad}}\n\n$row a\n\n<b>\n");
+        is_deeply [ map {"$_->{line} $_->{code}"} @{ $page->errors } ], ['3 too_deep'], substr( $row, 0, 8 ) =~ s/\t/ /gr . '... is one error, on its line';
+        is_deeply $page->tree->{children}, [], '... and the page is not read';
+    }
+    for my $row ( '> ' x 200, '* - ' x 100, '1. ' x 200 ) {
+        is_deeply errors("$row a\n\n<b>\n"), [ '1 too_deep', '3 html' ], 'a page with ' . substr( $row, 0, 4 ) . '... 200 deep is read';
+    }
+    for my $row ( '* ' x 5_000, '-' x 5_000, '- ' x 5_000 . '-', '> ' . '* ' x 5_000, '1. ' . '- ' x 5_000, ' ' x 5_000 . 'a', '-' x 5_000 . 'a', '1' x 5_000, 'a ' . '> ' x 5_000 ) {
+        is_deeply errors("Hi\n\n$row\n"), [], substr( $row, 0, 8 ) . '... is not deep';
+    }
+
+    my $crowd = '![' x 8_000 . '[]()' x 8_000;
+    my $page  = parse("Hi\n\nYou\n$crowd\n");
+    is_deeply [ map {"$_->{line} $_->{code}"} @{ $page->errors } ], ['3 too_deep'], 'photos never closed before thousands of links are one error, where their paragraph starts';
+    like $page->errors->[0]{message}, qr/blank line/, '... that says what to do';
+    is_deeply errors($_), [], 'many right links or photos are read'
+        for '[a](/b) ' x 12_800, '[a](b)' x 14_000, '![a](b)' x 5_000, "![a](b)\n\n" x 11_000, "[![a](b)](/c)\n" x 4_000;
+};
+
+subtest 'more mistakes than are told' => sub {
+    is_deeply errors( "{{A}}\n\n" x 100 ), [ map { 2 * $_ + 1 . ' value' } 0 .. 99 ], '100 are all told';
+    is_deeply errors( "{{A}}\n\n" x 101 ), [ ( map { 2 * $_ + 1 . ' value' } 0 .. 99 ), '201 too_many' ], 'one more is told of on its line';
+    my $last = sub ($source) { return parse($source)->errors->[-1]{message} };
+    like $last->( "{{A}}\n\n" x 101 ), qr/ has 1 more mistake than the 100 /,      '... as one';
+    like $last->( "{{A}}\n\n" x 950 ), qr/ has 850 more mistakes than the 100 /, '... and many are counted';
+
+    # A refused link is found after what is in it, and stands before it.
+    my $source = "[a\n{{A}}](javascript:x)\n" x 1_000;
+    is_deeply errors($source), [ ( map { ( 2 * $_ + 1 . ' link', 2 * $_ + 2 . ' value' ) } 0 .. 49 ), '101 too_many' ], 'the first in line order are told, not the first found';
+    is_deeply errors( "`a\nb` " . '{{A}} ' x 101 ), [ ('1-2 value') x 100, '1-2 too_many' ], 'the last has a range too when its line is not known';
+};
+
 subtest 'errors name their line' => sub {
     is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
         # Pottery
@@ -433,6 +523,30 @@ subtest 'nodes name their line' => sub {
         'after a code span that wraps, each has the range of its paragraph, and the paragraph its own line';
     is_deeply $where->( "a\n{{b}}", 'value' ), ['value-2'], 'and only its line when that is known';
     is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-1', 'value-1-3' ], 'the same in a heading';
+};
+
+subtest 'a block with no name that is not closed before the next' => sub {
+    for my $case (
+        [ "```\ncode\n\n``` form a \"Go\"\nx\n```\n\n{{Bad}}\n",        '4 unclosed form',      '8 value' ],
+        [ "```\ncode\n   ````form a\nx\n````\n",                       '3 unclosed form' ],
+        [ "~~~\ncode\n~~~ program-list `\nx\n~~~\n",                   '3 unclosed component' ],
+        [ "> - ```\n>   code\n>   ``` program-list\n>   ```\n",         '3 unclosed component' ],
+        [ "```\none\n``` a\n``` b\n```\n",                             '3 unclosed component' ],
+        )
+    {
+        my ( $source, @found ) = @$case;
+        my $page = parse($source);
+        is_deeply [ map { join ' ', @$_{qw(line code)}, $_->{lost} // () } @{ $page->errors } ], \@found, shown($source) . ' is one error, on the line of the next';
+        like $page->errors->[0]{message}, qr/\AThe block that starts on line 1 is not closed above this line/, '... that names the line of the one above';
+        unlike join( '', map { $_->{text} } $page->nodes('code_block') ), qr/form|list|x/, '... which holds only what is above it';
+    }
+    for my $source (
+        "````\n``` form a\n```\n````\n", "~~~\n``` form a\n```\n~~~\n", "```\n~~~ form a\n~~~\n```\n", "~~~~\n~~~ a\n~~~\n~~~~\n",
+        "```\n    ``` form a\n```\n", "```\n``` `a`\n```\n", "```\n`` form a\n```\n", "```\na ``` form a\n```\n", "    ```\n    ``` form a\n    ```\n",
+        )
+    {
+        is_deeply errors($source), [], shown($source) . ' is a block that shows another';
+    }
 };
 
 subtest 'a block that is never closed' => sub {
