@@ -229,7 +229,7 @@ subtest 'long lines' => sub {
     };
 
     my ( $tried, $slowest, @slow, @big ) = ( 0, 0 );
-    for my $start ( 'text-input x "X"', 'number-input x "X"', 'select x', "select x [min max] label=\"\x{2019}\"", 'slider x', 'a' ) {
+    START: for my $start ( 'text-input x "X"', 'number-input x "X"', 'select x', "select x [min max] label=\"\x{2019}\"", 'slider x', 'a' ) {
         for my $piece ( map { ( "$_ ", $_ ) } @pieces, $start =~ /number/ ? @named : () ) {
             my $shown = shown("$start $piece");
             my ( $time, $size ) = $time_of->( $start, $piece, 10_000 );
@@ -239,12 +239,14 @@ subtest 'long lines' => sub {
             # A square of less than this is still soon enough for a full page. What
             # seems slow is timed again, in case something else ran beside it.
             next if $time < 0.015 || $time < 9 * ( $time_of->( $start, $piece, 2_500 ) )[0];
-            my ( $long, $short ) = map { my $length = $_; min map { ( $time_of->( $start, $piece, $length ) )[0] } 1 .. 5 } 10_000, 2_500;
+            my $times = $time > 0.5 ? 1 : 5;
+            my ( $long, $short ) = map { my $length = $_; min map { ( $time_of->( $start, $piece, $length ) )[0] } 1 .. $times } 10_000, 2_500;
             push @slow, "$shown: $long, and $short for a quarter" if $long > 0.015 && $long > 9 * $short;
+            last START if @slow == 2;
         }
     }
-    is $tried, 6 * 40 + 160, 'every piece after every start';
-    is_deeply \@slow, [], 'none takes time that grows with the square of its length';
+    is_deeply \@slow, [], 'none takes time that grows with the square of its length' or return;    # a full line would take minutes
+    is $tried, 6 * 40 + 160, '... of every piece after every start';
     is_deeply \@big,  [], '... nor has long messages';
 
     # The same as long as a page may be, once for each piece.

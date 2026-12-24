@@ -443,7 +443,7 @@ subtest 'a page of nothing but mistakes' => sub {
         4 * ( 2_998 + 2 ) - 100, '... with the names that are missing, but not one typed wrongly';
 
     # What is left out still counts for what is missing.
-    my $many = "<b>\n\n" x 150;
+    my $many = "<b>\n\n" x 300;
     my %all  = ( forms => { a => { required => 1, fields => { x => { required => 1 } } } }, components => { b => { required => 1, options => { c => { required => 1 } } } } );
     my $form = "``` form a\ntext-input x \"X\"\n```\n";
     for my $case (
@@ -454,7 +454,7 @@ subtest 'a page of nothing but mistakes' => sub {
     {
         my ( $what, $end ) = @$case;
         my $errors = check( $many . $end, \%all );
-        is_deeply [ $errors->[0]{code}, $errors->[-1]{message} =~ /([0-9]+) more/ ], [ 'html', 51 ], "$what past the 100th mistake is one more, and nothing is missing";
+        is_deeply [ $errors->[0]{code}, $errors->[-1]{message} =~ /([0-9]+) more/ ], [ 'html', 201 ], "$what past the 100th mistake is one more, and nothing is missing";
     }
     is_deeply [ map {"$_->{line} $_->{code}"} ( @{ check( "``` form a\n```\n\n" x 60, { forms => { a => { fields => { map { $_ => { required => 1 } } qw(x y) } } } } ) } )[ 0, 1, 2, 3 ] ],
         [ '1 missing_field', '1 missing_field', '4 form', '4 missing_field' ], 'the document\'s own come first on a line';

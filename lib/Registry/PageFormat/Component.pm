@@ -36,8 +36,9 @@ my sub read_heading ($written) {
 my sub quoted ($text) { return '"' . $text =~ s/(["\\])/\\$1/gr . '"' }
 
 # The value of an option, how a message shows it, and what is wrong with its
-# quotes, if anything: curly, open, or hidden for a character beside them. Straight ones around all of it are not
-# part of it, and inside them \" is a quotation mark, as in forms.
+# quotes, if anything: curly, open, or hidden for a character beside them.
+# Straight ones around all of it are not part of it, and inside them \" is a
+# quotation mark, as in forms.
 my sub read_value ($typed) {
     if ( $typed =~ /\A"([^"\\]*+(?:\\.[^"\\]*+)*+)"\z/ ) {
         my $inside = $1;
@@ -82,8 +83,8 @@ my sub read_option ( $written, $has_heading ) {
     my ( $value, $shown, $slip ) = read_value( trim($after) );
 
     # Capitals, underscores and what cannot be seen leave no doubt which name is
-    # meant. What stands before :// is no name: that is an address.
-    # tr and not lc, which warns of half a character.
+    # meant. What stands before :// is no name: that is an address. This is not
+    # lc, which warns of half a character.
     my $name = $typed =~ s/$HIDDEN//gr =~ tr/A-Z_/a-z-/r;
     return ( undef, '', wrong_word( $typed, $MESSAGE{option} . ( $has_heading ? '.' : ', or with # and a space if it is the heading.' ) ) )
         if $name !~ $OPTION_NAME || $rest =~ m{\A://};
