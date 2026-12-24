@@ -448,6 +448,7 @@ subtest 'a page of nothing but mistakes' => sub {
     my $form = "``` form a\ntext-input x \"X\"\n```\n";
     for my $case (
         [ 'a form never closed',                "``` form a\n" ],
+        [ 'an option on a line with a mistake', "$form``` b\nc 1\nOpen up\n```\n" ],
         [ 'an option that cannot be read',      "$form``` b\n- c\n```\n" ],
         [ 'a field that cannot be read',        "``` form a\ntext-input\n```\n``` b\nc 1\n```\n" ],
         )
