@@ -6,6 +6,11 @@ use Registry::PageFormat;
 
 sub parse ($source) { return Registry::PageFormat->parse($source) }
 
+# The page's mistakes, each as "line code", or "line-to code" when only a range is known.
+sub errors ($source) {
+    return [ map { join( '-', $_->{line}, $_->{to} // () ) . " $_->{code}" } @{ parse($source)->errors } ];
+}
+
 # Every node of the page, in page order.
 sub all_nodes ($document) {
     my @todo = $document->tree;
@@ -98,6 +103,52 @@ subtest 'ordinary Markdown gives only the listed types' => sub {
         ok !eval { parse($wrong); 1 }, 'something other than a string is a mistake in the caller, so it dies';
         like $@, qr/\Aparse needs the page's source as a string at \Q$0\E/, 'and says so where it was called';
     }
+};
+
+subtest 'values' => sub {
+    is_deeply parse('Hello {{ tenant.name }}!')->tree->{children}[0]{children}, [
+        { type => 'text',  line => 1, text => 'Hello ' },
+        { type => 'value', line => 1, name => 'tenant.name' },
+        { type => 'text',  line => 1, text => '!' },
+        ],
+        'a value between two pieces of text';
+
+    for my $case (
+        [ 'link text',              '[Visit {{tenant.name}}](/)',               'link' ],
+        [ 'a heading',              '# {{tenant.name}}',                        'heading' ],
+        [ 'an image description',   '![The wheel at {{tenant.name}}](wheel)',   'image' ],
+        [ 'emphasis',               'Welcome to *{{tenant.name}}*',             'emph' ],
+        )
+    {
+        my ( $where, $source, $type ) = @$case;
+        my $page = parse($source);
+        my ($holder) = $page->nodes($type);
+        is_deeply $holder->{children}[-1], { type => 'value', line => 1, name => 'tenant.name' }, "a value in $where";
+        is_deeply $page->errors, [], '... with no error';
+    }
+    is_deeply [ map { $_->{name} } parse('{{a}}{{b_2.c}}')->nodes('value') ], [ 'a', 'b_2.c' ], 'two values side by side';
+    is_deeply [ map { $_->{name} } parse('{{ a_b_c.d_e }}')->nodes('value') ], ['a_b_c.d_e'],
+        'underscores, which CommonMark may cut text at';
+
+    for my $code ( '`{{tenant.name}}`', "```\n{{tenant.name}}\n```" ) {
+        my $page = parse($code);
+        is_deeply [ map { $_->{text} =~ s/\n\z//r } $page->nodes('code'), $page->nodes('code_block') ], ['{{tenant.name}}'],
+            'code stays code';
+        is_deeply [ $page->nodes('value'), @{ $page->errors } ], [], '... with no value and no error';
+    }
+
+    for my $wrong ( '{{}}', '{{Tenant}}', '{{a..b}}', '{{<%= 1 %>}}', '{{ a b }}', 'Hi {{tenant.name', '{{tenant.name}' ) {
+        my $page = parse("Fine\n\n$wrong");
+        is_deeply errors("Fine\n\n$wrong"), ['3 value'], "$wrong is one error, on its line";
+        is join( '', map { $_->{text} } $page->nodes('text') ), "Fine$wrong", '... and stays as typed';
+        is_deeply [ $page->nodes('value') ], [], '... with no value';
+    }
+    my $page = parse('{{a and {{b}}');
+    is_deeply [ map { $_->{name} } $page->nodes('value') ], ['b'], 'one that is never closed does not hide the next';
+    is scalar @{ $page->errors }, 1, '... and is one error';
+
+    is_deeply errors(qq{Fine\n\n[us](/classes "At {{tenant.name}}")}),   ['3 value'], 'a link title cannot hold a value';
+    is_deeply errors(qq{Fine\n\n![us](wheel "{{a}} and {{b}}")}), ['3 value'], 'nor can the title of an image';
 };
 
 done_testing;

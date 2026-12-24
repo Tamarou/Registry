@@ -7,6 +7,7 @@ package Registry::PageFormat;
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use Registry::PageFormat::Document;
+use Registry::PageFormat::Values;
 
 # The types that have children.
 my %HOLDS_OTHERS = map { $_ => 1 } qw(document paragraph heading block_quote list item emph strong link image);
@@ -15,7 +16,7 @@ my %HOLDS_OTHERS = map { $_ => 1 } qw(document paragraph heading block_quote lis
 # children. The names are CommonMark's own.
 my %FIELDS = (
     ( map { $_ => sub ($from) { return } } qw(document paragraph block_quote item emph strong softbreak linebreak thematic_break) ),
-    ( map { $_ => sub ($from) { return ( text => $from->get_literal ) } } qw(text code code_block) ),
+    ( map { $_ => sub ($from) { return ( text => $from->get_literal ) } } qw(code code_block) ),
     heading => sub ($from) { return ( level => $from->get_header_level ) },
     list    => sub ($from) {
         return (
@@ -33,11 +34,25 @@ sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
 
     my ( $tree, @open, @errors );
-    my $line;    # inside a paragraph or heading, the line reached so far
+    my $line;         # inside a paragraph or heading, the line reached so far
+    my $text = '';    # text not yet looked through for values
 
     my $walk = CommonMark->parse_document($source)->iterator;
     while ( my ( $event, $from ) = $walk->next ) {
         my $type = $from->get_type_string;
+
+        # CommonMark cuts text into pieces, so join them before looking for {{.
+        if ( $type eq 'text' ) {
+            $text .= $from->get_literal;
+            next;
+        }
+        if ( length $text ) {
+            my ( $parts, $wrong ) = Registry::PageFormat::Values->read( $text, $line );
+            push @{ $open[-1]{children} }, @$parts;
+            push @errors, @$wrong;
+            $text = '';
+        }
+
         my $has_lines_of_text = $type eq 'paragraph' || $type eq 'heading';
 
         if ( $event == EVENT_EXIT ) {
@@ -49,6 +64,8 @@ sub parse ( $class, $source ) {
         $line = $from->get_start_line if $has_lines_of_text;
         my $node = { type => $type, line => $line // $from->get_start_line, $FIELDS{$type}->($from) };
         push @{ $open[-1]{children} }, $node if @open;
+        push @errors, { line => $node->{line}, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' }
+            if ( $node->{title} // '' ) =~ /\{\{/;
         if ( $HOLDS_OTHERS{$type} ) {
             $node->{children} = [];
             $tree //= $node;

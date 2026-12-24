@@ -1,0 +1,42 @@
+# ABOUTME: Cuts text into the words to show and the {{name}} values to fill in.
+# ABOUTME: A name that cannot be one, or a {{ with no }}, is an error, and stays in the text as it was typed.
+use 5.42.0;
+
+package Registry::PageFormat::Values;
+
+my $NAME = qr/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/;
+
+# read($text, $line) -> (\@parts, \@errors). The parts are text and value
+# nodes, in order. Every part and error gets the line given.
+sub read ( $class, $text, $line ) {
+    my ( @parts, @errors );
+    my $done = 0;    # how much of the text is in @parts
+
+    my $keep = sub ($end) {
+        push @parts, { type => 'text', line => $line, text => substr( $text, $done, $end - $done ) } if $end > $done;
+    };
+
+    # A {{ runs to its }}, or to the next {{ when it has none of its own.
+    while ( $text =~ /\{\{(.*?)(\}\}|(?=\{\{)|\z)/gs ) {
+        my ( $start, $end, $inside, $closed ) = ( $-[0], $+[0], $1, $2 );
+        my $name = $inside =~ s/\A\s+|\s+\z//gr;
+        if ( $closed && $name =~ $NAME ) {
+            $keep->($start);
+            push @parts, { type => 'value', line => $line, name => $name };
+            $done = $end;
+            next;
+        }
+        push @errors, {
+            line    => $line,
+            code    => 'value',
+            message => $closed
+            ? "{{$inside}} is not the name of a value: a name holds only small letters, numbers, underscores and dots, as in {{tenant.name}}."
+            : 'This {{ has no }} after it: write a value as {{tenant.name}}.',
+        };
+    }
+    $keep->( length $text );
+
+    return ( \@parts, \@errors );
+}
+
+1;
