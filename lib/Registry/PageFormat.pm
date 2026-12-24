@@ -7,6 +7,8 @@ package Registry::PageFormat;
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use Registry::PageFormat::Document;
+use Registry::PageFormat::Form;
+use Registry::PageFormat::Kinds qw(cut);
 use Registry::PageFormat::Values;
 
 # The types that have children.
@@ -163,6 +165,7 @@ sub parse ( $class, $source ) {
     my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
+    my %form_ids;     # the ids of the forms so far
     my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
     my @inside;       # and the nodes and errors in it
@@ -256,6 +259,27 @@ sub parse ( $class, $source ) {
         if ( $type eq 'code_block' && !_is_indented( $from, \@lines ) && !_is_closed($from) ) {
             $refuse->( _unclosed_error($from) );
             next;
+        }
+
+        if ( $type eq 'code_block' ) {
+            my ( $name, $rest ) = split ' ', $from->get_fence_info, 2;
+            if ( ( $name // '' ) eq 'form' ) {
+                my ( $form, $wrong ) = Registry::PageFormat::Form->read(
+                    name => $name,
+                    rest => $rest // '',
+                    text => $from->get_literal,
+                    line => $at + 1,
+                );
+                $refuse->(@$wrong);
+                next if !$form;
+                push @{ $open[-1]{children} }, $form;
+                $refuse->( {
+                    line    => $at,
+                    code    => 'form',
+                    message => qq(The id "@{[ cut( $form->{id} ) ]}" is already used by another form on this page: give each form its own.),
+                } ) if $form_ids{ $form->{id} }++;
+                next;
+            }
         }
 
         # Nothing CommonMark reads today comes here: this keeps out what a later version may add.
