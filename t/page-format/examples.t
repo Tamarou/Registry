@@ -123,6 +123,18 @@ subtest 'the document' => sub {
     }
 };
 
+# Their examples would be too long for the document, so its table has only how each message starts.
+subtest 'when there is too much' => sub {
+    my @rows  = $DOCUMENT->slurp('UTF-8') =~ /^\| `(.+?)` \| .+ \| `(too_\w+)` \|$/gm;
+    my @pages = ( 'a' x 102_401, '> ' x 21 . 'a', '![a](b) [c](d) ' x 5_200, "{{A}}\n" x 120 );
+    is scalar @rows, 2 * @pages, 'the table has a row for each';
+    while ( my ( $start, $code ) = splice @rows, 0, 2 ) {
+        my $error = errors_of( { source => shift @pages } )->[-1];
+        is $error->{code}, $code, "$code is the last error";
+        is substr( $error->{message}, 0, length $start ), $start, '... and its message starts as the table says';
+    }
+};
+
 subtest 'every code' => sub {
     my @examples = examples_in($DOCUMENT);
     cmp_ok scalar( grep { !defined $_->{code} } @examples ), '>=', 5, 'there are examples that pass';

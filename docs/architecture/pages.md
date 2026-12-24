@@ -279,7 +279,8 @@ your own things, such as a location. It has no spaces or capitals: `main-hall`,
 not `Main Hall`.
 
 An option needs no quotes. You can put quotes around the whole value, straight
-ones as in a form, but they are not shown, so `location "main-hall"` means the same as
+ones as in a form. If you put one at the start, put one at the end. They are not
+shown, so `location "main-hall"` means the same as
 `location main-hall`. If you want people to see quotes around the whole value,
 write `\"` inside the outer ones:
 
@@ -317,10 +318,14 @@ a link.
 | An email | `mailto:` |
 | A phone call | `tel:` |
 
-Do not leave out `https://`. An address such as `www.example.com` is read as a
-page of your own site, and Registry does not warn you.
+Do not leave out `https://`. Registry refuses an address such as
+`www.example.com`. It cannot tell that `example.com` is another site, so it reads
+that as a page of your own and does not warn you.
 
-An address cannot hold a space. Write `%20` in its place.
+An address cannot hold a space. Write `%20` in its place. Nor can it hold a
+character that cannot be seen. Some emoji have one, and so do words in some
+languages. If Registry refuses an address for that, copy it from the address bar
+of your browser, which usually writes such characters in another way.
 
 ### Photos
 
@@ -438,6 +443,28 @@ See [our summer camps](/summer camps).
 Copy the address again from your browser. Here it may be `/summer-camps`.
 Code: `link`.
 
+**An address without `https://`**
+
+> An address that starts with www. leads to a page of this site: start it with https:// for another site, as in https://www.example.com/map.
+
+<!-- error: link -->
+```markdown
+Find us [on the map](www.example.com/map).
+```
+
+Write `https://` before the address. Code: `link`.
+
+**A link with no words**
+
+> This link has no words to press: write them between \[ and \], as in \[Our classes\]\(/classes).
+
+<!-- error: link -->
+```markdown
+Sign up here: [](/classes)
+```
+
+Write the words people press in the square brackets. Code: `link`.
+
 **An address that is not allowed**
 
 > A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.
@@ -488,9 +515,27 @@ text-input name "Your name"
 We answer within a day.
 ````
 
-Put three backticks on a line of their own after the last field. If another block
-comes later in the page, the message may name the line where that one starts. The
-block to close is then the one above it. Code: `unclosed`.
+Put three backticks on a line of their own after the last field.
+Code: `unclosed`.
+
+**A block that is not closed before the next one**
+
+> The block `form` that starts on line 1 is not closed above this line: end it with a line that holds only the marks it starts with, such as ```.
+
+<!-- error: unclosed -->
+````markdown
+``` form contact "Send"
+text-input name "Your name"
+
+``` program-list
+limit 5
+```
+````
+
+The mistake is listed on the line where the second block starts. The message says
+where the first one starts, and that is the one to close. Here, put three
+backticks on a line of their own after the field. For a block with no name, the
+message says only "The block that starts on line 1". Code: `unclosed`.
 
 #### In a form
 
@@ -744,7 +789,8 @@ The page does not work without it. Put it back. Code: `missing_component`.
 |---|---|---|
 | `This page is too long to read` | Shorten it, or make two pages of it | `too_long` |
 | `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
-| `This page has more mistakes than the 100 told here` | Fix those in the list, then check the page again | `too_many` |
+| `There are too many photos and links in this paragraph` | Put a blank line between some of them | `too_deep` |
+| `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then check the page again. Your number may differ | `too_many` |
 
 ## For developers
 
@@ -769,6 +815,7 @@ returns a `Registry::PageFormat::Document`, which has:
 |---|---|
 | `tree` | The page as nested hashes. See [The tree](#the-tree) |
 | `errors` | An arrayref of the mistakes in the source, in line order |
+| `mistakes` | The object that collected them. Only `check` needs it |
 | `nodes( $type )` | A list of every node of that type, in page order, those in the heading and options of a component included |
 
 **`check( $document, $contract )`** returns an arrayref of all the mistakes, in
@@ -781,7 +828,10 @@ with a contract that is not valid.
 
 **Show a page only when `check` returns no errors.** The tree of a page with
 errors is not safe to show: some of what was refused is left out, and some is
-kept as text or in part. A page that is too long has an empty tree.
+kept as text or in part. A page that would take too long to read is
+not read, and has an empty tree. That is a page over the limit of characters, one
+with a line more than 200 quotes and lists deep, or one with thousands of photos
+and links in one paragraph.
 
 ### An error
 
@@ -796,20 +846,23 @@ kept as text or in part. A page that is too long has an empty tree.
 | `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
-| `lost` | Only when something could not be put in the tree: `form`, `component` or `field` |
-| `form` | Only with a `lost` field: the id of its form |
+| `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
+| `form` | Only with a `lost` field: the id of its form, if that is known |
+| `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
 
 CommonMark loses count of lines in a paragraph or heading, for example after a
-code span that runs over two lines. What follows there, an error or a node, then
-has a `to`.
+code span that runs over two lines. Then every error and node in that paragraph
+or heading has a `to`.
 
-`check` uses `lost` to avoid a second error for one mistake. If a form could not
-be read, no form is reported as missing, since it may be that one. So a page can
-show a new `missing_` error once the others are fixed. For the same reason, a
-missing name is not reported when another error already suggests it.
+`check` uses `lost` to avoid a second error for one mistake. If a block could
+not be read, no form or component is reported as missing, since it may be that
+one. So a page can show a new `missing_` error once the others are fixed. For the
+same reason, a missing name is not reported when another error already suggests
+it.
 
-Both lists hold 100 errors at most. When there are more, one last error with the
-code `too_many` says so.
+`parse` and `check` each tell the first 100 errors at most. When there are more,
+one last error with the code `too_many` says how many are left out. `check` counts
+those that `parse` left out, so its list never has two of these.
 
 One mistake is not reported. CommonMark leaves link definitions, such as
 `[a]: /x "title"`, out of its tree. If no link uses a definition, a mistake in it
@@ -921,6 +974,12 @@ As in all Markdown, the marks may be three or more backticks or tildes, and a
 block ends with at least as many of the same. A block indented by four spaces has
 no name, so it is always text.
 
+A block inside another means that the first was not closed, so it is an error with
+the code `unclosed`. Only a block with no name can show another block, as this
+document does: give the outer one more marks, or the other kind of mark. In a
+block of tildes, a row of tildes with a word after it, such as `~~~~ Spring ~~~~`,
+counts as the start of another block. Use backticks around such text.
+
 In a form, a single word after `=` may go without quotes, as in `label=Name`. We
 tell authors to quote all text, because that is always right.
 
@@ -1005,6 +1064,9 @@ our additions.
 - **The text of a button cannot hold quotation marks.** Markdown takes the
   backslashes out of a block's opening line before we see it, so `\"` arrives as
   `"`. JSON has no such limit.
+- **Put a time limit on reading a page.** No page we found takes more than two
+  seconds to read, but a search cannot prove that there is none. Read a page when
+  it is saved, not each time it is shown.
 - **The step still checks every answer.** `required`, `min` and the other rules
   in a page help the person who fills it in. They protect nothing.
 
