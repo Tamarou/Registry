@@ -2,7 +2,6 @@
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
 use utf8;
-use List::Util qw(min);
 use Test::More;
 use Time::HiRes qw(clock);
 use Registry::PageFormat;
@@ -330,6 +329,10 @@ subtest 'text in a place needs quotes' => sub {
 
         # Only what is true
         [ 'slider n How many 1 10',                         'label="How many"' ],
+        [ 'slider y 1e3 5 label="Y"',                       'Write 1e3 as 1000: a number is written out' ],
+        [ 'slider y 0 1.5E+3 label="Y"',                    'Write 1.5E+3 as 1500: a number is written out' ],
+        [ 'number-input y "Y" 1e3',                         'Write 1e3 as 1000: a number is written out' ],
+        [ 'slider y 1e15 5 label="Y"',                      'no more than 15 digits' ],
         [ 'slider how many 1 10 label="N"',                 'how_many' ],
         [ 'number-input age Age 1 100',                     'number-input age "Age"' ],
         [ 'number-input age "Age" min=1, max=100',          'no comma after "1"' ],
@@ -359,33 +362,8 @@ subtest 'text in a place needs quotes' => sub {
     }
 };
 
-# Reading a line has to take time that grows with its length, and its messages
-# must not grow at all. Each piece is typed over and over to fill the line.
+# Lines filled with one piece over and over are in hostile.t.
 subtest 'long lines' => sub {
-    my @keys   = qw(label help required placeholder default choices min max step maxlength);
-    my @named  = map { ( $_, "$_:", "($_)", "[$_]", ucfirst, "$_=", "$_=1", qq($_="a") ) } @keys;
-    my @pieces = (
-        'min:', 'help:', 'Label',
-        '"a"', '"a\\', '[a', '[a b]', '@a', 'a,', 'a', '1', '1,', "'a", '{{', '{{a}}', '\\"', "\x{200b}", "a\x{200b}", 'a=1', "\x{2019}",
-    );
-    my $slowest = [ 0, '' ];
-    for my $start ( 'text-input x "X"', 'number-input x "X"', 'select x', "select x [min max] label=\"\x{2019}\"", 'slider x', 'a' ) {
-        my ( @slow, @big );
-        for my $piece ( @pieces, $start =~ /number/ ? @named : () ) {
-            for my $line ( map { "$start " . $_ x ( 100_000 / length ) } "$piece ", $piece ) {
-                my $from = clock();
-                my ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
-                my $time = clock() - $from;
-                $slowest = [ $time, "$start $piece" ] if $time > $slowest->[0];
-                push @slow, "$piece: $time" if $time > 2;
-                push @big,  $piece if 3_000 < length join '', map { $_->{message} } @$errors;
-            }
-        }
-        is_deeply [ map {s/\P{ASCII}/?/gr} @slow ], [], 'none is slow after ' . $start =~ s/\P{ASCII}/?/gr;
-        is_deeply [ map {s/\P{ASCII}/?/gr} @big ],  [], '... nor has long messages';
-    }
-    note sprintf 'the slowest took %.2f s: %s', $slowest->[0], $slowest->[1] =~ s/\P{ASCII}/?/gr;
-
     # Words that differ, so that each is a mistake of its own
     my ( undef, $errors ) = Registry::PageFormat::Form->read(
         name => 'form', rest => 'a', line => 2, text => 'text-input x "X" ' . join ' ', map {"key$_=1"} 1 .. 9_000 );
@@ -395,7 +373,7 @@ subtest 'long lines' => sub {
         my $from = clock();
         my $page = page_of( ($line) x 5_000 );
         cmp_ok clock() - $from, '<', 5, "5,000 lines of $line are read in time";
-        cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 5_000 * 500, '... with messages of a few words each';
+        cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 50_000, '... with messages of a few words each';
     }
 };
 
@@ -465,6 +443,26 @@ subtest 'one bad line' => sub {
     $page = page_of( 'text-input email "Email', 'email-input email "Email"', 'text-input 9 "X"', 'text-input email "Email' );
     is_deeply errors_of($page), [ '2 field', '3 field', '4 field', '5 field' ], 'a line that cannot be read still uses its id';
     is_deeply [ map { $_->{line} } @{ fields_of($page) } ], [2], '... and another with that id is left out';
+};
+
+subtest 'another block before this one is closed' => sub {
+    for my $next ( '``` program-list', '``` form b "Go"', '~~~ program-list', '   ```` program-list', '     ``` program-list', '```.' ) {
+        my $page = parse("Hi\n\n``` form a\ntext-input x \"X\"\n\n$next\nlocation main\n9 nine\n```\n\n{{Bad}}\n");
+        is_deeply errors_of($page), [ '6 unclosed', '11 value' ], "$next is one error, and nothing after it in the block is";
+        my $error = $page->errors->[0];
+        like $error->{message}, qr/`form` that starts on line 3 is not closed/, '... that names the block above and its line';
+        is $error->{lost}, 'form', '... and says that a form may be lost';
+        is_deeply [ map { $_->{id} } @{ fields_of($page) } ], ['x'], '... while the form has the fields above it';
+    }
+    is_deeply errors_of( parse("``` form a\ntext-input 9 \"X\"\n``` form b\n```\n") ), [ '2 field', '3 unclosed' ], 'a mistake above it is still told';
+    like parse("``` form a\n" . "text-input\n" x 101 . "``` form b\n```\n")->errors->[-1]{message}, qr/ 2 more /, '... and it is found after 100 fields too';
+    is_deeply errors_of( page_of('text-input x "X" "" "``` form b ~~~"') ), [], 'a fence later in a line is text';
+    is_deeply errors_of( page_of('text-input x "``"') ), [], '... and so are two marks';
+    for my $form ( "form a\ntext-input x \"X\"", '{ "type": "form", "id": "a", "fields": [] }' ) {
+        my $page = parse("```markdown-ui-widget\n$form\n\n```markdown-ui-widget\n$form\n```\n");
+        is_deeply [ map { $_->{code} } @{ $page->errors } ], ['unclosed'], "the same in Markdown UI's block";
+        is scalar $page->nodes('form'), 1, '... which gives its form';
+    }
 };
 
 subtest 'the opening line' => sub {
@@ -557,8 +555,14 @@ subtest 'how many' => sub {
     $page = page_of(@lines);
     is_deeply errors_of($page), ['1 form'], '101 are one error, on the opening line';
     like $page->errors->[0]{message}, qr/100 fields/, '... that says how many there may be';
-    ok !exists $page->errors->[0]{lost}, '... and the form is not lost';
-    is scalar @{ fields_of($page) }, 101, '... nor any of its fields';
+    like $page->errors->[0]{message}, qr/not read/, '... and what happens to the rest';
+    is_deeply [ @{ $page->errors->[0] }{qw(lost form)} ], [qw(field a)], '... and that a field of this form is lost, but not the form';
+    is scalar @{ fields_of($page) }, 100, '... which has the first 100';
+    is_deeply errors_of( page_of( @lines[ 0 .. 199 ], ('a') x 40_000 ) ), ['1 form'], 'nothing more is said of the lines after them';
+    my $json = '{ "type": "form", "id": "a", "fields": [' . join( ', ', map {qq({ "type": "text-input", "id": "f$_", "label": "F" })} 1 .. 100 ) . ', 5, 5] }';
+    $page = parse("```markdown-ui-widget\n$json\n```\n");
+    is_deeply errors_of($page), ['1 form'], '... nor in JSON';
+    is scalar @{ fields_of($page) }, 100, '... which has the first 100 too';
 
     my $list = join ' ', 1 .. 200;
     $page = page_of(qq(select x [$list] label="X"));

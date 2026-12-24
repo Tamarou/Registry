@@ -221,13 +221,30 @@ subtest 'one mistake, one error' => sub {
         is_deeply codes( $page, \%contract ), $own, "$what is told once";
     }
 
+    for my $line ( 'Open for registration', 'Locaton main-hall', 'colour: red', 'colour {{Red}}' ) {
+        my @own = $line =~ /Locaton/ ? () : ('1 option');
+        is_deeply codes( "``` program-list\n$line\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
+            [ @own, $line =~ /\{/ ? '2 value' : '2 component' ], "$line is told once, whether or not there is such an option";
+    }
+
+    # A block that swallows the next one: what it lacks may be further down in it.
+    my $open_form      = "``` form a\ntext-input x \"X\"\n";
+    my $open_component = "``` program-list\nlocation main-hall\n";
+    is_deeply codes( "$open_form\n$component", \%contract ), ['4 unclosed'], 'a form not closed before a component is told once';
+    is_deeply codes( "$open_component\n$form", \%contract ), ['4 unclosed'], '... and a component not closed before a form';
+    is_deeply codes( "``` form a\n\n$component", \%contract ), ['3 unclosed'], '... also when a field';
+    is_deeply codes( "``` program-list\n\n$form", \%contract ), ['3 unclosed'], '... or an option may be missing';
+    is_deeply codes( "``` form a\n```\n\n``` program-list\n\n$form", \%contract ), [ '1 missing_field', '6 unclosed' ], '... but not in another block';
+
+    is_deeply codes( "```\ncode\n\n$form$component", \%contract ), ['4 unclosed'], '... nor what a block with no name may hold';
+
     # What stands after a name of one word may be an option, and not the rest of the name.
     my %agreement = ( components => { agreement => { required => 1, options => { text => {} } } } );
     is_deeply codes( "``` agreement main\ntxt Hi\n```\n", \%agreement ), [ '1 component', '2 option' ], 'a word after a listed name is not taken for part of it';
     is_deeply codes( "``` nothing main\n```\n", \%agreement ), [ '1 component', '1 unknown_component', '1 missing_component' ], '... unless no such name is listed';
 
     my %two = ( components => { 'program-list' => {}, 'payment-form' => { required => 1 } }, forms => { a => {}, b => { required => 1 } } );
-    is_deeply codes( "Hi.\n\n``` program-list\nSort:\n```\n\n``` form b\n```\n", \%two ), [ '1 missing_component', '4 component', '4 option' ],
+    is_deeply codes( "Hi.\n\n``` program-list\nSort:\n```\n\n``` form b\n```\n", \%two ), [ '1 missing_component', '4 component' ],
         'a wrong option in one component does not hide that another is missing';
     is_deeply codes( "Hi.\n\n``` payment-form\n```\n\n``` form a \"Go\" extra\n```\n", \%two ), [ '1 missing_form', '6 form' ],
         '... nor a mistake in one form that another is';
@@ -239,7 +256,12 @@ subtest 'one mistake, one error' => sub {
         [ '1 option', '2 component' ], '... nor a mistake in one option that another is missing';
     is_deeply codes( "``` program-list\n```\n\n``` program-list\n- sort\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
         [ '1 option', '5 component' ], '... nor an option that cannot be read that an earlier component lacks one';
+    is_deeply codes( join( "\n", '``` form a', ( map {"text-input f$_ \"F\""} 1 .. 100 ), 'text-input x "X"', '```', '' ),
+        { forms => { a => { fields => { ( map { +"f$_" => {} } 1 .. 100 ), x => { required => 1 } } } } } ), ['1 form'],
+        'a field past the 100th was not read, so it is not missing';
     is_deeply codes( "``` form\n```\n", \%two ), ['1 form'], 'a lost form may hold what follows it, so no component is missing either';
+    is_deeply codes( "``` program-list\n\n``` form b\n", \%two ), ['1 unclosed'], 'nor a form when a component is never closed';
+    is_deeply codes( "``` Payment-form\n```\n", \%two ), ['1 component'], '... or has a name that cannot be read';
     is_deeply codes( "```` form b\n\n``` payment-form\n```\n", \%two ), ['1 unclosed'], '... as when it is never closed';
 
     is_deeply codes( $form . $component . 'x' x 102_400, \%contract ), ['1 too_long'], 'a page that is too long';
@@ -291,7 +313,26 @@ subtest 'a name typed wrongly is not also missing' => sub {
     is_deeply codes( $two->(qw(phone2 phone)), \%contract ), ['3 unknown_field'], '... though it need not be required';
     is_deeply codes( $two->(qw(age)), \%contract ), [ '1 missing_field', '2 unknown_field' ], 'a name that is like none leaves the one that is missing';
     is_deeply codes( "``` form a\ntext-input phone \"P\"\n```\n\n``` form b\n```\n", { forms => { map { $_ => $contract{forms}{location} } qw(a b) } } ),
-        [ '1 missing_field', '2 unknown_field', '5 missing_field' ], '... and phone, as near to phone1, leaves phone2 missing here and in another form';
+        [ '2 unknown_field', '5 missing_field' ], '... nor one that another form lacks';
+
+    # Of names as near as each other, the one meant is the one that is missing.
+    for my $case (
+        [ 'a field',              "``` form location\ntext-input phone \"P\"\n```\n\n$component",                                  '2 unknown_field',     'phone2' ],
+        [ 'an option',            "``` a\nlimitz 5\n```\n",   { components => { a => { options => { limita => {}, limitb => {%needs} } } } }, '2 option',            'limitb' ],
+        [ 'a form',               "``` form areaz\n```\n",     { forms => { areaa => {}, areab => {%needs} } },                 '1 unknown_form',      'areab' ],
+        [ 'a component',          "``` areaz\n```\n",          { components => { areaa => {}, areab => {%needs} } },            '1 unknown_component', 'areab' ],
+        [ '... unless it is there', "``` areaz\n```\n\n``` areab\n```\n", { components => { areaa => {}, areab => {%needs} } }, '1 unknown_component', 'areaa' ],
+        )
+    {
+        my ( $what, $page, $may, $error, $near ) = ref $case->[2] ? @$case : ( @$case[ 0, 1 ], \%contract, @$case[ 2, 3 ] );
+        is_deeply codes( $page, $may ), [$error], "$what like two names is one error";
+        like message( $page, $may ), qr/Did you mean `$near`\?/, "... and suggests $near";
+    }
+
+    # The name of a list is no field, though it may be spelt as one.
+    my %same = ( lists => ['city'], forms => { a => { fields => { city => {%needs}, zone => {} } } } );
+    is_deeply codes( "``` form a\nselect zone \@citty label=\"Z\"\n```\n", \%same ), [ '1 missing_field', '2 unknown_list' ],
+        'the name of a list typed wrongly does not hide a field that is missing';
 };
 
 subtest 'the name suggested' => sub {
@@ -389,6 +430,35 @@ subtest 'a page of nothing but mistakes' => sub {
     is_deeply [ @{ $errors->[100] }{qw(line code)} ], [ 201, 'too_many' ], '... which has the line of the first left out';
     is_deeply [ map { $_->{code} } @{ check( "{{x}}\n\n" x 100, {} ) } ], [ ('unknown_value') x 100 ], 'exactly 100 are all told';
     is scalar @{ check( "{{x}}\n\n" x 101, {} ) }, 101, 'and 101 give one that says there are more';
+
+    my $more = sub ( $source, $contract ) {
+        my $errors = check( $source, $contract );
+        is_deeply [ grep { $errors->[$_]{code} eq 'too_many' } keys @$errors ], [100], 'only the last says that there are more';
+        return $errors->[-1]{message} =~ /has ([0-9]+) more/ ? $1 : undef;
+    };
+    is $more->( "<b>\n\n{{x}}\n\n" x 75, {} ), 50, '... and how many, whoever found them';
+    is $more->( "<b>\n\n{{x}}\n\n" x 1_000, {} ), 1_900, '... also when the page alone has too many';
+    is $more->( "{{x}}\n\n" x 500 . "<b>\n\n" x 300, {} ), 700, '... which stand after those told';
+
+    my %needs = map { +"n$_" => { required => 1 } } 1 .. 3_000;
+    is $more->( join( '', map {"``` form f$_\ntext-input n1 \"A\"\ntext-input nn2 \"A\"\ntext-input q \"A\"\n```\n"} 1 .. 4 ), { forms => { map { +"f$_" => { fields => \%needs } } 1 .. 4 } } ),
+        4 * ( 2_998 + 2 ) - 100, '... with the names that are missing, but not one typed wrongly';
+
+    # What is left out still counts for what is missing.
+    my $many = "<b>\n\n" x 300;
+    my %all  = ( forms => { a => { required => 1, fields => { x => { required => 1 } } } }, components => { b => { required => 1, options => { c => { required => 1 } } } } );
+    my $form = "``` form a\ntext-input x \"X\"\n```\n";
+    for my $case (
+        [ 'a form never closed',                "``` form a\n" ],
+        [ 'an option on a line with a mistake', "$form``` b\nc 1\nOpen up\n```\n" ],
+        [ 'an option that cannot be read',      "$form``` b\n- c\n```\n" ],
+        [ 'a field that cannot be read',        "``` form a\ntext-input\n```\n``` b\nc 1\n```\n" ],
+        )
+    {
+        my ( $what, $end ) = @$case;
+        my $errors = check( $many . $end, \%all );
+        is_deeply [ $errors->[0]{code}, $errors->[-1]{message} =~ /([0-9]+) more/ ], [ 'html', 201 ], "$what past the 100th mistake is one more, and nothing is missing";
+    }
     is_deeply [ map {"$_->{line} $_->{code}"} ( @{ check( "``` form a\n```\n\n" x 60, { forms => { a => { fields => { map { $_ => { required => 1 } } qw(x y) } } } } ) } )[ 0, 1, 2, 3 ] ],
         [ '1 missing_field', '1 missing_field', '4 form', '4 missing_field' ], 'the document\'s own come first on a line';
 };

@@ -7,6 +7,7 @@ package Registry::PageFormat::Slips;
 
 use Exporter   qw(import);
 use List::Util qw(any first uniq);
+use Registry::PageFormat::Json qw(written_out);
 use Registry::PageFormat::Kinds qw(%KINDS %TYPES %IS_KEY $ID keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 our @EXPORT_OK = qw(as_written words_in);
@@ -104,6 +105,13 @@ class Registry::PageFormat::Slips {
 
         return wrong_type( $key, $type ) if defined $type && $TYPES{$type}{is_number} && $self->is_free($key) && is_long_number( $part->{text} // '' );
 
+        # 1e3
+        if ( $is_word && $TYPES{$answer}{is_number} && $part->{text} =~ /\A-?[0-9.]+[eE][-+]?[0-9]+\z/ ) {
+            my $number = written_out( $part->{text} );
+            return 'Write ' . cut( $part->{text} ) . " as $number: a number is written out, with no e in it." if $TYPES{$answer}{is}->($number);
+            return wrong_type( $key, $type ) if defined $type && $TYPES{$type}{is_number};
+        }
+
         # label=Time zone
         my $before = $at ? $parts->[ $at - 1 ] : { is => 'none' };
         if ( $is_word && $before->{is} eq 'pair' && $before->{part}{is} eq 'word'
@@ -115,11 +123,14 @@ class Registry::PageFormat::Slips {
         }
 
         # A number, day, time, yes or no that belongs to a key
-        if ( $is_word && !$TYPES{$answer}{is_text} && $TYPES{$answer}{is}->( $part->{text} ) && ( $is_late || !$does_fit ) ) {
+        my $is_long = $is_word && $TYPES{$answer}{is_number} && is_long_number( $part->{text} );
+        if ( $is_word && !$TYPES{$answer}{is_text} && ( $is_long || $TYPES{$answer}{is}->( $part->{text} ) ) && ( $is_late || !$does_fit ) ) {
             my %takes = map { $_ => 1 } keys_of($kind);
             my @left  = grep { $takes{$_} && $self->is_free($_) } qw(min max default);
+            my $one = as_written($part);
+            return "$one is too long: write a number of no more than 15 digits, after its key and =, as in " . join( ' or ', map {"$_=5"} @left ) . '.'
+                if $is_long && @left;
             my $next  = $parts->[ $at + 1 ];
-            my $one   = as_written($part);
             if ( @left > 1 && $left[1] eq 'max' && $next && $next->{is} eq 'word' && $TYPES{$answer}{is}->( $next->{text} ) ) {
                 my $other = as_written($next);
                 return "Say what $one and $other are, as in min=$one max=$other.";

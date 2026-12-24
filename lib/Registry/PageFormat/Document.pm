@@ -1,15 +1,12 @@
-# ABOUTME: What reading a page gives: its tree, and every mistake found in it, in line order.
+# ABOUTME: What reading a page gives: its tree, and the first mistakes found in it, in line order.
 # ABOUTME: Holds plain data only, so whatever checks or shows a page needs nothing of how it was read.
 use 5.42.0;
 use Object::Pad;
 
 class Registry::PageFormat::Document {
-    field $tree   :param :reader;
-    field $errors :param :reader;
-
-    ADJUST {
-        $errors = [ sort { $a->{line} <=> $b->{line} } @$errors ];
-    }
+    field $tree     :param :reader;
+    field $mistakes :param :reader;                    # a Registry::PageFormat::Mistakes
+    field $errors   :reader = [ $mistakes->told ];
 
     # The nodes in this one. A component keeps those of its heading and options
     # apart, and the heading may follow an option.
