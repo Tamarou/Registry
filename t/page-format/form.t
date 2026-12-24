@@ -322,13 +322,26 @@ subtest 'text in a place needs quotes' => sub {
         [ 'slider n min=1 max=10 "How many"',               'label="How many"' ],
         [ 'select s @cities New York label="S"',            '"New York"' ],
         [ 'select s @cities default=New York label="S"',    'default="New York"' ],
-        [ 'text-input x "X" say \"hi',                      undef ],
+
+        # Only what is true
+        [ 'slider n How many 1 10',                         'label="How many"' ],
+        [ 'slider how many 1 10 label="N"',                 'how_many' ],
+        [ 'number-input age Age 1 100',                     'number-input age "Age"' ],
+        [ 'number-input age "Age" min=1, max=100',          'no comma after "1"' ],
+        [ 'select-multi d [mon tue] mon tue label="D"',     'write [mon tue]' ],
+        [ 'select s label="S" small large',                 'choices of this field must be a list' ],
+        [ 'select s choices small large label="S"',         'choices=[small large]' ],
+        [ 'select s [a b] [a] label="S"',                   'with no brackets' ],
+        [ 'text-input x Name="Your name"',                  'does not take Name' ],
+        [ 'text-input x "X" *',                             'or take it out' ],
+        [ 'text-input x "X" (required)',                    'required=yes' ],
+        [ 'text-input x "X" optional',                      'if it is the placeholder' ],
         )
     {
         my ( $line, $shows ) = @$case;
         my $page = page_of($line);
         is_deeply errors_of($page), ['2 field'], "$line is one error";
-        like $page->errors->[0]{message}, qr/\Q$shows\E/, "... that shows $shows" if defined $shows;
+        like $page->errors->[0]{message}, qr/\Q$shows\E/, "... that shows $shows";
         is scalar @{ fields_of($page) }, 1, '... and the field is kept';
     }
     is_deeply errors_of( page_of('number-input a "A" min 1 max 10') ), [ '2 field', '2 field' ], 'two keys with no = are two errors';

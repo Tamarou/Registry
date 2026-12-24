@@ -66,19 +66,21 @@ my $ANY = sub ($text) { return 1 };
 
 # Each type of value: what it must be, for a message, an example, and which text
 # is one. A type that is_text may need quotes, and one that is_quoted always does
-# where it stands in a place of its own, not after a key.
+# where it stands in a place of its own, not after a key. One that has_order can
+# have a min and a max.
 my %TYPES = (
     text       => { must_be => 'text in straight double quotes', such_as => '"..."', is => $ANY, is_text => 1, is_quoted => 1 },
-    choice     => { must_be => 'one of the choices', such_as => 'red', is => $ANY, is_text => 1 },
+    choice     => { must_be => 'one of the choices, with no brackets', such_as => 'red', is => $ANY, is_text => 1 },
     choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', such_as => 'red', is => $ANY, is_text => 1 },
     list       => { must_be => 'a list in brackets, as in [red blue], or the name of one, as in @time_zones', such_as => '[red blue]' },
     yes_no     => { must_be => 'yes or no', such_as => 'yes', is => sub ($text) { return $text =~ /\A(?:yes|no)\z/ } },
-    number     => { must_be => 'a number, such as 5 or -1.5', such_as => '5', is => sub ($text) { return $text =~ $NUMBER } },
+    number     => { has_order => 1, must_be => 'a number, such as 5 or -1.5', such_as => '5', is => sub ($text) { return $text =~ $NUMBER } },
     above_zero => { must_be => 'a number above 0, such as 0.5', such_as => '0.5', is => sub ($text) { return $text =~ $NUMBER && $text > 0 } },
     whole      => { must_be => 'a whole number above 0, such as 80', such_as => '80', is => sub ($text) { return $text =~ /\A0*[1-9][0-9]*\z/ } },
-    date       => { must_be => 'a day that exists, written as 2026-05-01', such_as => '2026-05-01', is => \&is_day },
-    time       => { must_be => 'a time from 00:00 to 23:59, written as 09:30', such_as => '09:30', is => sub ($text) { return $text =~ /\A$TIME\z/ } },
+    date       => { has_order => 1, must_be => 'a day that exists, written as 2026-05-01', such_as => '2026-05-01', is => \&is_day },
+    time       => { has_order => 1, must_be => 'a time from 00:00 to 23:59, written as 09:30', such_as => '09:30', is => sub ($text) { return $text =~ /\A$TIME\z/ } },
     datetime   => {
+        has_order => 1,
         must_be => 'a day that exists and a time, written as 2026-05-01T09:30',
         such_as => '2026-05-01T09:30',
         is      => sub ($text) { return $text =~ /\A(.*)T$TIME\z/ && is_day("$1") },
@@ -159,12 +161,14 @@ my sub fits ( $type, $part ) {
 }
 
 # The words in a row among @$parts from number $from, as one string part, and
-# how many they are. The name of a key ends them.
-my sub words_in ( $parts, $from ) {
+# how many they are. The name of a key ends them, and so does a number, day or
+# time that answers this type, when one is given.
+my sub words_in ( $parts, $from, $answer = 'text' ) {
     my @words;
     for my $at ( $from .. $#$parts ) {
         my $part = $parts->[$at];
-        last if $part->{is} ne 'word' || @words && $IS_KEY{ $part->{text} };
+        last if $part->{is} ne 'word';
+        last if @words && ( $IS_KEY{ $part->{text} } || $TYPES{$answer}{has_order} && $TYPES{$answer}{is}->( $part->{text} ) );
         push @words, $part->{text};
     }
     return ( { is => 'string', text => join ' ', @words }, scalar @words );
@@ -174,7 +178,7 @@ my sub words_in ( $parts, $from ) {
 # capitals it is one only where the word $has_no_place.
 my sub key_named ( $part, $has_no_place ) {
     return if $part->{is} ne 'word';
-    my ( $key, $value ) = $part->{text} =~ /\A([A-Za-z]+)(?::(.*))?\z/ or return;
+    my ( $key, $value ) = $part->{text} =~ /\A\W*([A-Za-z]+)(?::(.+)|\W*)\z/ or return;
     $key = lc $key if $has_no_place;
     return $IS_KEY{$key} ? ( $key, $value // '' ) : ();
 }
@@ -190,9 +194,9 @@ my sub key_alone ( $kind, $key, $value, $is_there, $may_be_text, $parts, $after 
     my ( $words, $many ) = words_in( $parts, $after );
     my $next = $value ne '' ? { is => 'word', text => $value } : $many && $TYPES{$type}{is_quoted} ? $words : $parts->[$after];
     $next = { is => 'string', text => $next->{text} } if $next && defined $next->{text} && $TYPES{$type}{is_quoted};
-    my $shown = $next && $next->{is} ne 'pair' && fits( $type, $next ) ? as_written($next) : $TYPES{$type}{such_as};
-    my $word  = $value eq '' ? $key : "$key:$value";
-    return "Write $key with = and its value, as in $key=$shown" . ( $may_be_text ? qq(, or "$word" in quotes if you mean the word itself.) : '.' );
+    $next = undef if $next && ( $next->{is} eq 'pair' || !fits( $type, $next ) );
+    my $shown = $type eq 'list' && $many ? "[$words->{text}]" : $next ? as_written($next) : $TYPES{$type}{such_as};
+    return "Write $key with = and its value, as in $key=$shown" . ( $may_be_text && !$next ? qq(, or "$key" in quotes if you mean the word itself.) : '.' );
 }
 
 # What is wrong with a part where it stands, or nothing when it may stand there.
@@ -205,14 +209,15 @@ my sub misplaced ( $kind, $id, $parts, $at, $key, $given, $pairs ) {
     my $is_late = any { $_->{is} eq 'pair' } @$parts[ 0 .. $at - 1 ];
     my $does_fit = defined $type && fits( $type, $part );
     my $is_word  = $part->{is} eq 'word';
-    my ( $words, $many ) = words_in( $parts, $at );
+    my $answer   = $KINDS{$kind}{answer} // 'text';
+    my ( $words, $many ) = words_in( $parts, $at, $answer );
     my $text  = $is_word ? $words : $part;
     my $shown = as_written($text);
-    my $answer = $KINDS{$kind}{answer} // 'text';
 
     # label=Time zone
     if ( $is_word && $before && $before->{is} eq 'pair' && $before->{part}{is} eq 'word' && $IS_KEY{ $before->{key} } ) {
-        my $all = { is => 'string', text => "$before->{part}{text} $words->{text}" };
+        my ($rest) = words_in( $parts, $at );
+        my $all = { is => 'string', text => "$before->{part}{text} $rest->{text}" };
         return "Text of more than one word needs straight double quotes: write $before->{key}=" . as_written($all) . '.'
             if $TYPES{ type_of( $kind, $before->{key} ) }{is_text};
     }
@@ -223,8 +228,9 @@ my sub misplaced ( $kind, $id, $parts, $at, $key, $given, $pairs ) {
         my @left  = grep { my $name = $_; !$given->{$name} && !$pairs->{$name} && any { $_ eq $name } @takes } qw(min max default);
         my $next  = $after[0];
         my $both  = @left > 1 && $left[1] eq 'max' && $next && $next->{is} eq 'word' && $TYPES{$answer}{is}->( $next->{text} );
-        return 'Write this with its key, as in '
-            . ( $both ? "min=$part->{text} max=$next->{text}." : join( ' or ', map {"$_=$part->{text}"} @left ) . '.' )
+        return $both
+            ? "Say what $part->{text} and $next->{text} are, as in min=$part->{text} max=$next->{text}."
+            : "Say what $part->{text} is, as in " . join( ' or ', map {"$_=$part->{text}"} @left ) . '.'
             if @left;
     }
 
@@ -233,8 +239,8 @@ my sub misplaced ( $kind, $id, $parts, $at, $key, $given, $pairs ) {
         my $one  = join '_', $id, split ' ', $words->{text};
         my $next = $after[ $many - 1 ];
         my $has_label = $pairs->{label} || $given->{label};
-        return "An id is one word: write $one, or "
-            . ( $has_label ? 'take ' . as_written($words) . ' out.' : $key eq 'label' ? "put $shown in straight double quotes if it is the label." : "write label=$shown if it is the label." )
+        return ( $has_label ? "Take $words->{text} out" : $key eq 'label' ? "Put $shown in straight double quotes if it is the label" : "Write label=$shown if $shown is the label" )
+            . ", or write the id as one word, as in $one."
             if $one =~ $ID && ( $pairs->{$key} || $next && fits( $type, $next ) );
     }
 
@@ -246,18 +252,24 @@ my sub misplaced ( $kind, $id, $parts, $at, $key, $given, $pairs ) {
             : $type eq 'list' ? !$is_word || any { fits( 'list', $_ ) } @after
             : $does_fit       ? $TYPES{$type}{is_text} && !$is_choice{ $part->{text} }
             :                   1;
-        return "The label of a $kind has to be written with its key: write label=$shown if $shown is the label." if $is_label;
+        return "The label of a $kind is written with =: write label=$shown if $shown is the label." if $is_label;
     }
+
+    return wrong_type( $key, $type ) if defined $type && $type eq 'list' && !$does_fit && !$pairs->{$key};
 
     if ($is_late) {
         my $fitting = first { my $name = $_; !$given->{$name} && !$pairs->{$name} && fits( type_of( $kind, $name ), $text ) } @{ $KINDS{$kind}{order} };
-        return "After a part with = every part needs its key: "
-            . ( defined $fitting ? "write $fitting=$shown, or take $shown out." : "take $shown out." );
+        return defined $fitting
+            ? "After a part with = every part is written that way: write $fitting=$shown, or take $shown out."
+            : "This $kind has no place for $shown: take it out.";
     }
     return "This $kind has no place for $shown: take it out." if !defined $key;
     return $TWICE->($key) if $pairs->{$key};
-    return 'Text needs straight double quotes: write ' . ( $at ? '' : "$kind $id " ) . "$shown."
-        if $is_word && ( $TYPES{$type}{is_quoted} || $TYPES{$type}{is_text} && $many > 1 );
+    if ( $is_word && ( $TYPES{$type}{is_quoted} || $TYPES{$type}{is_text} && $many > 1 ) ) {
+        return "Text needs straight double quotes: write $kind $id $shown." if $key eq 'label';
+        return "Several choices need brackets: write [$words->{text}], or $shown if it is one choice." if $type eq 'choices';
+        return "Text needs straight double quotes: write $shown if it is the $key, or take it out.";
+    }
     return $does_fit ? undef : wrong_type( $key, $type );
 }
 
@@ -354,6 +366,10 @@ my sub read_value ( $key, $type, $part ) {
     my $items = $part->{items};
     return [ map { $_->{value} } @$items ] if $type eq 'choices' && $items && !grep { $_->{value} ne $_->{label} } @$items;
 
+    # min=1, max=5
+    my ($before_comma) = ( $text // '' ) =~ /\A(.+),\z/;
+    return ( undef, qq(Put a space and no comma after "$before_comma".) )
+        if defined $before_comma && $TYPES{$type}{is} && $TYPES{$type}{is}->($before_comma);
     return ( undef, wrong_word( $text // '', wrong_type( $key, $type ) ) );
 }
 
@@ -394,9 +410,9 @@ my sub check_values ( $kind, $given, $is_unsure ) {
     for my $key ( sort keys %$given ) {
         my $part = $given->{$key};
         if ( !any { $_ eq $key } @takes ) {
-            my $near = Registry::PageFormat::Nearest::nearest( $key, @takes );
+            my $near = Registry::PageFormat::Nearest::nearest( $key, @takes ) // 'label';    # as in name="Your name"
             push @wrong, unknown_key( $kind, $key );
-            $is_there{$near} = 1 if defined $near;
+            $is_there{$near} = 1;
             next;
         }
         $is_there{$key} = 1;
