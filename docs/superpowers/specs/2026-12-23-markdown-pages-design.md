@@ -192,6 +192,18 @@ Rules:
   every answer**, exactly as now. Removing `min=1` from a page does not let a
   zero through.
 
+**Beside the Markdown UI specification** (version 0.4, alpha, 12 January 2026,
+<https://markdown-ui.com/spec/>, which perigrin pointed to on 2026-12-24):
+
+| Theirs | Ours |
+|---|---|
+| Extra properties and extra widget types are allowed (7.1, 7.2) | This is what our `key=value` rules and extra kinds of field are |
+| A conformant parser supports every standard widget, charts and quizzes included (9.1) | We refuse those, so Registry never claims to conform |
+| Blocks become `<markdown-ui-widget>` tags holding encoded JSON, drawn by a script (3.3) | The server writes ordinary HTML form fields, so a form works without JavaScript |
+| A widget reports each change as a browser event (4) | A form is posted, as every workflow step expects |
+| A block that is not valid is shown as code (6.3) | Saving is refused, with the line and the reason |
+| An id may be left out and is made up (3.2) | A field must have one, because it names the answer |
+
 ### 3. Platform web component blocks
 
 ```` markdown
