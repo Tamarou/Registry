@@ -336,6 +336,86 @@ subtest 'an address with a space' => sub {
     }
 };
 
+subtest 'a line that Markdown would take for the address of a link' => sub {
+    my $why     = 'A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one.';
+    my $message = sub ($line) { return "$why Write it as $line, or put \\ before the [ to show the brackets too." };
+
+    my $page = parse("Prices\n\n[Adults]: \$40\n[Children]: \$25\n");
+    is_deeply $page->errors,
+        [
+        { line => 3, code => 'link', message => $message->('Adults: $40') },
+        { line => 4, code => 'link', message => $message->('Children: $25') },
+        ],
+        'each line that would vanish is an error that shows how to write it';
+    is_deeply errors('[Wednesday]: closed'), ['1 link'], '... and so is one alone on a page';
+
+    for my $case (
+        [ "Prices\n\nAdults: \$40\nChildren: \$25",      'Adults: $40Children: $25',     'without the brackets' ],
+        [ "Prices\n\n\\[Adults]: \$40\n\\[Children]: \$25", '[Adults]: $40[Children]: $25', 'with a backslash' ],
+        )
+    {
+        my ( $source, $words, $how ) = @$case;
+        my $fixed = parse($source);
+        is_deeply $fixed->errors, [], "written $how there is no error";
+        is join( '', map { $_->{text} } $fixed->nodes('text') ), "Prices$words", '... and every word is shown';
+    }
+
+    for my $case (
+        [ '[- a]: b',               'words that would start a list' ],
+        [ '[1. a]: b',              'words that would be numbered' ],
+        [ '[```]: b',               'marks that would open a block' ],
+        [ "[Our\nprices]: b",       'words over two lines' ],
+        )
+    {
+        my ( $source, $what ) = @$case;
+        is_deeply [ map { "$_->{line} $_->{message}" } @{ parse($source)->errors } ],
+            ["1 $why Put \\ before the [ to show it as it is typed."], "$what are not to be written without their brackets";
+        is_deeply errors("\\$source"), [], '... and the backslash puts them right';
+    }
+    is parse( '[a]: ' . 'b' x 80 )->errors->[0]{message}, $message->( 'a: ' . 'b' x 57 . "\x{2026}" ), 'a long line is quoted in part';
+
+    # Lines with an error, wherever the definition stands.
+    for my $case (
+        [ '> [a]: /x',                                  [1],      'in a quote' ],
+        [ "- b\n- [a]: /x",                             [2],      'in a list' ],
+        [ "1. b\n\n   > - [a]: /x",                     [3],      'in a list in a quote in a list' ],
+        [ "[a]:\n/x\n'b\nc'\n[d]: e",                   [ 1, 5 ], 'over several lines' ],
+        [ "> [b\n> c]:\n> /x",                          [1],      'its name over two lines, in a quote' ],
+        [ "[a]:\n    > ",                               [1],      'with a mark for its address' ],
+        [ "[a]: /x\nText",                              [1],      'right above a paragraph' ],
+        [ "[a]: /x\nText\n===",                         [1],      'right above a heading' ],
+        [ "[a]: /x\n===",                               [1],      'right above a line of marks' ],
+        [ "[a]: <>\n\n   [\\]]: <b c>",                 [ 1, 3 ], 'with no address, and with a space in it' ],
+        [ "[@{[ 'a' x 995 ]}]: /x",                     [1],      'with as long a name as it may have' ],
+        [ "[a]: /x\n\n``` form",                        [1],      'above a block that is never closed' ],
+        [ "[a]: /x\r\n\r\n[b]: /y",                     [ 1, 3 ], 'with the line ends of Windows' ],
+        [ "[a]: /x\n[a]: /x",                           [ 1, 2 ], 'twice' ],
+        [ "[x][a]\n\n[a]: /x\n[ A ]: /y",               [4],      'the second of a name that a link uses' ],
+        [ "[x](/x)\n\n[a]: /x",                         [3],      'with the address of a link that does not use it' ],
+        [ "[x][a]\n\n[a]: /x\n[b]: /y",                 [4],      'beside one that is used' ],
+        )
+    {
+        my ( $source, $lines, $where ) = @$case;
+        is_deeply [ map { $_->{line} } grep { $_->{code} eq 'link' } @{ parse($source)->errors } ], $lines, $where;
+    }
+    is parse("[x][Map]\n\n[map]: /x\n[map]: /y")->errors->[0]{message},
+        'Links to "map" use the address on line 3, so this line is not shown. Take it out, or write it as map: /y to show it.',
+        'the second says which one is used';
+
+    # What is no definition, or is used.
+    for my $source (
+        "```\n[a]: b\n```", "    [a]: b", "Text\n[a]: b", '[a]: b c d', '[ ]: b', '[a] : b', '[]: b', "[a]:", '\\[a]: b', "[@{[ 'a' x 1_001 ]}]: /x",
+        "[x][a]\n\n[a]: /x", "[a]\n\n[ A ]: /x 'b'", "[a]: /x\n\n> - [a][]", "![x][a]\n\n[a]: vase", "[a]: /x '\n[b]: /y'\n\n[a]", "[\x{df}]\n\n[SS]: /x",
+        "[x\n[a]: /x \"b\"](/c)",
+        )
+    {
+        is_deeply [ map { $_->{message} } @{ parse($source)->errors } ], [], 'no error: ' . substr shown($source), 0, 50;
+    }
+    is_deeply errors("[x][a]\n\n[a]: javascript:b"), ['1 link'], 'the address of one that is used is checked where the link is';
+    is_deeply errors("``` program-list\n[a]: b\n```"), ['2 component'], 'a line of a platform web component is only that';
+    is_deeply errors("[a]\n" x 9_000 . "[b]\n\n[a]: /x\n[b]: /y"), [], 'one used after very many links is still used';
+};
+
 subtest 'photos' => sub {
     is_deeply [ parse('![Children at the wheel](pottery-wheel)')->nodes('image') ], [ {
         type => 'image', line => 1, photo => 'pottery-wheel', title => '',
@@ -483,18 +563,21 @@ subtest 'errors name their line' => sub {
         PAGE
 
     for my $case (
-        [ "[a]: /x\n[b]: /y\ntext <b>",             '1-3 html', 'after two link addresses' ],
+        [ "[a]: /x\n[b]: /y\ntext <b>",             '1 link', '2 link', '3 html', 'after two link addresses' ],
+        [ "[a]: /x\n[b]: /y\n'c\nd'\ntext <b>",    '1 link', '2 link', '3-5 html', 'after two link addresses, the last over several lines' ],
+        [ "[a]: /x\n[a] <b>\ntext <i>",            '2 html', '3 html', 'after a link address that is used' ],
         [ "a `x\ny` <b>",                           '1-2 html', 'after a code span broken over two lines' ],
         [ "[l](/a\n\"t\") <b>",                     '1-2 html', 'after a link with its title on the next line' ],
         [ "a\\\nb <b>",                             '2 html',   'after a line that ends in a backslash' ],
         [ "a  \nb <b>",                             '2 html',   'after a line that ends in two spaces' ],
         [ "Hi <b>\n===",                            '1 html',   'in an underlined heading' ],
         [ "Hi\nyou <b>\n---",                       '2 html',   'in an underlined heading of two lines' ],
-        [ "[a]: /x\nHi <b>\n===",                   '1-3 html', 'in an underlined heading after a link address' ],
+        [ "[a]: /x\nHi <b>\n===",                   '1 link', '2 html', 'in an underlined heading after a link address' ],
         [ "Hi <b>\n===\n\n\nCome",                 '1 html',   'in an underlined heading with blank lines after it' ],
-        [ "[a]: /x\nHi <b>\n===\n\n\nCome",       '1-3 html', 'the same, after a link address' ],
+        [ "[a]: /x\nHi <b>\n===\n\n\nCome",       '1 link', '2 html', 'the same, after a link address' ],
         [ "Hi <b>\n===\nCome",                    '1 html',   'in an underlined heading with text right after it' ],
-        [ "[a]: /x\nHi <b>\n===\nCome",           '1-3 html', 'the same, after a link address' ],
+        [ "[a]: /x\nHi <b>\n===\nCome",           '1 link', '2 html', 'the same, after a link address' ],
+        [ "Hi <b>\n===\n[a]: /x",                    '1 html', '3 link', 'in an underlined heading with a link address right after it' ],
         [ "Hi <b>\n---\n---",                     '1 html',   'in an underlined heading with a line right after it' ],
         [ "Hi <b>\n---\n \n- a",                  '1 html',   'in an underlined heading before a list' ],
         [ "a [l\nm](/a \"{{b}}\")",                 '1 value',  'in the title of a link whose text wraps' ],
@@ -522,7 +605,8 @@ subtest 'nodes name their line' => sub {
         ],
         'after a code span that wraps, each has the range of its paragraph, and the paragraph its own line';
     is_deeply $where->( "a\n{{b}}", 'value' ), ['value-2'], 'and only its line when that is known';
-    is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-1', 'value-1-3' ], 'the same in a heading';
+    is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-2', 'value-2' ],
+        'in a heading below a link address, each has the line it stands on';
 };
 
 subtest 'a block with no name that is not closed before the next' => sub {

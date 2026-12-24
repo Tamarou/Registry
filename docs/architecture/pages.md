@@ -466,6 +466,19 @@ Sign up here: [](/classes)
 
 Write the words people press in the square brackets. Code: `link`.
 
+**A line that starts with words in brackets and a colon**
+
+> A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. Write it as Adults: $40, or put \\ before the \[ to show the brackets too.
+
+<!-- error: link -->
+```markdown
+Our prices:
+
+[Adults]: $40
+```
+
+Write `Adults: $40`. Code: `link`.
+
 **An address that is not allowed**
 
 > A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.
@@ -865,9 +878,13 @@ it.
 one last error with the code `too_many` says how many are left out. `check` counts
 those that `parse` left out, so its list never has two of these.
 
-One mistake is not reported. CommonMark leaves link definitions, such as
-`[a]: /x "title"`, out of its tree. If no link uses a definition, a mistake in it
-goes unseen. It cannot reach the page either.
+CommonMark leaves link definitions, such as `[map]: /find-us "Our map"`, out of
+its tree. An author who writes `[Adults]: $40` would lose the words, so a
+definition that no link or photo uses is an error with the code `link`, on the
+line where it starts. So is the second one of a name, because links use the
+first. One that is used gives no error, and its address and title are checked
+where the link stands. `Registry::PageFormat::Definitions` finds them by asking
+CommonMark about marked copies of the page.
 
 ### The tree
 

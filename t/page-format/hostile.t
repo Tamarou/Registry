@@ -218,6 +218,12 @@ subtest 'huge pages' => sub {
         is $errors->[0]{code}, 'too_deep', '... for its depth';
     }
 
+    # Reading definitions asks CommonMark again, which must not make its slowest pages slow.
+    my $used = "[a]\n\n[a]: /b\n\n";
+    soon_ok( 'as many lists as are read, blank lines and a definition', $used . '* - ' x 100 . "\n" x 101_900 );
+    soon_ok( "as many $_ left open as are read and a definition", $used . $_ x 5_000 . '[]()' x 9_000 ) for '![', '<![';
+    soon_ok( 'links to one definition', fill( "[a]\n", '', "\n[a]: /b\n" ) );
+
     # The most that is not refused, and the slowest that a search of many shapes found.
     soon_ok( 'as many lists as are read and blank lines', '* - ' x 100 . "\n" x 102_000 );
     soon_ok( 'as many photos left open as are read',      '![' x 5_000 . '[]()' x 9_900 );
@@ -422,6 +428,46 @@ subtest 'damaged pages' => sub {
     cmp_ok $told, '>=', 1_000, "$changed of 3,000 differ from the good page, and $told of these give an error";
 };
 
+# What an author typed has to be on the page or on a line with an error. Each word
+# here is typed once, so it can be looked for, and the line it stands on is known.
+subtest 'no word vanishes' => sub {
+    my @marks = (
+        (' ') x 6, ("\n") x 3, ("\n\n") x 3, ("\n[") x 4, (']: ') x 4, "\n> ", "\n- ", "\n1. ", "\n  ", "\n    ", "\n> [", "\n\n[", "]:\n",
+        '[', ']', '(', ')', '"', '*', '**', '_', '`', '# ', ':', '.', '!', '=', '-', '|', '/', '$', '\\', "\\\n", "  \n", "\n===\n", "\n---\n",
+    );
+    srand 1;
+    my ( @lost, @wrong, $checked, $found );
+    for ( 1 .. 6_000 ) {
+        my ( $source, $number ) = ( '', 0 );
+        $source .= rand() < 0.4 ? 'w' . $number++ . 'e' : $marks[ rand @marks ] for 1 .. 5 + rand 40;
+        my $page   = Registry::PageFormat->parse($source);
+        my $errors = $page->errors;
+        my $shown  = join "\0", texts_in( $page->tree );
+        my @lines  = split /\n/, $source;
+
+        # One that no link uses has none of its words on the page.
+        my %of_definition = map { $_->{line} => 1 } grep { $_->{message} =~ /\AA line that starts/ } @$errors;
+        $found += keys %of_definition;
+        for my $line ( keys %of_definition ) {
+            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 } $lines[ $line - 1 ] =~ /w[0-9]+e/g;
+        }
+
+        # What else is refused is left out with all its lines, of which only the first has the error.
+        next if @$errors != keys %of_definition;
+        $checked++;
+        my $is_told;    # whether a definition with an error may still run on
+        for my $at ( keys @lines ) {
+            $is_told = $of_definition{ $at + 1 } || $is_told && $lines[$at] =~ /[^ >]/;
+            next if $is_told;
+            push @lost, "$_ in " . shown($source) for grep { index( $shown, $_ ) < 0 } $lines[$at] =~ /w[0-9]+e/g;
+        }
+    }
+    cmp_ok $checked, '>', 4_000, 'many pages of ordinary words and marks are read';
+    cmp_ok $found,   '>', 300,   '... with many definitions that no link uses';
+    is_deeply \@lost,  [], '... and every word is on the page or has an error';
+    is_deeply \@wrong, [], '... nor is an error given for a line that is shown';
+};
+
 subtest 'characters nobody types' => sub {
     my %characters = (
         'NUL'                       => "\0",
@@ -481,6 +527,9 @@ subtest 'thousands of small things' => sub {
         [ 'link definitions',                  fill("[a]: /b\n") ],
         [ 'link definitions that differ',      $numbered->("[a%d]: /b\n") ],
         [ 'link definitions, all used',        $numbered->("[a%d]\n\n[a%d]: /b\n\n") ],
+        [ 'link definitions in quotes',        fill("> [a]: /b\n") ],
+        [ 'link definitions with no link, in lists', fill( '- ' x 99 . "[a]: /b\n\n" ) ],
+        [ 'link definitions shown in a block', fill( "[a]: /b\n", "```\n", "```\n" ) ],
         [ 'links with no words',               fill('[](/x)') ],
         [ 'empty forms',                       fill("``` form all\n```\n") ],
         [ 'empty forms with unknown ids',      $numbered->("``` form locatoin%d\n```\n") ],
@@ -505,7 +554,10 @@ subtest 'thousands of small things' => sub {
         my ( $what, $source ) = @$case;
         cmp_ok length $source, '>', 99_000, "$what fill a page";
         my $errors = soon_ok( $what, $source );
-        next if $what =~ /^link def/;
+        if ( $what =~ /all used|a block/ ) {
+            is_deeply [ grep { $_->{code} !~ /^missing/ } @$errors ], [], '... and are right';
+            next;
+        }
         ok +( grep { $_->{code} !~ /^missing/ } @$errors ), '... and are not accepted without a word';
         unlike $_->{message}, qr/a{61}/, '... nor quoted in full' for $what =~ /letters/ ? @$errors : ();
     }

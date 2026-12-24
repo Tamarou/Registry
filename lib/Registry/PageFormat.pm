@@ -8,6 +8,7 @@ use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use List::Util qw(any first);
 use Registry::PageFormat::Component;
+use Registry::PageFormat::Definitions;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
 use Registry::PageFormat::Kinds qw(%NAMES $FORM $HIDDEN $SEEN cut);
@@ -54,9 +55,9 @@ my $BREAK = qr/\A(?:soft|line)break\z/;
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
 
-# The two subs below look at the page's source before CommonMark does, and are the
-# only ones that do. They protect CommonMark itself, which would take a minute over
-# some pages. So they may refuse a page, and never decide what a page means.
+# The two subs below look at the page's source before CommonMark does. They protect
+# CommonMark itself, which would take a minute over some pages. So they may refuse
+# a page, and never decide what a page means.
 
 # Whether a line may open more than $MOST_MARKS quotes and lists inside each other.
 # Two columns of space before a mark can stand for one opened on a line above.
@@ -102,11 +103,12 @@ my sub _html_errors ( $html, $line, $reported ) {
 }
 
 # CommonMark loses count of lines inside a paragraph or heading, so parse counts
-# the breaks. When the block covers more lines than its breaks explain, the
-# line of a node or error in it cannot be known: it gets the block's first and
-# last. This gives that last line, or nothing when each line can be known.
-my sub _last_of_range ($block) {
-    my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
+# the breaks from its first line, $first. When the block covers more lines than
+# its breaks explain, the line of a node or error in it cannot be known: it gets
+# that first line and the block's last. This gives the last, or nothing when each
+# line can be known.
+my sub _last_of_range ( $block, $first ) {
+    my $last = $block->get_end_line;
     return if $last <= $first;
     my $explained = $first;
 
@@ -258,6 +260,10 @@ sub parse ( $class, $source ) {
     return $unread->( $crowded, 'too_deep', 'There are too many photos and links in this paragraph to read it: put a blank line between some of them.' )
         if defined $crowded;
 
+    # Definitions are not in CommonMark's tree. A block counts those right above it as its own first lines.
+    my ( $defined, $unused ) = Registry::PageFormat::Definitions->read($source);
+    $mistakes->add(@$unused);
+
     my ( $tree, @open );
     my %form_ids;     # the ids of the forms so far
     my %reported;     # the HTML elements reported so far
@@ -347,7 +353,14 @@ sub parse ( $class, $source ) {
             next;
         }
 
-        ( $line, $to ) = ( $from->get_start_line, _last_of_range($from) ) if $has_lines_of_text;
+        if ($has_lines_of_text) {
+            $line = $from->get_start_line;
+            while ( @$defined && $defined->[0] < $from->get_end_line ) {
+                my $above = shift @$defined;
+                $line = $above + 1 if $above >= $line;
+            }
+            $to = _last_of_range( $from, $line );
+        }
         my $at = $line // $from->get_start_line;
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
