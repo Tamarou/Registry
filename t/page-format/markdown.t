@@ -271,6 +271,21 @@ subtest 'links' => sub {
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
 };
 
+subtest 'an address with nothing in it' => sub {
+    for my $case (
+        ( map { [ $_, 'https:', 'https://www.example.com' ] } 'https:', 'https:/', 'https://', 'HTTPS://', 'https://?a=1', 'https:///', 'https:#a' ),
+        [ 'http://', 'http:',   'http://www.example.com' ],
+        [ 'mailto:', 'mailto:', 'mailto:office@example.com' ],
+        [ 'tel:',    'tel:',    'tel:+15550100' ],
+        )
+    {
+        my ( $address, $scheme, $example ) = @$case;
+        is_deeply errors("[x]($address)"), ['1 link'], "$address is one error";
+        like parse("[x]($address)")->errors->[0]{message}, qr/missing after \Q$scheme\E, .* as in \Q$example\E\.\z/, '... that says what is missing';
+    }
+    is_deeply errors("[x]($_)"), [], "$_ is an address" for 'https://a', 'mailto:?subject=Hi', 'tel:1';
+};
+
 subtest 'half of a character in an address' => sub {
     my $warnings = 0;
     local $SIG{__WARN__} = sub { $warnings++ };

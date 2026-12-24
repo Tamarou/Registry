@@ -141,6 +141,14 @@ my sub _until_fence ( $text, $line, $name ) {
     } );
 }
 
+# The kinds of address a link may have besides one of this site, and an example of each.
+my %EXAMPLE = (
+    https  => 'https://www.example.com',
+    http   => 'http://www.example.com',
+    mailto => 'mailto:office@example.com',
+    tel    => 'tel:+15550100',
+);
+
 # What is wrong with a link's address, or nothing when it may be used.
 # CommonMark has decoded it, so this sees what a browser would.
 my sub _address_problem ($url) {
@@ -162,7 +170,9 @@ my sub _address_problem ($url) {
     # A colon after a /, ? or # does not end a scheme.
     my ($scheme) = $small =~ m{\A([^/?#:]*):};
     return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
-        if defined $scheme && $scheme !~ /\A(?:https?|mailto|tel)\z/;
+        if defined $scheme && !$EXAMPLE{$scheme};
+    return "The address of this link is missing after $scheme:, so write the rest of it, as in $EXAMPLE{$scheme}."
+        if defined $scheme && $small =~ m{\A(?:https?:/*(?:[?#].*)?|mailto:|tel:)\z}s;
     return;
 }
 
