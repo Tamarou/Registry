@@ -277,4 +277,91 @@ subtest 'what is no mistake' => sub {
     }
 };
 
+subtest 'one bad line' => sub {
+    my $page = parse(<<~'PAGE');
+        ``` form signup
+        text-input name "Name"
+        email-input email "Email
+
+        select size [small large] medium label="Size"
+        ```
+
+        And {{Tenant}}.
+        PAGE
+    is_deeply errors_of($page), [ '3 field', '5 field', '8 value' ], 'the mistakes around it are still found, in line order';
+    is_deeply [ map {"$_->{line} $_->{id}"} @{ fields_of($page) } ], [ '2 name', '3 email', '5 size' ], 'and all three fields are in the form';
+
+    $page = page_of( 'text-input email "Email', 'email-input email "Email"', 'text-input 9 "X"', 'text-input email "Email' );
+    is_deeply errors_of($page), [ '2 field', '3 field', '4 field', '5 field' ], 'a line that cannot be read still uses its id';
+    is_deeply [ map { $_->{line} } @{ fields_of($page) } ], [2], '... and another with that id is left out';
+};
+
+subtest 'the opening line' => sub {
+    for my $case (
+        [ 'form location "Continue"',      'location', 'Continue' ],
+        [ 'form location "Save & go"',     'location', 'Save & go' ],
+        [ 'form location Save',            'location', 'Save' ],
+        [ 'form location',                 'location', 'Continue' ],
+        [ 'form location ""',              'location', 'Continue' ],
+        [ 'form location " "',             'location', 'Continue' ],
+        [ "form\x{a0}location\t\"Save\" ", 'location', 'Save' ],
+        [ qq(form location "Parent's OK"), 'location', q(Parent's OK) ],
+        )
+    {
+        my ( $opening, $id, $submit ) = @$case;
+        for my $fence ( "``` $opening", "```$opening", "~~~~ $opening" ) {
+            my ($marks) = $fence =~ /\A([`~]+)/;
+            my $page = parse("$fence\ntext-input x \"X\"\n$marks\n");
+            is_deeply $page->errors, [], "$fence has no error" =~ s/\x{a0}/<a0>/r;
+            my ($form) = $page->nodes('form');
+            is_deeply [ @$form{qw(line id submit)} ], [ 1, $id, $submit ], '... and gives its id and button';
+        }
+    }
+
+    for my $case (
+
+        # The opening line, what its message says, and the id when it can be told.
+        [ 'form',                               qr/id.*form location "Continue"/ ],
+        [ 'form "Continue"',                    qr/id.*form location "Continue"/ ],
+        [ 'form "Save and go"',                 qr/id.*form location "Continue"/ ],
+        [ 'form 1st "Go"',                      qr/id.*form location "Continue"/ ],
+        [ 'form my.form "Go"',                  qr/id.*form location "Continue"/ ],
+        [ "form my\x{200b}form \"Go\"",         qr/cannot be seen.*"myform"/ ],
+        [ 'form a "Go" now',                    qr/only the words of its button/, 'a' ],
+        [ 'form a Save changes',                qr/only the words of its button/, 'a' ],
+        [ 'form a "Go" required=yes',           qr/only the words of its button/, 'a' ],
+        [ 'form a submit="Go"',                 qr/only the words of its button/, 'a' ],
+        [ 'form a [Go]',                        qr/only the words of its button/, 'a' ],
+        [ 'form a "Join {{tenant.name}}"',      qr/\{\{value\}\}/, 'a' ],
+        [ 'form a "Go" {{b}}',                  qr/\{\{value\}\}/, 'a' ],
+        [ 'form {{a}} "Go"',                    qr/\{\{value\}\}/ ],
+        [ 'form a "Say \"hi\""',                qr/button text cannot hold quotation marks/, 'a' ],
+        [ 'form a "Say \"hi\" to us"',          qr/button text cannot hold quotation marks/, 'a' ],
+        [ 'form a "Say &quot;hi&quot;"',        qr/button text cannot hold quotation marks/, 'a' ],
+        [ 'form a "A 5\" pipe"',                qr/button text cannot hold quotation marks/, 'a' ],
+        [ 'form a "Say \" hi \" to us"',        qr/button text cannot hold quotation marks/, 'a' ],
+        [ 'form “Go”',                          qr/straight quotes/ ],
+        [ 'form a “Go”',                        qr/straight quotes/, 'a' ],
+        [ "form a 'Go now'",                    qr/double quotes/, 'a' ],
+        [ 'form a "Go',                         qr/closing straight quote/, 'a' ],
+        [ 'form a, "Go"',                       qr/id.*form location "Continue"/ ],
+        )
+    {
+        my ( $opening, $message, $id ) = @$case;
+        my $page = parse("Hi\n\n``` $opening\ntext-input x \"X\"\ntext-input 9 \"X\"\n```\n\nBye\n");
+        $opening =~ s/(\P{ASCII})/sprintf '<%x>', ord $1/ge;
+        is_deeply errors_of($page), [ '3 form', '5 field' ], "$opening is one error, and its fields are still checked";
+        like $page->errors->[0]{message}, $message, '... that says what to do';
+        is $page->errors->[0]{lost}, ( defined $id ? undef : 'form' ), '... and whether the form is lost';
+        is exists $page->errors->[1]{form}, defined $id, '... and a field lost in it names the form only when it has an id';
+        is_deeply [ map { $_->{id} } $page->nodes('form') ], [ $id // () ], '... which is in the page only with an id';
+        is_deeply [ $page->nodes('code_block') ], [], '... and never as a code block';
+    }
+
+    my $page = parse("``` form a\n```\n\n> ``` form a \"Go\"\n> ```\n\n``` form b\n```\n");
+    is_deeply errors_of($page), ['4 form'], 'an id already used on the page is one error, on the second form';
+    like $page->errors->[0]{message}, qr/"a"/, '... that names it';
+    is_deeply errors_of( parse("``` form a 'Go'\n```\n\n``` form a\n```\n") ), [ '1 form', '4 form' ], 'also when the first has a mistake';
+};
+
 done_testing;

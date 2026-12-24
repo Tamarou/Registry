@@ -85,7 +85,11 @@ my %MISSING = (
 my %MESSAGE = (
     field_id => 'A field needs an id after its kind, as in text-input name "Name": letters, digits, - and _ with no quotes,'
         . ' starting with a letter, and 64 at most.',
-    value  => 'A field cannot hold a {{value}}: write the words out.',
+    form_id => 'A form needs an id, as in form location "Continue": letters, digits, - and _ with no quotes,'
+        . ' starting with a letter, and 64 at most.',
+    button => 'After its id a form takes only the words of its button, as in form location "Continue",'
+        . ' and button text cannot hold quotation marks.',
+    value  => 'A form cannot hold a {{value}}: write the words out.',
     single => 'Use straight double quotes, as in "Name", in place of single quotes.',
     hidden => 'There is a character in this line that cannot be seen: delete the line and type it again.',
 );
@@ -144,6 +148,7 @@ my sub place ( $kind, @parts ) {
 my sub fields_in ( $text, $line ) {
     my @fields;
     for my $written ( split /\n/, $text ) {
+        next if $written !~ $SEEN;
         my ( $kind, $id ) = split ' ', $written;
         my ( $parts, $message ) = read_line($written);
         my ( $given, @wrong ) = ( undef, $message // () );
@@ -262,20 +267,43 @@ my sub check_field ($field) {
     return ( { %$values, %known }, @wrong, @wrong_values );
 }
 
+# The id and button text of a form from what follows its name, and a message for
+# each mistake there. The id is undef when it cannot be told.
+my sub read_opening ($rest) {
+    my ( $parts, $unread ) = read_line($rest);
+    my ( undef, $button, @more ) = @{ $parts // [] };
+
+    # CommonMark takes the backslash out of \", so text that holds one now has
+    # more quotation marks than the two around it, and may still be readable.
+    $unread = $MESSAGE{button} if $rest =~ tr/"// > 2;
+    $unread = $MESSAGE{value}  if $rest =~ /\{\{/;
+
+    my ($id) = split ' ', $rest;
+    my $is_id = ( $id // '' ) =~ $ID;
+    my @wrong = $unread // (
+        ( $is_id ? () : wrong_word( $id // '', $MESSAGE{form_id} ) ),
+        ( @more || $button && !defined $button->{text} ? $MESSAGE{button} : () ),
+    );
+    my $submit = $button->{text} // '';
+    return ( $is_id ? $id : undef, $submit =~ $SEEN ? $submit : 'Continue', @wrong );
+}
+
 # read( name => ..., rest => ..., text => ..., line => ... ) -> ( $form | undef, \@errors )
 # name is the block's name, rest what follows it on the opening line, text the
 # lines in the block, and line the line of the first of them.
 sub read ( $class, %args ) {
-    my ($opening) = Registry::PageFormat::Line->read( $args{rest} );
-    my $form_id = $opening->[0]{text};
+    my $line = $args{line} - 1;
+    my ( $form_id, $submit, @wrong_opening ) = read_opening( $args{rest} );
+    my @errors = map { { line => $line, code => 'form', message => $_ } } @wrong_opening;
+    $errors[0]{lost} = 'form' if !defined $form_id;
 
-    my ( @fields, @errors, %used );
+    my ( @fields, %used );
     for my $written ( fields_in( @args{qw(text line)} ) ) {
         my ( $field, @wrong ) = check_field($written);
         my $id = $field->{id} // '';
 
         # The check cannot tell which field an error is about when its id is not known.
-        my @lost = $id =~ $ID ? () : ( lost => 'field', form => $form_id );
+        my @lost = $id =~ $ID ? () : ( lost => 'field', defined $form_id ? ( form => $form_id ) : () );
         if ( !@lost ) {
             push @wrong, qq(The id "$id" is already used in this form: give each field its own.) if $used{$id} && $written->{given};
             push @fields, $field if !$used{$id}++;
@@ -284,13 +312,8 @@ sub read ( $class, %args ) {
             push @errors, { line => $field->{line}, code => 'field', message => $message, splice @lost };
         }
     }
-    return ( {
-        type   => 'form',
-        line   => $args{line} - 1,
-        id     => $form_id,
-        submit => $opening->[1]{text},
-        fields => \@fields,
-    }, \@errors );
+    return ( undef, \@errors ) if !defined $form_id;
+    return ( { type => 'form', line => $line, id => $form_id, submit => $submit, fields => \@fields }, \@errors );
 }
 
 1;

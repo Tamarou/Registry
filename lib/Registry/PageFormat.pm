@@ -164,6 +164,7 @@ sub parse ( $class, $source ) {
     my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
+    my %form_ids;     # the ids of the forms so far
     my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
     my @inside;       # and the nodes and errors in it
@@ -268,8 +269,14 @@ sub parse ( $class, $source ) {
                     text => $from->get_literal,
                     line => $at + 1,
                 );
-                push @{ $open[-1]{children} }, $form // ();
                 $refuse->(@$wrong);
+                next if !$form;
+                push @{ $open[-1]{children} }, $form;
+                $refuse->( {
+                    line    => $at,
+                    code    => 'form',
+                    message => qq(The id "$form->{id}" is already used by another form on this page: give each form its own.),
+                } ) if $form_ids{ $form->{id} }++;
                 next;
             }
         }
