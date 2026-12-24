@@ -277,9 +277,9 @@ subtest 'a block that is never closed' => sub {
         [ "    ```\n",                        "```\n",           'indented, whose text is three backticks' ],
         [ "\tx  \n\n",                        "x  \n",           'indented with a tab' ],
         [ "> \x{e9}\n>\n>     \x{e9}\n>\n>\n", "\x{e9}\n",       'indented in a quote' ],
-        [ "1.      x\n\n\n",                  " x\n",            'indented in a list, with a space more' ],
-        [ "\x{feff}    x\n\n\n",              "x\n",             'indented, after a byte-order mark' ],
-        [ "    x\0y\n\n\n",                   "x\x{fffd}y\n",    'indented, holding a character no page can hold' ],
+        [ "1.      x\n\n\n\n",                " x\n",            'indented in a list, with a space more' ],
+        [ "\x{feff}    x\n\n\n\n",            "x\n",             'indented, after a byte-order mark' ],
+        [ "    x\0y\n\n\n\n",                 "x\x{fffd}y\n",    'indented, holding a character no page can hold' ],
         )
     {
         my ( $source, $text, $how ) = @$case;
