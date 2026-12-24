@@ -65,9 +65,11 @@ Lines with no blank line between them run together into one paragraph. To start 
 new line without a new paragraph, as in a postal address, end the line before it
 with a backslash: `\`.
 
-Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. Leave a
-blank line above a row of dashes, or the text above it becomes a heading. To show
-a mark such as `*` itself, put a backslash before it: `\*`.
+Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. To
+show a mark such as `*` itself, put a backslash before it: `\*`.
+
+A row of three dashes, `---`, draws a line across the page. Leave a blank line
+above it, or the text above it becomes a heading.
 
 Registry adds three things of its own: [values](#values), [forms](#forms) and
 [platform web components](#platform-web-components).
@@ -204,6 +206,8 @@ The parts mean:
 | `step` | The distance from one number to the next | `step=0.5` |
 | `maxlength` | The most characters people can type | `maxlength=500` |
 
+A default cannot be longer than the `maxlength`.
+
 You can write any part with `=`. Do that to skip a part, such as a placeholder
 you do not need. Once you use `=`, write the rest of that line with `=` too:
 
@@ -230,8 +234,6 @@ not. Registry does not warn you, but a browser may then refuse to send the form.
 
 A slider always needs its `min` and `max`. Its step is 1 if you leave it out, so
 give a smaller `step` if its `min` and `max` are less than 1 apart.
-
-A default cannot be longer than the `maxlength`.
 
 #### Choices
 
@@ -322,10 +324,9 @@ Do not leave out `https://`. Registry refuses an address such as
 `www.example.com`. It cannot tell that `example.com` is another site, so it reads
 that as a page of your own and does not warn you.
 
-An address cannot hold a space. Write `%20` in its place. Nor can it hold a
-character that cannot be seen. Some emoji have one, and so do words in some
-languages. If Registry refuses an address for that, copy it from the address bar
-of your browser, which usually writes such characters in another way.
+An address cannot hold a space. Write `%20` in its place. If Registry says that an
+address holds a hidden character, copy it again from the address bar of your
+browser. Some emoji and some languages have such characters.
 
 ### Photos
 
@@ -894,6 +895,12 @@ Everything that was typed is in the tree as plain characters: text, labels,
 addresses and titles. Any of it may hold `<`, `&` and quotation marks. **Escape
 all of it when you write HTML, in attributes too.**
 
+`tight` is 1 when no blank line stands between the items of a list: write the
+paragraphs in such a list without `<p>`. A `softbreak` is a line break in the
+source, shown as a space. A `linebreak` is one that people see. A `url` starts
+with `https:`, `http:`, `mailto:` or `tel:`, in capitals or not, or is an address
+on this site. That one may lack its `/`, as in `classes`, `#top` or `example.com`.
+
 A `title` is the text in quotes that Markdown allows after an address, as in
 `(/classes "Spring classes")`. It cannot hold a `{{value}}`.
 
@@ -957,7 +964,16 @@ The types of an option:
 | `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. Whether the record exists is not checked |
 
 A key that a contract does not take makes `check` die, so a misspelling there is
-found at once.
+found at once. So does a name that no page can use:
+
+| Name of | May hold |
+|---|---|
+| A value | Small letters, digits and underscores, in parts joined by dots. Each part starts with a letter: `tenant.name` |
+| A list | Small letters, digits and underscores, starting with a letter: `time_zones`. Leave out the `@` |
+| A photo | Small letters, digits and single hyphens: `pottery-wheel` |
+| A form or a field | Letters, digits, hyphens and underscores, starting with a letter, 64 at most: `time_zone` |
+| A component | Small letters, digits and single hyphens, starting with a letter: `program-list`. Not `form` or `markdown-ui-widget` |
+| An option | Small letters, digits and hyphens, starting with a letter: `max-items`, not `max_items` |
 
 ### How blocks are read
 
@@ -1075,7 +1091,9 @@ our additions.
 `t/page-format` holds the tests. `t/page-format/examples.t` reads every example
 in this document and checks it.
 
-To add an example, put it in a fenced block marked `markdown`. It must have no
-mistakes under the contract in that test. To show a mistake, put
+To add an example, put it in a fenced block marked `markdown`. A block of Perl
+is marked `perl` and is not tested. Any other mark makes the test fail.
+
+An example must have no mistakes under the contract in that test. To show a mistake, put
 `<!-- error: CODE -->` on the line above the block, and quote the message above
 that. The test fails if the page gives any other code or message.

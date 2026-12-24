@@ -83,7 +83,6 @@ sub examples_in ($file) {
             if $file eq $DOCUMENT;
         next if $block->get_fence_info ne 'markdown';
 
-
         my %example = ( source => $block->get_literal, line => $block->get_start_line, section => $section );
         if ( $mark && $mark->get_start_line == $example{line} - 1 ) {
             ( $example{code} ) = $mark->get_literal =~ /\A<!-- error: (\w+) -->\n?\z/;
