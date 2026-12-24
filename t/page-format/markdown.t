@@ -10,6 +10,8 @@ use Registry::PageFormat::Values;
 sub parse ($source) { return Registry::PageFormat->parse($source) }
 
 # The page's mistakes, each as "line code", or "line-to code" when only a range is known.
+sub shown ($source) { return $source =~ s/\n/\\n/gr }
+
 sub errors ($source) {
     return [ map { join( '-', $_->{line}, $_->{to} // () ) . " $_->{code}" } @{ parse($source)->errors } ];
 }
@@ -500,6 +502,30 @@ subtest 'nodes name their line' => sub {
         'after a code span that wraps, each has the range of its paragraph, and the paragraph its own line';
     is_deeply $where->( "a\n{{b}}", 'value' ), ['value-2'], 'and only its line when that is known';
     is_deeply $where->( "[a]: /x\n{{b}}\n===", qw(heading value) ), [ 'heading-1', 'value-1-3' ], 'the same in a heading';
+};
+
+subtest 'a block with no name that is not closed before the next' => sub {
+    for my $case (
+        [ "```\ncode\n\n``` form a \"Go\"\nx\n```\n\n{{Bad}}\n",        '4 unclosed form',      '8 value' ],
+        [ "```\ncode\n   ````form a\nx\n````\n",                       '3 unclosed form' ],
+        [ "~~~\ncode\n~~~ program-list `\nx\n~~~\n",                   '3 unclosed component' ],
+        [ "> - ```\n>   code\n>   ``` program-list\n>   ```\n",         '3 unclosed component' ],
+        [ "```\none\n``` a\n``` b\n```\n",                             '3 unclosed component' ],
+        )
+    {
+        my ( $source, @found ) = @$case;
+        my $page = parse($source);
+        is_deeply [ map { join ' ', @$_{qw(line code)}, $_->{lost} // () } @{ $page->errors } ], \@found, shown($source) . ' is one error, on the line of the next';
+        like $page->errors->[0]{message}, qr/\AThe block that starts on line 1 is not closed above this line/, '... that names the line of the one above';
+        unlike join( '', map { $_->{text} } $page->nodes('code_block') ), qr/form|list|x/, '... which holds only what is above it';
+    }
+    for my $source (
+        "````\n``` form a\n```\n````\n", "~~~\n``` form a\n```\n~~~\n", "```\n~~~ form a\n~~~\n```\n", "~~~~\n~~~ a\n~~~\n~~~~\n",
+        "```\n    ``` form a\n```\n", "```\n``` `a`\n```\n", "```\n`` form a\n```\n", "```\na ``` form a\n```\n", "    ```\n    ``` form a\n    ```\n",
+        )
+    {
+        is_deeply errors($source), [], shown($source) . ' is a block that shows another';
+    }
 };
 
 subtest 'a block that is never closed' => sub {

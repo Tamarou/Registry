@@ -236,6 +236,8 @@ subtest 'one mistake, one error' => sub {
     is_deeply codes( "``` program-list\n\n$form", \%contract ), ['3 unclosed'], '... or an option may be missing';
     is_deeply codes( "``` form a\n```\n\n``` program-list\n\n$form", \%contract ), [ '1 missing_field', '6 unclosed' ], '... but not in another block';
 
+    is_deeply codes( "```\ncode\n\n$form$component", \%contract ), ['4 unclosed'], '... nor what a block with no name may hold';
+
     # What stands after a name of one word may be an option, and not the rest of the name.
     my %agreement = ( components => { agreement => { required => 1, options => { text => {} } } } );
     is_deeply codes( "``` agreement main\ntxt Hi\n```\n", \%agreement ), [ '1 component', '2 option' ], 'a word after a listed name is not taken for part of it';

@@ -125,18 +125,26 @@ my sub _unclosed_error ($block) {
     };
 }
 
-# The lines of a form or component up to one that starts with a fence, and an
-# error for that one, if any: the block that starts on line $line was not closed,
-# and the end of the next closed it.
-my sub _until_fence ( $text, $line, $name ) {
-    return $text if $text !~ /^[^\S\n]*+(?:```|~~~)/m;
-    my $above = substr $text, 0, $-[0];
+# The text of a fenced block up to a line that opens another, and an error for
+# that line, if any: the block that starts on line $line was not closed, and the
+# end of the next closed it. A form or component can hold no such line. A block
+# with no name can show one, with other marks than its own or with fewer. $opening
+# is the page's line that opens it.
+my sub _until_fence ( $text, $line, $name, $opening ) {
+    my $fence = qr/^[^\S\n]*+(?:```|~~~)/m;
+    if ( !defined $name ) {
+        my ($marks) = $opening =~ /(`{3,}|~{3,})[ \t]*\z/ or return $text;
+        my $many = length $marks;
+        $fence = $marks =~ /`/ ? qr/^ {0,3}+`{$many,}+[ \t]*+([^`\s]++)[^`\n]*+$/m : qr/^ {0,3}+~{$many,}+[ \t]*+([^~\s]\S*+)/m;
+    }
+    return $text if $text !~ $fence;
+    my ( $above, $holds ) = ( substr( $text, 0, $-[0] ), $name // $1 );
     return ( $above, {
         line    => $line + 1 + $above =~ tr/\n//,
         code    => 'unclosed',
-        message => 'The block `' . cut($name) . "` that starts on line $line is not closed above this line:"
+        message => 'The block ' . ( defined $name ? '`' . cut($name) . '` ' : '' ) . "that starts on line $line is not closed above this line:"
             . ' end it with a line that holds only the marks it starts with, such as ```.',
-        lost   => $name =~ $FORM ? 'form' : 'component',
+        lost   => $holds =~ $FORM ? 'form' : 'component',
         opened => $line,
     } );
 }
@@ -310,15 +318,18 @@ sub parse ( $class, $source ) {
             next;
         }
 
-        if ( $type eq 'code_block' && !_is_indented( $from, \@lines ) && !_is_closed($from) ) {
+        my $is_fenced = $type eq 'code_block' && !_is_indented( $from, \@lines );
+        if ( $is_fenced && !_is_closed($from) ) {
             $refuse->( _unclosed_error($from) );
             next;
         }
 
-        if ( $type eq 'code_block' ) {
+        my %above;    # the text of a fenced block, only up to the next when that starts in it
+        if ($is_fenced) {
             my ( $name, $rest ) = split ' ', $from->get_fence_info, 2;
-            my ( $written, @unclosed ) = defined $name ? _until_fence( $from->get_literal, $at, $name ) : ();
+            my ( $written, @unclosed ) = _until_fence( $from->get_literal, $at, $name, $lines[ $at - 1 ] );
             $refuse->(@unclosed);
+            $above{text} = $written;
             if ( ( $name // '' ) =~ $FORM ) {
                 my ( $form, $wrong ) = Registry::PageFormat::Form->read(
                     name => $name,
@@ -356,7 +367,7 @@ sub parse ( $class, $source ) {
             next;
         }
 
-        my $node = { type => $type, line => $at, ( defined $to && !$has_lines_of_text ? ( to => $to ) : () ), $fields->($from) };
+        my $node = { type => $type, line => $at, ( defined $to && !$has_lines_of_text ? ( to => $to ) : () ), $fields->($from), %above };
         push @{ $open[-1]{children} }, $node if @open;
         $refuse->( { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' } )
             if ( $node->{title} // '' ) =~ /\{\{/;
