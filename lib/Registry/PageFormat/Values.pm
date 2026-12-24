@@ -19,7 +19,7 @@ sub read ( $class, $text, $line ) {
     # A {{ runs to its }}, or to the next {{ when it has none of its own.
     while ( $text =~ /\{\{(.*?)(\}\}|(?=\{\{)|\z)/gs ) {
         my ( $start, $end, $inside, $closed ) = ( $-[0], $+[0], $1, $2 );
-        my $name = $inside =~ s/\A\s+|\s+\z//gr;
+        my $name = trim($inside);
         if ( $closed && $name =~ $NAME ) {
             $keep->($start);
             push @parts, { type => 'value', line => $line, name => $name };

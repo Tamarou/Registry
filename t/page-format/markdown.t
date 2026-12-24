@@ -231,4 +231,62 @@ subtest 'errors name their line' => sub {
     }
 };
 
+subtest 'a block that is never closed' => sub {
+    my $open = parse("One\n\nTwo\n``` form signup\n<b>\n{{\n\nThree\n");
+    is_deeply [ map { "$_->{line} $_->{code} $_->{lost}" } @{ $open->errors } ], ['4 unclosed form'],
+        'one error, where it opened, and none for what follows';
+    is_deeply [ map { $_->{text} } all_nodes($open) ], [ undef, undef, 'One', undef, 'Two' ], 'what follows is not read';
+
+    for my $case ( [ 'form', 'form' ], [ 'markdown-ui-widget', 'form' ], [ 'program-list', 'component' ], [ '', undef ] ) {
+        my ( $name, $lost ) = @$case;
+        my $error = parse("```$name\nx\n")->errors->[0];
+        is $error->{lost}, $lost, "what is lost with a block named '$name'";
+        is exists $error->{lost}, defined $lost, '... if anything';
+    }
+
+    for my $case (
+        [ "```\nx",                         '1 unclosed',           'at the end of the page' ],
+        [ "```",                            '1 unclosed',           'on the page\'s last line' ],
+        [ "```\n\n\n",                      '1 unclosed',           'and followed by blank lines' ],
+        [ "````\nx\n```\n",                 '1 unclosed',           'closed with too few marks' ],
+        [ "~~~\nx\n```\n",                  '1 unclosed',           'closed with other marks' ],
+        [ "```\n    ```\nx\n",              '1 unclosed',           'closed with marks indented too far to count' ],
+        [ "> ``` form x\n> a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its quote' ],
+        [ "> ```\n> a\nafter <i>",          '1 unclosed', '3 html', 'cut off by the line after its quote' ],
+        [ "- ``` form x\n  a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its list item' ],
+        [ "- ```\n  a\n- after <i>",        '1 unclosed', '3 html', 'cut off by the next list item' ],
+        [ "- a\n\n  > ```\n  > a\n\nb <i>", '3 unclosed', '6 html', 'cut off by the end of a quote in a list' ],
+        )
+    {
+        my ( $source, @found ) = @$case;
+        my $how = pop @found;
+        is_deeply errors($source), \@found, "a block $how";
+        is_deeply [ parse($source)->nodes('code_block') ], [], '... is not in the tree';
+    }
+
+    for my $case (
+        [ "```\nx\n```",                      "x\n",             'closed on the last line, with no newline after it' ],
+        [ "```\n```\n",                       '',                'empty' ],
+        [ "```\n\n\n```\n",                   "\n\n",            'of blank lines' ],
+        [ "~~~\nx\n~~~\n",                    "x\n",             'fenced with tildes' ],
+        [ "```\nx\n`````  \n",                "x\n",             'closed with more marks than it needs' ],
+        [ "- a\n\n  > ```\n  > x\n  > ```\n", "x\n",             'closed inside a quote inside a list' ],
+        [ "> - ```\n>   x\n>   ```\n\nafter", "x\n",             'closed inside a list inside a quote' ],
+        [ "    x\n\n\n\n",                    "x\n",             'indented, then three blank lines' ],
+        [ "    x\n\n\n    y\n\nafter",        "x\n\n\ny\n",      'indented, with blank lines between its lines' ],
+        [ "    ```\n",                        "```\n",           'indented, whose text is three backticks' ],
+        [ "\tx  \n\n",                        "x  \n",           'indented with a tab' ],
+        [ "> \x{e9}\n>\n>     \x{e9}\n>\n>\n", "\x{e9}\n",       'indented in a quote' ],
+        [ "1.      x\n\n\n",                  " x\n",            'indented in a list, with a space more' ],
+        [ "\x{feff}    x\n\n\n",              "x\n",             'indented, after a byte-order mark' ],
+        [ "    x\0y\n\n\n",                   "x\x{fffd}y\n",    'indented, holding a character no page can hold' ],
+        )
+    {
+        my ( $source, $text, $how ) = @$case;
+        my $page = parse($source);
+        is_deeply $page->errors, [], "a block $how has no error";
+        is_deeply [ map { $_->{text} } $page->nodes('code_block') ], [$text], '... and keeps its text';
+    }
+};
+
 done_testing;

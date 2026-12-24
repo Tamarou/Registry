@@ -60,9 +60,50 @@ my sub _give_range ( $block, $reached, @errors ) {
     return;
 }
 
+# Whether a code block was made by indenting it, which CommonMark does not say.
+# Then the page's line where it starts is the first line of its text; a fence
+# never is, or it would have closed the block, unless indented too far to. A
+# tab may have become spaces, so only whether a line starts with some counts.
+# $lines are the page's lines.
+my sub _is_indented ( $block, $lines ) {
+    return if length $block->get_fence_info;
+
+    # The column counts bytes, but nothing before a block takes more than one.
+    my $start = substr $lines->[ $block->get_start_line - 1 ], $block->get_start_column - 1;
+    my ($text) = $block->get_literal =~ /\A([^\n]*)/;
+    s/\A[ \t]+/ /, s/(?<![ \t])[ \t]+\z// for $start, $text;
+    return $start eq $text;
+}
+
+# Whether a fenced block has its closing fence. Without one, CommonMark ends it
+# with the page, or with the quote or list item that holds it.
+my sub _is_closed ($block) {
+    my $lines_of_text = $block->get_literal =~ tr/\n//;
+    return $block->get_end_line - $block->get_start_line + 1 == $lines_of_text + 2
+        && $block->get_end_line <= $block->parent->get_end_line;
+}
+
+# The error for a fenced block that is never closed. Its name, if it has one,
+# tells what the page has lost with it.
+my sub _unclosed_error ($block) {
+    my ($name) = split ' ', $block->get_fence_info;
+    return {
+        line    => $block->get_start_line,
+        code    => 'unclosed',
+        message => 'This block is never closed: end it with a line that holds only the marks it starts with, such as ```.',
+        ( defined $name ? ( lost => $name =~ /\A(?:form|markdown-ui-widget)\z/ ? 'form' : 'component' ) : () ),
+    };
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
+
+    # Read these as CommonMark does, so that its lines and columns fit ours.
+    $source =~ s/\A\x{feff}//;
+    $source =~ s/\r\n?/\n/g;
+    $source =~ tr/\0/\x{fffd}/;
+    my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
     my %reported;     # the HTML elements reported so far
@@ -102,6 +143,11 @@ sub parse ( $class, $source ) {
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
             push @errors, _html_errors( $from->get_literal, $at, \%reported );
+            next;
+        }
+
+        if ( $type eq 'code_block' && !_is_indented( $from, \@lines ) && !_is_closed($from) ) {
+            push @errors, _unclosed_error($from);
             next;
         }
 
