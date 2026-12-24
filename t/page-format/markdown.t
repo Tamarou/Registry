@@ -270,6 +270,24 @@ subtest 'links' => sub {
     is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
 };
 
+subtest 'a link with no words' => sub {
+    for my $source ( '[](/x)', '[ ](/x)', "[\x{a0}](/x)", "[\x{200b}](/x)", '[**&nbsp;**](/x)', "[][r]\n\n[r]: /x", '[` `](/x)' ) {
+        my $page  = parse("Fine\n\na $source");
+        my $shown = $source =~ s/\P{ASCII}/?/gr;
+        is_deeply errors("Fine\n\na $source"), ['3 link'], "$shown is one error, on its line";
+        like $page->errors->[0]{message}, qr/no words/, '... that says why';
+        is_deeply [ $page->nodes('link') ], [], '... and no link';
+    }
+    for my $source ( '[a](/x)', '[*a*](/x)', '[`a`](/x)', '[{{tenant.name}}](/x)', '[![A wheel](wheel)](/x)' ) {
+        my $page = parse($source);
+        is_deeply $page->errors, [], "$source is no error";
+        is scalar $page->nodes('link'), 1, '... and is a link';
+    }
+    is_deeply errors('[![](wheel)](/x)'), ['1 image'], 'a photo in it that has no description is told of once, as a photo';
+    is_deeply errors('[<b></b>](/x)'), ['1 html'], '... and HTML in it as HTML';
+    is_deeply errors('[](javascript:x)'), ['1 link'], '... and an address that is wrong too as that';
+};
+
 subtest 'an address of another site with no https://' => sub {
     like parse('[map](www.a.example/b)')->errors->[0]{message}, qr{as in https://www\.a\.example/b\.}, 'the message shows it written out';
     unlike parse( '[map](www.' . 'a' x 200 . ')' )->errors->[0]{message}, qr/a{60}/, '... and cuts a long one';
@@ -322,6 +340,7 @@ subtest 'photos' => sub {
     is scalar $page->nodes('image'), 1, '... and the photo stays';
     is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 link', '1 image' ],
         'mistakes in the description of a refused photo are reported too';
+    is_deeply errors("![\x{200b}](wheel)"), ['1 image'], 'nor is a character that cannot be seen';
     is_deeply errors('![<b>](wheel)'), [ '1 html', '1 image' ], 'HTML is no description';
     is_deeply errors("a\n![b\n{{Bad}}](Wheel)"), [ '2 image', '3 value' ], 'a refused photo is on the line where it starts';
 

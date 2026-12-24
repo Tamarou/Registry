@@ -6,10 +6,11 @@ package Registry::PageFormat;
 
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
+use List::Util qw(any);
 use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw(cut);
+use Registry::PageFormat::Kinds qw($SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -147,12 +148,15 @@ my sub _address_problem ($url) {
     return;
 }
 
-# Whether an image's description says anything. This asks CommonMark's node,
-# because the tree may lack a part that was refused.
-my sub _is_described ($image) {
-    my $walk = $image->iterator;
+# Whether a link or an image has words, or something of one of the @other types.
+# This asks CommonMark's node, because the tree may lack a part that was refused.
+my sub _has_words ( $holder, @other ) {
+    my $walk = $holder->iterator;
+    $walk->next;    # the link or image itself
     while ( my ( $event, $part ) = $walk->next ) {
-        return 1 if $part->get_type_string =~ /\A(?:text|code)\z/ && $part->get_literal =~ /\S/;
+        my $type = $part->get_type_string;
+        return 1 if any { $_ eq $type } @other;
+        return 1 if $type =~ /\A(?:text|code)\z/ && $part->get_literal =~ $SEEN;
     }
     return;
 }
@@ -244,12 +248,19 @@ sub parse ( $class, $source ) {
             my $done = $HOLDS_OTHERS{$type} ? pop @open : undef;    # as on entry: a type not listed was never put there
 
             # The words of a refused link take its place.
-            if ( $type eq 'link' && defined( my $problem = _address_problem( $done->{url} ) ) ) {
-                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
-                $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+            if ( $type eq 'link' ) {
+                my $problem = _address_problem( $done->{url} );
+
+                # A photo or HTML in it is right, or has an error of its own.
+                $problem //= 'This link has no words to press: write them between [ and ], as in [Our classes](/classes).'
+                    if !_has_words( $from, qw(image html_inline) );
+                if ( defined $problem ) {
+                    splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+                    $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+                }
             }
 
-            if ( $type eq 'image' && !( $done->{photo} =~ $PHOTO && _is_described($from) ) ) {
+            if ( $type eq 'image' && !( $done->{photo} =~ $PHOTO && _has_words($from) ) ) {
                 pop @{ $open[-1]{children} };
                 $refuse->( {
                     line    => $done->{line},
