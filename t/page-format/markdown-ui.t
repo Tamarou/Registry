@@ -459,12 +459,13 @@ subtest 'numbers' => sub {
         one_error_ok( $page, '1 field', qr/max.*no more than 15 digits/, substr $number, 0, 20 );
     }
     for my $line ( 'slider a 1234567890123456 5 label="A"', 'slider a 1 1234567890123456 label="A"', 'number-input a "A" "" 1234567890123456',
- )
+        'number-input a "A" 1234567890123456', 'number-input a "A" -0.1234567890123456', 'number-input a 1234567890123456 label="A"', 'number-input a min=1 label="A" 1234567890123456' )
     {
         my $page = block("form a\n$line");
         is_deeply errors_of($page), ['3 field'], "$line is one error";
         like $page->errors->[0]{message}, qr/no more than 15 digits/, '... that says how long a number may be';
     }
+    unlike block(qq(form a\nnumber-input a "A" 1234567890123456 min=1 max=5 default=2))->errors->[0]{message}, qr/default=/, '... and names no key that is used';
 
     # A number with an e, in quotes or in the short form
     for my $case ( [ '1e3', '1000' ], [ '-1.5E+2', '-150' ], [ '5e-1', '0.5' ] ) {

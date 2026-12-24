@@ -115,11 +115,14 @@ class Registry::PageFormat::Slips {
         }
 
         # A number, day, time, yes or no that belongs to a key
-        if ( $is_word && !$TYPES{$answer}{is_text} && $TYPES{$answer}{is}->( $part->{text} ) && ( $is_late || !$does_fit ) ) {
+        my $is_long = $is_word && $TYPES{$answer}{is_number} && is_long_number( $part->{text} );
+        if ( $is_word && !$TYPES{$answer}{is_text} && ( $is_long || $TYPES{$answer}{is}->( $part->{text} ) ) && ( $is_late || !$does_fit ) ) {
             my %takes = map { $_ => 1 } keys_of($kind);
             my @left  = grep { $takes{$_} && $self->is_free($_) } qw(min max default);
+            my $one = as_written($part);
+            return "$one is too long: write a number of no more than 15 digits, after its key and =, as in " . join( ' or ', map {"$_=5"} @left ) . '.'
+                if $is_long && @left;
             my $next  = $parts->[ $at + 1 ];
-            my $one   = as_written($part);
             if ( @left > 1 && $left[1] eq 'max' && $next && $next->{is} eq 'word' && $TYPES{$answer}{is}->( $next->{text} ) ) {
                 my $other = as_written($next);
                 return "Say what $one and $other are, as in min=$one max=$other.";
