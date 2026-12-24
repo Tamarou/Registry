@@ -58,11 +58,13 @@ my sub is_day ($text) {
     return $year > 0 && $day > 0 && $day <= ( $days // 0 );
 }
 
+my $ANY = sub ($text) { return 1 };
+
 # Each type of value: what it must be, for a message, and which text is one.
 my %TYPES = (
-    text       => { must_be => 'text, in quotes when it has a space, as in "Two words"', is => sub ($text) { return 1 } },
-    choice     => { must_be => 'one of the choices', is => sub ($text) { return 1 } },
-    choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', is => sub ($text) { return 1 } },
+    text       => { must_be => 'text, in quotes when it has a space, as in "Two words"', is => $ANY },
+    choice     => { must_be => 'one of the choices', is => $ANY },
+    choices    => { must_be => 'one of the choices, or several in brackets, as in [red blue]', is => $ANY },
     yes_no     => { must_be => 'yes or no', is => sub ($text) { return $text =~ /\A(?:yes|no)\z/ } },
     number     => { must_be => 'a number, such as 5 or -1.5', is => sub ($text) { return $text =~ $NUMBER } },
     above_zero => { must_be => 'a number above 0, such as 0.5', is => sub ($text) { return $text =~ $NUMBER && $text > 0 } },
@@ -137,7 +139,7 @@ my sub place ( $kind, @parts ) {
         push @wrong, wrong_word( $part->{text} // '',
             $is_after_pair
             ? "Put $what before the parts written with =, and put text of more than one word in quotes."
-            : "A $kind has no place for $what: take it out, or put text of more than one word in quotes." );
+            : "This $kind has no place for $what: take it out, or put text of more than one word in quotes." );
     }
     return ( \%given, @wrong );
 }
@@ -226,7 +228,7 @@ my sub check_values ( $kind, $given ) {
         my $part = $given->{$key};
         if ( !any { $_ eq $key } @takes ) {
             my $near = Registry::PageFormat::Nearest::nearest( $key, @takes );
-            push @wrong, "A $kind does not take $key: "
+            push @wrong, "This $kind does not take $key: "
                 . ( defined $near ? "did you mean $near?" : 'it takes ' . join( ', ', @takes[ 0 .. $#takes - 1 ] ) . " and $takes[-1]." );
             $is_there{$near} = 1 if defined $near;
             next;
@@ -305,7 +307,7 @@ sub read ( $class, %args ) {
         my ( $field, @wrong ) = check_field($written);
         my $id = $field->{id} // '';
 
-        # The check cannot tell which field an error is about when its id is not known.
+        # When its id is not known, the first of its errors says that a field is lost.
         my @lost = $id =~ $ID ? () : ( lost => 'field', defined $form_id ? ( form => $form_id ) : () );
         if ( !@lost ) {
             push @wrong, qq(The id "$id" is already used in this form: give each field its own.) if $used{$id} && $written->{given};
