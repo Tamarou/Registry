@@ -86,14 +86,47 @@ subtest 'team members can be changed and removed' => sub {
     $t->post_ok( $to->('users') => form => \%posted )->status_is(302);
     $t->get_ok( $to->('review') )->content_unlike(qr/Cal/)->content_like(qr/No additional team members added/)
       ->content_like( qr/Ada Admin/, 'the administrator is kept' );
+    $t->get_ok( $to->('users') )->status_is( 200, 'the page opens again with nobody on it' )
+      ->element_exists_not( '[data-rows] [data-row-item]', 'and no row' );
 };
 
 subtest 'an edit cannot write what only the server may' => sub {
     my ( $t, $to ) = at_review();
-    $t->post_ok( $to->('profile') => form => { %PROFILE, tenant => 'planted', selected_offer_version => 'planted' } )->status_is(302);
+    $t->post_ok( $to->('profile') => form => { %PROFILE, tenant => 'planted', selected_offer_version => 'planted', payment_attempts => 'planted' } )->status_is(302);
     my $data = run_data( $to->('review') );
     ok !exists $data->{tenant}, 'no tenant';
-    isnt $data->{selected_offer_version} // '', 'planted', 'and no offer';
+    isnt $data->{selected_offer_version} // '', 'planted', 'no offer';
+    ok !exists $data->{payment_attempts}, 'and not the count of attempts';
+};
+
+# Two requests at once, in the order that hurts: each loads the run before the other writes.
+sub load ($url) {
+    my ($id) = $url =~ m{/([0-9a-f-]{36})/};
+    my $run = Registry::DAO::WorkflowRun->find( $db, { id => $id } );
+    return ( $run, $run->next_step($db) );
+}
+
+subtest 'an edit that arrives once the tenant is made is not saved' => sub {
+    my ( $t, $to ) = at_review();
+    my ( $run, $review ) = load( $to->('review') );
+    $run->update_data( $db, { tenant => 'made meanwhile' } );
+    ok !$run->revise( $db, $review, 'profile', { name => 'Too Late' } ), 'no error to show';
+    is run_data( $to->('review') )->{name}, 'First Name', 'and nothing changed';
+
+    ( $t, $to ) = at_review();
+    ( $run, $review ) = load( $to->('review') );
+    $db->update( 'workflow_runs', { latest_step_id => $review->id }, { id => $run->id } );
+    $run->revise( $db, $review, 'profile', { name => 'Too Late' } );
+    is run_data( $to->('review') )->{name}, 'First Name', 'nor once the run has moved on';
+};
+
+subtest 'an address edited after it was checked is checked again before the tenant is made' => sub {
+    my ( $t, $to ) = at_review();
+    my ( $run, $review ) = load( $to->('review') );
+    my $offer = $t->get_ok( $to->('review') )->tx->res->dom->at('input[name="offer_version"][checked]')->attr('value');
+    $run->update_data( $db, { subdomain => 'admin', selected_offer_version => $offer } );
+    my $result = $review->_provision_tenant( $db, $run );
+    like "@{ $result->{errors} // [] }", qr/reserved for the platform/, 'the person is told why';
 };
 
 subtest 'a post to any other step behind the run changes nothing' => sub {

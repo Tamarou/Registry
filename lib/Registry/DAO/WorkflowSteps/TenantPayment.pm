@@ -27,8 +27,8 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
 
-    # The earlier steps the review page's Edit links open again.
-    method revises { return qw( profile users ) }
+    # The earlier steps the review page's Edit links open again, until this run has made its tenant.
+    method revises ($run) { return $run->data->{tenant} ? () : qw( profile users ) }
 
     method process($db, $form_data, $run = undef) {
         Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
@@ -311,6 +311,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # below serialize. The one in process() is only the cheap early refusal.
         if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
             return { next_step => $self->id, errors => [$error] };
+        }
+
+        # So is this one: the address may have been edited since process() checked it.
+        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$why] };
         }
 
         # The day's places, under their lock to commit: a place held for this run
