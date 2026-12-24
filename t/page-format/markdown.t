@@ -1,4 +1,4 @@
-# ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, refused HTML, the lines errors name, and unclosed blocks.
+# ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, what is refused, the limits, and the lines errors name.
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
 use List::Util qw(min);
@@ -201,6 +201,177 @@ subtest 'raw HTML is refused' => sub {
             'HTML in code is text';
         is_deeply $page->errors, [], '... and no error';
     }
+};
+
+subtest 'links' => sub {
+    # Each way to write a link with this address. Only an address with a scheme
+    # can stand between < and > on its own.
+    my $ways = sub ($address) {
+        return (
+            [ "[x](<$address>)",              'x' ],
+            [ "[x][r]\n\n[r]: <$address>",    'x' ],
+            $address =~ /\A[a-z]+:/i ? [ "<$address>", $address ] : (),
+        );
+    };
+
+    for my $address (
+        '/classes', 'classes', '#top', '?page=2', 'https://a.example', 'http://a.example', 'mailto:a@b.example', 'tel:+15550100',
+        'HTTPS://a.example', 'classes/a:b', '?at=10:30', '#a:b',
+        )
+    {
+        for my $way ( $ways->($address) ) {
+            my ( $source, $words ) = @$way;
+            my $page = parse($source);
+            is_deeply $page->errors, [], "$source has no error";
+            is_deeply [ $page->nodes('link') ],
+                [ { type => 'link', line => 1, url => $address, title => '', children => [ { type => 'text', line => 1, text => $words } ] } ],
+                '... and is a link';
+        }
+    }
+
+    for my $address (
+        'javascript:x', 'JaVaScRiPt:x', 'java&#115;cript:x', 'data:text/html,x', 'vbscript:x', 'file:///x',
+        '//evil.example', '/\evil.example', '', '{{tenant.url}}', '/classes/{{a}}',
+        'java&#9;script:x', 'java&#10;script:x', '&#1;javascript:x', '&#32;javascript:x', '&#1;//evil.example', '&#x1f;//evil.example', '/a b', "/a\x{a0}b", '/a\\\\b', ':x',
+        )
+    {
+        for my $way ( $ways->($address) ) {
+            my ( $source, $words ) = @$way;
+            my $page = parse("Fine\n\n$source");
+            is_deeply errors("Fine\n\n$source"), ['3 link'], "$source is one error, on its line";
+            is_deeply [ $page->nodes('link') ], [], '... and no link';
+            is join( '', map { $_->{text} } $page->nodes('text') ), "Fine$words", '... but its words are kept';
+        }
+    }
+
+    my $text = parse('<java&#115;cript:x>');
+    is_deeply [ $text->nodes('link'), @{ $text->errors } ], [], 'one that is only text on its own is no link and no error';
+
+    is_deeply parse('a [b *c*](javascript:x) [d](/e) f')->tree->{children}[0]{children}, [
+        { type => 'text', line => 1, text => 'a ' },
+        { type => 'text', line => 1, text => 'b ' },
+        { type => 'emph', line => 1, children => [ { type => 'text', line => 1, text => 'c' } ] },
+        { type => 'text', line => 1, text => ' ' },
+        { type => 'link', line => 1, url => '/e', title => '', children => [ { type => 'text', line => 1, text => 'd' } ] },
+        { type => 'text', line => 1, text => ' f' },
+        ],
+        'the words of a refused link stay where they were';
+
+    is_deeply errors("a\n[b\n{{Bad}} <b>](javascript:x)"), [ '2 link', '3 value', '3 html' ],
+        'mistakes in its words are reported too, and it is on the line where it starts';
+    is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
+};
+
+subtest 'an address with a space' => sub {
+    for my $source (
+        '![Kids](my photo)', '[x](/my page)', '[Home]({{ tenant.url }})', '\[x\](y)',
+        '[a *b*](/my page)', '[x](/my *page*)', '# [x](/my page)', '![a [x](/my page)](wheel)',
+        )
+    {
+        my $page = parse("Fine\n\n$source");
+        is_deeply errors("Fine\n\n$source"), ['3 link'], "$source is one error, on its line";
+        like $page->errors->[0]{message}, qr/address cannot hold a space/, '... that says why';
+        is_deeply [ $page->nodes('link') ], [], '... and is no link';
+    }
+    is_deeply errors("a\nb [x](/my page)\nc"), ['2 link'], 'the line is right inside a paragraph';
+    is_deeply errors("a [x](/my page)\nb [y](/my page)"), [ '1 link', '2 link' ], 'each line has its own error';
+
+    for my $source ( '`[x](/my page)`', "```\n[x](/my page)\n```", '    [x](/my page)', '\[x\] (y)', '[x] (y)' ) {
+        is_deeply errors($source), [], "$source is no error";
+    }
+};
+
+subtest 'photos' => sub {
+    is_deeply [ parse('![Children at the wheel](pottery-wheel)')->nodes('image') ], [ {
+        type => 'image', line => 1, photo => 'pottery-wheel', title => '',
+        children => [ { type => 'text', line => 1, text => 'Children at the wheel' } ],
+    } ], 'a photo is known by its name';
+
+    for my $described ( '![{{a}}](wheel)', '![`x`](wheel)', '![*Kids*](wheel)', '![Kids](2)', '![Kids](a-2-b)', "![Kids][r]\n\n[r]: wheel" ) {
+        my $page = parse($described);
+        is_deeply [ $page->errors, scalar $page->nodes('image') ], [ [], 1 ], "$described is a photo";
+    }
+
+    for my $wrong (
+        '![](pottery-wheel)', '![ ](wheel)', '![&nbsp;](wheel)', '![Kids](https://a.example/x.png)', '![Kids](<Pottery Wheel>)',
+        '![Kids](Wheel)', '![Kids](/wheel)', '![Kids](wheel.png)', '![Kids](a--b)', '![Kids](-a)', '![Kids](a-)', '![Kids](a_b)',
+        '![Kids](caf&eacute;)', '![Kids](a&#10;)', '![Kids]()', '![Kids](javascript:x)', '![Kids]({{a}})', '![](Wheel)',
+        "![Kids][r]\n\n[r]: Wheel",
+        )
+    {
+        my $page = parse("Fine\n\na $wrong");
+        is_deeply errors("Fine\n\na $wrong"), ['3 image'], "$wrong is one error, on its line";
+        is join( '', map { $_->{text} } $page->nodes('text') ) , 'Finea ', '... and is left out, with its description';
+    }
+
+    my $page = parse('![Kids {{Bad}}](wheel)');
+    is_deeply errors('![Kids {{Bad}}](wheel)'), ['1 value'], 'a mistake in a description is an error';
+    is scalar $page->nodes('image'), 1, '... and the photo stays';
+    is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 link', '1 image' ],
+        'mistakes in the description of a refused photo are reported too';
+    is_deeply errors('![<b>](wheel)'), [ '1 html', '1 image' ], 'HTML is no description';
+    is_deeply errors("a\n![b\n{{Bad}}](Wheel)"), [ '2 image', '3 value' ], 'a refused photo is on the line where it starts';
+
+    $page = parse('![a ![b](Wheel) c](kiln) [![d](oven)](javascript:x)');
+    is_deeply [ map { $_->{code} } @{ $page->errors } ], [ 'image', 'link' ], 'a refused photo in a photo, and a photo in a refused link';
+    is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... leave the photos that are right';
+};
+
+subtest 'limits' => sub {
+    my $empty = { type => 'document', line => 1, children => [] };
+
+    # The accent is one character and two bytes.
+    for my $letter ( 'a', "\x{e9}" ) {
+        is_deeply errors( $letter x 102_400 ), [], 'a page of 102,400 characters is read';
+        my $page = parse( $letter x 102_401 );
+        is_deeply [ map { "$_->{line} $_->{code}" } @{ $page->errors } ], ['1 too_long'], 'one more is one error';
+        is_deeply $page->tree, $empty, '... and nothing is read';
+    }
+    is_deeply errors( "<b>\n\n" x 30_000 ), ['1 too_long'], 'a page that is too long has no other error';
+    is_deeply errors( "\x{feff}" . "a\r\n" x 51_200 ), [], 'a line break counts once, however it is stored, and a byte-order mark does not';
+
+    is_deeply errors( '>' x 20 . ' a' ), [], '20 quotes in each other are read';
+    is_deeply errors( '>' x 21 . ' a' ), ['1 too_deep'], '21 are one error';
+    is_deeply errors( join '', map { '  ' x $_ . "- a\n" } 0 .. 19 ), [], '20 lists in each other are read, whose items are no levels';
+    is_deeply errors( join '', map { '  ' x $_ . "- a\n" } 0 .. 20 ), ['21 too_deep'], '21 are one error, where the last one opens';
+
+    my $photos = sub ($levels) { return '![' x $levels . 'a' . '](b)' x $levels };
+    is_deeply errors( $photos->(20) ), [], '20 photos in the description of each other are read';
+    is_deeply errors( $photos->(21) ), ['1 too_deep'], '21 are one error, and the 20th is not said to lack a description';
+    for my $inside ( '*a*', '**a**', '[a](/b)', '![a](b)' ) {
+        is_deeply errors( '> ' x 19 . $inside ), [], "$inside on the 20th level is read";
+        is_deeply errors( '> ' x 20 . $inside ), ['1 too_deep'], '... and is an error on the 21st';
+    }
+    is_deeply errors( '> ' x 20 . "# a\n" . '> ' x 20 . "\n" . '> ' x 20 . '`b`' ), [], 'headings, paragraphs and code are no levels';
+
+    # Whatever is left out, the rest of the page has to stay in its place.
+    my $deep = '> ' x 20;
+    for my $left_out (
+        "> a <b> {{B}} [x](y z) [x](javascript:y) ![](Z)", "> # a\n$deep> - b\n$deep>   - *c*\n$deep>\n$deep>   > d",
+        "> ```\n$deep> a\n$deep> ```\n$deep> ---\n$deep>     b", "> ``` form",
+        "- a\n$deep- b\n$deep\n$deep  c", '1. *a* [b](/c)', '>', '-',
+        )
+    {
+        my $before = "$deep$left_out\n\n";
+        my $after  = "after *{{b}}* [c](/d)\n\n> e";
+        my $page   = parse( $before . $after );
+        is_deeply [ map { $_->{code} } @{ $page->errors } ], ['too_deep'], 'one error, and none for what it holds';
+
+        my ( $quote, @rest ) = @{ $page->tree->{children} };
+        is_deeply \@rest, parse( "\n" x ( $before =~ tr/\n// ) . $after )->tree->{children}, '... and the page after it is whole';
+        my $levels = 0;
+        while ($quote) {
+            $levels++ if $quote->{type} eq 'block_quote';
+            $quote = $quote->{children}[0];
+        }
+        is $levels, 20, '... and nothing deeper is there';
+    }
+
+    my $source = "a\n*b\nc* {{d}}\n{{E}}" =~ s/^/$deep/mgr;
+    is_deeply errors($source), [ '2 too_deep', '4 value' ], 'lines are still counted where words on one line too many are left out';
+    is_deeply [ map { "$_->{line} " . ( $_->{text} // $_->{name} ) } map { parse($source)->nodes($_) } qw(text value) ],
+        [ '1 a', '3  ', '4 {{E}}', '3 d' ], '... and only they are';
+    is_deeply errors("x\n\n$deep> a\n\n<b>\n\n$deep> a"), [ '3 too_deep', '5 html' ], 'two places too deep are one error, at the first';
 };
 
 subtest 'errors name their line' => sub {

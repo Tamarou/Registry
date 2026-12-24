@@ -12,6 +12,13 @@ use Registry::PageFormat::Values;
 # The types that have children.
 my %HOLDS_OTHERS = map { $_ => 1 } qw(document paragraph heading block_quote list item emph strong link image);
 
+# How much a page may hold: characters, and levels inside each other.
+my $MAX_LENGTH = 102_400;
+my $MAX_LEVELS = 20;
+
+# The types that are a level.
+my %IS_LEVEL = map { $_ => 1 } qw(block_quote list emph strong link image);
+
 # What each type that may appear in a tree holds, besides its type, line and
 # children. The names are CommonMark's own.
 my %FIELDS = (
@@ -31,6 +38,9 @@ my %FIELDS = (
 
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
+
+# A photo's name. It is never an address, so a photo cannot come from another site.
+my $PHOTO = qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/;
 
 # The error for a piece of HTML, or nothing when it is only closing tags whose
 # elements were already reported on this page. %$reported collects those.
@@ -99,6 +109,35 @@ my sub _unclosed_error ($block) {
     };
 }
 
+# What is wrong with a link's address, or nothing when it may be used.
+# CommonMark has decoded it, so this sees what a browser would.
+my sub _address_problem ($url) {
+    return 'This link has no address: write one after its words, as in [Our classes](/classes).' if $url eq '';
+    return 'The address of a link cannot hold a {{value}}: write the address out.' if $url =~ /\{\{/;
+
+    # A browser drops some of these, and reads a backslash as a slash.
+    return 'The address of a link cannot hold a space, a backslash or a hidden character: take it out, or write a space as %20.'
+        if $url =~ /[\s\\\p{Cc}]/;
+    return 'An address that starts with // leads to another site: start it with https:// for that, or with one / for a page of this site.'
+        if $url =~ m{\A//};
+
+    # A colon after a /, ? or # does not end a scheme.
+    my ($scheme) = $url =~ m{\A([^/?#:]*):};
+    return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
+        if defined $scheme && $scheme !~ /\A(?:https?|mailto|tel)\z/i;
+    return;
+}
+
+# Whether an image's description says anything. This asks CommonMark's node,
+# because the tree may lack a part that was refused.
+my sub _is_described ($image) {
+    my $walk = $image->iterator;
+    while ( my ( $event, $part ) = $walk->next ) {
+        return 1 if $part->get_type_string =~ /\A(?:text|code)\z/ && $part->get_literal =~ /\S/;
+    }
+    return;
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
@@ -111,6 +150,16 @@ sub parse ( $class, $source ) {
     # CommonMark takes these as spaces after an opening fence but not after a
     # closing one. A line break pasted from Word can arrive as the first.
     $source =~ tr/\x0b\x0c/ /;
+
+    return Registry::PageFormat::Document->new(
+        tree   => { type => 'document', line => 1, children => [] },
+        errors => [ {
+            line    => 1,
+            code    => 'too_long',
+            message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.',
+        } ],
+    ) if length $source > $MAX_LENGTH;
+
     my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
@@ -118,6 +167,8 @@ sub parse ( $class, $source ) {
     my $line;         # inside a paragraph or heading, the line reached so far
     my @inside;       # and the nodes and errors in it
     my $text = '';    # text not yet looked through for values
+    my $level = 0;    # how many levels are open, in the tree or left out of it
+    my $was_too_deep;
 
     my $refuse = sub (@wrong) {
         push @errors, @wrong;
@@ -131,7 +182,7 @@ sub parse ( $class, $source ) {
 
         # CommonMark cuts text into pieces, so join them before looking for {{.
         if ( $type eq 'text' ) {
-            $text .= $from->get_literal;
+            $text .= $from->get_literal if $level <= $MAX_LEVELS;
             next;
         }
         if ( length $text ) {
@@ -139,13 +190,53 @@ sub parse ( $class, $source ) {
             push @{ $open[-1]{children} }, @$parts;
             push @inside, @$parts;
             $refuse->(@$wrong);
+
+            # A link or photo that CommonMark could not read comes back as text.
+            $refuse->( {
+                line    => $line,
+                code    => 'link',
+                message => 'This would show as it is typed, because an address cannot hold a space, a bracket or a quotation mark:'
+                    . ' correct the address, or put a space between ] and ( when no link is meant.',
+            } ) if $text =~ /\]\(/;
             $text = '';
+        }
+
+        # What is too deep is left out with all it holds: the level that starts it
+        # still counts when it closes, so nothing after it is left out too.
+        $level++ if $IS_LEVEL{$type} && $event == EVENT_ENTER;
+        my $is_too_deep = $level > $MAX_LEVELS;
+        $level-- if $IS_LEVEL{$type} && $event == EVENT_EXIT;
+        my $is_break = $type eq 'softbreak' || $type eq 'linebreak';
+        if ($is_too_deep) {
+            $refuse->( {
+                line    => $line // $from->get_start_line,
+                code    => 'too_deep',
+                message => 'Too many quotes, lists, links, photos or pieces of emphasis stand inside each other here: use 20 levels at most.',
+            } ) if !$was_too_deep++;
+            $line++ if $is_break && defined $line;
+            next;
         }
 
         my $has_lines_of_text = $type eq 'paragraph' || $type eq 'heading';
 
         if ( $event == EVENT_EXIT ) {
-            pop @open if $HOLDS_OTHERS{$type};    # as on entry: a type not listed was never put there
+            my $done = $HOLDS_OTHERS{$type} ? pop @open : undef;    # as on entry: a type not listed was never put there
+
+            # The words of a refused link take its place.
+            if ( $type eq 'link' && defined( my $problem = _address_problem( $done->{url} ) ) ) {
+                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+                $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+            }
+
+            if ( $type eq 'image' && !( $done->{photo} =~ $PHOTO && _is_described($from) ) ) {
+                pop @{ $open[-1]{children} };
+                $refuse->( {
+                    line    => $done->{line},
+                    code    => 'image',
+                    message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
+                        . ' and the name of one of your photos in small letters, digits and single hyphens.',
+                } );
+            }
             if ($has_lines_of_text) {
                 _give_range( $from, $line, @inside );
                 undef $line;
@@ -184,7 +275,7 @@ sub parse ( $class, $source ) {
             $tree //= $node;
             push @open, $node;
         }
-        $line++ if $type eq 'softbreak' || $type eq 'linebreak';
+        $line++ if $is_break;
     }
 
     return Registry::PageFormat::Document->new( tree => $tree, errors => \@errors );
