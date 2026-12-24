@@ -99,6 +99,25 @@ my sub _unclosed_error ($block) {
     };
 }
 
+# What is wrong with a link's address, or nothing when it may be used.
+# CommonMark has decoded it, so this sees what a browser would.
+my sub _address_problem ($url) {
+    return 'This link has no address: write one after its words, as in [Our classes](/classes).' if $url eq '';
+    return 'The address of a link cannot hold a {{value}}: write the address out.' if $url =~ /\{\{/;
+
+    # A browser drops some of these, and reads a backslash as a slash.
+    return 'The address of a link cannot hold a space, a backslash or a hidden character: take it out, or write a space as %20.'
+        if $url =~ /[\s\\\p{Cc}]/;
+    return 'An address that starts with // leads to another site: start it with https:// for that, or with one / for a page of this site.'
+        if $url =~ m{\A//};
+
+    # A colon after a /, ? or # does not end a scheme.
+    my ($scheme) = $url =~ m{\A([^/?#:]*):};
+    return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
+        if defined $scheme && $scheme !~ /\A(?:https?|mailto|tel)\z/i;
+    return;
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
@@ -145,7 +164,13 @@ sub parse ( $class, $source ) {
         my $has_lines_of_text = $type eq 'paragraph' || $type eq 'heading';
 
         if ( $event == EVENT_EXIT ) {
-            pop @open if $HOLDS_OTHERS{$type};    # as on entry: a type not listed was never put there
+            my $done = $HOLDS_OTHERS{$type} ? pop @open : undef;    # as on entry: a type not listed was never put there
+
+            # The words of a refused link take its place.
+            if ( $type eq 'link' && defined( my $problem = _address_problem( $done->{url} ) ) ) {
+                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+                $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+            }
             if ($has_lines_of_text) {
                 _give_range( $from, $line, @inside );
                 undef $line;

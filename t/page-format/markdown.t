@@ -1,4 +1,4 @@
-# ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, refused HTML, the lines errors name, and unclosed blocks.
+# ABOUTME: Reading a page's Markdown: ordinary constructs, {{name}} values, what is refused, the limits, and the lines errors name.
 # ABOUTME: Each page is written as a person would type it, and read through Registry::PageFormat->parse.
 use 5.42.0;
 use List::Util qw(min);
@@ -201,6 +201,65 @@ subtest 'raw HTML is refused' => sub {
             'HTML in code is text';
         is_deeply $page->errors, [], '... and no error';
     }
+};
+
+subtest 'links' => sub {
+    # Each way to write a link with this address. Only an address with a scheme
+    # can stand between < and > on its own.
+    my $ways = sub ($address) {
+        return (
+            [ "[x](<$address>)",              'x' ],
+            [ "[x][r]\n\n[r]: <$address>",    'x' ],
+            $address =~ /\A[a-z]+:/i ? [ "<$address>", $address ] : (),
+        );
+    };
+
+    for my $address (
+        '/classes', 'classes', '#top', '?page=2', 'https://a.example', 'http://a.example', 'mailto:a@b.example', 'tel:+15550100',
+        'HTTPS://a.example', 'classes/a:b', '?at=10:30', '#a:b',
+        )
+    {
+        for my $way ( $ways->($address) ) {
+            my ( $source, $words ) = @$way;
+            my $page = parse($source);
+            is_deeply $page->errors, [], "$source has no error";
+            is_deeply [ $page->nodes('link') ],
+                [ { type => 'link', line => 1, url => $address, title => '', children => [ { type => 'text', line => 1, text => $words } ] } ],
+                '... and is a link';
+        }
+    }
+
+    for my $address (
+        'javascript:x', 'JaVaScRiPt:x', 'java&#115;cript:x', 'data:text/html,x', 'vbscript:x', 'file:///x',
+        '//evil.example', '/\evil.example', '', '{{tenant.url}}', '/classes/{{a}}',
+        'java&#9;script:x', 'java&#10;script:x', '&#1;javascript:x', '&#32;javascript:x', '/a b', "/a\x{a0}b", '/a\\\\b', ':x',
+        )
+    {
+        for my $way ( $ways->($address) ) {
+            my ( $source, $words ) = @$way;
+            my $page = parse("Fine\n\n$source");
+            is_deeply errors("Fine\n\n$source"), ['3 link'], "$source is one error, on its line";
+            is_deeply [ $page->nodes('link') ], [], '... and no link';
+            is join( '', map { $_->{text} } $page->nodes('text') ), "Fine$words", '... but its words are kept';
+        }
+    }
+
+    my $text = parse('<java&#115;cript:x>');
+    is_deeply [ $text->nodes('link'), @{ $text->errors } ], [], 'one that is only text on its own is no link and no error';
+
+    is_deeply parse('a [b *c*](javascript:x) [d](/e) f')->tree->{children}[0]{children}, [
+        { type => 'text', line => 1, text => 'a ' },
+        { type => 'text', line => 1, text => 'b ' },
+        { type => 'emph', line => 1, children => [ { type => 'text', line => 1, text => 'c' } ] },
+        { type => 'text', line => 1, text => ' ' },
+        { type => 'link', line => 1, url => '/e', title => '', children => [ { type => 'text', line => 1, text => 'd' } ] },
+        { type => 'text', line => 1, text => ' f' },
+        ],
+        'the words of a refused link stay where they were';
+
+    is_deeply errors("a\n[b\n{{Bad}} <b>](javascript:x)"), [ '2 link', '3 value', '3 html' ],
+        'mistakes in its words are reported too, and it is on the line where it starts';
+    is_deeply errors("a `x\ny` [b](javascript:x)"), ['1-2 link'], 'only a range is known after a code span that wraps';
 };
 
 subtest 'errors name their line' => sub {
