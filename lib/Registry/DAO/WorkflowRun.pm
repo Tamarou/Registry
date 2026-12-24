@@ -168,6 +168,20 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return $self->_persist_step_result( $db, $step, $step_result, $from );
     }
 
+    # Answers the earlier step $slug again and saves what it gives, leaving the run where it stands.
+    # Returns the step's errors, having saved nothing, when it refuses the answer.
+    method revise ( $db, $slug, $new_data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow_id, slug => $slug } )
+            // croak "no step $slug in this run's workflow";
+        my $result = $step->process( $db, $new_data, $self );
+        my $errors = $result->{_validation_errors} || $result->{errors};
+        return $errors if $errors;
+        delete $result->@{@TRANSIENT_KEYS};
+        $self->update_data( $db, $result );
+        return;
+    }
+
     method _persist_step_result ( $db, $step, $step_result, $from = undef ) {
         # Don't persist validation errors or advance the step pointer on
         # failure. The controller inspects these keys and redirects; the

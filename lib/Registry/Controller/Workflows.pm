@@ -469,13 +469,21 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my ($step) = $run->next_step( $dao->db );
         die "No step found" unless $step;
 
-        # A replay (back button, double submit) is sent to where the run is.
-        return $self->redirect_to( $self->url_for(
-            'workflow_step',
-            workflow => $self->param('workflow'),
-            run      => $run->id,
-            step     => $step->slug,
-        ) ) unless $step->slug eq $self->param('step');
+        # A step behind the run: an edit when the run's step offers one there, else a
+        # replay (back button, double submit), which changes nothing. Both go to where the run is.
+        if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
+            my $show = $step->slug;
+            if ( $step->can('revises') && grep { $_ eq $posted } $step->revises ) {
+                my $data = $self->req->params->to_hash;
+                $self->_apply_server_owned_data( $data, $run );
+                if ( my $errors = $run->revise( $dao->db, $posted, $data ) ) {
+                    $self->flash( validation_errors => $errors );
+                    $show = $posted;
+                }
+            }
+            return $self->redirect_to( $self->url_for(
+                'workflow_step', workflow => $self->param('workflow'), run => $run->id, step => $show ) );
+        }
 
         my $data = $self->req->params->to_hash;
         

@@ -27,6 +27,9 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
 
+    # The earlier steps the review page's Edit links open again.
+    method revises { return qw( profile users ) }
+
     method process($db, $form_data, $run = undef) {
         Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
