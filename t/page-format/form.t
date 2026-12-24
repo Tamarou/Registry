@@ -329,6 +329,10 @@ subtest 'text in a place needs quotes' => sub {
 
         # Only what is true
         [ 'slider n How many 1 10',                         'label="How many"' ],
+        [ 'slider y 1e3 5 label="Y"',                       'Write 1e3 as 1000: a number is written out' ],
+        [ 'slider y 0 1.5E+3 label="Y"',                    'Write 1.5E+3 as 1500: a number is written out' ],
+        [ 'number-input y "Y" 1e3',                         'Write 1e3 as 1000: a number is written out' ],
+        [ 'slider y 1e15 5 label="Y"',                      'no more than 15 digits' ],
         [ 'slider how many 1 10 label="N"',                 'how_many' ],
         [ 'number-input age Age 1 100',                     'number-input age "Age"' ],
         [ 'number-input age "Age" min=1, max=100',          'no comma after "1"' ],

@@ -7,6 +7,7 @@ package Registry::PageFormat::Slips;
 
 use Exporter   qw(import);
 use List::Util qw(any first uniq);
+use Registry::PageFormat::Json qw(written_out);
 use Registry::PageFormat::Kinds qw(%KINDS %TYPES %IS_KEY $ID keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 our @EXPORT_OK = qw(as_written words_in);
@@ -103,6 +104,13 @@ class Registry::PageFormat::Slips {
         my $shown = as_written($text);
 
         return wrong_type( $key, $type ) if defined $type && $TYPES{$type}{is_number} && $self->is_free($key) && is_long_number( $part->{text} // '' );
+
+        # 1e3
+        if ( $is_word && $TYPES{$answer}{is_number} && $part->{text} =~ /\A-?[0-9.]+[eE][-+]?[0-9]+\z/ ) {
+            my $number = written_out( $part->{text} );
+            return 'Write ' . cut( $part->{text} ) . " as $number: a number is written out, with no e in it." if $TYPES{$answer}{is}->($number);
+            return wrong_type( $key, $type ) if defined $type && $TYPES{$type}{is_number};
+        }
 
         # label=Time zone
         my $before = $at ? $parts->[ $at - 1 ] : { is => 'none' };
