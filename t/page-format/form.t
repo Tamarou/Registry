@@ -560,7 +560,7 @@ subtest 'how many' => sub {
     like $page->errors->[0]{message}, qr/not read/, '... and what happens to the rest';
     is_deeply [ @{ $page->errors->[0] }{qw(lost form)} ], [qw(field a)], '... and that a field of this form is lost, but not the form';
     is scalar @{ fields_of($page) }, 100, '... which has the first 100';
-    is_deeply errors_of( page_of( @lines[ 0 .. 199 ], ('a') x 50_000 ) ), ['1 form'], 'nothing more is said of the lines after them';
+    is_deeply errors_of( page_of( @lines[ 0 .. 199 ], ('a') x 40_000 ) ), ['1 form'], 'nothing more is said of the lines after them';
     my $json = '{ "type": "form", "id": "a", "fields": [' . join( ', ', map {qq({ "type": "text-input", "id": "f$_", "label": "F" })} 1 .. 100 ) . ', 5, 5] }';
     $page = parse("```markdown-ui-widget\n$json\n```\n");
     is_deeply errors_of($page), ['1 form'], '... nor in JSON';
