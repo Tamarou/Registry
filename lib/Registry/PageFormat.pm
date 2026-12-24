@@ -7,6 +7,7 @@ package Registry::PageFormat;
 use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use Registry::PageFormat::Document;
+use Registry::PageFormat::Form;
 use Registry::PageFormat::Values;
 
 # The types that have children.
@@ -256,6 +257,21 @@ sub parse ( $class, $source ) {
         if ( $type eq 'code_block' && !_is_indented( $from, \@lines ) && !_is_closed($from) ) {
             $refuse->( _unclosed_error($from) );
             next;
+        }
+
+        if ( $type eq 'code_block' ) {
+            my ( $name, $rest ) = split ' ', $from->get_fence_info, 2;
+            if ( ( $name // '' ) eq 'form' ) {
+                my ( $form, $wrong ) = Registry::PageFormat::Form->read(
+                    name => $name,
+                    rest => $rest // '',
+                    text => $from->get_literal,
+                    line => $at + 1,
+                );
+                push @{ $open[-1]{children} }, $form // ();
+                $refuse->(@$wrong);
+                next;
+            }
         }
 
         # Nothing CommonMark reads today comes here: this keeps out what a later version may add.
