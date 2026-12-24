@@ -364,4 +364,29 @@ subtest 'the opening line' => sub {
     is_deeply errors_of( parse("``` form a 'Go'\n```\n\n``` form a\n```\n") ), [ '1 form', '4 form' ], 'also when the first has a mistake';
 };
 
+subtest 'how many' => sub {
+    for my $empty ( [], [''], [ '', "  \t", "\x{a0}", "\x{200b}", '' ] ) {
+        my $page = page_of(@$empty);
+        is_deeply $page->errors, [], 'a form with no fields and ' . @$empty . ' blank lines is accepted';
+        is_deeply fields_of($page), [], '... and has none';
+    }
+
+    my @lines = map { ( qq(text-input f$_ "Field $_"), '' ) } 1 .. 101;
+    my $page = page_of( @lines[ 0 .. 199 ] );
+    is_deeply $page->errors, [], '100 fields are accepted';
+    is_deeply [ map { $_->{line} } @{ fields_of($page) } ], [ map { $_ * 2 } 1 .. 100 ], '... each on its line, blank ones between them';
+
+    $page = page_of(@lines);
+    is_deeply errors_of($page), ['1 form'], '101 are one error, on the opening line';
+    like $page->errors->[0]{message}, qr/100 fields/, '... that says how many there may be';
+    ok !exists $page->errors->[0]{lost}, '... and the form is not lost';
+    is scalar @{ fields_of($page) }, 101, '... nor any of its fields';
+
+    my $list = join ' ', 1 .. 200;
+    $page = page_of(qq(select x [$list] label="X"));
+    is_deeply $page->errors, [], '200 choices are accepted';
+    is scalar @{ fields_of($page)->[0]{choices} }, 200, '... and kept';
+    is_deeply errors_of( page_of(qq(select x [$list 201] 300 label="X")) ), ['2 field'], '201 are one error';
+};
+
 done_testing;

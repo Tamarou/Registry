@@ -38,6 +38,7 @@ my %TYPE_OF = (
     maxlength => 'whole',
 );
 
+my $MAX_FIELDS  = 100;
 my $MAX_CHOICES = 200;
 
 my $ID     = qr/\A[A-Za-z][A-Za-z0-9_-]{0,63}\z/;
@@ -294,11 +295,13 @@ my sub read_opening ($rest) {
 sub read ( $class, %args ) {
     my $line = $args{line} - 1;
     my ( $form_id, $submit, @wrong_opening ) = read_opening( $args{rest} );
+    my @written = fields_in( @args{qw(text line)} );
+    push @wrong_opening, "A form can hold $MAX_FIELDS fields at most: take some out, or ask for them on another page." if @written > $MAX_FIELDS;
     my @errors = map { { line => $line, code => 'form', message => $_ } } @wrong_opening;
     $errors[0]{lost} = 'form' if !defined $form_id;
 
     my ( @fields, %used );
-    for my $written ( fields_in( @args{qw(text line)} ) ) {
+    for my $written (@written) {
         my ( $field, @wrong ) = check_field($written);
         my $id = $field->{id} // '';
 
