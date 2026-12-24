@@ -289,4 +289,48 @@ subtest 'a block that is never closed' => sub {
     }
 };
 
+subtest 'pasted text' => sub {
+    my $source = <<~"PAGE";
+        # Caf\x{e9} {{tenant.name}}
+
+        \x{201c}Come\x{201d}\x{a0}and\tplay,
+        it\x{2019}s <b>fun</b>
+
+        ```
+        open\t9 to 5
+        ```
+
+            by the door
+
+
+
+        {{Tenant}}
+        PAGE
+    my $page = parse($source);
+    is_deeply errors($source), [ '4 html', '14 value' ], 'the page has two mistakes';
+
+    for my $case (
+        [ 'Windows line endings',             $source =~ s/\n/\r\n/gr ],
+        [ 'a byte-order mark',                "\x{feff}$source" ],
+        [ 'both',                             "\x{feff}" . $source =~ s/\n/\r\n/gr ],
+        )
+    {
+        my ( $what, $pasted ) = @$case;
+        is_deeply parse($pasted)->tree,   $page->tree,   "$what: the same tree";
+        is_deeply parse($pasted)->errors, $page->errors, "$what: the same mistakes";
+    }
+
+    is_deeply [ map { $_->{text} } $page->nodes('text') ],
+        [ "Caf\x{e9} ", "\x{201c}Come\x{201d}\x{a0}and\tplay,", "it\x{2019}s ", 'fun', '{{Tenant}}' ],
+        'accents, curly quotes, a non-breaking space and a tab are kept';
+    is_deeply [ map { $_->{text} } $page->nodes('code_block') ], [ "open\t9 to 5\n", "by the door\n" ], 'and so is a tab in a block';
+    is_deeply [ map { $_->{name} } parse("{{\x{a0}tenant.name }}")->nodes('value') ], ['tenant.name'],
+        'a non-breaking space just inside the braces is a space';
+
+    for my $empty ( '', "\n \n", "\x{feff}" ) {
+        is_deeply parse($empty)->tree, { type => 'document', line => 1, children => [] }, 'an empty page is an empty tree';
+        is_deeply parse($empty)->errors, [], '... with no error';
+    }
+};
+
 done_testing;
