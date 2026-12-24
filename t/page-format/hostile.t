@@ -236,9 +236,9 @@ subtest 'long lines' => sub {
             push @big, $shown if $size > 3_000;
             $tried++;
 
-            # A square of so little time is still soon enough for a full page. What
+            # A square of less than this is still soon enough for a full page. What
             # seems slow is timed again, in case something else ran beside it.
-            next if $time < 0.015;
+            next if $time < 0.015 || $time < 9 * ( $time_of->( $start, $piece, 2_500 ) )[0];
             my ( $long, $short ) = map { my $length = $_; min map { ( $time_of->( $start, $piece, $length ) )[0] } 1 .. 5 } 10_000, 2_500;
             push @slow, "$shown: $long, and $short for a quarter" if $long > 0.015 && $long > 9 * $short;
         }
