@@ -61,8 +61,9 @@ my sub read_option ($written) {
     my ( $typed, $rest ) = $written =~ /\A([^\s:=]*+)(.*)\z/;
 
     # location: main-studio, location=main-studio and location = main-studio are
-    # slips. Any other sign belongs to the value, as in text :) does.
-    my ( $before, $sign, $after ) = $rest =~ /\A(\s*+)([:=]*+)(.*)\z/;
+    # slips. Any other sign belongs to the value, as in text :) does, and so does
+    # a second one that differs, as in emoji=:smile:.
+    my ( $before, $sign, $after ) = $rest =~ /\A(\s*+)(:++|=*+)(.*)\z/;
     ( $sign, $after ) = ( '', $sign . $after ) if $before ne '' && "$sign$after" !~ /\A[:=](?:\s|\z)/;
     my ( $value, $shown, $slip ) = read_value( trim($after) );
 

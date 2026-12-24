@@ -161,6 +161,9 @@ subtest 'what a message offers' => sub {
     };
     like $message->('location: main-studio'), qr/in quotes if the : is part of it/, '... that says how to keep a colon';
     like $message->('location = main-studio'), qr/in quotes if the = is part of it/, '... or an equals sign';
+    like $message->('emoji=:smile:'),          qr/write emoji :smile:, or put the value in quotes if the = is part/, '... with only the first of two signs that differ taken out';
+    is component_of( page_of('emoji=:smile:') )->{options}[0]{text}, ':smile:', '... and out of the value';
+    is component_of( page_of('emoji::=x') )->{options}[0]{text},     '=x',      '... which may be one sign typed twice';
     like $message->('separator ='),            qr/in quotes if the = is part of it/, '... or one with nothing after it';
     like $message->('location="main-studio"'), qr/write location "main-studio",/,    '... with the quotes as typed';
     unlike $message->('max_days 5'),           qr/in quotes/, '... that says nothing of a sign when there is none';
