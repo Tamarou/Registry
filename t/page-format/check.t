@@ -240,6 +240,8 @@ subtest 'one mistake, one error' => sub {
     is_deeply codes( "``` program-list\n```\n\n``` program-list\n- sort\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
         [ '1 option', '5 component' ], '... nor an option that cannot be read that an earlier component lacks one';
     is_deeply codes( "``` form\n```\n", \%two ), ['1 form'], 'a lost form may hold what follows it, so no component is missing either';
+    is_deeply codes( "``` program-list\n\n``` form b\n", \%two ), ['1 unclosed'], 'nor a form when a component is never closed';
+    is_deeply codes( "``` Payment-form\n```\n", \%two ), ['1 component'], '... or has a name that cannot be read';
     is_deeply codes( "```` form b\n\n``` payment-form\n```\n", \%two ), ['1 unclosed'], '... as when it is never closed';
 
     is_deeply codes( $form . $component . 'x' x 102_400, \%contract ), ['1 too_long'], 'a page that is too long';

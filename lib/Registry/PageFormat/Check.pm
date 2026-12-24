@@ -151,18 +151,17 @@ my sub missing ( $node, $code, $listing, $is_there, $found, $say ) {
     } @names;
 }
 
-# What the document's own errors say of the page: which lines have one, what kinds
-# of block may be lost, which forms lost a field, on which lines a component has a
-# mistake inside it, and whether part of the page was not read at all. A form that
-# is lost because it was never closed may have a component in it.
+# What the document's own errors say of the page: which lines have one, which
+# forms lost a field, on which lines a component has a mistake inside it, whether
+# part of the page was not read at all, and whether a block may be missing only
+# because it is lost. One that was never closed may have others in it, of either kind.
 my sub known_from (@errors) {
-    my %known = ( on_line => {}, lost => {}, lost_field => {}, in_component => [], is_partial => 0 );
+    my %known = ( on_line => {}, lost_field => {}, in_component => [], is_partial => 0, may_lack_block => 0 );
     for my $error (@errors) {
         my ( $line, $code, $lost ) = @$error{qw(line code lost)};
         $known{on_line}{$line} = 1;
         $known{is_partial} = 1 if $code eq 'too_long' || $code eq 'too_deep';
-        $known{lost}{$lost} = 1 if defined $lost;
-        $known{lost}{component} = 1 if ( $lost // '' ) eq 'form';
+        $known{may_lack_block} = 1 if $known{is_partial} || ( $lost // '' ) =~ /\A(?:form|component)\z/;
         $known{lost_field}{ $error->{form} } = 1 if ( $lost // '' ) eq 'field' && defined $error->{form};
         push @{ $known{in_component} }, $line if $code eq 'component' && !defined $lost;
     }
@@ -315,9 +314,6 @@ sub check ( $class, $document, $contract ) {
     my @unknown_forms      = grep { $_->{code} eq 'unknown_form' } @wrong_forms;
     my @unknown_components = grep { $_->{code} eq 'unknown_component' } @wrong_components;
 
-    # A block that is lost may be the one that seems to be missing.
-    my $may_be_lost = sub ($kind) { return $known->{is_partial} || $known->{lost}{$kind} };
-
     my $page   = { line => 1 };
     my @errors = sort { $a->{line} <=> $b->{line} } (
         ( map { {%$_} } @{ $document->errors } ),
@@ -325,10 +321,10 @@ sub check ( $class, $document, $contract ) {
         check_photos( $may_use{photos}, $document->nodes('image') ),
         @wrong_forms,
         @wrong_components,
-        missing( $page, 'missing_form', $may_use{forms}, $may_be_lost->('form') ? undef : \%forms_there, \@unknown_forms, sub ($id) {
+        missing( $page, 'missing_form', $may_use{forms}, $known->{may_lack_block} ? undef : \%forms_there, \@unknown_forms, sub ($id) {
             return "This page needs the form `$id`: add a block that starts with ` ``` form $id`.";
         } ),
-        missing( $page, 'missing_component', $may_use{components}, $may_be_lost->('component') ? undef : \%components_there, \@unknown_components, sub ($name) {
+        missing( $page, 'missing_component', $may_use{components}, $known->{may_lack_block} ? undef : \%components_there, \@unknown_components, sub ($name) {
             return "This page needs the platform web component `$name`: add a block that starts with ` ``` $name`.";
         } ),
     );
