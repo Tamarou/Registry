@@ -265,19 +265,23 @@ my sub check_components ( $components, $is_there, $known, @nodes ) {
         }
 
         my $options = $about->{options};
-        my @found;
+        my ( @found, @unread );
         for my $option ( @{ $component->{options} } ) {
             last if @found > $MOST;
             my $takes = $options->{about}{ $option->{name} };
+
+            # The document has an error for this line, so one here would be the second.
+            my $is_told = $known->{on_line}{ $option->{line} };
             if ( !$takes ) {
-                push @found, unknown( $option, 'option', $option->{name}, $options,
+                push @unread, unknown( $option, 'option', $option->{name}, $options,
                     "The platform web component `$name` does not have the option `%s`", 'take it out', '%s', \%has );
+                push @found, $unread[-1] if !$is_told;
                 next;
             }
             push @found, error_at( $option, 'option', sub { return wrong_option( $option, $takes ) } )
-                if !$known->{on_line}{ $option->{line} } && is_wrong( $option, $takes );
+                if !$is_told && is_wrong( $option, $takes );
         }
-        push @errors, missing( $component, 'option', $options, $is_all_read ? \%has : undef, \@found, sub ($option) {
+        push @errors, missing( $component, 'option', $options, $is_all_read ? \%has : undef, \@unread, sub ($option) {
             return "The platform web component `$name` needs the option `$option`: add a line such as `$option $options->{about}{$option}{such_as}`.";
         } ), @found;
     }

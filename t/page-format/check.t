@@ -221,13 +221,19 @@ subtest 'one mistake, one error' => sub {
         is_deeply codes( $page, \%contract ), $own, "$what is told once";
     }
 
+    for my $line ( 'Open for registration', 'Locaton main-hall', 'colour: red', 'colour {{Red}}' ) {
+        my @own = $line =~ /Locaton/ ? () : ('1 option');
+        is_deeply codes( "``` program-list\n$line\n```\n", { components => { 'program-list' => $contract{components}{'program-list'} } } ),
+            [ @own, $line =~ /\{/ ? '2 value' : '2 component' ], "$line is told once, whether or not there is such an option";
+    }
+
     # What stands after a name of one word may be an option, and not the rest of the name.
     my %agreement = ( components => { agreement => { required => 1, options => { text => {} } } } );
     is_deeply codes( "``` agreement main\ntxt Hi\n```\n", \%agreement ), [ '1 component', '2 option' ], 'a word after a listed name is not taken for part of it';
     is_deeply codes( "``` nothing main\n```\n", \%agreement ), [ '1 component', '1 unknown_component', '1 missing_component' ], '... unless no such name is listed';
 
     my %two = ( components => { 'program-list' => {}, 'payment-form' => { required => 1 } }, forms => { a => {}, b => { required => 1 } } );
-    is_deeply codes( "Hi.\n\n``` program-list\nSort:\n```\n\n``` form b\n```\n", \%two ), [ '1 missing_component', '4 component', '4 option' ],
+    is_deeply codes( "Hi.\n\n``` program-list\nSort:\n```\n\n``` form b\n```\n", \%two ), [ '1 missing_component', '4 component' ],
         'a wrong option in one component does not hide that another is missing';
     is_deeply codes( "Hi.\n\n``` payment-form\n```\n\n``` form a \"Go\" extra\n```\n", \%two ), [ '1 missing_form', '6 form' ],
         '... nor a mistake in one form that another is';
