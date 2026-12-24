@@ -381,6 +381,9 @@ my sub form_with ( $line, $form_id, $submit, $written, @wrong_opening ) {
     return ( { type => 'form', line => $line, id => $form_id, submit => $submit, fields => \@fields }, \@errors );
 }
 
+# What reading a block gives when a page cannot hold what is in it.
+my sub refused ($line) { return ( undef, [ { line => $line, code => 'unsupported', message => $REFUSED } ] ) }
+
 # A block that Markdown UI's tools would read: a form in the short form, its
 # first line among the lines in the block, or a form in JSON.
 my sub read_theirs ( $rest, $text, $line ) {
@@ -409,7 +412,7 @@ my sub read_theirs ( $rest, $text, $line ) {
             return form_with( $line + $first, $id, $submit, \@fields, @wrong );
         };
     }
-    return ( undef, [ { line => $opening, code => 'unsupported', message => $REFUSED } ] ) if $IS_REFUSED{$kind};
+    return refused($opening) if $IS_REFUSED{$kind};
     return $refuse->( $say->{alone} ) if $KINDS{$kind};
     return $refuse->( wrong_word( $kind, $say->{no_form} ) ) if $kind ne 'form';
     return $read->();
@@ -423,6 +426,10 @@ sub read ( $class, %args ) {
     return read_theirs( $rest, $text, $line ) if $name ne 'form';
 
     if ( $text =~ $JSON && $text !~ $NO_JSON ) {
+
+        # The block for JSON would refuse a quiz or a chart, so it is not named for one.
+        my ($json) = read_json($text);
+        return refused( $line - 1 ) if $json && $json->{is} eq 'object' && $IS_REFUSED{ text_of( $json->{of}{type} ) };
         return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] );
     }
 

@@ -478,6 +478,9 @@ subtest 'JSON in a block for the short form' => sub {
         like parse("``` form a\n$json\n```\n")->errors->[0]{message}, qr/``` markdown-ui-widget, with nothing after it/,
             'so does it after a character that cannot be seen';
     }
+    is_deeply parse( "Hi\n\n``` form a\n{ \"type\": \"$_\" }\n```\n" )->errors,
+        [ { line => 3, code => 'unsupported', message => 'Registry does not support charts, quizzes or questions.' } ],
+        "$_ in JSON is refused at once, not told to move" for qw(quiz chart-line);
     is_deeply errors_of( parse("``` markdown-ui-widget\n{ \"type\": \"form\", \"id\": \"a\", \"fields\": [] }\n```\n") ), [], 'and in that block it is right';
     is_deeply errors_of( page_of($_) ), ['2 field'], "$_ is no JSON" for '{{tenant.name}}', '[red blue]';
 };
