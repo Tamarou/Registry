@@ -177,7 +177,7 @@ Every kind takes `label`, `help` and `required` (`yes` or `no`, kept as 1 or 0).
   - One bad line in the middle does not lose the fields around it, or their errors.
   - The form's own line: `form location "Continue"` gives id and submit. No id, an id already used on the page, and anything after the button text each give a `form` error. Submit is `Continue` when left out.
   - A form with no fields is accepted. One with 101 gives a `form` error, and a list with 201 choices a `field` error.
-- [ ] **Step 2: Write** `markdown-ui.t`. Save sections 3.4 and 5.1 to 5.13 of the specification as `spec-0.4.md`, with its address and version at the top.
+- [ ] **Step 2: Write** `markdown-ui.t`. Copy the examples of sections 3.4 and 5.1 to 5.13 into `spec-0.4.md`, each under its section number, with the specification's address and version at the top. Copy none of its prose: no licence for it was found, and this repository is public.
   - Each form widget's example, copied into a form by the test, gives exactly the data written beside it. The only errors are for a missing label, on the short forms of `select`, `select-multi`, `button-group` and `slider`, and on the JSON fields that have none.
   - Copied as it stands, an example that is not in a form gives one `form` error, whose message says to put it in one.
   - Six pairs of our own, one for each widget and each with a label, give the same data in short form and in JSON.
