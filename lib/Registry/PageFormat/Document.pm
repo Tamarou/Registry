@@ -11,13 +11,20 @@ class Registry::PageFormat::Document {
         $errors = [ sort { $a->{line} <=> $b->{line} } @$errors ];
     }
 
+    # The nodes in this one. A component keeps those of its heading and options
+    # apart, and the heading may follow an option.
+    my sub nodes_in ($node) {
+        return @{ $node->{children} // [] } if $node->{type} ne 'component';
+        return sort { $a->{line} <=> $b->{line} } @{ $node->{heading} // [] }, map { @{ $_->{parts} } } @{ $node->{options} };
+    }
+
     # Every node of this type, in page order.
     method nodes ($type) {
         my @todo = $tree;
         my @found;
         while ( my $node = shift @todo ) {
             push @found, $node if $node->{type} eq $type;
-            unshift @todo, @{ $node->{children} // [] };
+            unshift @todo, nodes_in($node);
         }
         return @found;
     }

@@ -58,4 +58,60 @@ subtest 'the program list' => sub {
     is_deeply $page->errors, [], '... with the same option in each';
 };
 
+subtest 'what an option may hold' => sub {
+    my $page = page_of(
+        '# *Hi* & "you" # [x](y)', '', 'location   main  studio ', '   ', "text\t\x{a0}Say \"hi\" to 'them' # 1 \x{2014} a=b, c: <b>d</b>\x{a0}",
+        '  note a [b] \"c\"',
+    );
+    is component_of($page)->{heading}[0]{text}, '*Hi* & "you" # [x](y)', 'a heading is plain text';
+    is_deeply [ map {"$_->{line} $_->{name} $_->{text}"} @{ component_of($page)->{options} } ], [
+        '4 location main  studio',
+        qq(6 text Say "hi" to 'them' # 1 \x{2014} a=b, c: <b>d</b>),
+        '7 note a [b] \"c\"',
+    ], 'a value keeps all but the spaces around it';
+    is_deeply errors_of($page), [], '... and blank lines are no mistake';
+
+    is_deeply component_of( page_of( 'sort name', '# Late' ) )->{heading}, [ { type => 'text', line => 3, text => 'Late' } ],
+        'the heading may follow an option';
+    is_deeply errors_of( parse("- ``` program-list\r\n  # Open\r\n\r\n  location main\r\n  ```\r\n") ), [], 'a block may stand in a list';
+};
+
+subtest 'values' => sub {
+    my $page = parse(<<~'PAGE');
+        {{a.one}}
+
+        ``` program-list
+        text Hi {{tenant.name}}, and {{ b.two }}!
+        # Classes at {{tenant.name}}
+        note {{c}}
+        ```
+
+        {{d.four}}
+        PAGE
+    is_deeply $page->errors, [], 'no error';
+    is_deeply component_of($page)->{heading}, [
+        { type => 'text',  line => 5, text => 'Classes at ' },
+        { type => 'value', line => 5, name => 'tenant.name' },
+    ], 'a value in the heading';
+    is_deeply component_of($page)->{options}[0], {
+        line  => 4,
+        name  => 'text',
+        text  => 'Hi {{tenant.name}}, and {{ b.two }}!',
+        parts => [
+            { type => 'text',  line => 4, text => 'Hi ' },
+            { type => 'value', line => 4, name => 'tenant.name' },
+            { type => 'text',  line => 4, text => ', and ' },
+            { type => 'value', line => 4, name => 'b.two' },
+            { type => 'text',  line => 4, text => '!' },
+        ],
+    }, 'and in an option, whose text is kept as typed';
+    is_deeply [ map {"$_->{line} $_->{name}"} $page->nodes('value') ],
+        [ '1 a.one', '4 tenant.name', '4 b.two', '5 tenant.name', '6 c', '9 d.four' ], 'each is found where it stands on the page';
+
+    $page = page_of( '# At {{Tenant}}', 'text Hi {{Tenant}}', 'sort name' );
+    is_deeply errors_of($page), [ '2 value', '3 value' ], 'a wrong name is one error, on its line';
+    is component_of($page)->{heading}[0]{text}, 'At {{Tenant}}', '... and stays in the heading as typed';
+    is_deeply [ map { $_->{text} } @{ component_of($page)->{options} } ], [ 'Hi {{Tenant}}', 'name' ], '... and in the option';
+};
+
 done_testing;

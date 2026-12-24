@@ -4,22 +4,28 @@ use 5.42.0;
 
 package Registry::PageFormat::Component;
 
+use Registry::PageFormat::Values;
+
 # read( name => ..., rest => ..., text => ..., line => ... ) -> ( $component | undef, \@errors )
 # name is the block's name, rest what follows it on the opening line, text the
 # lines in the block, and line the line of the first of them.
 sub read ( $class, %args ) {
     my $line = $args{line} - 1;
-    my ( $heading, @options );
+    my ( $heading, @options, @errors );
     for my $written ( split /\n/, $args{text} ) {
         $line++;
         my ( $name, $value ) = split ' ', $written, 2;
+        next if !defined $name;
+        $value = trim($value);
+        my ( $parts, $wrong ) = Registry::PageFormat::Values->read( $value, $line );
+        push @errors, @$wrong;
         if ( $name eq '#' ) {
-            $heading = [ { type => 'text', line => $line, text => $value } ];
+            $heading = $parts;
             next;
         }
-        push @options, { line => $line, name => $name, text => $value, parts => [ { type => 'text', line => $line, text => $value } ] };
+        push @options, { line => $line, name => $name, text => $value, parts => $parts };
     }
-    return ( { type => 'component', line => $args{line} - 1, name => $args{name}, heading => $heading, options => \@options }, [] );
+    return ( { type => 'component', line => $args{line} - 1, name => $args{name}, heading => $heading, options => \@options }, \@errors );
 }
 
 1;
