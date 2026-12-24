@@ -179,6 +179,10 @@ Rules:
 - `key=value` is always ours. Their syntax gives `=` no meaning, so the only
   text of theirs we read differently is an unquoted word containing `=`.
 - JSON takes the same keys. A key we do not know is an error.
+- **Text is always in quotes:** a label, a placeholder, the default of a text field
+  and the button. Markdown UI lets one word go without, and then `text-input
+  First Name` is a field named First with the label Name. (My call, 2026-12-24.
+  Every example of theirs has the quotes.)
 - **A field that does not parse is an error naming its line.** Markdown UI
   silently drops it.
 - A field with no label is an error. Their short form has no place for one on
