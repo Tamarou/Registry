@@ -275,9 +275,9 @@ No such line means every stored row is up to date. A line can end with either
 mark, or both:
 
 - `(has an inline script)`: the row's text holds a script, an event attribute
-  such as `onclick`, or something else that a browser stops once the page
-  policy refuses inline scripts. It would stop working without an error on the
-  page. Before that policy deploys, carry the row over by hand: put the
+  such as `onclick`, or something else that the page policy stops. That part of
+  the page does not work now, and the page shows no error. Carry the row over by
+  hand at once: put the
   template file's current text in the row, with the tenant's own changes made
   again and no inline script.
 - `(no template file)`: `templates/` no longer has a file of that name, so
@@ -442,7 +442,9 @@ holding refuses everyone, platform admins included.
 
 The header and cookie work only on the platform's own address: a host that names
 no tenant, or names `registry`. That is a platform base domain
-(`REGISTRY_BASE_DOMAINS`), `www.` and one, or a custom domain of `registry`. On a
+(`REGISTRY_BASE_DOMAINS`), `www.` or `registry.` and one, a custom domain of
+`registry`, or a host nobody has claimed, such as the service's own address at the
+hosting provider. The table in `docs/specs/custom-domains.md` lists every case. On a
 tenant's subdomain or custom domain they are ignored, unverified domains
 included, so a script on one tenant's page cannot ask for another.
 
