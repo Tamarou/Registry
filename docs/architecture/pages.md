@@ -68,6 +68,10 @@ with a backslash: `\`.
 Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. To
 show a mark such as `*` itself, put a backslash before it: `\*`.
 
+A numbered list counts up from its first number. You can type `1.` before every
+line, or the numbers in order. For numbers that do neither, such as dates, put a
+backslash after each number, `19\. June`, and a blank line between the lines.
+
 A row of three dashes, `---`, draws a line across the page. Leave a blank line
 above it, or the text above it becomes a heading.
 
@@ -429,6 +433,30 @@ Welcome to {{tenant.nam}}!
 
 Correct the spelling. If the value is not in the page's list, write the words
 yourself. Code: `unknown_value`.
+
+**A list with other numbers than you typed**
+
+> This line would show the number 13 and not 19, because a list counts up from its first number. Write 13 if that is meant, or show the numbers as typed: put a \\ after the number in every line of the list, as in 19\\. June, and a blank line between them.
+
+<!-- error: list -->
+```markdown
+We meet on:
+
+12. June
+19. June
+```
+
+To show the dates, write them like this:
+
+```markdown
+We meet on:
+
+12\. June
+
+19\. June
+```
+
+Code: `list`.
 
 #### In links and photos
 

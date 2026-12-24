@@ -238,6 +238,11 @@ a platform web component where one fits. HTML inside a code span or code block
 is text and is fine. The browser still receives a real web component: the server
 writes the `<program-list>` tag.
 
+**A numbered list that would show other numbers than were typed is refused.**
+Markdown keeps only the first number and counts up from it, so `12. June` and
+`19. June` would show 12 and 13. The error names the first such line. The same
+number on every line, as in `1.` `1.` `1.`, and numbers in order are fine.
+
 Links and images:
 
 - A link may go to a relative address, `https`, `http`, `mailto` or `tel`.

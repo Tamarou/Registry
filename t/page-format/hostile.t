@@ -26,7 +26,7 @@ my %IS_TYPE = map { $_ => 1 } qw(
     text code code_block value softbreak linebreak thematic_break form component
 );
 my %IS_CODE = map { $_ => 1 } qw(
-    too_long too_deep html link image value unclosed form field component unsupported
+    too_long too_deep html link image list value unclosed form field component unsupported
     unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field
     unknown_component missing_component option too_many
 );
@@ -543,6 +543,8 @@ subtest 'thousands of small things' => sub {
         [ 'link definitions in quotes',        fill("> [a]: /b\n") ],
         [ 'link definitions with no link, in lists', fill( '- ' x 99 . "[a]: /b\n\n" ) ],
         [ 'link definitions shown in a block', fill( "[a]: /b\n", "```\n", "```\n" ) ],
+        [ 'items with a wrong number',         fill( "3. a\n", "1. a\n" ) ],
+        [ 'lists with a wrong number',         fill("1. a\n3. a\n\nb\n\n") ],
         [ 'links with no words',               fill('[](/x)') ],
         [ 'empty forms',                       fill("``` form all\n```\n") ],
         [ 'empty forms with unknown ids',      $numbered->("``` form locatoin%d\n```\n") ],

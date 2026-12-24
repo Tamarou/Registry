@@ -417,6 +417,50 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
     is_deeply errors("[a]\n" x 9_000 . "[b]\n\n[a]: /x\n[b]: /y"), [], 'one used after very many links is still used';
 };
 
+subtest 'a numbered list that would show other numbers' => sub {
+    my $message = sub ( $shown, $typed, $line ) {
+        return "This line would show the number $shown and not $typed, because a list counts up from its first number."
+            . " Write $shown if that is meant, or show the numbers as typed: put a \\ after the number in every line of the list, as in $line, and a blank line between them.";
+    };
+    is_deeply parse("Dates\n\n12. June\n19. June\n26. June\n")->errors,
+        [ { line => 4, code => 'list', message => $message->( 13, 19, '19\. June' ) } ], 'one error for a list, on its first wrong item';
+
+    # The advice, followed on that line alone, and on all of them.
+    my $shown = sub ($source) {
+        my $page = parse($source);
+        is_deeply $page->errors, [], 'no error: ' . shown($source);
+        return [ map { join '', map { $_->{text} // ' ' } @{ $_->{children} } } $page->nodes('paragraph') ];
+    };
+    is_deeply $shown->("12\\. June\n\n19\\. June\n\n26\\. June"), [ '12. June', '19. June', '26. June' ], 'on every line, each is shown as typed';
+    is_deeply $shown->("12\\. June\n19\\. June"), ['12. June 19. June'], '... but without blank lines they run together';
+    is_deeply $shown->("12. June\n19\\. June"), ['June 19. June'], '... and on one line alone it runs on from the item above';
+    is_deeply errors("12. June\n19\\. June\n26. June"), ['3 list'], '... and the next is then an error';
+    is_deeply $shown->("12. June\n13. June"), [ 'June', 'June' ], 'with the number that would show, the list is right';
+
+    for my $case (
+        [ "1. a\n2. b\n4. c\n7. d",         [3],      'a number left out' ],
+        [ "3. a\n2. b",                     [2],      'numbers that go down' ],
+        [ "1. a\n1. b\n2. c",               [2],      'the first number twice' ],
+        [ "1. a\n1. b\n3. c",               [2],      '... or all but the last' ],
+        [ "> 3) a\n> 5) b",                 [2],      'in a quote, with )' ],
+        [ "- 1. a\n  4. b\n- 1. c\n  2. d", [2],      'in a list' ],
+        [ "1. - 5. a\n     7. b\n3. c",     [ 2, 3 ], 'a list in another, each with its own error' ],
+        [ "1. a\n\n   more\n\n\n 5. b",     [6],      'with blank lines and paragraphs between' ],
+        [ "1.\n3. a",                       [2],      'after an item with nothing in it' ],
+        [ "1. a\n03. b",                    [2],      'with a zero before it' ],
+        [ "[a]: /x\n\n1. a\n4. [b][a]",     [4],      'below the address of a link' ],
+        )
+    {
+        my ( $source, $lines, $what ) = @$case;
+        is_deeply errors($source), [ map {"$_ list"} @$lines ], $what;
+    }
+    is_deeply errors($_), [], 'no error: ' . shown($_)
+        for "1. a\n1. b\n1. c", "0. a\n0. b", "1. a\n2. b\n3. c", "0. a\n1. b", "7) a\n8) b", "12. June", "08. a\n09. b\n10. c", "01. a\n02. b", "01. a\n1. b",
+        "1. a\n\nText\n\n3. b", "1. a\n3) b", "- a\n- b", "1. a\n   3. b", "```\n1. a\n3. b\n```", "1. a\n2. b\n\n   1. c\n   2. d\n3. e";
+    is parse("01. a")->tree->{children}[0]{start}, 1, 'a zero before a number is not shown, and is no error';
+    is parse( "1. a\n3. " . 'b' x 80 )->errors->[0]{message}, $message->( 2, 3, '3\. ' . 'b' x 56 . "\x{2026}" ), 'a long line is quoted in part';
+};
+
 subtest 'photos' => sub {
     is_deeply [ parse('![Children at the wheel](pottery-wheel)')->nodes('image') ], [ {
         type => 'image', line => 1, photo => 'pottery-wheel', title => '',
