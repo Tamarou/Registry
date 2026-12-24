@@ -116,4 +116,165 @@ subtest 'every kind' => sub {
     like page_of('file-input x X class=big')->errors->[0]{message},     qr/label, help and required/, 'or what it takes, when none is near';
 };
 
+subtest 'mistakes in a field' => sub {
+    my $many = join ' ', 1 .. 201;
+    for my $case (
+
+        # The line, what its message says, and what is still known of the field, when that is more than its label X.
+        [ 'txt-input x "X"',                             qr/"txt-input".*did you mean text-input\?/, {} ],
+        [ 'dropdown x "X"',                              qr/"dropdown".*text-input/, {} ],
+        [ 'text-input x',                                qr/label="\.\.\."/, {} ],
+        [ 'select x [a b]',                              qr/label="\.\.\."/, { choices => [ map { { value => $_, label => $_ } } qw(a b) ] } ],
+        [ 'text-input x ""',                             qr/label="\.\.\."/, {} ],
+        [ "text-input x \" \x{a0}\x{200b}\"",            qr/label="\.\.\."/, {} ],
+        [ 'text-input x lable="X"',                      qr/did you mean label\?/, {} ],
+        [ 'text-input x @names',                         qr/label.*text/, {} ],
+        [ 'text-input x "X" [a b]',                      qr/placeholder.*text/ ],
+
+        [ 'text-input x "X" required=maybe',             qr/required.*yes or no/ ],
+        [ 'text-input x "X" required=Yes',               qr/required.*yes or no/ ],
+        [ 'text-input x "X" required=[yes]',             qr/required.*yes or no/ ],
+        [ 'checkbox x "X" on',                           qr/default.*yes or no/ ],
+
+        ( map { [ "number-input x \"X\" min=$_", qr/min.*number/ ] }
+                'x', '1e999', 'inf', 'nan', '0x10', '1.', '.5', '+1', '1,000', '""', "\x{663}", '[1]' ),
+        [ 'number-input x "X" step=0',                   qr/step.*above 0/ ],
+        [ 'number-input x "X" step=0.0',                 qr/step.*above 0/ ],
+        [ 'number-input x "X" step=-1',                  qr/step.*above 0/ ],
+        [ 'text-input x "X" maxlength=0',                qr/maxlength.*whole number above 0/ ],
+        [ 'text-input x "X" maxlength=1.5',              qr/maxlength.*whole number above 0/ ],
+        [ 'text-input x "X" maxlength=-5',               qr/maxlength.*whole number above 0/ ],
+
+        [ 'number-input x "X" min=10 max=9',             qr/min.*max/, { label => 'X', min => 10, max => 9 } ],
+        [ 'number-input x "X" min=10 max=9 default=50',  qr/min.*max/, { label => 'X', min => 10, max => 9, default => 50 } ],
+        [ 'date-input x "X" min=2026-10-01 max=2026-09-30', qr/min.*max/, { label => 'X', min => '2026-10-01', max => '2026-09-30' } ],
+        [ 'number-input x "X" max=9 default=10',         qr/default.*max/, { label => 'X', max => 9, default => 10 } ],
+        [ 'number-input x "X" min=9 default=-10',        qr/default.*min/, { label => 'X', min => 9, default => -10 } ],
+        [ 'time-input x "X" 08:59 min=09:00',            qr/default.*min/, { label => 'X', min => '09:00', default => '08:59' } ],
+        [ 'slider x 1 10 1 11 label="X"',                qr/default.*max/, { label => 'X', min => 1, max => 10, step => 1, default => 11 } ],
+        [ 'slider x 1 label="X"',                        qr/max=/, { label => 'X', min => 1, step => 1 } ],
+        [ 'slider x max=5 label="X"',                    qr/min=/, { label => 'X', max => 5, step => 1 } ],
+
+        ( map { [ "date-input x \"X\" $_", qr/default.*2026-05-01/ ] }
+                qw(2026-02-30 2026-02-29 1900-02-29 2026-04-31 2026-00-10 2026-01-00 2026-13-01 0000-01-01 2026-5-1 01/05/2026 2026-05-01T09:30) ),
+        ( map { [ "time-input x \"X\" $_", qr/default.*09:30/ ] } qw(25:00 24:00 09:60 9:30 09:30:00 9am) ),
+        ( map { [ "datetime-input x \"X\" $_", qr/default.*2026-05-01T09:30/ ] } '2026-02-30T09:30', '2026-05-01T24:00', '2026-05-01', '"2026-05-01 09:30"' ),
+
+        [ 'select x label="X"',                          qr/choices.*\[red blue\]/ ],
+        [ 'select x [] label="X"',                       qr/choices.*\[red blue\]/ ],
+        [ 'select x red label="X"',                      qr/choices.*\[red blue\]/ ],
+        [ 'select x [a b a a] label="X"',                qr/"a".*twice/ ],
+        [ 'select x [a="A" b="B" a="C"] label="X"',      qr/"a".*twice/ ],
+        [ 'select x [a=""] label="X"',                   qr/choice.*words/ ],
+        [ 'select x [a ""] label="X"',                   qr/choice.*words/ ],
+        [ "select x [$many] label=\"X\"",                qr/200 choices/ ],
+        [ 'select x [a="Apple" b] Apple label="X"',      qr/"Apple" is not one of the choices/,
+            { label => 'X', default => 'Apple', choices => [ { value => 'a', label => 'Apple' }, { value => 'b', label => 'b' } ] } ],
+        [ 'select x @zones [a] label="X"',               qr/default.*one of the choices/, { label => 'X', list => 'zones' } ],
+        [ 'select-multi x [a] [a c d] label="X"',        qr/"c" is not one of the choices/,
+            { label => 'X', default => [qw(a c d)], choices => [ { value => 'a', label => 'a' } ] } ],
+        [ 'select-multi x @zones @zones label="X"',      qr/default.*choices/, { label => 'X', list => 'zones' } ],
+        [ 'select-multi x @zones [a="A"] label="X"',     qr/default.*choices/, { label => 'X', list => 'zones' } ],
+
+        [ 'text-input x "X" label="Y"',                  qr/label.*twice/ ],
+        [ 'text-input x label="X" label="Y"',            qr/label.*twice/ ],
+        [ 'text-input x required=yes "X"',               qr/"X".*before/, { label => 'X', required => 1 } ],
+        [ 'text-input x label="X" "Y"',                  qr/"Y".*before/, { label => 'X', placeholder => 'Y' } ],
+        [ 'select x label="X" [a]',                      qr/before/, { label => 'X', choices => [ { value => 'a', label => 'a' } ] } ],
+        [ 'text-input x label=X marks the spot',         qr/"marks".*quotes/, { label => 'X', placeholder => 'marks', default => 'the' } ],
+        [ 'file-input x "X" "Y" "Z"',                    qr/"Y"/ ],
+        [ 'text-input x "X" "" "" more',                 qr/"more"/, { label => 'X', placeholder => '', default => '' } ],
+
+        [ 'text-input x "{{tenant.name}}"',              qr/\{\{value\}\}/, {} ],
+        [ 'text-input x {{ tenant.name }}',              qr/\{\{value\}\}/, {} ],
+        [ 'text-input x label={{ tenant.name }}',        qr/\{\{value\}\}/, {} ],
+        [ 'text-input x "X" help="At {{a}}, {{b}}"',     qr/\{\{value\}\}/, {} ],
+        [ 'number-input x "X" min={{a}}',                qr/\{\{value\}\}/, {} ],
+        [ 'select x [a="{{b}}"] label="X"',              qr/\{\{value\}\}/, {} ],
+        [ 'select x [{{a}}] label="X"',                  qr/\{\{value\}\}/, {} ],
+        [ 'text-input x "X" class={{a}}',                qr/\{\{value\}\}/, {} ],
+
+        [ 'text-input x “X”',                            qr/straight quotes/, {} ],
+        [ 'text-input x "X',                             qr/closing straight quote/, {} ],
+        [ "text-input x label='Time zone'",              qr/double quotes/, {} ],
+        [ "text-input x label='Name'",                   qr/double quotes/, {} ],
+        [ "text-input x 'Name'",                         qr/double quotes/, {} ],
+        [ "select x ['red one' blue] label=\"X\"",       qr/double quotes/, {} ],
+        [ "select x [r='Red one'] label=\"X\"",          qr/double quotes/, {} ],
+        [ "text-input x label='a = b'",                  qr/double quotes/, {} ],
+        [ "text-input x label='say \"hi\" now'",         qr/double quotes/, {} ],
+
+        # Characters nobody can see
+        [ "text-\x{200b}input x \"X\"",                  qr/cannot be seen.*"text-input"/, {} ],
+        [ "number-input x \"X\" min=5\x{feff}",          qr/cannot be seen.*"5"/ ],
+        [ "checkbox x \"X\" yes\x{200b}",                qr/cannot be seen.*"yes"/ ],
+        [ "select x [a b] b\x{200b} label=\"X\"",        qr/cannot be seen.*"b"/, { label => 'X', default => "b\x{200b}", choices => [ map { { value => $_, label => $_ } } qw(a b) ] } ],
+        [ "text-input x la\x{200b}bel=\"X\"",            qr/cannot be seen/, {} ],
+        [ "text-input x label=\"X\"\x{200b}",            qr/cannot be seen/, {} ],
+        [ "select x \@zo\x{2060}nes label=\"X\"",        qr/cannot be seen/, {} ],
+        )
+    {
+        my ( $line, $message, $known ) = @$case;
+        my ($kind) = split ' ', $line;
+        my $page = page_of( 'text-input first "First"', $line );
+        $line = substr( $line, 0, 60 ) =~ s/(\P{ASCII})/sprintf '<%x>', ord $1/ger;
+        is_deeply errors_of($page), ['3 field'], "$line is one error";
+        like $page->errors->[0]{message}, $message, '... that says what to do';
+        ok !exists $page->errors->[0]{lost}, '... and the field is not lost';
+        is_deeply fields_of($page)->[1], { line => 3, kind => $kind, id => 'x', %{ $known // { label => 'X', $kind eq 'slider' ? ( step => 1 ) : () } } },
+            '... with what is known of it';
+    }
+
+    # A field whose id cannot be told
+    for my $case (
+        [ 'text-input',                         qr/id after its kind/ ],
+        [ 'text-input "Name"',                  qr/id after its kind/ ],
+        [ 'text-input "Full name" "e.g. Ann"',  qr/id after its kind/ ],
+        [ 'text-input label="Name"',            qr/id after its kind/ ],
+        [ 'select [a b] label="X"',             qr/id after its kind/ ],
+        [ 'text-input 1st "X"',                 qr/id after its kind/ ],
+        [ 'text-input na.me "X"',               qr/id after its kind/ ],
+        [ 'text-input name, "X"',               qr/id after its kind/ ],
+        [ "text-input na\x{ef}ve \"X\"",        qr/id after its kind/ ],
+        [ 'text-input ' . 'x' x 65 . ' "X"',    qr/id after its kind/ ],
+        [ "text-input na\x{200b}me \"X\"",      qr/cannot be seen.*"name"/ ],
+        [ "text-input \x{feff}name \"X\"",      qr/cannot be seen.*"name"/ ],
+        [ 'text-input {{id}} "X"',              qr/\{\{value\}\}/ ],
+        [ 'text-input “Name”',                  qr/straight quotes/ ],
+        [ "text-input 'Name'",                  qr/double quotes/ ],
+        )
+    {
+        my ( $line, $message ) = @$case;
+        my $page = page_of( 'text-input first "First"', $line );
+        $line = substr( $line, 0, 60 ) =~ s/(\P{ASCII})/sprintf '<%x>', ord $1/ger;
+        is_deeply errors_of($page), ['3 field'], "$line is one error";
+        like $page->errors->[0]{message}, $message, '... that says what to do';
+        is_deeply [ @{ $page->errors->[0] }{qw(lost form)} ], [qw(field a)], '... and that a field of this form is lost';
+        is_deeply [ map { $_->{id} } @{ fields_of($page) } ], ['first'], '... which is not in the form';
+    }
+    is_deeply errors_of( page_of( 'text-input ' . 'x' x 64 . ' "X"' ) ), [], 'an id may have 64 characters';
+
+    my $twice = page_of( 'text-input x "X"', 'number-input x "Y"' );
+    is_deeply errors_of($twice), ['3 field'], 'an id used twice is one error, on the second';
+    like $twice->errors->[0]{message}, qr/"x"/, '... that names it';
+    is_deeply [ map { $_->{kind} } @{ fields_of($twice) } ], ['text-input'], '... which is left out';
+
+    is_deeply errors_of( page_of('text-input x "X" min=1 required=maybe default="{ {"') ), [ '2 field', '2 field' ], 'two mistakes are two errors';
+};
+
+subtest 'what is no mistake' => sub {
+    for my $line (
+        q(text-input x "Parent's name"),
+        q(text-input x Parent's),
+        q(text-input x "'90s music" help="Say 'rock' or 'pop'"),
+        qq(text-input x "Family \x{1f468}\x{200d}\x{1f469}\x{200d}\x{1f467}"),
+        'select x [a="Same" b="Same"] label="X"',
+        'number-input x "X" "" 5',
+        'text-input x "{ not a value }"',
+        )
+    {
+        is_deeply errors_of( page_of($line) ), [], $line =~ s/(\P{ASCII})/sprintf '<%x>', ord $1/ger;
+    }
+};
+
 done_testing;
