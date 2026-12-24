@@ -10,6 +10,7 @@ use Registry::PageFormat::Component;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
 use Registry::PageFormat::Kinds qw(cut);
+use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
 # The types that have children.
@@ -39,6 +40,9 @@ my %FIELDS = (
     image => sub ($from) { return ( photo => $from->get_url, title => $from->get_title ) },
 );
 
+# The types that end a line inside a paragraph or heading.
+my $BREAK = qr/\A(?:soft|line)break\z/;
+
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
 
@@ -65,19 +69,24 @@ my sub _html_errors ( $html, $line, $reported ) {
 
 # CommonMark loses count of lines inside a paragraph or heading, so parse counts
 # the breaks. When the block covers more lines than its breaks explain, the
-# line of a node or error in it cannot be known: it gets the block's first and last.
-my sub _give_range ( $block, $reached, @inside ) {
+# line of a node or error in it cannot be known: it gets the block's first and
+# last. This gives that last line, or nothing when each line can be known.
+my sub _last_of_range ($block) {
     my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
+    return if $last <= $first;
+    my $explained = $first;
 
     # A heading over more than one line is an underlined one. CommonMark ends it
     # on the line after its underline, which parse makes sure there is.
-    if ( $block->get_type_string eq 'heading' && $last > $first ) {
+    if ( $block->get_type_string eq 'heading' ) {
         $last--;
-        $reached++;
+        $explained++;
     }
-    return if $last <= $reached;
-    @$_{qw(line to)} = ( $first, $last ) for @inside;
-    return;
+    my $walk = $block->iterator;
+    while ( my ( $event, $part ) = $walk->next ) {
+        $explained++ if $part->get_type_string =~ $BREAK;
+    }
+    return $last > $explained ? $last : undef;
 }
 
 # Whether a code block was made by indenting it, which CommonMark does not say.
@@ -161,32 +170,33 @@ sub parse ( $class, $source ) {
     # closing one. A line break pasted from Word can arrive as the first.
     $source =~ tr/\x0b\x0c/ /;
 
-    return Registry::PageFormat::Document->new(
-        tree   => { type => 'document', line => 1, children => [] },
-        errors => [ {
+    my $mistakes = Registry::PageFormat::Mistakes->new;
+    if ( length $source > $MAX_LENGTH ) {
+        $mistakes->add( {
             line    => 1,
             code    => 'too_long',
             message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.',
-        } ],
-    ) if length $source > $MAX_LENGTH;
+        } );
+        return Registry::PageFormat::Document->new( tree => { type => 'document', line => 1, children => [] }, mistakes => $mistakes );
+    }
 
     my @lines = split /\n/, $source;
 
-    my ( $tree, @open, @errors );
+    my ( $tree, @open );
     my %form_ids;     # the ids of the forms so far
     my %reported;     # the HTML elements reported so far
     my $line;         # inside a paragraph or heading, the line reached so far
-    my @inside;       # and the nodes and errors in it
+    my $to;           # and its last, when the line reached is only known to be up to there
     my $text = '';    # text not yet looked through for values
     my $level = 0;    # how many levels are open, in the tree or left out of it
     my $was_too_deep;
 
     my $refuse = sub (@wrong) {
-        push @errors, @wrong;
-        push @inside, @wrong if defined $line;
+        if ( defined $to ) { $_->{to} = $to for @wrong }
+        $mistakes->add(@wrong);
     };
 
-    # The blank line at the end is for _give_range.
+    # The blank line at the end is for _last_of_range.
     my $walk = CommonMark->parse_document("$source\n\n")->iterator;
     while ( my ( $event, $from ) = $walk->next ) {
         my $type = $from->get_type_string;
@@ -198,8 +208,8 @@ sub parse ( $class, $source ) {
         }
         if ( length $text ) {
             my ( $parts, $wrong ) = Registry::PageFormat::Values->read( $text, $line );
+            if ( defined $to ) { $_->{to} = $to for @$parts }
             push @{ $open[-1]{children} }, @$parts;
-            push @inside, @$parts;
             $refuse->(@$wrong);
 
             # A link or photo that CommonMark could not read comes back as text.
@@ -217,14 +227,14 @@ sub parse ( $class, $source ) {
         $level++ if $IS_LEVEL{$type} && $event == EVENT_ENTER;
         my $is_too_deep = $level > $MAX_LEVELS;
         $level-- if $IS_LEVEL{$type} && $event == EVENT_EXIT;
-        my $is_break = $type eq 'softbreak' || $type eq 'linebreak';
+        my $ends_line = $type =~ $BREAK && !defined $to;
         if ($is_too_deep) {
             $refuse->( {
                 line    => $line // $from->get_start_line,
                 code    => 'too_deep',
                 message => 'Too many quotes, lists, links, photos or pieces of emphasis stand inside each other here: use 20 levels at most.',
             } ) if !$was_too_deep++;
-            $line++ if $is_break && defined $line;
+            $line++ if $ends_line;
             next;
         }
 
@@ -248,15 +258,12 @@ sub parse ( $class, $source ) {
                         . ' and the name of one of your photos in small letters, digits and single hyphens.',
                 } );
             }
-            if ($has_lines_of_text) {
-                _give_range( $from, $line, @inside );
-                undef $line;
-                @inside = ();
-            }
+            undef $line if $has_lines_of_text;
+            undef $to   if $has_lines_of_text;
             next;
         }
 
-        $line = $from->get_start_line if $has_lines_of_text;
+        ( $line, $to ) = ( $from->get_start_line, _last_of_range($from) ) if $has_lines_of_text;
         my $at = $line // $from->get_start_line;
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
@@ -289,13 +296,13 @@ sub parse ( $class, $source ) {
                 next;
             }
             if ( defined $name && $name ne 'markdown-ui-widget' ) {
-                my ( $component, $wrong ) = Registry::PageFormat::Component->read(
-                    name => $name,
-                    rest => $rest // '',
-                    text => $from->get_literal,
-                    line => $at + 1,
+                my $component = Registry::PageFormat::Component->read(
+                    name     => $name,
+                    rest     => $rest // '',
+                    text     => $from->get_literal,
+                    line     => $at + 1,
+                    mistakes => $mistakes,
                 );
-                $refuse->(@$wrong);
                 push @{ $open[-1]{children} }, $component // ();
                 next;
             }
@@ -308,9 +315,8 @@ sub parse ( $class, $source ) {
             next;
         }
 
-        my $node = { type => $type, line => $at, $fields->($from) };
+        my $node = { type => $type, line => $at, ( defined $to && !$has_lines_of_text ? ( to => $to ) : () ), $fields->($from) };
         push @{ $open[-1]{children} }, $node if @open;
-        push @inside, $node if defined $line && !$has_lines_of_text;
         $refuse->( { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' } )
             if ( $node->{title} // '' ) =~ /\{\{/;
         if ( $HOLDS_OTHERS{$type} ) {
@@ -318,10 +324,10 @@ sub parse ( $class, $source ) {
             $tree //= $node;
             push @open, $node;
         }
-        $line++ if $is_break;
+        $line++ if $ends_line;
     }
 
-    return Registry::PageFormat::Document->new( tree => $tree, errors => \@errors );
+    return Registry::PageFormat::Document->new( tree => $tree, mistakes => $mistakes );
 }
 
 1;

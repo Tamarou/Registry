@@ -334,6 +334,10 @@ subtest 'long lines and many lines' => sub {
         ok @messages > 0, substr( $line, 0, 20 ) =~ s/\n/, /gr . ' is an error';
         unlike "@messages", qr/[a-j]{61}/, '... that quotes 60 characters at most';
     }
+    my $many = page_of( ('-') x 51_000 )->errors;
+    is_deeply [ map {"$_->{line} $_->{code}"} @$many ], [ ( map {"$_ component"} 2 .. 101 ), '102 too_many' ], 'of 51,000 mistakes the first 100 are told';
+    like $many->[-1]{message}, qr/ 50900 more mistakes /, '... and the others are counted';
+
     unlike parse("``` $long $long\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, 'and so on the opening line';
     unlike parse("``` $long\x{200b}\n```\n")->errors->[0]{message}, qr/[a-j]{61}/, '... and for its name';
 
@@ -346,7 +350,7 @@ subtest 'long lines and many lines' => sub {
         $slowest = $time if $time > $slowest;
         cmp_ok $time, '<', 3, "$what is read in time";
         my $size = length join '', map { $_->{message} } @{ $page->errors };
-        cmp_ok $size, '<', 60 * 102_400, '... with short messages';
+        cmp_ok $size, '<', 50_000, '... with short messages';
     };
     for my $piece ( ' ', "\x{2019} ", 'a', 'a ', '#', '# ', '=', ':', 'a:', '"', '\\"', '\\', "\x{201c}", "\x{2018}", '_', '{{', '{{a}}', '{{A}}', "\x{200b}", "\x{200b} " ) {
         my $shown = $piece =~ s/\P{ASCII}/?/gr;

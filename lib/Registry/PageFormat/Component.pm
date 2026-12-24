@@ -107,20 +107,24 @@ my sub read_option ( $written, $has_heading ) {
     return ( $name, $value );
 }
 
-# read( name => ..., rest => ..., text => ..., line => ... ) -> ( $component | undef, \@errors )
+# read( name => ..., rest => ..., text => ..., line => ..., mistakes => ... ) -> $component | undef
 # name is the block's name, rest what follows it on the opening line, text the
-# lines in the block, and line the line of the first of them.
+# lines in the block, and line the line of the first of them. Each error goes
+# into mistakes, because a block may have as many as the page has lines.
 sub read ( $class, %args ) {
-    my $line = $args{line} - 1;
-    return ( undef, [ { line => $line, code => 'component', message => wrong_word( $args{name}, $MESSAGE{name} ), lost => 'component' } ] )
-        if $args{name} !~ $NAME;
+    my $line     = $args{line} - 1;
+    my $mistakes = $args{mistakes};
+    my $refuse   = sub ( $message, @lost ) { $mistakes->add( { line => $line, code => 'component', message => $message, @lost } ) };
+    if ( $args{name} !~ $NAME ) {
+        $refuse->( wrong_word( $args{name}, $MESSAGE{name} ), lost => 'component' );
+        return undef;
+    }
 
     my %component = ( type => 'component', line => $line, name => $args{name}, heading => undef, options => [] );
-    my ( @errors, %is_there );
-    my $refuse = sub ($message) { push @errors, { line => $line, code => 'component', message => $message } };
+    my %is_there;
     my $cut_up = sub ($text) {
         my ( $parts, $wrong ) = Registry::PageFormat::Values->read( $text, $line );
-        push @errors, @$wrong;
+        $mistakes->add(@$wrong);
         return $parts;
     };
 
@@ -152,7 +156,7 @@ sub read ( $class, %args ) {
         next if !defined $name || $is_there{$name} > 1;
         push @{ $component{options} }, { line => $line, name => $name, text => $value, parts => $cut_up->($value) };
     }
-    return ( \%component, \@errors );
+    return \%component;
 }
 
 1;

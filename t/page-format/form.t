@@ -395,7 +395,7 @@ subtest 'long lines' => sub {
         my $from = clock();
         my $page = page_of( ($line) x 5_000 );
         cmp_ok clock() - $from, '<', 5, "5,000 lines of $line are read in time";
-        cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 5_000 * 500, '... with messages of a few words each';
+        cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 50_000, '... with messages of a few words each';
     }
 };
 

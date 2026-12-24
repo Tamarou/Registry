@@ -419,6 +419,34 @@ subtest 'a page of nothing but mistakes' => sub {
     is_deeply [ @{ $errors->[100] }{qw(line code)} ], [ 201, 'too_many' ], '... which has the line of the first left out';
     is_deeply [ map { $_->{code} } @{ check( "{{x}}\n\n" x 100, {} ) } ], [ ('unknown_value') x 100 ], 'exactly 100 are all told';
     is scalar @{ check( "{{x}}\n\n" x 101, {} ) }, 101, 'and 101 give one that says there are more';
+
+    my $more = sub ( $source, $contract ) {
+        my $errors = check( $source, $contract );
+        is_deeply [ grep { $errors->[$_]{code} eq 'too_many' } keys @$errors ], [100], 'only the last says that there are more';
+        return $errors->[-1]{message} =~ /has ([0-9]+) more/ ? $1 : undef;
+    };
+    is $more->( "<b>\n\n{{x}}\n\n" x 75, {} ), 50, '... and how many, whoever found them';
+    is $more->( "<b>\n\n{{x}}\n\n" x 1_000, {} ), 1_900, '... also when the page alone has too many';
+    is $more->( "{{x}}\n\n" x 500 . "<b>\n\n" x 300, {} ), 700, '... which stand after those told';
+
+    my %needs = map { +"n$_" => { required => 1 } } 1 .. 3_000;
+    is $more->( join( '', map {"``` form f$_\ntext-input n1 \"A\"\ntext-input nn2 \"A\"\ntext-input q \"A\"\n```\n"} 1 .. 4 ), { forms => { map { +"f$_" => { fields => \%needs } } 1 .. 4 } } ),
+        4 * ( 2_998 + 2 ) - 100, '... with the names that are missing, but not one typed wrongly';
+
+    # What is left out still counts for what is missing.
+    my $many = "<b>\n\n" x 150;
+    my %all  = ( forms => { a => { required => 1, fields => { x => { required => 1 } } } }, components => { b => { required => 1, options => { c => { required => 1 } } } } );
+    my $form = "``` form a\ntext-input x \"X\"\n```\n";
+    for my $case (
+        [ 'a form never closed',                "``` form a\n" ],
+        [ 'an option that cannot be read',      "$form``` b\n- c\n```\n" ],
+        [ 'a field that cannot be read',        "``` form a\ntext-input\n```\n``` b\nc 1\n```\n" ],
+        )
+    {
+        my ( $what, $end ) = @$case;
+        my $errors = check( $many . $end, \%all );
+        is_deeply [ $errors->[0]{code}, $errors->[-1]{message} =~ /([0-9]+) more/ ], [ 'html', 51 ], "$what past the 100th mistake is one more, and nothing is missing";
+    }
     is_deeply [ map {"$_->{line} $_->{code}"} ( @{ check( "``` form a\n```\n\n" x 60, { forms => { a => { fields => { map { $_ => { required => 1 } } qw(x y) } } } } ) } )[ 0, 1, 2, 3 ] ],
         [ '1 missing_field', '1 missing_field', '4 form', '4 missing_field' ], 'the document\'s own come first on a line';
 };

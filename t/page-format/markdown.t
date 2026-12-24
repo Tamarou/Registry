@@ -387,6 +387,19 @@ subtest 'limits' => sub {
     is_deeply errors("x\n\n$deep> a\n\n<b>\n\n$deep> a"), [ '3 too_deep', '5 html' ], 'two places too deep are one error, at the first';
 };
 
+subtest 'more mistakes than are told' => sub {
+    is_deeply errors( "{{A}}\n\n" x 100 ), [ map { 2 * $_ + 1 . ' value' } 0 .. 99 ], '100 are all told';
+    is_deeply errors( "{{A}}\n\n" x 101 ), [ ( map { 2 * $_ + 1 . ' value' } 0 .. 99 ), '201 too_many' ], 'one more is told of on its line';
+    my $last = sub ($source) { return parse($source)->errors->[-1]{message} };
+    like $last->( "{{A}}\n\n" x 101 ), qr/ has 1 more mistake than the 100 /,      '... as one';
+    like $last->( "{{A}}\n\n" x 950 ), qr/ has 850 more mistakes than the 100 /, '... and many are counted';
+
+    # A refused link is found after what is in it, and stands before it.
+    my $source = "[a\n{{A}}](javascript:x)\n" x 1_000;
+    is_deeply errors($source), [ ( map { ( 2 * $_ + 1 . ' link', 2 * $_ + 2 . ' value' ) } 0 .. 49 ), '101 too_many' ], 'the first in line order are told, not the first found';
+    is_deeply errors( "`a\nb` " . '{{A}} ' x 101 ), [ ('1-2 value') x 100, '1-2 too_many' ], 'the last has a range too when its line is not known';
+};
+
 subtest 'errors name their line' => sub {
     is_deeply errors(<<~'PAGE'), [ '3 value', '9 html', '14 value' ], 'on lines 3, 9 and 14, in a quote, a list and text';
         # Pottery
