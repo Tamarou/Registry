@@ -10,7 +10,7 @@ use Exporter               qw(import);
 use Registry::PageFormat::Kinds qw(%TYPES $HIDDEN);
 use Registry::PageFormat::Line;
 
-our @EXPORT_OK = qw(read_json part_for);
+our @EXPORT_OK = qw(read_json part_for written_out);
 
 # What to say of JSON that cannot be read, by what the module says of it. That
 # is matched without the piece of the page that the module puts at its end.
@@ -36,7 +36,7 @@ my @CHARACTERS = (
 my $MOST_MOVED = 30;
 
 # A number as the short form would have it: 1e3 written out, and others as they are.
-my sub written_out ($number) {
+sub written_out ($number) {
     my ( $sign, $whole, $part, $moved ) = $number =~ /\A(-?)([0-9]+)(?:\.([0-9]+))?[eE]([-+]?[0-9]+)\z/ or return $number;
     return $number if abs $moved > $MOST_MOVED;
     my $digits = $whole . ( $part // '' );

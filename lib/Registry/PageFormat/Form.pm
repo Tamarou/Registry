@@ -6,7 +6,7 @@ package Registry::PageFormat::Form;
 
 use List::Util qw(any first);
 use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key twice);
-use Registry::PageFormat::Json qw(read_json part_for);
+use Registry::PageFormat::Json qw(read_json part_for written_out);
 use Registry::PageFormat::Line;
 use Registry::PageFormat::Nearest;
 use Registry::PageFormat::Slips qw(as_written words_in);
@@ -178,6 +178,11 @@ my sub read_value ( $key, $type, $part, $field ) {
     my ($before_comma) = ( $text // '' ) =~ /\A(.+),\z/;
     return ( undef, qq(Put a space and no comma after "@{[ cut($before_comma) ]}".) )
         if defined $before_comma && !$field->{is_json} && $TYPES{$type}{is} && $TYPES{$type}{is}->($before_comma);
+
+    # 1e3, which JSON takes as a number only without quotes
+    my $number = written_out( $text // '' );
+    return ( undef, "Write the $key of this field as $number: a number is written out, with no e in it." )
+        if $TYPES{$type}{is_number} && $TYPES{$type}{is}->($number);
     return ( undef, wrong_word( $text // '', wrong_type( $key, $type, $field->{is_json} ) ) );
 }
 
