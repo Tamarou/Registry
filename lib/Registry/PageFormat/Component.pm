@@ -11,12 +11,14 @@ my $NAME        = qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/;
 my $OPTION_NAME = qr/\A[a-z][a-z0-9-]*\z/;
 
 my %MESSAGE = (
-    name => 'The name of a platform web component holds only small letters, digits and single hyphens, and starts with a letter, as in program-list:'
+    name => 'The name of a platform web component holds only small letters, digits and single hyphens, with no spaces, and starts with a letter, as in program-list:'
         . ' write it that way, or take it out to show this block as it is typed.',
-    opening => 'Only its name stands on the opening line of a platform web component: put a heading and each option on lines of their own below it.',
+    opening => 'Only its name stands on the opening line of a platform web component: a name has no spaces, as in program-list,'
+        . ' and a heading and each option go on lines of their own below it.',
     heading => 'Write a heading as one #, a space and its words, as in "# Open for registration".',
     second  => 'A platform web component has one heading: take this one out.',
-    option  => 'Start this line with the name of an option in small letters, digits and hyphens, starting with a letter, then a space and its value, as in "location main-studio".',
+    option  => 'Start this line with the name of an option in small letters, digits and hyphens, starting with a letter, then a space and its value,'
+        . ' as in "location main-studio", or with # and a space if it is the heading.',
 );
 
 # The words of a line that starts with #, or undef and a message.
@@ -26,22 +28,56 @@ my sub read_heading ($written) {
     return ( undef, $MESSAGE{heading} );
 }
 
+# Text in straight quotes.
+my sub quoted ($text) { return '"' . $text =~ s/(["\\])/\\$1/gr . '"' }
+
+# The value of an option, how a message shows it, and whether curly quotes stand
+# around it. Straight ones around all of it are not part of it, and inside them
+# \" is a quotation mark, as in forms.
+my sub read_value ($typed) {
+    if ( $typed =~ /\A"([^"\\]*+(?:\\.[^"\\]*+)*+)"\z/ ) {
+        my $inside = $1;
+        return ( $inside =~ s/\\(["\\])/$1/gr, $typed );
+    }
+
+    # One of the two may be straight, but not both. An apostrophe, as in the
+    # '90s, curls the other way from a single one that opens.
+    my ($inside) = $typed =~ /\A(?!".*"\z)["\x{201c}-\x{201f}]([^"\x{201c}-\x{201f}]*+)["\x{201c}-\x{201f}]\z/;
+    ($inside) = $typed =~ /\A[\x{2018}\x{201a}\x{201b}]([^\x{2018}-\x{201b}]*+)\x{2019}\z/ if !defined $inside;
+    return defined $inside ? ( $inside, quoted($inside), 1 ) : ( $typed, $typed );
+}
+
 # The name and value of an option, and a message when it is written wrongly.
 # The name is undef when it cannot be told.
 my sub read_option ($written) {
+    my ( $typed, $rest ) = $written =~ /\A([^\s:=]*+)(.*)\z/;
 
-    # location: main-studio and location = main-studio are slips. Taken as they
-    # stand, the second would give a value that starts with =.
-    my ( $typed, $sign, $value ) = $written =~ /\A([^\s:=]*+)\s*+([:=]*+)\s*+(.*)\z/;
-    $value = '' if $value !~ $SEEN;
+    # location: main-studio, location=main-studio and location = main-studio are
+    # slips. Any other sign belongs to the value, as in text :) does.
+    my ( $before, $sign, $after ) = $rest =~ /\A(\s*+)([:=]*+)(.*)\z/;
+    ( $sign, $after ) = ( '', $sign . $after ) if $before ne '' && "$sign$after" !~ /\A[:=](?:\s|\z)/;
+    my ( $value, $shown, $is_curly ) = read_value( trim($after) );
 
-    # Capitals, underscores and what cannot be seen leave no doubt which name is meant.
+    # Capitals, underscores and what cannot be seen leave no doubt which name is
+    # meant. What stands before :// is no name: that is an address.
     my $name = lc( $typed =~ s/$HIDDEN//gr ) =~ tr/_/-/r;
-    return ( undef, '', wrong_word( $typed, $MESSAGE{option} ) ) if $name !~ $OPTION_NAME;
-    return ( $name, '', 'Write a space and a value after "' . cut($name) . '", as in "location main-studio".' ) if $value eq '';
-    return ( $name, $value ) if $name eq $typed && $sign eq '';
-    return ( $name, $value, wrong_word( $typed,
-        'Write an option as its name in small letters, digits and hyphens, then a space and its value, as in "' . cut("$name $value") . '".' ) );
+    return ( undef, '', wrong_word( $typed, $MESSAGE{option} ) ) if $name !~ $OPTION_NAME || $rest =~ m{\A://};
+
+    my $is_empty = $value !~ $SEEN;
+    $value = '' if $is_empty;
+    my $option = cut( $is_empty ? $name : "$name $shown" );
+    my $keep   = $sign eq '' ? '' : ', or put the value in quotes if the ' . cut($sign) . ' is part of it';
+
+    if ( $sign eq '' && $typed ne $name && lc $typed eq $name ) {
+        $option .= ', a space and its value' if $is_empty;
+        return ( $name, $value, "Write $option if this is an option, or # " . cut($written) . ' if it is the heading.' );
+    }
+    return ( $name, $value, wrong_word( $typed, qq(Write a space and a value after "$option", as in "location main-studio"$keep.) ) ) if $is_empty;
+    return ( $name, $value, wrong_word( $typed, "An option is its name in small letters, digits and hyphens, then a space and its value: write $option$keep." ) )
+        if $sign ne '' || $name ne $typed;
+    return ( $name, $value, "Use straight quotes in place of curly ones, as in $option, or none: to show them, put them inside straight quotes." )
+        if $is_curly;
+    return ( $name, $value );
 }
 
 # read( name => ..., rest => ..., text => ..., line => ... ) -> ( $component | undef, \@errors )

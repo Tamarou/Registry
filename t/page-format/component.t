@@ -115,6 +115,76 @@ subtest 'values' => sub {
     is_deeply [ map { $_->{text} } @{ component_of($page)->{options} } ], [ 'Hi {{Tenant}}', 'name' ], '... and in the option';
 };
 
+# Each line gives an option called text with no error, and this value.
+subtest 'signs and quotes that belong to a value' => sub {
+    for my $case (
+        [ 'text :)',                    ':)' ],
+        [ 'text :smile:',               ':smile:' ],
+        [ 'text === Hi ===',            '=== Hi ===' ],
+        [ 'text :main-studio',          ':main-studio' ],
+        [ 'text a = b: c',              'a = b: c' ],
+        [ 'text "main-studio"',         'main-studio' ],
+        [ 'text "= x"',                 '= x' ],
+        [ 'text ": x"',                 ': x' ],
+        [ 'text "  a  b "',             '  a  b ' ],
+        [ 'text "\"Hi\""',              '"Hi"' ],
+        [ 'text "a\\\\b"',              'a\\b' ],
+        [ 'text "Hi" and "Bye"',        '"Hi" and "Bye"' ],
+        [ 'text ""Hi""',                '""Hi""' ],
+        [ 'text a \"b\"',               'a \"b\"' ],
+        [ 'text "Hi',                   '"Hi' ],
+        [ 'text "Hi\"',                 '"Hi\"' ],
+        [ 'text 6"',                    '6"' ],
+        [ "text \x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}", "\x{201c}Hi\x{201d} and \x{201c}Bye\x{201d}" ],
+        [ "text \"\x{201c}Hi\x{201d}\"", "\x{201c}Hi\x{201d}" ],
+        [ "text \x{2019}90s music",     "\x{2019}90s music" ],
+        )
+    {
+        my ( $line, $value ) = @$case;
+        my $shown = $line =~ s/\P{ASCII}/?/gr;
+        my $page  = page_of($line);
+        is_deeply errors_of($page), [], "$shown is no mistake";
+        is component_of($page)->{options}[0]{text}, $value, '... and gives its value';
+    }
+    is_deeply component_of( page_of('text "Hi {{a}}"') )->{options}[0]{parts},
+        [ { type => 'text', line => 2, text => 'Hi ' }, { type => 'value', line => 2, name => 'a' } ], 'a value may stand in quotes';
+    is component_of( page_of('# "Hi"') )->{heading}[0]{text}, '"Hi"', 'a heading keeps its quotes';
+};
+
+# The whole of what is offered, so that a person who copies it gets no error.
+subtest 'what a message offers' => sub {
+    my $message = sub ($line) {
+        my $page = page_of($line);
+        is_deeply errors_of($page), ['2 component'], ( $line =~ s/\P{ASCII}/?/gr ) . ' is one error';
+        return $page->errors->[0]{message};
+    };
+    like $message->('location: main-studio'), qr/in quotes if the : is part of it/, '... that says how to keep a colon';
+    like $message->('location = main-studio'), qr/in quotes if the = is part of it/, '... or an equals sign';
+    like $message->('separator ='),            qr/in quotes if the = is part of it/, '... or one with nothing after it';
+    like $message->('location="main-studio"'), qr/write location "main-studio",/,    '... with the quotes as typed';
+    unlike $message->('max_days 5'),           qr/in quotes/, '... that says nothing of a sign when there is none';
+
+    for my $heading ( 'Open for registration', 'Welcome' ) {
+        like $message->($heading), qr/\Q# $heading\E if /, '... that offers the heading';
+    }
+    like $message->('Open for registration'), qr/write open for registration if /i, '... and the option';
+    unlike $message->('Max_days 5'), qr/# Max/, '... that offers no heading when more than capitals is wrong';
+    unlike $message->('https://example.com/x'), qr{https //}, '... that does not take an address apart';
+
+    for my $quoted ( "\x{201c}main-studio\x{201d}", "\x{201d}main-studio\x{201d}", "\x{201c}main-studio\"", "\"main-studio\x{201d}", "\x{2018}main-studio\x{2019}" ) {
+        my $curly = $message->("location $quoted");
+        like $curly, qr/straight quotes.*location "main-studio", or none/, '... that offers straight quotes, or none';
+        like $curly, qr/show them.*inside straight quotes/, '... and says how to show curly ones';
+        is component_of( page_of("location $quoted") )->{options}[0]{text}, 'main-studio', '... while the option is read';
+    }
+    like $message->("location: \x{201c}main-studio\x{201d}"), qr/write location "main-studio",/, '... whose offer has no curly quotes';
+    like $message->("text \x{2018}Say \"hi\"\x{2019}"), qr/text "Say \\"hi\\"",/, '... whose offer marks the quotes inside';
+
+    for my $name ( 'program list', 'Program list' ) {
+        like parse("``` $name\n```\n")->errors->[0]{message}, qr/no spaces.*as in program-list/, "$name is told that a name has no spaces";
+    }
+};
+
 subtest 'mistakes' => sub {
     my $name_it = qr/small letters, digits and hyphens/;
     for my $case (
@@ -132,16 +202,22 @@ subtest 'mistakes' => sub {
         [ "location \x{200b}",           qr/after "location"/,                    'location ' ],
         [ 'location:',                   qr/after "location"/,                    'location ' ],
         [ 'location=',                   qr/after "location"/,                    'location ' ],
-        [ 'location: main-studio',       qr/as in "location main-studio"/,        'location main-studio' ],
-        [ 'location=main-studio',        qr/as in "location main-studio"/,        'location main-studio' ],
-        [ 'location = main-studio',      qr/as in "location main-studio"/,        'location main-studio' ],
-        [ 'location :main-studio',       qr/as in "location main-studio"/,        'location main-studio' ],
-        [ 'Location main-studio',        qr/as in "location main-studio"/,        'location main-studio' ],
-        [ 'max_days 5',                  qr/as in "max-days 5"/,                  'max-days 5' ],
+        [ 'location: main-studio',       qr/write location main-studio, or/,        'location main-studio' ],
+        [ 'location=main-studio',        qr/write location main-studio, or/,        'location main-studio' ],
+        [ 'location = main-studio',      qr/write location main-studio, or/,        'location main-studio' ],
+        [ 'Location main-studio',        qr/write location main-studio/i,         'location main-studio' ],
+        [ 'max_days 5',                  qr/write max-days 5\./,                 'max-days 5' ],
         [ "loca\x{ad}tion main-studio",  qr/cannot be seen: delete "location"/,   'location main-studio' ],
         [ '- location main-studio',      $name_it ],
         [ '"location" main-studio',      $name_it ],
         [ '2nd main-studio',             $name_it ],
+        [ 'https://example.com/x',       $name_it ],
+        [ "2nd\x{200b} main-studio",     qr/cannot be seen: delete "2nd"/ ],
+        [ "\x{200b}# Again",             qr/cannot be seen: delete "#"/ ],
+        [ 'location =',                  qr/after "location"/,                    'location ' ],
+        [ 'location ""',                 qr/after "location"/,                    'location ' ],
+        [ 'location " "',                qr/after "location"/,                    'location ' ],
+        [ "location \x{201c}\x{201d}",   qr/after "location"/,                    'location ' ],
         [ '= main-studio',               $name_it ],
         [ "caf\x{e9} main-studio",       $name_it ],
         [ '{{tenant.name}} main-studio', $name_it ],
@@ -184,7 +260,7 @@ subtest 'mistakes' => sub {
 # its length, not with its square.
 subtest 'long lines and many lines' => sub {
     my $long = 'abcdefghij' x 20;
-    for my $line ( "sort a\nsort $long\n$long a\n$long a", "$long=a", "$long: $long", "Sort $long", $long, "$long\x{200b} a", "text {{$long A}}", "# {{$long A}}" ) {
+    for my $line ( "sort a\nsort $long\n$long a\n$long a", "$long=a", "$long: $long", "Sort $long", $long, "$long\x{200b} a", "text {{$long A}}", "$long \x{201c}$long\x{201d}", ucfirst($long), ucfirst("$long $long"), "# {{$long A}}" ) {
         my @messages = map { $_->{message} } @{ page_of($line)->errors };
         ok @messages > 0, substr( $line, 0, 20 ) =~ s/\n/, /gr . ' is an error';
         unlike "@messages", qr/[a-j]{61}/, '... that quotes 60 characters at most';
@@ -203,11 +279,14 @@ subtest 'long lines and many lines' => sub {
         my $size = length join '', map { $_->{message} } @{ $page->errors };
         cmp_ok $size, '<', 60 * 102_400, '... with short messages';
     };
-    for my $piece ( ' ', "\x{2019} ", 'a', 'a ', '#', '# ', '=', ':', 'a:', '_', '{{', '{{a}}', '{{A}}', "\x{200b}", "\x{200b} " ) {
+    for my $piece ( ' ', "\x{2019} ", 'a', 'a ', '#', '# ', '=', ':', 'a:', '"', '\\"', '\\', "\x{201c}", "\x{2018}", '_', '{{', '{{a}}', '{{A}}', "\x{200b}", "\x{200b} " ) {
         my $shown = $piece =~ s/\P{ASCII}/?/gr;
         my $fill  = $piece x ( 100_000 / length $piece );
         $read_in_time->( "a line of '$shown'",     "``` a\n${fill}x\n```\n" );
         $read_in_time->( "a value of '$shown'",    "``` a\ntext x${fill}x\n```\n" );
+        $read_in_time->( "a quoted '$shown'",      qq(``` a\ntext "$fill"\n```\n) );
+        $read_in_time->( "a curly '$shown'",       "``` a\ntext \x{201c}$fill\x{201d}\n```\n" );
+        $read_in_time->( "a sign and '$shown'",    "``` a\ntext =$fill\n```\n" );
         $read_in_time->( "a heading of '$shown'",  "``` a\n# x${fill}x\n```\n" );
         $read_in_time->( "a name of '$shown'",     "``` a$fill\n```\n" );
         $read_in_time->( "what follows as '$shown'", "``` a x$fill\n```\n" );
