@@ -81,6 +81,8 @@ font-src 'self'
 handlers (`hx-on:*` attributes and inline JavaScript). See "Alternatives
 Considered" for the nonce-based approach that would eliminate this requirement.
 
+(No longer so: see "Amendment, 2026-12-23" at the end.)
+
 ### Rate Limiting
 
 `Registry::Middleware::RateLimit` implements a fixed-window counter per client
@@ -201,3 +203,46 @@ scripts. The scope of that change is non-trivial and the risk of missing a
 script tag is high. Given that this is a pre-alpha application with no users,
 the pragmatic approach is to accept `unsafe-inline` now and track nonce
 migration as a future task.
+
+(No nonce is needed any more: see "Amendment, 2026-12-23" below.)
+
+---
+
+## Amendment, 2026-12-23
+
+Every script now comes from a file: under `public/js/`, or Stripe's from
+`js.stripe.com`. No template holds an inline script, an event attribute, a
+`javascript:` address or an `hx-on`. So `'unsafe-inline'` is gone from
+`script-src`, and no nonce is needed: there is no inline script to give one to.
+
+The policy is still built once at startup. It is now:
+
+```
+default-src 'self';
+script-src 'self' js.stripe.com;
+style-src 'self' 'unsafe-inline' fonts.googleapis.com;
+connect-src 'self' api.stripe.com;
+frame-src js.stripe.com;
+img-src 'self' data:;
+font-src 'self' fonts.googleapis.com fonts.gstatic.com;
+object-src 'none';
+base-uri 'none'
+```
+
+When a static address is set, it is added to `default-src`, `script-src`,
+`style-src`, `img-src` and `font-src`. Styles keep `'unsafe-inline'`: the
+templates use many.
+
+What changes in the consequences:
+
+- The limitation about `unsafe-inline` weakening `script-src` no longer holds.
+  A script or event attribute that gets into a page as text does not run, on a
+  full load or in a fragment HTMX swaps in. `object-src` closes plugin content,
+  and `base-uri` stops a page from moving where its script addresses point.
+- A template that holds an inline script does not work, in a file or in a
+  stored row edited in the template editor. `t/unit/no-inline-scripts.t` fails
+  for a file, the deploy log names a stored row, and the browser tests fail on
+  any script the policy refuses.
+- The static site deploys on its own, so a page can be served before its new
+  script file is. A page that must not break gets its file in an earlier
+  release.

@@ -1,6 +1,6 @@
 // ABOUTME: Base Playwright fixtures -- shared server + shared DB model, and the checks after every test:
 // ABOUTME: coverage tags reached by a navigation, sign-in on the platform host only for a listed platform
-// ABOUTME: journey, and each signed-in persona's menu links answering below 400.
+// ABOUTME: journey, each signed-in persona's menu links answering below 400, and no script the page policy refused.
 const base = require('@playwright/test');
 const dns = require('dns');
 const fs = require('fs');
@@ -52,15 +52,52 @@ const unvisitedTags = (tags, paths, routes) => {
   });
 };
 
+// Records, in `seen`, each script the page policy refuses in any page of `ctx`:
+// { directive, blocked, page, sample }.
+const watchPolicy = async (ctx, seen) => {
+  await ctx.exposeBinding('reportRefusedScript', (source, violation) => { seen.push(violation); });
+  await ctx.addInitScript(() => {
+    const report = window.reportRefusedScript;
+    window.addEventListener('securitypolicyviolation', (e) => {
+      if (!e.effectiveDirective.startsWith('script-src')) return;
+      report({ directive: e.effectiveDirective, blocked: e.blockedURI, page: e.documentURI, sample: e.sample });
+    }, true);
+  });
+};
+
+// Why refused scripts fail a test, or null when there are none. Empties `seen`.
+const refusedScriptsProblem = (seen) => {
+  const refused = seen.splice(0).map((v) => `${v.directive} refused ${v.blocked} on ${v.page} ${v.sample}`.trim());
+  return refused.length ? `the page policy refused a script:\n${[...new Set(refused)].join('\n')}` : null;
+};
+
 const test = base.test.extend({
+  // The scripts the page policy has refused and no test has answered for, in every context of the
+  // worker's browser: a test's own, one it makes with browser.newContext or newPage, and one made in
+  // a beforeAll, which runs before any test's fixtures. Any left when a test ends fails it (see
+  // coverage). A test that expects some takes them out: expect(refusedScripts.splice(0)).toEqual(...).
+  refusedScripts: [async ({ browser }, use) => {
+    const seen = [];
+    const newContext = browser.newContext;
+    browser.newContext = async (...args) => {
+      const ctx = await newContext.apply(browser, args);
+      await watchPolicy(ctx, seen);
+      return ctx;
+    };
+    try { await use(seen); } finally { browser.newContext = newContext; }
+    const problem = refusedScriptsProblem(seen);
+    if (problem) throw new Error(problem);
+  }, { scope: 'worker', auto: true }],
+
   // Watches every context the test uses, its own and any it makes with browser.newContext (or
   // newPage), and after a passing test runs the checks below. Each fails the test:
   // - coverage: a @route:/@journey: tag no main-frame navigation reached. A request a page makes for
   //   itself (an hx-get panel, a fetch) is no navigation, so it reaches nothing;
   // - host: a sign-in on the platform host by a spec platform-journeys.json does not list with a reason;
   // - menu: a link in a signed-in persona's Menu that answers 400 or above, or asks to sign in.
-  //   Links whose GET would start a run (a workflow without a landing page) are not requested.
-  coverage: [async ({ context, browser }, use, testInfo) => {
+  //   Links whose GET would start a run (a workflow without a landing page) are not requested;
+  // - policy: a script the page policy refused that the test did not take out of refusedScripts.
+  coverage: [async ({ context, browser, refusedScripts }, use, testInfo) => {
     const visits = [];
     const personas = new Map(); // host|user -> persona, from each context's cookies at its close
     const record = async (ctx) => {
@@ -88,9 +125,14 @@ const test = base.test.extend({
     // Contexts made before the test (a beforeAll's page shared by a serial describe) count as well.
     for (const ctx of new Set([...watched, ...browser.contexts()])) await record(ctx);
 
-    if (testInfo.status !== 'passed') return;
+    const refused = refusedScriptsProblem(refusedScripts);
+    if (testInfo.status !== 'passed') {
+      // The test has failed already; a refused script may be why.
+      if (refused) throw new Error(refused);
+      return;
+    }
     const routes = routeTable();
-    const problems = [];
+    const problems = refused ? [refused] : [];
     const unvisited = unvisitedTags(testInfo.tags, visits, routes);
     if (unvisited.length) {
       problems.push(`coverage tags never reached by a navigation: ${unvisited.join(', ')}\n`

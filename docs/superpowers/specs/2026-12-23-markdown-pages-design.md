@@ -1,6 +1,9 @@
 # Tenants edit their own pages in Markdown: design
 
-Status: approved by perigrin, 2026-12-23, with photo upload on day one.
+Status: approved by perigrin, 2026-12-23, with photo upload on day one. Added the
+same day, at perigrin's direction: a tenant's own styles, for the whole public
+site, and themes with versions, so that a release never changes a tenant's site
+unasked.
 
 Base commit: `main` at a7c7395a.
 
@@ -44,7 +47,8 @@ that cannot run code, so that editing can be opened to them.
   and how.
 - Nothing an admin can save runs code, on the server or in a browser.
 - An admin cannot save a page that stops its step from working.
-- A tenant that has not edited a page always gets the current shipped page.
+- A release never changes how a tenant's pages look or its workflows run until
+  its admin says yes. An admin is asked, not left to find out.
 - The platform edits its own pages the same way. It is a tenant.
 - Every page works without JavaScript wherever it does today.
 - A tenant can build a workflow, write its pages, open it to the people it is
@@ -60,9 +64,10 @@ that cannot run code, so that editing can be opened to them.
   step is enough.
 - **Changing a built workflow's steps.** Its pages can be edited at any time.
   Adding, removing or reordering steps comes later.
-- **Styling.** Name, logo and accent stay in Brand settings. No CSS or class
-  names in a page source.
-- **The frame around a page:** layout, menu, header and footer.
+- **Styles inside a page source.** A page holds no CSS. A tenant's styles are in
+  one stylesheet of its own. See "A tenant's own styles".
+- **Changing what is in the frame around a page:** layout, menu, header and
+  footer. A tenant can style them.
 - **Emails.**
 - **A visual editor.** Day one is a text box with a preview.
 
@@ -75,6 +80,10 @@ Any of these makes it a failure, even if it works:
 - A platform web component shows someone a record they could not otherwise see.
 - An edited page takes registrations or payments but loses what was entered.
 - A platform-only path appears for something a tenant also does.
+- A release changes a tenant's site without asking, or mixes parts of two
+  versions.
+- A tenant's stylesheet locks its admin out, or hides what a family is agreeing
+  to or paying.
 
 ## Approaches
 
@@ -360,16 +369,16 @@ photo's name.
 
 - **Shipped pages are files,** next to the `.ep` files they replace. They are
   read from disk and never copied into the database.
-- **Only edits are stored,** in a new table in each tenant's schema. Each save
-  adds a version with the page's name, the source, who saved it and when.
-  Nothing is overwritten.
-- **To show a page:** use the tenant's current version if there is one,
-  otherwise the shipped file.
+- **Only a tenant's own theme is stored,** in a new table in each tenant's
+  schema. Each save adds a revision of one page, with the page's name, the
+  source, who saved it and when. Nothing is overwritten.
+- **To show a page:** use the tenant's own theme if it has one, otherwise the
+  files of the version it is on. See "Themes and versions".
 
 This has three useful results:
 
-- A tenant that has not edited a page needs no refresh. There is no copy to go
-  stale.
+- A tenant on Registry's theme holds a version number, not a copy of the text.
+  There is no copy to go stale, or to replace at every start as there is today.
 - The platform's edits change the platform's pages only. Today, an edit to the
   platform's row can reach other tenants.
 - **Tenant text is never in the `templates` table,** so no mistake in choosing a
@@ -396,6 +405,71 @@ disk only. These go:
 
 The table itself is dropped in a later release.
 
+## Themes and versions
+
+perigrin, 2026-12-23: customers get snapshots of their templates and layouts "so
+we can't break them with updates". "One version number per release, tenants pin
+to the version … it's more an entire template bundle as well … like a theme or a
+skin … you pick the version and you get all the components … or you choose to
+write your own and you're now responsible for the whole kit and caboodle".
+
+**A theme is one bundle with one version number:** pages, layouts, base styles,
+shipped workflows and their steps, contracts, and every platform web component
+with its script. The parts are made for each other and are never mixed between
+versions. A tenant is always in one of two states:
+
+| | Registry's theme | Its own theme |
+|---|---|---|
+| **What it is** | a version it picked | a copy it made of one version, now its own |
+| **Editing pages** | not without making its own theme | any page |
+| **New versions** | asked if it wants to upgrade | not offered. It can see what a new version changed and do the same itself |
+| **Who keeps the pages working** | Registry | the tenant |
+
+**Registry's theme.** A new tenant starts on the newest version and stays on it.
+When a newer one is released its admin is asked, with what changed and a preview
+of their site on it: **Upgrade** or **Not now**. Nothing changes until they
+answer. One button goes back.
+
+**Its own theme.** The first edit to a page asks: "Make this site your own? You
+can change every page. Registry will no longer upgrade it for you." Yes copies
+the version's page sources into the tenant's schema. They are Markdown, so they
+are safe to store. An admin can go back to Registry's theme at any time by
+picking a version; their own theme is kept.
+
+- **Components and layouts come from the version it was copied from,** pinned.
+  They are Registry's code and layouts are Perl, so a tenant cannot store them.
+  It places and styles them. Writing components of its own comes later, in the
+  sandboxed frame.
+- **Brand settings are not part of a theme.** Name, logo and accent carry across.
+- **A stylesheet alone does not make it its own theme.** It sits on top of
+  Registry's, and the upgrade preview shows the two together.
+- **Workflows a tenant built are its own** on either kind of theme. The preview
+  names any page of theirs that would not work on the new version.
+
+**A workflow someone is part way through** finishes on the version it started
+on.
+
+**What reaches every version in use without asking,** a tenant's own theme
+included: a security hole, a payment or registration that goes wrong in
+Registry's code, and wording the law requires where Registry supplies it. The
+admin is told.
+
+**What it costs.** Each version is kept as files, with its component code, until
+no tenant is on it, and is tested until then. A database change must keep every
+version in use working, not only the previous release. So a theme version is
+released on purpose and seldom. It is not every deploy.
+
+**My calls, to check while reading**
+
+- Nobody is ever moved by force on day one. A rule for retiring old versions can
+  wait until one is a burden.
+- The platform's own site is on a theme like any tenant's.
+- Only admins are asked.
+
+The version is recorded, and components are built inside a versioned bundle,
+from step 3. Making a theme and upgrading come with the editor. All of it is in
+place before the first tenant goes live.
+
 ## Editing
 
 The existing Template Editor workflow becomes the page editor. It keeps its
@@ -415,12 +489,72 @@ slug, `template-editor`, and is for a tenant's admins.
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
 - **History:** see any earlier version and restore it. Restoring adds a version.
-- **Use Registry's version:** stops using the edit. The history stays.
+- **Start this page again:** puts back the page as it came with the theme. The
+  history stays.
 
-**When Registry changes a page a tenant has edited,** the tenant's version
-stays. If a new release changes the contract so that the edited page no longer
-meets it, people see the shipped page instead, and the admin is told on their
-home page and in the editor what to add. A page that cannot work is never shown.
+**If a fix that must reach everyone makes a tenant's own page unable to work,**
+people see that page from the version its theme was copied from, and the admin is
+told on their home page and in the editor what to add. A page that cannot work is
+never shown.
+
+## A tenant's own styles
+
+perigrin asked for this on 2026-12-23 and chose the whole public site over page
+content only, and over a form of colours and fonts.
+
+**Each tenant has one stylesheet.** An admin edits it beside Brand settings, in a
+text box with a preview. Each save adds a version, and an earlier one can be
+brought back with one button. The platform has one too, as any tenant does.
+
+### Where it applies
+
+| Loads | Never loads |
+|---|---|
+| Every page the tenant's families, students and visitors see, with the header, menu and footer | Admin and staff pages, the page and style editors, sign-in |
+| Pages of workflows the tenant built, for the same people | Pages where Registry or an app asks for permission, and error pages |
+
+The list is decided once, beside the list of who may see a page, and a test
+fails for a page on neither side. An admin can open any public page without the
+stylesheet, to tell a fault in it from a fault in the page.
+
+### What it cannot do
+
+- **Hide or change a price, the terms, or the button that pays or agrees.**
+  Registry marks these parts, and its own rules for them win over the tenant's.
+  Hiding what is around such a part, or covering it, must fail as well. This is
+  the hardest promise here, so it is proven in a browser first. **If it cannot be
+  kept on a page, the stylesheet is left off that page.**
+- **Load anything from outside.** `@import` is refused, and so is any address
+  except one of the tenant's own photos. The browser's policy refuses outside
+  images and fonts as well.
+- **Run code.** CSS cannot, and the script policy does not change.
+
+A save that breaks a rule, or that cannot be read as CSS, is refused with the
+line number and the reason. Nothing is dropped silently.
+
+### Names to style
+
+- Each platform web component declares its class names, and the editor lists
+  them. **They stay the same within a version:** a test holds the list for each.
+  What a new version renames is listed when the admin is asked.
+- The header, menu, footer and page body have declared names too, and each page
+  carries one made from its own name.
+- Any block takes an option, `class`, with a name the tenant chooses. It is
+  written into the page with a prefix, so it never switches on one of Registry's
+  own classes.
+- Registry's colours, spacing and type sizes are documented as CSS variables.
+  Changing those is the safest way to restyle the site, and the editor starts
+  with an example that does.
+- Any other class in the page is Registry's, and may change in a new version
+  without being listed.
+
+### My calls, to check while reading
+
+- Only admins edit it, not staff.
+- Fonts are the ones Registry serves. More can be added for everyone.
+- A size limit of 100 KB.
+- It is a file at the tenant's own address, with the version in its name, so a
+  browser can keep it and a save shows at once.
 
 ## Which pages
 
@@ -465,7 +599,7 @@ Two layers sit behind the format, in case something gets through.
   reach them all. They are honoured only on the platform's own address from now
   on.
 
-Inline styles stay allowed; pages cannot contain any.
+Registry's own inline styles stay allowed; pages cannot contain any.
 
 Both apply to every page, and must be live before any tenant can save.
 
@@ -505,6 +639,17 @@ too, because its steps now have pages. Its answers page is off limits, as above.
   have, reserved names, and an edit saved while someone is filling in the form.
 - **Photos:** a photo with a recorded location comes back without it; a script
   or SVG named `.jpg` is refused; another tenant's photo is not served.
+- **Styles:** a stylesheet that hides everything leaves every admin page and
+  sign-in working, and the price, the terms and the Pay button in view on every
+  page that has them, at phone and desktop width. Try hiding, covering, moving,
+  shrinking and making them see-through, on the part and on what holds it.
+  Outside addresses are refused in every form CSS allows. One tenant's
+  stylesheet never loads on another's address.
+- **Themes:** release a version that changes a page, the layout, a workflow and a
+  component. A tenant on the old one sees none of it until its admin upgrades,
+  then all of it, and one button goes back. A tenant with its own theme is not
+  offered it, and the server refuses it too. Someone part way through a workflow
+  finishes it as it was. The main journeys run on every version in use.
 - **Converted pages:** the existing tests for each page pass unchanged, except
   where they check markup the conversion was meant to change.
 - Real database and templates. No mocks of Registry's own code. Every migration
@@ -521,13 +666,14 @@ too, because its steps now have pages. Its answers page is off limits, as above.
    and the storefront.
 4. **The editor,** opened to tenant admins for converted pages.
 5. **Photos.**
-6. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
-7. **Converting the rest,** an area at a time: storefront, checkout and booking;
+6. **A tenant's own styles.** After photos, because a stylesheet may use them.
+7. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
+8. **Converting the rest,** an area at a time: storefront, checkout and booking;
    family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
    public site and signup.
-8. **Stop running `.ep` from the database.**
+9. **Stop running `.ep` from the database.**
 
-Day one needs steps 1 to 7; #576 starts after step 8. Each step is one or more
+Day one needs steps 1 to 8; #576 starts after step 9. Each step is one or more
 pull requests, and the site works throughout, because a page not yet converted
 still uses its `.ep` file.
 

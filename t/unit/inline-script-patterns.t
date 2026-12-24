@@ -30,6 +30,12 @@ my %finds = (
         q{<button ONCLICK="go()">Go</button>},
         qq{<button onclick\n  =\n  "go()">Go</button>},
         q{<script src="/a.js" onload="go()"></script>},
+        q{<img/onerror="go()" src="x">},
+        q{<button class="x"onclick="go()">Go</button>},
+        q{<button class='x'onclick='go()'>Go</button>},
+        q{%= link_to Go => '/a', onclick => 'go()'},
+        q{%= link_to Go => '/a', 'onclick' => 'go()'},
+        q{%= link_to Go => '/a', "onclick" => 'go()'},
     ],
     'javascript: address' => [
         q{<a href="javascript:go()">Go</a>},
@@ -46,7 +52,7 @@ my %finds = (
         q{<p HX-ON:CLICK="go()"></p>},
         qq{<p hx-on:click\n  =\n  "go()"></p>},
     ],
-    'script in hx-vals or hx-headers' => [
+    'script in an HTMX attribute' => [
         q{<p hx-vals="js:{a: go()}"></p>},
         q{<p hx-vals='js:{a: go()}'></p>},
         q{<p hx-vals='javascript:{a: go()}'></p>},
@@ -54,6 +60,11 @@ my %finds = (
         q{<p hx-headers='javascript:{a: go()}'></p>},
         q{<p HX-VALS="JS:{a: go()}"></p>},
         qq{<p hx-vals\n  =\n  "\n  js:{a: go()}"></p>},
+        q{<p hx-request='js:{timeout: go()}'></p>},
+        q{<p hx-request="javascript:{timeout: go()}"></p>},
+        q{<p hx-vars="a:go()"></p>},
+        q{<p data-hx-vars='a:go()'></p>},
+        q{%= link_to Go => '/a', 'hx-vars' => 'a:go()'},
     ],
     'hx-trigger filter' => [
         q{<p hx-trigger="click[ctrlKey]"></p>},
@@ -104,6 +115,7 @@ subtest 'what only looks like one is not found' => sub {
         q{<p hx-trigger="load"></p><p data-list="[1]"></p>},
         q{<p hx-vals='{"a":1}'></p>},
         q{<p hx-headers='{"X-As-Tenant":"a"}'></p>},
+        q{<p hx-request='{"timeout":100}'></p>},
         q{<p>This page needs javascript to work, and hx-only is no attribute.</p>},
         q{<p data-on="1">Based on that, once done.</p>},
         '',

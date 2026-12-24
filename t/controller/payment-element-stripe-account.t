@@ -18,6 +18,7 @@ use Registry::DAO::FamilyMember;
 use Registry::DAO::Payment;
 use Registry::DAO::WorkflowRun;
 use Registry::Service::Stripe;
+use Mojo::DOM;
 use Mojo::Promise;
 
 my $test_db = Test::Registry::DB->new;
@@ -78,10 +79,8 @@ sub pay ( $run, $slug, @form ) { as_owner($run)->post_ok( payment_url($run) => {
 subtest 'payment page initialises stripe with the intent account' => sub {
     my $run = held_in('ta');
     pay( $run, 'ta' )->status_is(200)
-      ->content_like(qr/Stripe\("pk_test_page",\s*\{ stripeAccount: "acct_x" \}\)/,
-                     'Stripe.js is initialised on the account the intent was created on')
-      ->element_exists('form#payment-form[data-stripe-account="acct_x"]',
-                       'and the form carries it as data, for the Playwright smoke test');
+      ->element_exists('form#payment-form[data-publishable-key="pk_test_page"][data-stripe-account="acct_x"]',
+                       'the form gives Stripe.js the account the intent was created on');
 };
 
 subtest 'account from request is ignored' => sub {
@@ -90,12 +89,12 @@ subtest 'account from request is ignored' => sub {
         => { Host => 'ta.localhost' }
         => form => { stripe_account => 'acct_evil_body', stripeAccount => 'acct_evil_body' } )
       ->status_is(200)
-      ->content_like(qr/stripeAccount: "acct_x"/, 'the intent account is rendered')
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_x"]', 'the intent account is rendered')
       ->content_unlike(qr/acct_evil/, 'no query-string or posted account is rendered');
 };
 
 subtest 'hostile account value is escaped' => sub {
-    my $hostile = q{acct_x'</script><script>alert(1)//};
+    my $hostile = q{acct_x'"></script><script>alert(1)//};
     # Rendered straight from the template: the step itself only ever supplies
     # the account its payment snapshotted, which cannot hold a quote.
     my $run  = held_in('ta');
@@ -109,8 +108,10 @@ subtest 'hostile account value is escaped' => sub {
 
     unlike $html, qr/\Q$hostile\E/, 'the raw value is not in the page';
     unlike $html, qr{</script><script>alert}, 'no script element is injected';
-    like $html, qr{stripeAccount: "acct_x'<\\/script><script>alert\(1\)\\/\\/"},
-        'the value is rendered escaped inside its JS string';
+    like $html, qr{ data-stripe-account="acct_x&#39;&quot;&gt;&lt;/script&gt;&lt;script&gt;alert\(1\)//"},
+        'the value is rendered escaped inside its attribute';
+    is Mojo::DOM->new($html)->at('form#payment-form')->attr('data-stripe-account'), $hostile,
+        'and read back from the form as it was given';
 };
 
 subtest 'tenant a page never renders tenant b account' => sub {
@@ -118,11 +119,11 @@ subtest 'tenant a page never renders tenant b account' => sub {
     my $run_b = held_in('tb');
 
     pay( $run_a, 'ta' )->status_is(200)
-      ->content_like(qr/stripeAccount: "acct_x"/, "tenant a's page names its own account")
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_x"]', "tenant a's page names its own account")
       ->content_unlike(qr/acct_tb/, "and never tenant b's");
 
     pay( $run_b, 'tb' )->status_is(200)
-      ->content_like(qr/stripeAccount: "acct_tb"/, "tenant b's page names its own account")
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_tb"]', "tenant b's page names its own account")
       ->content_unlike(qr/acct_x/, "and never tenant a's");
 };
 
@@ -132,7 +133,7 @@ subtest 'rendered account is the intent account after row change' => sub {
     $dao->db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_moved' WHERE slug = 'ta'});
 
     pay( $run, 'ta' )->status_is(200)
-      ->content_like(qr/stripeAccount: "acct_x"/, 'the account the intent was created on')
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_x"]', 'the account the intent was created on')
       ->content_unlike(qr/acct_moved/, "not the tenant row's new account");
 
     $dao->db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_x' WHERE slug = 'ta'});
@@ -141,7 +142,7 @@ subtest 'rendered account is the intent account after row change' => sub {
 subtest 'page never contains a secret key' => sub {
     my $run = held_in('ta');
     pay( $run, 'ta' )->status_is(200)
-      ->content_like(qr/stripeAccount: "acct_x"/, 'the card form is rendered')
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_x"]', 'the card form is rendered')
       ->content_unlike(qr/sk_(?:test|live)_/, 'no Stripe secret key is in the page');
 };
 
@@ -159,7 +160,7 @@ subtest 'a declined card retry form keeps the intent account' => sub {
     as_owner($run)->get_ok( payment_url($run) => { Host => 'ta.localhost' } )
       ->content_like( qr/Your card was declined/, 'declined' );
     pay( $run, 'ta' )->status_is(200)
-      ->content_like( qr/stripeAccount: "acct_x"/, 'the retry form is initialised on the intent account' );
+      ->element_exists( 'form#payment-form[data-stripe-account="acct_x"]', 'the retry form is initialised on the intent account' );
 };
 
 done_testing();

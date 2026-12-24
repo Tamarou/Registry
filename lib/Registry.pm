@@ -1273,16 +1273,19 @@ class Registry :isa(Mojolicious) {
         );
 
         # Set security headers on every response
-        # Build CSP with optional static asset origin
+        # Build CSP with optional static asset origin. Scripts come from files
+        # only: a script or event attribute written into a page does not run.
         my $static_origin = $static_url ? " $static_url" : '';
         my $csp = join( '; ',
             "default-src 'self'$static_origin",
-            "script-src 'self' 'unsafe-inline' js.stripe.com$static_origin",
+            "script-src 'self' js.stripe.com$static_origin",
             "style-src 'self' 'unsafe-inline' fonts.googleapis.com$static_origin",
             "connect-src 'self' api.stripe.com",
             "frame-src js.stripe.com",
             "img-src 'self' data:$static_origin",
             "font-src 'self' fonts.googleapis.com fonts.gstatic.com$static_origin",
+            "object-src 'none'",
+            "base-uri 'none'",
         );
         $self->hook(
             after_dispatch => sub ($c) {

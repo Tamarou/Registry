@@ -17,12 +17,13 @@ my $IS = qr/["']?\s*=>?\s*/;
 # In hx-trigger a [ opens a filter, except in the CSS selector of from:, target: or root:.
 my $SELECTOR = qr/\b(?:from|target|root):(?:(?:closest|find|next|previous)\s+)?[^\s,"']*+/;
 
-# Each capture's name is a key of %WHAT.
+# An event attribute may follow a space, a slash or the quote that ends the one before it, or be a helper's
+# quoted key. HTMX runs hx-vars whatever it holds. Each capture's name is a key of %WHAT.
 my $PATTERN = qr{
       (?<script>  <script (?=(?<rest>$TAG_REST)) )
-    | (?<event>   (?<=\s) on[a-z]+ \s* = )
+    | (?<event>   (?<=[\s"'/]) on[a-z]+ ["']? \s* = )
     | (?<hx_on>   \b hx-on (?![a-z]) )
-    | (?<hx_js>   \b hx-(?:vals|headers) $IS ["']? \s* (?:js|javascript): )
+    | (?<hx_js>   \b hx-(?: vars $IS | (?:vals|headers|request) $IS ["']? \s* (?:js|javascript): ) )
     | (?<filter>  \b hx-trigger $IS (?: "(?:$SELECTOR|[^"\[])*+ | '(?:$SELECTOR|[^'\[])*+ | [^\s>"'\[]*+ ) \[ )
     | (?<address> javascript: )
 }xi;
@@ -31,7 +32,7 @@ my %WHAT = (
     script  => 'inline script',
     event   => 'event attribute',
     hx_on   => 'hx-on',
-    hx_js   => 'script in hx-vals or hx-headers',
+    hx_js   => 'script in an HTMX attribute',
     filter  => 'hx-trigger filter',
     address => 'javascript: address',
 );
