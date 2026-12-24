@@ -55,6 +55,9 @@ sub asks ( $t, $selector, $question ) {
     my $attr = $forms->first->attr;
     is $attr->{'data-confirm'}, $question, 'it carries its question whole';
     is_deeply [ grep {/^on/i} keys %$attr ], [], 'and no event attribute';
+    my $buttons = $forms->first->find('button');
+    is $buttons->size, 1, 'it has one button';
+    ok exists $buttons->first->attr->{disabled}, 'which confirm.js must enable';
 }
 
 subtest 'deactivating a person asks, with their name as written' => sub {

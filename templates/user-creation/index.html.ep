@@ -94,7 +94,7 @@
                                 <form method="POST"
                                       action="<%= url_for('admin_people_deactivate', id => $person->{id}) %>"
                                       data-confirm="<%= $person->{name} || $person->{username} %> will no longer be able to sign in. Their attendance records and the classes they taught are kept. Continue?">
-                                    <button type="submit" class="btn btn-secondary">Deactivate</button>
+                                    <button type="submit" class="btn btn-secondary" disabled>Deactivate</button>
                                 </form>
                             % }
                         </td>

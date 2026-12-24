@@ -121,6 +121,30 @@ test.describe('confirm', () => {
     await noThenYes(page, seen);
     expect(seen.posts[0].headers()['hx-request'], 'HTMX sent it').toBe('true');
   });
+
+  test('confirm: without the script nothing can be sent', async ({ page, testDB }) => {
+    await page.route('**/js/confirm.js', (route) => route.abort());
+    const seen = await peoplePage(page, testDB);
+    const deactivate = page.getByRole('button', { name: 'Deactivate', exact: true });
+    await expect(deactivate).toBeDisabled();
+    await deactivate.click({ force: true });
+    await page.waitForTimeout(500);
+    expect(seen.posts).toHaveLength(0);
+  });
+
+  test('confirm: a form HTMX swaps in can be sent after a yes', async ({ page, testDB }) => {
+    const seen = await peoplePage(page, testDB);
+    // The form as the server writes it, its button still disabled.
+    const form = await page.evaluate(async () => {
+      const html = await (await fetch('/user-creation')).text();
+      return new DOMParser().parseFromString(html, 'text/html').querySelector('form[action$="/deactivate"]').outerHTML;
+    });
+    expect(form).toMatch(/<button[^>]* disabled/);
+    await page.route('**/confirm-fragment', (route) => route.fulfill({ contentType: 'text/html', body: form }));
+    await page.evaluate(() => window.htmx.ajax('GET', '/confirm-fragment',
+      { target: 'form[action$="/deactivate"]', swap: 'outerHTML' }));
+    await noThenYes(page, seen);
+  });
 });
 
 test.describe('messages', () => {
@@ -640,10 +664,11 @@ test.describe('forms that change as they are filled in', () => {
       await builderPage(page);
       const name = page.getByLabel('Workflow Name:');
       const slug = page.getByLabel('Workflow Slug:');
-      await name.fill('Our Summer Flow!');
-      await expect(slug, 'an empty slug is filled in').toHaveValue('our-summer-flow');
+      await name.pressSequentially('Our Summer Flow!');
+      await expect(slug, 'the slug follows the name as it is typed').toHaveValue('our-summer-flow');
+      await slug.fill('summer');
       await name.fill('Our Winter Flow');
-      await expect(slug, 'one that is there is kept').toHaveValue('our-summer-flow');
+      await expect(slug, 'one the person typed is kept').toHaveValue('summer');
 
       await expect(steps(page).getByRole('button'), 'the first step cannot be removed').toHaveCount(0);
       await addStep(page, 'removed');
@@ -652,6 +677,15 @@ test.describe('forms that change as they are filled in', () => {
       await nextPage(page);
       await expect(page.locator('main h1')).toHaveText('Review your workflow');
       await expect(page.locator('main dl ol li')).toHaveText(['landing', 'kept']);
+    });
+
+    test('forms: a slug the browser restores is kept', async ({ page }) => {
+      await builderPage(page);
+      const slug = page.getByLabel('Workflow Slug:');
+      // As going Back does: the value is put back after the script has run, with no event.
+      await slug.evaluate((input) => { input.value = 'restored'; });
+      await page.getByLabel('Workflow Name:').fill('Our Winter Flow');
+      await expect(slug).toHaveValue('restored');
     });
 
     test("rows: a removed row's index is never reused", async ({ page }) => {

@@ -147,7 +147,8 @@ entire controller.
   horizontal scaling or prefork deployment.
 - `unsafe-inline` in the CSP weakens script-src protection against XSS. Fixing
   this requires nonce-based CSP, which in turn requires template changes across
-  all files that include inline scripts (see "Alternatives Considered").
+  all files that include inline scripts (see "Alternatives Considered"). (No
+  longer so: see "Amendment, 2026-12-23" at the end.)
 - The `startup()` method in `Registry.pm` is growing. If the number of hooks
   or helpers increases significantly, extracting them into Mojolicious plugin
   modules becomes the right next step.
@@ -210,8 +211,9 @@ migration as a future task.
 
 ## Amendment, 2026-12-23
 
-Every script now comes from a file: under `public/js/`, or Stripe's from
-`js.stripe.com`. No template holds an inline script, an event attribute, a
+Every script now comes from a file: under `public/js/`, Stripe's from
+`js.stripe.com`, or the job dashboard's own, which ships with Minion and which the
+app serves itself. No template holds an inline script, an event attribute, a
 `javascript:` address or an `hx-on`. So `'unsafe-inline'` is gone from
 `script-src`, and no nonce is needed: there is no inline script to give one to.
 
