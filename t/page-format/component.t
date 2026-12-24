@@ -325,6 +325,19 @@ subtest 'mistakes' => sub {
     like parse("``` program\x{200b}-list\n```\n")->errors->[0]{message}, qr/cannot be seen: delete "program-list"/, '... or what is hidden in it';
 };
 
+subtest 'another block before this one is closed' => sub {
+    for my $next ( '``` form b "Go"', '``` program-list', '~~~ form b' ) {
+        my $page = parse("Hi\n\n``` program-list\nlocation main\n\n$next\ntext-input x \"X\"\n9 nine\n# A\n# B\n```\n");
+        is_deeply errors_of($page), ['6 unclosed'], "$next is one error, and nothing after it in the block is";
+        my $error = $page->errors->[0];
+        like $error->{message}, qr/`program-list` that starts on line 3 is not closed/, '... that names the block above and its line';
+        is $error->{lost}, 'component', '... and says that a component may be lost';
+        is_deeply [ map { $_->{name} } @{ component_of($page)->{options} } ], ['location'], '... while the component has the options above it';
+        is component_of($page)->{heading}, undef, '... and nothing below';
+    }
+    is_deeply errors_of( page_of( 'text "``` x"', 'note a ``` b', 'sort ~~~' ) ), [], 'a fence later in a line is text';
+};
+
 # What was typed is cut in a message, and the time to read a page grows with
 # its length, not with its square.
 subtest 'long lines and many lines' => sub {

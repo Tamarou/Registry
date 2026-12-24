@@ -227,6 +227,15 @@ subtest 'one mistake, one error' => sub {
             [ @own, $line =~ /\{/ ? '2 value' : '2 component' ], "$line is told once, whether or not there is such an option";
     }
 
+    # A block that swallows the next one: what it lacks may be further down in it.
+    my $open_form      = "``` form a\ntext-input x \"X\"\n";
+    my $open_component = "``` program-list\nlocation main-hall\n";
+    is_deeply codes( "$open_form\n$component", \%contract ), ['4 unclosed'], 'a form not closed before a component is told once';
+    is_deeply codes( "$open_component\n$form", \%contract ), ['4 unclosed'], '... and a component not closed before a form';
+    is_deeply codes( "``` form a\n\n$component", \%contract ), ['3 unclosed'], '... also when a field';
+    is_deeply codes( "``` program-list\n\n$form", \%contract ), ['3 unclosed'], '... or an option may be missing';
+    is_deeply codes( "``` form a\n```\n\n``` program-list\n\n$form", \%contract ), [ '1 missing_field', '6 unclosed' ], '... but not in another block';
+
     # What stands after a name of one word may be an option, and not the rest of the name.
     my %agreement = ( components => { agreement => { required => 1, options => { text => {} } } } );
     is_deeply codes( "``` agreement main\ntxt Hi\n```\n", \%agreement ), [ '1 component', '2 option' ], 'a word after a listed name is not taken for part of it';

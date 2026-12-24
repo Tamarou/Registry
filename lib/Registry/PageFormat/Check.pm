@@ -215,7 +215,7 @@ my sub check_forms ( $mistakes, $forms, $lists, $is_there, $known, @nodes ) {
         my $fields   = $about->{fields};
         my @known    = grep { $KINDS{ $_->{kind} } } @{ $form->{fields} };
         my %has      = map { $_->{id} => 1 } @{ $form->{fields} };
-        my $is_known = !$known->{is_partial} && !$known->{lost_field}{ $form->{id} } && @known == @{ $form->{fields} };
+        my $is_known = !$known->{is_partial} && !$known->{cut_short}{ $form->{line} } && !$known->{lost_field}{ $form->{id} } && @known == @{ $form->{fields} };
         my @found;
         for my $field (@known) {
             push @found, unknown( $field, 'unknown_field', $field->{id}, $fields,
@@ -247,7 +247,7 @@ my sub check_components ( $mistakes, $components, $is_there, $known, @nodes ) {
         # A mistake on a line that gave no option may be in any of them.
         my %is_option   = map { $_->{line} => 1 } @{ $component->{options} };
         my $next        = $nodes[ $number + 1 ];
-        my $is_all_read = !$known->{is_partial};
+        my $is_all_read = !$known->{is_partial} && !$known->{cut_short}{ $component->{line} };
         while ( @inside && ( !$next || $inside[0] < $next->{line} ) ) {
             $is_all_read = 0 if !$is_option{ shift @inside };
         }

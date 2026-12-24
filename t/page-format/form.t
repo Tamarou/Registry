@@ -467,6 +467,26 @@ subtest 'one bad line' => sub {
     is_deeply [ map { $_->{line} } @{ fields_of($page) } ], [2], '... and another with that id is left out';
 };
 
+subtest 'another block before this one is closed' => sub {
+    for my $next ( '``` program-list', '``` form b "Go"', '~~~ program-list', '   ```` program-list', '     ``` program-list', '```.' ) {
+        my $page = parse("Hi\n\n``` form a\ntext-input x \"X\"\n\n$next\nlocation main\n9 nine\n```\n\n{{Bad}}\n");
+        is_deeply errors_of($page), [ '6 unclosed', '11 value' ], "$next is one error, and nothing after it in the block is";
+        my $error = $page->errors->[0];
+        like $error->{message}, qr/`form` that starts on line 3 is not closed/, '... that names the block above and its line';
+        is $error->{lost}, 'form', '... and says that a form may be lost';
+        is_deeply [ map { $_->{id} } @{ fields_of($page) } ], ['x'], '... while the form has the fields above it';
+    }
+    is_deeply errors_of( parse("``` form a\ntext-input 9 \"X\"\n``` form b\n```\n") ), [ '2 field', '3 unclosed' ], 'a mistake above it is still told';
+    like parse("``` form a\n" . "text-input\n" x 101 . "``` form b\n```\n")->errors->[-1]{message}, qr/ 2 more /, '... and it is found after 100 fields too';
+    is_deeply errors_of( page_of('text-input x "X" "" "``` form b ~~~"') ), [], 'a fence later in a line is text';
+    is_deeply errors_of( page_of('text-input x "``"') ), [], '... and so are two marks';
+    for my $form ( "form a\ntext-input x \"X\"", '{ "type": "form", "id": "a", "fields": [] }' ) {
+        my $page = parse("```markdown-ui-widget\n$form\n\n```markdown-ui-widget\n$form\n```\n");
+        is_deeply [ map { $_->{code} } @{ $page->errors } ], ['unclosed'], "the same in Markdown UI's block";
+        is scalar $page->nodes('form'), 1, '... which gives its form';
+    }
+};
+
 subtest 'the opening line' => sub {
     for my $case (
         [ 'form location "Continue"',      'location', 'Continue' ],

@@ -125,6 +125,22 @@ my sub _unclosed_error ($block) {
     };
 }
 
+# The lines of a form or component up to one that starts with a fence, and an
+# error for that one, if any: the block that starts on line $line was not closed,
+# and the end of the next closed it.
+my sub _until_fence ( $text, $line, $name ) {
+    return $text if $text !~ /^[^\S\n]*+(?:```|~~~)/m;
+    my $above = substr $text, 0, $-[0];
+    return ( $above, {
+        line    => $line + 1 + $above =~ tr/\n//,
+        code    => 'unclosed',
+        message => 'The block `' . cut($name) . "` that starts on line $line is not closed above this line:"
+            . ' end it with a line that holds only the marks it starts with, such as ```.',
+        lost   => $name =~ $FORM ? 'form' : 'component',
+        opened => $line,
+    } );
+}
+
 # What is wrong with a link's address, or nothing when it may be used.
 # CommonMark has decoded it, so this sees what a browser would.
 my sub _address_problem ($url) {
@@ -289,11 +305,13 @@ sub parse ( $class, $source ) {
 
         if ( $type eq 'code_block' ) {
             my ( $name, $rest ) = split ' ', $from->get_fence_info, 2;
+            my ( $written, @unclosed ) = defined $name ? _until_fence( $from->get_literal, $at, $name ) : ();
+            $refuse->(@unclosed);
             if ( ( $name // '' ) =~ $FORM ) {
                 my ( $form, $wrong ) = Registry::PageFormat::Form->read(
                     name => $name,
                     rest => $rest // '',
-                    text => $from->get_literal,
+                    text => $written,
                     line => $at + 1,
                 );
                 $refuse->(@$wrong);
@@ -306,11 +324,11 @@ sub parse ( $class, $source ) {
                 } ) if $form_ids{ $form->{id} }++;
                 next;
             }
-            if ( defined $name && $name ne 'markdown-ui-widget' ) {
+            if ( defined $name ) {
                 my $component = Registry::PageFormat::Component->read(
                     name     => $name,
                     rest     => $rest // '',
-                    text     => $from->get_literal,
+                    text     => $written,
                     line     => $at + 1,
                     mistakes => $mistakes,
                 );

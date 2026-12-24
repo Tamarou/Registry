@@ -13,10 +13,11 @@ class Registry::PageFormat::Mistakes {
     field $last_line;    # the line of the last that is told or left out first, once there are so many
 
     # What the errors say of the page: which lines have one, which forms lost a
-    # field, on which lines a component has a mistake inside it, whether part of the
-    # page was not read at all, and whether a block may be missing only because it
+    # field, on which lines a component has a mistake inside it, on which lines a
+    # block starts that was read only up to the next one, whether part of the page
+    # was not read at all, and whether a block may be missing only because it
     # is lost. One that was never closed may have others in it, of either kind.
-    field %known = ( on_line => {}, lost_field => {}, in_component => [], is_partial => 0, may_lack_block => 0 );
+    field %known = ( on_line => {}, lost_field => {}, in_component => [], cut_short => {}, is_partial => 0, may_lack_block => 0 );
 
     method known () { return \%known }
 
@@ -31,6 +32,7 @@ class Registry::PageFormat::Mistakes {
             $known{is_partial} = 1 if $code eq 'too_long' || $code eq 'too_deep';
             $known{may_lack_block} = 1 if $known{is_partial} || ( $lost // '' ) =~ /\A(?:form|component)\z/;
             $known{lost_field}{ $error->{form} } = 1 if ( $lost // '' ) eq 'field' && defined $error->{form};
+            $known{cut_short}{ $error->{opened} } = 1 if defined $error->{opened};
             push @{ $known{in_component} }, $line if $code eq 'component' && !defined $lost;
 
             push @first, $error if $self->has_room($line);
