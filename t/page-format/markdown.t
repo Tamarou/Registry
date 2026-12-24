@@ -251,6 +251,7 @@ subtest 'a block that is never closed' => sub {
         [ "````\nx\n```\n",                 '1 unclosed',           'closed with too few marks' ],
         [ "~~~\nx\n```\n",                  '1 unclosed',           'closed with other marks' ],
         [ "```\n    ```\nx\n",              '1 unclosed',           'closed with marks indented too far to count' ],
+        [ "``` form a\n``` form a\n",       '1 unclosed',           'followed by its own opening line again' ],
         [ "> ``` form x\n> a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its quote' ],
         [ "> ```\n> a\nafter <i>",          '1 unclosed', '3 html', 'cut off by the line after its quote' ],
         [ "- ``` form x\n  a\n\nafter <i>", '1 unclosed', '4 html', 'cut off by the end of its list item' ],
@@ -290,6 +291,15 @@ subtest 'a block that is never closed' => sub {
 };
 
 subtest 'pasted text' => sub {
+    for my $case ( [ 'a vertical tab', "\x0b" ], [ 'a form feed', "\x0c" ] ) {
+        my ( $what, $mark ) = @$case;
+        my $source = "```$mark\n```$mark\n\nafter <b>\n\n{{\n";
+        is_deeply errors($source), [ '4 html', '6 value' ], "$what after a block's marks does not hide the rest of the page";
+        is_deeply errors( $source =~ s/^/> /mgr ), [ '4 html', '6 value' ], '... nor in a quote';
+        is_deeply errors("```$mark\nx\n"), ['1 unclosed'], '... and a block never closed is still an error';
+        is_deeply [ map { $_->{text} } parse("Come${mark}and play")->nodes('text') ], ['Come and play'], '... and it is a space in text';
+    }
+
     my $source = <<~"PAGE";
         # Caf\x{e9} {{tenant.name}}
 

@@ -103,6 +103,10 @@ sub parse ( $class, $source ) {
     $source =~ s/\A\x{feff}//;
     $source =~ s/\r\n?/\n/g;
     $source =~ tr/\0/\x{fffd}/;
+
+    # CommonMark takes these as spaces after an opening fence but not after a
+    # closing one. A line break pasted from Word can arrive as the first.
+    $source =~ tr/\x0b\x0c/ /;
     my @lines = split /\n/, $source;
 
     my ( $tree, @open, @errors );
