@@ -6,7 +6,7 @@ use List::Util qw(any min uniq);
 use Time::HiRes qw(clock);
 use Test::More;
 use lib qw(t/lib);
-use Test::Registry::CpuTime qw(cpu_time least_cpu_time);
+use Test::Registry::CpuTime qw(cpu_time least_cpu_time slowness);
 use Test::Registry::PageGenerator qw(page_of_words words_in);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
@@ -108,12 +108,18 @@ sub soon_ok ( $what, $source ) {
 # The tests of time are only worth something if what is slow fails them.
 subtest 'a slow page is not taken for a quick one' => sub {
     my $tries = 0;
-    my $work  = sub { $tries++; my $until = clock() + 0.1; 1 while clock() < $until };
+    my $work  = sub { $tries++; my $until = clock() + 0.5; 1 while clock() < $until };
     cmp_ok least_cpu_time( 0.05, $work ), '>=', 0.05, 'the best time of what is slow each time is over its limit';
     is $tries, 3, '... after three tries';
 
     my $is_later;
     cmp_ok least_cpu_time( 0.05, sub { $work->() if !$is_later++ } ), '<', 0.05, 'what was slow only once is not';
+    cmp_ok slowness(), '>=', 1, 'no machine is called quicker than usual';
+    no warnings 'redefine';
+    local *Test::Registry::CpuTime::slowness = sub {3};
+    cmp_ok least_cpu_time( 0.2, $work ), '<', 0.2, 'on a machine three times slower, half a second is a sixth of one';
+    local *Test::Registry::CpuTime::slowness = sub {2};
+    cmp_ok least_cpu_time( 0.2, $work ), '>=', 0.2, '... and on one twice as slow it is still too long';
     cmp_ok cpu_time( sub { select undef, undef, undef, 0.2 } ), '<', 0.1, 'and time spent waiting is not counted';
 };
 
