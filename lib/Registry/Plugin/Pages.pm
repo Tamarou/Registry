@@ -95,8 +95,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my %values = ( %{ $given->{values} // {} }, 'tenant.name' => $c->brand->{display_name} );
         $_ = as_text($_) for values %values;
         my %answers = %{ $given->{fields} // {} };
-        for my $form ( grep { ref eq 'HASH' } values %answers ) {
-            $form = { map { $_ => as_answer( $form->{$_} ) } keys %$form };
+        for my $form ( sort keys %answers ) {
+            croak "the contract has no form $form, which its data gave answers of" if !( $contract->{forms} // {} )->{$form};
+            my $sent = $answers{$form};
+            $answers{$form} = { map { $_ => as_answer( $sent->{$_} ) } keys %$sent };
         }
 
         my @scripts;
@@ -146,7 +148,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 my $data = $component->data( $dao->db, \%options, {
                     %$known,
                     tenant        => $requester->{tenant},
-                    person        => $requester->{user},
+                    person        => $requester->{user} && { $requester->{user}->%* },
                     roles         => [ grep { length } $requester->{role} // '' ],
                     run           => $c->stash('run'),
                     query         => { $c->req->query_params->pairs->@* },    # of a name sent twice, the last

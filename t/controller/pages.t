@@ -8,6 +8,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 
+use Data::Dumper ();
 use Mojo::JSON qw(from_json);
 use Object::Pad;
 use Test::More;
@@ -122,6 +123,12 @@ my sub errors_logged ($code) {
     return join "\n", @logged;
 }
 
+# What is kept of the test theme from one request to the next, as text.
+my sub kept () {
+    return Data::Dumper->new( [ map { [ $_->{document}->tree, @{ $_->{contract} }{ grep { $_ ne 'data' } sort keys %{ $_->{contract} } } ] } map { $PROBE->page($_) } @{ $PROBE->page_names } ] )
+        ->Sortkeys(1)->Dump;
+}
+my $KEPT = kept();
 use_theme($PROBE);
 
 subtest 'a page in its layout' => sub {
@@ -322,6 +329,7 @@ class Test::PageProbe::ShowsAll :isa(Registry::Theme::Component) {
 
     method data ( $db, $options, $request ) {
         my %seen = ( %$request, person => $request->{person}{name}, keys => [ sort keys %$request ], db => ref $db );
+        delete $request->{person}{name};
         return { seen => \%seen, ( map { $_ => 'theirs' } qw( title layout handler template inline status action mojo.content current_user heading number ) ) };
     }
 }
@@ -373,6 +381,7 @@ subtest 'what a component is given' => sub {
     is_deeply texts( $dom, 'body h1' ), ['Title'], 'nothing that it sets';
     like $dom->at('title')->text, qr/\ATitle - /, 'changes the page';
     is $dom->at('body')->attr('data-layout'), 'workflow', 'or its layout';
+    is $seen[1]{person}, 'Staff Person', 'or who is there';
     unlike $dom->at('head')->to_string, qr/HEAD/, 'or its head';
     is $dom->find('main script[src$="/js/components/nav-sheet.js"][defer]')->size, 1, 'its script is there once';
     is $dom->at('main shows-all ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
@@ -405,6 +414,8 @@ subtest 'two tenants, one process' => sub {
         is_deeply texts( $dom, 'probe-note p' ), [ "Bring an apron to $TENANT{$slug}", "Seen at $slug" ], "$slug: in a component";
         $t->content_unlike( qr/\Q$TENANT{$other}\E|$other/, "$slug: nothing of $other" );
     }
+
+    ok kept() eq $KEPT, 'what is kept of the pages is as it was before all of this';
 
     # A contract may give the same hash each time, so nothing may be written into it.
     use_theme( theme_of( { 'made/page' => { text => "# {{made.word}} {{tenant.name}}\n",
@@ -497,6 +508,7 @@ subtest 'a broken page does not take the site down' => sub {
         'made/mistake'  => "# Made\n\nBEFORE {{secret.word}}\n",
         'made/data'     => { text => "# Made\n\nBEFORE\n", contract => q{data => sub { die "secret words\n" }} },
         'made/key'      => { text => "# Made\n\nBEFORE\n", contract => q{data => sub { return { valeus => {} } }} },
+        'made/form'     => { text => "# Made\n\nBEFORE\n", contract => q{data => sub { return { fields => { valeus => {} } } }} },
         'made/shape'    => { text => "# Made\n\nBEFORE\n", contract => q{data => sub { return [] }} },
         'made/value'    => { text => "# Made\n\nBEFORE {{made.gone}}\n", contract => q{values => ['made.gone']} },
         'made/template' => { text => "# Made\n\nBEFORE\n\n``` made-broken\n```\n", contract => q{components => { 'made-broken' => {} }} },
