@@ -1438,6 +1438,25 @@ subtest 'what is filled in cannot speak for a step' => sub {
     is $t->tx->req->url->path, $address =~ s/two\z/three/r, 'the run goes on';
     my $data = run_at($address)->data;
     is_deeply { map { $_ => $data->{$_} } grep { exists $data->{$_} } qw( word more ), @names }, { word => 'typed', more => '1' }, 'with only what a form may say';
+
+    # Signup's profile step keeps all that it is sent, and its review step lets the profile be sent again.
+    $t->reset_session;
+    use_theme( theme_of( { 'tenant-signup/profile' => {
+        text     => "# Page\n\n``` form made \"Send\"\ntext-input name \"Name\"\n```\n",
+        contract => 'forms => { made => { fields => { name => {}, more => {}, user_id => {}, redirect => {} } } }, '
+            . q[data => sub { return { fields => { made => { more => 1, user_id => 'someone', redirect => 'https://evil.example/' } } } }],
+    } } ) );
+    $t->post_ok('/tenant-signup')->status_is(200);
+    $address = form_of('profile');
+    my %profile = ( subdomain => 'filled-in', billing_email => 'a@example.test' );
+    $t->post_ok( $address => form => { as_sent('profile')->%*, %profile, name => 'First' } )->status_is(200);
+    $t->post_ok( $address =~ s/profile\z/users/r => form => { admin_name => 'Ada', admin_email => 'ada@example.test', admin_username => 'ada_filled', admin_user_type => 'admin' } )->status_is(200);
+    is step_of($address), 'review', 'signup is at its review';
+    run_at($address)->update_data( $db, { more => 'before' } );
+    $t->get_ok($address)->status_is(200);
+    $t->post_ok( $address => form => { as_sent('profile')->%*, %profile, name => 'Second' } )->status_is(200);
+    $data = run_at($address)->data;
+    is_deeply { map { $_ => $data->{$_} } grep { exists $data->{$_} } qw( name more user_id redirect ) }, { name => 'Second', more => '1' }, 'nor when a step is sent again';
     use_theme($PROBE);
 };
 
