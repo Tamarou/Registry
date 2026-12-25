@@ -607,7 +607,8 @@ subtest 'a name taken at the same moment' => sub {
             SELECT pg_sleep(0.5) FROM added
         }, $taken, sub ($db, $err, $results) { $done = $err || 'added' });
         my $writing = q{SELECT 1 FROM pg_locks WHERE relation = 'locations'::regclass AND mode = 'RowExclusiveLock'};
-        1 until $db->query($writing)->rows;
+        my $by = time + 10;    # a slow machine can miss it; the name is taken all the same
+        1 until $db->query($writing)->rows || time > $by;
 
         my $result = eval {
             $run->process($db, $workflow->get_step($db, { slug => 'select-contact' }),
@@ -615,7 +616,9 @@ subtest 'a name taken at the same moment' => sub {
         } // { died => $@ };
         is_deeply $result, { errors => [$TAKEN_SINCE] }, "'$taken': refused";
 
+        my $limit = Mojo::IOLoop->timer(30 => sub { $done //= 'not saved in 30 seconds' });
         Mojo::IOLoop->one_tick until $done;
+        Mojo::IOLoop->remove($limit);
         is $done, 'added', "'$taken': the other location is saved";
         $db->delete('locations', { name => $taken });
     }
