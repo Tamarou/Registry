@@ -219,7 +219,7 @@ subtest 'what a theme may not hold' => sub {
         [ 'a script that is not there', qr/made-note.*nav-shete/, { $NOTE => '' }, with_component( script => q{'/js/components/nav-shete.js'} ) ],
         [ 'a script that is a folder', qr/made-note.*\/js\/components/, { $NOTE => '' }, with_component( script => q{'/js/components'} ) ],
     );
-    is scalar @faults, 37, 'every fault is tried';
+    is scalar @faults, 39, 'every fault is tried';
     for my $fault (@faults) {
         my ( $what, $message, $files, @has ) = @$fault;
         my %where = make_theme( $files, @has );
