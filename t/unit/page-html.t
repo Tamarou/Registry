@@ -72,4 +72,37 @@ sub types_of_node () {
     return $types;
 }
 
+subtest 'the title of a page' => sub {
+    my %with = ( values => { 'tenant.name' => 'Kiln & Co' }, photo => sub ($name) {"/photos/$name.jpg"} );
+    for my $case (
+
+        # What, the page, its title, that as HTML, and what is below it.
+        [ 'a title',                 "# One\n\nTwo\n",             'One', 'One', '<p>Two</p>' ],
+        [ 'a second #',              "# One\n\n# Two\n\n# Three\n", 'One', 'One', '<h2>Two</h2><h2>Three</h2>' ],
+        [ 'a value, bold and &',     "# **Hi** & {{tenant.name}}\n", 'Hi & Kiln & Co', '<strong>Hi</strong> &amp; Kiln &amp; Co', '' ],
+        [ 'code and a line break',   "`a<b`\nc\\\nd\n===\n",        'a<b c d', '<code>a&lt;b</code> c<br>d', '' ],
+        [ 'a link',                  "# See [our *map*](/map?a=1&b=2)\n", 'See our map', 'See <a href="/map?a=1&amp;b=2">our <em>map</em></a>', '' ],
+        [ 'a photo',                 "# ![The kiln](kiln) Hot\n",  'The kiln Hot', '<img src="/photos/kiln.jpg" alt="The kiln"> Hot', '' ],
+        )
+    {
+        my ( $what, $source, $title, $title_html, $below ) = @$case;
+        for my $title_is_shown ( 0, 1 ) {
+            my $page = render( $source, { %with, title_is_shown => $title_is_shown } );
+            my $when = $title_is_shown ? 'when the layout prints it' : 'when no layout prints it';
+            is $page->{title}, $title, "$what: the title as text, $when";
+            is $page->{title_html}, $title_html, '... and as HTML';
+            isa_ok $page->{title_html}, 'Mojo::ByteStream', '... which';
+            is $page->{html} =~ s/>\n/>/gr, ( $title_is_shown ? '' : "<h1>$title_html</h1>" ) . $below, '... and the page';
+        }
+    }
+
+    for my $source ( "One\n", "## One\n", "> # One\n", "- # One\n", '' ) {
+        my $page = render( $source, { title_is_shown => 1 } );
+        is_deeply [ @$page{qw(title title_html)} ], [ undef, undef ], 'no title in: ' . $source =~ s/\n//gr;
+    }
+    is html( "> # One\n\n- # Two\n\nThree\n\n# Four\n", { title_is_shown => 1 } ),
+        '<blockquote><h2>One</h2></blockquote><ul><li><h2>Two</h2></li></ul><p>Three</p>',
+        'the title need not come first, and a # in a quotation or list is another heading';
+};
+
 done_testing;

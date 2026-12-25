@@ -7,11 +7,16 @@ use Object::Pad;
 # It only reads the document, which is kept and shown to everyone.
 class Registry::PageHtml :strict(params) {
     use Carp       qw(croak);
+    use List::Util qw(first);
     use Mojo::ByteStream;
     use Mojo::Util qw(xml_escape);
 
     field $values :param //= {};
     field $photo  :param //= undef;
+    field $title_is_shown :param //= 0;
+
+    field $title;         # the node of the heading that is the page's title, if it has one
+    field $title_html;    # and what is inside it
 
     # Escapes this text. Mojolicious leaves a Mojo::ByteStream as it is, so make it a string first.
     my sub escaped ($text) { return xml_escape("$text") }
@@ -59,7 +64,16 @@ class Registry::PageHtml :strict(params) {
         softbreak      => method ($node) { return ' ' },
         linebreak      => method ($node) { return '<br>' },
         thematic_break => method ($node) { return "<hr>\n" },
-        heading        => method ($node) { return "<h$node->{level}>" . $self->html_in($node) . "</h$node->{level}>\n" },
+        heading        => method ($node) {
+            my $html     = $self->html_in($node);
+            my $is_title = $title && $node == $title;
+            $title_html = $html if $is_title;
+            return '' if $is_title && $title_is_shown;
+
+            # A page has one h1.
+            my $level = $node->{level} == 1 && !$is_title ? 2 : $node->{level};
+            return "<h$level>$html</h$level>\n";
+        },
         link           => method ($node) {
             return '<a' . attribute( href => $node->{url} ) . title_of($node) . '>' . $self->html_in($node) . '</a>';
         },
@@ -90,11 +104,19 @@ class Registry::PageHtml :strict(params) {
         return $self->$write($node);
     }
 
-    # render( $document, \%with ) -> { html => $bytestream }
-    sub render ( $class, $document, $with = {} ) {
-        my $page = $class->new(%$with);
-        return { html => Mojo::ByteStream->new( $page->html_of( $document->tree ) ) };
+    method write ($document) {
+        $title = first { $_->{type} eq 'heading' && $_->{level} == 1 } @{ $document->tree->{children} };
+        my $html = $self->html_of( $document->tree );
+        return {
+            title      => $title && $self->text_in($title),
+            title_html => defined $title_html ? Mojo::ByteStream->new($title_html) : undef,
+            html       => Mojo::ByteStream->new($html),
+        };
     }
+
+    # render( $document, \%with ) -> { title => $text, title_html => $bytestream, html => $bytestream }.
+    # The first two are undef when the page has no title.
+    sub render ( $class, $document, $with = {} ) { return $class->new(%$with)->write($document) }
 }
 
 1;
