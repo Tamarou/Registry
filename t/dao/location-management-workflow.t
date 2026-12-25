@@ -473,6 +473,7 @@ subtest 'each error names its field' => sub {
         for '0', '-5', '12.5', '1e2', '1,000', 'about 20';
     refused_for('capacity in full-width digits', ['capacity'], capacity => "\x{ff12}\x{ff10}");
     refused_for('capacity in Arabic digits', ['capacity'], capacity => "\x{662}\x{660}");
+    refused_for('capacity in digits of two kinds', ['capacity'], capacity => "2\x{ff10}");
     refused_for('no time zone', ['time_zone'], time_zone => '');
     refused_for('a time zone in small letters', ['time_zone'], time_zone => 'america/new_york');
     refused_for('all three', [qw(name capacity time_zone)],
