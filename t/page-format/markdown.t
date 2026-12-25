@@ -318,6 +318,16 @@ subtest 'a link with no words' => sub {
 subtest 'an address of another site with no https://' => sub {
     like parse('[map](www.a.example/b)')->errors->[0]{message}, qr{as in https://www\.a\.example/b\.}, 'the message shows it written out';
     unlike parse( '[map](www.' . 'a' x 200 . ')' )->errors->[0]{message}, qr/a{60}/, '... and cuts a long one';
+
+    for my $address ( 'office@a.example', 'the.office+news@A.example', 'office@a.example?subject=Hi' ) {
+        my $page = parse("Hi\n\n[mail us]($address)\n");
+        is_deeply [ map {"$_->{line} $_->{code}"} @{ $page->errors } ], ['3 link'], "$address needs mailto:";
+        like $page->errors->[0]{message}, qr/as in mailto:\Q$address\E\./, '... and the message shows it written out';
+        is_deeply parse("[mail us](mailto:$address)\n")->errors, [], '... which is right';
+    }
+    is_deeply parse("[a]($_)\n")->errors, [], "$_ is an address of this site" for '/a@b.example', 'a/b@c.example', '?to=a@b.example', '#a@b.example';
+    is_deeply parse("<office\@a.example>\n")->errors, [], 'an email address in < > is right as it is';
+    like parse("[mail us]: office\@a.example\n\n[mail us]\n")->errors->[0]{message}, qr/, or with mailto: for an email address\.\z/, 'a definition is told of mailto: too';
 };
 
 subtest 'an address with a space' => sub {

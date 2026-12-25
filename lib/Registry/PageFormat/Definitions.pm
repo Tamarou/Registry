@@ -72,7 +72,8 @@ my sub error_for ( $definition, $used, $by ) {
             . ( $by eq 'link' ? 'address' : 'name of a photo' ) . ". $Do to show it, $apart, or "
             . (
               $by eq 'link'
-            ? 'start the address with / for a page of this site, or with https:// for another.'
+            ? 'start the address with / for a page of this site, '
+                . ( $rest =~ /@/ ? 'with https:// for another, or with mailto: for an email address.' : 'or with https:// for another.' )
             : "write the name of one of your photos in $NAMES{photo}{holds}."
             )
         : 'A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. '

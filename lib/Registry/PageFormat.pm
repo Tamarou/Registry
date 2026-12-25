@@ -234,6 +234,9 @@ my sub _address_problem ($url) {
         . cut("https://$url") . '.'
         if $small =~ /\Awww\./;
 
+    return 'An email address needs mailto: before it, as in ' . cut("mailto:$url") . '.'
+        if $small =~ m{\A[^/?#:@]++@([^/?#:@]++)(?:[?#]|\z)} && $1 =~ /[^.]\.[^.]/;
+
     # A colon after a /, ? or # does not end a scheme.
     my ($scheme) = $small =~ m{\A([^/?#:]*):};
     return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'

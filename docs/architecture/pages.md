@@ -324,8 +324,8 @@ a link.
 | An email | `mailto:` |
 | A phone call | `tel:` |
 
-Do not leave out `https://`. Registry refuses an address such as
-`www.example.com`. It cannot tell that `example.com` is another site, so it reads
+Do not leave out `https://` or `mailto:`. Registry refuses an address such as
+`www.example.com` or `office@example.com`. It cannot tell that `example.com` is another site, so it reads
 that as a page of your own and does not warn you.
 
 An address cannot hold a space. Write `%20` in its place. If Registry says that an
