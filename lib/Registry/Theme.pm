@@ -10,7 +10,6 @@ use List::Util   qw(any max uniq);
 use Mojo::File   qw(curfile path);
 use Mojo::Loader qw(find_modules load_class);
 use Mojo::Util   qw(decode);
-use Scalar::Util qw(blessed);
 use Registry::DAO::User;
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
@@ -155,7 +154,7 @@ my sub complete ( $contract, $components, $general ) {
         $uses{$name} = { %{ $uses{$name} // {} }, options => $component->options // {} };
     }
     $whole{components} = \%uses;
-    $whole{values}     = [ uniq 'tenant.name', @{ $whole{values} // [] } ];
+    $whole{values}     = [ 'tenant.name', @{ $whole{values} // [] } ];
     return \%whole;
 }
 
@@ -262,6 +261,7 @@ class Registry::Theme {
         return $read->{page};
     }
 
+    # These two are shared by every caller as well.
     method contract  ($name) { return $contracts{ $name  // '' } }
     method component ($name) { return $components{ $name // '' } }
     method component_file ($name) { return $self->component($name) ? $self->_component_path($name) : undef }

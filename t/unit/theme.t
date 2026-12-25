@@ -180,6 +180,8 @@ subtest 'what a theme may not hold' => sub {
         [ 'a contract with no file', qr/made\/page\b.*no file/, {}, %ONE_PAGE ],
         [ 'a page called index', qr/made\/index\b.*index/, { 'pages/made/index.md' => '' }, contracts => "{ 'made/index' => $PLAIN }" ],
         [ 'another ending', qr/made\/details\.markdown/, { %PAGE_FILE, 'pages/made/details.markdown' => '' }, %ONE_PAGE ],
+        [ 'a copy an editor left', qr/made\/page\.md~/, { %PAGE_FILE, 'pages/made/page.md~' => '' }, %ONE_PAGE ],
+        [ 'an old copy', qr/made\/page\.md\.bak/, { %PAGE_FILE, 'pages/made/page.md.bak' => '' }, %ONE_PAGE ],
         [ 'a capital in a file', qr/made\/Details\.md/, { %PAGE_FILE, 'pages/made/Details.md' => '' }, %ONE_PAGE ],
         [ 'a page in no folder', qr/\bloose\.md/, { %PAGE_FILE, 'pages/loose.md' => '' }, %ONE_PAGE ],
         [ 'a page too deep', qr/made\/too\/deep\.md/, { %PAGE_FILE, 'pages/made/too/deep.md' => '' }, %ONE_PAGE ],
