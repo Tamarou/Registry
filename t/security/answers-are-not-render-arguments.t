@@ -13,6 +13,8 @@ use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::Mojo;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
 use Registry::DAO::WorkflowRun;
 
 my $test_db = Test::Registry::DB->new;
@@ -88,6 +90,17 @@ subtest 'an answer stored before is no argument either' => sub {
     $t->get_ok($profile);
     is page_of($t), $as_it_is, 'the page is as it is without them';
     is_deeply $t->app->minion->jobs( { tasks => ['drive_workflow_run'] } )->total, 0, 'and no run is driven';
+};
+
+subtest 'nobody is taken for the person whose id they post' => sub {
+    my $admin = Registry::DAO::User->create( $dao->db, { username => 'the_admin', name => 'The Admin', user_type => 'admin', email => 'admin@example.test' } );
+    Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } )->add_user( $dao->db, $admin, 0, 'admin' );
+    for my $sent ( { 'current_user[id]' => $admin->id }, { 'current_user[id]' => 'no-uuid' }, { 'current_user[user_type]' => 'admin', 'tenant[slug]' => 'registry', 'request_started[x]' => 1 } ) {
+        my ( $t, $profile ) = signup_with($sent);
+        $t->get_ok($profile);
+        is page_of($t), $as_it_is, "@{[ sort keys %$sent ]}: the page is as it is without it";
+        $t->element_exists_not( '[data-menu-entry]', 'with no menu of the admin' );
+    }
 };
 
 subtest 'what was answered is still shown' => sub {
