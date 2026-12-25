@@ -2,6 +2,8 @@
 # ABOUTME: Whatever is typed, or stands in a value, comes out as text: none of it is lost, and none becomes markup.
 use 5.42.0;
 use utf8;
+use Mojo::ByteStream;
+use Mojo::DOM;
 use Test::More;
 use Registry::PageFormat;
 use Registry::PageHtml;
@@ -103,6 +105,199 @@ subtest 'the title of a page' => sub {
     is html( "> # One\n\n- # Two\n\nThree\n\n# Four\n", { title_is_shown => 1 } ),
         '<blockquote><h2>One</h2></blockquote><ul><li><h2>Two</h2></li></ul><p>Three</p>',
         'the title need not come first, and a # in a quotation or list is another heading';
+};
+
+subtest 'a heading with no words' => sub {
+    my $photo = sub ($name) {"/photos/$name.jpg"};
+    my $img   = '<img src="/photos/kiln.jpg" alt="Hot">';
+    for my $case (
+
+        # What, the page, its title, and its HTML when no layout prints the title.
+        [ 'only a #',                      "#\n",              undef, '' ],
+        [ 'a # above another',             "#\n\n# One\n",     undef, '<h2>One</h2>' ],
+        [ 'a # further down',              "# One\n\n#\n\nTwo\n", 'One', '<h1>One</h1><p>Two</p>' ],
+        [ 'a ### with nothing after it',   "###\n\nOne\n",     undef, '<p>One</p>' ],
+        [ 'a value that is empty',         "# {{none}}\n",     undef, '' ],
+        [ 'a value of spaces',             "# *{{space}}*\n",  undef, '' ],
+        [ 'a value that cannot be seen',   "## {{hidden}}\n",  undef, '' ],
+        [ 'a value that is 0',             "# {{zero}}\n",     '0',   '<h1>0</h1>' ],
+        [ 'only a photo',                  "# ![Hot](kiln)\n", 'Hot', "<h1>$img</h1>" ],
+        [ 'a photo whose description is an empty value', "# ![{{none}}](kiln)\n", undef, '<h1><img src="/photos/kiln.jpg" alt=""></h1>' ],
+        )
+    {
+        my ( $what, $source, $title, $html ) = @$case;
+        my %with = ( photo => $photo, values => { none => '', space => " \t ", hidden => "\x{200b}", zero => '0' } );
+        my $page = render( $source, \%with );
+        is $page->{title}, $title, "$what: the title";
+        is $page->{html} =~ s/>\n/>/gr, $html, '... and the page';
+
+        my ($inside) = $html =~ m{<h1>(.*)</h1>};
+        is $page->{title_html}, $inside, '... and the title as HTML, which leaves out no photo';
+        is html( $source, { %with, title_is_shown => 1 } ), $html =~ s{<h1>.*</h1>}{}r, '... which is not in the page when the layout prints it';
+    }
+};
+
+subtest 'everything is escaped' => sub {
+    my $odd   = q(<b>&"'{{x}});
+    my %with  = ( values => { x => $odd }, photo => sub ($name) {"/$name?$odd"} );
+
+    # What, the page, the elements it must give, the one to read, and its attribute or nothing for its text.
+    # A {{ is a value in ordinary text, and is refused in an address, a title and a form.
+    my $typed  = q(<b>&"');
+    my @places = (
+        [ 'text',                       q(\<b>&"'),                    'p',     $typed ],
+        [ 'a value',                    '{{x}}',                       'p',     $odd ],
+        [ 'a heading',                  q(# \<b>&"'{{x}}),             'h1',    $typed . $odd ],
+        [ 'emphasis',                   q(*\<b>&"'{{x}}*),             'p em',  $typed . $odd ],
+        [ 'an item of a list',          q(- \<b>&"'{{x}}),             'ul li', $typed . $odd ],
+        [ 'the words of a link',        q([\<b>&"'{{x}}](/a)),         'p a',   $typed . $odd ],
+        [ 'the address of a link',      q([a](/a<b>&"')),              'p a',   "/a$typed",  'href' ],
+        [ 'the title of a link',        q([a](/a "<b>&\\"'")),         'p a',   $typed,      'title' ],
+        [ 'the description of a photo', q(![\<b>&"'{{x}}](kiln)),      'p img', $typed . $odd, 'alt' ],
+        [ 'code in a description',      "![`$odd`](kiln)",             'p img', $odd,        'alt' ],
+        [ 'the address of a photo',     '![a](kiln)',                  'p img', "/kiln?$odd", 'src' ],
+        [ 'the title of a photo',       q(![a](kiln "<b>&\\"'")),      'p img', $typed,      'title' ],
+        [ 'a code span',                "`$odd`",                      'p code', $odd ],
+        [ 'a code block',               "```\n$odd\n```",              'pre code', "$odd\n" ],
+        [ 'an indented code block',     "    $odd",                    'pre code', "$odd\n" ],
+        [ 'the button of a form',       qq(``` markdown-ui-widget\n{ "type": "form", "id": "a", "submitLabel": "<b>&\\"'", "fields": [] }\n```), 'form button', $typed ],
+        [ 'an error',                   '',                            'ul li', $odd, undef, { errors => { form => [$odd] } } ],
+    );
+    is scalar @places, 17, 'every place that can hold text';
+    for my $place (@places) {
+        my ( $what, $source, $elements, $text, $attribute, $more ) = @$place;
+        my $dom = Mojo::DOM->new( html( $source, { %with, %{ $more // {} } } ) );
+        is $dom->find('*')->map('tag')->join(' '), $elements, "$what makes no element";
+        my $holder = $dom->at( $elements =~ s/ / > /gr ) or next;
+        is $attribute ? $holder->attr($attribute) : $holder->text, $text, '... and reads back as typed';
+        my %may_have = map { $_ => 1 } qw(href src alt title method action type class role);
+        is_deeply [ grep { !$may_have{$_} } map { keys %{ $_->attr } } $dom->find('*')->each ], [], '... nor an attribute of its own';
+    }
+
+    my $page = render( qq(# \\<b>&"'{{x}}\n), { %with, title_is_shown => 1 } );
+    is $page->{title}, $typed . $odd, 'the title is plain text';
+    is $page->{title_html}, '&lt;b&gt;&amp;&quot;&#39;&lt;b&gt;&amp;&quot;&#39;{{x}}', '... and is escaped as HTML';
+};
+
+subtest 'a value is only text' => sub {
+    for my $name (
+        q(*A* & <b>"Kiln"</b> {{tenant.name}} [x](javascript:y)),
+        "Kiln \N{U+1F3FA} & \N{U+1F469}\N{U+200D}\N{U+1F3A8}", "\N{U+05E1}\N{U+05D8}\N{U+05D5}\N{U+05D3}\N{U+05D9}\N{U+05D5} <\N{U+05D0}>", "Ki\N{U+200B}ln", '0', "  # A\n\n- b `c` &amp; \\< ",
+        )
+    {
+        my $page = render( "# {{tenant.name}}\n\n{{tenant.name}}\n\n[{{ tenant.name }}](/a)\n\n![{{tenant.name}}](kiln)\n",
+            { values => { 'tenant.name' => $name }, photo => sub ($photo) {"/$photo"} } );
+        my $dom = Mojo::DOM->new( $page->{html} );
+        is $dom->find('*')->map('tag')->join(' '), 'h1 p p a p img', 'no element comes from a tenant called ' . $name =~ s/\n/\\n/gr;
+        is_deeply [ $dom->at('h1')->text, $dom->at('p')->text, $dom->at('a')->text, $dom->at('img')->attr('alt'), $page->{title} ], [ ($name) x 5 ], '... whose name reads back exactly so';
+    }
+};
+
+subtest 'what a page was not given' => sub {
+    my $dies = sub ( $source, $with, $named, $what ) {
+        my $page = eval { render( $source, $with ) };
+        like $@, $named, "$what dies, naming it";
+        is $page, undef, '... and gives no page';
+    };
+    for my $place ( 'At {{tenant.name}}.', '# {{tenant.name}}', '![At {{tenant.name}}](kiln)', '[At {{tenant.name}}](/a)', '- *{{tenant.name}}*' ) {
+        for my $values ( undef, {}, { 'tenant.nam' => 'Kiln' }, { 'tenant.name' => undef }, { 'tenant.name' => ['Kiln'] }, { 'tenant.name' => Mojo::ByteStream->new('<b>') } ) {
+            $dies->( $place, { ( $values ? ( values => $values ) : () ), photo => sub ($name) {"/$name"}, title_is_shown => 1 }, qr/value tenant\.name\b/, "a value that is missing or no text in $place" );
+        }
+    }
+    for my $photo ( undef, sub ($name) { return undef }, sub ($name) { return '' }, sub ($name) { return } ) {
+        $dies->( 'A ![b](wheel) c', { photo => $photo }, qr/photo wheel\b/, 'a photo with no address' );
+    }
+    for my $component ( undef, sub (@) { return undef }, sub (@) { return }, sub (@) { return '<b>Hi</b>' } ) {
+        $dies->( "``` program-list\n```\n", { component => $component }, qr/component program-list\b/, 'a component with no HTML' );
+    }
+    $dies->( 'A', { title_is_showm => 1 }, qr/title_is_showm/, 'a key that nothing reads' );
+
+    my $wrong = Registry::PageFormat->parse('[a](javascript:b) <b>');
+    ok !eval { Registry::PageHtml->render($wrong) }, 'nor is a page shown that has mistakes';
+    like $@, qr/mistake.*line 1/, '... which says so';
+
+    is html( 'At {{tenant.name}}.', { values => { 'tenant.name' => '' } } ), '<p>At .</p>', 'a value that is there but blank is shown so';
+    is html( "``` program-list\n```\n", { component => sub (@) { Mojo::ByteStream->new('') } } ), '', 'and a component may have nothing to show';
+};
+
+subtest 'components' => sub {
+    my $render = sub ( $source, $with = {} ) {
+        my @calls;
+        my $html = html( $source, { %$with, component => sub ( $node, $number, $level ) {
+            push @calls, "$node->{name} $number $level";
+            return Mojo::ByteStream->new("<section>$node->{name}</section>");
+        } } );
+        return ( \@calls, $html );
+    };
+    my ( $calls, $html ) = $render->(<<~'END');
+        ``` program-list
+        ```
+
+        # One
+
+        ``` agreement
+        ```
+
+        ### Two
+
+        ``` program-list
+        ```
+        END
+    is_deeply $calls, [ 'program-list 1 2', 'agreement 1 2', 'program-list 2 4' ], 'each is told its number among those of its name, and the level of its heading';
+    is $html, '<section>program-list</section><h1>One</h1><section>agreement</section><h3>Two</h3><section>program-list</section>', '... and its HTML stands in its place, as it is';
+
+    my $list = "``` program-list\n```\n\n";
+    for my $case (
+        [ 'a second #, which is an h2',      "# A\n\n# B\n\n$list",       3 ],
+        [ 'the deepest heading',             "###### A\n\n$list",         6 ],
+        [ 'a heading of level 5',            "##### A\n\n$list",          6 ],
+        [ 'a heading that is not printed',   "## A\n\n####\n\n$list",     3 ],
+        [ 'a heading in a quotation',        "> ### A\n\n$list",          4 ],
+        [ 'a lower heading after a deep one', "#### A\n\n## B\n\n$list",  3 ],
+        [ 'a paragraph',                     "A\n\n$list",                2 ],
+        )
+    {
+        my ( $what, $source, $level ) = @$case;
+        is_deeply +( $render->($source) )[0], ["program-list 1 $level"], "after $what the level is $level";
+        is_deeply +( $render->( $source, { title_is_shown => 1 } ) )[0], ["program-list 1 $level"], '... also when the layout prints the title';
+    }
+    is_deeply +( $render->("- ## A\n\n  ``` program-list\n  ```\n") )[0], ['program-list 1 3'], 'one in a list is told the same';
+};
+
+subtest 'where the errors stand' => sub {
+    my $form   = "``` form %s \"Send\"\ntext-input name \"Name\"\n```\n\n";
+    my ( $first, $second ) = map { sprintf $form, $_ } 'a', 'b';
+    my $errors = { form => [ 'Name is missing', 'A & <b>' ] };
+    my $list   = '<ul class="errors alert alert-error" role="alert"><li>Name is missing</li><li>A &amp; &lt;b&gt;</li></ul>';
+
+    # A page may hold a component, which may hold a form of its own.
+    my %with = ( component => sub (@) { Mojo::ByteStream->new('<form></form>') }, values => { none => '' } );
+    for my $case (
+
+        # What, the page, and what stands right above and right below the list.
+        [ 'the first of two forms',       "# A\n\nB\n\n${first}C\n\n$second", qr{\A<h1>A</h1><p>B</p>\z},     qr{\A<form method} ],
+        [ 'a form in a quotation',        "A\n\n> " . $first =~ s/\n(?=.)/\n> /gr, qr{\A<p>A</p><blockquote>\z}, qr{\A<form method} ],
+        [ 'a page with only a form',      $first,                             qr{\A\z},                       qr{\A<form method} ],
+        [ 'a page that opens with an h1', "# A\n\nB\n\n``` agreement\n```\n", qr{\A<h1>A</h1>\z},             qr{\A<p>B</p><form></form>\z} ],
+        [ 'a page with only an h1',       "# A\n",                            qr{\A<h1>A</h1>\z},             qr{\A\z} ],
+        [ 'an h1 further down',           "A\n\n# B\n",                       qr{\A\z},                       qr{\A<p>A</p><h1>B</h1>\z} ],
+        [ 'a page that opens with an h2', "## A\n\nB\n",                      qr{\A\z},                       qr{\A<h2>A</h2>} ],
+        [ 'an h1 with no words',          "# {{none}}\n\nB\n",                qr{\A\z},                       qr{\A<p>B</p>\z} ],
+        [ 'no h1',                        "A\n",                              qr{\A\z},                       qr{\A<p>A</p>\z} ],
+        [ 'an empty page',                '',                                 qr{\A\z},                       qr{\A\z} ],
+        )
+    {
+        my ( $what, $source, $above, $below ) = @$case;
+        my @parts = split /\Q$list\E/, html( $source, { %with, errors => $errors } ), -1;
+        is scalar @parts, 2, "$what: the list is there once";
+        like $parts[0], $above, '... below what it must be';
+        like $parts[1], $below, '... and above what it must be';
+        is $parts[0] . $parts[1], html( $source, \%with ), '... and the rest is as it was';
+    }
+    like html( "# A\n\nB\n", { errors => $errors, title_is_shown => 1 } ), qr{\A\Q$list\E<p>B</p>\z}, 'at the top when the layout prints the title';
+    for my $none ( {}, { form => [] }, { form => undef }, { fields => {} }, undef ) {
+        is html( "# A\n\n$first", { errors => $none } ), html("# A\n\n$first"), 'no list is printed when there are no errors';
+    }
 };
 
 done_testing;
