@@ -586,7 +586,7 @@ my sub as_sent ( $step, $number = 0 ) {
     my $form = $t->tx->res->dom->find(qq{form[action*="/$step"]})->[$number];
     ok $form, "the form of $step is shown" or return {};
     my %sent;
-    for my $field ( $form->find('input[name]:not([type=checkbox]), input[name][checked], textarea[name], select[name]')->each ) {
+    for my $field ( $form->find('input[name]:not([type=checkbox]):not([type=file]), input[name][checked], textarea[name], select[name]')->each ) {
         next if $field->attr('name') eq 'csrf_token';
         push @{ $sent{ $field->attr('name') } }, $field->val // '';
     }
@@ -691,39 +691,52 @@ subtest 'refused twice' => sub {
 };
 
 subtest 'answers come back as typed' => sub {
-    sign_in('platform');
+    make_workflow( 'typed', {}, { two => 'WorkflowSteps::ProgramTypeDetails' } );
+    my @lines = qw( name street city );
+    use_theme( theme_of( { 'typed/two' => {
+        text     => "# Typed\n\n``` form made \"Send\"\n" . join( '', map {"text-input $_ \"\u$_\" default=Default\n"} @lines )
+            . "textarea description \"Description\"\nselect-multi words [A B C] label=\"Words\" default=[A]\ntext-input default_capacity \"Capacity\"\ncheckbox agree \"Agree\" default=yes\n```\n",
+        contract => 'forms => { made => { fields => { ' . join( ', ', map {"$_ => {}"} @lines, qw( description words default_capacity agree ) ) . ' } } }',
+    } } ) );
     my $seed = $ENV{PAGES_TEST_SEED} // 4235;
     srand $seed;
     my @pieces = ( ' ', '  ', '"', q{'}, '<', '>', '&', '&amp;', '&#39;', '&lt;b&gt;', '{{tenant.name}}', '<%= 1 %>', '% x', '</textarea>', '<script>alert(1)</script>', '\\', '`',
         "\x{e9}", "e\x{301}", "\x{df}", "\x{4e2d}\x{6587}", "\x{1f3fa}", "\x{a0}", "\x{202e}", "\x{200b}", '%20', '+', '=', ';', '0', 'a', 'Quay', '$1', '@x', '#' );
-    my $text    = sub () { return join '', map { $pieces[ rand @pieces ] } 0 .. rand 8 };
-    my $address = open_place( make_place() );
-    my @zones   = Registry::DAO::Location->time_zones($db)->@*;
+    my $text = sub (@more) { return join '', map { ( @pieces, @more )[ rand @pieces + @more ] } 1 .. rand 9 };
+    $t->reset_session;
+    $t->post_ok('/typed')->status_is(200);
+    my $address = form_of('two');
 
     my ( @wrong, %seen );
     for my $number ( 1 .. 200 ) {
-        my %typed = ( ( map { $_ => $text->() } qw( name street_address city state postal_code ) ), time_zone => $zones[ rand @zones ], capacity => '1e2', rand > 0.5 ? ( probe_box => '1' ) : () );
-        $seen{$_}++ for grep { join( "|", @typed{qw( name city )} ) =~ $_ } ( qr/\A | \z/, qr/[^\x00-\x7f]/, qr/\{\{/, qr/["<&]/ );
-        my $tx = $t->ua->post( $address => form => { %typed, csrf_token => $t->tx->res->dom->at('input[name=csrf_token]')->val,
-            _page_note => $t->tx->res->dom->at('input[name=_page_note]')->val } );
+        my %typed = ( ( map { $_ => $text->() } @lines ), description => $text->( ("\r\n") x 9 ), default_capacity => '1e2', words => [ grep { rand > 0.5 } qw( A B C ) ], agree => [ rand > 0.5 ? 1 : () ] );
+        my $all   = join '|', '', @typed{ @lines, 'description' }, '';
+        $seen{$_}++ for grep { $all =~ $_ } ( qr/\| | \|/, qr/[^\x00-\x7f]/, qr/\{\{/, qr/["<&]/, qr/\|\r\n/ ), map { @$_ ? () : qr// } $typed{agree};
+
+        my $before = $t->tx->res->dom;
+        my $tx     = $t->ua->post( $address => form => { %typed, map { $_ => $before->at("input[name=$_]")->val } qw( csrf_token _page_note ) } );
         $t->tx($tx);
-        my $form  = $tx->res->dom->at('form[action*="/location-details"]');
-        my %shown = $form ? map { $_->attr('name') => $_->val } $form->find('.form-group input:not([type=checkbox]), .form-group select, .form-group input[checked]')->each : ();
-        push @wrong, [ $number, \%typed, \%shown ] if $tx->res->code != 200 || $tx->previous || Mojo::JSON::to_json( \%typed ) ne Mojo::JSON::to_json( \%shown );
-        last if @wrong;
+        my $dom   = $tx->res->dom;
+        my %shown = map { $_->attr('name') => $_->val } $dom->find('.form-group input:not([type=checkbox])')->each;
+        $shown{$_} = $dom->find(".form-group input[name=$_][checked]")->map('val')->to_array for qw( words agree );
+
+        # A browser drops the first line break in a <textarea>.
+        $shown{description} = $dom->at('textarea')->val =~ s/\A\n//r if $dom->at('textarea');
+        push @wrong, [ \%typed, \%shown ] if $tx->res->code != 200 || $tx->previous || !eq_hash( \%typed, \%shown ) || $dom->find('.errors li')->size != 1 + !length $typed{name};
     }
-    is_deeply \@wrong, [], "200 forms read back exactly (seed $seed)";
-    is scalar( grep { $_ >= 10 } values %seen ), 4, 'among them spaces at an end, characters outside ASCII, values and marks';
+    is_deeply $wrong[0], undef, "200 forms read back exactly (seed $seed)";
+    is scalar( grep { $_ >= 10 } values %seen ), 6, 'among them spaces at an end, characters outside ASCII, values, marks, a line break at the start and a box that is not ticked';
+    use_theme($PROBE);
 };
 
-# A theme whose page two of the workflow $slug holds these forms and components, in one line of a list to show that
-# they are found wherever they stand.
+# A theme whose pages of the workflow $slug hold these forms, and $besides. They stand in a list, where a page may
+# have them too.
 my sub forms_theme ( $slug, $forms, $besides = '' ) {
-    my $blocks = join "\n\n", ( map {qq(``` form $_ "Send $_"\ntext-input word "Word"\nselect-multi words [A B] label="Words" default=[A]\ncheckbox agree "Agree" default=yes\n```)} @$forms ), $besides || ();
+    my $blocks = join "\n\n", ( map {qq(``` form $_ "Send $_"\ntext-input word "Word"\nselect-multi words [A B] label="Words" default=[A]\ncheckbox agree "Agree" default=yes\nfile-input photo "Photo"\n```)} @$forms ), $besides || ();
     my $answers = join ', ', map {"$_ => { %answers }"} @$forms;
     return theme_of(
         { map { ( "$slug/$_" => { text => "# Page \u$_\n\n- One\n\n" . ( $blocks =~ s/^/  /gmr ) . "\n",
-            contract => "forms => { " . join( ', ', map {"$_ => { fields => { word => {}, words => {}, agree => {} } }"} @$forms ) . " }, components => { 'probe-answer' => {} },
+            contract => "forms => { " . join( ', ', map {"$_ => { fields => { word => {}, words => {}, agree => {}, photo => {} } }"} @$forms ) . " }, components => { 'probe-answer' => {} },
                 data => sub { my \$has = \$_[0]; my %answers = map { \$_ => \$has->{\$_} } grep { exists \$has->{\$_} } qw(word words); return { fields => { $answers } } }" } ) } qw( one two three ) },
         components => q{'Test::Registry::Theme::V1::ProbeAnswer'},
         files      => { 'components/probe-answer.html.ep' => Mojo::File->new('t/fixtures/themes/1/components/probe-answer.html.ep')->slurp },
@@ -748,7 +761,7 @@ subtest 'which form was sent' => sub {
 
     my sub note ( $address, %other ) {
         my $secret = delete $other{secret} // $secrets[0];
-        my %note   = ( run => run_at($address)->id, page => 'paired/two', form => 'first', fields => [qw( word words agree )], version => 1, revision => undef, %other );
+        my %note   = ( run => run_at($address)->id, page => 'paired/two', form => 'first', fields => [qw( word words agree photo )], version => 1, revision => undef, %other );
         return Registry::FormNote->seal( $secret, \%note );
     }
 
@@ -757,7 +770,7 @@ subtest 'which form was sent' => sub {
     my @form    = map { as_sent( 'two', $_ ) } 0, 1;
     isnt $form[0]{_page_note}, $form[1]{_page_note}, 'each form has its own note';
     is_deeply [ map { Registry::FormNote->open( $secrets[0], $_->{_page_note} ) } @form ],
-        [ map { { run => run_at($address)->id, page => 'paired/two', form => $_, fields => [qw( word words agree )], version => 1, revision => undef } } qw( first second ) ],
+        [ map { { run => run_at($address)->id, page => 'paired/two', form => $_, fields => [qw( word words agree photo )], version => 1, revision => undef } } qw( first second ) ],
         'which says what form it is, and where';
 
     my $untouched = { word => 'stored', words => 'B', agree => 1 };
@@ -769,6 +782,7 @@ subtest 'which form was sent' => sub {
         is_deeply answers_in( 'two', 1 - $sent ), $untouched, "$id: the form $other keeps its own answers";
         is_deeply said_beside(), { "$id.agree" => $needed }, "$id: and has no error";
         is_deeply listed(), [$needed], "$id: the list is there once";
+        is_deeply $t->tx->res->dom->find('.form-help')->map( attr => 'id' )->to_array, ["$id.photo.again"], "$id: and only here a file has to be chosen again";
     }
 
     my $elsewhere = at_two('paired');
@@ -806,7 +820,7 @@ subtest 'which form was sent' => sub {
     }
     for my $case ( [ 'a name sent twice' => { word => [ 'typed', 'last' ] }, 'last' ], [ 'a name in brackets' => { 'word[a]' => 'typed' }, '' ] ) {
         my ( $what, $sent, $word ) = @$case;
-        for my $note ( [], $bad{'no note'}, [ _page_note => $good ] ) {
+        for my $note ( [], [ _page_note => $good ] ) {
             $t->post_ok( $address => form => { %$sent, @$note } );
             answered_ok( $address, $what );
             is answers_in('two')->{word}, $word, "$what is the text it is in the run";
@@ -992,7 +1006,7 @@ subtest 'a refusal leaves nothing behind' => sub {
             is $who->tx->res->dom->at('input[name=name]')->val, $place->name, 'but what is stored';
         }
         is_deeply answers_in('location-details'), $stored, 'in every field';
-        is_deeply [ map { scalar listed()->@*, scalar keys said_beside()->%* } 1 ], [ 0, 0 ], 'with no error';
+        is_deeply [ listed(), said_beside() ], [ [], {} ], 'with no error';
         $theirs->post_ok( $address => form => { name => 'x', capacity => '1e2' } )->status_is( 404, q{nor can the other admin send this run's form} );
         ok kept() eq $KEPT, 'nor is it in what is kept of the pages';
     }
@@ -1032,7 +1046,6 @@ subtest 'two tabs on one step' => sub {
 subtest 'a refusal shows nothing to someone signed out' => sub {
     my $other = theme_of( { 'made/other' => "# Other\n" } );
     my $place = make_place( name => 'HELD PLACE' );
-    my $leave = sub ($code) { my $admin = $user{second}; $code->($admin) };
     my %gone  = (
         'signed out in another tab' => sub { $t->ua->post( '/auth/logout' => form => { csrf_token => $t->tx->res->dom->at('input[name=csrf_token]')->val } ) },
         'no longer an admin'        => sub { $db->query( 'DELETE FROM registry.tenant_users WHERE user_id = ?', $user{second}->id ) },
@@ -1056,8 +1069,8 @@ subtest 'a refusal shows nothing to someone signed out' => sub {
                     $t->get_ok('/user-creation') if !$with;
                     $t->post_ok( $address => $headers => form => { %$sent, capacity => '1e2', $with ? ( csrf_token => $with ) : () } );
                     my $res = $t->tx->res;
-                    push @tries, [ $res->code, $res->headers->location, $res->dom->find('main, h1')->map('all_text')->join('|') . '' ];
-                    isnt $res->code, 200, "$what: not answered with a page";
+                    push @tries, my $try = [ $res->code, $res->headers->location, $res->dom->find('main, h1')->map('all_text')->join('|') . '' ];
+                    like $try->[0], qr/\A(?:302|403)\z/, "$what: not answered with a page";
                     $t->content_unlike( qr/HELD PLACE|1e2|location-details|_page_note|\Q$CAPACITY\E/, "$what: nothing of the form or of what is stored" );
                 }
             }

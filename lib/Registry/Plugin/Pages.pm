@@ -133,7 +133,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $refused      = $c->stash('refused');
         my $refused_form = $refused && refused_form( $page->{document}, $refused );
         my $refused_id   = $refused_form && $refused_form->{id};
-        $answers{$refused_id} = { %{ $answers{$refused_id} // {} }, typed_in( $refused_form, $refused, $answers{$refused_id} // {} ) } if $refused_form;
+        if ($refused_form) {
+            my $so_far = $answers{$refused_id} // {};
+            $answers{$refused_id} = { %$so_far, typed_in( $refused_form, $refused, $so_far ) };
+        }
         my $is_for_components = $refused && !defined $refused->{form};
 
         my @scripts;
@@ -145,7 +148,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         } );
 
         # The note of which fields a form shows, for a form that a run is waiting for.
-        my $run      = $c->stash('run');
+        my $run    = $c->stash('run');
         my $sealed = sub ($node) {
             return Registry::FormNote->seal( $c->app->secrets->[0], {
                 run      => $run->id,
