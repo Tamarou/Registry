@@ -1,0 +1,7 @@
+%# ABOUTME: The HTML of the test theme's probe-note.
+%# ABOUTME: Shows its heading, its option and the tenant's slug.
+% if (defined $heading) {
+%= tag "h$heading_level" => $heading
+% }
+<p><%= $options->{says} %></p>
+<p>Seen at <%= $seen_at %></p>

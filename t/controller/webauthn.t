@@ -14,7 +14,7 @@ use Registry::DAO::User;
 use Registry::DAO::Passkey;
 use Registry::Middleware::RateLimit;
 
-use Digest::SHA    qw(sha256);
+use Digest::SHA    qw(hmac_sha256 sha256);
 use MIME::Base64   qw(encode_base64url decode_base64url);
 use Mojo::JSON     qw(encode_json decode_json);
 
@@ -225,6 +225,26 @@ subtest 'POST /auth/webauthn/auth/complete requires authentication' => sub {
         json => {} )
       ->status_isnt( 200, 'Returns non-200 when unauthenticated' )
       ->status_isnt( 501, 'Endpoint is implemented (not 501)' );
+};
+
+# The id made up for an email with no passkey is a signature, returned to anyone
+# who asks. The app's secret also signs session cookies and form notes, so what
+# a visitor typed is never signed as it stands.
+subtest 'auth/begin signs nothing a visitor chose' => sub {
+    my $secret;
+    my $made_up = sub ($email) {
+        my $t_anon = Test::Registry::Mojo->new('Registry');
+        $t_anon->app->helper( dao => sub { $db } );
+        $secret = $t_anon->app->secrets->[0];
+        $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $email } )->status_is(200);
+        return $t_anon->tx->res->json->{allowCredentials}[0]{id};
+    };
+    for my $typed ( 'nobody@example.test', 'mojolicious=ewki', 'form-note:1.ewki' ) {
+        my $id = $made_up->($typed);
+        isnt $id, encode_base64url( hmac_sha256( $typed, $secret ) ), "$typed is not signed as it was typed";
+    }
+    ok $made_up->("jos\x{e9}\@example.test"), 'an address with an accent is answered like any other';
+    ok $made_up->("\x{65e5}\x{672c}\@example.test"), '... and one in another alphabet';
 };
 
 subtest 'auth/begin answers an email with no passkey as it answers one with a passkey' => sub {
