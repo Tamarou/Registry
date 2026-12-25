@@ -4,10 +4,11 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
-    use Carp         qw(croak);
-    use List::Util   qw(uniq);
+    use Carp       qw(croak);
+    use List::Util qw(uniq);
     use Mojo::ByteStream;
-    use Mojo::File   qw(path);
+    use Mojo::File qw(path);
+    use Mojo::URL;
     use Mojo::Util   qw(xml_escape);
     use Scalar::Util qw(blessed);
     use Registry::Guard;
@@ -53,12 +54,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return $action isa Mojo::URL || $action =~ m{\A/} ? "$action" : undef;
     }
 
-    # What $code gives. A refusal is an object and goes on as it is; any other death names what died.
+    # What $code gives. A refusal has a class of its own and goes on as it is; any other death names what died.
     my sub naming ( $what, $code ) {
         my $result;
         return $result if eval { $result = $code->(); 1 };
         my $death = $@;
-        die ref $death && !( $death isa Mojo::Exception ) ? $death : "$what: $death";
+        die ref $death && ref $death ne 'Mojo::Exception' ? $death : "$what: $death";
     }
 
     # The page as the renderer takes it. The stash gets the page's title and layout only once all of it is
