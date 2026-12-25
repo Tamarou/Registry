@@ -25,7 +25,7 @@ sub document ($source) {
 sub render ( $source, $with = {} ) { return Registry::PageHtml->render( document($source), $with ) }
 
 # The HTML of this page, without the line breaks between its blocks.
-sub html ( $source, $with = {} ) { return render( $source, $with )->{html} =~ s/>\n/>/gr }
+sub html ( $source, $with = {} ) { return render( $source, $with )->{html} =~ s/>\n+/>/gr }
 
 subtest 'ordinary Markdown' => sub {
     my %with = ( values => { 'tenant.name' => 'Kiln & Co' }, photo => sub ($name) {"/photos/$name.jpg"} );
@@ -44,13 +44,14 @@ subtest 'ordinary Markdown' => sub {
         [ 'an ordered list', "1. One\n2. Two\n",         '<ol><li>One</li><li>Two</li></ol>' ],
         [ 'one from 3',      "3. One\n4. Two\n",         '<ol start="3"><li>One</li><li>Two</li></ol>' ],
         [ 'one from 0',      "0. One\n1. Two\n",         '<ol start="0"><li>One</li><li>Two</li></ol>' ],
-        [ 'a loose list in a tight one',     "- One\n  - Two\n\n  - Three\n- Four\n", '<ul><li>One<ul><li><p>Two</p></li><li><p>Three</p></li></ul></li><li>Four</li></ul>' ],
+        [ 'a loose list in a tight one',     "- One\n  - Two\n\n  - Three\n- Four\n", "<ul><li>One\n<ul><li><p>Two</p></li><li><p>Three</p></li></ul></li><li>Four</li></ul>" ],
         [ 'a tight list in a loose one',     "- One\n  - Two\n\n- Three\n",           '<ul><li><p>One</p><ul><li>Two</li></ul></li><li><p>Three</p></li></ul>' ],
         [ 'a quotation in a tight list',     "- > One\n- Two\n",                      '<ul><li><blockquote><p>One</p></blockquote></li><li>Two</li></ul>' ],
         [ 'an item with nothing in it',      "- One\n-\n",                            '<ul><li>One</li><li></li></ul>' ],
         [ 'links',           "[a *b*](/c?d=1&e=2) [f](tel:+1 \"Call\")\n", '<p><a href="/c?d=1&amp;e=2">a <em>b</em></a> <a href="tel:+1" title="Call">f</a></p>' ],
         [ 'photos',          "![a *b*](wheel) ![c](kiln \"Hot\")\n", '<p><img src="/photos/wheel.jpg" alt="a b"> <img src="/photos/kiln.jpg" alt="c" title="Hot"></p>' ],
-        [ 'the words of a photo\'s description', "![a `b` {{tenant.name}}\nc\\\nd [e](/f)](wheel)\n", '<p><img src="/photos/wheel.jpg" alt="a b Kiln &amp; Co c d e"></p>' ],
+        [ 'the words of a photo\'s description', "![a `b` {{tenant.name}}\nc\\\nd **e *f***](wheel)\n", '<p><img src="/photos/wheel.jpg" alt="a b Kiln &amp; Co c d e f"></p>' ],
+        [ 'titles of 0',     "[a](/b \"0\") ![c](kiln \"0\")\n", '<p><a href="/b" title="0">a</a> <img src="/photos/kiln.jpg" alt="c" title="0"></p>' ],
         [ 'a photo in a link', "[![a](wheel)](/b)\n",    '<p><a href="/b"><img src="/photos/wheel.jpg" alt="a"></a></p>' ],
         [ 'a value',         "At {{tenant.name}}.\n",    '<p>At Kiln &amp; Co.</p>' ],
         [ 'headings',        "## One\n\n### Two *a*\n\n#### 3\n\n##### 4\n\n###### 5\n", '<h2>One</h2><h3>Two <em>a</em></h3><h4>3</h4><h5>4</h5><h6>5</h6>' ],
@@ -78,6 +79,21 @@ sub types_of_node () {
     return $types;
 }
 
+# In a tight list no <p> keeps two paragraphs apart when what is between them shows nothing.
+subtest 'words of an item stay apart' => sub {
+    my %with = ( values => { none => '' }, component => sub (@) { Mojo::ByteStream->new('') } );
+    for my $case (
+        [ 'a heading with no words',         "- One\n  #\n  Two\n" ],
+        [ 'a heading of a blank value',      "- One\n  ## {{none}}\n  Two\n" ],
+        [ 'a component with nothing to show', "- One\n  ``` agreement\n  ```\n  Two\n" ],
+        )
+    {
+        my ( $what, $source ) = @$case;
+        is scalar( grep { $_->{tight} } document($source)->nodes('list') ), 1, "$what stands in a tight list";
+        like html( $source, \%with ), qr{\A<ul><li>One\n+Two</li></ul>\n*\z}, '... and the words around it do not join';
+    }
+};
+
 subtest 'the title of a page' => sub {
     my %with = ( values => { 'tenant.name' => 'Kiln & Co' }, photo => sub ($name) {"/photos/$name.jpg"} );
     for my $case (
@@ -98,7 +114,7 @@ subtest 'the title of a page' => sub {
             is $page->{title}, $title, "$what: the title as text, $when";
             is $page->{title_html}, $title_html, '... and as HTML';
             isa_ok $page->{title_html}, 'Mojo::ByteStream', '... which';
-            is $page->{html} =~ s/>\n/>/gr, ( $title_is_shown ? '' : "<h1>$title_html</h1>" ) . $below, '... and the page';
+            is $page->{html} =~ s/>\n+/>/gr, ( $title_is_shown ? '' : "<h1>$title_html</h1>" ) . $below, '... and the page';
         }
     }
 
@@ -133,7 +149,7 @@ subtest 'a heading with no words' => sub {
         my %with = ( photo => $photo, values => { none => '', space => " \t ", hidden => "\x{200b}", zero => '0' } );
         my $page = render( $source, \%with );
         is $page->{title}, $title, "$what: the title";
-        is $page->{html} =~ s/>\n/>/gr, $html, '... and the page';
+        is $page->{html} =~ s/>\n+/>/gr, $html, '... and the page';
 
         my ($inside) = $html =~ m{<h1>(.*)</h1>};
         is $page->{title_html}, $inside, '... and the title as HTML, which leaves out no photo';
@@ -347,7 +363,7 @@ subtest 'a long page' => sub {
         [ 'values in one heading',   '# ' . substr $fill->('{{tenant.name}} '), 0, 102_384 ],
         [ 'headings',                $fill->("# a\n") ],
         [ 'photos',                  $fill->("![a](b)\n\n") ],
-        [ 'photos inside others',    $fill->( '![' x 20 . 'a' . '](b)' x 20 . "\n\n" ) ],
+        [ 'emphasis in descriptions', $fill->( '![' . '*a **b ' x 8 . 'c' . '** *' x 8 . "](b)\n\n" ) ],
         [ 'components',              $fill->("``` a\n```\n") ],
         [ 'forms',                   join '', map {"``` form a$_ \"Send\"\ntext-input a \"A\"\n```\n"} 1 .. 2_000 ],
         )

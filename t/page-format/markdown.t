@@ -559,7 +559,7 @@ subtest 'photos' => sub {
     my $page = parse('![Kids {{Bad}}](wheel)');
     is_deeply errors('![Kids {{Bad}}](wheel)'), ['1 value'], 'a mistake in a description is an error';
     is scalar $page->nodes('image'), 1, '... and the photo stays';
-    is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 link', '1 image' ],
+    is_deeply errors('![Kids {{Bad}} <b> [x](javascript:y)](Wheel)'), [ '1 value', '1 html', '1 image', '1 image' ],
         'mistakes in the description of a refused photo are reported too';
     is_deeply errors("![\x{200b}](wheel)"), ['1 image'], 'nor is a character that cannot be seen';
     is_deeply errors('![<b>](wheel)'), [ '1 html', '1 image' ], 'HTML is no description';
@@ -568,6 +568,25 @@ subtest 'photos' => sub {
     $page = parse('![a ![b](Wheel) c](kiln) [![d](oven)](javascript:x)');
     is_deeply [ map { $_->{code} } @{ $page->errors } ], [ 'image', 'link' ], 'a refused photo in a photo, and a photo in a refused link';
     is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... leave the photos that are right';
+
+    # What the description would lose is refused, once for each, on the line where it starts.
+    my $only_words = sub ($what) { return "The description of a photo holds only words: take this $what out of it, and put it before or after the photo." };
+    for my $link ( '[b](/c "T")', '[b][x]', '[x][]', '[x]', '<https://a.example>', '<a@b.example>', '[](/c)', '[b](javascript:c)', '*a [b](/c)*' ) {
+        my $source = "Fine\n![a\n$link](kiln) [y][x]\n\n[x]: /c";
+        my $page   = parse($source);
+        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('link') } ], "$link in a description is one error";
+        is_deeply [ map { $_->{url} } $page->nodes('link') ], ['/c'], '... and only the link outside it is left';
+    }
+    for my $photo ( '![b](wheel "T")', '![b][x]', '![](wheel)', '![b](/wheel.png)', '![b ![c](d) [e](/f)](wheel)' ) {
+        my $page = parse("Fine\n![a\n$photo](kiln) ![y][x]\n\n[x]: oven");
+        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('photo') } ], "$photo in a description is one error, whatever it holds";
+        is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... and only the photos outside it are left';
+    }
+    is_deeply errors('![a [b](/c) ![d](e)](kiln)'), [ '1 image', '1 image' ], 'each of two has its error';
+    is_deeply errors('[![a [b](/c)](kiln)](/d)'), [ '1 image', '1 link' ], '... also in a photo that was to be a link, which Markdown reads as text';
+    is_deeply errors('![a **b *c* `d`** {{e}}](kiln)'), [], 'bold, italics, code and values are words';
+    is_deeply errors('![a \[b\] [c] (d)](kiln)'),       [], '... and so are brackets that make no link';
+    is_deeply errors('[![a](kiln) b](/c)'),             [], 'a photo in a link stays right';
 };
 
 subtest 'limits' => sub {
@@ -589,8 +608,8 @@ subtest 'limits' => sub {
     is_deeply errors( join '', map { '  ' x $_ . "- a\n" } 0 .. 20 ), ['21 too_deep'], '21 are one error, where the last one opens';
 
     my $photos = sub ($levels) { return '![' x $levels . 'a' . '](b)' x $levels };
-    is_deeply errors( $photos->(20) ), [], '20 photos in the description of each other are read';
-    is_deeply errors( $photos->(21) ), ['1 too_deep'], '21 are one error, and the 20th is not said to lack a description';
+    is_deeply errors( $photos->(20) ), ['1 image'], '20 photos in the description of each other are one error, for the first that is in another';
+    is_deeply errors( $photos->(21) ), [ '1 too_deep', '1 image' ], '21 are one level too many too, and the 20th is not said to lack a description';
     for my $inside ( '*a*', '**a**', '[a](/b)', '![a](b)' ) {
         is_deeply errors( '> ' x 19 . $inside ), [], "$inside on the 20th level is read";
         is_deeply errors( '> ' x 20 . $inside ), ['1 too_deep'], '... and is an error on the 21st';

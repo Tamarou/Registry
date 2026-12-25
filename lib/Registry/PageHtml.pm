@@ -116,10 +116,11 @@ class Registry::PageHtml :strict(params) {
         },
     );
 
-    # An item of a list. In a tight list its own paragraphs have no <p>.
+    # An item of a list. In a tight list its own paragraphs have no <p>, so a line
+    # break keeps their words apart when what is between them shows nothing.
     method item ( $item, $is_tight ) {
         return '<li>'
-            . join( '', map { $is_tight && $_->{type} eq 'paragraph' ? $self->html_in($_) : $self->html_of($_) } @{ $item->{children} } )
+            . join( "\n", map { $is_tight && $_->{type} eq 'paragraph' ? $self->html_in($_) : $self->html_of($_) } @{ $item->{children} } )
             . "</li>\n";
     }
 
