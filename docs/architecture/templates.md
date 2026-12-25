@@ -5,9 +5,17 @@
 The Registry template system is designed to be dynamic and user-modifiable,
 with filesystem templates serving only as initial bootstrapping content. This
 document explains how templates work, where they're stored, and how to work
-with them effectively. A page format that cannot run code is being built to let
-tenants edit their own pages: nothing uses it yet, and it is described in
-[pages.md](pages.md).
+with them effectively.
+
+**Some pages do not come from here.** A page with a file in
+`themes/<version>/pages/` is written in Markdown and shown from the theme, which
+`Registry::Theme` reads. So far that is one page,
+`location-management/location-details`. Its old rows in the `templates` table are still there, but
+they are never shown, whatever they hold. The template editor does not offer them.
+[pages.md](pages.md) describes such pages, and
+[how to convert one](pages.md#how-to-convert-a-page).
+
+The rest of this document is about the other pages, which are `.ep` templates.
 
 ## Core Concepts
 
