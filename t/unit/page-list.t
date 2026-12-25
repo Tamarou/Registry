@@ -196,6 +196,9 @@ my @converted = $newest
 # All the offenders, so that a failure names each one.
 sub names (@names) { join "\n", sort @names }
 
+# Room for a page that is not in the list: a new one could take it unseen.
+sub spare_places ($most, @left) { $most - @left }
+
 # The converted names that still have a file, or a place in a list.
 sub with_perl ($converted, @paths) {
     my %perl = map { $_ => 1 } @paths;
@@ -217,6 +220,12 @@ subtest 'every template is in one list' => sub {
 subtest 'the list of what is left only shrinks' => sub {
     cmp_ok scalar @NOT_YET, '<=', $MOST_LEFT,
         'no page was added (write a new page in Markdown; lower the number when one leaves)';
+};
+
+subtest 'a spare place in the list is found' => sub {
+    is spare_places(3, qw( a b )), 1, 'the comparison finds one';
+    is spare_places($MOST_LEFT, @NOT_YET), 0,
+        'the number is the length of the list (lower it when a page leaves the list)';
 };
 
 subtest 'a converted page has no Perl template' => sub {
