@@ -69,7 +69,7 @@ Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. To
 show a mark such as `*` itself, put a backslash before it: `\*`.
 
 A numbered list counts up from its first number. You can type `1.` before every
-line, or the numbers in order. For numbers that do neither, such as dates, put a
+line, or the numbers in order. For any other numbers, such as dates, put a
 backslash after each number, `19\. June`, and a blank line between the lines.
 
 A row of three dashes, `---`, draws a line across the page. Leave a blank line

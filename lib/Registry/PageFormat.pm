@@ -186,13 +186,13 @@ my sub _until_fence ( $text, $line, $name, $opening ) {
 
 # The error for a numbered list that would show other numbers than were typed, on
 # its first item that would, or nothing. A list counts up from its first number,
-# whatever stands before the others. Many people type the first again for each,
-# so that is right too. $lines are the page's lines.
+# whatever stands before the others. Many people type 1 for each, or 0, so that
+# is right too; any other number again is more likely a date. $lines are the page's lines.
 my sub _number_error ( $list, $lines ) {
     return if $list->get_list_type != ORDERED_LIST;
 
-    my ( $shown, $is_same, $wrong ) = ( $list->get_list_start, 1 );
-    my $first = $shown;
+    my $first = $list->get_list_start;
+    my ( $shown, $is_same, $wrong ) = ( $first, $first <= 1 );
     for ( my $item = $list->first_child->next; $item; $item = $item->next ) {
         $shown++;
 

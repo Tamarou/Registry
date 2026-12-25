@@ -240,8 +240,9 @@ writes the `<program-list>` tag.
 
 **A numbered list that would show other numbers than were typed is refused.**
 Markdown keeps only the first number and counts up from it, so `12. June` and
-`19. June` would show 12 and 13. The error names the first such line. The same
-number on every line, as in `1.` `1.` `1.`, and numbers in order are fine.
+`19. June` would show 12 and 13. The error names the first such line. Numbers in
+order are fine, and so is `1.` or `0.` on every line. Any other number on every
+line is an error, because `12. June` and `12. July` would show 12 and 13 too.
 
 Links and images:
 

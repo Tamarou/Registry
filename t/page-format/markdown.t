@@ -425,6 +425,8 @@ subtest 'a numbered list that would show other numbers' => sub {
     is_deeply parse("Dates\n\n12. June\n19. June\n26. June\n")->errors,
         [ { line => 4, code => 'list', message => $message->( 13, 19, '19\. June' ) } ], 'one error for a list, on its first wrong item';
 
+    is parse("12. June\n12. July")->errors->[0]{message}, $message->( 13, 12, '12\. July' ), 'the same number again is one too';
+
     # The advice, followed on that line alone, and on all of them.
     my $shown = sub ($source) {
         my $page = parse($source);
@@ -442,6 +444,7 @@ subtest 'a numbered list that would show other numbers' => sub {
         [ "3. a\n2. b",                     [2],      'numbers that go down' ],
         [ "1. a\n1. b\n2. c",               [2],      'the first number twice' ],
         [ "1. a\n1. b\n3. c",               [2],      '... or all but the last' ],
+        [ "2. a\n2. b\n2. c",               [2],      'the same number each time, when it is not 0 or 1' ],
         [ "> 3) a\n> 5) b",                 [2],      'in a quote, with )' ],
         [ "- 1. a\n  4. b\n- 1. c\n  2. d", [2],      'in a list' ],
         [ "1. - 5. a\n     7. b\n3. c",     [ 2, 3 ], 'a list in another, each with its own error' ],
