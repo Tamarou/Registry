@@ -10,6 +10,7 @@ use lib qw(t/lib);
 use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::PageGenerator qw(page_of_words words_in);
 use Registry::PageFormat;
+use Registry::PageFormat::Kinds qw(%KINDS);
 use Registry::PageHtml;
 
 binmode $_, ':encoding(UTF-8)'
@@ -26,6 +27,32 @@ sub render ( $source, $with = {} ) { return Registry::PageHtml->render( document
 
 # The HTML of this page, without the line breaks between its blocks.
 sub html ( $source, $with = {} ) { return render( $source, $with )->{html} =~ s/>\n+/>/gr }
+
+# The source of a form with these lines, and what it gives as a DOM.
+sub form_source ( $lines, $id = 'a' ) { return "``` form $id \"Send\"\n$lines\n```\n\n" }
+sub form_dom ( $lines, $with = {} ) { return Mojo::DOM->new( render( form_source($lines), $with )->{html} ) }
+
+# What a browser would send for the field of this name as it stands: a list of
+# what is ticked for a set of boxes, or else text, or undef for nothing.
+sub sent ( $dom, $name ) {
+    my @controls = $dom->find(qq([name="$name"]))->each or die "There is no field $name";
+    my $tag      = $controls[0]->tag;
+    return $controls[0]->text =~ s/\A\n//r if $tag eq 'textarea';
+    if ( $tag eq 'select' ) {
+        my @options = $controls[0]->find('option')->each;
+        return ( ( grep { exists $_->{selected} } @options )[-1] // $options[0] )->{value};
+    }
+    my $type = $controls[0]{type};
+    return $controls[0]{value} if $type !~ /\A(?:checkbox|radio)\z/;
+    my @ticked = map { $_->{value} } grep { exists $_->{checked} } @controls;
+    return $controls[0]->parent->parent->tag eq 'fieldset' && $type eq 'checkbox' ? \@ticked : $ticked[-1];
+}
+
+# The choices of the field x, as people see them, with a * at each one chosen.
+sub offered ($dom) {
+    return join '|', map { ( $_->tag eq 'option' ? $_->text : $dom->at(qq([for="$_->{id}"]))->text ) . ( exists $_->{selected} || exists $_->{checked} ? '*' : '' ) }
+        $dom->find('option, input')->each;
+}
 
 subtest 'ordinary Markdown' => sub {
     my %with = ( values => { 'tenant.name' => 'Kiln & Co' }, photo => sub ($name) {"/photos/$name.jpg"} );
@@ -155,6 +182,90 @@ subtest 'a heading with no words' => sub {
         is $page->{title_html}, $inside, '... and the title as HTML, which leaves out no photo';
         is html( $source, { %with, title_is_shown => 1 } ), $html =~ s{<h1>.*</h1>}{}r, '... which is not in the page when the layout prints it';
     }
+};
+
+subtest 'every kind of field' => sub {
+    my %text   = ( placeholder => 'Hint', maxlength => 9, required => '' );
+    my $colors = '[r="Red" b="Blue" "sea green"]';
+    my %with   = ( lists => { time_zones => [ { value => 'E', label => 'East' }, { value => 'W', label => 'West' } ] } );
+    my @kinds  = (
+
+        # The kind, what follows its id, the element, its attributes, what it stands at, and a current answer.
+        [ 'text-input',     '"Name" "Hint" "Was" maxlength=9', 'input', { type => 'text',  %text }, 'Was',       'Is' ],
+        [ 'email-input',    '"Name" "Hint" "a@b" maxlength=9', 'input', { type => 'email', %text }, 'a@b',       'c@d' ],
+        [ 'tel-input',      '"Name" "Hint" "555" maxlength=9', 'input', { type => 'tel',   %text }, '555',       '556' ],
+        [ 'textarea',       '"Name" "Hint" "Was" maxlength=9', 'textarea', \%text,                  'Was',       "Is\nit" ],
+        [ 'number-input',   '"Name" "Hint" 5 min=-1 max=7.5 step=0.5', 'input', { type => 'number', placeholder => 'Hint', min => -1, max => '7.5', step => '0.5', required => '' }, 5, '6.5' ],
+        [ 'date-input',     '"Name" 2026-05-02 min=2026-05-01 max=2026-05-31', 'input', { type => 'date', min => '2026-05-01', max => '2026-05-31', required => '' }, '2026-05-02', '2026-05-03' ],
+        [ 'time-input',     '"Name" 09:30 min=09:00 max=18:00', 'input', { type => 'time', min => '09:00', max => '18:00', required => '' }, '09:30', '10:00' ],
+        [ 'datetime-input', '"Name" 2026-05-02T09:30 min=2026-05-01T09:00 max=2026-05-31T09:00', 'input', { type => 'datetime-local', min => '2026-05-01T09:00', max => '2026-05-31T09:00', required => '' }, '2026-05-02T09:30', '2026-05-03T10:00' ],
+        [ 'slider',         '1 10 0.5 4 label="Name"',          'input', { type => 'range', min => 1, max => 10, step => '0.5', required => '' }, 4, '4.5' ],
+        [ 'checkbox',       '"Name" yes',                       'input', { type => 'checkbox', required => '' }, 1, undef ],
+        [ 'file-input',     '"Name"',                           'input', { type => 'file', required => '' }, undef, undef ],
+        [ 'select',         qq($colors b label="Name"),         'select', { required => '' }, 'b', 'sea green' ],
+        [ 'button-group',   qq($colors b label="Name"),         'fieldset', {}, 'b', 'sea green' ],
+        [ 'select-multi',   qq($colors [r b] label="Name"),     'fieldset', {}, [qw(r b)], ['sea green'] ],
+    );
+    is_deeply [ sort map { $_->[0] } @kinds ], [ sort keys %KINDS ], 'all ' . keys(%KINDS) . ' kinds of the format are tried';
+    for my $case (@kinds) {
+        my ( $kind, $rest, $tag, $attributes, $default, $answer ) = @$case;
+        my $line = "$kind x $rest help=\"Some <help>\" required=yes";
+        my $dom  = form_dom($line);
+        my $control = $dom->at('form > div.form-group')->children($tag)->first or fail("$kind has no $tag"), next;
+        my %has     = %{ $control->attr };
+        is $dom->find('div.form-group')->size, 1, "$kind is one group";
+        is delete $has{id}, 'a.x', '... with its id';
+        is delete $has{'aria-describedby'}, 'a.x.help', '... which names its help';
+        is $dom->at('small.form-help[id="a.x.help"]')->text, 'Some <help>', '... that is there';
+        is delete $has{name}, $tag eq 'fieldset' ? undef : 'x', '... and its name';
+        delete $has{value};
+        my %is = map { $_ => $has{$_} // '' } keys %has;
+        delete $is{checked};
+        is_deeply \%is, $attributes, '... and its limits, and no other attribute';
+        is $tag eq 'fieldset' ? $control->at('legend:first-child')->text : $dom->at('label[for="a.x"]')->text, 'Name', '... and its label';
+        is_deeply sent( $dom, 'x' ), $default, '... and it stands at its default';
+        is_deeply sent( form_dom( $line, { fields => { a => { x => $answer } } } ), 'x' ), $answer, '... or at the answer it has';
+
+        my $bare = form_dom( "$kind x " . ( $kind eq 'slider' ? '1 10 ' : $KINDS{$kind}{needs} ? '[r b] ' : '' ) . 'label="Name"' );
+        is $bare->find('[required], [aria-describedby], [aria-invalid], [placeholder], [maxlength], small')->size, 0, '... and one with only a label has nothing else';
+    }
+
+    is sent( form_dom('checkbox x "Name"'), 'x' ), undef, 'a checkbox is not ticked at the start';
+    for my $answer ( 1, 'on', 'no', '0.0', 0, '', undef ) {
+        is sent( form_dom( 'checkbox x "Name"', { fields => { a => { x => $answer } } } ), 'x' ), $answer ? 1 : undef, 'a checkbox with the answer ' . ( $answer // 'undef' );
+    }
+    for my $answer ( Mojo::JSON::true, Mojo::JSON::false ) {
+        is sent( form_dom( 'checkbox x "Name" yes', { fields => { a => { x => $answer } } } ), 'x' ), $answer ? 1 : undef, "... and one stored as yes or no: $answer";
+    }
+
+    for my $case ( [ 'select', 'Choose one|East|West*' ], [ 'button-group', 'East|West*' ], [ 'select-multi', 'East|West*' ] ) {
+        my ( $kind, $offered ) = @$case;
+        is offered( form_dom( qq($kind x \@time_zones W label="Zone"), \%with ) ), $offered, "$kind offers a list of Registry's";
+        is offered( form_dom( qq($kind x \@time_zones Mars label="Zone"), \%with ) ), $offered =~ s/\*//r =~ s/one/one*/r, '... and a default that is not in it counts as none';
+        is offered( form_dom( qq($kind x \@time_zones label="Zone"), { %with, fields => { a => { x => 'Mars' } } } ) ), 'Mars (current)*|' . $offered =~ s/\*//r, '... but an answer that is not in it is kept';
+    }
+    my $sets = form_dom(qq(button-group x $colors label="Name"\nselect-multi y $colors label="Name"));
+    for my $case ( [ x => 'radio' ], [ y => 'checkbox' ] ) {
+        my ( $id, $type ) = @$case;
+        is_deeply $sets->at(qq([id="a.$id"]))->find('input')->map( sub { [ @$_{qw(id type name value)}, $sets->at(qq(label[for="$_->{id}"]))->text ] } )->to_array,
+            [ [ "a.$id.1", $type, $id, 'r', 'Red' ], [ "a.$id.2", $type, $id, 'b', 'Blue' ], [ "a.$id.3", $type, $id, 'sea green', 'sea green' ] ], "each $type has an id and a label of its own";
+    }
+
+    # A browser would put a slider that says nothing in the middle.
+    my $slider = 'slider x 3 9 label="Name"';
+    is sent( form_dom($slider), 'x' ), 3, 'a slider with nothing to say stands at its min';
+    is sent( form_dom( "$slider default=5", { fields => { a => { x => $_ } } } ), 'x' ), 3, '... and so does one with a blank answer' for '', undef;
+    is sent( form_dom( 'text-input x "Name" default="Was"', { fields => { a => { x => $_ } } } ), 'x' ), '', 'a blank answer wins over a default' for '', undef;
+
+    my $file = sub ($with) { return form_dom( 'file-input x "Name" help="Help"', $with ) };
+    is $file->( {} )->at('form')->{enctype}, 'multipart/form-data', 'a form with a file can send it';
+    ok !exists form_dom('text-input x "Name"')->at('form')->{enctype}, '... and no other form says so';
+    is $file->( { refused => { b => 1 } } )->find('small')->size, 1, 'a file is not asked for again when another form was refused';
+    my $again = $file->( { refused => { a => 1 }, fields => { a => { x => { filename => 'c' } } } } );
+    my @told  = split / /, $again->at('input')->{'aria-describedby'};
+    is_deeply [ map { $again->at(qq(small.form-help[id="$_"]))->text } @told ], [ 'Help', 'Choose the file again. Your browser did not keep it.' ], '... but is when this one was';
+    ok !exists $again->at('input')->{value}, '... and what was sent is not shown';
+    is form_dom( 'text-input x "Name"', { refused => { a => 1 } } )->find('small')->size, 0, '... and no other field says so';
 };
 
 subtest 'everything is escaped' => sub {
