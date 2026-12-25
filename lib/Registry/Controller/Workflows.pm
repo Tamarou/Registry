@@ -304,8 +304,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            $self->_given_step_data( $workflow_slug . '/' . $step->slug, $template_data ),
         );
+    }
+
+    # How the template $name is given what its step prepared. A page of the theme gets it whole, under one
+    # key, so that no field called status, title or action takes the place of the page's own. An .ep file
+    # reads each field from the stash.
+    method _given_step_data ( $name, $data ) {
+        return $self->page_for($name) ? ( step_data => $data ) : %$data;
     }
 
     method _find_or_create_run ($workflow) {
@@ -452,7 +459,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            $self->_given_step_data( $template, $template_data ),
         );
     }
 
@@ -604,7 +611,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                         run      => $self->param('run'),
                         step     => $step_slug),
                     run         => $run,
-                    %$template_data,
+                    $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
                 );
             }
 
@@ -650,7 +657,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 data_json         => $data_json,
                 errors_json       => $errors_json,
                 workflow_progress => $workflow_progress,
-                %$template_data,
+                $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
             );
         }
 
@@ -704,7 +711,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                     data_json         => Mojo::JSON::encode_json($run->data || {}),
                     errors_json       => Mojo::JSON::encode_json([]),
                     workflow_progress => $workflow_progress,
-                    %$template_data,
+                    $self->_given_step_data( $workflow_slug . '/' . $next->slug, $template_data ),
                 );
             }
 

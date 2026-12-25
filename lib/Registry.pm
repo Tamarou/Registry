@@ -231,6 +231,9 @@ class Registry :isa(Mojolicious) {
         # layout by name, so it goes back through the check.
         $self->add_page_handler( ep => $self->renderer->handlers->{ep} );
 
+        # The theme's Markdown pages, which take the place of the .ep files of their names.
+        $self->plugin('Registry::Plugin::Pages');
+
         # An HTMX request answers with the page's body alone, for every page:
         # HX-Request: true marks it, unless the request is boosted or restores
         # history, which swap the answer in for the whole document.

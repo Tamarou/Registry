@@ -15,7 +15,8 @@
       data-completed-steps="<%= stash('completed_steps') || '[]' %>">
 
     <header data-component="workflow-header">
-        <h1><%= title || brand->{display_name} %></h1>
+        %# title_html is a Markdown page's heading, whose links and emphasis `title` lacks.
+        <h1><%= stash('title_html') // ( title || brand->{display_name} ) %></h1>
         % if (my $description = stash 'description') {
             <p><%= $description %></p>
         % }

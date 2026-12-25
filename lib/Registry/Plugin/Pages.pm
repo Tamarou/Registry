@@ -1,0 +1,193 @@
+# ABOUTME: Shows a theme's Markdown pages: the template handler `page`, and page_for, which says whether a name has a page.
+# ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout.
+use 5.42.0;
+use Object::Pad;
+
+class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
+    use Carp       qw(croak);
+    use List::Util qw(uniq);
+    use Mojo::ByteStream;
+    use Mojo::File qw(path);
+    use Mojo::URL;
+    use Mojo::Util   qw(xml_escape);
+    use Scalar::Util qw(blessed);
+    use Registry::Guard;
+    use Registry::PageFormat::Kinds qw($SEEN);
+    use Registry::PageHtml;
+    use Registry::Theme;
+
+    # What a contract's data may give: { name => $text }, { name => [ { value, label } ] },
+    # { form => { field => $answer } } and { name => $address }.
+    my %GIVES = map { $_ => 1 } qw(values lists fields photos);
+
+    field $theme;
+
+    # Loaded again with another theme, it takes the place of what was there.
+    method register ( $app, $conf ) {
+        my ($unknown) = grep { $_ ne 'theme' } sort keys %$conf;
+        croak "Registry::Plugin::Pages takes a theme, not $unknown" if defined $unknown;
+        $theme = $conf->{theme} // Registry::Theme->version( Registry::Theme->newest );
+        croak 'The theme must be a Registry::Theme' if !( $theme isa Registry::Theme );
+
+        # The page this request's tenant sees under this template's name, { name, document, contract }, or undef.
+        # Every request gets the same one, so nothing may change it.
+        $app->helper( page_for => sub ( $c, $name ) { return $theme->page($name) } );
+        $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
+        return;
+    }
+
+    # What a visitor sent may have come back from a run as a list, when its name was sent twice, or as a
+    # hash, when it was sent as name[x]. The last of a list counts, and a hash is no answer.
+    my sub is_text ($sent) { return !ref $sent || blessed $sent }
+    my sub as_text ($sent) {
+        $sent = $sent->[-1] if ref $sent eq 'ARRAY';
+        return is_text($sent) ? $sent : '';
+    }
+
+    # A field may have several answers.
+    my sub as_answer ($sent) { return ref $sent eq 'ARRAY' ? [ grep { is_text($_) } @$sent ] : as_text($sent) }
+
+    # The address that the page's forms are sent to, or undef. When the controller gave none, the route may
+    # have put the name of its method under this key. A browser drops line breaks and tabs, and takes what
+    # starts with two slashes, of either kind, for another site.
+    my sub action_of ($c) {
+        my $action = $c->stash('action') // return undef;
+        return $action isa Mojo::URL || $action =~ m{\A/(?![/\\])[^\x00-\x20]*\z} ? "$action" : undef;
+    }
+
+    # What $code gives. A refusal has a class of its own and goes on as it is; any other death names what died.
+    my sub naming ( $what, $code ) {
+        my $result;
+        return $result if eval { $result = $code->(); 1 };
+        my $death = $@;
+        die ref $death && ref $death ne 'Mojo::Exception' ? $death : "$what: $death";
+    }
+
+    # The page as the renderer takes it. The stash gets the page's title and layout only once all of it is
+    # written, so that an error page has nothing of a page that failed.
+    method show ( $c, $options ) {
+        my $stash = $c->stash;
+
+        # The layout is rendered with the handler that is here.
+        delete $stash->{handler};
+
+        # The check of who may see a page looks at no name beside an inline template.
+        my $name = defined $options->{inline} ? undef : $options->{template};
+        my $page = $c->page_for($name) // croak 'There is no page called ' . ( $name // 'nothing' );
+        my ( $html, %of_page ) = naming( "page $name", sub { [ $self->write( $c, $page ) ] } )->@*;
+        @$stash{ keys %of_page } = values %of_page;
+        return $html;
+    }
+
+    # The HTML of the page, and what its layout reads from the stash.
+    method write ( $c, $page ) {
+        my $contract    = $page->{contract};
+        my $is_full     = $contract->{frame} eq 'full';
+        my $is_fragment = $c->stash('_htmx_fragment');
+        my $step_data   = $c->stash('step_data') // {};
+        my $action      = action_of($c);
+
+        my $given = $contract->{data} ? $contract->{data}->($step_data) : {};
+        croak q{the contract's data gave no hash} if ref $given ne 'HASH';
+        my ($unknown) = grep { !$GIVES{$_} } sort keys %$given;
+        croak "nothing reads the key $unknown that the contract's data gave" if defined $unknown;
+
+        # Copies, because a contract may give the same hashes to everyone.
+        my %values = ( %{ $given->{values} // {} }, 'tenant.name' => $c->brand->{display_name} );
+        $_ = as_text($_) for values %values;
+        my %answers = %{ $given->{fields} // {} };
+        for my $form ( sort keys %answers ) {
+            croak "the contract has no form $form, which its data gave answers of" if !( $contract->{forms} // {} )->{$form};
+            my $sent = $answers{$form};
+            $answers{$form} = { map { $_ => as_answer( $sent->{$_} ) } keys %$sent };
+        }
+
+        my @scripts;
+        my $show_component = $self->components( $c, \%values, \@scripts, { step_data => $step_data, action => $action } );
+        my $written = Registry::PageHtml->render( $page->{document}, {
+            title_is_shown => $contract->{layout} eq 'workflow' && !$is_fragment,
+            values         => \%values,
+            lists          => $given->{lists},
+            fields         => \%answers,
+            errors         => { form => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ $c->stash('errors') // [] } ] },
+            form           => sub ($node) { return { action => $action // croak "the form $node->{id} was given no address to be sent to" } },
+            component      => $show_component,
+            photo          => sub ($photo) { return ( $given->{photos} // {} )->{$photo} },
+        } );
+
+        my $html = $is_full ? qq(<div class="landing-page">\n$written->{html}</div>\n) : "$written->{html}";
+        $html .= '<script src="' . xml_escape( $c->static_url . $_ ) . qq(" defer></script>\n) for uniq @scripts;
+        return (
+            $html,
+            title                     => $written->{title} // $contract->{title},
+            title_html                => $written->{title_html},
+            description               => $contract->{description},
+            layout                    => $is_fragment ? undef : $contract->{layout},
+            no_container              => $is_full,
+            enable_background_effects => $is_full,
+        );
+    }
+
+    # The code that Registry::PageHtml calls for each block of a component. It adds the scripts of those it
+    # shows to @$scripts. %$known is what every component on this page is told.
+    method components ( $c, $values, $scripts, $known ) {
+        my ( $dao, $requester );    # one for the page, asked for by its first component
+        my $text_of = sub (@nodes) {
+            return join '', map { $_->{type} eq 'value' ? $values->{ $_->{name} } // croak "the value $_->{name} is missing" : $_->{text} } @nodes;
+        };
+        return sub ( $node, $number, $heading_level ) {
+            my $name      = $node->{name};
+            my $component = $theme->component($name);
+            my $roles     = $component->roles;
+            $dao       //= $c->dao;
+            $requester //= $c->requester;
+            return Mojo::ByteStream->new('') if $roles ne 'everyone' && !Registry::Guard::has_role( $dao->db, $requester, @$roles );
+
+            my %options = map { $_->{name} => $text_of->( @{ $_->{parts} } ) } @{ $node->{options} };
+            my $heading = $node->{heading} && $text_of->( @{ $node->{heading} } );
+            return naming( "the platform web component $name", sub {
+                my $data = $component->data( $dao->db, \%options, {
+                    %$known,
+                    tenant        => $requester->{tenant},
+                    person        => $requester->{user} && { $requester->{user}->%* },
+                    roles         => [ grep { length } $requester->{role} // '' ],
+                    run           => $c->stash('run'),
+                    query         => { $c->req->query_params->pairs->@* },    # of a name sent twice, the last
+                    number        => $number,
+                    heading_level => $heading_level,
+                    errors        => {},
+                    typed         => undef,
+                } );
+                croak 'its data is no hash' if ref $data ne 'HASH';
+
+                push @$scripts, $component->script // ();
+                return Mojo::ByteStream->new( "<$name>\n" . $self->component_html( $c, $name, {
+                    %$data,
+                    heading       => defined $heading && $heading =~ $SEEN ? $heading : undef,
+                    heading_level => $heading_level,
+                    number        => $number,
+                    options       => \%options,
+                } ) . "</$name>\n" );
+            } );
+        };
+    }
+
+    # The component's template, given this data in a stash of its own: what the application keeps there for
+    # the request, and nothing of the page. The template's text is handed over, not its name, because a
+    # stored template may have that name.
+    method component_html ( $c, $name, $data ) {
+        my $file  = $theme->component_file($name);
+        my $text  = path($file)->slurp('UTF-8') // croak "$file is not saved as UTF-8";
+        my $stash = $c->stash;
+        local $c->{stash} = {
+            %$data,
+            %$stash{ grep { /\./ || $_ eq 'current_user' || $_ eq '_htmx_fragment' } keys %$stash },
+            'mojo.content' => {},
+        };
+        my $renderer = $c->app->renderer;
+        $renderer->handlers->{ep}->( $renderer, $c, \my $html, { inline => $text } );
+        return $html;
+    }
+}
+
+1;
