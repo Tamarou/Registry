@@ -286,7 +286,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # screen showed a location selected above a list that had not been
         # narrowed at all.
         my $params = $self->req->params->to_hash;
-        my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        my $template_data = $self->_page_data( $step, $run, $params );
         return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
@@ -304,7 +304,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            $self->_as_variables($template_data),
         );
     }
 
@@ -423,7 +423,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Pass query params to prepare_template_data so step classes can
         # load section-specific data (e.g., admin dashboard filters).
         my $params = $self->req->params->to_hash;
-        my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        my $template_data = $self->_page_data( $step, $run, $params );
         # A step answers _not_found for a request it has nothing for (an unknown section).
         return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
@@ -452,7 +452,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            $self->_as_variables($template_data),
         );
     }
 
@@ -540,6 +540,31 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->_render_step_result( $run, $step, $result );
     }
 
+    # Names that say what is rendered and how, or that this controller gives a page itself. Mojolicious runs
+    # an argument named inline as Perl, and self and c are the controller in every template.
+    my %IS_NO_DATA = map { $_ => 1 } qw(
+        action app cb controller data extends format handler inline json layout namespace path template text variant
+        run step workflow errors_json data_json workflow_progress outcome_definition_id self c
+    );
+
+    # The names by which a step's page data directs this controller.
+    my @DIRECTIONS = qw( _not_found _section resume_run_ids status );
+
+    # What $step gives its page, in a hash of its own. A run holds whatever was posted to it, and most steps
+    # give their page all of that, so a direction the run's data has is not taken for the step's.
+    method _page_data ( $step, $run, @params ) {
+        my %data = ( $step->prepare_template_data( $self->dao->db, $run, @params ) // {} )->%*;
+        delete $data{$_} for grep { exists( ( $run->data // {} )->{$_} ) } @DIRECTIONS;
+        return \%data;
+    }
+
+    # The entries of $data that may be arguments of render: those that a template can have as variables, and
+    # that take the place of nothing. An answer posted under another name is still in data_json.
+    method _as_variables ($data) {
+        my $stash = $self->stash;
+        return map { $_ => $data->{$_} } grep { /\A[a-zA-Z]\w*\z/a && !$IS_NO_DATA{$_} && !exists $stash->{$_} } keys %$data;
+    }
+
     # A page that found runs whose wait is over (a request moot because its booking ended) names them;
     # each is queued to find that out.
     method _drive_waiting ($template_data) {
@@ -595,7 +620,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 # HTMX: re-render current step (a fragment) with errors
                 my $workflow_slug = $self->param('workflow');
                 my $step_slug    = $self->param('step');
-                my $template_data = $step->prepare_template_data($dao->db, $run);
+                my $template_data = $self->_page_data( $step, $run );
                 return $self->render(
                     template    => $workflow_slug . '/' . $step_slug,
                     errors_json => Mojo::JSON::encode_json($validation_errors),
@@ -604,7 +629,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                         run      => $self->param('run'),
                         step     => $step_slug),
                     run         => $run,
-                    %$template_data,
+                    $self->_as_variables($template_data),
                 );
             }
 
@@ -625,7 +650,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the step result reaches the template (redirect loses POST context).
         if ($result->{stay}) {
             my $template_data = {
-                %{ $step->prepare_template_data($dao->db, $run) },
+                %{ $self->_page_data( $step, $run ) },
                 %{ $result->{template_data} || {} },
             };
             my $workflow_slug = $self->param('workflow');
@@ -650,7 +675,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 data_json         => $data_json,
                 errors_json       => $errors_json,
                 workflow_progress => $workflow_progress,
-                %$template_data,
+                $self->_as_variables($template_data),
             );
         }
 
@@ -690,7 +715,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 # HTMX: render next step (a fragment), push URL
                 $self->htmx->res->push_url($next_url);
                 my $workflow_slug = $self->param('workflow');
-                my $template_data = $next->prepare_template_data($dao->db, $run);
+                my $template_data = $self->_page_data( $next, $run );
                 my $workflow_progress = $self->_get_workflow_progress($run, $next);
                 return $self->render(
                     template          => $workflow_slug . '/' . $next->slug,
@@ -704,7 +729,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                     data_json         => Mojo::JSON::encode_json($run->data || {}),
                     errors_json       => Mojo::JSON::encode_json([]),
                     workflow_progress => $workflow_progress,
-                    %$template_data,
+                    $self->_as_variables($template_data),
                 );
             }
 
