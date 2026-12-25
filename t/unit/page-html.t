@@ -268,6 +268,20 @@ subtest 'every kind of field' => sub {
     is form_dom( 'text-input x "Name"', { refused => { a => 1 } } )->find('small')->size, 0, '... and no other field says so';
 };
 
+subtest 'where a form goes' => sub {
+    my $source = form_source( 'text-input x "X"', 'a' ) . form_source( 'text-input x "X"', 'b' );
+    my $form   = sub ($node) { { action => "/run/$node->{id}?c=1&d=2", $node->{id} eq 'a' ? ( hidden => { zeta => 1, Note => 'a "b"', alpha => '' } ) : () } };
+    my ( $first, $second ) = Mojo::DOM->new( render( $source, { form => $form } )->{html} )->find('form')->each;
+    is_deeply [ @$first{qw(method action)} ], [ 'POST', '/run/a?c=1&d=2' ], 'a form goes where it is told';
+    is_deeply $first->find('input')->map( sub { [ @$_{qw(type name value)} ] } )->to_array,
+        [ [ hidden => Note => 'a "b"' ], [ hidden => alpha => '' ], [ hidden => zeta => 1 ], [ text => x => '' ] ], '... with its hidden values first, by name';
+    is $first->children->last->tag, 'button', '... and its button last';
+    is $second->{action}, '/run/b?c=1&d=2', '... and another where that is told';
+    is $second->find('input')->map( attr => 'name' )->join, 'x', '... with no hidden value, nor a CSRF field, which a hook adds';
+    my $alone = form_dom('text-input x "X"');
+    is_deeply [ $alone->at('form')->{action}, $alone->find('input')->size ], [ '', 1 ], 'one that is told nothing goes to its own page, with only its fields';
+};
+
 subtest 'what a select starts on' => sub {
     my %default = ( none => '', a => ' default=b' );
     my $no_answer = \'missing';
@@ -317,6 +331,7 @@ subtest 'what a select starts on' => sub {
     is offered( form_dom( "select x $zone$_", \%with ) ), 'Choose one*', "a list with nothing in it offers only that$_" for '', ' required=yes', ' default=Mars';
     is offered( form_dom( "$_ x $zone", \%with ) ), '', "... and leaves a $_ with nothing" for qw(button-group select-multi);
     is offered( form_dom( 'select x [1 01] label="N"', { fields => { a => { x => '1.0' } } } ) ), '1.0 (current)*|Choose one|1|01', 'choices are compared as text';
+    is offered( form_dom( 'select x ["r " b] label="N"', { fields => { a => { x => 'r' } } } ) ), 'r (current)*|Choose one|r |b', '... every space of them too';
     is offered( form_dom( "button-group x [r b] r label=\"N\"", { fields => { a => { x => $_ } } } ) ), 'r|b', 'a blank answer presses no button' for '', undef;
     is offered( form_dom( "select-multi x [r b] r label=\"N\"", { fields => { a => { x => $_ } } } ) ), 'r|b', '... and ticks no box' for '', undef, [], [''], [undef];
 };
