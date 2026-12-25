@@ -7,6 +7,7 @@ use Time::HiRes qw(clock);
 use Test::More;
 use lib qw(t/lib);
 use Test::Registry::CpuTime qw(cpu_time least_cpu_time);
+use Test::Registry::PageGenerator qw(page_of_words words_in);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
 use Registry::PageFormat::Form;
@@ -447,19 +448,10 @@ subtest 'damaged pages' => sub {
 # What an author typed has to be on the page or on a line with an error. Each word
 # here is typed once, so it can be looked for, and the line it stands on is known.
 subtest 'no word vanishes' => sub {
-    my @marks = (
-        (' ') x 6, ("\n") x 3, ("\n\n") x 3, ("\n[") x 4, (']: ') x 4, "\n> ", "\n- ", "\n1. ", "\n  ", "\n    ", "\n> [", "\n\n[", "]:\n",
-        '[', ']', '(', ')', '"', '*', '**', '_', '`', '# ', ':', '.', '!', '=', '-', '|', '/', '$', '\\', "\\\n", "  \n", "\n===\n", "\n---\n",
-    );
     srand 1;
     my ( @lost, @wrong, $checked, $found );
     for ( 1 .. 6_000 ) {
-        my ( $source, $number ) = ( '', 0 );
-        $source .= rand() < 0.4 ? 'w' . $number++ . 'e' : $marks[ rand @marks ] for 1 .. 5 + rand 40;
-
-        # Half of them name something in brackets that is there in brackets again.
-        my ($name) = $source =~ /\[([^\[\]\n]*[^\[\]\s][^\[\]\n]*)\]:/;
-        $source .= "\n\n[$name] !" if defined $name && rand() < 0.5;
+        my $source = page_of_words();
         my $page   = Registry::PageFormat->parse($source);
         my $errors = $page->errors;
         my $shown  = join "\0", texts_in( $page->tree );
@@ -469,7 +461,7 @@ subtest 'no word vanishes' => sub {
         my %of_definition = map { $_->{line} => 1 } grep { $_->{message} =~ /\A(?:A line that starts|This line is not shown|Links to )/ } @$errors;
         $found += keys %of_definition;
         for my $line ( keys %of_definition ) {
-            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 && 1 == ( () = $source =~ /$_/g ) } $lines[ $line - 1 ] =~ /w[0-9]+e/g;
+            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 && 1 == ( () = $source =~ /$_/g ) } words_in( $lines[ $line - 1 ] );
         }
 
         # What else is refused is left out with all its lines, of which only the first has the error.
@@ -479,7 +471,7 @@ subtest 'no word vanishes' => sub {
         for my $at ( keys @lines ) {
             $is_told = $of_definition{ $at + 1 } || $is_told && $lines[$at] =~ /[^ >]/;
             next if $is_told;
-            push @lost, "$_ in " . shown($source) for grep { index( $shown, $_ ) < 0 } $lines[$at] =~ /w[0-9]+e/g;
+            push @lost, "$_ in " . shown($source) for grep { index( $shown, $_ ) < 0 } words_in( $lines[$at] );
         }
     }
     cmp_ok $checked, '>', 4_000, 'many pages of ordinary words and marks are read';
@@ -542,6 +534,9 @@ subtest 'thousands of small things' => sub {
         [ 'wrong values in paragraphs',        fill("{{X}}\n\n") ],
         [ 'unknown values',                    $numbered->("{{tenant.n%d}}\n") ],
         [ 'unknown photos',                    $numbered->("![a](potery-wheel-%d)\n") ],
+        [ 'photos in descriptions',            fill('![a ![b](c)](d) ') ],
+        [ 'photos inside each other',          fill( '![' x 20 . 'a' . '](b)' x 20 . "\n\n" ) ],
+        [ 'links in one description',          fill( '[a](/b) ', '![', '](c)' ) ],
         [ 'HTML tags',                         fill('<b>') ],
         [ 'HTML tags that differ',             $numbered->("<b%d>\n\n") ],
         [ 'link definitions',                  fill("[a]: /b\n") ],

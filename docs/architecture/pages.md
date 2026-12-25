@@ -342,6 +342,10 @@ A photo is written like a link with `!` before it. The square brackets hold a
 description, for people who cannot see the photo. The round brackets hold the
 photo's name.
 
+The description can hold only words. They may be bold or in italics, and may be a
+`{{value}}`, but it cannot hold a link or another photo. To make the photo itself
+a link, put the whole photo between a link's square brackets.
+
 You can use only your own photos, not one from another site. A photo's name
 has small letters, digits and single hyphens.
 
@@ -546,6 +550,19 @@ to a page on the web. Code: `link`.
 This photo has no description. Say in the square brackets what it shows. You see
 the same message for an address in place of a name, or for a name such as
 `pottery-wheel.jpg`. Code: `image`.
+
+**A link or a photo in the description of a photo**
+
+> The description of a photo holds only words: take this link out of it, and put it before or after the photo.
+
+<!-- error: image -->
+```markdown
+![Children at [our kiln](/kiln)](pottery-wheel)
+```
+
+People who cannot see the photo hear the description as plain words, so a link in
+it would be lost. Write `![Children at our kiln](pottery-wheel)`, and put
+`[our kiln](/kiln)` in the text beside it. Code: `image`.
 
 **A photo you do not have**
 
@@ -930,7 +947,8 @@ first.
 One that a link uses must give an address that starts with `/`, `#`, `?`,
 `https:`, `http:`, `mailto:` or `tel:`, because in `[Kids]: $12.50` the words
 after the colon would be lost too. One that only photos use must give a photo's
-name. If not, the definition has the error, and what uses it has none. The rest
+name. If not, the definition has the error, and what uses it has none for
+the address; a link in a photo's description still has its own. The rest
 of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
 CommonMark about marked copies of the page.
 
@@ -945,7 +963,7 @@ other keys:
 | `heading` | `children`, `level` |
 | `list` | `children`, `ordered` (1 or 0), `start`, `tight` |
 | `link` | `children`, `url`, `title` |
-| `image` | `children` (the description), `photo` (its name), `title` |
+| `image` | `children` (the description, with no link or image in it), `photo` (its name), `title` |
 | `text`, `code`, `code_block` | `text` |
 | `value` | `name` |
 | `softbreak`, `linebreak`, `thematic_break` | Nothing more |
