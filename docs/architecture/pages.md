@@ -1131,7 +1131,7 @@ theme and the page handler read:
 | `title` | Text for the browser's title when the page has no `#` heading. The `workflow` layout shows it as the heading too. Every contract needs it |
 | `layout` | `workflow` for a step of a workflow, or `app` for any other page. Every contract needs it |
 | `description` | A line that the `workflow` layout shows under the heading. Leave it out for none |
-| `frame` | `contained`, which is the default, or `full` for a page as wide as the window, with the background of a landing page |
+| `frame` | `contained`, which is the default, or `full` for a page as wide as the window, with the background of a landing page. Only the `app` layout can be that wide: `workflow` keeps the page at its own width |
 | `data` | Code that turns what the step prepared into what the page shows |
 
 This is the contract of the location form:
@@ -1267,7 +1267,8 @@ it is for an `.ep` page.
 When a step refuses a form of a converted page, the answer to the POST is the page
 itself, with status 200. It holds everything that was typed. Nothing that was
 typed is kept on the server for this, and there is no redirect. An `.ep` page
-still redirects, and shows what is stored.
+still redirects, or under HTMX answers with its fragment. Either way it shows what
+is stored.
 
 The step returns its errors:
 
@@ -1282,7 +1283,8 @@ return {
   when it has no form block. `_validation_errors` is read in the same way. An
   error in it can be text, or `{ field => ..., message => ... }`.
 - `field_errors` says which field each error belongs to. The page shows it below
-  that field. An error that is only in `errors` is only in the list.
+  that field. An error with a `field` in `errors` or `_validation_errors` is shown
+  there too. Any other error is only in the list.
 - `_render_refusal` puts these together with what was typed, under `refused` in
   the stash.
 
@@ -1352,10 +1354,12 @@ Three more kinds of name lose an answer on the way:
 ### Writing a platform web component
 
 A platform web component is a class, a template and an entry in the theme. This
-one shows a note:
+one shows a note. Its class is in `lib/Registry/Theme/V1/StaffNote.pm`, and its HTML
+in `themes/1/components/staff-note.html.ep`:
 
 ```perl
-# lib/Registry/Theme/V1/StaffNote.pm
+# ABOUTME: The platform web component staff-note, which shows a note to staff and admins.
+# ABOUTME: Its HTML is in themes/1/components/staff-note.html.ep.
 use 5.42.0;
 use Object::Pad;
 
@@ -1374,7 +1378,8 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
 ```
 
 ```perl
-%# themes/1/components/staff-note.html.ep
+%# ABOUTME: The HTML of the platform web component staff-note.
+%# ABOUTME: Registry::Theme::V1::StaffNote gives it the reader's name.
 % if (defined $heading) {
 %= tag "h$heading_level" => $heading
 % }
@@ -1444,6 +1449,10 @@ To convert an old one:
    - Back or a reload can send [a refused form](#a-refused-form) again. A step
      that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
+   - For any step called `review`, the workflow controller refuses the form itself,
+     before the step runs, when the terms are not accepted or an answer about the
+     organization is missing. It redirects, so what was typed is lost. Change that
+     before you convert such a page.
    - `t/security/page-authority-declared.t` wants an `.ep` file for each name in
      `%Registry::Guard::PAGE_AUTHORITY`. Change that test's rule first for such a
      page.
