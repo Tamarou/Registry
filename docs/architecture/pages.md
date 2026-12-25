@@ -1078,9 +1078,10 @@ the only one so far. It holds:
 | The code of each platform web component | `lib/Registry/Theme/V1/<Name>.pm` |
 | The HTML of each platform web component | `themes/1/components/<name>.html.ep` |
 
-A page has the name that its `.ep` file would have: `location-management/location-details`.
-A name holds small letters, digits, hyphens and underscores. A page cannot be called
-`index`, because Registry looks for that one as an `.ep` file.
+A page has the name that its `.ep` file would have:
+`location-management/location-details`. A name holds small letters, digits,
+hyphens and underscores. A page cannot be called `index`, because Registry looks
+for that one as an `.ep` file.
 
 `Registry::Theme` reads a version:
 
@@ -1102,19 +1103,19 @@ my $page  = $theme->page('location-management/location-details');    # { name, d
 | `component( $name )` | The platform web component's object, or undef |
 | `component_file( $name )` | The path of its HTML, or undef |
 
-**Parts of two versions are never mixed.** A page gets its contract and its platform
-web components from its own version.
+**Parts of two versions are never mixed.** A page gets its contract and its
+platform web components from its own version.
 
 **Some parts are not in the theme yet:** the layouts, the base styles, the scripts
-of platform web components and the shipped workflows. A second version would share them
-with the first, so a change for one would change the other. They must join the
-theme before the first upgrade.
+of platform web components and the shipped workflows. A second version would share
+them with the first, so a change for one would change the other. They must join
+the theme before the first upgrade.
 
 When a version is loaded, `Registry::Theme` checks its contracts and platform web
-components, and dies for the first fault. The application loads the newest version when it starts.
-A page's text is read and checked when it is first asked for, and one with a
-mistake dies with its name, line and message. `t/unit/theme.t` checks every
-shipped page, so such a page does not pass the tests.
+components, and dies for the first fault. The application loads the newest version
+when it starts. A page's text is read and checked when it is first asked for, and
+one with a mistake dies with its name, line and message. `t/unit/theme.t` checks
+every shipped page, so such a page does not pass the tests.
 
 Each process keeps what it has read, and every request gets the same objects.
 Never change them. Restart the server to see a change in a page's text.
@@ -1151,11 +1152,12 @@ This is the contract of the location form:
         },
     },
     data => sub ($step_data) {
-        my @fields = qw(name time_zone street_address city state postal_code country unit capacity);
+        my @answered = grep { $step_data->{editing} || length $step_data->{$_} }
+            qw(name time_zone street_address city state postal_code country unit capacity);
         return {
             values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
             lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },
-            fields => { $step_data->{editing} ? ( location => { %$step_data{@fields} } ) : () },
+            fields => { location => { %$step_data{@answered} } },
         };
     },
 },
@@ -1173,10 +1175,11 @@ hash with any of these keys, and any other key is an error:
 
 - A value, list or photo that the page uses and `data` does not give is an error
   when the page is shown.
-- An answer takes the place of the page's default, even a blank one. So give no
-  answers for a new record: then the defaults are shown.
-- Give the answer of every field of the form, also of one that the shipped page leaves
-  out. [The note](#the-note) needs it.
+- An answer takes the place of the page's default, even a blank one. So for a new
+  record leave the blank ones out: then the defaults are shown. Do give those that
+  are not blank, because someone may come back to the form from a later step.
+- Give the answer of every field of the form that has one, also of a field that
+  the shipped page leaves out. [The note](#the-note) needs it.
 - An answer that is no longer in its list is shown first, marked "(current)", so
   that saving the form does not change it.
 - A default that is not in its list counts as none, so a `select` starts on
@@ -1185,9 +1188,9 @@ hash with any of these keys, and any other key is an error:
 The theme adds two things to each contract:
 
 - The value `tenant.name`, which every page may use.
-- The options of each platform web component, which come from its class. A contract says only
-  `components => { 'program-list' => { required => 1 } }`, and may not hold
-  `options`.
+- The options of each platform web component, which come from its class. A
+  contract says only `components => { 'program-list' => { required => 1 } }`, and
+  may not hold `options`.
 
 A field cannot have a name that the workflow controller keeps for itself. See
 [Names that a field cannot have](#names-that-a-field-cannot-have).
@@ -1199,10 +1202,11 @@ A field cannot have a name that the workflow controller keeps for itself. See
 - `$c->page_for( $name )` returns the page of that name, or undef.
 - `$c->page_answers( $page, $step_data )` returns the answers that its forms hold.
 
-Controllers call `render( template => $name )` as before. `Registry::Controller::render`
-asks `page_for` first. If there is a page, the `page` handler shows it, and an
-`.ep` file or a stored `templates` row of that name is not used. If there is none, all
-is as it was.
+Controllers call `render( template => $name )` as before.
+`Registry::Controller::render` asks `page_for` first. If there is a page, the
+`page` handler shows it, and an `.ep` file or a stored `templates` row of that
+name is not used. The exception is a caller that names another handler for a file.
+If there is no page, all is as it was.
 
 `Registry::PageHtml` writes the HTML from the page's tree. Every word that was
 typed, and every value, is escaped.
@@ -1223,44 +1227,47 @@ pass `action` itself, and `step_data` if the contract's `data` reads it.
 **What a step's data can do to a page.** The step's `prepare_template_data`
 returns a hash. The controller gives it to a page in one of two ways:
 
-- **A page of the theme** gets all of it under one key, `step_data`. Only the contract's
-  `data` and the platform web components read it. Nothing in it becomes a variable or a setting of the page.
-- **An `.ep` page** gets each entry as a variable of its own, and nothing
-  more. `_as_variables` leaves out an entry whose name is no name for a
-  variable, one whose name says what to render and how, such as `layout` or
-  `format`, and one whose name is in the stash already.
+- **A page of the theme** gets all of it under one key, `step_data`. Only the
+  contract's `data` and the platform web components read it. Nothing in it becomes
+  a variable or a setting of the page.
+- **An `.ep` page** gets each entry as a variable of its own, and nothing more.
+  `_as_variables` leaves out an entry whose name is no name for a variable, one
+  whose name the renderer or the controller keeps for itself, such as `layout`,
+  `action` or `current_user`, and one whose name is in the stash already.
 
 For both, `_page_data` first takes out `_not_found`, `_section`, `resume_run_ids`
-and `status` if the run's own data has an entry of that name. Those
-names direct the controller, so only the step may give them.
+and `status` if the run's own data has an entry of that name. Those names direct
+the controller, so only the step may give them.
 
 **The heading is shown once.** The first `#` heading that is not inside a list or
 a quotation is the page's title.
 
-- The `workflow` layout prints the title above the page, so the page leaves it out.
-- The `app` layout prints none, so the heading stays where it was written. A page with
-  this layout needs a `#` heading, or it has no `h1`.
+- The `workflow` layout prints the title above the page, so the page leaves it
+  out.
+- The `app` layout prints none, so the heading stays where it was written. A page
+  with this layout needs a `#` heading, or it has no `h1`.
 - Any other `#` heading becomes an `h2`, so a page has one `h1`.
 
 `Registry::PageHtml` is told which of these it is by `title_is_shown`.
 
 **HTMX.** A request from HTMX gets the page without its layout, as an `.ep` page
-does. The heading is then in the page, whatever the layout. Only the answer to a refused form leaves it out,
-because it goes under the heading that is there already.
+does. The heading is then in the page, whatever the layout. Only the answer to a
+refused form leaves it out, because it goes under the heading that is there
+already.
 
 **The CSRF field is not in the page.** A hook in `Registry.pm` puts it into every
 form of every answer, also into the form of a platform web component.
 
 **Who may see a page** does not depend on the page. The handler is added with
-`add_page_handler`, so a name in `%Registry::Guard::PAGE_AUTHORITY` is checked
-as it is for an `.ep` page.
+`add_page_handler`, so a name in `%Registry::Guard::PAGE_AUTHORITY` is checked as
+it is for an `.ep` page.
 
 ### A refused form
 
 When a step refuses a form of a converted page, the answer to the POST is the page
-itself, with status 200. It holds everything that was typed. Nothing that was typed is
-kept on the server for this, and there is no redirect. An `.ep` page still redirects,
-and shows what is stored.
+itself, with status 200. It holds everything that was typed. Nothing that was
+typed is kept on the server for this, and there is no redirect. An `.ep` page
+still redirects, and shows what is stored.
 
 The step returns its errors:
 
@@ -1271,11 +1278,13 @@ return {
 };
 ```
 
-- `errors` is the list at the top of the form. `_validation_errors` is read in the
-  same way. An error in it can be text, or `{ field => ..., message => ... }`.
-- `field_errors` says which field each error belongs to. The page shows it below that
-  field. An error that is only in `errors` is only in the list.
-- `_render_refusal` puts these together with what was typed, under `refused` in the stash.
+- `errors` is the list that the page shows above its first form, or at its top
+  when it has no form block. `_validation_errors` is read in the same way. An
+  error in it can be text, or `{ field => ..., message => ... }`.
+- `field_errors` says which field each error belongs to. The page shows it below
+  that field. An error that is only in `errors` is only in the list.
+- `_render_refusal` puts these together with what was typed, under `refused` in
+  the stash.
 
 **A file must be chosen again.** A browser does not let a page fill in a
 `file-input`, so the page says so beside the field.
@@ -1307,43 +1316,43 @@ field called `_page_note`.
 The note is signed with the application's secret. A person can read it, but a
 changed note counts as none.
 
-Before the step runs, `_note_sent` opens the note. It must be for this run and for a
-form of this page. Then `_add_unshown` looks at each field of the contract:
+Before the step runs, `_note_sent` opens the note. It must be for this run and for
+a form of this page. Then `_add_unshown` looks at each field of the contract:
 
 | The field | What the step gets |
 |---|---|
 | Was sent | What was sent |
 | Was shown and not sent, such as a box that is not ticked | Nothing: it was left blank |
-| Was not shown, and is not `required` in the contract | The answer that the contract's `data` gives for it now |
+| Was not shown, and is not `required` in the contract | The answer that the contract's `data` gives for it now, if there is one |
 
-Without a good note nothing is filled in, and the form is still accepted. That is so for
-a form that was loaded before its page was converted.
+Without a good note nothing is filled in, and the form is still accepted. That is
+so for a form that was loaded before its page was converted.
 
 ### Names that a field cannot have
 
-`_apply_server_owned_data` in `lib/Registry/Controller/Workflows.pm` drops some names
-from what a form sent and from what the note filled in. They belong to
-the server. Some say who is asking or what is owed, such as `user`, `tenant` and
+`_apply_server_owned_data` in `lib/Registry/Controller/Workflows.pm` drops some
+names from what a form sent and from what the note filled in. They belong to the
+server. Some say who is asking or what is owed, such as `user`, `tenant` and
 `subscription`. Others are what a step returns to say what happens next, such as
 `redirect`, `stay`, `next_step`, `errors`, `field_errors` and `template_data`. The
 whole list is in that method.
 
-**A field in a contract may not have one of those names.** Nothing warns you: the field
-is shown, and its answer never reaches the step.
+**A field in a contract may not have one of those names.** Nothing warns you: the
+field is shown, and its answer never reaches the step.
 
 Three more kinds of name lose an answer on the way:
 
 - `csrf_token` belongs to the hook that adds it.
-- `status` and `resume_run_ids` direct the controller. An answer that the run keeps under one of these
-  is taken out of what the page gets.
-- The names in `@TRANSIENT_KEYS` in `lib/Registry/DAO/WorkflowRun.pm`, such as `data`,
-  are not stored when a step returns them. The plain `Registry::DAO::WorkflowStep` returns all
-  that it was sent.
+- `status` and `resume_run_ids` direct the controller. An answer that the run
+  keeps under one of these is taken out of what the page gets.
+- The names in `@TRANSIENT_KEYS` in `lib/Registry/DAO/WorkflowRun.pm`, such as
+  `data`, are not stored when a step returns them. The plain
+  `Registry::DAO::WorkflowStep` returns all that it was sent.
 
 ### Writing a platform web component
 
-A platform web component is a class, a template and an entry in the theme. This one shows
-a note:
+A platform web component is a class, a template and an entry in the theme. This
+one shows a note:
 
 ```perl
 # lib/Registry/Theme/V1/StaffNote.pm
@@ -1373,8 +1382,8 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
 ```
 
 Add the class to `components` in `lib/Registry/Theme/V1.pm`. Then name the
-platform web component in the contract of each page that may use it, or in `general` if every
-page may.
+platform web component in the contract of each page that may use it, or in
+`general` if every page may.
 
 | Method | Returns |
 |---|---|
@@ -1385,8 +1394,8 @@ page may.
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
-The handler asks for `roles` every time. Someone with none of them sees nothing in its
-place, and `data` is not called.
+The handler asks for `roles` every time. Someone with none of them sees nothing in
+its place, and `data` is not called.
 
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
@@ -1407,71 +1416,77 @@ in. An option that the page leaves out is not there.
 | `errors` | `{ $field => $text }` for a refused form. Empty when nothing was refused |
 | `typed` | `{ $field => $answer }` for a refused form. Undef when nothing was refused |
 
-The template gets what `data` returned, and `heading`, `heading_level`, `number` and
-`options`. Those four always come from the page. The template prints the heading itself. A
-title or a layout that it sets does not reach the page.
+The template gets what `data` returned, and `heading`, `heading_level`, `number`
+and `options`. Those four always come from the page. The template prints the
+heading itself. A title or a layout that it sets does not reach the page.
 
 **A platform web component with a form of its own** follows these rules:
 
 - Its form posts to `action`, and the step of the page reads the answers.
-- When the step refuses them, `data` gets the errors in `errors` and the answers in
-  `typed`. Show each error beside its field, and fill in what was typed. The page
-  itself lists all errors.
-- `errors` and `typed` go to every platform web component on the page, unless a note says that
-  a form block was sent. So give the fields names that nothing else on the page
-  uses.
+- When the step refuses them, `data` gets the errors in `errors` and the answers
+  in `typed`. Show each error beside its field, and fill in what was typed. The
+  page itself lists all errors.
+- `errors` and `typed` go to every platform web component on the page, unless a
+  note says that a form block was sent. So give the fields names that nothing else
+  on the page uses.
 - Its form has no note, so nothing is filled in for a field that it leaves out.
 - The hook adds the CSRF field.
 
-A new script must be served before the page that needs it, because the static site is
-deployed on its own. Ship the script in an earlier release.
+A new script must be served before the page that needs it, because the static site
+is deployed on its own. Ship the script in an earlier release.
 
 ### How to convert a page
 
-A new page is written in Markdown. `t/unit/page-list.t` refuses a new `.ep` file. To
-convert an old one:
+A new page is written in Markdown. `t/unit/page-list.t` refuses a new `.ep` file.
+To convert an old one:
 
 1. **Decide whether it can be converted now.**
-   - Back or a reload can send [a refused form](#a-refused-form) again. A step that charges or books needs
-     its own decision first.
+   - Back or a reload can send [a refused form](#a-refused-form) again. A step
+     that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
    - `t/security/page-authority-declared.t` wants an `.ep` file for each name in
-     `%Registry::Guard::PAGE_AUTHORITY`. Change that test's rule first for such a page.
+     `%Registry::Guard::PAGE_AUTHORITY`. Change that test's rule first for such a
+     page.
    - Workflow steps get no uploaded file, only the text answers. A page with a
      `file-input` needs that work first.
-   - List what the format cannot write, such as a table, or an attribute like `autocomplete`.
-     Each such part becomes a platform web component, or goes.
-2. **Look for stored rows in production.** A tenant's copy may have been edited, and it is not
-   shown once the page is converted. The log of the last deploy names each edited row in a line
-   that starts with `edited template:`. Look before you convert, because the import
-   does not report a converted page. Carry an edit over by hand, or stop.
+   - List what the format cannot write, such as a table, or an attribute like
+     `autocomplete`. Each such part becomes a platform web component, or goes.
+2. **Look for stored rows in production.** A tenant's copy may have been edited,
+   and it is not shown once the page is converted. The log of the last deploy
+   names each edited row in a line that starts with `edited template:`. Look
+   before you convert, because the import does not report a converted page. Carry
+   an edit over by hand, or stop.
 3. **Take pictures of the old page,** narrow and wide, light and dark, and with an
    error.
 4. **Find who uses it.** Search the code and the tests for its name. Look for an
-   `include` of the page, a link to an `id` on it, and scripts and tests that look for its markup. An id
-   in a converted form is the form's id, a dot and the field's id: `location.name`.
+   `include` of the page, a link to an `id` on it, and scripts and tests that look
+   for its markup. Some tests use a page only as an example of an `.ep` page: give
+   them another one. An id in a converted form is the form's id, a dot and the
+   field's id: `location.name`.
 5. **Prepare the step.**
-   - `prepare_template_data` returns the present answer of every field in the contract, also of
-     those the page leaves out.
+   - `prepare_template_data` returns the present answer of every field in the
+     contract, also of those the page leaves out.
    - Where the step refuses, it returns `field_errors` beside `errors`.
-   - Compare the names of its fields with
-     [those a field cannot have](#names-that-a-field-cannot-have). A name with
-     brackets needs a platform web component or a new name.
-6. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It passes
-   `action`, and `step_data` if the contract needs it. Only the workflow controller answers a
-   refused form with what was typed, so another one needs that written.
+   - Compare the names of its fields with [those a field cannot
+     have](#names-that-a-field-cannot-have). A name with brackets needs a platform
+     web component or a new name.
+6. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It
+   passes `action`, and `step_data` if the contract needs it. Only the workflow
+   controller answers a refused form with what was typed, so another one needs
+   that written.
 7. **Write the page** in `themes/1/pages/<workflow>/<step>.md`.
-8. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a contract, or a contract
-   without a page, stops the application from starting.
+8. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a
+   contract, or a contract without a page, stops the application from starting.
 9. **Delete the `.ep` file.** The stored rows stay, and are never shown.
-10. **Change the two lists.** In `t/unit/page-list.t`, take the name out of `@NOT_YET` and
-    lower `$MOST_LEFT` by one. In `t/unit/no-utility-classes.t`, take the file out of
-    `@MOVED`.
-11. **Test it.** Through the application, try: a new record and an old one, a refused form, a field that the page
-    leaves out, a field that is cleared, a form with no note, and people who may not see the page.
-    Then run `t/unit`, `t/security` and the tests from step 4.
-12. **Compare it with the pictures,** and list every change that a person can see in
-    the pull request.
+10. **Change the two lists.** In `t/unit/page-list.t`, take the name out of
+    `@NOT_YET` and lower `$MOST_LEFT` by one. In `t/unit/no-utility-classes.t`,
+    take the file out of `@MOVED`.
+11. **Test it.** Through the application, try: a new record and an old one, a
+    refused form, a field that the page leaves out, a field that is cleared, a
+    form with no note, and people who may not see the page. Then run `t/unit`,
+    `t/security` and the tests from step 4.
+12. **Compare it with the pictures,** and list every change that a person can see
+    in the pull request.
 
 ### How blocks are read
 

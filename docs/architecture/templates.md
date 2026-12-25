@@ -10,9 +10,10 @@ with them effectively.
 **Some pages do not come from here.** A page with a file in
 `themes/<version>/pages/` is written in Markdown and shown from the theme, which
 `Registry::Theme` reads. So far that is one page,
-`location-management/location-details`. Its old rows in the `templates` table are still there, but
-they are never shown, whatever they hold. The template editor does not offer them.
-[pages.md](pages.md) describes such pages, and
+`location-management/location-details`. Its old rows in the `templates` table are
+still there, but they are never shown, whatever they hold. The template editor
+does not offer them.
+See [pages.md](pages.md) for such pages, and
 [how to convert one](pages.md#how-to-convert-a-page).
 
 The rest of this document is about the other pages, which are `.ep` templates.
