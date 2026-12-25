@@ -8,7 +8,7 @@ use Mojo::JSON qw(encode_json);
 use Test::More;
 use lib qw(t/lib);
 use Test::Registry::CpuTime qw(least_cpu_time);
-use Test::Registry::PageGenerator qw(page_of_words words_in);
+use Test::Registry::PageGenerator qw(form_of_words page_of_words words_in);
 use Registry::PageFormat;
 use Registry::PageFormat::Kinds qw(%KINDS);
 use Registry::PageHtml;
@@ -268,6 +268,59 @@ subtest 'every kind of field' => sub {
     is form_dom( 'text-input x "Name"', { refused => { a => 1 } } )->find('small')->size, 0, '... and no other field says so';
 };
 
+subtest 'what a select starts on' => sub {
+    my %default = ( none => '', a => ' default=b' );
+    my $no_answer = \'missing';
+    my @cases = (
+
+        # Required, default, answer, and the choices with a * at the one it starts on.
+        [ yes => none => $no_answer,  'Choose one*|Red|Blue' ],
+        [ yes => none => undef,       'Choose one*|Red|Blue' ],
+        [ yes => none => '',          'Choose one*|Red|Blue' ],
+        [ yes => none => 'r',         'Red*|Blue' ],
+        [ yes => none => 'g',         'g (current)*|Red|Blue' ],
+        [ yes => a    => $no_answer,  'Red|Blue*' ],
+        [ yes => a    => undef,       'Choose one*|Red|Blue' ],
+        [ yes => a    => '',          'Choose one*|Red|Blue' ],
+        [ yes => a    => 'r',         'Red*|Blue' ],
+        [ yes => a    => 'g',         'g (current)*|Red|Blue' ],
+        [ no  => none => $no_answer,  'Choose one*|Red|Blue' ],
+        [ no  => none => undef,       'Choose one*|Red|Blue' ],
+        [ no  => none => '',          'Choose one*|Red|Blue' ],
+        [ no  => none => 'r',         'Choose one|Red*|Blue' ],
+        [ no  => none => 'g',         'g (current)*|Choose one|Red|Blue' ],
+        [ no  => a    => $no_answer,  'Choose one|Red|Blue*' ],
+        [ no  => a    => undef,       'Choose one*|Red|Blue' ],
+        [ no  => a    => '',          'Choose one*|Red|Blue' ],
+        [ no  => a    => 'r',         'Choose one|Red*|Blue' ],
+        [ no  => a    => 'g',         'g (current)*|Choose one|Red|Blue' ],
+
+        # What differs only a little is gone too.
+        [ yes => none => 'R',         'R (current)*|Red|Blue' ],
+        [ yes => none => 'r ',        'r  (current)*|Red|Blue' ],
+        [ yes => none => 'Red',       'Red (current)*|Red|Blue' ],
+    );
+    for my $case (@cases) {
+        my ( $required, $default, $answer, $offered ) = @$case;
+        my $is_answered = !ref $answer;
+        my $dom = form_dom( qq(select x [r="Red" b="Blue"] label="Color" required=$required$default{$default}), $is_answered ? { fields => { a => { x => $answer } } } : {} );
+        my $what = "required=$required, $default default, " . ( $is_answered ? 'the answer ' . ( defined $answer ? "'$answer'" : 'undef' ) : 'no answer' );
+        is offered($dom), $offered, $what;
+        my $sent = !$is_answered ? ( $default eq 'a' ? 'b' : '' ) : $answer // '';
+        is sent( $dom, 'x' ), $sent, '... and that is what is sent';
+        is $dom->find('option[selected]')->size, 1, '... and one is selected';
+        is $dom->find('option[value=""]')->map('text')->join, $offered =~ /Choose one/ ? 'Choose one' : '', '... and the empty choice is only the one it offers';
+    }
+
+    my $zone = '@time_zones label="Zone"';
+    my %with = ( lists => { time_zones => [] } );
+    is offered( form_dom( "select x $zone$_", \%with ) ), 'Choose one*', "a list with nothing in it offers only that$_" for '', ' required=yes', ' default=Mars';
+    is offered( form_dom( "$_ x $zone", \%with ) ), '', "... and leaves a $_ with nothing" for qw(button-group select-multi);
+    is offered( form_dom( 'select x [1 01] label="N"', { fields => { a => { x => '1.0' } } } ) ), '1.0 (current)*|Choose one|1|01', 'choices are compared as text';
+    is offered( form_dom( "button-group x [r b] r label=\"N\"", { fields => { a => { x => $_ } } } ) ), 'r|b', 'a blank answer presses no button' for '', undef;
+    is offered( form_dom( "select-multi x [r b] r label=\"N\"", { fields => { a => { x => $_ } } } ) ), 'r|b', '... and ticks no box' for '', undef, [], [''], [undef];
+};
+
 subtest 'everything is escaped' => sub {
     my $odd   = q(<b>&"'{{x}});
     my %with  = ( values => { x => $odd }, photo => sub ($name) {"/$name?$odd"} );
@@ -305,9 +358,78 @@ subtest 'everything is escaped' => sub {
         is_deeply [ grep { !$may_have{$_} } map { keys %{ $_->attr } } $dom->find('*')->each ], [], '... nor an attribute of its own';
     }
 
+    # The same in a form: what, a field with the text in its place, where the text
+    # is not from the page what it is given, the element to read, and its attribute.
+    my $written = q("<b>&\\"'");
+    my @fields  = (
+        [ 'a label',              "text-input x $written",                      {}, 'label' ],
+        [ 'a legend',             "button-group x [a] label=$written",          {}, 'legend' ],
+        [ 'a placeholder',        "text-input x \"X\" $written",                {}, 'input', 'placeholder' ],
+        [ 'a default',            "text-input x \"X\" default=$written",        {}, 'input', 'value' ],
+        [ 'a default in lines',   "textarea x \"X\" default=$written",          {}, 'textarea' ],
+        [ 'help',                 "text-input x \"X\" help=$written",           {}, 'small' ],
+        [ 'the value of a choice', "select x [$written] label=\"X\"",     {}, 'option:last-child', 'value' ],
+        [ 'the label of a choice', "select x [a=$written] label=\"X\"",         {}, 'option:last-child' ],
+        [ 'the value of a button', "button-group x [$written] label=\"X\"", {}, 'input', 'value' ],
+        [ 'the label of a button', "button-group x [a=$written] label=\"X\"",   {}, 'label' ],
+        [ 'a value of a list',    'select x @l label="X"',  sub ($text) { { lists => { l => [ { value => $text, label => 'A' } ] } } }, 'option:last-child', 'value' ],
+        [ 'a label of a list',    'select x @l label="X"',  sub ($text) { { lists => { l => [ { value => 'a', label => $text } ] } } }, 'option:last-child' ],
+        [ 'an action',            'text-input x "X"',       sub ($text) { { form => sub ($node) { { action => $text } } } }, 'form', 'action' ],
+        [ 'a hidden value',       'text-input x "X"',       sub ($text) { { form => sub ($node) { { action => '/', hidden => { h => $text } } } } }, 'input[type=hidden]', 'value' ],
+        [ 'a hidden name',        'text-input x "X"',       sub ($text) { { form => sub ($node) { { action => '/', hidden => { $text => 'h' } } } } }, 'input[type=hidden]', 'name' ],
+        [ 'an error of a field',  'text-input x "X"',       sub ($text) { { errors => { fields => { a => { x => $text } } } } }, 'small.error' ],
+        ( map { [ "an answer in $_->[0]", $_->[1], sub ($text) { { fields => { a => { x => $text } } } }, @$_[ 2, 3 ] ] }
+            [ 'a line', 'text-input x "X"', 'input', 'value' ], [ 'lines', 'textarea x "X"', 'textarea' ], [ 'a number', 'number-input x "X"', 'input', 'value' ],
+            [ 'a slider', 'slider x 1 2 label="X"', 'input', 'value' ], [ 'a select', 'select x [a] label="X"', 'option', 'value' ], [ 'a set', 'select-multi x [a] label="X"', 'input', 'value' ] ),
+    );
+    is scalar @fields, 22, 'every place of a form that can hold text';
+    for my $place (@fields) {
+        my ( $what, $line, $with, $element, $attribute ) = @$place;
+        my $given = ref $with eq 'CODE';
+        my $dom   = form_dom( $line, $given ? $with->($odd) : {} );
+        my $plain = form_dom( $line =~ s/\Q$written\E/"plain"/r, $given ? $with->('plain') : {} );
+        my $elements = sub ($of) { return $of->find('*')->map( sub { join ' ', $_->tag, sort keys %{ $_->attr } } )->to_array };
+        is_deeply $elements->($dom), $elements->($plain), "$what makes no element and no attribute";
+        my $holder = $dom->at($element) or fail("... there is no $element"), next;
+        is $attribute ? $holder->{$attribute} : $holder->text =~ s/\A\n//r, $given ? $odd : $typed, '... and reads back as typed';
+    }
+    my $current = form_dom( 'select x [a] label="X"', { fields => { a => { x => $odd } } } );
+    is $current->at('option')->text, "$odd (current)", 'an answer that is gone reads so among the choices too';
+
     my $page = render( qq(# \\<b>&"'{{x}}\n), { %with, title_is_shown => 1 } );
     is $page->{title}, $typed . $odd, 'the title is plain text';
     is $page->{title_html}, '&lt;b&gt;&amp;&quot;&#39;&lt;b&gt;&amp;&quot;&#39;{{x}}', '... and is escaped as HTML';
+};
+
+# Characters that people type, and those that would end an attribute or element.
+subtest 'answers come back as typed' => sub {
+    srand 2;
+    my @pieces = ( ' ', 'a' .. 'e', 0 .. 3, qw(" ' < > & ` = / \\ ; *), '{{tenant.name}}', '</textarea>', '<!--', '-->', '&amp;', '&#10;', '&lt', ']]>',
+        "\t", "\N{U+E9}", "\N{U+0141}", "\N{U+05D0}", "\N{U+200B}", "\N{U+1F3FA}", "\N{U+A0}" );
+    my $random = sub (@more) { return join '', map { ( @pieces, @more )[ rand @pieces + @more ] } 1 .. 1 + rand 20 };
+    my $document = document( form_source(qq(text-input line "Line" "Hint" "Was"\ntextarea lines "Lines" "Hint" "Was"\nselect one [a b] a label="One"\nselect-multi some [a b] a label="Some")) );
+    my ( $compared, %has, @changed ) = (0);
+    for ( 1 .. 2_000 ) {
+        my %typed = ( line => $random->(), lines => $random->( ("\n") x 6 ), one => $random->(), some => [ $random->(), $random->() ] );
+        $typed{lines} = "\n" . $typed{lines} . "\n\n" if rand() < 0.3;
+        $typed{some}  = [ $typed{some}[0] ] if $typed{some}[0] eq $typed{some}[1];
+        $has{blank_line}++ if $typed{lines} =~ /\A\n/;
+        $has{odd}++        if $typed{line} =~ /["'<>&]/;
+        my $dom = Mojo::DOM->new( Registry::PageHtml->render( $document, { fields => { a => \%typed } } )->{html} );
+        for my $field ( sort keys %typed ) {
+            my $sent = sent( $dom, $field );
+
+            # The boxes stand in the order of the page, and answers it does not have before those.
+            my ( $got, $expected ) = map { ref ? join( "\0", sort @$_ ) : $_ } $sent, $typed{$field};
+            $compared++;
+            push @changed, "$field: $expected became $got" if $got ne $expected;
+        }
+    }
+    is $compared, 8_000, '2,000 answers are read back from each of four fields';
+    cmp_ok $has{$_}, '>', 300, "... many with $_" for qw(blank_line odd);
+    is_deeply \@changed, [], '... and each is as it was typed';
+
+    is form_dom( 'textarea x "X"', { fields => { a => { x => "\n\na\n" } } } )->at('textarea')->content, "\n\n\na\n", 'a browser drops the first of these line breaks, which is not of the answer';
 };
 
 subtest 'a value is only text' => sub {
@@ -346,6 +468,23 @@ subtest 'what a page was not given' => sub {
     my $wrong = Registry::PageFormat->parse('[a](javascript:b) <b>');
     ok !eval { Registry::PageHtml->render($wrong) }, 'nor is a page shown that has mistakes';
     like $@, qr/mistake.*line 1/, '... which says so';
+
+    # What a form was not given. Each says what is wrong, and where.
+    my $zones = form_source('select x @time_zones label="X"');
+    $dies->( $zones, { ( $_ ? ( lists => $_ ) : () ) }, qr/list time_zones\b/, 'a list that is not there' )
+        for undef, {}, { time_zone => [] }, { time_zones => undef }, { time_zones => 'E' };
+    $dies->( $zones, { lists => { time_zones => [$_] } }, qr/choices of a\.x\b/, 'a choice of a list with no value or label' )
+        for { value => 'E' }, { label => 'East' }, { value => 'E', label => ['East'] };
+    my $field = form_source('text-input x "X"');
+    $dies->( $field, { fields => $_ }, qr/answers of the form \w+ as a hash/, 'answers that are not kept by form' ) for { x => 'Typed' }, { a => undef };
+    $dies->( $field, { errors => { fields => { x => 'Wrong' } } }, qr/errors of the form x as a hash/, 'errors that are not kept by form' );
+    $dies->( $field, { errors => { field => { a => { x => 'Wrong' } } } }, qr/key field of the errors/, 'a misspelt key of the errors' );
+    $dies->( $field, { errors => { fields => { a => { x => ['Wrong'] } } } }, qr/error of a\.x\b/, 'an error that is no text' );
+    $dies->( $field, { fields => { a => { x => { y => 1 } } } }, qr/answer of a\.x\b/, 'an answer that is no text' );
+    for my $case ( [ {}, qr/address of the form a\b/ ], [ undef, qr/form a\b/ ], [ { action => '/', hiden => {} }, qr/key hiden\b.*form a\b/ ], [ { action => '/', hidden => { h => undef } }, qr/hidden value h of the form a\b/ ] ) {
+        my ( $to, $named ) = @$case;
+        $dies->( $field, { form => sub ($node) { return $to } }, $named, 'a form that is not told where it goes' );
+    }
 
     is html( 'At {{tenant.name}}.', { values => { 'tenant.name' => '' } } ), '<p>At .</p>', 'a value that is there but blank is shown so';
     is html( "``` program-list\n```\n", { component => sub (@) { Mojo::ByteStream->new('') } } ), '', 'and a component may have nothing to show';
@@ -395,6 +534,45 @@ subtest 'components' => sub {
     is_deeply +( $render->("- ## A\n\n  ``` program-list\n  ```\n") )[0], ['program-list 1 3'], 'one in a list is told the same';
 };
 
+subtest 'a form with errors' => sub {
+    my $source = form_source( qq(text-input name "Name" help="In full"\nbutton-group swim [yes no] label="Swim?"\ntext-input city "City"), 'a' )
+        . form_source( qq(text-input name "Name" help="In full"\ntext-input b-c "C"), 'b' ) . form_source( 'text-input c "C"', 'a-b' ) . form_source( 'text-input b-c "C"', 'a-c' );
+    my %with = (
+        fields => { a => { name => 'Ann' }, b => { name => 'Bob' } },
+        errors => {
+            form   => [ 'Too short', 'No town' ],
+            fields => { a => { name => 'Too short', swim => '0', town => 'No town' }, b => { name => 'Too long' }, z => { name => 'No form' } },
+        },
+    );
+    my $dom = Mojo::DOM->new( render( $source, \%with )->{html} );
+    for my $case ( [ a => 'Ann', 'Too short' ], [ b => 'Bob', 'Too long' ] ) {
+        my ( $form, $answer, $error ) = @$case;
+        my $name = $dom->at(qq([id="$form.name"]));
+        is $name->{value}, $answer, "form $form has its own answer";
+        is $name->{'aria-invalid'}, 'true', '... which is marked as wrong';
+        is $name->{'aria-describedby'}, "$form.name.help $form.name.error", '... and names its help and its error';
+        is $dom->at(qq(small.form-help[id="$form.name.help"]))->text, 'In full', '... the one there';
+        is $dom->at(qq(small.error[id="$form.name.error"]))->text, $error, '... and so the other';
+        is $name->parent->find('small')->size, 2, '... both beside the field';
+    }
+    my $swim = $dom->at('fieldset');
+    is_deeply [ @$swim{qw(id aria-describedby aria-invalid)} ], [ 'a.swim', 'a.swim.error', 'true' ], 'a set of choices is marked as one';
+    is $dom->at('small[id="a.swim.error"]')->text, '0', '... and 0 is an error too';
+    is $dom->find('[aria-invalid]')->size, 3, 'nothing else is marked';
+    is $dom->find('small.error')->size, 3, '... and no other field has an error';
+    is $dom->find('.alert > li')->map('text')->join('|'), 'Too short|No town', 'an error for a field that is not there is only in the list';
+    unlike $dom, qr/No form/, '... and nothing is added to the list';
+
+    my %seen;
+    $seen{$_}++ for $dom->find('[id]')->map( attr => 'id' )->each;
+    is_deeply [ grep { $seen{$_} > 1 } sort keys %seen ], [], 'no id is there twice';
+    is scalar keys %seen, 14, '... of all there are';
+    is_deeply [ grep { !$seen{$_} } $dom->find('label')->map( attr => 'for' )->each ], [], '... and each label is that of a control';
+    for my $none ( undef, '' ) {
+        is form_dom( 'text-input x "X"', { errors => { fields => { a => { x => $none } } } } )->find('small, [aria-invalid], [aria-describedby]')->size, 0, 'an error that says nothing is none';
+    }
+};
+
 subtest 'where the errors stand' => sub {
     my $form   = "``` form %s \"Send\"\ntext-input name \"Name\"\n```\n\n";
     my ( $first, $second ) = map { sprintf $form, $_ } 'a', 'b';
@@ -435,19 +613,19 @@ subtest 'where the errors stand' => sub {
 subtest 'nothing typed is lost' => sub {
     srand 1;
     my ( $compared, $words, @lost ) = ( 0, 0 );
-    for ( 1 .. 6_000 ) {
-        my $source   = page_of_words();
+    for ( 1 .. 12_000 ) {
+        my $source   = page_of_words() . "\n\n" . form_of_words();
         my $document = Registry::PageFormat->parse($source);
-        next if @{ $document->errors };
+        next if @{ $document->errors } || !grep { @{ $_->{fields} } } $document->nodes('form');
         my $page = Registry::PageHtml->render( $document, { photo => sub ($name) {"/photos/$name"} } );
         my $dom  = Mojo::DOM->new( $page->{html} );
-        my %is_shown = map { $_ => 1 } words_in( join "\0", $dom->all_text, map { values %{ $_->attr } } $dom->find('*')->each );
+        my %is_shown = map { $_ => 1 } words_in( join "\0", $dom->all_text, grep { defined } map { values %{ $_->attr } } $dom->find('*')->each );
         my @typed = words_in($source);
         $words += @typed;
         push @lost, "$_ in $source" for grep { !$is_shown{$_} } @typed;
         last if ++$compared == 3_000;
     }
-    is $compared, 3_000, 'pages without a mistake are compared';
+    is $compared, 3_000, 'pages with a form and without a mistake are compared';
     cmp_ok $words, '>', 10_000, "... with $words words in all";
     is_deeply \@lost, [], '... and each word is in the text or an attribute';
 };
@@ -460,6 +638,7 @@ subtest 'a long page' => sub {
         photo     => sub ($name) {"/photos/$name"},
         component => sub ( $node, @ ) { Mojo::ByteStream->new("<p>$node->{name}</p>") },
         errors    => { form => ['Name is missing'] },
+        lists     => { time_zones => [ map { { value => "Zone/$_", label => "Zone & $_" } } 1 .. 600 ] },
     );
     for my $case (
         [ 'links',                   $fill->('[a](/b "c") ') ],
@@ -486,6 +665,23 @@ subtest 'a long page' => sub {
         my $page;
         cmp_ok least_cpu_time( $soon, sub { $page = Registry::PageHtml->render( $document, \%with ) } ), '<', $soon, '... which is written in time';
         cmp_ok length $page->{html}, '>', 5_000, '... all of it';
+    }
+
+    # The fields of one form, and as many answers as there are choices.
+    my $written = '[' . join( ' ', 1 .. 200 ) . ']';
+    my @answers = map {"Gone $_"} 1 .. 200;
+    for my $case (
+        [ '100 selects of 200 choices',      "select x%d $written label=\"X\"",       20_000 ],
+        [ '100 sets of 200 boxes',           "select-multi x%d $written label=\"X\"", 40_000 ],
+        [ '100 selects of one list of 600',  'select x%d @time_zones label="X"',      60_000 ],
+        )
+    {
+        my ( $what, $line, $choices ) = @$case;
+        my $document = document( form_source( join "\n", map { sprintf $line, $_ } 1 .. 100 ) );
+        my $page;
+        my $render = sub { $page = Registry::PageHtml->render( $document, { %with, fields => { a => { map { ( "x$_" => \@answers ) } 1 .. 100 } } } ) };
+        cmp_ok least_cpu_time( $soon, $render ), '<', $soon, "$what are written in time";
+        cmp_ok scalar( () = $page->{html} =~ /<(?:option|input) /g ), '>=', $choices, '... all of them';
     }
 };
 
@@ -529,6 +725,97 @@ subtest 'one document, two tenants' => sub {
         unlike join( ' ', @$page{qw(title title_html html)} ), qr/first/i, 'nothing of the first tenant is in the next page';
     }
     unlike $third->{html}, qr/alert|second/i, '... nor the errors of the one before';
+};
+
+# As above, but what differs is who fills in the form.
+subtest 'one form, two people' => sub {
+    my $document = document( form_source(<<~'END') );
+        text-input name "Name" default="Was"
+        textarea notes "Notes"
+        number-input age "Age" default=5
+        select zone @time_zones W label="Zone"
+        select-multi days [mon tue] mon label="Days"
+        button-group swim [yes no] label="Swim?"
+        slider joy 1 10 label="Joy"
+        checkbox ok "OK"
+        file-input paper "Paper"
+        END
+    my %with = ( lists => { time_zones => [ { value => 'E', label => 'East' }, { value => 'W', label => 'West' } ] } );
+    my %first = (
+        %with,
+        fields  => { a => { name => 'First', notes => 'First', age => 77, zone => 'First', days => [ 'tue', 'First' ], swim => 'First', joy => 7, ok => 1 } },
+        errors  => { form => ['First is wrong'], fields => { a => { map { $_ => 'First is wrong' } qw(name notes age zone days swim joy ok paper) } } },
+        refused => { a => 1 },
+        form    => sub ($node) { { action => '/first', hidden => { note => 'First' } } },
+    );
+    my $kept   = sub { return encode_json( [ $document->tree, map { $_->{lists}, $_->{fields}, $_->{errors}, $_->{refused} } \%first, \%with ] ) };
+    my $before = $kept->();
+    my $fresh  = Registry::PageHtml->render( $document, \%with );
+    my $first  = Registry::PageHtml->render( $document, \%first );
+    is scalar( () = $first->{html} =~ /First is wrong/g ), 10, 'the first person sees every error';
+    is $kept->(), $before, 'showing it changes neither the page nor what it was given';
+
+    my $second = Registry::PageHtml->render( $document, \%with );
+    is_deeply $second, $fresh, 'the next person sees the page as if there had been no other';
+    unlike $second->{html}, qr/first|current|again|invalid|77/i, '... with nothing of the first';
+    is $kept->(), $before, '... and it is still the same';
+
+    # Asking whether a form has an answer must not make a place for one.
+    my %empty = ( %with, fields => {}, errors => { fields => {} }, refused => {} );
+    Registry::PageHtml->render( $document, \%empty );
+    is_deeply [ @empty{qw(fields errors refused)} ], [ {}, { fields => {} }, {} ], 'nothing is added to what it was given';
+};
+
+subtest 'an answer of another shape' => sub {
+    my @warnings;
+    local $SIG{__WARN__} = sub ($warning) { push @warnings, $warning };
+    my $sent_of = sub ( $line, $answer ) {
+        my $dom = form_dom( $line, { fields => { a => { x => $answer } } } );
+        unlike $dom, qr/ARRAY\(|HASH\(/, "$line: no reference is shown";
+        return $dom;
+    };
+    my $set = 'select-multi x [r b] r label="X"';
+    is_deeply sent( $sent_of->( $set, 'b' ), 'x' ), ['b'], 'one box that was ticked comes as text';
+    is_deeply sent( $sent_of->( $set, 'g' ), 'x' ), ['g'], '... also when it is gone';
+    is_deeply sent( $sent_of->( $set, [ 'b', '', undef, 'g', 'b', 'g' ] ), 'x' ), [ 'g', 'b' ], 'blanks are no boxes, and one that is there twice is one';
+
+    my @kinds = ( 'text-input x "X"', 'email-input x "X"', 'tel-input x "X"', 'textarea x "X"', 'number-input x "X"', 'date-input x "X"', 'time-input x "X"',
+        'datetime-input x "X"', 'slider x 1 9 label="X"', 'select x [2 3] label="X"', 'button-group x [2 3] label="X"' );
+    for my $line (@kinds) {
+        is sent( $sent_of->( $line, [ 2, 3 ] ), 'x' ), 3, '... and what was sent twice shows the last';
+        is sent( $sent_of->( $line, [ 2, 4 ] ), 'x' ), 4, '... whatever it is';
+        my $blank = $line =~ /slider/ ? 1 : $line =~ /button/ ? undef : '';
+        is sent( $sent_of->( $line, $_ ), 'x' ), $blank, '... also when that is blank' for [ 2, '' ], [ 2, undef ], [];
+    }
+    is sent( $sent_of->( 'checkbox x "X"', [ 0, 1 ] ), 'x' ), 1, 'a checkbox with a hidden 0 before it is ticked';
+    is sent( $sent_of->( 'checkbox x "X"', [ 1, 0 ] ), 'x' ), undef, '... by its last answer';
+    is $sent_of->( 'file-input x "X"', [ {}, {} ] )->find('[value]')->size, 0, 'a file has no answer to show';
+    is_deeply \@warnings, [], 'nothing warns';
+};
+
+subtest 'zero is an answer' => sub {
+    for my $line ( 'text-input x "X" default="5"', 'textarea x "X" default="5"', 'number-input x "X" default=5', 'slider x -9 9 1 5 label="X"', 'select x [0 5] 5 label="X"', 'button-group x [0 5] 5 label="X"' ) {
+        is sent( form_dom( $line, { fields => { a => { x => $_ } } } ), 'x' ), '0', "$line: 0 is shown" for 0, '0', [0];
+        is sent( form_dom( $line =~ s/5(?!\])/0/r ), 'x' ), '0', '... and is a default';
+    }
+    my $set = 'select-multi x [0 5] 5 label="X"';
+    is_deeply sent( form_dom( $set, { fields => { a => { x => $_ } } } ), 'x' ), ['0'], "$set: 0 is ticked" for 0, '0', [0];
+    is sent( form_dom( 'select x [5] label="X"', { fields => { a => { x => 0 } } } ), 'x' ), '0', 'a 0 that is gone is kept';
+    is_deeply sent( form_dom( 'select-multi x [5] label="X"', { fields => { a => { x => [ 0, 5 ] } } } ), 'x' ), [ 0, 5 ], '... also in a set';
+
+    my $all = form_dom('number-input x "0" "0" min=0 max=0 help="0"');
+    is_deeply [ @{ $all->at('input') }{qw(placeholder min max)}, $all->at('label')->text, $all->at('small')->text ], [ (0) x 5 ], 'every part of a field may be 0';
+    my $to = form_dom( 'text-input x "X"', { form => sub ($node) { { action => '0', hidden => { 0 => 0 } } } } );
+    is_deeply [ $to->at('form')->{action}, @{ $to->at('input') }{qw(name value)} ], [ (0) x 3 ], '... and so may where it goes';
+};
+
+subtest 'a required set of boxes can be sent' => sub {
+    my $required = sub ($line) { return form_dom("$line required=yes")->find('input')->map( sub { exists $_->{required} ? 1 : 0 } )->join };
+    is $required->('select-multi x [r b] label="X"'), '00', 'no box of a set must be ticked';
+    ok !exists form_dom('select-multi x [r b] label="X" required=yes')->at('fieldset')->{required}, '... nor does the set say so, which HTML does not have';
+    is $required->('button-group x [r b] label="X"'), '11', 'one of the radio buttons must be pressed';
+    is $required->('checkbox x "X"'), '1', '... and a checkbox alone ticked';
+    is form_dom('button-group x [r b] label="X" required=no')->find('[required]')->size, 0, '... only where the page asks for it';
 };
 
 done_testing;
