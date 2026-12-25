@@ -50,7 +50,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         my $files = $SHIPPED{ join "\0", map { $_, $where{$_} // '' } sort keys %where } //= do {
             my @folders = $TEMPLATES->list( { dir => 1 } )->grep( sub {-d} )->map('basename')->each;
-            # A folder that is missing or cannot be read lists nothing, which would free every slug.
+            # When templates/ is missing or cannot be read it lists nothing, which would free every slug.
             die "Cannot read the shipped templates in $TEMPLATES\n" unless @folders;
             +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
         };
