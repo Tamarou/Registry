@@ -223,7 +223,7 @@ Architecture decisions are recorded in `docs/decisions/`. A decision is accepted
 - [ADR 008 plan assessment (milestone `tenant-nav-and-brand`)](docs/assessments/tenant-nav-and-brand.md): the implementation plan for ADR 008, accepted 2026-12-15.
 - [Browser protection plan assessment](docs/assessments/browser-protection-plan.md): step 1 of the Markdown pages design, accepted 2026-12-23.
 - [Page parser plan assessment](docs/assessments/page-parser.md): step 2 of the Markdown pages design, accepted 2026-12-24.
-- [Page rendering plan assessment](docs/assessments/page-rendering.md): step 3 of the Markdown pages design, in progress.
+- [Page rendering plan assessment](docs/assessments/page-rendering.md): step 3 of the Markdown pages design, accepted 2026-12-25.
 
 ## Development Workflow
 

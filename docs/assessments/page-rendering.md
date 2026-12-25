@@ -3,6 +3,14 @@
 
 # Assessment minute: the page rendering plan
 
+**Recommendation: accept.** Three rounds. In round 3 all four participants accepted, and nobody raised or held a blocking finding.
+
+## The three axes
+
+1. **Codebase:** fits. Prototypes of the `page` handler, the signed note, the refused form and the migration all worked on the real application or database.
+2. **Architecture:** fits ADR 006 (one database role) and ADR 008 (authority in the page). Migrations only add.
+3. **Direction:** steps 4 to 9 and the Claude connector fit on it. Three other shipped pages were written in the format on paper and can be carried.
+
 Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the session that wrote the plan, so not counted as independent. `paad` is not installed; the participants covered contradictions, ambiguity and security.
 
 ## Ledger
@@ -16,8 +24,8 @@ Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the ses
 | A5 | A | 1 | blocking | Task 1 | the list cannot be built before themes exist | *converted* is read from disk | released, round 2 |
 | A6, B3 | A, B | 1 | blocking | Tasks 2, 4, 5 | typed answers and errors by field, which the owner approved, dropped without a word | both are built, for converted pages | released, round 2 |
 | B4 | B | 1 | blocking | Tasks 2, 3, 5 | values, lists and answers have no source; the stash gives wrong ones | `data` in the contract | released, round 2 |
-| B14 | B | 2 | blocking | Tasks 2, 3, 4 | a refused form inside a component says nothing and loses what was typed | the list has a place without a form block; `%request` has `errors` and `typed` | open |
-| B6 | B | 1, promoted 2 | blocking | Task 3 | a component with a forgotten `roles` is shown to visitors | `roles` is `everyone` or a list; one without it dies at load | open |
+| B14 | B | 2 | blocking | Tasks 2, 3, 4 | a refused form inside a component says nothing and loses what was typed | the list has a place without a form block; `%request` has `errors` and `typed` | released, round 3 |
+| B6 | B | 1, promoted 2 | blocking | Task 3 | a component with a forgotten `roles` is shown to visitors | `roles` is `everyone` or a list; one without it dies at load | released, round 3 |
 | C6 | C | 2 | residual; the drafter found it false | Task 10 | the pull request would describe a page that is not there | production's deploy log shows no edited row; the sentence is gone | answered |
 
 ## Residuals, carried to the issues
@@ -50,6 +58,14 @@ Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the ses
 | C4 | Task 8 | As A7: one read of the sessions on sale for each view, however many blocks. |
 | C5 | Step 4 | A slug with a dot or an apostrophe cannot be named in an option. Settle before the editor opens. |
 | C7 | Task 4 | `$c->layout` in a handler ignores the fragment rule; do not set a layout when `_htmx_fragment` is set. |
+| B6, A | Task 3 | A criterion: a component without `roles` dies at load. |
+| B17, A16 | Tasks 2, 4 | A form in a component has no note: its `typed` is the whole answer, and a field missing from it was left blank. |
+| B14, A | Step 8 | The list stands above the form block that was refused; for a component's form, at the top of the page. |
+| A, B | Tasks 6, 10 | Read the log of the last deploy before the conversion ships: after it, every stored copy is listed, for having no file. |
+| D1 | Task 9 | `t/dao/workflow-run-entitlements.t` and `t/database/backfill-platform-entitlements.t` create a tenant on an older schema: insert their rows with SQL. Regenerate `sql/test-schema.sql`. |
+| D2 | Task 9 | Follow `waitlist-entries` for the loop, not `metering-events-holder-in-registry`, which leaves out `registry` and skips a schema without the table. The verify checks `registry` and every tenant schema that exists. |
+| D3 | Task 9 | `saved_by` has no foreign key, as `tenant_brands.updated_by`; `saved_at` defaults to `clock_timestamp()`; `find` orders by it. |
+| D4 | Step 4 | As C5: a location's slug may hold punctuation. |
 
 Shown to work by A's prototype: the `page` handler, the layout loop, `<title>`, fill-in with a signed note, and components from `.ep`. `t/controller/location-management.t` passed unchanged on it. In round 2 A also tried the refused form as the answer to the POST, in Chromium with and without JavaScript: refused twice, reloaded, Back and Forward.
 
@@ -59,3 +75,8 @@ Shown to work by A's prototype: the `page` handler, the layout loop, `<title>`, 
 |---|---|---|---|---|---|
 | 1 | `21e5f350` | modify | modify | | |
 | 2 | `f79e8234` | accept | modify | accept | |
+| 3 | `5aadeea2` | accept | accept | | accept |
+
+## Not examined
+
+Production's rows (its deploy log was read), Playwright beyond the refused form, a screen reader, and an old and a new release running side by side.
