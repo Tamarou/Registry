@@ -15,7 +15,7 @@ use Mojo::JSON qw(from_json);
 use Object::Pad;
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( import_all_workflows join_tenant );
+use Test::Registry::Helpers qw( as_platform_copy import_all_workflows join_tenant );
 use Test::Registry::MadeTheme qw( component_class make_theme );
 use Test::Registry::Mojo;
 use Registry::Controller;
@@ -1136,6 +1136,328 @@ subtest 'a very long answer' => sub {
         answered_ok( $address, $piece );
         ok $t->tx->res->dom->at('input[name=street_address]')->val eq $street, 'with all of it';
     }
+};
+
+# From here on, a page of the location step leaves something out, and its form is sent and saved.
+my $DETAILS   = 'location-management/location-details';
+my $WITH_CITY = Mojo::File->new("t/fixtures/themes/1/pages/$DETAILS.md")->slurp('UTF-8');
+my $NO_CITY   = $WITH_CITY =~ s/^text-input city .*\n//mr;
+
+# While this is set, the contract below gives no answers: 'dies', or gives them for a form it does not have.
+our $UNREADABLE;
+
+# The test theme's location page with this text, under the contract it has there.
+my sub details_theme ($text) {
+    my $contract = <<~"PERL";
+        do {
+            my \$of = Test::Registry::Theme::V1->contracts->{'$DETAILS'};
+            +{ %\$of, data => sub {
+                die "no answers today\\n" if ( \$main::UNREADABLE // '' ) eq 'dies';
+                return { fields => { place => {} } } if \$main::UNREADABLE;
+                return \$of->{data}->(\@_);
+            } };
+        }
+        PERL
+    return Registry::Theme->version( 1, make_theme( { "pages/$DETAILS.md" => $text }, contracts => "{ '$DETAILS' => $contract }" ) );
+}
+my $with_city = details_theme($WITH_CITY);
+my $no_city   = details_theme($NO_CITY);
+
+my %ADDRESS = ( street_address => '1 Quay', unit => '4B', city => 'Tampa', state => 'FL', postal_code => '33601', country => 'US' );
+my sub without (@parts) {
+    my %address = %ADDRESS;
+    delete @address{@parts};
+    return \%address;
+}
+my sub stored_address ($place) { return Registry::DAO::Location->find( $db, { id => $place->id } )->address_info }
+
+# Answers the contact step, after which the location is saved.
+my sub choose_contact ($address) {
+    $t->post_ok( $address =~ s/location-details\z/select-contact/r => form => { contact_mode => 'existing', contact_id => $user{platform}->id } )->status_is(200);
+    is step_of($address), 'complete', 'the location is saved';
+}
+
+# Sends the details, which are accepted, and goes on to the end.
+my sub save ( $address, $sent ) {
+    $t->post_ok( $address => form => $sent )->status_is(200);
+    is step_of($address), 'select-contact', 'the details are accepted';
+    choose_contact($address);
+}
+
+subtest 'a field the page leaves out is kept' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    my $place   = make_place( address_info => {%ADDRESS} );
+    my $address = open_place($place);
+    my $sent    = as_sent('location-details');
+    is_deeply [ sort grep { $_ ne '_page_note' } keys %$sent ], [qw( capacity name postal_code probe_box state street_address time_zone )], 'the page has no city, country or unit';
+    save( $address, { %$sent, state => 'GA' } );
+    is_deeply stored_address($place), { %ADDRESS, state => 'GA' }, 'all three are stored still, beside what was changed';
+
+    # From the contact step the details can be sent again, and that step knows nothing of a city.
+    for my $headers ( {}, \%HTMX ) {
+        $place   = make_place( address_info => {%ADDRESS} );
+        $address = open_place($place);
+        $t->post_ok( $address => $headers => form => as_sent('location-details') )->status_is(200);
+        $t->get_ok($address)->status_is(200);
+        $t->post_ok( $address => $headers => form => { as_sent('location-details')->%*, state => 'GA' } )->status_is(200);
+        is_deeply run_at($address)->data->{location_pending}{address_info}, { %ADDRESS, state => 'GA' }, 'sent again from the contact step: kept too';
+        choose_contact($address);
+        is_deeply stored_address($place), { %ADDRESS, state => 'GA' }, 'and stored';
+    }
+
+    use_theme($with_city);
+    $place   = make_place( address_info => {%ADDRESS} );
+    $address = open_place($place);
+    $sent    = as_sent('location-details');
+    is $sent->{city}, 'Tampa', 'the other page shows the city';
+    save( $address, { %$sent, city => '' } );
+    is_deeply stored_address($place), without('city'), 'sent empty, it is cleared, and the country and the unit are kept';
+    use_theme($PROBE);
+};
+
+subtest 'only a note of this form fills anything in' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    my $place = make_place( address_info => {%ADDRESS} );
+    open_place($place);
+    my $of_another_run = as_sent('location-details')->{_page_note};
+    my $secret         = $app->secrets->[0];
+    my %case           = (
+        'no note'                => sub ($note) { return },
+        'a note of another run'  => sub ($note) { return $of_another_run },
+        'a note of another page' => sub ($note) { return Registry::FormNote->seal( $secret, { Registry::FormNote->open( $secret, $note )->%*, page => 'probe/plain' } ) },
+        'a note of another form' => sub ($note) { return Registry::FormNote->seal( $secret, { Registry::FormNote->open( $secret, $note )->%*, form => 'place' } ) },
+        'a changed note'         => sub ($note) { return $note =~ s/(.)\z/$1 eq 'a' ? 'b' : 'a'/er },
+    );
+    for my $what ( sort keys %case ) {
+        $place->update( $db, { address_info => {%ADDRESS} } );
+        my $address = open_place($place);
+        my $sent    = as_sent('location-details');
+        my @note    = $case{$what}->( delete $sent->{_page_note} );
+        save( $address, { %$sent, map { ( _page_note => $_ ) } @note } );
+        is_deeply stored_address($place), without(qw( city country unit )), "$what: accepted, and what was not sent is lost";
+    }
+    use_theme($PROBE);
+};
+
+subtest 'the note decides, not the page' => sub {
+    sign_in('platform');
+    my $place = make_place( address_info => {%ADDRESS} );
+    use_theme($no_city);
+    my $address = open_place($place);
+    my $sent    = as_sent('location-details');
+    use_theme($with_city);
+    save( $address, $sent );
+    is_deeply stored_address($place), \%ADDRESS, 'a city that the form did not show is kept, though the page shows it now';
+
+    for my $case ( [ 'left blank' => ( city => '' ) ], ['not sent at all'] ) {
+        my ( $what, @city ) = @$case;
+        $place->update( $db, { address_info => {%ADDRESS} } );
+        use_theme($with_city);
+        $address = open_place($place);
+        $sent    = as_sent('location-details');
+        delete $sent->{city};
+        use_theme($no_city);
+        save( $address, { %$sent, @city } );
+        is_deeply stored_address($place), without('city'), "one that it showed, $what, is cleared, though the page has none now";
+    }
+    use_theme($PROBE);
+};
+
+subtest 'what was sent wins' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    my $place = make_place( address_info => {%ADDRESS} );
+    for my $case ( [ 'another city' => { city => 'Ocala' }, { %ADDRESS, city => 'Ocala' } ], [ 'an empty one' => { city => '' }, without('city') ], [ 'one in brackets' => { 'city[a]' => 'Ocala' }, without('city') ] ) {
+        my ( $what, $sent, $expected ) = @$case;
+        $place->update( $db, { address_info => {%ADDRESS} } );
+        my $address = open_place($place);
+        save( $address, { as_sent('location-details')->%*, %$sent } );
+        is_deeply stored_address($place), $expected, "$what, which the page does not show, is used as sent";
+    }
+
+    use_theme( details_theme( $NO_CITY =~ s/^(text-input state .*)$/$1 default=GA/mr ) );
+    $t->post_ok( '/location-management' => form => { action => 'new' } )->status_is(200);
+    my $address = form_of('location-details');
+    my $name    = 'New ' . ++$places;
+    save( $address, { as_sent('location-details')->%*, name => $name, time_zone => 'America/Chicago' } );
+    is_deeply( Registry::DAO::Location->find( $db, { name => $name } )->address_info, { state => 'GA' }, q{a new location has the page's default, and nothing is filled in} );
+
+    # A step that says back all it is sent shows what was filled in.
+    make_workflow('echoed');
+    my @fields = qw( word zero none blank gone one several nothing hash yes );
+    use_theme( theme_of( { map { ( "echoed/$_" => {
+        text     => "# Page\n\n``` form made \"Send\"\ntext-input word \"Word\" required=yes\n```\n",
+        contract => 'forms => { made => { fields => { ' . join( ', ', map { "$_ => {" . ( $_ eq 'word' ? 'required => 1' : '' ) . '}' } @fields ) . ' } } }, data => sub { return { fields => { made => '
+            . q[{ word => 'now', zero => 0, none => undef, blank => '', one => ['a'], several => [ 'a', '', 'b' ], nothing => [], hash => { '!=' => 'x' }, yes => Mojo::JSON->true } } } }],
+    } ) } qw( one two three ) } ) );
+    $address = at_two('echoed');
+    $t->post_ok( $address => form => { as_sent('two')->%*, word => 'typed' } )->status_is(200);
+    is step_of($address), 'three', 'accepted';
+    my $data = run_at($address)->data;
+    is_deeply { map { $_ => $data->{$_} } grep { exists $data->{$_} } @fields }, { word => 'typed', zero => '0', one => 'a', several => [qw( a b )], yes => '1' },
+        '0 is a value, and undef, a blank and a hash are none; each is as a form sends it';
+
+    # As when the page had no such field yet, and nobody was asked for it.
+    $address = at_two('echoed');
+    my $secret = $app->secrets->[0];
+    my $note   = Registry::FormNote->open( $secret, as_sent('two')->{_page_note} );
+    $t->post_ok( $address => form => { _page_note => Registry::FormNote->seal( $secret, { %$note, fields => [] } ) } )->status_is(200);
+    $data = run_at($address)->data;
+    is_deeply [ $data->{zero}, exists $data->{word} ], [ '0', !!0 ], 'a required field that was not sent is for the step to refuse';
+    use_theme($PROBE);
+};
+
+subtest 'a refusal does not count it as typed' => sub {
+    my $refused;
+    $app->hook( before_render => sub ( $c, $args ) { $refused = $args->{refused} // $refused } );
+    sign_in('platform');
+    for my $again ( 0, 1 ) {
+        my $what  = $again ? 'sent again from the contact step' : 'at its step';
+        my $place = make_place( address_info => {%ADDRESS} );
+        use_theme($no_city);
+        my $address = open_place($place);
+        my $sent    = as_sent('location-details');
+        $t->post_ok( $address => form => $sent )->status_is(200) if $again;
+        $sent->{name} = '';
+        use_theme($with_city);
+        $t->post_ok( $address => form => $sent );
+        answered_ok( $address, $what );
+        is_deeply listed(), ['Location name is required'], "$what: refused";
+        is answers_in('location-details')->{city}, 'Tampa', "$what: the answer shows the stored city";
+        delete $sent->@{qw( csrf_token _page_note )};    # the first is the test client's own
+        is_deeply $refused->{typed}, $sent, "$what: which is not among what was typed";
+    }
+    use_theme($PROBE);
+};
+
+subtest 'what is filled in is what is stored now' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    for my $case ( [ changed => { %ADDRESS, city => 'Ocala' } ], [ cleared => without('city') ] ) {
+        my ( $what, $theirs ) = @$case;
+        my $place   = make_place( address_info => {%ADDRESS} );
+        my $address = open_place($place);
+        my $sent    = as_sent('location-details');
+        $place->update( $db, { address_info => {%$theirs} } );
+        save( $address, $sent );
+        is_deeply stored_address($place), $theirs, "a city that was $what since stays so";
+    }
+    use_theme($PROBE);
+};
+
+subtest 'kept after a refusal too' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    for my $again ( 0, 1 ) {
+        my $what    = $again ? 'sent again from the contact step' : 'at its step';
+        my $place   = make_place( address_info => {%ADDRESS} );
+        my $address = open_place($place);
+        my $sent    = as_sent('location-details');
+        $t->post_ok( $address => form => $sent )->status_is(200) if $again;
+        $t->post_ok( $address => form => { %$sent, capacity => '1e2' } );
+        answered_ok( $address, $what );
+        is_deeply listed(), [$CAPACITY], "$what: refused";
+        save( $address, { as_sent('location-details')->%*, capacity => 100 } );
+        is_deeply stored_address($place), \%ADDRESS, "$what: corrected, it keeps the city, the country and the unit";
+        is( Registry::DAO::Location->find( $db, { id => $place->id } )->capacity, 100, "$what: with what was corrected" );
+    }
+    use_theme($PROBE);
+};
+
+subtest 'a look-up that fails saves nothing' => sub {
+    sign_in('platform');
+    use_theme($no_city);
+    for my $fault (qw( dies misnames )) {
+        for my $again ( 0, 1 ) {
+            my $what    = "$fault, " . ( $again ? 'sent again from the contact step' : 'at its step' );
+            my $place   = make_place( address_info => {%ADDRESS} );
+            my $address = open_place($place);
+            my $sent    = as_sent('location-details');
+            $t->post_ok( $address => form => $sent )->status_is(200) if $again;
+            my ( $step, $data ) = ( step_of($address), run_at($address)->data );
+            my $logged = errors_logged( sub {
+                local $UNREADABLE = $fault;
+                $t->post_ok( $address => form => { %$sent, name => "Lost $places" } )->status_is( 500, "$what: an error" );
+            } );
+            like $logged, qr/page \Q$DETAILS\E: /, "$what: the log names the page";
+            is_deeply [ step_of($address), run_at($address)->data ], [ $step, $data ], "$what: the step did not run";
+            is_deeply stored_address($place), \%ADDRESS, "$what: the stored location is unchanged";
+            save( $address, $sent );
+            is_deeply stored_address($place), \%ADDRESS, "$what: sent once more, all of it is kept";
+        }
+    }
+    use_theme($PROBE);
+};
+
+subtest q{what is filled in is this run's own} => sub {
+    use_theme($no_city);
+
+    # Two tenants with a location of the same id, and a second one that a form may name.
+    my $ours    = make_place( address_info => {%ADDRESS} );
+    my $other   = make_place( address_info => { %ADDRESS, city => 'Ocala', country => 'CA' } );
+    my $north   = Registry::DAO->new( url => $test_db->uri, schema => 'northpages' );
+    my %of_them = ( %ADDRESS, city => 'Miami', unit => '9', country => 'MX' );
+    my $theirs  = Registry::DAO::Location->create( $north->db, { id => $ours->id, name => 'Theirs', time_zone => 'America/Chicago', address_info => {%of_them} } );
+    is $theirs->id, $ours->id, 'two locations of one id';
+    as_platform_copy( $north, Registry::DAO::Workflow->from_yaml( $north, Mojo::File->new('workflows/location-management.yaml')->slurp ) );
+
+    sign_in('platform');
+    my $address = open_place($ours);
+    my $sent    = as_sent('location-details');
+    save( $address, { %$sent, id => $other->id, editing_location_id => $other->id, run => 'x', location_pending => 'x' } );
+    is_deeply stored_address($ours), \%ADDRESS, 'the location that this run edits, whatever the form names';
+
+    # A redirect is not followed, because the next request would go to the platform's own host.
+    sign_in('admin');
+    $t->ua->max_redirects(0);
+    $t->post_ok( '/location-management' => $HOST{northpages} => form => { action => 'edit', id => $theirs->id } )->status_is(302);
+    $address = Mojo::URL->new( $t->tx->res->headers->location )->path->to_string;
+    $t->get_ok( $address => $HOST{northpages} )->status_is(200);
+    my $form = as_sent('location-details');
+    is $form->{name}, 'Theirs', q{the other tenant's page};
+    $t->post_ok( $address => $HOST{northpages} => form => $form )->status_is(302);
+    $t->ua->max_redirects(5);
+    my ($id) = $address =~ m{/([-0-9a-f]{36})/};
+    is_deeply $north->find( WorkflowRun => { id => $id } )->data->{location_pending}{address_info}, \%of_them, q{has the other tenant's location};
+    is_deeply stored_address($ours), \%ADDRESS, 'and ours is as it was';
+    use_theme($PROBE);
+};
+
+subtest 'what is filled in cannot speak for a step' => sub {
+    make_workflow('quiet');
+    my @names = qw( redirect stay next_step errors field_errors template_data user user_id tenant stripe_account_id owed_payment );
+    use_theme( theme_of( { map { ( "quiet/$_" => {
+        text     => "# Page\n\n``` form made \"Send\"\ntext-input word \"Word\"\n```\n",
+        contract => 'forms => { made => { fields => { word => {}, more => {}, ' . join( ', ', map {"$_ => {}"} @names ) . ' } } }, data => sub { return { fields => { made => { more => 1, '
+            . join( ', ', map {"$_ => 'https://evil.example/'"} @names ) . ' } } } }',
+    } ) } qw( one two three ) } ) );
+    my $address = at_two('quiet');
+    $t->post_ok( $address => form => { as_sent('two')->%*, word => 'typed' } )->status_is(200);
+    is $t->tx->req->url->path, $address =~ s/two\z/three/r, 'the run goes on';
+    my $data = run_at($address)->data;
+    is_deeply { map { $_ => $data->{$_} } grep { exists $data->{$_} } qw( word more ), @names }, { word => 'typed', more => '1' }, 'with only what a form may say';
+
+    # Signup's profile step keeps all that it is sent, and its review step lets the profile be sent again.
+    $t->reset_session;
+    use_theme( theme_of( { 'tenant-signup/profile' => {
+        text     => "# Page\n\n``` form made \"Send\"\ntext-input name \"Name\"\n```\n",
+        contract => 'forms => { made => { fields => { name => {}, more => {}, user_id => {}, redirect => {} } } }, '
+            . q[data => sub { return { fields => { made => { more => 1, user_id => 'someone', redirect => 'https://evil.example/' } } } }],
+    } } ) );
+    $t->post_ok('/tenant-signup')->status_is(200);
+    $address = form_of('profile');
+    my %profile = ( subdomain => 'filled-in', billing_email => 'a@example.test' );
+    $t->post_ok( $address => form => { as_sent('profile')->%*, %profile, name => 'First' } )->status_is(200);
+    $t->post_ok( $address =~ s/profile\z/users/r => form => { admin_name => 'Ada', admin_email => 'ada@example.test', admin_username => 'ada_filled', admin_user_type => 'admin' } )->status_is(200);
+    is step_of($address), 'review', 'signup is at its review';
+    run_at($address)->update_data( $db, { more => 'before' } );
+    $t->get_ok($address)->status_is(200);
+    $t->post_ok( $address => form => { as_sent('profile')->%*, %profile, name => 'Second' } )->status_is(200);
+    $data = run_at($address)->data;
+    is_deeply { map { $_ => $data->{$_} } grep { exists $data->{$_} } qw( name more user_id redirect ) }, { name => 'Second', more => '1' }, 'nor when a step is sent again';
+    use_theme($PROBE);
 };
 
 done_testing;

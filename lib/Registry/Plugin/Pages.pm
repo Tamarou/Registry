@@ -1,4 +1,4 @@
-# ABOUTME: Shows a theme's Markdown pages: the template handler `page`, and page_for, which says whether a name has a page.
+# ABOUTME: Shows a theme's Markdown pages: the template handler `page`, page_for, which finds a name's page, and page_answers.
 # ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout.
 use 5.42.0;
 use Object::Pad;
@@ -33,6 +33,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         # The page this request's tenant sees under this template's name, { name, document, contract }, or undef.
         # Every request gets the same one, so nothing may change it.
         $app->helper( page_for => sub ( $c, $name ) { return $theme->page($name) } );
+
+        # The answers that the forms of $page hold when its step has prepared $step_data: { form => { field => $answer } }.
+        $app->helper( page_answers => sub ( $c, $page, $step_data ) { return $self->answers( $page, $step_data ) } );
         $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
         return;
     }
@@ -89,6 +92,27 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         die ref $death && ref $death ne 'Mojo::Exception' ? $death : "$what: $death";
     }
 
+    # What the page's contract gives for what its step prepared, with each answer as the text, or the list of
+    # text, that the page shows. Its fields are a copy, because a contract may give the same hashes to everyone.
+    method given ( $contract, $step_data ) {
+        my $given = $contract->{data} ? $contract->{data}->($step_data) : {};
+        croak q{the contract's data gave no hash} if ref $given ne 'HASH';
+        my ($unknown) = grep { !$GIVES{$_} } sort keys %$given;
+        croak "nothing reads the key $unknown that the contract's data gave" if defined $unknown;
+
+        my %answers = %{ $given->{fields} // {} };
+        for my $form ( sort keys %answers ) {
+            croak "the contract has no form $form, which its data gave answers of" if !( $contract->{forms} // {} )->{$form};
+            my $sent = $answers{$form};
+            $answers{$form} = { map { $_ => as_answer( $sent->{$_} ) } keys %$sent };
+        }
+        return { %$given, fields => \%answers };
+    }
+
+    method answers ( $page, $step_data ) {
+        return naming( "page $page->{name}", sub { $self->given( $page->{contract}, $step_data )->{fields} } );
+    }
+
     # The page as the renderer takes it. The stash gets the page's title and layout only once all of it is
     # written, so that an error page has nothing of a page that failed.
     method show ( $c, $options ) {
@@ -113,20 +137,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $step_data   = $c->stash('step_data') // {};
         my $action      = action_of($c);
 
-        my $given = $contract->{data} ? $contract->{data}->($step_data) : {};
-        croak q{the contract's data gave no hash} if ref $given ne 'HASH';
-        my ($unknown) = grep { !$GIVES{$_} } sort keys %$given;
-        croak "nothing reads the key $unknown that the contract's data gave" if defined $unknown;
+        my $given   = $self->given( $contract, $step_data );
+        my %answers = %{ $given->{fields} };
 
-        # Copies, because a contract may give the same hashes to everyone.
+        # A copy, because a contract may give the same hash to everyone.
         my %values = ( %{ $given->{values} // {} }, 'tenant.name' => $c->brand->{display_name} );
         $_ = as_text($_) for values %values;
-        my %answers = %{ $given->{fields} // {} };
-        for my $form ( sort keys %answers ) {
-            croak "the contract has no form $form, which its data gave answers of" if !( $contract->{forms} // {} )->{$form};
-            my $sent = $answers{$form};
-            $answers{$form} = { map { $_ => as_answer( $sent->{$_} ) } keys %$sent };
-        }
 
         # A refused form comes back as it was typed, and the others as they were. When the note says which form it
         # was, it was none of the components'.
