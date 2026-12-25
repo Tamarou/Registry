@@ -8,6 +8,9 @@ class Registry::DAO::WorkflowSteps::LocationDetails :isa(Registry::DAO::Workflow
 
 use Registry::DAO::Location;
 
+# The parts of an address this step reads. A stored address may hold others, which it keeps.
+my @ADDRESS_PARTS = qw(street_address city state postal_code country unit);
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
@@ -28,8 +31,10 @@ method process ($db, $form_data, $run = undef) {
 
     return { errors => \@errors } if @errors;
 
-    my %address_info;
-    for my $field (qw(street_address city state postal_code country unit)) {
+    my $location     = $self->_editing($db, $run);
+    my %address_info = $location ? $location->address_info->%* : ();
+    delete @address_info{@ADDRESS_PARTS};
+    for my $field (@ADDRESS_PARTS) {
         $address_info{$field} = $form_data->{$field}
             if defined $form_data->{$field} && length $form_data->{$field};
     }
@@ -45,6 +50,12 @@ method process ($db, $form_data, $run = undef) {
     $run->update_data($db, { location_pending => \%pending });
 
     return { next_step => 'select-contact' };
+}
+
+# The location being edited, or undef for a new one.
+method _editing ($db, $run) {
+    my $id = $run->data->{editing_location_id} or return;
+    return scalar Registry::DAO::Location->find($db, { id => $id });
 }
 
 method prepare_template_data ($db, $run, $params = {}) {

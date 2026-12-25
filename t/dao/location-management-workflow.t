@@ -317,4 +317,57 @@ subtest 'editing a location updates it and keeps the same row' => sub {
     is($updated->time_zone, 'America/Los_Angeles', 'time zone updated');
 };
 
+# What the subtests below share: a location of its own, a run that edits it, and the two steps
+# that save it, answered as the form sends them.
+sub stored_location (%columns) {
+    state $n = 0;
+    return Registry::DAO::Location->create($db, {
+        name => 'Annex ' . ++$n, time_zone => 'America/New_York', %columns,
+    });
+}
+
+sub run_editing ($location) {
+    my $run = $workflow->new_run($db);
+    $run->update_data($db, { editing_location_id => $location->id }) if $location;
+    return $run;
+}
+
+sub details_step { $workflow->get_step($db, { slug => 'location-details' }) }
+
+sub answer_details ($run, %sent) {
+    return $run->process($db, details_step(),
+        { name => 'Annex', time_zone => 'America/New_York', %sent });
+}
+
+sub answer_contact ($run) {
+    my $result = $run->process($db, $workflow->get_step($db, { slug => 'select-contact' }),
+        { contact_mode => 'existing', contact_id => $existing_user->id });
+    is $result->{errors}, undef, 'the contact step saves the location';
+}
+
+# Edits $location through both steps and gives back the stored row.
+sub saved ($location, %sent) {
+    my $run = run_editing($location);
+    is answer_details($run, %sent)->{errors}, undef, 'the details are accepted';
+    answer_contact($run);
+    return Registry::DAO::Location->find($db, { id => $location->id });
+}
+
+my %PLACE = (
+    street_address => '100 River Rd', city => 'Orlando', state => 'FL', postal_code => '32819',
+);
+my $COORDINATES = { lat => 28.45, lng => -81.47 };
+
+subtest 'an address keeps what the form does not ask for' => sub {
+    my %unasked = (
+        coordinates => $COORDINATES,
+        entrance    => { side => "caf\x{e9}", steps => [ 1, 2 ], ramp => undef },
+    );
+    my $location = stored_location(address_info => { %PLACE, %unasked });
+
+    my $saved = saved($location, %PLACE, name => 'Riverside Annex');
+    is $saved->name, 'Riverside Annex', 'the name changed';
+    is_deeply $saved->address_info, { %PLACE, %unasked }, 'coordinates and an unknown key are kept';
+};
+
 done_testing();
