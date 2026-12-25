@@ -28,6 +28,18 @@ sub note_with (%change) {
     };
 }
 
+# The usual note without this key.
+sub note_without ($key) {
+    my $note = note_with();
+    delete $note->{$key};
+    return $note;
+}
+
+# What seal says against this note: its error, or 'sealed'.
+sub refusal ( $note, $secret = $SECRET ) {
+    return eval { Registry::FormNote->seal( $secret, $note ); 'sealed' } // $@;
+}
+
 # What open says to this text: 'nothing' when it gives undef, without an error or a warning.
 sub answer ( $text, $secret = $SECRET ) {
     my @said;
@@ -45,15 +57,12 @@ sub signed ( $bytes, $secret = $SECRET, $before = 'form-note:1.' ) {
 }
 
 subtest 'what was sealed can be opened' => sub {
-    my $without_revision = note_with();
-    delete $without_revision->{revision};
-
     my %notes = (
         'a usual note'            => note_with(),
         'no fields'               => note_with( fields => [] ),
         '100 fields of 64'        => note_with( fields => [ map { sprintf '%s%03d', 'f' x 61, $_ } 1 .. 100 ] ),
         'a revision'              => note_with( revision => 12 ),
-        'no word of the revision' => $without_revision,
+        'no word of the revision' => note_without('revision'),
         'names outside ASCII'     => note_with( form => 'größe', fields => ['名前'] ),
     );
     for my $name ( sort keys %notes ) {
@@ -132,6 +141,65 @@ subtest 'a huge note is refused at once' => sub {
     }
     my $long = note_with( fields => [ ('f' x 64) x 300 ] );
     is answer( signed( encode_json($long) ) ), 'nothing', 'over 20,000 characters, even rightly signed';
+};
+
+subtest 'a note must be whole to be sealed' => sub {
+    for my $key (qw(run page form fields version)) {
+        like refusal( note_without($key) ), qr/\b$key\b/, "without $key";
+        like refusal( note_with( $key => undef ) ), qr/\b$key\b/, "$key undefined";
+        like refusal( note_with( $key => '' ) ), qr/\b$key\b/, "$key blank";
+    }
+    for my $key (qw(run page form version revision)) {
+        like refusal( note_with( $key => ['x'] ) ), qr/\b$key\b/, "$key a list";
+    }
+    like refusal( note_with( filed => ['name'] ) ), qr/\bfiled\b/, 'an unknown key';
+    like refusal( note_with( fields => $_->[1] ) ), qr/\bfields\b/, "fields: $_->[0]"
+        for [ 'a string', 'name' ], [ 'a hash', { name => 1 } ], [ 'an undefined id', [ 'name', undef ] ],
+        [ 'a blank id', [ 'name', '' ] ],
+        [ 'a list in the list', [ ['name'] ] ];
+    like refusal( $_->[1] ), qr/\bnote\b/, "not a note: $_->[0]"
+        for [ 'undef', undef ], [ 'a string', 'name' ], [ 'a list', ['name'] ];
+    like refusal( note_with( fields => [ ('f' x 64) x 300 ] ) ), qr/too long/, 'a note too long to be opened again';
+};
+
+subtest 'a right signature on something else' => sub {
+    my $json = encode_json( note_with() );
+    is answer( signed($json) ), 'opened', 'signed as seal does it, a note opens';
+    is answer( signed( $json, $SECRET, '' ) ), 'nothing', 'signed without the fixed word';
+    is answer( signed( $json, $SECRET, 'form-note:2.' ) ), 'nothing', 'signed with another word';
+
+    my %bytes = (
+        'broken JSON'         => substr( $json, 0, -1 ),
+        'more after the JSON' => "$json]",
+        'no JSON'             => 'name',
+        'not UTF-8'           => $json =~ s/location/\xff\xfe/r,
+        'nested very deep'    => '[' x 10_000,
+        'a list'              => '["name"]',
+        'a list with a note'  => "[$json]",
+        'a string'            => '"name"',
+        'a number'            => '1',
+        'true'                => 'true',
+        'null'                => 'null',
+        'an empty hash'       => '{}',
+        'a key too many'      => encode_json( note_with( layout => 'app' ) ),
+        'fields a string'     => encode_json( note_with( fields => 'name' ) ),
+        'a list in fields'    => encode_json( note_with( fields => [ ['name'] ] ) ),
+        'null in fields'      => encode_json( note_with( fields => [undef] ) ),
+        'run a hash'          => encode_json( note_with( run => {} ) ),
+        'run null'            => encode_json( note_with( run => undef ) ),
+        'version false'       => encode_json( note_with( version => false ) ),
+        map { ( "without $_" => encode_json( note_without($_) ) ) } qw(run page form fields version),
+    );
+    is answer( signed( $bytes{$_} ) ), 'nothing', $_ for sort keys %bytes;
+};
+
+subtest 'no secret, no note' => sub {
+    my $json = encode_json( note_with() );
+    for ( [ 'undef', undef ], [ 'blank', '' ], [ 'spaces', '  ' ], [ 'the list of secrets', [$SECRET] ] ) {
+        my ( $name, $secret ) = @$_;
+        like refusal( note_with(), $secret ), qr/secret/, "$name: seal dies";
+        is answer( signed( $json, $secret // '' ), $secret ), 'nothing', "$name: open gives nothing";
+    }
 };
 
 done_testing;
