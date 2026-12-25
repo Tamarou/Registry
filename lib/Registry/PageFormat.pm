@@ -204,11 +204,14 @@ my sub _number_error ( $list, $lines ) {
         last if $wrong && !$is_same;
     }
     return if !$wrong || $is_same;
+
+    # Two lists with only a blank line between them are one.
+    my $new_list = $wrong->{typed} == 1 ? 'put a line of text with a blank line above it here if a new list starts, ' : '';
     return {
         line    => $wrong->{line},
         code    => 'list',
         message => "This line would show the number $wrong->{shown} and not $wrong->{typed}, because a list counts up from its first number."
-            . " Write $wrong->{shown} if that is meant, or show the numbers as typed: put a \\ after the number in every line of the list,"
+            . " Write $wrong->{shown} if that is meant, $new_list" . "or show the numbers as typed: put a \\ after the number in every line of the list,"
             . ' as in ' . cut("$wrong->{typed}\\$wrong->{rest}") . ', and a blank line between them.',
     };
 }

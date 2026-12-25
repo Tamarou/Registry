@@ -12,6 +12,11 @@ use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES cut);
 my $OPENING = qr/^(?:[ \t>]|(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t]))*+\[/m;
 my $NAME    = qr/(?>\\[!-\/:-@\[-`{-~]|[^\[\]])++/;
 
+# A character that can give way to a letter without changing what CommonMark
+# reads, and one that can where a word and a space stand before it.
+my $LETTER = qr/[A-Za-z0-9]|[^\x00-\x7f]/;
+my $PLAIN  = qr{$LETTER|[ ,.;:?!%\$+=/\@#-]};
+
 # What every tree holds of a page, in any text, address or title.
 my sub all_in ($page) { return CommonMark->parse_document($page)->render_xml }
 
@@ -71,7 +76,7 @@ my sub error_for ( $definition, $used, $by ) {
             : "write the name of one of your photos in $NAMES{photo}{holds}."
             )
         : 'A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. '
-            . ( $is_plain ? "$Do, or put \\ before the [ to show the brackets too." : "$Do to show it as it is typed." );
+            . ( $is_plain ? "$Do, or put \\ before the [ to show the brackets too, $apart." : "$Do to show it as it is typed, $apart." );
     return { line => $line, code => 'link', message => $message };
 }
 
@@ -109,22 +114,30 @@ sub read ( $class, $source ) {
     return ( [], [], {} ) if !@maybe;
     push @texts, $text;
 
-    # Letters and digits that stand nowhere in the page, then the number.
-    my %is_there = map { $_ => 1 } $source =~ /q([0-9]+)x/g;
+    # Letters and digits that stand nowhere in the page, then the number. Those
+    # written as &#48; are only there once CommonMark has read them.
+    my $written  = $source =~ /&#/ ? $source . all_in( few_blank($source) ) : $source;
+    my %is_there = map { $_ => 1 } $written =~ /q([0-9]+)x/g;
     my $free     = 0;
     $free++ while $is_there{$free};
     my $mark = "q${free}x";
 
-    # The mark takes the place of as many letters, because a name has a limit of
-    # bytes. A name without them gets it right after its [, where it cannot
+    # The mark takes the place of as many bytes, because a name has a limit of
+    # them. A name with no room for it gets it right after its [, where it cannot
     # change what the line is. The name's spaces and brackets have to stay: in a
-    # line that is no definition, they may end one that starts above it.
+    # line that is no definition, they may end one that starts above it. A second
+    # space after a word can end nothing more.
     my $asked = $texts[0];
     for my $number ( keys @maybe ) {
-        my $written = "$mark${number}x";
-        my $many    = length $written;
+        my $letters = "$mark${number}x";
+        my $many    = length $letters;
         my $name    = $maybe[$number]{name};
-        $name =~ s/\A([^\n]*?)[A-Za-z0-9]{$many}/$1$written/ or $name = $written . $name;
+        if ( $name =~ /(?:$LETTER){$many}/ || $name =~ /(?<=[A-Za-z0-9][ ])(?:$PLAIN){$many}/ ) {
+            my ( $from, $length ) = ( $-[0], $+[0] - $-[0] );
+            utf8::encode( my $bytes = substr $name, $from, $length );
+            substr $name, $from, $length, $letters . 'x' x ( length($bytes) - $many );
+        }
+        else { $name = $letters . $name }
         $asked .= $name . $texts[ $number + 1 ];
     }
 

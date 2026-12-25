@@ -496,7 +496,7 @@ Write the words people press in the square brackets. Code: `link`.
 
 **A line that starts with words in brackets and a colon**
 
-> A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. Write it as Adults: $40, or put \\ before the \[ to show the brackets too.
+> A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. Write it as Adults: $40, or put \\ before the \[ to show the brackets too, with a blank line between such lines.
 
 <!-- error: link -->
 ```markdown
@@ -505,7 +505,8 @@ Our prices:
 [Adults]: $40
 ```
 
-Write `Adults: $40`. Code: `link`.
+Write `Adults: $40`. If you have several such lines, leave a blank line between
+them, or they run together. Code: `link`.
 
 **The same, with the words in brackets elsewhere on the page**
 

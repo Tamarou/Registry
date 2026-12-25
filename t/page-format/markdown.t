@@ -340,8 +340,9 @@ subtest 'an address with a space' => sub {
 };
 
 subtest 'a line that Markdown would take for the address of a link' => sub {
+    my $apart   = 'with a blank line between such lines';
     my $why     = 'A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one.';
-    my $message = sub ($line) { return "$why Write it as $line, or put \\ before the [ to show the brackets too." };
+    my $message = sub ($line) { return "$why Write it as $line, or put \\ before the [ to show the brackets too, $apart." };
 
     my $page = parse("Prices\n\n[Adults]: \$40\n[Children]: \$25\n");
     is_deeply $page->errors,
@@ -353,7 +354,7 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
     is_deeply errors('[Wednesday]: closed'), ['1 link'], '... and so is one alone on a page';
 
     for my $case (
-        [ "Prices\n\nAdults: \$40\nChildren: \$25",    'Adults: $40Children: $25',     'without the brackets' ],
+        [ "Prices\n\nAdults: \$40\n\nChildren: \$25",    'Adults: $40Children: $25',     'without the brackets' ],
         [ "Prices\n\n\\[Adults]: \$40\n\\[Children]: \$25", '[Adults]: $40[Children]: $25', 'with a backslash' ],
         )
     {
@@ -372,7 +373,7 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
     {
         my ( $source, $what ) = @$case;
         is_deeply [ map { "$_->{line} $_->{message}" } @{ parse($source)->errors } ],
-            ["1 $why Put \\ before the [ to show it as it is typed."], "$what are not to be written without their brackets";
+            ["1 $why Put \\ before the [ to show it as it is typed, $apart."], "$what are not to be written without their brackets";
         is_deeply errors("\\$source"), [], '... and the backslash puts them right';
     }
     is parse( '[a]: ' . 'b' x 80 )->errors->[0]{message}, $message->( 'a: ' . 'b' x 57 . "\x{2026}" ), 'a long line is quoted in part';
@@ -415,6 +416,16 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
         is_deeply [ map { $_->{message} } @{ parse($source)->errors } ], [], 'no error: ' . substr shown($source), 0, 50;
     }
     is_deeply errors("[x][a]\n\n[a]: //b"), ['1 link'], 'the rest of the address of one that is used is checked where the link is';
+
+    # The marks this is found with, typed on the page.
+    is_deeply errors("q0x1x\n\n[a]: b\n\n[c]: d"), [ '3 link', '5 link' ], 'letters like those of a mark hide nothing';
+    is_deeply errors("$_\n\n[a]: b"), ['3 link'], "... nor do they written as $_" for 'q&#48;x0x', '&#113;0x0x', '[x](/y "q0x&#x30;x")';
+    is_deeply errors( "[a]\n" x 20_000 . "[b]\n\n[a]: /x\n[b]: /y" ), [], 'one used after more links than CommonMark would make is still used';
+    for my $name ( "\x{4e2d}" x 332, 'ab ' x 331 . 'ab', 'a ' x 497 . 'a', "a\n" . 'b' x 990 ) {
+        is_deeply errors("[$name]: x"), ['1 link'], 'a name as long as it may be: ' . substr( shown($name), 0, 9 ) =~ s/[^ -~]/?/gr;
+    }
+    is_deeply errors("``` program-list\n[a]: b\n```"), ['2 component'], 'a line of a platform web component is only that';
+    is_deeply errors("[a]\n" x 9_000 . "[b]\n\n[a]: /x\n[b]: /y"), [], 'one used after very many links is still used';
 };
 
 # [Kids] elsewhere on the page uses the definition, and still $12.50 is not shown.
@@ -469,6 +480,10 @@ subtest 'a numbered list that would show other numbers' => sub {
         [ { line => 4, code => 'list', message => $message->( 13, 19, '19\. June' ) } ], 'one error for a list, on its first wrong item';
 
     is parse("12. June\n12. July")->errors->[0]{message}, $message->( 13, 12, '12\. July' ), 'the same number again is one too';
+
+    like parse("1. a\n2. b\n\n1. c\n2. d")->errors->[0]{message},
+        qr/ Write 3 if that is meant, put a line of text with a blank line above it here if a new list starts, or show the numbers as typed: /, 'a second list right below is told how to be one';
+    is_deeply errors("1. a\n2. b\n\nText\n1. c\n2. d"), [], '... and that is right';
 
     # The advice, followed on that line alone, and on all of them.
     my $shown = sub ($source) {
