@@ -20,19 +20,20 @@ class Registry::DAO::WorkflowSteps::TemplateEditor :isa(Registry::DAO::WorkflowS
             return { stay => 1, errors => ['Only a platform operator administrator can change templates'] };
         }
 
-        if ($action eq 'edit') {
-            my $template_id = $form_data->{template_id}
-                or return { stay => 1, template_data => { view => 'list', %{$self->prepare_template_data($db, $run)} } };
+        # Nothing shows the row of a page that is Markdown now, so a change to it would be lost.
+        my $asked        = $form_data->{template_id} && Registry::DAO::Template->find($db, { id => $form_data->{template_id} });
+        my $is_converted = $asked && Registry::DAO::Template->converted_names->{ $asked->name };
+        if ( $is_converted && ( $action eq 'save' || $action eq 'revert' ) ) {
+            return { stay => 1, template_data => { view => 'list', flash => 'converted', %{$self->prepare_template_data($db, $run)} } };
+        }
 
-            my $template = Registry::DAO::Template->find($db, { id => $template_id });
-            return { stay => 1, template_data => { view => 'list', %{$self->prepare_template_data($db, $run)} } }
-                unless $template;
-
+        # Any other id gets the list.
+        if ( $action eq 'edit' && $asked && !$is_converted ) {
             return {
                 stay          => 1,
                 template_data => {
                     view     => 'edit',
-                    editing_template => $template,
+                    editing_template => $asked,
                     %{$self->prepare_template_data($db, $run)},
                 },
             };
@@ -125,9 +126,10 @@ class Registry::DAO::WorkflowSteps::TemplateEditor :isa(Registry::DAO::WorkflowS
 
         my $rows = $db->select('templates', '*', {}, { -asc => 'name' })->hashes;
 
+        my $converted = Registry::DAO::Template->converted_names;
         my @templates = map {
             Registry::DAO::Template->new( %$_ )
-        } @$rows;
+        } grep { !$converted->{ $_->{name} } } @$rows;
 
         return { templates => \@templates, may_change => $self->may_change( $db, $run ) };
     }

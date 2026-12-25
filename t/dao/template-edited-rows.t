@@ -99,6 +99,21 @@ subtest 'an unedited row whose template file is gone is listed' => undone sub {
         'in registry and in the tenant';
 };
 
+subtest 'a stored row of a page that is Markdown now is not listed' => undone sub {
+    my $converted = 'location-management/location-details';
+    ok !$shipped{$converted}, 'the page has no template file';
+    for my $schema (qw( registry rows_tenant )) {
+        # Production has rows of this name from before the page was converted; a new database may have none.
+        $db->delete( "$schema.templates", { name => $converted } );
+        put_stamped( $schema, $converted, '<p>Old</p>' );
+    }
+    is_deeply edited(), [], 'not as an import left it';
+    set_content( $_ => $converted, '<script>go()</script>' ) for qw( registry rows_tenant );
+    is_deeply edited(), [], 'nor edited, as nothing shows it';
+    put_stamped( registry => "$converted-old", '<p>Old</p>' );
+    is_deeply edited(), [ listed( registry => "$converted-old", 0, 1 ) ], 'a name that is only like it is listed';
+};
+
 # Whether a row holding $content is marked, in registry and in a tenant.
 sub marked_is ( $content, $expected, $label ) {
     $db->update( "$_->[0].templates", { content => $content }, { name => $_->[1] } )
