@@ -35,11 +35,13 @@ From the last postmortem: a promise becomes a generated test in the first task i
 
 ## Calls made here, to check while reading
 
-- **A page's first `#` heading is its title.** The workflow layout already prints the title at the top, so the heading is not printed twice. A page without one uses the contract's title.
+- **A page's first `#` heading is its title.** The workflow layout already prints the title at the top, so there the heading is not printed again. In layout `app`, and in an HTMX fragment, no layout prints it, so it stays where it stands as the page's `h1`. A page without one uses the contract's title.
 - **The address fields lose the box around them.** The format has no groups. The fields and their order stay.
 - **The storefront becomes two platform web components:** `family-home` (a parent's or student's panels) and `program-list` (the filters and the programs). Their HTML is today's, moved whole.
-- **`country` and `unit` stop being erased.** Today, saving a location through this form drops both, because the form never shows them. Filling in what a page leaves out fixes that.
-- **A form without a valid note behaves as it does today.** That is a page loaded before the deploy, or a program that posts directly.
+- **`country`, `unit` and `coordinates` stop being erased.** Today, saving a location through this form drops all three. Filling in what a page leaves out keeps the first two. The step does not read `coordinates`, so it keeps every key of the stored address that it does not know.
+- **A form without a valid note behaves as it does today,** so it still loses `country` and `unit`. That is a page loaded before the deploy, or a program that posts directly.
+- **A refused form keeps what was typed, on converted pages.** Today it is sent back with the stored values. The answer to a refused form is the page itself, not a redirect, so nothing typed has to be kept anywhere.
+- **Each field shows its own error, and the form lists them all.** A step says which field an error belongs to as its page is converted; an error without a field is in the list only.
 - **No version is recorded on a workflow run yet.** There is only version 1. It comes with upgrading, in step 4, and a run without one is on version 1.
 - **No time limit on reading yet.** Only shipped pages are read here, once per process. A limit has to stop a running C library, so it needs a separate process. That belongs with the editor, where tenants save. `save` in task 9 must not be reachable from a browser before then.
 
@@ -61,9 +63,9 @@ From the last postmortem: a promise becomes a generated test in the first task i
 
 ## Review Focus
 
-1. **A person sends a form that was refused.** They see the message and the form. What they see in the fields must be no worse than today.
+1. **A person sends a form that is refused, twice.** Each time they see what is wrong beside the field, and everything they typed.
 2. **A parent opens the storefront on a phone with no programs on sale, or with filters that match none.** The words must be today's.
-3. **A page is loaded, the deploy happens, and the form is sent.** It is accepted, and nothing stored is lost.
+3. **A page is loaded, the deploy happens, and the form is sent.** It is accepted, and loses nothing that today's form would keep.
 4. **A tenant's name holds `<`, `&`, quotes or `{{`.** It is shown as typed, and nowhere read as Markdown or a value.
 5. **A record named in a component's option was renamed or deleted.** Visitors see the rest of the page, with no error.
 
@@ -73,9 +75,9 @@ From the last postmortem: a promise becomes a generated test in the first task i
 
 **Files:** Create `t/unit/page-list.t`.
 
-**Produces:** three lists that cover every file under `templates/`: *converted* (read from the newest theme), *Registry's own* (each with a reason), and *not yet converted*.
+**Produces:** three lists. *Registry's own* (each with a reason) and *not yet converted* together cover every file under `templates/`. *Converted* is every `.md` under the highest-numbered `themes/*/pages`, found by looking on disk. It is empty until task 5, and none of its names may have a file under `templates/`.
 
-- [ ] Write the test: every template is in exactly one list; a name in a list that has no file fails; *not yet converted* equals a frozen list in the test, so it can only shrink. The design's "Which pages" gives what is Registry's own: layouts, error pages, shared pieces, `platform-*`, the terms, app consent, Stripe connection and the page editor.
+- [ ] Write the test: every template is in exactly one of the first two lists; a name in either that has no file fails; *not yet converted* may only shrink. The design's "Which pages" gives what is Registry's own: layouts, error pages, shared pieces, `platform-*`, the terms, app consent, Stripe connection and the page editor.
 - [ ] Run it with one template taken out of the lists. Expected: FAIL, naming it. Put it back. Expected: PASS. Commit.
 
 ### Task 2: A page's tree to HTML
@@ -84,18 +86,22 @@ From the last postmortem: a promise becomes a generated test in the first task i
 
 **Produces:** `Registry::PageHtml->render( $document, \%with )` returns `{ title => $text | undef, html => $bytestream }`. `%with` holds:
 
+- `title_is_shown`: true when the layout prints the title; only then is the first `#` heading left out of `html`
+- `errors`: `{ form => [ $text ], fields => { $field_id => $text } }`
+
 - `values`: `{ 'tenant.name' => $text }`
 - `lists`: `{ time_zones => [ { value, label } ] }`
-- `fields`: `{ $field_id => $current_value }`, which wins over a default in the page
+- `fields`: `{ $field_id => $current_value }`. One that is there wins over a default in the page, even when blank; one that is missing has no answer yet, and shows the default
 - `form`: `sub ( $form_node ) { { action => $url, hidden => \%pairs } }`
 - `component`: `sub ( $component_node, $number ) { $bytestream }`, `$number` counting from 1 for each name
 - `photo`: `sub ( $name ) { $url }`. No contract lists a photo yet; one without a URL dies.
 
 It knows nothing of Mojolicious controllers or the database.
 
-- [ ] Write `subtest 'ordinary Markdown'`: one case for each node type in `docs/architecture/pages.md`, "The tree", with its exact HTML. Tight and loose lists differ. A heading keeps its level. The first `#` heading is returned as `title` and is not in `html`; a second one is an `h2`.
+- [ ] Write `subtest 'ordinary Markdown'`: one case for each node type in `docs/architecture/pages.md`, "The tree", with its exact HTML. Tight and loose lists differ. A heading keeps its level. The first `#` heading is returned as `title`, and is in `html` as the `h1` unless `title_is_shown`; a second one is an `h2`.
 - [ ] Write `subtest 'everything is escaped'`. Put `<b>&"'` and `{{x}}` in text, link text, an address, a title, a label, a placeholder, a default, a choice, a button, a value and a current value. Parse the result with `Mojo::DOM`: the only elements are the ones expected, and each text reads back as typed. Compare the number of places with a count in the test.
 - [ ] Write `subtest 'every kind of field'`: each of the 14 kinds, with a label tied to it by `for` and `id`, help tied by `aria-describedby`, `required`, limits, choices, a named list, a default, and a current value that wins over the default. A current value that is no longer among the choices is kept as a choice of its own, marked "(current)", so that saving does not change it. Ids hold the form's id, so two forms with a `name` field do not clash.
+- [ ] Write `subtest 'errors'`: the list, with class `errors` and `role="alert"`, stands above the first form; a field's own error is tied to it by `aria-describedby`, with `aria-invalid`; an error for a field the page does not have is still in the list.
 - [ ] Write `subtest 'nothing typed is lost'`: 3,000 generated pages with no errors, from the generator in `t/page-format/hostile.t` (move what both need to `t/lib/Test/Registry/PageGenerator.pm`). Every typed word is in the text or an attribute of the HTML.
 - [ ] For each: see it fail, implement, see it pass, commit.
 
@@ -107,7 +113,10 @@ It knows nothing of Mojolicious controllers or the database.
 - `Registry::Theme->version($number)`, dying for one that is not there; `Registry::Theme->newest`, a number.
 - `$theme->page($name)`: `{ name, document, contract }` for a shipped page, or undef. Read and checked once per process. A shipped page with an error dies, naming the page and its first error.
 - `$theme->contract($name)`; `$theme->component($name)`; `$theme->page_names`.
-- A contract is `docs/architecture/pages.md`'s, plus `title` and `layout` (`workflow` or `app`), which `check` is not given. General components are added to each contract by the theme.
+- A contract is `docs/architecture/pages.md`'s, plus these, which `check` is not given. General components are added to each contract by the theme.
+  - `title`; `layout` (`workflow` or `app`); `description`, the line the workflow layout prints under the title.
+  - `frame`: `contained`, or `full` for a full-width page with the background and one `landing-page` element around the whole page, as the storefront has today.
+  - `data`: code that is given what the step's `prepare_template_data` returned, and returns `{ values, lists, fields }` as task 2 takes them. The handler reads nothing for them from the stash, where a field called `status` or `action` would find something else.
 - `Registry::Theme::Component`: `name`, `describe`, `options` (as a contract takes them, with `of => 'location'` or `'program-type'` on a `record`), `roles` (empty means everyone), `data( $db, \%options, \%request )`, `template`.
 
 - [ ] Write the tests, over a small theme kept in `t/`: a page is found by name; `../` and an absolute path in a name find nothing; a page with an error dies with its name and line; an unknown version dies; asking twice reads the file once; a component whose option type is unknown dies at load.
@@ -121,8 +130,11 @@ It knows nothing of Mojolicious controllers or the database.
 **Consumes:** tasks 2 and 3. **Produces:** `$c->page_for($template_name)`: the page the request's tenant sees, or undef.
 
 - [ ] Write the tests with a page in the test theme:
-  - `render( template => $name )` shows it inside the layout its contract names, with the title in `<title>` and once on the page, the CSRF field in its form, and `stash('errors')` in a list with class `errors` above the form.
+  - `render( template => $name )` shows it inside the layout its contract names, with the title in `<title>`, the CSRF field in its form, and `stash('errors')` in the list of errors.
+  - A `#` heading is seen exactly once in the body: in the `workflow` layout, in `app`, and in a fragment.
+  - A frame of `full` gives the background, the full width and one `landing-page` element.
   - An HTMX request gets the fragment without the shell, as an `.ep` page does.
+  - A step that refuses a form of a converted page: the page comes back at once, with every typed value in its field, each error beside its field and in the list. With HTMX and without. An `.ep` page still redirects as today.
   - A name with no page still uses its `.ep` file. A stored `templates` row of a converted page's name is not shown, whatever is in it.
   - A page listed in `%PAGE_AUTHORITY` is refused through this handler too.
   - `{{tenant.name}}` is the brand's display name.
@@ -160,8 +172,11 @@ number-input capacity "Capacity" min=1
   - editing a location with a `country` and a `unit`: both are still stored after saving;
   - **the design's test case:** a page that leaves out the city keeps the stored city; a page that shows the city and is sent with it empty clears it;
   - a note from another run, or none at all, fills in nothing, and the form is still accepted;
+  - a location with stored `coordinates` keeps them, with a note and without;
+  - a refused edit shows the typed name, city and capacity, and each error beside its field;
+  - for a new location the contract's `data` gives no `fields`, so a default in the page is shown;
   - a field that the page did not show but was sent anyway is stored as today.
-- [ ] Implement. In `process_workflow_run_step`, before the step runs: open the note; for each optional field of the contract that is not among the note's fields and was not sent, take the current value from `prepare_template_data`. `LocationDetails->prepare_template_data` returns `country` and `unit` too.
+- [ ] Implement. In `process_workflow_run_step`, before the step runs: open the note; for each optional field of the contract that is not among the note's fields and was not sent, take the current value from `prepare_template_data`. `LocationDetails->prepare_template_data` returns `country` and `unit` too, its `process` keeps the address keys it does not read, and it says which field each error belongs to. The contract's `data` works out `location.heading` from the step's `editing`.
 - [ ] Convert the page. Compare old and new in a browser at phone and desktop width, light and dark, and attach the screenshots to the pull request.
 - [ ] Move the page to *converted* in task 1's test. Update `t/unit/no-utility-classes.t`, which names the deleted file. Run the workflow's DAO, controller and Playwright tests (`morgan`, `lifecycle`). Commit.
 
@@ -183,7 +198,7 @@ number-input capacity "Capacity" min=1
 
 **Files:** Create `themes/1/pages/tenant-storefront/program-listing.md`, `themes/1/components/{family-home,program-list}.html.ep`, `lib/Registry/Theme/V1/{FamilyHome,ProgramList}.pm`, `t/controller/platform-components.t`. Delete `templates/tenant-storefront/program-listing.html.ep`.
 
-**The page:** ` ``` family-home ` and ` ``` program-list `, nothing else. Layout `app`, title "Programs". Contract: `program-list` required. Without it nobody could register.
+**The page:** ` ``` family-home ` and ` ``` program-list `, nothing else. Layout `app`, frame `full`, title "Programs". Contract: `program-list` required. Without it nobody could register.
 
 **The components:**
 - `family-home`: roles `parent` and `student`. No options.
@@ -192,7 +207,7 @@ number-input capacity "Capacity" min=1
 - [ ] Write `platform-components.t`: each component seen as a visitor, parent, student, staff member, admin and another tenant's admin. `family-home` gives nothing at all to those it is not for.
 - [ ] Write the tests of the options: each narrows the list; an option that names a record that is gone shows nothing in place of the component, and the rest of the page is shown; two `program-list` blocks on a page have different ids and their filters do not change each other.
 - [ ] Move the markup into the component templates as it is, inside `<family-home>` and `<program-list>`. The inline styles become classes.
-- [ ] `t/controller/tenant-storefront.t`, `student-home.t`, `default-homes.t` and the Playwright storefront, shell and parent tests pass unchanged, or the change is listed with its reason. The parent journey also passes with JavaScript off.
+- [ ] `t/controller/tenant-storefront.t`, `student-home.t`, `default-homes.t` and the Playwright storefront, shell and parent tests pass unchanged, or the change is listed with its reason. With JavaScript off, a visitor and a parent see the programs, filter them with the Filter button, and reach `/session-checkout`; the family's panels stay at "Loading…", as today.
 - [ ] Compare in a browser, as in task 5: a visitor, a parent, no programs, and a filter that matches none.
 - [ ] Update `Tenant::_copy_platform_workflow`'s comment and the tests that name the deleted file. Move the page to *converted*. Commit.
 
@@ -217,7 +232,7 @@ number-input capacity "Capacity" min=1
 ### Task 10: Second pull request
 
 - [ ] Update the two architecture documents, and the design's "Order".
-- [ ] On production, read-only: compare the stored `tenant-storefront/program-listing` rows with the shipped file. The platform's own row holds an old marketing page. Confirm that no address shows it today, or carry it over.
+- [ ] On production, read-only: compare the stored `tenant-storefront/program-listing` rows with the shipped file. The platform's own row holds an old marketing page, which `/tenant-storefront` on the platform's host shows today. From this release that address lists the platform's programs, like any tenant's. The platform's front page is another workflow and does not change. Say so in the pull request.
 - [ ] As task 6: review, suites, pull request, CI, approval, merge, deploy check.
 
 ## What this does not do
