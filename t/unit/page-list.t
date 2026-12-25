@@ -188,9 +188,10 @@ my @files = path('templates')->list_tree({ dir => 1, hidden => 1 })->grep(sub { 
 # Converted pages are found on disk: the Markdown of the highest-numbered theme.
 my ($newest) = sort { $b->basename <=> $a->basename } path('themes')->list({ dir => 1 })
     ->grep(sub { -d && $_->basename =~ /\A[0-9]+\z/ })->each;
-my @converted = $newest
-    ? $newest->child('pages')->list_tree->grep(qr/\.md\z/)
-        ->map(sub { $_->to_rel($newest->child('pages'))->to_string =~ s/\.md\z//r })->each
+my $pages = $newest && $newest->child('pages');
+my @converted = $pages
+    ? $pages->list_tree->map(sub { $_->to_rel($pages)->to_string })->grep(qr/\.md\z/)
+        ->map(sub { s/\.md\z//r })->each
     : ();
 
 # All the offenders, so that a failure names each one.
