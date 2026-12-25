@@ -486,7 +486,7 @@ subtest 'what a visitor sends is only ever text' => sub {
         [ 'a name sent twice' => { word => [ 'first', 'last' ] }, 'last', [] ],
         [ 'a hash'            => { 'word[a]' => 'x', 'words[b][c]' => 'x' }, '', [] ],
         [ 'a list of hashes'  => { 'word[0][a]' => 'x', 'words[0][a]' => 'x', 'words[1]' => 'A' }, '', ['A'] ],
-        [ 'an operator'       => { 'word[!=]' => 'x', 'words[]' => 'x' }, '', ['x'] ],
+        [ 'an operator'       => { 'word[!=]' => 'x', 'words[!=]' => 'x' }, '', [] ],
     ) {
         my ( $what, $sent, $word, $words ) = @$case;
         sign_in('visitor');
