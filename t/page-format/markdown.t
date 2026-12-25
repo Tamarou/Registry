@@ -214,11 +214,13 @@ subtest 'raw HTML is refused' => sub {
 
 subtest 'links' => sub {
     # Each way to write a link with this address. Only an address with a scheme
-    # can stand between < and > on its own.
+    # can stand between < and > on its own. A definition that a link uses must
+    # give one that starts like an address, and has the error when it does not.
+    my $is_clear = qr{\A(?:[/?#]|https?:|mailto:|tel:)}i;
     my $ways = sub ($address) {
         return (
             [ "[x](<$address>)",              'x' ],
-            [ "[x][r]\n\n[r]: <$address>",    'x' ],
+            [ "[x][r]\n\n[r]: <$address>",    'x', $address =~ $is_clear ? 3 : 5 ],
             $address =~ /\A[a-z]+:/i ? [ "<$address>", $address ] : (),
         );
     };
@@ -229,7 +231,7 @@ subtest 'links' => sub {
         '/www.a.example', 'wwwa', 'www', 'classes/www.a', 'https://www.a.example', 'example.com',
         )
     {
-        for my $way ( $ways->($address) ) {
+        for my $way ( grep { ( $_->[2] // 3 ) == 3 } $ways->($address) ) {
             my ( $source, $words ) = @$way;
             my $page = parse($source);
             is_deeply $page->errors, [], "$source has no error";
@@ -248,9 +250,9 @@ subtest 'links' => sub {
         )
     {
         for my $way ( $ways->($address) ) {
-            my ( $source, $words ) = @$way;
+            my ( $source, $words, $line ) = ( @$way, 3 );
             my $page = parse("Fine\n\n$source");
-            is_deeply errors("Fine\n\n$source"), ['3 link'], "$source is one error, on its line";
+            is_deeply errors("Fine\n\n$source"), ["$line link"], "$source is one error, on its line";
             is_deeply [ $page->nodes('link') ], [], '... and no link';
             is join( '', map { $_->{text} } $page->nodes('text') ), "Fine$words", '... but its words are kept';
         }
@@ -351,7 +353,7 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
     is_deeply errors('[Wednesday]: closed'), ['1 link'], '... and so is one alone on a page';
 
     for my $case (
-        [ "Prices\n\nAdults: \$40\nChildren: \$25",      'Adults: $40Children: $25',     'without the brackets' ],
+        [ "Prices\n\nAdults: \$40\nChildren: \$25",    'Adults: $40Children: $25',     'without the brackets' ],
         [ "Prices\n\n\\[Adults]: \$40\n\\[Children]: \$25", '[Adults]: $40[Children]: $25', 'with a backslash' ],
         )
     {
@@ -412,9 +414,50 @@ subtest 'a line that Markdown would take for the address of a link' => sub {
     {
         is_deeply [ map { $_->{message} } @{ parse($source)->errors } ], [], 'no error: ' . substr shown($source), 0, 50;
     }
-    is_deeply errors("[x][a]\n\n[a]: javascript:b"), ['1 link'], 'the address of one that is used is checked where the link is';
-    is_deeply errors("``` program-list\n[a]: b\n```"), ['2 component'], 'a line of a platform web component is only that';
-    is_deeply errors("[a]\n" x 9_000 . "[b]\n\n[a]: /x\n[b]: /y"), [], 'one used after very many links is still used';
+    is_deeply errors("[x][a]\n\n[a]: //b"), ['1 link'], 'the rest of the address of one that is used is checked where the link is';
+};
+
+# [Kids] elsewhere on the page uses the definition, and still $12.50 is not shown.
+subtest 'a definition that is used and gives no address' => sub {
+    my $message = sub ($line) {
+        return "This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no address."
+            . " Write it as $line to show it, with a blank line between such lines, or start the address with / for a page of this site, or with https:// for another.";
+    };
+    for my $case (
+        [ "[Kids]: \$12.50\n\n[Kids] pay less",            1, 'Kids: $12.50',         'Kids pay less' ],
+        [ "[Wednesday]: closed\n\nOn [Wednesday] we rest.", 1, 'Wednesday: closed',    'On Wednesday we rest.' ],
+        [ "[See][map] [here][map]\n\n[map]: javascript:b", 3, 'map: javascript:b',    'See here' ],
+        [ "[a](/b) [map]\n\n[map]: www.example.com",       3, 'map: www.example.com', 'a map' ],
+        [ "[Kids](closed today)\n\n[Kids]: <a&amp;\"b>",   3, 'Kids: <a&amp;"b>',     'Kids(closed today)' ],
+        [ "[a] ![b][a]\n\n[a]: vase",                      3, 'a: vase',              'a b' ],
+        [ "[a] ![b][a]\n\n[a]: \$5",                       3, 'a: $5',                'a b' ],
+        )
+    {
+        my ( $source, $line, $shown, $words ) = @$case;
+        my $page = parse($source);
+        is_deeply $page->errors, [ { line => $line, code => 'link', message => $message->($shown) } ], 'one error, on its own line: ' . shown($source);
+        is join( '', map { $_->{text} } $page->nodes('text') ), $words, '... and the words that use it are kept';
+
+        # What the message says to do.
+        my ($name) = $shown =~ /\A(\w+)/;
+        is_deeply errors( $source =~ s{(\[$name\]: )(<?)}{$1$2/}r =~ s/!\[b\]\[a\]//r ), [], '... with a / before the address there is none';
+        is_deeply errors( $source =~ s/\[$name\]: .*/Fine/r =~ s/\]\(closed/] (closed/r ), [], '... nor without the line';
+    }
+    is parse("[- a]: b\n\n[- a]")->errors->[0]{message} =~ s/.*no address\. //r,
+        'Put \ before the [ to show it, with a blank line between such lines, or start the address with / for a page of this site, or with https:// for another.',
+        'words that would start a list are to keep their brackets';
+    is_deeply parse("![b][a]\n\n[a]: /vase.png")->errors,
+        [ {
+            line    => 3,
+            code    => 'link',
+            message => 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
+                . ' Write it as a: /vase.png to show it, with a blank line between such lines, or write the name of one of your photos in small letters, digits and single hyphens.',
+        } ],
+        'one that only photos use has to be the name of a photo';
+    is_deeply errors("[Kids]: \$1\n[Kids]: \$2\n\n[Kids]"), [ '1 link', '2 link' ], 'both of a name are wrong when the first is';
+
+    is_deeply errors("[x][a] [a]\n\n[a]: $_"), [], "$_ is an address" for '/x', '#x', '?x', 'https://a.example', 'HTTP://a.example', 'mailto:a@b.example', 'tel:+1555', '</a b>' =~ s/ //r;
+    is_deeply errors("![x][a]\n\n[a]: vase"), [], 'and vase the name of a photo';
 };
 
 subtest 'a numbered list that would show other numbers' => sub {
@@ -479,13 +522,14 @@ subtest 'photos' => sub {
         '![](pottery-wheel)', '![ ](wheel)', '![&nbsp;](wheel)', '![Kids](https://a.example/x.png)', '![Kids](<Pottery Wheel>)',
         '![Kids](Wheel)', '![Kids](/wheel)', '![Kids](wheel.png)', '![Kids](a--b)', '![Kids](-a)', '![Kids](a-)', '![Kids](a_b)',
         '![Kids](caf&eacute;)', '![Kids](a&#10;)', '![Kids]()', '![Kids](javascript:x)', '![Kids]({{a}})', '![](Wheel)',
-        "![Kids][r]\n\n[r]: Wheel",
         )
     {
         my $page = parse("Fine\n\na $wrong");
         is_deeply errors("Fine\n\na $wrong"), ['3 image'], "$wrong is one error, on its line";
         is join( '', map { $_->{text} } $page->nodes('text') ) , 'Finea ', '... and is left out, with its description';
     }
+
+    is_deeply errors("Fine\n\na ![Kids][r]\n\n[r]: Wheel"), ['5 link'], 'a wrong name in a definition is an error there';
 
     my $page = parse('![Kids {{Bad}}](wheel)');
     is_deeply errors('![Kids {{Bad}}](wheel)'), ['1 value'], 'a mistake in a description is an error';

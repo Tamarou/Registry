@@ -453,16 +453,20 @@ subtest 'no word vanishes' => sub {
     for ( 1 .. 6_000 ) {
         my ( $source, $number ) = ( '', 0 );
         $source .= rand() < 0.4 ? 'w' . $number++ . 'e' : $marks[ rand @marks ] for 1 .. 5 + rand 40;
+
+        # Half of them name something in brackets that is there in brackets again.
+        my ($name) = $source =~ /\[([^\[\]\n]*[^\[\]\s][^\[\]\n]*)\]:/;
+        $source .= "\n\n[$name] !" if defined $name && rand() < 0.5;
         my $page   = Registry::PageFormat->parse($source);
         my $errors = $page->errors;
         my $shown  = join "\0", texts_in( $page->tree );
         my @lines  = split /\n/, $source;
 
         # One that no link uses has none of its words on the page.
-        my %of_definition = map { $_->{line} => 1 } grep { $_->{message} =~ /\AA line that starts/ } @$errors;
+        my %of_definition = map { $_->{line} => 1 } grep { $_->{message} =~ /\A(?:A line that starts|This line is not shown|Links to )/ } @$errors;
         $found += keys %of_definition;
         for my $line ( keys %of_definition ) {
-            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 } $lines[ $line - 1 ] =~ /w[0-9]+e/g;
+            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 && 1 == ( () = $source =~ /$_/g ) } $lines[ $line - 1 ] =~ /w[0-9]+e/g;
         }
 
         # What else is refused is left out with all its lines, of which only the first has the error.
@@ -545,6 +549,7 @@ subtest 'thousands of small things' => sub {
         [ 'link definitions shown in a block', fill( "[a]: /b\n", "```\n", "```\n" ) ],
         [ 'items with a wrong number',         fill( "3. a\n", "1. a\n" ) ],
         [ 'lists with a wrong number',         fill("1. a\n3. a\n\nb\n\n") ],
+        [ 'link definitions with no address, all used', $numbered->("[a%d]\n\n[a%d]: b\n\n") ],
         [ 'links with no words',               fill('[](/x)') ],
         [ 'empty forms',                       fill("``` form all\n```\n") ],
         [ 'empty forms with unknown ids',      $numbered->("``` form locatoin%d\n```\n") ],
@@ -569,7 +574,7 @@ subtest 'thousands of small things' => sub {
         my ( $what, $source ) = @$case;
         cmp_ok length $source, '>', 99_000, "$what fill a page";
         my $errors = soon_ok( $what, $source );
-        if ( $what =~ /all used|a block/ ) {
+        if ( $what =~ /differ, all used|definitions, all used|a block/ ) {
             is_deeply [ grep { $_->{code} !~ /^missing/ } @$errors ], [], '... and are right';
             next;
         }

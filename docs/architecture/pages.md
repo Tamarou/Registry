@@ -507,6 +507,20 @@ Our prices:
 
 Write `Adults: $40`. Code: `link`.
 
+**The same, with the words in brackets elsewhere on the page**
+
+> This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no address. Write it as Kids: $12.50 to show it, with a blank line between such lines, or start the address with / for a page of this site, or with https:// for another.
+
+<!-- error: link -->
+```markdown
+[Kids]: $12.50
+
+[Kids] pay less.
+```
+
+Write `Kids: $12.50`. If you do want a link, `[Kids]: /kids` makes one of every
+`[Kids]` on the page. Code: `link`.
+
 **An address that is not allowed**
 
 > A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.
@@ -910,8 +924,13 @@ CommonMark leaves link definitions, such as `[map]: /find-us "Our map"`, out of
 its tree. An author who writes `[Adults]: $40` would lose the words, so a
 definition that no link or photo uses is an error with the code `link`, on the
 line where it starts. So is the second one of a name, because links use the
-first. One that is used gives no error, and its address and title are checked
-where the link stands. `Registry::PageFormat::Definitions` finds them by asking
+first.
+
+One that a link uses must give an address that starts with `/`, `#`, `?`,
+`https:`, `http:`, `mailto:` or `tel:`, because in `[Kids]: $12.50` the words
+after the colon would be lost too. One that only photos use must give a photo's
+name. If not, the definition has the error, and what uses it has none. The rest
+of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
 CommonMark about marked copies of the page.
 
 ### The tree

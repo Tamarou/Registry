@@ -1,4 +1,4 @@
-# ABOUTME: What the page format's rules share: the kinds of field a form may hold, the types of value, and what each name may be.
+# ABOUTME: What the page format's rules share: the kinds of field a form may hold, the types of value, and what a name or an address may be.
 # ABOUTME: Also which characters cannot be seen, how a message quotes what was typed, and messages that more than one reader gives.
 use 5.42.0;
 
@@ -8,7 +8,7 @@ use Exporter   qw(import);
 use List::Util qw(uniq);
 use Registry::PageFormat::Nearest;
 
-our @EXPORT_OK = qw(%NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
+our @EXPORT_OK = qw(%SCHEMES %NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 # What each kind of field takes: in order after its id, and then only as
 # key=value. answer is the type of its answer, so of its default, min and max.
@@ -72,6 +72,14 @@ our %NAMES  = (
     field     => \%AN_ID,
     component => { is => qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/,    holds => 'small letters, digits and single hyphens, starting with a letter' },
     option    => { is => qr/\A[a-z][a-z0-9-]*\z/,                  holds => 'small letters, digits and hyphens, starting with a letter' },
+);
+
+# The kinds of address a link may have besides one of this site, and an example of each.
+our %SCHEMES = (
+    https  => 'https://www.example.com',
+    http   => 'http://www.example.com',
+    mailto => 'mailto:office@example.com',
+    tel    => 'tel:+15550100',
 );
 
 # The names of a block that holds a form: ours, and Markdown UI's.

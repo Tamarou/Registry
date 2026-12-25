@@ -11,7 +11,7 @@ use Registry::PageFormat::Component;
 use Registry::PageFormat::Definitions;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw(%NAMES $FORM $HIDDEN $SEEN cut);
+use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES $FORM $HIDDEN $SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -213,14 +213,6 @@ my sub _number_error ( $list, $lines ) {
     };
 }
 
-# The kinds of address a link may have besides one of this site, and an example of each.
-my %EXAMPLE = (
-    https  => 'https://www.example.com',
-    http   => 'http://www.example.com',
-    mailto => 'mailto:office@example.com',
-    tel    => 'tel:+15550100',
-);
-
 # What is wrong with a link's address, or nothing when it may be used.
 # CommonMark has decoded it, so this sees what a browser would.
 my sub _address_problem ($url) {
@@ -242,8 +234,8 @@ my sub _address_problem ($url) {
     # A colon after a /, ? or # does not end a scheme.
     my ($scheme) = $small =~ m{\A([^/?#:]*):};
     return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
-        if defined $scheme && !$EXAMPLE{$scheme};
-    return "The address of this link is missing after $scheme:, so write the rest of it, as in $EXAMPLE{$scheme}."
+        if defined $scheme && !$SCHEMES{$scheme};
+    return "The address of this link is missing after $scheme:, so write the rest of it, as in $SCHEMES{$scheme}."
         if defined $scheme && $small =~ m{\A(?:https?:/*(?:[?#].*)?|mailto:|tel:)\z}s;
     return;
 }
@@ -290,8 +282,8 @@ sub parse ( $class, $source ) {
         if defined $crowded;
 
     # Definitions are not in CommonMark's tree. A block counts those right above it as its own first lines.
-    my ( $defined, $unused ) = Registry::PageFormat::Definitions->read($source);
-    $mistakes->add(@$unused);
+    my ( $defined, $wrong_ones, $refused ) = Registry::PageFormat::Definitions->read($source);
+    $mistakes->add(@$wrong_ones);
 
     my ( $tree, @open );
     my %form_ids;     # the ids of the forms so far
@@ -356,19 +348,24 @@ sub parse ( $class, $source ) {
 
             # The words of a refused link take its place.
             if ( $type eq 'link' ) {
+                # What a refused definition gave its address to has no error beside that one.
+                my $is_told = $refused->{ $done->{url} };
                 my $problem = _address_problem( $done->{url} );
 
                 # A photo or HTML in it is right, or has an error of its own.
                 $problem //= 'This link has no words to press: write them between [ and ], as in [Our classes](/classes).'
                     if !_has_words( $from, qw(image html_inline) );
-                if ( defined $problem ) {
+                if ( $is_told || defined $problem ) {
                     splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
-                    $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+                    $refuse->( { line => $done->{line}, code => 'link', message => $problem } ) if !$is_told;
                 }
             }
 
             # A photo's name is never an address, so a photo cannot come from another site.
-            if ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo}{is} && _has_words($from) ) ) {
+            if ( $type eq 'image' && $refused->{ $done->{photo} } && $done->{photo} !~ $NAMES{photo}{is} ) {
+                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+            }
+            elsif ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo}{is} && _has_words($from) ) ) {
                 pop @{ $open[-1]{children} };
                 $refuse->( {
                     line    => $done->{line},
