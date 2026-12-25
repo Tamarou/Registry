@@ -42,9 +42,8 @@ my sub place (%where) {
     my ($unknown) = sort grep { !/\A(?:root|namespace)\z/ } keys %where;
     croak "Registry::Theme takes root and namespace, not $unknown" if defined $unknown;
 
-    # Registry's own folder may be missing: git keeps no empty one.
     my $root = path( $where{root} // $HOME->child('themes') )->to_abs;
-    croak "There is no folder $root" if defined $where{root} && !-d $root;
+    croak "There is no folder $root" if !-d $root;
     return ( $root, $where{namespace} // __PACKAGE__ );
 }
 
@@ -238,8 +237,12 @@ class Registry::Theme {
     }
 
     # The name of every page in any version, sorted. Loads no version and reads no page.
+    # A version whose pages cannot be read would list none, and free their names for others to take.
     sub shipped_page_names ( $class, %where ) {
-        my ($root) = place(%where);
+        my ( $root, $namespace ) = place(%where);
+        for my $pages ( map { $root->child( $_, 'pages' ) } numbers_in($namespace) ) {
+            opendir my $folder, $pages or croak "Cannot read the shipped pages in $pages: $!";
+        }
         my @numbers = grep {/\A$NUMBER\z/} $root->list( { dir => 1 } )->map('basename')->each;
         return sort { $a cmp $b } uniq( map { keys %{ ( page_files( $root, $_ ) )[0] } } @numbers );
     }

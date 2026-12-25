@@ -7,6 +7,9 @@
 <h1>Template Editor</h1>
 
 % if ($view eq 'list') {
+  % if (($flash // '') eq 'converted') {
+    <p class="alert alert-error" role="alert">This page is not edited here any more.</p>
+  % }
   <table>
     <thead>
       <tr>

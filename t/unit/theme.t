@@ -126,6 +126,32 @@ subtest 'the names of shipped pages' => sub {
     is scalar( grep {/\Aprobe/} Registry::Theme->shipped_page_names ), 0, q{which are not in Registry's own};
 };
 
+# A copy of the test theme's files, in a folder of its own.
+my sub copy_of_probe () {
+    my $copy = keep_folder();
+    write_file( $copy->child( $_->to_rel( $PROBE{root} ) ), $_->slurp ) for path( $PROBE{root} )->list_tree->each;
+    return $copy;
+}
+
+subtest 'a version without its pages' => sub {
+    my sub names_in ($root) { return Registry::Theme->shipped_page_names( %PROBE, root => "$root" ) }
+    my $copy  = copy_of_probe();
+    my $pages = $copy->child('1/pages');
+    is_deeply [ names_in($copy) ], [ Registry::Theme->shipped_page_names(%PROBE) ], 'a whole copy has the names of the theme';
+
+    $copy->child('2')->make_path;
+    is scalar( my @names = names_in($copy) ), 3, 'a folder that no class goes with needs no pages';
+
+    $pages->remove_tree;
+    like death_of( sub { names_in($copy) } ), qr/Cannot read the shipped pages in \Q$pages\E: /, 'without its pages it dies, naming the folder';
+    $pages->spew('');
+    like death_of( sub { names_in($copy) } ), qr/Cannot read the shipped pages in \Q$pages\E: /, '... and with pages that cannot be read';
+    $copy->child('1')->remove_tree;
+    like death_of( sub { names_in($copy) } ), qr/Cannot read the shipped pages in \Q$pages\E: /, '... and without the folder of its version';
+    $copy->remove_tree;
+    like death_of( sub { names_in($copy) } ), qr/There is no folder \Q$copy\E/, '... and without any theme';
+};
+
 # Each fault: what it is, what it dies of, the files, and what the version's class returns.
 my $NOTE       = 'components/made-note.html.ep';
 my $NOTE_CLASS = 0;
@@ -230,10 +256,7 @@ subtest 'every shipped page keeps its contract' => sub {
     is_deeply faults_in(), [], q{every page of Registry's own theme does};
     is_deeply faults_in(%PROBE), [], 'and of the test theme';
 
-    my $copy = keep_folder();
-    for my $file ( path( $PROBE{root} )->list_tree->each ) {
-        write_file( $copy->child( $file->to_rel( $PROBE{root} ) ), $file->slurp );
-    }
+    my $copy   = copy_of_probe();
     my $broken = $copy->child('1/pages/probe/plain.md');
     $broken->spew( $broken->slurp =~ s/^text-input name.*\n//mr );
     my $faults = faults_in( %PROBE, root => "$copy" );
