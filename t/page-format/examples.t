@@ -50,7 +50,7 @@ my %CONTRACT_FOR = (
 
 # Every code there is, and those whose examples would be too long for a document.
 my @CODES = qw(
-    too_long too_deep html link image value unclosed form field component unsupported unknown_value unknown_list unknown_photo
+    too_long too_deep html link image list value unclosed form field component unsupported unknown_value unknown_list unknown_photo
     unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many
 );
 my @TOO_LONG_TO_SHOW = qw(too_long too_deep too_many);

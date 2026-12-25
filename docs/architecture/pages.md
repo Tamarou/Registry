@@ -68,6 +68,10 @@ with a backslash: `\`.
 Put a space after `#`, `-` and `1.`, or the mark is shown as you typed it. To
 show a mark such as `*` itself, put a backslash before it: `\*`.
 
+A numbered list counts up from its first number. You can type `1.` before every
+line, or the numbers in order. For any other numbers, such as dates, put a
+backslash after each number, `19\. June`, and a blank line between the lines.
+
 A row of three dashes, `---`, draws a line across the page. Leave a blank line
 above it, or the text above it becomes a heading.
 
@@ -430,6 +434,30 @@ Welcome to {{tenant.nam}}!
 Correct the spelling. If the value is not in the page's list, write the words
 yourself. Code: `unknown_value`.
 
+**A list with other numbers than you typed**
+
+> This line would show the number 13 and not 19, because a list counts up from its first number. Write 13 if that is meant, or show the numbers as typed: put a \\ after the number in every line of the list, as in 19\\. June, and a blank line between them.
+
+<!-- error: list -->
+```markdown
+We meet on:
+
+12. June
+19. June
+```
+
+To show the dates, write them like this:
+
+```markdown
+We meet on:
+
+12\. June
+
+19\. June
+```
+
+Code: `list`.
+
 #### In links and photos
 
 **A space in an address**
@@ -465,6 +493,34 @@ Sign up here: [](/classes)
 ```
 
 Write the words people press in the square brackets. Code: `link`.
+
+**A line that starts with words in brackets and a colon**
+
+> A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. Write it as Adults: $40, or put \\ before the \[ to show the brackets too, with a blank line between such lines.
+
+<!-- error: link -->
+```markdown
+Our prices:
+
+[Adults]: $40
+```
+
+Write `Adults: $40`. If you have several such lines, leave a blank line between
+them, or they run together. Code: `link`.
+
+**The same, with the words in brackets elsewhere on the page**
+
+> This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no address. Write it as Kids: $12.50 to show it, with a blank line between such lines, or start the address with / for a page of this site, or with https:// for another.
+
+<!-- error: link -->
+```markdown
+[Kids]: $12.50
+
+[Kids] pay less.
+```
+
+Write `Kids: $12.50`. If you do want a link, `[Kids]: /kids` makes one of every
+`[Kids]` on the page. Code: `link`.
 
 **An address that is not allowed**
 
@@ -760,7 +816,7 @@ Correct the option's name, or take the line out. Code: `option`.
 
 **A value that does not fit**
 
-> The option `limit` must be a number written in digits, such as 5 or -1.5.
+> The option `limit` must be a number of no more than 15 digits, such as 5 or -1.5.
 
 <!-- error: option -->
 ````markdown
@@ -865,9 +921,18 @@ it.
 one last error with the code `too_many` says how many are left out. `check` counts
 those that `parse` left out, so its list never has two of these.
 
-One mistake is not reported. CommonMark leaves link definitions, such as
-`[a]: /x "title"`, out of its tree. If no link uses a definition, a mistake in it
-goes unseen. It cannot reach the page either.
+CommonMark leaves link definitions, such as `[map]: /find-us "Our map"`, out of
+its tree. An author who writes `[Adults]: $40` would lose the words, so a
+definition that no link or photo uses is an error with the code `link`, on the
+line where it starts. So is the second one of a name, because links use the
+first.
+
+One that a link uses must give an address that starts with `/`, `#`, `?`,
+`https:`, `http:`, `mailto:` or `tel:`, because in `[Kids]: $12.50` the words
+after the colon would be lost too. One that only photos use must give a photo's
+name. If not, the definition has the error, and what uses it has none. The rest
+of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
+CommonMark about marked copies of the page.
 
 ### The tree
 
@@ -958,7 +1023,7 @@ The types of an option:
 | Type | The value must be |
 |---|---|
 | `text` | Anything. This is the type when none is given, and the only one that may hold a `{{value}}` |
-| `number` | Digits, such as `5` or `-1.5` |
+| `number` | No more than 15 digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
 | `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. Whether the record exists is not checked |

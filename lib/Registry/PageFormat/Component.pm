@@ -18,7 +18,7 @@ my %MESSAGE = (
         . ' and a heading and each option go on lines of their own below it.',
     heading => 'Write a heading as one #, a space and its words, as in "# Open for registration".',
     second  => 'A platform web component has one heading: take this one out.',
-    option  => 'Start this line with the name of an option in small letters, digits and hyphens, starting with a letter, then a space and its value,'
+    option  => "Start this line with the name of an option in $NAMES{option}{holds}, then a space and its value,"
         . ' as in "location main-studio"',
 );
 
@@ -84,7 +84,7 @@ my sub read_option ( $written, $has_heading ) {
     # lc, which warns of half a character.
     my $name = $typed =~ s/$HIDDEN//gr =~ tr/A-Z_/a-z-/r;
     return ( undef, '', wrong_word( $typed, $MESSAGE{option} . ( $has_heading ? '.' : ', or with # and a space if it is the heading.' ) ) )
-        if $name !~ $NAMES{option} || $rest =~ m{\A://};
+        if $name !~ $NAMES{option}{is} || $rest =~ m{\A://};
 
     my $is_empty = $value !~ $SEEN;
     $value = '' if $is_empty;
@@ -114,7 +114,7 @@ sub read ( $class, %args ) {
     my $line     = $args{line} - 1;
     my $mistakes = $args{mistakes};
     my $refuse   = sub ( $message, @lost ) { $mistakes->add( { line => $line, code => 'component', message => $message, @lost } ) };
-    if ( $args{name} !~ $NAMES{component} ) {
+    if ( $args{name} !~ $NAMES{component}{is} ) {
         $refuse->( wrong_word( $args{name}, $MESSAGE{name} ), lost => 'component' );
         return undef;
     }
@@ -133,7 +133,7 @@ sub read ( $class, %args ) {
         # program list means program-list. What follows a name that has its
         # hyphen is more likely an option.
         my $joined = join '-', $args{name}, split ' ', $args{rest};
-        $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAMES{component};
+        $component{name} = $joined if $args{name} !~ /-/ && $joined =~ $NAMES{component}{is};
     }
     my @lines       = map {trim($_)} split /\n/, $args{text};
     my $has_heading = any { /\A#/ && defined( ( read_heading($_) )[0] ) } @lines;

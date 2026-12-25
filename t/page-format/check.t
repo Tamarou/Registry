@@ -3,7 +3,8 @@
 use 5.42.0;
 use utf8;
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
 
@@ -85,6 +86,15 @@ subtest 'a call that is wrong' => sub {
         [ 'choices for a number',     $page, { components => { a => { options => { b => { type => 'number', choices => ['1'] } } } } }, qr/choices/ ],
         [ 'choices with no type',     $page, { components => { a => { options => { b => { choices => ['1'] } } } } }, qr/choices/ ],
         [ 'one of nothing',           $page, { components => { a => { options => { b => { type => 'one_of' } } } } }, qr/choices/ ],
+
+        # Of many wrong things the first by name is told, and by its name.
+        [ 'options of no type',       $page, { components => { c => { options => { map { $_ => { type => 'date' } } 'a' .. 'k' } } } }, qr/The option a of c .* the type date/ ],
+        [ 'options one of nothing',   $page, { components => { c => { options => { map { $_ => { type => 'one_of' } } 'a' .. 'k' } } } }, qr/The option a of c .*choices/ ],
+        [ 'options with choices',     $page, { components => { c => { options => { map { $_ => { choices => [1] } } 'a' .. 'k' } } } }, qr/The option a of c .*choices/ ],
+        [ 'choices in no list',       $page, { components => { c => { options => { map { $_ => { type => 'one_of', choices => 'd' } } 'a' .. 'k' } } } }, qr/choices of the option a of c / ],
+        [ 'options misspelt',         $page, { components => { c => { options => { map { $_ => { tpye => 'text' } } 'a' .. 'k' } } } }, qr/The option a of c .*tpye/ ],
+        [ 'fields misspelt',          $page, { forms => { c => { fields => { map { $_ => { type => 'text' } } 'a' .. 'k' } } } },       qr/The field a of c .*type/ ],
+        [ 'components in no hash',    $page, { components => { map { $_ => [] } 'a' .. 'k' } },                 qr/a in the components of the contract must be a hash/ ],
 
         # A name that no page can use. The message gives its kind, the name, and what one may hold.
         [ 'a value named so',         $page, { values => ['tenantName'] },                                      qr/value "tenantName".*dots/ ],
@@ -404,7 +414,7 @@ subtest 'options' => sub {
     my $with = sub (%more) { return { values => ['tenant.name'], components => { 'program-list' => { options => { %options, %more } } } } };
 
     for my $line (
-        'note Anything: *at* all, "even" 1', 'note Hi {{tenant.name}}', 'limit 5', 'limit "5"', 'limit -0.5', 'full yes', 'full no',
+        'note Anything: *at* all, "even" 1', 'note Hi {{tenant.name}}', 'limit 5', 'limit "5"', 'limit -0.5', 'limit 1234567890.12345', 'full yes', 'full no',
         'sort date', 'location main-hall', 'location 2nd_hall'
         )
     {
@@ -413,6 +423,7 @@ subtest 'options' => sub {
     for my $case (
         [ 'limit five',              qr/`limit`.*number.*such as 5/ ],
         [ 'limit 1,000',             qr/`limit`.*number/ ],
+        [ 'limit 1234567890.123456', qr/`limit`.*no more than 15 digits/ ],
         [ 'limit .5',                qr/`limit`.*number/ ],
         [ 'limit +5',                qr/`limit`.*number/ ],
         [ "limit 5\x{200b}",         qr/cannot be seen: delete "5"/ ],
@@ -560,9 +571,8 @@ subtest 'long names and many names' => sub {
     {
         my ( $what, $source ) = @$case;
         my $page  = Registry::PageFormat->parse($source);
-        my $start = clock;
-        my $errors = Registry::PageFormat::Check->check( $page, \%large );
-        my $time   = clock() - $start;
+        my $errors;
+        my $time = least_cpu_time( 2, sub { $errors = Registry::PageFormat::Check->check( $page, \%large ) } );
         cmp_ok $time, '<', 2, "a page full of $what is checked in under 2 seconds";
         cmp_ok scalar( map { split //, $_->{message} } @$errors ), '<', 50_000, '... and told in few words';
     }

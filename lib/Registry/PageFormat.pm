@@ -8,9 +8,10 @@ use Carp       qw(croak);
 use CommonMark qw(:event :list);
 use List::Util qw(any first);
 use Registry::PageFormat::Component;
+use Registry::PageFormat::Definitions;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw(%NAMES $FORM $HIDDEN $SEEN cut);
+use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES $FORM $HIDDEN $SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -54,9 +55,9 @@ my $BREAK = qr/\A(?:soft|line)break\z/;
 # An element's name, as CommonMark reads one.
 my $TAG = qr/[a-z][a-z0-9-]*/i;
 
-# The two subs below look at the page's source before CommonMark does, and are the
-# only ones that do. They protect CommonMark itself, which would take a minute over
-# some pages. So they may refuse a page, and never decide what a page means.
+# The two subs below look at the page's source before CommonMark does. They protect
+# CommonMark itself, which would take a minute over some pages. So they may refuse
+# a page, and never decide what a page means.
 
 # Whether a line may open more than $MOST_MARKS quotes and lists inside each other.
 # Two columns of space before a mark can stand for one opened on a line above.
@@ -102,11 +103,12 @@ my sub _html_errors ( $html, $line, $reported ) {
 }
 
 # CommonMark loses count of lines inside a paragraph or heading, so parse counts
-# the breaks. When the block covers more lines than its breaks explain, the
-# line of a node or error in it cannot be known: it gets the block's first and
-# last. This gives that last line, or nothing when each line can be known.
-my sub _last_of_range ($block) {
-    my ( $first, $last ) = ( $block->get_start_line, $block->get_end_line );
+# the breaks from its first line, $first. When the block covers more lines than
+# its breaks explain, the line of a node or error in it cannot be known: it gets
+# that first line and the block's last. This gives the last, or nothing when each
+# line can be known.
+my sub _last_of_range ( $block, $first ) {
+    my $last = $block->get_end_line;
     return if $last <= $first;
     my $explained = $first;
 
@@ -182,13 +184,37 @@ my sub _until_fence ( $text, $line, $name, $opening ) {
     } );
 }
 
-# The kinds of address a link may have besides one of this site, and an example of each.
-my %EXAMPLE = (
-    https  => 'https://www.example.com',
-    http   => 'http://www.example.com',
-    mailto => 'mailto:office@example.com',
-    tel    => 'tel:+15550100',
-);
+# The error for a numbered list that would show other numbers than were typed, on
+# its first item that would, or nothing. A list counts up from its first number,
+# whatever stands before the others. Many people type 1 for each, or 0, so that
+# is right too; any other number again is more likely a date. $lines are the page's lines.
+my sub _number_error ( $list, $lines ) {
+    return if $list->get_list_type != ORDERED_LIST;
+
+    my $first = $list->get_list_start;
+    my ( $shown, $is_same, $wrong ) = ( $first, $first <= 1 );
+    for ( my $item = $list->first_child->next; $item; $item = $item->next ) {
+        $shown++;
+
+        # The column counts bytes, but nothing before an item takes more than one.
+        my $line = $item->get_start_line;
+        my ( $typed, $rest ) = substr( $lines->[ $line - 1 ], $item->get_start_column - 1 ) =~ /\A([0-9]+)(.*)/;
+        $is_same &&= $typed == $first;
+        $wrong //= { line => $line, shown => $shown, typed => $typed, rest => $rest } if $typed != $shown;
+        last if $wrong && !$is_same;
+    }
+    return if !$wrong || $is_same;
+
+    # Two lists with only a blank line between them are one.
+    my $new_list = $wrong->{typed} == 1 ? 'put a line of text with a blank line above it here if a new list starts, ' : '';
+    return {
+        line    => $wrong->{line},
+        code    => 'list',
+        message => "This line would show the number $wrong->{shown} and not $wrong->{typed}, because a list counts up from its first number."
+            . " Write $wrong->{shown} if that is meant, $new_list" . "or show the numbers as typed: put a \\ after the number in every line of the list,"
+            . ' as in ' . cut("$wrong->{typed}\\$wrong->{rest}") . ', and a blank line between them.',
+    };
+}
 
 # What is wrong with a link's address, or nothing when it may be used.
 # CommonMark has decoded it, so this sees what a browser would.
@@ -211,8 +237,8 @@ my sub _address_problem ($url) {
     # A colon after a /, ? or # does not end a scheme.
     my ($scheme) = $small =~ m{\A([^/?#:]*):};
     return 'A link cannot use this kind of address: start it with https:, http:, mailto: or tel:, or with / for a page of this site.'
-        if defined $scheme && !$EXAMPLE{$scheme};
-    return "The address of this link is missing after $scheme:, so write the rest of it, as in $EXAMPLE{$scheme}."
+        if defined $scheme && !$SCHEMES{$scheme};
+    return "The address of this link is missing after $scheme:, so write the rest of it, as in $SCHEMES{$scheme}."
         if defined $scheme && $small =~ m{\A(?:https?:/*(?:[?#].*)?|mailto:|tel:)\z}s;
     return;
 }
@@ -257,6 +283,10 @@ sub parse ( $class, $source ) {
     my $crowded = _crowded_line( \@lines );
     return $unread->( $crowded, 'too_deep', 'There are too many photos and links in this paragraph to read it: put a blank line between some of them.' )
         if defined $crowded;
+
+    # Definitions are not in CommonMark's tree. A block counts those right above it as its own first lines.
+    my ( $defined, $wrong_ones, $refused ) = Registry::PageFormat::Definitions->read($source);
+    $mistakes->add(@$wrong_ones);
 
     my ( $tree, @open );
     my %form_ids;     # the ids of the forms so far
@@ -321,25 +351,30 @@ sub parse ( $class, $source ) {
 
             # The words of a refused link take its place.
             if ( $type eq 'link' ) {
+                # What a refused definition gave its address to has no error beside that one.
+                my $is_told = $refused->{ $done->{url} };
                 my $problem = _address_problem( $done->{url} );
 
                 # A photo or HTML in it is right, or has an error of its own.
                 $problem //= 'This link has no words to press: write them between [ and ], as in [Our classes](/classes).'
                     if !_has_words( $from, qw(image html_inline) );
-                if ( defined $problem ) {
+                if ( $is_told || defined $problem ) {
                     splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
-                    $refuse->( { line => $done->{line}, code => 'link', message => $problem } );
+                    $refuse->( { line => $done->{line}, code => 'link', message => $problem } ) if !$is_told;
                 }
             }
 
             # A photo's name is never an address, so a photo cannot come from another site.
-            if ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo} && _has_words($from) ) ) {
+            if ( $type eq 'image' && $refused->{ $done->{photo} } && $done->{photo} !~ $NAMES{photo}{is} ) {
+                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+            }
+            elsif ( $type eq 'image' && !( $done->{photo} =~ $NAMES{photo}{is} && _has_words($from) ) ) {
                 pop @{ $open[-1]{children} };
                 $refuse->( {
                     line    => $done->{line},
                     code    => 'image',
                     message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
-                        . ' and the name of one of your photos in small letters, digits and single hyphens.',
+                        . " and the name of one of your photos in $NAMES{photo}{holds}.",
                 } );
             }
             undef $line if $has_lines_of_text;
@@ -347,7 +382,14 @@ sub parse ( $class, $source ) {
             next;
         }
 
-        ( $line, $to ) = ( $from->get_start_line, _last_of_range($from) ) if $has_lines_of_text;
+        if ($has_lines_of_text) {
+            $line = $from->get_start_line;
+            while ( @$defined && $defined->[0] < $from->get_end_line ) {
+                my $above = shift @$defined;
+                $line = $above + 1 if $above >= $line;
+            }
+            $to = _last_of_range( $from, $line );
+        }
         my $at = $line // $from->get_start_line;
 
         if ( $type eq 'html_block' || $type eq 'html_inline' ) {
@@ -408,6 +450,7 @@ sub parse ( $class, $source ) {
         push @{ $open[-1]{children} }, $node if @open;
         $refuse->( { line => $at, code => 'value', message => 'A title cannot hold a {{value}}: write it out, or leave it out.' } )
             if ( $node->{title} // '' ) =~ /\{\{/;
+        $refuse->( _number_error( $from, \@lines ) ) if $type eq 'list';
         if ( $HOLDS_OTHERS{$type} ) {
             $node->{children} = [];
             $tree //= $node;

@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any min);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(%KINDS %NAMES $FORM cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM cut wrong_word);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Nearest;
 
@@ -19,19 +19,11 @@ my $MOST_NAMES = 101;
 my $MOST_CHOICES = 10;
 
 # The types an option of a platform web component may have: what each must be,
-# an example, and which text is one. An option that is one_of has its own choices.
-my %TYPES = (
+# an example, and which text is one. Those a form has too are the same there. An
+# option that is one_of has its own choices.
+my %OPTION_TYPES = (
+    ( map { $_ => $TYPES{$_} } qw(number yes_no) ),
     text   => { such_as => 'Welcome' },
-    number => {
-        must_be => 'a number written in digits, such as 5 or -1.5',
-        such_as => '5',
-        is      => sub ($text) { return $text =~ /\A-?[0-9]+(?:\.[0-9]+)?\z/ },
-    },
-    yes_no => {
-        must_be => 'yes or no, in small letters',
-        such_as => 'yes',
-        is      => sub ($text) { return $text =~ /\A(?:yes|no)\z/ },
-    },
     one_of => {},
     record => {
         must_be => 'the short name of a record, in small letters, digits, hyphens and underscores, starting with a letter or a digit, as in main-hall',
@@ -40,26 +32,17 @@ my %TYPES = (
     },
 );
 
-# What the name of each thing holds, to say so of a wrong one. %NAMES has the rules.
-my $ID_HOLDS   = 'letters, digits, hyphens and underscores, starting with a letter, 64 at most';
-my %NAME_HOLDS = (
-    value     => 'small letters, digits and underscores, in parts joined by dots that each start with a letter',
-    list      => 'small letters, digits and underscores, starting with a letter and with no @',
-    photo     => 'small letters, digits and single hyphens',
-    form      => $ID_HOLDS,
-    field     => $ID_HOLDS,
-    component => 'small letters, digits and single hyphens, starting with a letter, and is not form or markdown-ui-widget',
-    option    => 'small letters, digits and hyphens, starting with a letter',
-);
+# What a contract is told of a name besides what it holds.
+my %BESIDES = ( list => ' and with no @', component => ', and is not form or markdown-ui-widget' );
 
 # Dies when one of these names cannot be used in a page: nothing an author wrote
 # would then be right.
 my sub check_names ( $where, $what, @names ) {
-    my $may_be  = $NAMES{$what};
+    my $may_be  = $NAMES{$what}{is};
     my ($wrong) = sort( ( grep { $_ !~ $may_be } @names ), $what eq 'component' ? grep { $_ =~ $FORM } @names : () );
     return if !defined $wrong;
     my $shown = $what eq 'component' ? 'platform web component' : $what;
-    croak qq($where cannot hold the $shown "$wrong", which no page can use: such a name holds only $NAME_HOLDS{$what});
+    croak qq($where cannot hold the $shown "$wrong", which no page can use: such a name holds only $NAMES{$what}{holds}@{[ $BESIDES{$what} // '' ]});
 }
 
 # A hash in the contract, copied. It may be left out, and holds only the keys
@@ -84,27 +67,28 @@ my sub list_in ( $given, $where ) {
     return listing( map { $_ => {} } @{ $given // [] } );
 }
 
-my sub fields_in ( $given, $where ) {
+my sub field_listing ( $given, $where ) {
     my %fields = hash_in( $given, "The fields of $where" );
     check_names( $where, 'field', keys %fields );
-    $_ = { hash_in( $_, "A field of $where", 'required' ) } for values %fields;
+    $fields{$_} = { hash_in( $fields{$_}, "The field $_ of $where", 'required' ) } for sort keys %fields;
     return listing(%fields);
 }
 
-my sub options_in ( $given, $where ) {
+my sub option_listing ( $given, $where ) {
     my %options = hash_in( $given, "The options of $where" );
     check_names( $where, 'option', keys %options );
-    for my $option ( values %options ) {
-        my %of = hash_in( $option, "An option of $where", qw(type choices required) );
+    for my $name ( sort keys %options ) {
+        my $which = "The option $name of $where";
+        my %of    = hash_in( $options{$name}, $which, qw(type choices required) );
         my $type = $of{type} // 'text';
-        croak "An option of $where has the type $type: it can be @{[ sort keys %TYPES ]}" if !$TYPES{$type};
-        croak "An option of $where has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
-        $option = { %{ $TYPES{$type} }, required => $of{required} };
+        croak "$which has the type $type: it can be @{[ sort keys %OPTION_TYPES ]}" if !$OPTION_TYPES{$type};
+        croak "$which has choices, so its type must be one_of" if exists $of{choices} && $type ne 'one_of';
+        my $option = $options{$name} = { %{ $OPTION_TYPES{$type} }, required => $of{required} };
         next if $type ne 'one_of';
 
         my $choices = $of{choices} // [];
-        my $listing = list_in( $choices, "The choices of an option of $where" );
-        croak "An option of $where is one_of, so it needs choices" if !@$choices;
+        my $listing = list_in( $choices, "The choices of the option $name of $where" );
+        croak "$which is one_of, so it needs choices" if !@$choices;
         my $shown = join ', ', map {"`$_`"} @$choices > $MOST_CHOICES ? @$choices[ 0 .. $MOST_CHOICES - 1 ] : @$choices;
         $option->{must_be} = @$choices > $MOST_CHOICES ? "one of its choices, such as $shown" : @$choices > 1 ? "one of $shown" : $shown;
         $option->{such_as} = $choices->[0];
@@ -119,11 +103,11 @@ my sub read_contract ($contract) {
     my %of = hash_in( $contract, 'The contract', qw(values lists photos forms components) );
     my %may_use = map { $_ => list_in( $of{$_}, "The $_ of the contract" ) } qw(values lists photos);
     check_names( 'The contract', $_ =~ s/s\z//r, @{ $may_use{$_}{names} } ) for sort keys %may_use;
-    for my $case ( [ forms => fields => \&fields_in ], [ components => options => \&options_in ] ) {
+    for my $case ( [ forms => fields => \&field_listing ], [ components => options => \&option_listing ] ) {
         my ( $kind, $parts, $read ) = @$case;
         my %things = hash_in( $of{$kind}, "The $kind of the contract" );
         check_names( 'The contract', $kind =~ s/s\z//r, keys %things );
-        for my $name ( keys %things ) {
+        for my $name ( sort keys %things ) {
             my $where = "$name in the $kind of the contract";
             my %thing = hash_in( $things{$name}, $where, 'required', $parts );
             $things{$name} = { %thing, $parts => $read->( $thing{$parts}, $where ) };
@@ -208,7 +192,7 @@ my sub wrong_option ( $option, $about ) {
     return wrong_word( $text, $must . ( defined $near ? ". Did you mean `$near`?" : '.' ) );
 }
 
-my sub check_values ( $mistakes, $values, @nodes ) {
+my sub check_value_names ( $mistakes, $values, @nodes ) {
     for my $node ( grep { !$values->{about}{ $_->{name} } } @nodes ) {
         $mistakes->add( unknown( $node, 'unknown_value', $node->{name}, $values,
             'This page has no value called `%s`', 'take it out, or write the words themselves', '{{%s}}' ) );
@@ -331,7 +315,7 @@ sub check ( $class, $document, $contract ) {
     $mistakes->add(@own);
     $mistakes->count_more( $document->mistakes->count - @own );
 
-    check_values( $mistakes, $may_use{values}, $document->nodes('value') );
+    check_value_names( $mistakes, $may_use{values}, $document->nodes('value') );
     check_photos( $mistakes, $may_use{photos}, $document->nodes('image') );
     my @unknown_forms      = check_forms( $mistakes, @may_use{qw(forms lists)}, \%forms_there, $known, @forms );
     my @unknown_components = check_components( $mistakes, $may_use{components}, \%components_there, $known, @components );

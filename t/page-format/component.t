@@ -3,7 +3,8 @@
 use 5.42.0;
 use utf8;
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 
 binmode $_, ':encoding(UTF-8)'
@@ -362,10 +363,8 @@ subtest 'long lines and many lines' => sub {
 
     my $slowest = 0;
     my $read_in_time = sub ( $what, $source ) {
-        my $from = clock();
-        my $page = parse( substr $source, 0, 102_390 );
-        $page->nodes('value');
-        my $time = clock() - $from;
+        my $page;
+        my $time = least_cpu_time( 3, sub { $page = parse( substr $source, 0, 102_390 ); $page->nodes('value') } );
         $slowest = $time if $time > $slowest;
         cmp_ok $time, '<', 3, "$what is read in time";
         my $size = length join '', map { $_->{message} } @{ $page->errors };

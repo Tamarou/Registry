@@ -1,5 +1,5 @@
-# ABOUTME: The kinds of field a form may hold, what each takes, and the types of value: the one table every rule reads.
-# ABOUTME: Also the messages about them that both the rules and the short form's reader give.
+# ABOUTME: What the page format's rules share: the kinds of field a form may hold, the types of value, and what a name or an address may be.
+# ABOUTME: Also which characters cannot be seen, how a message quotes what was typed, and messages that more than one reader gives.
 use 5.42.0;
 
 package Registry::PageFormat::Kinds;
@@ -8,7 +8,7 @@ use Exporter   qw(import);
 use List::Util qw(uniq);
 use Registry::PageFormat::Nearest;
 
-our @EXPORT_OK = qw(%NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
+our @EXPORT_OK = qw(%SCHEMES %NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 # What each kind of field takes: in order after its id, and then only as
 # key=value. answer is the type of its answer, so of its default, min and max.
@@ -54,19 +54,32 @@ our %IS_KEY = map { $_ => 1 } @EVERY, map { ( @{ $_->{order} }, @{ $_->{also} //
 
 my $MOST_QUOTED = 60;
 
-our $ID     = qr/\A[A-Za-z][A-Za-z0-9_-]{0,63}\z/;
+our $ID = qr/\A[A-Za-z][A-Za-z0-9_-]{0,63}\z/;
 
 # What the name of each thing may be, for a page that uses it and for a contract
-# that lists it. A list's stands inside a line, so that is also here on its own.
+# that lists it, and what it holds in words, for a message. A list's stands
+# inside a line, so that is also here on its own.
 our $LIST_NAME = qr/[a-z][a-z0-9_]*+/;
-our %NAMES     = (
-    value     => qr/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/,
-    list      => qr/\A$LIST_NAME\z/,
-    photo     => qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/,
-    form      => $ID,
-    field     => $ID,
-    component => qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/,
-    option    => qr/\A[a-z][a-z0-9-]*\z/,
+my %AN_ID   = ( is => $ID, holds => 'letters, digits, hyphens and underscores, starting with a letter, 64 at most' );
+our %NAMES  = (
+    value => {
+        is    => qr/\A[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\z/,
+        holds => 'small letters, digits and underscores, in parts joined by dots that each start with a letter',
+    },
+    list      => { is => qr/\A$LIST_NAME\z/,                       holds => 'small letters, digits and underscores, starting with a letter' },
+    photo     => { is => qr/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/,         holds => 'small letters, digits and single hyphens' },
+    form      => \%AN_ID,
+    field     => \%AN_ID,
+    component => { is => qr/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/,    holds => 'small letters, digits and single hyphens, starting with a letter' },
+    option    => { is => qr/\A[a-z][a-z0-9-]*\z/,                  holds => 'small letters, digits and hyphens, starting with a letter' },
+);
+
+# The kinds of address a link may have besides one of this site, and an example of each.
+our %SCHEMES = (
+    https  => 'https://www.example.com',
+    http   => 'http://www.example.com',
+    mailto => 'mailto:office@example.com',
+    tel    => 'tel:+15550100',
 );
 
 # The names of a block that holds a form: ours, and Markdown UI's.
@@ -127,7 +140,7 @@ our %TYPES = (
         such_as => '[red blue]',
     },
     yes_no => {
-        must_be => 'yes or no',
+        must_be => 'yes or no, in small letters',
         in_json => 'true or false, with no quotes',
         such_as => 'yes',
         is      => sub ($text) { return $text =~ /\A(?:yes|no)\z/ },

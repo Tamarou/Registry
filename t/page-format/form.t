@@ -3,7 +3,8 @@
 use 5.42.0;
 use utf8;
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Form;
 
@@ -370,9 +371,8 @@ subtest 'long lines' => sub {
     cmp_ok scalar @$errors, '<=', 10, 'thousands of unknown keys on a line give a few messages';
 
     for my $line ( 'min: 5', 'a b', 'text-input x Your name', 'text-input x "X" min:' ) {
-        my $from = clock();
-        my $page = page_of( ($line) x 5_000 );
-        cmp_ok clock() - $from, '<', 5, "5,000 lines of $line are read in time";
+        my $page;
+        cmp_ok least_cpu_time( 5, sub { $page = page_of( ($line) x 5_000 ) } ), '<', 5, "5,000 lines of $line are read in time";
         cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 50_000, '... with messages of a few words each';
     }
 };
@@ -474,6 +474,13 @@ subtest 'JSON in a block for the short form' => sub {
             is $page->errors->[0]{lost}, 'form', '... and that a form is lost';
         }
     }
+    for my $json ( "\x{feff}{ \"id\": \"a\" }", "\x{200b}\n [\x{200b}{ \"id\": \"a\" }]" ) {
+        like parse("``` form a\n$json\n```\n")->errors->[0]{message}, qr/``` markdown-ui-widget, with nothing after it/,
+            'so does it after a character that cannot be seen';
+    }
+    is_deeply parse( "Hi\n\n``` form a\n{ \"type\": \"$_\" }\n```\n" )->errors,
+        [ { line => 3, code => 'unsupported', message => 'Registry does not support charts, quizzes or questions.' } ],
+        "$_ in JSON is refused at once, not told to move" for qw(quiz chart-line);
     is_deeply errors_of( parse("``` markdown-ui-widget\n{ \"type\": \"form\", \"id\": \"a\", \"fields\": [] }\n```\n") ), [], 'and in that block it is right';
     is_deeply errors_of( page_of($_) ), ['2 field'], "$_ is no JSON" for '{{tenant.name}}', '[red blue]';
 };

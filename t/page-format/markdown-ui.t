@@ -4,7 +4,8 @@ use 5.42.0;
 use utf8;
 use Mojo::File qw(path);
 use Test::More;
-use Time::HiRes qw(clock);
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 
 binmode $_, ':encoding(UTF-8)'
@@ -531,18 +532,16 @@ subtest 'long JSON' => sub {
         'words'                   => 'a ' x 45_000,
     );
     for my $name ( sort keys %texts ) {
-        my $from = clock();
-        my $page = block( $texts{$name} );
-        cmp_ok clock() - $from, '<', 2, "$name take no longer than they should";
+        my $page;
+        cmp_ok least_cpu_time( 2, sub { $page = block( $texts{$name} ) } ), '<', 2, "$name take no longer than they should";
         ok @{ $page->errors } > 0, '... and are an error';
         cmp_ok length( join '', map { $_->{message} } @{ $page->errors } ), '<', 3_000, '... told in a few words';
     }
 
     for my $field ( '1', '{}', '{ "type": "a", "id": "b" }' ) {
-        my $from   = clock();
-        my $many   = int 100_000 / ( 1 + length $field );
-        my $errors = block( $start . join( ',', ($field) x $many ) . '] }' )->errors;
-        cmp_ok clock() - $from, '<', 5, "$many fields of $field are read in time";
+        my $many = int 100_000 / ( 1 + length $field );
+        my $errors;
+        cmp_ok least_cpu_time( 5, sub { $errors = block( $start . join( ',', ($field) x $many ) . '] }' )->errors } ), '<', 5, "$many fields of $field are read in time";
         cmp_ok length( join '', map { $_->{message} } @$errors ), '<', $many * 500, '... with messages of a few words each';
     }
 };

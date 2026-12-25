@@ -3,8 +3,10 @@
 use 5.42.0;
 use utf8;
 use List::Util qw(any min uniq);
-use Test::More;
 use Time::HiRes qw(clock);
+use Test::More;
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(cpu_time least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
 use Registry::PageFormat::Form;
@@ -15,7 +17,7 @@ binmode $_, ':encoding(UTF-8)'
 # As many characters as a page may have.
 my $FULL = 102_400;
 
-# The seconds that reading and checking a page may take.
+# The CPU seconds that reading and checking a page may take.
 my $SOON = 2;
 
 # What a tree may hold, and the errors a page may get.
@@ -24,7 +26,7 @@ my %IS_TYPE = map { $_ => 1 } qw(
     text code code_block value softbreak linebreak thematic_break form component
 );
 my %IS_CODE = map { $_ => 1 } qw(
-    too_long too_deep html link image value unclosed form field component unsupported
+    too_long too_deep html link image list value unclosed form field component unsupported
     unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field
     unknown_component missing_component option too_many
 );
@@ -95,14 +97,24 @@ sub fill ( $text, $before = '', $after = '' ) {
 # Reads and checks a page, and says whether that was soon enough and told in few words.
 sub soon_ok ( $what, $source ) {
     cmp_ok length $source, '<=', $FULL, "$what fits in a page" if length $source > $FULL;
-    my $from = clock();
-    my ($errors) = read_page($source);
-    my $time = clock() - $from;
-    cmp_ok $time, '<', $SOON, "a page of $what is read in time";
+    my $errors;
+    cmp_ok least_cpu_time( $SOON, sub { ($errors) = read_page($source) } ), '<', $SOON, "a page of $what is read in time";
     cmp_ok length( join '', map { $_->{message} } @$errors ), '<', 50_000, '... and told in few words';
     is wrong_in( $errors, lines_of($source) ), undef, '... each with a line of the page';
     return $errors;
 }
+
+# The tests of time are only worth something if what is slow fails them.
+subtest 'a slow page is not taken for a quick one' => sub {
+    my $tries = 0;
+    my $work  = sub { $tries++; my $until = clock() + 0.1; 1 while clock() < $until };
+    cmp_ok least_cpu_time( 0.05, $work ), '>=', 0.05, 'the best time of what is slow each time is over its limit';
+    is $tries, 3, '... after three tries';
+
+    my $is_later;
+    cmp_ok least_cpu_time( 0.05, sub { $work->() if !$is_later++ } ), '<', 0.05, 'what was slow only once is not';
+    cmp_ok cpu_time( sub { select undef, undef, undef, 0.2 } ), '<', 0.1, 'and time spent waiting is not counted';
+};
 
 subtest 'attacks' => sub {
     my @attacks = (
@@ -218,6 +230,12 @@ subtest 'huge pages' => sub {
         is $errors->[0]{code}, 'too_deep', '... for its depth';
     }
 
+    # Reading definitions asks CommonMark again, which must not make its slowest pages slow.
+    my $used = "[a]\n\n[a]: /b\n\n";
+    soon_ok( 'as many lists as are read, blank lines and a definition', $used . '* - ' x 100 . "\n" x 101_900 );
+    soon_ok( "as many $_ left open as are read and a definition", $used . $_ x 5_000 . '[]()' x 9_000 ) for '![', '<![';
+    soon_ok( 'links to one definition', fill( "[a]\n", '', "\n[a]: /b\n" ) );
+
     # The most that is not refused, and the slowest that a search of many shapes found.
     soon_ok( 'as many lists as are read and blank lines', '* - ' x 100 . "\n" x 102_000 );
     soon_ok( 'as many photos left open as are read',      '![' x 5_000 . '[]()' x 9_900 );
@@ -242,11 +260,12 @@ subtest 'long lines' => sub {
         'min:', 'help:', 'Label',
         '"a"', '"a\\', '[a', '[a b]', '@a', 'a,', 'a', '1', '1,', "'a", '{{', '{{a}}', '\\"', "\x{200b}", "a\x{200b}", 'a=1', "\x{2019}",
     );
-    my $time_of = sub ( $start, $piece, $length ) {
+    my $time_of = sub ( $start, $piece, $length, $limit = undef ) {
         my $line = "$start " . $piece x ( $length / length $piece );
-        my $from = clock();
-        my ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 );
-        return ( clock() - $from, length join '', map { $_->{message} } @$errors );
+        my $errors;
+        my $read = sub { ( undef, $errors ) = Registry::PageFormat::Form->read( name => 'form', rest => $line, text => $line, line => 2 ) };
+        my $time = $limit ? least_cpu_time( $limit, $read ) : cpu_time($read);
+        return ( $time, length join '', map { $_->{message} } @$errors );
     };
 
     my ( $tried, $slowest, @slow, @big ) = ( 0, 0 );
@@ -260,7 +279,7 @@ subtest 'long lines' => sub {
             # A square of less than this is still soon enough for a full page. What
             # seems slow is timed again, in case something else ran beside it.
             next if $time < 0.015 || $time < 9 * ( $time_of->( $start, $piece, 2_500 ) )[0];
-            my $times = $time > 0.5 ? 1 : 5;
+            my $times = $time > 0.5 ? 3 : 5;
             my ( $long, $short ) = map { my $length = $_; min map { ( $time_of->( $start, $piece, $length ) )[0] } 1 .. $times } 10_000, 2_500;
             push @slow, "$shown: $long, and $short for a quarter" if $long > 0.015 && $long > 9 * $short;
             last START if @slow == 2;
@@ -273,7 +292,7 @@ subtest 'long lines' => sub {
     # The same as long as a page may be, once for each piece.
     ( @slow, @big ) = ();
     for my $piece ( map { ( "$_ ", $_ ) } @pieces, 'min', 'min=', 'min="a"', '(min)', '[min]' ) {
-        my ( $time, $size ) = $time_of->( 'number-input x "X"', $piece, 100_000 );
+        my ( $time, $size ) = $time_of->( 'number-input x "X"', $piece, 100_000, $SOON );
         $slowest = $time if $time > $slowest;
         push @slow, shown($piece) . ": $time" if $time > $SOON;
         push @big,  shown($piece) if $size > 3_000;
@@ -422,6 +441,50 @@ subtest 'damaged pages' => sub {
     cmp_ok $told, '>=', 1_000, "$changed of 3,000 differ from the good page, and $told of these give an error";
 };
 
+# What an author typed has to be on the page or on a line with an error. Each word
+# here is typed once, so it can be looked for, and the line it stands on is known.
+subtest 'no word vanishes' => sub {
+    my @marks = (
+        (' ') x 6, ("\n") x 3, ("\n\n") x 3, ("\n[") x 4, (']: ') x 4, "\n> ", "\n- ", "\n1. ", "\n  ", "\n    ", "\n> [", "\n\n[", "]:\n",
+        '[', ']', '(', ')', '"', '*', '**', '_', '`', '# ', ':', '.', '!', '=', '-', '|', '/', '$', '\\', "\\\n", "  \n", "\n===\n", "\n---\n",
+    );
+    srand 1;
+    my ( @lost, @wrong, $checked, $found );
+    for ( 1 .. 6_000 ) {
+        my ( $source, $number ) = ( '', 0 );
+        $source .= rand() < 0.4 ? 'w' . $number++ . 'e' : $marks[ rand @marks ] for 1 .. 5 + rand 40;
+
+        # Half of them name something in brackets that is there in brackets again.
+        my ($name) = $source =~ /\[([^\[\]\n]*[^\[\]\s][^\[\]\n]*)\]:/;
+        $source .= "\n\n[$name] !" if defined $name && rand() < 0.5;
+        my $page   = Registry::PageFormat->parse($source);
+        my $errors = $page->errors;
+        my $shown  = join "\0", texts_in( $page->tree );
+        my @lines  = split /\n/, $source;
+
+        # One that no link uses has none of its words on the page.
+        my %of_definition = map { $_->{line} => 1 } grep { $_->{message} =~ /\A(?:A line that starts|This line is not shown|Links to )/ } @$errors;
+        $found += keys %of_definition;
+        for my $line ( keys %of_definition ) {
+            push @wrong, shown($source) if any { index( $shown, $_ ) >= 0 && 1 == ( () = $source =~ /$_/g ) } $lines[ $line - 1 ] =~ /w[0-9]+e/g;
+        }
+
+        # What else is refused is left out with all its lines, of which only the first has the error.
+        next if @$errors != keys %of_definition;
+        $checked++;
+        my $is_told;    # whether a definition with an error may still run on
+        for my $at ( keys @lines ) {
+            $is_told = $of_definition{ $at + 1 } || $is_told && $lines[$at] =~ /[^ >]/;
+            next if $is_told;
+            push @lost, "$_ in " . shown($source) for grep { index( $shown, $_ ) < 0 } $lines[$at] =~ /w[0-9]+e/g;
+        }
+    }
+    cmp_ok $checked, '>', 4_000, 'many pages of ordinary words and marks are read';
+    cmp_ok $found,   '>', 300,   '... with many definitions that no link uses';
+    is_deeply \@lost,  [], '... and every word is on the page or has an error';
+    is_deeply \@wrong, [], '... nor is an error given for a line that is shown';
+};
+
 subtest 'characters nobody types' => sub {
     my %characters = (
         'NUL'                       => "\0",
@@ -481,6 +544,12 @@ subtest 'thousands of small things' => sub {
         [ 'link definitions',                  fill("[a]: /b\n") ],
         [ 'link definitions that differ',      $numbered->("[a%d]: /b\n") ],
         [ 'link definitions, all used',        $numbered->("[a%d]\n\n[a%d]: /b\n\n") ],
+        [ 'link definitions in quotes',        fill("> [a]: /b\n") ],
+        [ 'link definitions with no link, in lists', fill( '- ' x 99 . "[a]: /b\n\n" ) ],
+        [ 'link definitions shown in a block', fill( "[a]: /b\n", "```\n", "```\n" ) ],
+        [ 'items with a wrong number',         fill( "3. a\n", "1. a\n" ) ],
+        [ 'lists with a wrong number',         fill("1. a\n3. a\n\nb\n\n") ],
+        [ 'link definitions with no address, all used', $numbered->("[a%d]\n\n[a%d]: b\n\n") ],
         [ 'links with no words',               fill('[](/x)') ],
         [ 'empty forms',                       fill("``` form all\n```\n") ],
         [ 'empty forms with unknown ids',      $numbered->("``` form locatoin%d\n```\n") ],
@@ -505,7 +574,10 @@ subtest 'thousands of small things' => sub {
         my ( $what, $source ) = @$case;
         cmp_ok length $source, '>', 99_000, "$what fill a page";
         my $errors = soon_ok( $what, $source );
-        next if $what =~ /^link def/;
+        if ( $what =~ /differ, all used|definitions, all used|a block/ ) {
+            is_deeply [ grep { $_->{code} !~ /^missing/ } @$errors ], [], '... and are right';
+            next;
+        }
         ok +( grep { $_->{code} !~ /^missing/ } @$errors ), '... and are not accepted without a word';
         unlike $_->{message}, qr/a{61}/, '... nor quoted in full' for $what =~ /letters/ ? @$errors : ();
     }

@@ -5,7 +5,7 @@ use 5.42.0;
 package Registry::PageFormat::Form;
 
 use List::Util qw(any first);
-use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key twice);
+use Registry::PageFormat::Kinds qw(%KINDS %IS_REFUSED $REFUSED %TYPES $ID $HIDDEN $SEEN keys_of type_of cut wrong_word wrong_type unknown_key);
 use Registry::PageFormat::Json qw(read_json part_for written_out);
 use Registry::PageFormat::Line;
 use Registry::PageFormat::Nearest;
@@ -13,6 +13,11 @@ use Registry::PageFormat::Slips qw(as_written words_in);
 
 my $MAX_FIELDS  = 100;
 my $MAX_CHOICES = 200;
+
+# Every kind of field, in order. A page may have tens of thousands of words in the
+# place of one, so these are not sorted for each.
+my @KINDS     = sort keys %KINDS;
+my $ANY_KIND  = 'use one of ' . join( ', ', @KINDS ) . '.';
 
 # How many mistakes of one line are told at once, when it holds many unknown keys.
 my $MOST_TOLD = 8;
@@ -63,6 +68,12 @@ my %MESSAGE = (
     alone    => 'A field must stand in a form: write a line such as form contact "Send" above this one.',
     json     => 'A form in JSON needs a block of its own kind: change this line to ``` markdown-ui-widget, with nothing after it.',
 );
+
+# How JSON starts, a character that cannot be seen before it or not. A form block
+# may start so and hold none: with a {{value}}, or with a list of choices.
+my $UNSEEN  = qr/(?:\s|$HIDDEN)*+/;
+my $JSON    = qr/\A$UNSEEN[\{\[]/;
+my $NO_JSON = qr/\A$UNSEEN(?:\{\{|\[$UNSEEN(?!\{))/;
 
 # A line in parts, as Line->read gives them, or undef and a message. This knows
 # two mistakes that Line does not: its message for them would not help.
@@ -262,10 +273,9 @@ my sub check_field ($field) {
     return ( \%known, $cannot ) if $cannot;
 
     if ( !$KINDS{$kind} ) {
-        my @kinds = sort keys %KINDS;
-        my $near  = Registry::PageFormat::Nearest::nearest( $kind, @kinds );
+        my $near = Registry::PageFormat::Nearest::nearest( $kind, @KINDS );
         return ( \%known, wrong_word( $kind, qq(There is no kind of field called "@{[ cut($kind) ]}": )
-                . ( defined $near ? "did you mean $near?" : 'use one of ' . join( ', ', @kinds ) . '.' ) ) );
+                . ( defined $near ? "did you mean $near?" : $ANY_KIND ) ) );
     }
     push @wrong, wrong_word( $id // '', $field->{say}{field_id} ) if ( $id // '' ) !~ $ID;
     return ( \%known, @wrong ) if !$given;
@@ -375,6 +385,9 @@ my sub form_with ( $line, $form_id, $submit, $written, @wrong_opening ) {
     return ( { type => 'form', line => $line, id => $form_id, submit => $submit, fields => \@fields }, \@errors );
 }
 
+# What reading a block gives when a page cannot hold what is in it.
+my sub refused ($line) { return ( undef, [ { line => $line, code => 'unsupported', message => $REFUSED } ] ) }
+
 # A block that Markdown UI's tools would read: a form in the short form, its
 # first line among the lines in the block, or a form in JSON.
 my sub read_theirs ( $rest, $text, $line ) {
@@ -383,7 +396,7 @@ my sub read_theirs ( $rest, $text, $line ) {
     return $refuse->( $MESSAGE{named} ) if $rest =~ $SEEN;
 
     my ( $kind, $say, $read ) = ( '', \%MESSAGE );
-    if ( $text =~ /\A(?:\s|$HIDDEN)*+[\{\[]/ ) {
+    if ( $text =~ $JSON ) {
         my ( $json, $lines, $message ) = read_json($text);
         return $refuse->( $message, $line + $lines ) if !$json;
         return $refuse->( $JSON{list} ) if $json->{is} eq 'list';
@@ -403,7 +416,7 @@ my sub read_theirs ( $rest, $text, $line ) {
             return form_with( $line + $first, $id, $submit, \@fields, @wrong );
         };
     }
-    return ( undef, [ { line => $opening, code => 'unsupported', message => $REFUSED } ] ) if $IS_REFUSED{$kind};
+    return refused($opening) if $IS_REFUSED{$kind};
     return $refuse->( $say->{alone} ) if $KINDS{$kind};
     return $refuse->( wrong_word( $kind, $say->{no_form} ) ) if $kind ne 'form';
     return $read->();
@@ -416,9 +429,13 @@ sub read ( $class, %args ) {
     my ( $name, $rest, $text, $line ) = @args{qw(name rest text line)};
     return read_theirs( $rest, $text, $line ) if $name ne 'form';
 
-    # No line of the short form starts like this, so it is JSON pasted here.
-    return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] )
-        if $text =~ /\A\s*+(?:\{(?!\{)|\[\s*+\{)/;
+    if ( $text =~ $JSON && $text !~ $NO_JSON ) {
+
+        # The block for JSON would refuse a quiz or a chart, so it is not named for one.
+        my ($json) = read_json($text);
+        return refused( $line - 1 ) if $json && $json->{is} eq 'object' && $IS_REFUSED{ text_of( $json->{of}{type} ) };
+        return ( undef, [ { line => $line - 1, code => 'form', message => $MESSAGE{json}, lost => 'form' } ] );
+    }
 
     my ( $id, $submit, @wrong ) = read_opening($rest);
     return form_with( $line - 1, $id, $submit, [ fields_in( $text, $line ) ], @wrong );
