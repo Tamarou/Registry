@@ -211,11 +211,13 @@ subtest 'halted run resumes at halted step' => sub {
 my $watch = Mojo::Pg->new( $test_db->uri )->db;
 
 # The backends waiting on a lock, with who they wait on. Polled, not slept on.
+# A backend counts as blocked a moment before it says on what, so one is not
+# returned until it has.
 sub waiting_until ( $want, $why ) {
     for ( 1 .. 1000 ) {
         my $rows = $watch->query( q{
             SELECT pid, wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
-             WHERE cardinality(pg_blocking_pids(pid)) > 0 ORDER BY pid } )->hashes->to_array;
+             WHERE cardinality(pg_blocking_pids(pid)) > 0 AND wait_event IS NOT NULL ORDER BY pid } )->hashes->to_array;
         return $rows if $want->($rows);
         $watch->query('SELECT pg_sleep(0.01)');
     }
