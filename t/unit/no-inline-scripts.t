@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: No template holds an inline script, which the browser refuses, and no script of ours builds HTML from
+# ABOUTME: No template, a theme's included, holds an inline script, which the browser refuses, and no script of ours builds HTML from
 # ABOUTME: strings or runs text as code. Vendored files under public/js/vendor are not ours and are not scanned.
 
 use 5.42.0;
@@ -18,10 +18,10 @@ my $FORBIDDEN = qr{
 }xi;
 
 subtest 'no template holds an inline script' => sub {
-    my $files = path('templates')->list_tree->grep(qr/\.ep\z/);
-    ok $files->size, 'there are templates to scan';
+    my @files = map { path($_)->list_tree->grep(qr/\.ep\z/)->each } qw(templates themes);
+    ok scalar @files, 'there are templates to scan';
     my @hits;
-    for my $file ( $files->each ) {
+    for my $file (@files) {
         push @hits, map {"$file:$_->{line} $_->{what}"} Registry::InlineScript::find( $file->slurp('UTF-8') );
     }
     is join( "\n", @hits ), '', 'none found';

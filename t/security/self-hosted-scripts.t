@@ -1,5 +1,5 @@
 # ABOUTME: Pins htmx and chart.js to self-hosted copies under public/js/vendor/.
-# ABOUTME: No template may load them from a CDN, and the script policy allows neither a CDN nor an inline script.
+# ABOUTME: No template, a theme's included, may load them from a CDN, and the script policy allows neither a CDN nor an inline script.
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
@@ -22,7 +22,7 @@ my %recorded = map { /^\|\s*(\S+\.js)\s*\|\s*\S+\s*\|\s*(\d+\.\d+\.\d+)\s*\|/ ? 
 
 subtest 'no template loads code from unpkg or jsdelivr' => sub {
     my @hits;
-    for my $file ( path('templates')->list_tree->grep(qr/\.ep$/)->each ) {
+    for my $file ( map { path($_)->list_tree->grep(qr/\.ep\z/)->each } qw(templates themes) ) {
         my $n = 0;
         for my $line ( split /\n/, $file->slurp('UTF-8') ) {
             $n++;
