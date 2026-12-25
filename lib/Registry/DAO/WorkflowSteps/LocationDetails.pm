@@ -13,33 +13,36 @@ use Registry::DAO::Location;
 my @PLACE_PARTS   = qw(street_address city state postal_code country);
 my @ADDRESS_PARTS = ( @PLACE_PARTS, 'unit' );
 
+# The largest number locations.capacity, an integer, holds.
+my $MAX_CAPACITY = 2_147_483_647;
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
     return { stay => 1 } unless exists $form_data->{name};
 
-    my @errors;
-    push @errors, 'Location name is required'
-        unless defined $form_data->{name} && length $form_data->{name};
+    my $capacity = trim( $form_data->{capacity} // '' );
 
-    if (defined $form_data->{capacity} && length $form_data->{capacity}) {
-        unless ($form_data->{capacity} =~ /\A\d+\z/ && $form_data->{capacity} + 0 >= 1) {
-            push @errors, 'Capacity must be a positive integer';
-        }
-    }
-
-    push @errors, 'Choose the time zone this location is in'
+    # [ field, what is wrong with it ], in the order of the form's list of errors.
+    my @wrong;
+    push @wrong, [ name => 'Location name is required' ]
+        unless length trim( $form_data->{name} // '' );
+    push @wrong, [ capacity => 'Capacity must be a positive integer' ]
+        if length $capacity
+        && !( $capacity =~ /\A[0-9]+\z/ && $capacity >= 1 && $capacity <= $MAX_CAPACITY );
+    push @wrong, [ time_zone => 'Choose the time zone this location is in' ]
         unless grep { $_ eq ( $form_data->{time_zone} // '' ) } Registry::DAO::Location->time_zones($db)->@*;
 
-    return { errors => \@errors } if @errors;
+    return { errors => [ map { $_->[1] } @wrong ], field_errors => { map { @$_ } @wrong } } if @wrong;
 
     my %pending = (
         name         => $form_data->{name},
         address_info => $self->_address($db, $form_data, $run),
         time_zone    => $form_data->{time_zone},
     );
-    $pending{capacity} = $form_data->{capacity} + 0
-        if defined $form_data->{capacity} && length $form_data->{capacity};
+    # Sent blank, it clears the stored capacity; not sent, it leaves it alone.
+    $pending{capacity} = length $capacity ? $capacity + 0 : undef
+        if exists $form_data->{capacity};
 
     $run->update_data($db, { location_pending => \%pending });
 

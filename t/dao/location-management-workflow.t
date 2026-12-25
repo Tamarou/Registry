@@ -442,4 +442,74 @@ subtest 'a location with no address' => sub {
     is_deeply \@warnings, [], 'no warnings';
 };
 
+subtest 'a cleared capacity is cleared' => sub {
+    is saved(stored_location(capacity => 25), capacity => '')->capacity, undef, 'sent blank';
+    is saved(stored_location(capacity => 25), capacity => ' ')->capacity, undef, 'sent as a space';
+    is saved(stored_location(capacity => 25))->capacity, 25, 'not sent';
+    is saved(stored_location(capacity => 25), capacity => '40')->capacity, 40, 'a new number';
+    is saved(stored_location(capacity => 25), capacity => '40 ')->capacity, 40, 'a new number and a space';
+    is saved(stored_location(), capacity => '')->capacity, undef, 'blank where none was';
+};
+
+my %SENTENCE = (
+    name      => 'Location name is required',
+    capacity  => 'Capacity must be a positive integer',
+    time_zone => 'Choose the time zone this location is in',
+);
+
+# Answers the details step with %sent, which it must refuse for @fields, in that order.
+sub refused_for ($what, $fields, %sent) {
+    my $run    = run_editing(undef);
+    my $result = answer_details($run, %sent);
+    is_deeply $result->{field_errors}, { %SENTENCE{@$fields} }, "$what: the error is beside its field";
+    is_deeply $result->{errors}, [ @SENTENCE{@$fields} ], "$what: and in the list";
+    ok !exists $run->data->{location_pending}, "$what: nothing is pending";
+}
+
+subtest 'each error names its field' => sub {
+    refused_for('a blank name', ['name'], name => '');
+    refused_for('a name of spaces', ['name'], name => '  ');
+    refused_for("capacity '$_'", ['capacity'], capacity => $_)
+        for '0', '-5', '12.5', '1e2', '1,000', 'about 20';
+    refused_for('capacity in full-width digits', ['capacity'], capacity => "\x{ff12}\x{ff10}");
+    refused_for('capacity in Arabic digits', ['capacity'], capacity => "\x{662}\x{660}");
+    refused_for('no time zone', ['time_zone'], time_zone => '');
+    refused_for('a time zone in small letters', ['time_zone'], time_zone => 'america/new_york');
+    refused_for('all three', [qw(name capacity time_zone)],
+        name => '', capacity => 'about 20', time_zone => 'new york');
+};
+
+subtest 'a capacity too large to store' => sub {
+    refused_for('a phone number', ['capacity'], capacity => '99999999999');
+    refused_for('one more than fits', ['capacity'], capacity => '2147483648');
+    refused_for('a very long number', ['capacity'], capacity => '9' x 100_000);
+    is saved(stored_location(), capacity => '2147483647')->capacity, 2147483647, 'the largest that fits is stored';
+};
+
+subtest 'going back and changing it again' => sub {
+    my %address = ( %PLACE, coordinates => $COORDINATES );
+    my %old     = ( %PLACE, capacity => '20' );
+    my %new     = ( %PLACE, street_address => '7 Lake St', capacity => '' );
+
+    my $answer_twice = sub ($first, $second) {
+        my $location = stored_location(address_info => {%address}, capacity => 25);
+        my $run      = run_editing($location);
+        answer_details($run, name => $location->name, %$_) for $first, $second;
+        my $pending = $run->data->{location_pending};
+        answer_contact($run);
+        return $pending, Registry::DAO::Location->find($db, { id => $location->id });
+    };
+
+    my ($pending, $saved) = $answer_twice->(\%new, \%old);
+    is_deeply $pending->{address_info}, \%address, 'the old street again: only that answer is in the run';
+    is_deeply $saved->address_info, \%address, 'its coordinates are kept';
+    is $saved->capacity, 20, 'and the capacity is the last one';
+
+    my %moved = ( %PLACE, street_address => '7 Lake St' );
+    ($pending, $saved) = $answer_twice->(\%old, \%new);
+    is_deeply $pending->{address_info}, \%moved, 'a new street last: only that answer is in the run';
+    is_deeply $saved->address_info, \%moved, 'the coordinates are dropped';
+    is $saved->capacity, undef, 'and the capacity is cleared';
+};
+
 done_testing();
