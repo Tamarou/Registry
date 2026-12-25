@@ -22,6 +22,9 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
 
     sub table { 'locations' }
 
+    # What a person is told when name_taken, below, says so.
+    use constant NAME_TAKEN => 'Another location has this name. Give this one its own.';
+
     # The IANA zone names locations.time_zone is checked against, in order.
     sub time_zones ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -43,9 +46,24 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
 
     sub create ( $class, $db, $data ) {
         _wrap_json_fields($data);
-        $data->{slug} //= lc( $data->{name} =~ s/\s+/_/gr );
+        $data->{slug} //= _slug_for( $data->{name} );
         $class->SUPER::create( $db, $data );
     }
+
+    sub _slug_for ($name) { lc( $name =~ s/\s+/_/gr ) }
+
+    # Whether the database would refuse $name because another location has it: for $location, a new name;
+    # without one, a new location. locations.name is unique as typed. A new location also gets a slug from
+    # its name, unique too, so there a difference in capitals or in how many spaces is none.
+    sub name_taken ( $class, $db, $name, $location = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( $class->table, 'id', $location
+            ? { name => $name, id => { '!=' => $location->id } }
+            : [ { name => $name }, { slug => _slug_for($name) } ] )->rows > 0;
+    }
+
+    # Whether $error is the database refusing a location for the same reason.
+    sub is_name_taken_error ( $class, $error ) { $error =~ /"locations_(?:name|slug)_key"/ }
 
     method update ($db, $data) {
         _wrap_json_fields($data);

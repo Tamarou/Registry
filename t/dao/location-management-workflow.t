@@ -456,6 +456,7 @@ my %SENTENCE = (
     capacity  => 'Capacity must be a positive integer',
     time_zone => 'Choose the time zone this location is in',
 );
+my $TAKEN = 'Another location has this name. Give this one its own.';
 
 # Answers the details step with %sent, which it must refuse for @fields, in that order.
 sub refused_for ($what, $fields, %sent) {
@@ -511,6 +512,82 @@ subtest 'going back and changing it again' => sub {
     is_deeply $pending->{address_info}, \%moved, 'a new street last: only that answer is in the run';
     is_deeply $saved->address_info, \%moved, 'the coordinates are dropped';
     is $saved->capacity, undef, 'and the capacity is cleared';
+};
+
+subtest 'a name another location has' => sub {
+    my $has = stored_location(name => 'Lakeside Hall');
+    my $own = stored_location(name => 'Lakeside Barn');
+    my $answer = sub ($location, %sent) {
+        my $run = run_editing($location);
+        return answer_details($run, %sent), $run->data->{location_pending};
+    };
+
+    # [ what is typed, whether a new location may have it, whether one being edited may ]. The name
+    # is unique as typed. So is the slug, made from the name of a new location: in small letters,
+    # with one "_" for each run of spaces.
+    for my $case (
+        [ 'Lakeside Hall',  0, 0 ],
+        [ 'lakeside hall',  0, 1 ],
+        [ 'Lakeside  Hall', 0, 1 ],
+        [ 'Lakeside Hall ', 1, 1 ],
+        [ 'Lakeside Halls', 1, 1 ],
+      )
+    {
+        my ($name, @free) = @$case;
+        for my $location (undef, $own) {
+            my $what = ($location ? 'edited' : 'new') . " '$name'";
+            my ($result, $pending) = $answer->($location, name => $name);
+            if (shift @free) {
+                is $result->{errors}, undef, "$what: accepted";
+                # The database agrees, or this dies.
+                my $tx = $db->begin;
+                $location
+                    ? $location->update($db, { name => $name })
+                    : Registry::DAO::Location->create($db, { name => $name, time_zone => 'America/New_York' });
+            }
+            else {
+                is_deeply $result->{errors}, [$TAKEN], "$what: refused";
+                is_deeply $result->{field_errors}, { name => $TAKEN }, "$what: beside the name";
+                is $pending, undef, "$what: nothing is pending";
+            }
+        }
+    }
+    is saved($own, name => 'Lakeside Barn', capacity => '12')->capacity, 12, 'its own name is kept';
+
+    my ($result) = $answer->(undef, name => 'Lakeside Hall', capacity => '0', time_zone => '');
+    is_deeply $result->{errors}, [ $TAKEN, @SENTENCE{qw(capacity time_zone)} ], 'told with the other errors';
+
+    # Taken after the details were accepted, by the time the contact step saves.
+    my $people = sub { $db->select('users', 'count(*)')->array->[0] };
+    my $n      = 0;
+    for my $location (undef, $own) {
+        # A new location also meets one whose name differs only in capitals, by its slug.
+        for my $taken ('Boat House', $location ? () : 'boat house') {
+            $n++;
+            for my $contact (
+                { contact_mode => 'existing', contact_id => $existing_user->id },
+                { contact_mode => 'new', contact_name => 'Robin', contact_email => "robin$n\@test.local" },
+              )
+            {
+                my $what = ($location ? 'edited' : 'new') . ", '$taken' taken meanwhile, $contact->{contact_mode} contact";
+                my $run  = run_editing($location);
+                is answer_details($run, name => 'Boat House')->{errors}, undef, "$what: the details are accepted";
+                my $other  = stored_location(name => $taken);
+                my $before = $people->();
+
+                my $step   = $workflow->get_step($db, { slug => 'select-contact' });
+                my $result = eval { $run->process($db, $step, $contact) } // { died => $@ };
+                is_deeply $result, { errors => [$TAKEN] }, "$what: refused";
+                is $people->(), $before, "$what: no contact person is created";
+                ok $run->data->{location_pending}, "$what: the answers are still in the run";
+
+                $other->update($db, { name => 'Other ' . $other->id, slug => $other->id });
+                is $run->process($db, $step, $contact)->{errors}, undef, "$what: saved once the name is free";
+                my $saved = Registry::DAO::Location->find($db, { name => 'Boat House' });
+                $saved->update($db, { name => 'Saved ' . $run->id, slug => $run->id });
+            }
+        }
+    }
 };
 
 done_testing();

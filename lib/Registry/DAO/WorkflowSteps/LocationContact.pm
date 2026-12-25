@@ -18,6 +18,10 @@ method process ($db, $form_data, $run = undef) {
     return { errors => ['Missing location details; restart the workflow.'] }
         unless $pending && ref $pending eq 'HASH';
 
+    # A new contact person is kept only if the location is saved.
+    my $raw = $db isa Registry::DAO ? $db->db : $db;
+    my $tx  = $raw->dbh->{AutoCommit} ? $raw->begin : undef;
+
     my ($contact_id, @errors);
 
     if (($form_data->{contact_mode} // '') eq 'existing') {
@@ -38,7 +42,6 @@ method process ($db, $form_data, $run = undef) {
             # Pre-check: if a user already has this email, point Victoria
             # at the existing-user picker instead of hitting the DB
             # unique-constraint error.
-            my $raw = $db isa Registry::DAO ? $db->db : $db;
             my $existing = $raw->query(
                 q{SELECT u.id FROM users u
                   JOIN user_profiles up ON up.user_id = u.id
@@ -92,13 +95,19 @@ method process ($db, $form_data, $run = undef) {
     $data{contact_person_id} = $contact_id;
 
     my $editing_id = $run->data->{editing_location_id};
+    my $existing;
     if ($editing_id) {
-        my $existing = Registry::DAO::Location->find($db, { id => $editing_id });
+        $existing = Registry::DAO::Location->find($db, { id => $editing_id });
         return { errors => ['Location no longer exists'] } unless $existing;
-        $existing->update($db, \%data);
     }
-    else {
-        Registry::DAO::Location->create($db, \%data);
+
+    # The name was free when the details were accepted, and may be taken since.
+    try {
+        $existing ? $existing->update($db, \%data) : Registry::DAO::Location->create($db, \%data);
+    }
+    catch ($e) {
+        die $e unless Registry::DAO::Location->is_name_taken_error($e);
+        return { errors => [ Registry::DAO::Location->NAME_TAKEN ] };
     }
 
     # Clear pending state on success.
@@ -106,6 +115,7 @@ method process ($db, $form_data, $run = undef) {
         location_pending     => undef,
         editing_location_id  => undef,
     });
+    $tx->commit if $tx;
 
     return { next_step => 'complete' };
 }

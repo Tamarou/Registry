@@ -21,12 +21,16 @@ method process ($db, $form_data, $run = undef) {
 
     return { stay => 1 } unless exists $form_data->{name};
 
+    my $location = $self->_editing($db, $run);
+    my $name     = $form_data->{name} // '';
     my $capacity = trim( $form_data->{capacity} // '' );
 
     # [ field, what is wrong with it ], in the order of the form's list of errors.
     my @wrong;
     push @wrong, [ name => 'Location name is required' ]
-        unless length trim( $form_data->{name} // '' );
+        unless length trim($name);
+    push @wrong, [ name => Registry::DAO::Location->NAME_TAKEN ]
+        if !@wrong && Registry::DAO::Location->name_taken( $db, $name, $location );
     push @wrong, [ capacity => 'Capacity must be a positive integer' ]
         if length $capacity
         && !( $capacity =~ /\A[0-9]+\z/ && $capacity >= 1 && $capacity <= $MAX_CAPACITY );
@@ -36,8 +40,8 @@ method process ($db, $form_data, $run = undef) {
     return { errors => [ map { $_->[1] } @wrong ], field_errors => { map { @$_ } @wrong } } if @wrong;
 
     my %pending = (
-        name         => $form_data->{name},
-        address_info => $self->_address($db, $form_data, $run),
+        name         => $name,
+        address_info => $self->_address($form_data, $location),
         time_zone    => $form_data->{time_zone},
     );
     # Sent blank, it clears the stored capacity; not sent, it leaves it alone.
@@ -57,11 +61,10 @@ method _editing ($db, $run) {
 
 # The address to store: the parts that were sent, and what the stored address holds beside the parts
 # this step reads. Its coordinates go when the place changed; a part that was not sent is no change.
-method _address ($db, $form_data, $run) {
-    my $location = $self->_editing($db, $run);
-    my %address  = $location ? $location->address_info->%* : ();
-    my %stored   = map { $_ => trim( $address{$_}   // '' ) } @ADDRESS_PARTS;
-    my %sent     = map { $_ => trim( $form_data->{$_} // '' ) } grep { exists $form_data->{$_} } @ADDRESS_PARTS;
+method _address ($form_data, $location) {
+    my %address = $location ? $location->address_info->%* : ();
+    my %stored  = map { $_ => trim( $address{$_} // '' ) } @ADDRESS_PARTS;
+    my %sent    = map { $_ => trim( $form_data->{$_} // '' ) } grep { exists $form_data->{$_} } @ADDRESS_PARTS;
 
     delete $address{coordinates} if grep { exists $sent{$_} && $sent{$_} ne $stored{$_} } @PLACE_PARTS;
     delete @address{@ADDRESS_PARTS};
