@@ -627,11 +627,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
     # Names that say what is rendered and how, or that this controller gives a page itself. Mojolicious runs
     # an argument named inline as Perl, and self and c are the controller in every template. The last line is
-    # what the application keeps in the stash about the request: current_user says who is asking.
+    # what the application keeps in the stash about the request and the page: current_user says who is asking.
     my %IS_NO_DATA = map { $_ => 1 } qw(
         action app cb controller data extends format handler inline json layout namespace path template text variant
         run step workflow errors_json data_json workflow_progress outcome_definition_id self c
-        current_user tenant request_started
+        current_user tenant request_started title_html refused
     );
 
     # The names by which a step's page data directs this controller.
