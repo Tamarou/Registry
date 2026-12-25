@@ -446,6 +446,13 @@ section[data-component="workflow-content"] select {
   font-family: inherit;
 }
 
+/* A checkbox is no text field: stretched, it would stand in the middle of its line, away from its label */
+section[data-component="workflow-content"] input:where([type="checkbox"]) {
+  width: auto;
+  padding: 0;
+  border-radius: 0;
+}
+
 section[data-component="workflow-content"] textarea {
   border-radius: 1rem;
   min-height: 120px;
@@ -485,6 +492,28 @@ section[data-component="workflow-content"] label {
 .form-group > :is(input, select, textarea):not([type="checkbox"], [type="radio"]) {
   display: block;
   width: 100%;
+}
+
+/* A checkbox that comes before its label stands beside it, with what is said about it under the label */
+.form-group:has(> input[type="checkbox"] + label) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-2);
+  align-items: center;
+}
+
+.form-group > input[type="checkbox"]:has(+ label) {
+  margin: 0;
+}
+
+.form-group > input[type="checkbox"] + label {
+  align-content: center;
+  min-block-size: var(--shell-touch-target);
+  margin-bottom: 0;
+}
+
+.form-group > input[type="checkbox"] ~ :is(small, .form-help) {
+  grid-column: 2;
 }
 
 .form-group > small,
@@ -848,6 +877,11 @@ div[data-component="progress-steps"] {
   padding: var(--space-4);
   border-radius: var(--radius-md);
   margin-bottom: var(--space-6);
+}
+
+/* A list keeps its markers inside the box */
+ul.alert {
+  padding-inline-start: var(--space-8);
 }
 
 .alert-error {
