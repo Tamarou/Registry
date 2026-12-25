@@ -199,7 +199,7 @@ subtest 'what a theme may not hold' => sub {
         [ 'options written in a contract', qr/made\/page\b.*made-note.*options/, { %PAGE_FILE, $NOTE => '' },
             contract_with(q[components => { 'made-note' => { options => {} } }]), with_component() ],
         [ 'a general component the theme does not have', qr/general.*made-nte/, { $NOTE => '' }, general => q{('made-nte')}, with_component() ],
-        [ 'a component class that is not there', qr/MadeForTest::Nowhere/, {}, components => q{('MadeForTest::Nowhere')} ],
+        [ 'a component class that is not there', qr/there is no class MadeForTest::Nowhere/, {}, components => q{('MadeForTest::Nowhere')} ],
         [ 'a class that is no component', qr/Mojo::File\b.*Registry::Theme::Component/, {}, components => q{('Mojo::File')} ],
         [ 'a component without a name', qr/MadeForTest::Faulty::Note\d+.*name/, { $NOTE => '' }, with_component( name => undef ) ],
         [ 'a component no page can name', qr/Made_Note/, { 'components/Made_Note.html.ep' => '' }, with_component( name => q{'Made_Note'} ) ],
@@ -329,6 +329,12 @@ subtest 'two versions do not mix' => sub {
         is $theme->component('made-note')->describe, $of, 'its own component';
         is path( $theme->component_file('made-note') )->slurp, $label, 'and its own file';
     }
+
+    # Other classes, over the same files.
+    my $north = Registry::Theme->version( @{ $themes{'MadeForTest::North 1'} } );
+    my $south = Registry::Theme->version( @{ $themes{'MadeForTest::North 1'} }, namespace => 'MadeForTest::South' );
+    is $_->[0]->contract('made/page')->{title}, $_->[1], "$_->[1] keeps its contract over the same files"
+        for [ $south, 'MadeForTest::South 1' ], [ $north, 'MadeForTest::North 1' ];
 };
 
 subtest 'a page with accents' => sub {
