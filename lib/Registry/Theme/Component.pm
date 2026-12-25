@@ -1,0 +1,40 @@
+# ABOUTME: What every platform web component does: it names itself, says who may see it, and gives its template its data.
+# ABOUTME: Its HTML is themes/<version>/components/<name>.html.ep. Registry::Theme checks each one when it loads a version.
+use 5.42.0;
+use Object::Pad;
+
+class Registry::Theme::Component {
+    use Carp qw(croak);
+
+    # Its name in a page, and a sentence for the editor's list.
+    method name     { croak ref($self) . ' has no name' }
+    method describe { croak ref($self) . ' does not describe itself' }
+
+    # Its options, as a contract takes them (docs/architecture/pages.md). One of
+    # the type record also has of, what it is a record of: location or program-type.
+    method options { return {} }
+
+    # Who may see it: 'everyone', or an arrayref of roles from
+    # @Registry::DAO::User::USER_TYPES. A component that does not say is refused.
+    method roles { return undef }
+
+    # What its template gets in the stash. \%options is the text of each option
+    # that the page gives. \%request holds:
+    #   tenant         the tenant's slug
+    #   person         the signed-in user's hash, or undef
+    #   roles          an arrayref of that person's roles
+    #   run            the workflow run
+    #   step_data      what the step's prepare_template_data returned
+    #   action         the address that a form on this page posts to
+    #   query          a hash of the address's query
+    #   number         this block's number among those of its name
+    #   heading_level  the level its heading has on the page
+    #   errors         { $field_id => $text }
+    #   typed          the refused answers by field, or undef
+    method data ( $db, $options, $request ) { return {} }
+
+    # The path of a script file that Registry serves, such as /js/components/x.js.
+    method script { return undef }
+}
+
+1;

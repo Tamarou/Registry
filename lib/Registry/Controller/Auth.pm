@@ -16,6 +16,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use Registry::Utility::ReturnTo;
     use MIME::Base64 qw(decode_base64url);
     use Digest::SHA qw(hmac_sha256);
+    use Mojo::Util qw(encode);
 
     method login {
         # Where to come back to after signing in: a same-host path or nothing, held
@@ -525,7 +526,9 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # id all the same, fixed per email, so the answer does not say which
         # addresses have a passkey. No authenticator holds it, so it signs
         # nobody in.
-        @cred_ids = ( hmac_sha256( lc $email, $self->app->secrets->[0] ) ) unless @cred_ids;
+        # The fixed word keeps this apart from what else the secret signs, session
+        # cookies among them: the answer is a signature that anyone may ask for.
+        @cred_ids = ( hmac_sha256( encode( 'UTF-8', 'passkey-decoy:' . lc $email ), $self->app->secrets->[0] ) ) unless @cred_ids;
 
         my $wa      = $self->$build_webauthn($db);
         my $options = $wa->generate_authentication_options(
