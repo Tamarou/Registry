@@ -569,6 +569,12 @@ button {
   color: var(--color-text-primary);
 }
 
+/* The name of a set of choices stands out from the choices */
+legend.form-label {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
 .form-label.required::after {
   content: ' *';
   color: var(--color-danger-text);

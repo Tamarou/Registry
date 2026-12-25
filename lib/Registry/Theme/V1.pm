@@ -22,15 +22,15 @@ sub contracts ($class) {
                 },
             },
 
-            # What Registry::DAO::WorkflowSteps::LocationDetails prepares. A new location has no answers, so that
-            # the page's defaults are shown, until its form was accepted once, which takes a name.
+            # What Registry::DAO::WorkflowSteps::LocationDetails prepares. A blank answer of a new location is
+            # none, so that the page's default is shown. The others are what someone typed who comes back.
             data => sub ($step_data) {
-                my @answers     = qw(name time_zone street_address city state postal_code country unit capacity);
-                my $has_answers = $step_data->{editing} || length $step_data->{name};
+                my @answers = grep { $step_data->{editing} || length $step_data->{$_} }
+                    qw(name time_zone street_address city state postal_code country unit capacity);
                 return {
                     values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
                     lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },
-                    fields => { $has_answers ? ( location => { %$step_data{@answers} } ) : () },
+                    fields => { location => { %$step_data{@answers} } },
                 };
             },
         },

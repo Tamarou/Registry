@@ -20,6 +20,7 @@ use Test::Registry::MadeTheme qw( component_class make_theme );
 use Test::Registry::Mojo;
 use Registry::Controller;
 use Registry::DAO::Location;
+use Registry::DAO::ProgramType;
 use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -640,6 +641,13 @@ my sub open_place ($place) {
     return form_of('location-details');
 }
 
+# The details form of this program type, opened in the same way. Its page is still an .ep file.
+my $EP_REFUSAL = 'Default capacity must be a positive integer';
+my sub open_type ($type) {
+    $t->post_ok( '/program-type-management' => form => { action => 'edit', slug => $type->slug } )->status_is(200);
+    return form_of('type-details');
+}
+
 # The answer was the page itself.
 my sub answered_ok ( $address, $what ) {
     $t->status_is( 200, "$what: 200" );
@@ -987,12 +995,13 @@ subtest 'a visitor cannot speak for a step' => sub {
 };
 
 subtest 'an unconverted page still redirects' => sub {
-    use_theme( theme_of( { 'made/other' => "# Other\n" } ) );
     sign_in('platform');
-    my $address = open_place( make_place() );
+    my $address = open_type( Registry::DAO::ProgramType->create( $db, { name => 'Stored Type', config => {} } ) );
+    is $app->build_controller->page_for('program-type-management/type-details'), undef, 'the page is not converted';
     $t->ua->max_redirects(0);
-    $t->post_ok( $address => form => { name => 'Typed', time_zone => 'America/Chicago', capacity => '1e2' } )->status_is(302)->header_is( Location => $address, 'back to the step' );
-    $t->get_ok($address)->status_is(200)->content_like( qr/\Q$CAPACITY\E/, 'which shows the error' )->content_unlike( qr/Typed/, 'and what is stored' );
+    $t->post_ok( $address => form => { name => 'Typed', default_capacity => '1e2' } )->status_is(302)->header_is( Location => $address, 'back to the step' );
+    $t->get_ok($address)->status_is(200)->content_like( qr/\Q$EP_REFUSAL\E/, 'which shows the error' )->content_unlike( qr/Typed/, 'and nothing that was typed' )
+        ->element_exists( 'input[name=name][value="Stored Type"]', 'but what is stored' );
 
     # What Stripe sends someone back with is a GET, and the page of its step is converted.
     make_workflow( 'returned', {}, { two => 'WorkflowSteps::OneTimePayment' } );
@@ -1083,8 +1092,14 @@ subtest 'two tabs on one step' => sub {
 };
 
 subtest 'a refusal shows nothing to someone signed out' => sub {
-    my $other = theme_of( { 'made/other' => "# Other\n" } );
     my $place = make_place( name => 'HELD PLACE' );
+    my $type  = Registry::DAO::ProgramType->create( $db, { name => 'HELD TYPE', config => {} } );
+
+    # A page in Markdown, and one that is still an .ep file: its step, how it is opened, and what is typed.
+    my @pages = (
+        [ 'location-details', sub { open_place($place) }, 'capacity' ],
+        [ 'type-details',     sub { open_type($type) },   'default_capacity' ],
+    );
 
     # What is looked for has letters that no random token of a page has, as those are hex.
     my %gone  = (
@@ -1093,12 +1108,13 @@ subtest 'a refusal shows nothing to someone signed out' => sub {
     );
     for my $what ( sort keys %gone ) {
         my @answers;
-        for my $theme ( $PROBE, $other ) {
-            use_theme($theme);
+        for my $page (@pages) {
+            my ( $step, $open, $field ) = @$page;
             join_tenant( $dao, $user{second}, 'admin' ) if !$db->query( 'SELECT 1 FROM registry.tenant_users WHERE user_id = ?', $user{second}->id )->rows;
             sign_in('second');
-            my $address = open_place($place);
-            my $sent    = $theme == $PROBE ? as_sent('location-details') : answers_in('location-details');
+            my $address = $open->();
+            my $sent    = as_sent($step);
+            is exists $sent->{_page_note}, $step eq 'location-details', "$what: the form of $step " . ( $step eq 'location-details' ? 'has a note' : 'has none' );
             my $token   = $t->tx->res->dom->at('input[name=csrf_token]')->val;
             $gone{$what}->();
             $t->ua->max_redirects(0);
@@ -1108,11 +1124,11 @@ subtest 'a refusal shows nothing to someone signed out' => sub {
                 # With the form's own token, and with one of the session there is now.
                 for my $with ( $token, undef ) {
                     $t->get_ok('/user-creation') if !$with;
-                    $t->post_ok( $address => $headers => form => { %$sent, capacity => 'TYPED SEATS', $with ? ( csrf_token => $with ) : () } );
+                    $t->post_ok( $address => $headers => form => { %$sent, $field => 'TYPED SEATS', $with ? ( csrf_token => $with ) : () } );
                     my $res = $t->tx->res;
                     push @tries, my $try = [ $res->code, $res->headers->location, $res->dom->find('main, h1')->map('all_text')->join('|') . '' ];
                     like $try->[0], qr/\A(?:302|403)\z/, "$what: not answered with a page";
-                    $t->content_unlike( qr/HELD PLACE|TYPED SEATS|location-details|_page_note|\Q$CAPACITY\E/, "$what: nothing of the form or of what is stored" );
+                    $t->content_unlike( qr/HELD PLACE|HELD TYPE|TYPED SEATS|$step|_page_note|\Q$CAPACITY\E|\Q$EP_REFUSAL\E/, "$what: nothing of the form or of what is stored" );
                 }
             }
             $t->ua->max_redirects(5);
@@ -1120,7 +1136,6 @@ subtest 'a refusal shows nothing to someone signed out' => sub {
         }
         is_deeply $answers[0], $answers[1], "$what: the answer is the one an .ep page gives";
     }
-    use_theme($PROBE);
 };
 
 subtest 'a very long answer' => sub {
