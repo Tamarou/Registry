@@ -10,5 +10,5 @@ text-input city "City"
 text-input state "State"
 text-input postal_code "Postal code"
 number-input capacity "Capacity" min=1
-checkbox probe_box "Open to probes"
+checkbox probe_box "Open to probes" default=yes
 ```

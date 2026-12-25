@@ -9,6 +9,8 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Data::Dumper ();
+use List::Util qw(sum0);
+use Mojo::File ();
 use Mojo::JSON qw(from_json);
 use Object::Pad;
 use Test::More;
@@ -22,6 +24,8 @@ use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRun;
+use Registry::FormNote;
 use Registry::Theme;
 use Registry::Theme::Component;
 
@@ -263,12 +267,14 @@ subtest 'the workflow shows the page' => sub {
 
 subtest 'a stored row is not shown' => sub {
     my $content = "<%= die 'ran' %>\n% die 'ran';\nSTORED\n";
-    my %row;
+    my ( %row, %was );
     for my $name (qw( location-management/location-details probe/plain probe-note components/probe-note made/other )) {
         my %of = ( content => $name eq 'made/other' ? 'STORED' : $content );
 
         # A migration stores the first.
-        $dao->create( Template => { name => $name, slug => $name =~ s/\W/-/gr, %of } ) if !$dao->find( Template => { name => $name } );
+        my $was = $dao->find( Template => { name => $name } );
+        $was{$name} = $was->content if $was;
+        $dao->create( Template => { name => $name, slug => $name =~ s/\W/-/gr, %of } ) if !$was;
         $db->update( 'templates', \%of, { name => $name } );
         $row{$name} = $dao->find( Template => { name => $name } );
     }
@@ -285,6 +291,8 @@ subtest 'a stored row is not shown' => sub {
     $Test::PageProbe::Probe::STORED = $row{'made/other'};
     $t->get_ok('/stored-probe')->status_is(200)->content_like( qr/STORED/, 'one whose name has no page is still shown' );
 
+    $db->update( 'templates', { content => $was{$_} }, { name => $_ } ) for keys %was;
+    $app->renderer->warmup;
 };
 
 subtest 'a component asks who is there' => sub {
@@ -424,9 +432,20 @@ subtest 'two tenants, one process' => sub {
     use_theme($PROBE);
 };
 
-# A workflow whose steps say back whatever they are sent, as a step that stores a record's fields does.
-my $steered = Registry::DAO::Workflow->create( $db, { name => 'Steered', slug => 'steered', description => 'Repeats', first_step => 'one', public => 1 } );
-$steered->add_step( $db, { slug => $_, description => $_, class => 'Registry::DAO::WorkflowStep' } ) for qw( one two three );
+# A public workflow of the steps one, two and three. They say back whatever they are sent, as a step that stores a
+# record's fields does. %$needs names, by step, a field that has to be sent, and %$class another class for a step.
+my sub make_workflow ( $slug, $needs = {}, $class = {} ) {
+    my $workflow = Registry::DAO::Workflow->create( $db, { name => "\u$slug", slug => $slug, description => 'Repeats', first_step => 'one', public => 1 } );
+    for my $step (qw( one two three )) {
+        my $needed = $needs->{$step} && $dao->create( OutcomeDefinition => { name => "$slug $step", schema => { fields => [ { id => $needs->{$step}, required => 1 } ] } } );
+        $workflow->add_step( $db, { slug => $step, description => $step, class => 'Registry::DAO::' . ( $class->{$step} // 'WorkflowStep' ),
+            ( $needed ? ( outcome_definition_id => $needed->id ) : () ) } );
+    }
+    return $workflow;
+}
+
+# Its last step stays where it is when it is sent nothing.
+make_workflow( 'steered', { two => 'word' }, { three => 'WorkflowSteps::AccountCheck' } );
 my %STEERED = ( map {
     ( "steered/$_" => {
         text     => "# Page \u$_\n\n{{made.word}}\n\n``` form made \"Send\"\ntext-input word \"Word\"\nselect-multi words [A B] label=\"Words\"\n```\n",
@@ -435,24 +454,30 @@ my %STEERED = ( map {
     } )
 } qw( one two three ) );
 
+# The run that this address is of.
+my sub run_at ($address) {
+    my ($id) = $address =~ m{/([-0-9a-f]{36})/} or return;
+    return $dao->find( WorkflowRun => { id => $id } );
+}
+
 subtest 'the step cannot steer the page' => sub {
     use_theme( theme_of( \%STEERED ) );
     sign_in('visitor');
     my %own = ( title => 'Mine', title_html => 'Mine', description => 'Mine', status => 503, action => '/elsewhere', layout => 'app', extends => 'layouts/app',
         handler => 'ep', template => 'exception', format => 'txt', inline => 'Mine', text => 'Mine', json => 'Mine', data => 'Mine', step_data => 'Mine', step => 'Mine', word => 'Kept' );
 
-    my sub shown_ok ( $what, $step, $word = 'Kept' ) {
+    my sub shown_ok ( $what, $step, $is_answer = 0 ) {
         $t->status_is( 200, "$what: 200" )->content_unlike( qr/Mine|elsewhere/, "$what: nothing of the step's" );
         my $dom = $t->tx->res->dom;
-        is_deeply texts( $dom, 'h1' ), ["Page \u$step"], "$what: its own title";
+        is_deeply texts( $dom, 'h1' ), [ $is_answer ? () : "Page \u$step" ], "$what: its own title" . ( $is_answer ? ', which is on the screen already' : '' );
         like $dom->at('form')->attr('action'), qr{\A/steered/[-0-9a-f]{36}/$step\z}, "$what: its form is sent to the step";
-        is $dom->at('input[name=word]')->val, $word, "$what: with the step's answer";
-        is $dom->find('.errors')->size, 0, "$what: no error is listed";
+        is $dom->at('input[name=word]')->val, 'Kept', "$what: with the step's answer";
         return $dom;
     }
     my sub whole_ok (@what) {
         my ( $what, $step ) = @what;
         my $dom = shown_ok(@what);
+        is $dom->find('.errors')->size, 0, "$what: no error is listed";
         is $dom->at('body')->attr('data-layout'), 'workflow', "$what: its own layout";
         like $dom->at('title')->text, qr/\APage \u$step - /, "$what: its own <title>";
         is $dom->at('header[data-component=workflow-header] p'), undef, "$what: and no description";
@@ -466,15 +491,27 @@ subtest 'the step cannot steer the page' => sub {
     whole_ok( 'at the start', 'two' );
     $t->get_ok("/steered/$id/two");
     whole_ok( 'at a step', 'two' );
-    $t->post_ok( "/steered/$id/two" => form => { stay => 1, ( map { ( "template_data[$_]" => $own{$_} ) } keys %own ), 'template_data[word]' => 'Merged' } );
-    whole_ok( 'after stay', 'two', 'Merged' );
 
     my %htmx = ( 'HX-Request' => 'true' );
-    $t->post_ok( "/steered/$id/two" => \%htmx => form => { errors => 'Mine' } );
-    shown_ok( 'after a refusal over HTMX', 'two' );
+    $t->post_ok( "/steered/$id/two" => \%htmx => form => {} );
+    is_deeply texts( $t->tx->res->dom, '.errors li' ), ['Field is required'], 'a refusal over HTMX: its own errors alone';
+    shown_ok( 'after a refusal over HTMX', 'two', 1 );
     $run->update_data( $db, { errors => undef } );    # which the step would give back, as a refusal
     $t->post_ok( "/steered/$id/two" => \%htmx => form => {%own} );
     shown_ok( 'the next step over HTMX', 'three' );
+    $t->post_ok( "/steered/$id/three" => form => {} );
+    whole_ok( 'after stay', 'three' );
+
+    # This step stays with something to show, which goes over what it prepared and leaves the rest.
+    make_workflow( 'stayed', {}, { two => 'WorkflowSteps::OfferBasics' } );
+    use_theme( theme_of( { 'stayed/two' => { text => "# Stayed\n\n{{made.name}} of {{made.sessions}}\n",
+        contract => q[values => ['made.name', 'made.sessions'], data => sub { my $has = $_[0];
+            return { values => { 'made.name' => $has->{offer_name} // 'nothing', 'made.sessions' => ref $has->{sessions} } } }] } } ) );
+    $t->post_ok('/stayed');
+    my $address = $t->tx->req->url->path->to_string;
+    run_at($address)->update_data( $db, { session_program => { project_id => undef } } );
+    $t->get_ok($address)->status_is(200)->text_is( '#workflow-content p' => 'nothing of ARRAY', 'what a step prepared' );
+    $t->post_ok( $address => form => { offer_name => 'Wheel' } )->status_is(200)->text_is( '#workflow-content p' => 'Wheel of ARRAY', 'with what it gives when it stays' );
     use_theme($PROBE);
 };
 
@@ -555,6 +592,550 @@ subtest 'a broken page does not take the site down' => sub {
     }
     use_theme($PROBE);
     $app->mode($mode);
+};
+
+# The rest is about forms that are refused. Redirects are followed, so an answer that has $t->tx->previous was one.
+$t->reset_session;
+
+# The form shown now that is sent to $step, the one of $number when there are more. What it would send if nothing in
+# it were touched, as a browser does it: a box that is not ticked is not sent. Empty when there is none.
+my sub as_sent ( $step, $number = 0 ) {
+    my $form = $t->tx->res->dom->find(qq{form[action*="/$step"]})->[$number];
+    ok $form, "the form of $step is shown" or return {};
+    my %sent;
+    for my $field ( $form->find('input[name]:not([type=checkbox]):not([type=file]), input[name][checked], textarea[name], select[name]')->each ) {
+        next if $field->attr('name') eq 'csrf_token';
+        push @{ $sent{ $field->attr('name') } }, $field->val // '';
+    }
+    return { map { $_ => $sent{$_}->@* > 1 ? $sent{$_} : $sent{$_}[0] } keys %sent };
+}
+
+# And without the note.
+my sub answers_in (@form) {
+    my $sent = as_sent(@form);
+    delete $sent->{_page_note};
+    return $sent;
+}
+
+# What is said about each field of the forms shown now, by the field's id, and the list of all errors.
+my sub said_beside () {
+    return { map { $_->attr('id') => $t->tx->res->dom->find( join ', ', map {qq([id="$_"].error)} split / /, $_->attr('aria-describedby') // 'none' )->map('text')->join('')->to_string }
+            $t->tx->res->dom->find('[aria-invalid]')->each };
+}
+my sub listed () { return texts( $t->tx->res->dom, '.errors li' ) }
+
+my sub step_of ($address) { return run_at($address)->next_step($db)->slug }
+
+my %HTMX     = ( 'HX-Request' => 'true' );
+my $CAPACITY = 'Capacity must be a positive integer';
+my $places   = 0;
+my sub make_place (%has) {
+    return Registry::DAO::Location->create( $db, { name => 'Place ' . ++$places, capacity => 12, time_zone => 'America/Chicago',
+        address_info => { street_address => '1 Quay', city => 'Tampa', state => 'FL', postal_code => '33601' }, %has } );
+}
+
+# The details form of this place, opened in a new run by whoever is signed in.
+my sub open_place ($place) {
+    $t->post_ok( '/location-management' => form => { action => 'edit', id => $place->id } )->status_is(200);
+    return form_of('location-details');
+}
+
+# The answer was the page itself.
+my sub answered_ok ( $address, $what ) {
+    $t->status_is( 200, "$what: 200" );
+    is $t->tx->previous, undef, "$what: no redirect";
+    is $t->tx->req->url->path, $address, "$what: at the same address";
+    return $t->tx->res->dom;
+}
+
+subtest 'a refused form comes back as typed' => sub {
+    sign_in('platform');
+    for my $case ( [ 'without HTMX' => {} ], [ 'with HTMX' => \%HTMX ], [ 'boosted' => { %HTMX, 'HX-Boosted' => 'true' } ] ) {
+        my ( $what, $headers ) = @$case;
+        my $place   = make_place();
+        my $address = open_place($place);
+        ok as_sent('location-details')->{probe_box}, "$what: the box was ticked";
+
+        my %typed = ( name => 'New "name" & <b>', time_zone => 'America/Denver', street_address => '2 Quay', city => '', state => 'FL', postal_code => '33601', capacity => '1e2' );
+        $t->post_ok( $address => $headers => form => { %typed, _page_note => as_sent('location-details')->{_page_note} } );
+        my $dom = answered_ok( $address, $what );
+        is_deeply answers_in('location-details'), \%typed, "$what: each field holds what was typed, and the box is not ticked";
+        is_deeply said_beside(), { 'location.capacity' => $CAPACITY }, "$what: the error is beside its field";
+        is_deeply listed(), [$CAPACITY], "$what: and in the list";
+        is $dom->find('input[name=_page_note]')->size, 1, "$what: with a note";
+
+        my $is_fragment = $what eq 'with HTMX';
+        is_deeply texts( $dom, 'h1, h2' ), [ $is_fragment ? () : 'Edit Location' ], "$what: " . ( $is_fragment ? 'no heading' : 'one heading' );
+        is $dom->find('html > body main')->size, $is_fragment ? 0 : 1, "$what: " . ( $is_fragment ? 'no shell' : 'the shell' );
+        is $dom->find('workflow-progress')->size, $is_fragment ? 0 : 1, "$what: " . ( $is_fragment ? 'nor its progress' : 'with the progress of the run' );
+
+        my $stored = Registry::DAO::Location->find( $db, { id => $place->id } );
+        is_deeply [ $stored->name, $stored->capacity, $stored->time_zone, $stored->address_info ], [ $place->name, 12, 'America/Chicago', $place->address_info ],
+            "$what: the stored location is unchanged";
+        is run_at($address)->data->{location_pending}, undef, "$what: and nothing is pending";
+    }
+};
+
+subtest 'refused twice' => sub {
+    sign_in('platform');
+    for my $case ( [ 'without HTMX' => {} ], [ 'with HTMX' => \%HTMX ] ) {
+        my ( $what, $headers ) = @$case;
+        my $place   = make_place();
+        my $address = open_place($place);
+        my $sent    = as_sent('location-details');
+        delete $sent->{probe_box};
+        my $name = "Twice $places";
+        $sent->@{qw( name city capacity )} = ( $name, '', '1e2' );
+        $t->post_ok( $address => $headers => form => $sent );
+        answered_ok( $address, "$what, once" );
+        my $first = as_sent('location-details');
+
+        # Only what the answer holds is sent from here on.
+        $t->post_ok( $address => $headers => form => {%$first} );
+        answered_ok( $address, "$what, twice" );
+        is_deeply answers_in('location-details'), { $sent->%{ grep { $_ ne '_page_note' && $_ ne 'csrf_token' } keys %$sent } }, "$what: all of it is there the second time";
+        is_deeply listed(), [$CAPACITY], "$what: with the error once";
+
+        $t->post_ok( $address => $headers => form => { as_sent('location-details')->%*, capacity => 30 } )->status_is(200);
+        form_of('select-contact');
+        is_deeply [ run_at($address)->data->{location_pending}->@{qw( name capacity address_info )} ],
+            [ $name, 30, { street_address => '1 Quay', state => 'FL', postal_code => '33601' } ], "$what: corrected, it goes through with all that was typed";
+    }
+};
+
+subtest 'answers come back as typed' => sub {
+    make_workflow( 'typed', {}, { two => 'WorkflowSteps::ProgramTypeDetails' } );
+    my @lines = qw( name street city );
+    use_theme( theme_of( { 'typed/two' => {
+        text     => "# Typed\n\n``` form made \"Send\"\n" . join( '', map {"text-input $_ \"\u$_\" default=Default\n"} @lines )
+            . "textarea description \"Description\"\nselect-multi words [A B C] label=\"Words\" default=[A]\ntext-input default_capacity \"Capacity\"\ncheckbox agree \"Agree\" default=yes\n```\n",
+        contract => 'forms => { made => { fields => { ' . join( ', ', map {"$_ => {}"} @lines, qw( description words default_capacity agree ) ) . ' } } }',
+    } } ) );
+    my $seed = $ENV{PAGES_TEST_SEED} // 4235;
+    srand $seed;
+    my @pieces = ( ' ', '  ', '"', q{'}, '<', '>', '&', '&amp;', '&#39;', '&lt;b&gt;', '{{tenant.name}}', '<%= 1 %>', '% x', '</textarea>', '<script>alert(1)</script>', '\\', '`',
+        "\x{e9}", "e\x{301}", "\x{df}", "\x{4e2d}\x{6587}", "\x{1f3fa}", "\x{a0}", "\x{202e}", "\x{200b}", '%20', '+', '=', ';', '0', 'a', 'Quay', '$1', '@x', '#' );
+    my $text = sub (@more) { return join '', map { ( @pieces, @more )[ rand @pieces + @more ] } 1 .. rand 9 };
+    $t->reset_session;
+    $t->post_ok('/typed')->status_is(200);
+    my $address = form_of('two');
+
+    my ( @wrong, %seen );
+    for my $number ( 1 .. 200 ) {
+        my %typed = ( ( map { $_ => $text->() } @lines ), description => $text->( ("\r\n") x 9 ), default_capacity => '1e2', words => [ grep { rand > 0.5 } qw( A B C ) ], agree => [ rand > 0.5 ? 1 : () ] );
+        my $all   = join '|', '', @typed{ @lines, 'description' }, '';
+        $seen{$_}++ for grep { $all =~ $_ } ( qr/\| | \|/, qr/[^\x00-\x7f]/, qr/\{\{/, qr/["<&]/, qr/\|\r\n/ ), map { @$_ ? () : qr// } $typed{agree};
+
+        my $before = $t->tx->res->dom;
+        my $tx     = $t->ua->post( $address => form => { %typed, map { $_ => $before->at("input[name=$_]")->val } qw( csrf_token _page_note ) } );
+        $t->tx($tx);
+        my $dom   = $tx->res->dom;
+        my %shown = map { $_->attr('name') => $_->val } $dom->find('.form-group input:not([type=checkbox])')->each;
+        $shown{$_} = $dom->find(".form-group input[name=$_][checked]")->map('val')->to_array for qw( words agree );
+
+        # A browser drops the first line break in a <textarea>.
+        $shown{description} = $dom->at('textarea')->val =~ s/\A\n//r if $dom->at('textarea');
+        push @wrong, [ \%typed, \%shown ] if $tx->res->code != 200 || $tx->previous || !eq_hash( \%typed, \%shown ) || $dom->find('.errors li')->size != 1 + !length $typed{name};
+    }
+    is_deeply $wrong[0], undef, "200 forms read back exactly (seed $seed)";
+    is scalar( grep { $_ >= 10 } values %seen ), 6, 'among them spaces at an end, characters outside ASCII, values, marks, a line break at the start and a box that is not ticked';
+    use_theme($PROBE);
+};
+
+# A theme whose pages of the workflow $slug hold these forms, and $besides. They stand in a list, where a page may
+# have them too.
+my sub forms_theme ( $slug, $forms, $besides = '' ) {
+    my $blocks = join "\n\n", ( map {qq(``` form $_ "Send $_"\ntext-input word "Word"\nselect-multi words [A B] label="Words" default=[A]\ncheckbox agree "Agree" default=yes\nfile-input photo "Photo"\n```)} @$forms ), $besides || ();
+    my $answers = join ', ', map {"$_ => { %answers }"} @$forms;
+    return theme_of(
+        { map { ( "$slug/$_" => { text => "# Page \u$_\n\n- One\n\n" . ( $blocks =~ s/^/  /gmr ) . "\n",
+            contract => "forms => { " . join( ', ', map {"$_ => { fields => { word => {}, words => {}, agree => {}, photo => {} } }"} @$forms ) . " }, components => { 'probe-answer' => {} },
+                data => sub { my \$has = \$_[0]; my %answers = map { \$_ => \$has->{\$_} } grep { exists \$has->{\$_} } qw(word words); return { fields => { $answers } } }" } ) } qw( one two three ) },
+        components => q{'Test::Registry::Theme::V1::ProbeAnswer'},
+        files      => { 'components/probe-answer.html.ep' => Mojo::File->new('t/fixtures/themes/1/components/probe-answer.html.ep')->slurp },
+    );
+}
+
+# A new run of $slug at its second step, which holds these answers already: the address of the step.
+my sub at_two ( $slug, %stored ) {
+    $t->reset_session;
+    $t->get_ok("/$slug")->status_is(200);
+    my $address = form_of('two');
+    run_at($address)->update_data( $db, \%stored ) if %stored;
+    $t->get_ok($address)->status_is(200);
+    return $address;
+}
+
+subtest 'which form was sent' => sub {
+    make_workflow( 'paired', { two => 'agree' } );
+    my @secrets = $app->secrets->@*;
+    my %stored  = ( word => 'stored', words => ['B'] );
+    my $needed  = 'Field is required';
+
+    my sub note ( $address, %other ) {
+        my $secret = delete $other{secret} // $secrets[0];
+        my %note   = ( run => run_at($address)->id, page => 'paired/two', form => 'first', fields => [qw( word words agree photo )], version => 1, revision => undef, %other );
+        return Registry::FormNote->seal( $secret, \%note );
+    }
+
+    use_theme( forms_theme( 'paired', [qw( first second )] ) );
+    my $address = at_two( 'paired', %stored );
+    my @form    = map { as_sent( 'two', $_ ) } 0, 1;
+    isnt $form[0]{_page_note}, $form[1]{_page_note}, 'each form has its own note';
+    is_deeply [ map { Registry::FormNote->open( $secrets[0], $_->{_page_note} ) } @form ],
+        [ map { { run => run_at($address)->id, page => 'paired/two', form => $_, fields => [qw( word words agree photo )], version => 1, revision => undef } } qw( first second ) ],
+        'which says what form it is, and where';
+
+    my $untouched = { word => 'stored', words => 'B', agree => 1 };
+    for my $sent ( 0, 1 ) {
+        my ( $id, $other ) = ( qw( first second ) )[ $sent, 1 - $sent ];
+        $t->post_ok( $address => form => { word => 'typed', _page_note => $form[$sent]{_page_note} } );
+        answered_ok( $address, $id );
+        is_deeply answers_in( 'two', $sent ), { word => 'typed' }, "$id: what was typed is in it, and what was not sent is blank";
+        is_deeply answers_in( 'two', 1 - $sent ), $untouched, "$id: the form $other keeps its own answers";
+        is_deeply said_beside(), { "$id.agree" => $needed }, "$id: and has no error";
+        is_deeply listed(), [$needed], "$id: the list is there once";
+        is_deeply $t->tx->res->dom->find('.form-help')->map( attr => 'id' )->to_array, ["$id.photo.again"], "$id: and only here a file has to be chosen again";
+    }
+
+    my $elsewhere = at_two('paired');
+    $address = at_two( 'paired', %stored );
+    my $good = note($address);
+    my %bad  = (
+        'no note'                 => [],
+        'a note of another run'   => [ _page_note => note($elsewhere) ],
+        'a note of another page'  => [ _page_note => note( $address, page => 'paired/one' ) ],
+        'a note of another form'  => [ _page_note => note( $address, form => 'third' ) ],
+        'a changed note'          => [ _page_note => $good =~ s/(.)\z/$1 eq 'a' ? 'b' : 'a'/er ],
+        'a note sent twice'       => [ _page_note => [ $good, $good ] ],
+        'an earlier secret'       => [ _page_note => note( $address, secret => 'the secret before' ) ],
+        'a note in brackets'      => [ '_page_note[0]' => $good ],
+        'a long word'             => [ _page_note => 'x' x 100_000 ],
+        'no letters'              => [ _page_note => "\x{202e}.\n" ],
+        'an empty note'           => [ _page_note => '' ],
+    );
+    $app->secrets( [ @secrets, 'the secret before' ] );
+    for my $what ( sort keys %bad ) {
+        $t->post_ok( $address => form => { word => 'typed', $bad{$what}->@* } );
+        answered_ok( $address, $what );
+        is_deeply [ map { answers_in( 'two', $_ ) } 0, 1 ], [ $untouched, $untouched ], "$what: nobody can say which form it was";
+        is_deeply said_beside(), {}, "$what: so no field has the error";
+        is_deeply listed(), [$needed], "$what: and the list does";
+    }
+
+    # With one form there is no doubt.
+    use_theme( forms_theme( 'paired', ['first'] ) );
+    for my $what ( sort keys %bad ) {
+        $t->post_ok( $address => form => { word => 'typed', $bad{$what}->@* } );
+        answered_ok( $address, "$what, one form" );
+        is_deeply answers_in('two'), { word => 'typed', words => 'B' }, "$what, one form: what was typed is put over its answers, and a default does not tick a box";
+        is_deeply said_beside(), { 'first.agree' => $needed }, "$what, one form: with the error";
+    }
+    for my $case ( [ 'a name sent twice' => { word => [ 'typed', 'last' ] }, 'last' ], [ 'a name in brackets' => { 'word[a]' => 'typed' }, '' ] ) {
+        my ( $what, $sent, $word ) = @$case;
+        for my $note ( [], [ _page_note => $good ] ) {
+            $t->post_ok( $address => form => { %$sent, @$note } );
+            answered_ok( $address, $what );
+            is answers_in('two')->{word}, $word, "$what is the text it is in the run";
+        }
+    }
+    $app->secrets( \@secrets );
+    use_theme($PROBE);
+};
+
+subtest 'a refused form in a component' => sub {
+    make_workflow( 'asked', { two => 'sure' } );
+    my $needed = 'Field is required';
+    my $odd    = q{<b>"typed"</b> {{tenant.name}}};
+
+    my sub component_ok ( $what, $answer, @errors ) {
+        my $dom = $t->tx->res->dom;
+        is_deeply listed(), [$needed], "$what: the list is shown once";
+        is $dom->at('probe-answer input[name=answer]')->val, $answer, "$what: what was typed in the component";
+        is $dom->find('probe-answer input[checked]')->size, 0, "$what: its box, left blank";
+        is_deeply texts( $dom, 'probe-answer .error' ), \@errors, "$what: its errors";
+    }
+    for my $case ( [ 'alone' => [] ], [ 'beside a form' => ['first'] ], [ 'beside two' => [qw( first second )] ] ) {
+        my ( $what, $forms ) = @$case;
+        use_theme( forms_theme( 'asked', $forms, "``` probe-answer\n```" ) );
+        my $address = at_two( 'asked', word => 'stored' );
+        $t->post_ok( $address => form => { answer => $odd } );
+        answered_ok( $address, $what );
+        component_ok( $what, $odd, $needed );
+        my %own = map { $_->{word} => $_->{agree} } map { answers_in( 'two', $_ ) } 0 .. $#$forms;
+        is_deeply \%own, { @$forms ? ( stored => 1 ) : () }, "$what: the page's own forms are as they were";
+        next if !@$forms;
+
+        $t->post_ok( $address => form => { word => 'typed', _page_note => as_sent('two')->{_page_note} } );
+        answered_ok( $address, "$what, which was sent" );
+        component_ok( "$what, which was sent", '' );
+        is answers_in('two')->{word}, 'typed', "$what, which was sent: has its answer";
+    }
+
+    # What a component is given of the form is what the person sent, and nothing that Registry put in it.
+    use_theme( theme_of(
+        { map { ( "asked/$_" => { text => "# Page\n\n``` shows-all\n```\n", contract => q[components => { 'shows-all' => {} }] } ) } qw( one two three ) },
+        components => q{'Test::PageProbe::ShowsAll'},
+        files      => { 'components/shows-all.html.ep' => '<pre><%= Mojo::JSON::to_json( { map { $_ => $seen->{$_} } qw( typed errors ) } ) %></pre>' },
+    ) );
+    $t->reset_session;
+    $t->post_ok('/asked')->status_is(200);
+    my $address = $t->tx->req->url->path->to_string;
+    $t->post_ok( $address => form => { answer => [ $odd, 'last' ], other => '', _page_note => 'x' } )->status_is(200);
+    is_deeply from_json( $t->tx->res->dom->at('shows-all pre')->text ), { typed => { answer => [ $odd, 'last' ], other => '' }, errors => { sure => $needed } }, 'all that was typed, without the CSRF token and the note';
+    use_theme($PROBE);
+};
+
+subtest 'an earlier page sent again and refused' => sub {
+    sign_in('platform');
+    for my $case ( [ 'without HTMX' => {} ], [ 'with HTMX' => \%HTMX ] ) {
+        my ( $what, $headers ) = @$case;
+        my $address = open_place( make_place() );
+        my $name    = "Again $places";
+        $t->post_ok( $address => form => { as_sent('location-details')->%*, name => $name, capacity => 20 } )->status_is(200);
+        is step_of($address), 'select-contact', "$what: at the contact step";
+        my $pending = run_at($address)->data->{location_pending};
+
+        $t->get_ok($address)->status_is(200);
+        my $sent = as_sent('location-details');
+        is $sent->{capacity}, 20, "$what: back at the location, with what was sent";
+        $t->post_ok( $address => $headers => form => { %$sent, name => "$name <again>", city => '', capacity => '1e2' } );
+        answered_ok( $address, $what );
+        is_deeply answers_in('location-details'), { ( map { $_ => $sent->{$_} } qw( time_zone street_address state postal_code probe_box ) ), name => "$name <again>", city => '', capacity => '1e2' },
+            "$what: as typed";
+        is_deeply said_beside(), { 'location.capacity' => $CAPACITY }, "$what: the error beside its field";
+        is_deeply listed(), [$CAPACITY], "$what: and in the list";
+        is step_of($address), 'select-contact', "$what: the run is still at the contact step";
+        is_deeply run_at($address)->data->{location_pending}, $pending, "$what: with what it had";
+
+        $t->post_ok( $address => $headers => form => { as_sent('location-details')->%*, capacity => 25 } )->status_is(200);
+        form_of('select-contact');
+        is step_of($address), 'select-contact', "$what: sent right, on to the contact step";
+        is_deeply [ run_at($address)->data->{location_pending}->@{qw( name capacity )} ], [ "$name <again>", 25 ], "$what: with what is new";
+        is_deeply [ grep {/_page_note|field_errors/} keys run_at($address)->data->%* ], [], "$what: and neither the note nor the errors";
+    }
+};
+
+subtest 'what a step may return' => sub {
+    my @fields = qw( name description capacity agree );
+    my $page   = "# Page\n\n``` form made \"Send\"\n" . join( '', map {"text-input $_ \"\u$_\"\n"} @fields ) . "```\n";
+    my $form   = { text => $page, contract => 'forms => { made => { fields => { ' . join( ', ', map {"$_ => {}"} @fields ) . ' } } }' };
+    my %case   = (
+        'errors-alone' => [ 'WorkflowSteps::CurriculumDetails', { name => 'Clay' }, { description => 'Wheel' }, {}, 'Program description is required' ],
+        'field-errors' => [ 'WorkflowSteps::LocationDetails', { name => 'Of a step', capacity => 'x' }, undef,
+            { capacity => $CAPACITY, time_zone => 'Choose the time zone this location is in' }, $CAPACITY, 'Choose the time zone this location is in' ],
+        'the-base'     => [ 'WorkflowStep', { name => 'Clay' }, { agree => 1 }, { agree => 'Field is required' }, 'Field is required' ],
+        'stay-errors'  => [ 'WorkflowSteps::RecordEntitlementUse', { name => 'Clay' }, undef, {}, 'Choose a booking and an occurrence to mark' ],
+    );
+    use_theme( theme_of( { map { my $slug = $_; map { ( "$slug/$_" => $form ) } qw( one two three ) } keys %case } ) );
+    for my $slug ( sort keys %case ) {
+        my ( $class, $typed, $right, $beside, @errors ) = $case{$slug}->@*;
+        make_workflow( $slug, { $class eq 'WorkflowStep' ? ( two => 'agree' ) : () }, { two => $class } );
+        my $address = at_two($slug);
+        my $before  = run_at($address)->data;
+        $t->post_ok( $address => form => { as_sent('two')->%{'_page_note'}, %$typed } );
+        answered_ok( $address, $slug );
+        is_deeply listed(), \@errors, "$slug: the list";
+        my %shown = map { ( "made.$_" => $beside->{$_} ) } grep { my $id = $_; grep { $_ eq $id } @fields } keys %$beside;
+        is_deeply said_beside(), \%shown, "$slug: beside the fields";
+        is_deeply answers_in('two'), { ( map { $_ => '' } @fields ), %$typed }, "$slug: as typed";
+        is_deeply run_at($address)->data, $before, "$slug: the run's data is as it was";
+        next if !$right;
+
+        $t->post_ok( $address => form => { as_sent('two')->%*, %$right } )->status_is(200);
+        is step_of($address), 'three', "$slug: and then accepted";
+        is_deeply [ grep {/errors|_page_note/} keys run_at($address)->data->%* ], [], "$slug: with neither the note nor errors in the run's data";
+    }
+
+    # What the step gave for each field is not kept either when it gives it with something to keep.
+    my $run = run_at( at_two('the-base') );
+    my $gave = $run->process( $db, $run->next_step($db), { agree => 1, field_errors => { agree => 'No' } } );
+    is_deeply [ $gave->{agree}, exists $gave->{field_errors} ], [ 1, !!0 ], 'errors by field are not data';
+    use_theme($PROBE);
+};
+
+subtest 'a visitor cannot speak for a step' => sub {
+    make_workflow('spoken');
+    my @NAMES = qw( redirect stay errors field_errors _validation_errors template_data next_step _page_note );
+    my $evil  = 'https://evil.example/';
+    my $pages = theme_of( { map { ( "spoken/$_" => $STEERED{'steered/two'} ) } qw( one two three ) } );
+    my $none  = theme_of( { 'made/other' => "# Other\n" } );
+
+    # No redirect is followed, because an .ep step here has no file.
+    $t->ua->max_redirects(0);
+    for my $theme ( [ 'an .ep step' => $none ], [ 'a page' => $pages ] ) {
+        my ( $of, $its ) = @$theme;
+        use_theme($its);
+        for my $name (@NAMES) {
+            for my $shape ( [''], [qw( [0] [] [word] [0][message] [ )] ) {
+                my $what = "$of: $name" . ( length $shape->[0] ? ' in brackets' : '' );
+                my sub spoken ($says) { return { word => 'Kept', map { ( "$name$_" => $says ) } @$shape } }
+                $t->reset_session;
+                $t->post_ok( '/spoken' => form => spoken($evil) )->status_is( 302, "$what: starts" );
+                my $address = $t->tx->res->headers->location;
+                like $address, qr{\A/spoken/[-0-9a-f]{36}/two\z}, "$what: and goes on" or next;
+                my $id = run_at($address)->next_step($db)->id;
+                $t->post_ok( $address => form => spoken( $name eq 'next_step' ? $id : $evil ) )->status_is( 302, "$what: is accepted" );
+                is $t->tx->res->headers->location, $address =~ s/two\z/three/r, "$what: and goes on again";
+                my $data = run_at($address)->data;
+                is_deeply [ $data->{word}, grep { $_ eq $name } keys %$data ], ['Kept'], "$what: which is not in the run";
+            }
+        }
+    }
+    $t->ua->max_redirects(5);
+    use_theme($PROBE);
+};
+
+subtest 'an unconverted page still redirects' => sub {
+    use_theme( theme_of( { 'made/other' => "# Other\n" } ) );
+    sign_in('platform');
+    my $address = open_place( make_place() );
+    $t->ua->max_redirects(0);
+    $t->post_ok( $address => form => { name => 'Typed', time_zone => 'America/Chicago', capacity => '1e2' } )->status_is(302)->header_is( Location => $address, 'back to the step' );
+    $t->get_ok($address)->status_is(200)->content_like( qr/\Q$CAPACITY\E/, 'which shows the error' )->content_unlike( qr/Typed/, 'and what is stored' );
+
+    # What Stripe sends someone back with is a GET, and the page of its step is converted.
+    make_workflow( 'returned', {}, { two => 'WorkflowSteps::OneTimePayment' } );
+    use_theme( theme_of( { 'returned/two' => "# Pay\n\nWords.\n" } ) );
+    $t->reset_session;
+    $t->post_ok( '/returned' => form => {} )->status_is(302);
+    $address = $t->tx->res->headers->location;
+    $t->get_ok("$address?payment_intent=pi_unknown")->status_is( 302, 'a GET that is refused' )->header_is( Location => $address, 'goes back to the step' );
+    $t->get_ok($address)->status_is(200)->text_is( h1 => 'Pay' );
+    is scalar listed()->@*, 1, 'which shows the error once';
+    $t->get_ok($address)->status_is(200);
+    is scalar listed()->@*, 0, 'and not again';
+    $t->ua->max_redirects(5);
+    use_theme($PROBE);
+};
+
+subtest 'a refusal leaves nothing behind' => sub {
+    join_tenant( $dao, my $second = make_user('second'), 'admin' );
+    $user{second} = $second;
+    my $place = make_place();
+    my $theirs = Test::Registry::Mojo->new($app);
+    $theirs->ua->max_redirects(5);
+    $theirs->get_ok( '/sign-in-probe/' . $second->id )->status_is(200);
+    $theirs->get_ok('/location-management')->status_is(200);
+    $theirs->post_ok( $theirs->tx->res->dom->at('form[action*="/list-or-create"]')->attr('action') => form => { action => 'edit', id => $place->id } )->status_is(200);
+    my $other = $theirs->tx->res->dom->at('form[action*="/location-details"]')->attr('action');
+
+    sign_in('platform');
+    for my $headers ( {}, \%HTMX ) {
+        my $address = open_place($place);
+        my $stored  = answers_in('location-details');
+        $t->post_ok( $address => $headers => form => { as_sent('location-details')->%*, name => 'SECRETLY TYPED', capacity => '1e2' } )->status_is(200)->content_like(qr/SECRETLY TYPED/);
+        for my $again ( $other, $address ) {
+            my $who = $again eq $other ? $theirs : $t;
+            $who->get_ok($again)->status_is(200)->content_unlike( qr/SECRETLY TYPED|\Q$CAPACITY\E/, $again eq $other ? q{another admin's page has nothing of it} : 'nor has the page asked for again' );
+            is $who->tx->res->dom->at('input[name=name]')->val, $place->name, 'but what is stored';
+        }
+        is_deeply answers_in('location-details'), $stored, 'in every field';
+        is_deeply [ listed(), said_beside() ], [ [], {} ], 'with no error';
+        $theirs->post_ok( $address => form => { name => 'x', capacity => '1e2' } )->status_is( 404, q{nor can the other admin send this run's form} );
+        ok kept() eq $KEPT, 'nor is it in what is kept of the pages';
+    }
+};
+
+subtest 'two tabs on one step' => sub {
+    sign_in('platform');
+    my $address = open_place( make_place() );
+    my $tab     = as_sent('location-details');    # of either tab
+    $t->post_ok( $address => form => { %$tab, name => "First tab $places" } )->status_is(200);
+    is step_of($address), 'select-contact', 'the first tab went on';
+    my $data = run_at($address)->data;
+
+    # Its next step takes the location again, so the late one is a correction, and refused as one.
+    $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } );
+    answered_ok( $address, 'the second tab' );
+    is_deeply [ step_of($address), run_at($address)->data ], [ 'select-contact', $data ], 'the run is where the first tab left it, with what it sent';
+
+    # Without a note, a field that was not sent has what the location step has for it, not the step the run is at.
+    $t->get_ok($address)->status_is(200);
+    my $progress = $t->tx->res->dom->at('workflow-progress')->attr('data-current-step');
+    my $held     = answers_in('location-details');
+    is $held->{name}, "First tab $places", 'the page has what the first tab sent';
+    delete $held->{probe_box};    # ticked by the page's default, which is no answer
+    $t->post_ok( $address => form => { name => 'Second tab', capacity => '1e2' } );
+    answered_ok( $address, 'a part of the form' );
+    is_deeply answers_in('location-details'), { %$held, name => 'Second tab', capacity => '1e2' }, 'what was not sent is still there';
+    is_deeply texts( $t->tx->res->dom, 'h1' ), ['Edit Location'], 'under the heading of the location step';
+    is $t->tx->res->dom->at('workflow-progress')->attr('data-current-step'), $progress, 'which is the step the progress shows';
+    isnt $progress, $t->get_ok( $address =~ s/location-details\z/select-contact/r )->tx->res->dom->at('workflow-progress')->attr('data-current-step'), 'and not the one the run is at';
+    $t->get_ok($address)->status_is(200);
+    $t->post_ok( form_of('location-details') =~ s/location-details\z/select-contact/r => form => { contact_mode => 'existing', contact_id => $user{platform}->id } )->status_is(200);
+    ok( Registry::DAO::Location->find( $db, { name => "First tab $places" } ), 'and it is saved' );
+    $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } )->status_is( 200, 'after the end, too, it is no error' )->content_unlike(qr/Second tab/);
+
+    # A step that does not is replayed: back to where the run is.
+    make_workflow( 'tabbed', { two => 'agree' } );
+    use_theme( forms_theme( 'tabbed', ['first'] ) );
+    $address = at_two('tabbed');
+    $tab     = as_sent('two');
+    $t->post_ok( $address => form => { %$tab, word => 'First' } )->status_is(200);
+    for my $headers ( {}, \%HTMX ) {
+        delete $tab->{agree};
+        $t->post_ok( $address => $headers => form => { %$tab, word => 'Second' } )->status_is(200);
+        is $t->tx->req->url->path, $address =~ s/two\z/three/r, 'a late form goes to where the run is';
+        is_deeply [ step_of($address), run_at($address)->data->{word}, listed() ], [ 'three', 'First', [] ], 'and changes nothing';
+    }
+    use_theme($PROBE);
+};
+
+subtest 'a refusal shows nothing to someone signed out' => sub {
+    my $other = theme_of( { 'made/other' => "# Other\n" } );
+    my $place = make_place( name => 'HELD PLACE' );
+
+    # What is looked for has letters that no random token of a page has, as those are hex.
+    my %gone  = (
+        'signed out in another tab' => sub { $t->ua->post( '/auth/logout' => form => { csrf_token => $t->tx->res->dom->at('input[name=csrf_token]')->val } ) },
+        'no longer an admin'        => sub { $db->query( 'DELETE FROM registry.tenant_users WHERE user_id = ?', $user{second}->id ) },
+    );
+    for my $what ( sort keys %gone ) {
+        my @answers;
+        for my $theme ( $PROBE, $other ) {
+            use_theme($theme);
+            join_tenant( $dao, $user{second}, 'admin' ) if !$db->query( 'SELECT 1 FROM registry.tenant_users WHERE user_id = ?', $user{second}->id )->rows;
+            sign_in('second');
+            my $address = open_place($place);
+            my $sent    = $theme == $PROBE ? as_sent('location-details') : answers_in('location-details');
+            my $token   = $t->tx->res->dom->at('input[name=csrf_token]')->val;
+            $gone{$what}->();
+            $t->ua->max_redirects(0);
+            my @tries;
+            for my $headers ( {}, \%HTMX ) {
+
+                # With the form's own token, and with one of the session there is now.
+                for my $with ( $token, undef ) {
+                    $t->get_ok('/user-creation') if !$with;
+                    $t->post_ok( $address => $headers => form => { %$sent, capacity => 'TYPED SEATS', $with ? ( csrf_token => $with ) : () } );
+                    my $res = $t->tx->res;
+                    push @tries, my $try = [ $res->code, $res->headers->location, $res->dom->find('main, h1')->map('all_text')->join('|') . '' ];
+                    like $try->[0], qr/\A(?:302|403)\z/, "$what: not answered with a page";
+                    $t->content_unlike( qr/HELD PLACE|TYPED SEATS|location-details|_page_note|\Q$CAPACITY\E/, "$what: nothing of the form or of what is stored" );
+                }
+            }
+            $t->ua->max_redirects(5);
+            push @answers, \@tries;
+        }
+        is_deeply $answers[0], $answers[1], "$what: the answer is the one an .ep page gives";
+    }
+    use_theme($PROBE);
+};
+
+subtest 'a very long answer' => sub {
+    sign_in('platform');
+    my $address = open_place( make_place() );
+    my $sent    = as_sent('location-details');
+    for my $piece ( 'a', '"', '<form>' ) {
+        my $street = $piece x ( 1_000_000 / length $piece );
+        my $before = sum0( (times)[ 0, 1 ] );
+        $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } );
+        my $took = sum0( (times)[ 0, 1 ] ) - $before;
+        cmp_ok $took, '<', 2, "answered in under 2 CPU seconds (a million of $piece)";
+        answered_ok( $address, $piece );
+        ok $t->tx->res->dom->at('input[name=street_address]')->val eq $street, 'with all of it';
+    }
 };
 
 done_testing;
