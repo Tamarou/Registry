@@ -164,7 +164,6 @@ my @MOVED = (
       templates/in-studio-schedule/schedule.html.ep
       templates/location-management/complete.html.ep
       templates/location-management/list-or-create.html.ep
-      templates/location-management/location-details.html.ep
       templates/location-management/select-contact.html.ep
       templates/makeup-booking/credit.html.ep
       templates/makeup-booking/done.html.ep

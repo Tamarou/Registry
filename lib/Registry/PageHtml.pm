@@ -192,6 +192,11 @@ class Registry::PageHtml :strict(params) {
         return ( @gone, @empty, @choices );
     }
 
+    # The name of a field, or of one of its choices, as this element. The design system puts a mark on what is required.
+    my sub name_as ( $element, $name, $is_required, $for = undef ) {
+        return "<$element" . attributes( class => $is_required ? 'form-label required' : 'form-label', for => $for ) . '>' . escaped($name) . "</$element>";
+    }
+
     # The choices as buttons of this type, in a box of their own.
     my sub choices_as ($type) {
         return method ( $form_id, $field, $attributes ) {
@@ -200,10 +205,10 @@ class Registry::PageHtml :strict(params) {
             # A browser would ask for every box of a set to be ticked.
             my $is_required = $type eq 'radio' && $field->{required} ? ' required' : '';
             my $number;
-            return "<fieldset$attributes><legend>" . escaped( $field->{label} ) . '</legend>' . join( '', map {
+            return "<fieldset$attributes>" . name_as( legend => $field->{label}, $field->{required} ) . join( '', map {
                 my $own = "$id." . ++$number;
                 '<div><input' . attributes( type => $type, id => $own, name => $field->{id}, value => $_->{value} )
-                    . ( $_->{is_chosen} ? ' checked' : '' ) . "$is_required><label" . attribute( for => $own ) . '>' . escaped( $_->{label} ) . '</label></div>'
+                    . ( $_->{is_chosen} ? ' checked' : '' ) . "$is_required>" . name_as( label => $_->{label}, 0, $own ) . '</div>'
             } $self->choices_of( $form_id, $field ) ) . '</fieldset>';
         };
     }
@@ -245,7 +250,7 @@ class Registry::PageHtml :strict(params) {
         },
     );
 
-    # A field with its label, and below it what there is to say about it.
+    # A field with its label, and below it what there is to say about it. A box to tick stands before its label.
     method field_html ( $form_id, $field ) {
         my ( $kind, $id ) = ( $field->{kind}, "$form_id.$field->{id}" );
         my $write  = $CONTROL_OF{$kind} or croak "Nothing writes a field of kind $kind";
@@ -253,6 +258,7 @@ class Registry::PageHtml :strict(params) {
         my $is_set = $kind eq 'button-group' || $kind eq 'select-multi';
         my @notes  = grep { length $_->[2] } (
             [ help  => 'form-help', $field->{help} ],
+            [ needs => 'form-help', $kind eq 'select-multi' && $field->{required} ? 'Choose at least one.' : undef ],
             [ again => 'form-help', $kind eq 'file-input' && $refused->{$form_id} ? 'Choose the file again. Your browser did not keep it.' : undef ],
             [ error => 'error',     defined $error ? given( "the error of $id", $error ) : undef ],
         );
@@ -263,8 +269,8 @@ class Registry::PageHtml :strict(params) {
             'aria-invalid'     => length $error ? 'true' : undef,
         ) . ( $field->{required} && !$is_set ? ' required' : '' );
 
-        return '<div class="form-group">' . ( $is_set ? '' : '<label' . attribute( for => $id ) . '>' . escaped( $field->{label} ) . '</label>' )
-            . $self->$write( $form_id, $field, $attributes )
+        my @parts = ( $is_set ? () : name_as( label => $field->{label}, $field->{required}, $id ), $self->$write( $form_id, $field, $attributes ) );
+        return '<div class="form-group">' . join( '', $kind eq 'checkbox' ? reverse @parts : @parts )
             . join( '', map { '<small' . attributes( id => "$id.$_->[0]", class => $_->[1] ) . '>' . escaped( $_->[2] ) . '</small>' } @notes )
             . "</div>\n";
     }

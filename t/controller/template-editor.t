@@ -141,4 +141,42 @@ subtest 'revert restores default content' => sub {
     $t->content_like(qr/test.*page.*one/i, 'Still on edit view after revert');
 };
 
+# ============================================================
+# Test: A page that is Markdown now is not edited here
+# ============================================================
+subtest 'a page that is no template any more' => sub {
+    my $name = 'location-management/location-details';
+    my $db   = $dao->db;
+    $db->delete('registry.templates', { name => $name });
+    my $row = Registry::DAO::Template->create($db, { name => $name, slug => 'location-management-location-details', content => '<h1>Old Page</h1>' });
+    my $kept = $db->select('registry.templates', '*', { id => $row->id })->hash;
+
+    my ($wf) = $dao->find(Workflow => { slug => 'template-editor' });
+    my $send = sub (%form) {
+        my $run  = $wf->latest_run($db);
+        my $step = $run->next_step($db) || $run->latest_step($db) || $wf->first_step($db);
+        $t->post_ok(workflow_process_step_url($wf, $run, $step) => form => {%form})->status_is(200);
+    };
+    my $shows_list = sub ($what) {
+        $t->content_like(qr/test\/page-one/, "$what: the list is shown")
+          ->content_unlike(qr/\Q$name\E/, "$what: without the page")
+          ->element_exists_not('textarea', "$what: and nothing to edit");
+    };
+    $send->(action => 'list');
+    $shows_list->('list');
+    $send->(action => 'edit', template_id => $row->id);
+    $shows_list->('edit');
+    $t->element_exists_not('.alert', 'as for an id that is not known');
+
+    for my $action (qw( save revert )) {
+        $send->(action => $action, template_id => $row->id, content => '<h1>New Page</h1>');
+        $shows_list->($action);
+        $t->text_is('[role=alert]', 'This page is not edited here any more.', "$action: and says why");
+        is_deeply $db->select('registry.templates', '*', { id => $row->id })->hash, $kept, "$action: nothing is changed";
+    }
+
+    $send->(action => 'edit', template_id => $tmpl1->id);
+    $t->element_exists('textarea', 'another page is still edited')->element_exists_not('[role=alert]', 'and nothing is said of this one');
+};
+
 done_testing;

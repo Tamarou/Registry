@@ -215,7 +215,7 @@ subtest 'every kind of field' => sub {
         my %has     = %{ $control->attr };
         is $dom->find('div.form-group')->size, 1, "$kind is one group";
         is delete $has{id}, 'a.x', '... with its id';
-        is delete $has{'aria-describedby'}, 'a.x.help', '... which names its help';
+        is delete $has{'aria-describedby'}, $kind eq 'select-multi' ? 'a.x.help a.x.needs' : 'a.x.help', '... which names its help';
         is $dom->at('small.form-help[id="a.x.help"]')->text, 'Some <help>', '... that is there';
         is delete $has{name}, $tag eq 'fieldset' ? undef : 'x', '... and its name';
         delete $has{value};
@@ -266,6 +266,34 @@ subtest 'every kind of field' => sub {
     is_deeply [ map { $again->at(qq(small.form-help[id="$_"]))->text } @told ], [ 'Help', 'Choose the file again. Your browser did not keep it.' ], '... but is when this one was';
     ok !exists $again->at('input')->{value}, '... and what was sent is not shown';
     is form_dom( 'text-input x "Name"', { refused => { a => 1 } } )->find('small')->size, 0, '... and no other field says so';
+};
+
+subtest 'a required field is marked' => sub {
+    for my $kind ( sort keys %KINDS ) {
+        my $line = "$kind x " . ( $kind eq 'slider' ? '1 10 ' : $KINDS{$kind}{needs} ? '[r b] ' : '' ) . 'label="Name"';
+        for my $case ( [ ' required=yes' => 'form-label required' ], [ ' required=no' => 'form-label' ], [ '' => 'form-label' ] ) {
+            my ( $required, $class ) = @$case;
+            my $dom   = form_dom( $line . $required );
+            my @names = $dom->find('legend, label')->each;
+            is $names[0]->text, 'Name', "$kind$required has its name first";
+            is $names[0]->attr('class'), $class, "... marked as $class";
+            is_deeply [ map { $_->attr('class') } @names[ 1 .. $#names ] ], [ ('form-label') x $#names ], '... and no choice of it is marked as required';
+
+            my $needs = $dom->at('small.form-help[id="a.x.needs"]');
+            if ( $kind eq 'select-multi' && $required eq ' required=yes' ) {
+                is $needs->text, 'Choose at least one.', '... and it says what no box can say';
+                is $dom->at('fieldset')->{'aria-describedby'}, 'a.x.needs', '... for its set';
+            }
+            else { is $needs, undef, '... and nothing more is said' }
+        }
+    }
+    my $all = form_dom( 'select-multi x [r b] label="Name" help="Both are fine." required=yes', { errors => { fields => { a => { x => 'None was chosen' } } } } );
+    is_deeply [ map { $all->at(qq([id="$_"]))->text } split / /, $all->at('fieldset')->{'aria-describedby'} ], [ 'Both are fine.', 'Choose at least one.', 'None was chosen' ],
+        'it stands between the help and the error';
+
+    # A box alone stands before its label, so that it can be put at the label's start.
+    is form_dom('checkbox x "Name" help="Help"')->at('.form-group')->children->map('tag')->join(' '), 'input label small', 'a checkbox comes before its label';
+    is form_dom("$_ x \"Name\"")->at('.form-group')->children->map('tag')->first, 'label', "... and the label of a $_ first" for qw(text-input textarea file-input);
 };
 
 subtest 'where a form goes' => sub {

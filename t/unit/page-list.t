@@ -40,7 +40,7 @@ my @OWN = (
 
 # Pages still to be written in Markdown. This list may only shrink, and the
 # number is its length.
-my $MOST_LEFT = 136;
+my $MOST_LEFT = 135;
 my @NOT_YET = qw(
     admin-dashboard/dashboard-overview
     admin-dashboard/edit_session
@@ -100,7 +100,6 @@ my @NOT_YET = qw(
     in-studio-schedule/schedule
     location-management/complete
     location-management/list-or-create
-    location-management/location-details
     location-management/select-contact
     locations/show
     makeup-booking/credit

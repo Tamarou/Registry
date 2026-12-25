@@ -143,8 +143,8 @@ subtest 'a slug asked from another directory' => sub {
         chdir $back or die $!;
     }
 
-    # The same code beside no templates/, and beside one that holds nothing.
-    for my $case ( 'no templates folder', 'an empty templates folder' ) {
+    # The same code beside no templates/, beside one that holds nothing, and beside no themes/.
+    for my $case ( 'no templates folder', 'an empty templates folder', 'no themes folder' ) {
         my $bare = tempdir;
         # A copy, not a link: curfile would follow a link back to the repository.
         for my $file ( $repo->child('lib')->list_tree->each ) {
@@ -153,9 +153,10 @@ subtest 'a slug asked from another directory' => sub {
             $file->copy_to($copy);
         }
         $bare->child('templates')->make_path if $case =~ /empty/;
+        $bare->child('templates/location-management')->make_path if $case =~ /themes/;
         my ( $said, $status ) = ask_elsewhere( $bare->child('lib'), $empty );
         isnt $status, 0, "$case: dies";
-        like $said, qr/Cannot read the shipped templates/, "$case: and says why";
+        like $said, $case =~ /themes/ ? qr/There is no folder \S+\/themes\b/ : qr/Cannot read the shipped templates/, "$case: and says why";
         unlike $said, qr/ free$/m, "$case: calls no slug free";
     }
 };
