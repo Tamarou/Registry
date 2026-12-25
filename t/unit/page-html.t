@@ -4,7 +4,11 @@ use 5.42.0;
 use utf8;
 use Mojo::ByteStream;
 use Mojo::DOM;
+use Mojo::JSON qw(encode_json);
 use Test::More;
+use lib qw(t/lib);
+use Test::Registry::CpuTime qw(least_cpu_time);
+use Test::Registry::PageGenerator qw(page_of_words words_in);
 use Registry::PageFormat;
 use Registry::PageHtml;
 
@@ -298,6 +302,106 @@ subtest 'where the errors stand' => sub {
     for my $none ( {}, { form => [] }, { form => undef }, { fields => {} }, undef ) {
         is html( "# A\n\n$first", { errors => $none } ), html("# A\n\n$first"), 'no list is printed when there are no errors';
     }
+};
+
+# Each word of a page is on it, or in an attribute such as an address.
+subtest 'nothing typed is lost' => sub {
+    srand 1;
+    my ( $compared, $words, @lost ) = ( 0, 0 );
+    for ( 1 .. 6_000 ) {
+        my $source   = page_of_words();
+        my $document = Registry::PageFormat->parse($source);
+        next if @{ $document->errors };
+        my $page = Registry::PageHtml->render( $document, { photo => sub ($name) {"/photos/$name"} } );
+        my $dom  = Mojo::DOM->new( $page->{html} );
+        my %is_shown = map { $_ => 1 } words_in( join "\0", $dom->all_text, map { values %{ $_->attr } } $dom->find('*')->each );
+        my @typed = words_in($source);
+        $words += @typed;
+        push @lost, "$_ in $source" for grep { !$is_shown{$_} } @typed;
+        last if ++$compared == 3_000;
+    }
+    is $compared, 3_000, 'pages without a mistake are compared';
+    cmp_ok $words, '>', 10_000, "... with $words words in all";
+    is_deeply \@lost, [], '... and each word is in the text or an attribute';
+};
+
+subtest 'a long page' => sub {
+    my ( $full, $soon ) = ( 102_400, 2 );
+    my $fill = sub ($text) { return $text x ( $full / length $text ) };
+    my %with = (
+        values    => { 'tenant.name' => 'Kiln & <Co>' },
+        photo     => sub ($name) {"/photos/$name"},
+        component => sub ( $node, @ ) { Mojo::ByteStream->new("<p>$node->{name}</p>") },
+        errors    => { form => ['Name is missing'] },
+    );
+    for my $case (
+        [ 'links',                   $fill->('[a](/b "c") ') ],
+        [ 'emphasis',                $fill->('*a* **b** ') ],
+        [ 'emphasis inside others',  $fill->( '*a **b ' x 8 . 'c' . '** *' x 8 . "\n\n" ) ],
+        [ '20 levels of lists',      $fill->( '- ' x 20 . "a\n\n" ) ],
+        [ '20 levels of lists, once', join( '', map { '  ' x $_ . "- a\n" } 0 .. 19 ) . $fill->( ' ' x 40 . "b\n" ) =~ s/.{900}\z//sr ],
+        [ 'one long paragraph',      $fill->('word ') ],
+        [ 'one paragraph of lines',  $fill->("a\n") ],
+        [ 'characters to escape',    $fill->(q(&"')) ],
+        [ 'values',                  $fill->('{{tenant.name}} ') ],
+        [ 'values in one heading',   '# ' . substr $fill->('{{tenant.name}} '), 0, 102_384 ],
+        [ 'headings',                $fill->("# a\n") ],
+        [ 'photos',                  $fill->("![a](b)\n\n") ],
+        [ 'photos inside others',    $fill->( '![' x 20 . 'a' . '](b)' x 20 . "\n\n" ) ],
+        [ 'components',              $fill->("``` a\n```\n") ],
+        [ 'forms',                   join '', map {"``` form a$_ \"Send\"\ntext-input a \"A\"\n```\n"} 1 .. 2_000 ],
+        )
+    {
+        my ( $what, $source ) = @$case;
+        my $length = length $source;
+        ok $length > 80_000 && $length <= $full, "$what fill a page";
+        my $document = document($source);
+        my $page;
+        cmp_ok least_cpu_time( $soon, sub { $page = Registry::PageHtml->render( $document, \%with ) } ), '<', $soon, '... which is written in time';
+        cmp_ok length $page->{html}, '>', 5_000, '... all of it';
+    }
+};
+
+# A page is read once, and kept for as long as the process lives.
+subtest 'one document, two tenants' => sub {
+    my $source = <<~'END';
+        # Welcome to {{tenant.name}}
+
+        3. At *{{tenant.name}}*
+        4. ![{{tenant.name}}](kiln)
+
+        ``` program-list
+        # At {{tenant.name}}
+        ```
+
+        ``` form ask "Send"
+        text-input name "Name"
+        ```
+        END
+    my $with = sub ( $name, %more ) {
+        return {
+            values    => { 'tenant.name' => $name },
+            photo     => sub ($photo) {"/$name/$photo"},
+            component => sub ( $node, $number, $level ) { Mojo::ByteStream->new("<p>$name $number $level</p>") },
+            %more,
+        };
+    };
+    my $document = document($source);
+    my $before   = encode_json( $document->tree );
+    my $errors   = { form => ['The first is wrong'] };
+    my $first    = Registry::PageHtml->render( $document, $with->( 'First', errors => $errors, title_is_shown => 1 ) );
+    is encode_json( $document->tree ), $before, 'showing a page does not change it';
+    is_deeply $errors, { form => ['The first is wrong'] }, '... nor the errors it is given';
+
+    my $second = Registry::PageHtml->render( $document, $with->( 'Second', errors => { form => ['The other is wrong'] } ) );
+    is_deeply $second, render( $source, $with->( 'Second', errors => { form => ['The other is wrong'] } ) ), 'the second tenant gets the page as if it were the first to';
+    my $third = Registry::PageHtml->render( $document, $with->('Third') );
+    is encode_json( $document->tree ), $before, '... and it is still the same';
+    like $first->{html}, qr/First.*The first is wrong/s, 'the page of the first tenant is its own';
+    for my $page ( $second, $third ) {
+        unlike join( ' ', @$page{qw(title title_html html)} ), qr/first/i, 'nothing of the first tenant is in the next page';
+    }
+    unlike $third->{html}, qr/alert|second/i, '... nor the errors of the one before';
 };
 
 done_testing;

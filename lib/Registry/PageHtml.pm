@@ -19,10 +19,10 @@ class Registry::PageHtml :strict(params) {
     field $errors         :param //= {};
 
     field @untold = @{ $errors->{form} // [] };    # the errors to list, until they are
-    field $level  = 1;                             # of the last heading so far, or of the title above them all
     field %many;                                   # how many components of each name so far
-    field $title;         # the node of the heading that is the page's title, if it has one
-    field $title_html;    # and what is inside it
+    field $level = 1;                              # the level of the last heading so far; 1 is the title's
+    field $title;                                  # the node of the heading that is the page's title, if it has one
+    field $title_html;                             # and what is inside it
 
     # Escapes this text. Mojolicious leaves a Mojo::ByteStream as it is, so make it a string first.
     my sub escaped ($text) { return xml_escape("$text") }
@@ -49,9 +49,7 @@ class Registry::PageHtml :strict(params) {
     # The plain text of what is inside this node, for a place that cannot hold elements.
     method text_in ($node) {
         return join '', map {
-              $_->{type} eq 'value'            ? $self->value_of($_)
-            : $_->{type} =~ /\A(?:soft|line)break\z/ ? ' '
-            : $_->{text} // $self->text_in($_)
+            $_->{type} eq 'value' ? $self->value_of($_) : $_->{type} =~ /break\z/ ? ' ' : $_->{text} // $self->text_in($_)
         } @{ $node->{children} };
     }
 
@@ -64,7 +62,7 @@ class Registry::PageHtml :strict(params) {
 
     # How each type of node is written.
     my %HTML_OF = (
-        document       => method ($node) {
+        document => method ($node) {
             my @blocks = map { $self->html_of($_) } @{ $node->{children} };
 
             # The first form has listed the errors, if there is one.
@@ -72,18 +70,18 @@ class Registry::PageHtml :strict(params) {
             splice @blocks, $opens_with_title ? 1 : 0, 0, $self->list_of_errors;
             return join '', @blocks;
         },
-        paragraph      => element( 'p', "\n" ),
-        block_quote    => element( 'blockquote', "\n" ),
-        emph           => element('em'),
-        strong         => element('strong'),
-        text           => method ($node) { return escaped( $node->{text} ) },
-        value          => method ($node) { return escaped( $self->value_of($node) ) },
-        code           => method ($node) { return '<code>' . escaped( $node->{text} ) . '</code>' },
-        code_block     => method ($node) { return '<pre><code>' . escaped( $node->{text} ) . "</code></pre>\n" },
-        softbreak      => method ($node) { return ' ' },
-        linebreak      => method ($node) { return '<br>' },
+        paragraph => element( 'p', "\n" ),
+        block_quote => element( 'blockquote', "\n" ),
+        emph => element('em'),
+        strong => element('strong'),
+        text => method ($node) { return escaped( $node->{text} ) },
+        value => method ($node) { return escaped( $self->value_of($node) ) },
+        code => method ($node) { return '<code>' . escaped( $node->{text} ) . '</code>' },
+        code_block => method ($node) { return '<pre><code>' . escaped( $node->{text} ) . "</code></pre>\n" },
+        softbreak => method ($node) { return ' ' },
+        linebreak => method ($node) { return '<br>' },
         thematic_break => method ($node) { return "<hr>\n" },
-        heading        => method ($node) {
+        heading => method ($node) {
             my $html = $self->html_in($node);
 
             # A heading with no words is left out, unless it shows a photo. Typed text has no < here.
@@ -95,7 +93,7 @@ class Registry::PageHtml :strict(params) {
             $title_html = $html if $is_title;
             return $is_title && $title_is_shown ? '' : "<h$level>$html</h$level>\n";
         },
-        link           => method ($node) {
+        link => method ($node) {
             return '<a' . attribute( href => $node->{url} ) . title_of($node) . '>' . $self->html_in($node) . '</a>';
         },
         image => method ($node) {
