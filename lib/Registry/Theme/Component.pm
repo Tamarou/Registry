@@ -18,7 +18,9 @@ class Registry::Theme::Component {
     # @Registry::DAO::User::USER_TYPES. A component that does not say is refused.
     method roles { return undef }
 
-    # What its template gets in the stash. \%options is the text of each option
+    # What its template gets in the stash, beside heading, heading_level, number
+    # and options. That stash is its own: a title or layout it sets, or what it
+    # gives content_for, does not reach the page. \%options is the text of each option
     # that the page gives. \%request holds:
     #   tenant         the tenant's slug
     #   person         the signed-in user's hash, or undef
@@ -26,7 +28,7 @@ class Registry::Theme::Component {
     #   run            the workflow run
     #   step_data      what the step's prepare_template_data returned
     #   action         the address that a form on this page posts to
-    #   query          a hash of the address's query
+    #   query          a hash of the address's query, all text: the last of a name sent twice
     #   number         this block's number among those of its name
     #   heading_level  the level its heading has on the page
     #   errors         { $field_id => $text }
