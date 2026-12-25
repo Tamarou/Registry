@@ -38,7 +38,9 @@ my @OWN = (
     ) ],
 );
 
-# Pages still to be written in Markdown. This list may only shrink.
+# Pages still to be written in Markdown. This list may only shrink, and the
+# number is its length.
+my $MOST_LEFT = 136;
 my @NOT_YET = qw(
     admin-dashboard/dashboard-overview
     admin-dashboard/edit_session
@@ -183,17 +185,45 @@ my @NOT_YET = qw(
 my @files = path('templates')->list_tree({ dir => 1, hidden => 1 })->grep(sub { -l || !-d })
     ->map(sub { $_->to_rel('templates')->to_string })->each;
 
+# Converted pages are found on disk: the Markdown of the highest-numbered theme.
+my ($newest) = sort { $b->basename <=> $a->basename } path('themes')->list({ dir => 1 })
+    ->grep(sub { -d && $_->basename =~ /\A[0-9]+\z/ })->each;
+my @converted = $newest
+    ? $newest->child('pages')->list_tree->grep(qr/\.md\z/)
+        ->map(sub { $_->to_rel($newest->child('pages'))->to_string =~ s/\.md\z//r })->each
+    : ();
+
 # All the offenders, so that a failure names each one.
 sub names (@names) { join "\n", sort @names }
 
+# The converted names that still have a file, or a place in a list.
+sub with_perl ($converted, @paths) {
+    my %perl = map { $_ => 1 } @paths;
+    return grep { $perl{"$_.html.ep"} } @$converted;
+}
+
+# How often each file is listed.
+my %times;
+$times{"$_.html.ep"}++ for @NOT_YET, map { my (undef, @names) = @$_; @names } @OWN;
+
 subtest 'every template is in one list' => sub {
-    my %times;
-    $times{"$_.html.ep"}++ for @NOT_YET, map { my (undef, @names) = @$_; @names } @OWN;
 
     is names(grep { !$times{$_} } @files), '',
         'every file under templates/ is in a list (write a new page in Markdown)';
     is names(grep { $times{$_} > 1 } keys %times), '', 'none is listed twice';
     is names(grep { !-f "templates/$_" } keys %times), '', 'every name in a list has its file';
+};
+
+subtest 'the list of what is left only shrinks' => sub {
+    cmp_ok scalar @NOT_YET, '<=', $MOST_LEFT,
+        'no page was added (write a new page in Markdown; lower the number when one leaves)';
+};
+
+subtest 'a converted page has no Perl template' => sub {
+    is names(with_perl([qw( a/listed a/on-disk a/gone )], 'a/listed.html.ep', 'a/on-disk.html.ep')),
+        "a/listed\na/on-disk", 'the comparison finds each one';
+    is names(with_perl(\@converted, @files, keys %times)), '',
+        'none has a file under templates/ or a place in a list';
 };
 
 done_testing;
