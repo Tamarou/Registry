@@ -33,7 +33,8 @@ sub contracts ($class) {
             components => { 'probe-note' => { required => 1 }, 'probe-answer' => {}, 'probe-admins' => {} },
         },
 
-        # A step of a real workflow, whose address and .ep file this page takes over.
+        # A step of a real workflow, whose address and .ep file this page takes over. The page leaves out the
+        # country and the unit. A new location has no answers yet, only those given in its run.
         'location-management/location-details' => {
             title  => 'Location',
             layout => 'workflow',
@@ -44,12 +45,13 @@ sub contracts ($class) {
                     required => 1,
                     fields   => {
                         ( map { $_ => { required => 1 } } qw(name time_zone) ),
-                        ( map { $_ => {} } qw(street_address city state postal_code capacity probe_box) ),
+                        ( map { $_ => {} } qw(street_address city state postal_code country unit capacity probe_box) ),
                     },
                 },
             },
             data => sub ($step_data) {
-                my @stored = grep { exists $step_data->{$_} } qw(name time_zone street_address city state postal_code capacity probe_box);
+                my @stored = grep { exists $step_data->{$_} && ( $step_data->{editing} || length $step_data->{$_} ) }
+                    qw(name time_zone street_address city state postal_code country unit capacity probe_box);
                 return {
                     values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
                     lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },

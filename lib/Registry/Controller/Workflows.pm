@@ -487,6 +487,27 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $is_ours ? $note : undef;
     }
 
+    # Adds to $data, the answers sent to $step from its $page, what the form did not show. Some steps take an
+    # answer that was not sent for a blank one, and a page may leave out any field that is not required, so
+    # each of those gets the value it has now. The form's note says what it showed: a field that it did show
+    # and that was not sent was left blank. Without a note nothing is added. Call this before
+    # _apply_server_owned_data, which drops the names that no form may send.
+    method _add_unshown ( $run, $step, $page, $data ) {
+        my $note    = $self->_note_sent( $run, $page ) // return;
+        my $fields  = $page->{contract}{forms}{ $note->{form} }{fields} // {};
+        my %is_told = map { $_ => 1 } $note->{fields}->@*, map {/\A([^\[]+)/} keys %$data;
+        my @unshown = grep { !$is_told{$_} && !( $fields->{$_} // {} )->{required} } keys %$fields or return;
+
+        # A failure here has to end the request, because the step would erase what could not be read.
+        my $now = $self->page_answers( $page, $self->_page_data( $step, $run ) )->{ $note->{form} } // {};
+        for my $field (@unshown) {
+            my $answer = $now->{$field};
+            my @texts  = map {"$_"} grep { defined && length } ref $answer eq 'ARRAY' ? @$answer : $answer;
+            $data->{$field} = @texts > 1 ? \@texts : $texts[0] if @texts;
+        }
+        return;
+    }
+
     # Answers a refused form of $page with the page itself, which holds all that was typed. So nothing that
     # was typed is kept anywhere. $result is what the step gave.
     method _render_refusal ( $run, $step, $page, $result ) {
@@ -529,11 +550,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
             my $show = $step->slug;
             if ( $step->can('revises') ) {
-                my $data = $self->req->params->to_hash;
+                my $data  = $self->req->params->to_hash;
+                my $page  = $self->_page_posted_from;
+                my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+                $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
                 $self->_apply_server_owned_data( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data ) ) {
-                    if ( my $page = $self->_page_posted_from ) {
-                        my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+                    if ($page) {
 
                         # Read again, because what the step wrote before it refused was undone.
                         return $self->_render_refusal( $self->run, $asked, $page, $refused );
@@ -573,6 +596,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
 
+        my $page = $self->_page_posted_from;
+        $self->_add_unshown( $run, $step, $page, $data ) if $page;
         return $self->_process_step( $run, $step, $data );
     }
 
