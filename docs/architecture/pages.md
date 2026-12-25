@@ -947,7 +947,8 @@ first.
 One that a link uses must give an address that starts with `/`, `#`, `?`,
 `https:`, `http:`, `mailto:` or `tel:`, because in `[Kids]: $12.50` the words
 after the colon would be lost too. One that only photos use must give a photo's
-name. If not, the definition has the error, and what uses it has none. The rest
+name. If not, the definition has the error, and what uses it has none for
+the address; a link in a photo's description still has its own. The rest
 of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
 CommonMark about marked copies of the page.
 
