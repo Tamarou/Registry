@@ -348,7 +348,7 @@ sub answer_contact ($run) {
 # Edits $location through both steps and gives back the stored row.
 sub saved ($location, %sent) {
     my $run = run_editing($location);
-    is answer_details($run, %sent)->{errors}, undef, 'the details are accepted';
+    is answer_details($run, name => $location->name, %sent)->{errors}, undef, 'the details are accepted';
     answer_contact($run);
     return Registry::DAO::Location->find($db, { id => $location->id });
 }
@@ -368,6 +368,78 @@ subtest 'an address keeps what the form does not ask for' => sub {
     my $saved = saved($location, %PLACE, name => 'Riverside Annex');
     is $saved->name, 'Riverside Annex', 'the name changed';
     is_deeply $saved->address_info, { %PLACE, %unasked }, 'coordinates and an unknown key are kept';
+};
+
+subtest 'coordinates go when the place changes' => sub {
+    my %stored = ( %PLACE, country => 'USA', unit => '4' );
+    my %other  = (
+        street_address => '7 Lake St', city => 'Tampa', state => 'GA', postal_code => '33601', country => 'Canada',
+    );
+
+    # [ what happened, what is stored, what is sent, whether the coordinates are kept ]
+    my @cases = (
+        [ 'nothing changed',         \%stored, {%stored}, 1 ],
+        [ 'the unit changed',        \%stored, { %stored, unit => '5' }, 1 ],
+        [ 'the unit cleared',        \%stored, { %stored, unit => '' }, 1 ],
+        [ 'the unit not sent',       \%stored, {%stored{ keys %other }}, 1 ],
+        [ 'no part of it sent',      \%stored, {}, 1 ],
+        [ 'capitals changed',        \%stored, { %stored, city => 'orlando' }, 0 ],
+    );
+    for my $part (sort keys %other) {
+        my %without = %stored{ grep { $_ ne $part } keys %stored };
+        push @cases,
+            [ "$part changed",               \%stored,  { %stored, $part => $other{$part} }, 0 ],
+            [ "$part cleared",               \%stored,  { %stored, $part => '' }, 0 ],
+            [ "$part only spaces",           \%stored,  { %stored, $part => '  ' }, 0 ],
+            [ "$part not sent",              \%stored,  \%without, 1 ],
+            [ "$part with a space after it", \%stored,  { %stored, $part => "$stored{$part} " }, 1 ],
+            [ "$part with a space before",   \%stored,  { %stored, $part => " $stored{$part}" }, 1 ],
+            [ "$part stored with a space",   { %stored, $part => "$stored{$part} " }, {%stored}, 1 ],
+            [ "$part given where none was",  \%without, {%stored}, 0 ],
+            [ "$part blank, none stored",    \%without, { %stored, $part => '' }, 1 ],
+            [ "$part spaces, none stored",   \%without, { %stored, $part => ' ' }, 1 ],
+            [ "$part blank, blank stored",   { %stored, $part => '' }, { %stored, $part => '' }, 1 ];
+    }
+
+    for my $case (@cases) {
+        my ($what, $address, $sent, $kept) = @$case;
+        my $run = run_editing(stored_location(address_info => { %$address, coordinates => $COORDINATES }));
+        answer_details($run, %$sent);
+
+        my %expected = map { $_ => trim $sent->{$_} } grep { $sent->{$_} =~ /\S/ } keys %$sent;
+        $expected{coordinates} = $COORDINATES if $kept;
+        is_deeply $run->data->{location_pending}{address_info}, \%expected,
+            "$what: coordinates " . ($kept ? 'kept' : 'dropped');
+    }
+};
+
+subtest 'country and unit are offered' => sub {
+    my $offered = sub ($location) {
+        my $data = details_step()->prepare_template_data($db, run_editing($location));
+        return [ $data->@{qw(country unit)} ];
+    };
+    is_deeply $offered->(stored_location(address_info => { %PLACE, country => 'Canada', unit => '4B' })),
+        [ 'Canada', '4B' ], 'those of the location being edited';
+    is_deeply $offered->(stored_location(address_info => {%PLACE})), [ '', '' ], 'blank for one without them';
+    is_deeply $offered->(undef), [ '', '' ], 'blank for a new location';
+};
+
+subtest 'a location with no address' => sub {
+    my @parts = qw(street_address city state postal_code country unit);
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    for my $address ({}, { city => undef }, { map { $_ => undef } @parts }) {
+        my $what = keys(%$address) . ' null parts';
+
+        my $offered = details_step()->prepare_template_data($db, run_editing(stored_location(address_info => {%$address})));
+        is_deeply [ $offered->@{@parts} ], [ ('') x @parts ], "$what: every part offered blank";
+
+        is_deeply saved(stored_location(address_info => {%$address}), map { $_ => '' } @parts)->address_info,
+            {}, "$what: sent blank, nothing is stored";
+        is_deeply saved(stored_location(address_info => {%$address}), city => 'Orlando', state => '')->address_info,
+            { city => 'Orlando' }, "$what: only what was sent is stored";
+    }
+    is_deeply \@warnings, [], 'no warnings';
 };
 
 done_testing();

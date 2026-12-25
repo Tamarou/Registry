@@ -9,7 +9,9 @@ class Registry::DAO::WorkflowSteps::LocationDetails :isa(Registry::DAO::Workflow
 use Registry::DAO::Location;
 
 # The parts of an address this step reads. A stored address may hold others, which it keeps.
-my @ADDRESS_PARTS = qw(street_address city state postal_code country unit);
+# All but the unit say where the place is.
+my @PLACE_PARTS   = qw(street_address city state postal_code country);
+my @ADDRESS_PARTS = ( @PLACE_PARTS, 'unit' );
 
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
@@ -31,17 +33,9 @@ method process ($db, $form_data, $run = undef) {
 
     return { errors => \@errors } if @errors;
 
-    my $location     = $self->_editing($db, $run);
-    my %address_info = $location ? $location->address_info->%* : ();
-    delete @address_info{@ADDRESS_PARTS};
-    for my $field (@ADDRESS_PARTS) {
-        $address_info{$field} = $form_data->{$field}
-            if defined $form_data->{$field} && length $form_data->{$field};
-    }
-
     my %pending = (
         name         => $form_data->{name},
-        address_info => \%address_info,
+        address_info => $self->_address($db, $form_data, $run),
         time_zone    => $form_data->{time_zone},
     );
     $pending{capacity} = $form_data->{capacity} + 0
@@ -58,36 +52,30 @@ method _editing ($db, $run) {
     return scalar Registry::DAO::Location->find($db, { id => $id });
 }
 
+# The address to store: the parts that were sent, and what the stored address holds beside the parts
+# this step reads. Its coordinates go when the place changed; a part that was not sent is no change.
+method _address ($db, $form_data, $run) {
+    my $location = $self->_editing($db, $run);
+    my %address  = $location ? $location->address_info->%* : ();
+    my %stored   = map { $_ => trim( $address{$_}   // '' ) } @ADDRESS_PARTS;
+    my %sent     = map { $_ => trim( $form_data->{$_} // '' ) } grep { exists $form_data->{$_} } @ADDRESS_PARTS;
+
+    delete $address{coordinates} if grep { exists $sent{$_} && $sent{$_} ne $stored{$_} } @PLACE_PARTS;
+    delete @address{@ADDRESS_PARTS};
+    return { %address, map { $_ => $sent{$_} } grep { length $sent{$_} } keys %sent };
+}
+
 method prepare_template_data ($db, $run, $params = {}) {
-    my $id = $run->data->{editing_location_id};
-    if ($id) {
-        my $loc = Registry::DAO::Location->find($db, { id => $id });
-        if ($loc) {
-            my $addr = $loc->address_info // {};
-            return {
-                editing        => 1,
-                name           => $loc->name,
-                street_address => $addr->{street_address} // '',
-                city           => $addr->{city}           // '',
-                state          => $addr->{state}          // '',
-                postal_code    => $addr->{postal_code}    // '',
-                capacity       => $loc->capacity,
-                time_zone      => $loc->time_zone,
-                time_zones     => Registry::DAO::Location->time_zones($db),
-            };
-        }
-    }
+    my $location = $self->_editing($db, $run);
+    my $address  = $location ? $location->address_info : {};
 
     return {
-        editing        => 0,
-        name           => '',
-        street_address => '',
-        city           => '',
-        state          => '',
-        postal_code    => '',
-        capacity       => '',
-        time_zone      => '',
-        time_zones     => Registry::DAO::Location->time_zones($db),
+        editing    => $location ? 1 : 0,
+        name       => $location ? $location->name : '',
+        capacity   => $location ? $location->capacity : '',
+        time_zone  => $location ? $location->time_zone : '',
+        time_zones => Registry::DAO::Location->time_zones($db),
+        map { $_ => $address->{$_} // '' } @ADDRESS_PARTS,
     };
 }
 
