@@ -99,4 +99,83 @@ subtest 'full create flow with inline new-user contact' => sub {
     is($user->email, 'pat@riverside.local', 'contact user was created inline');
 };
 
+# The form of $step on the page shown now: where it is sent to, and what it holds.
+sub form_of ($step) {
+    my $form = $t->tx->res->dom->at(qq{form[action*="/$step"]});
+    ok $form, "the page shows the form of $step" or return ( '', {} );
+    return $form->attr('action'),
+        { map { $_->attr('name') => $_->val // '' } $form->find('input[name]:not([type=radio]), select[name]')->each };
+}
+
+# A new run, standing on the details form: of a new location, or of the one with $id.
+sub open_details (%choice) {
+    $t->reset_session;
+    $t->get_ok('/location-management');
+    my ($action) = form_of('list-or-create');
+    $t->post_ok($action => form => {%choice})->status_is(200);
+}
+
+sub choose_contact {
+    my ($action) = form_of('select-contact');
+    $t->post_ok($action => form => { contact_mode => 'existing', contact_id => $admin->id })->status_is(200);
+}
+
+my $stored = sub ($name) { Registry::DAO::Location->find($dao->db, { name => $name }) };
+
+subtest 'a name taken before the contact is chosen' => sub {
+    my %answer = ( name => 'Boat House', city => 'Tampa', capacity => '12', time_zone => 'America/Chicago' );
+    my $edited = Registry::DAO::Location->create($dao->db,
+        { name => 'Pier', time_zone => 'America/New_York', address_info => { city => 'Orlando' } });
+
+    for my $choice ({ action => 'new' }, { action => 'edit', id => $edited->id }) {
+        my $what = $choice->{action};
+        open_details(%$choice);
+        my ($action) = form_of('location-details');
+        $t->post_ok($action => form => {%answer})->status_is(200)->content_like(qr/Contact Person/);
+        my $other = Registry::DAO::Location->create($dao->db, { name => 'Boat House', time_zone => 'America/New_York' });
+
+        choose_contact();
+        $t->text_is('h2', 'Contact Person for Boat House', "$what: still on the contact page");
+        is $t->tx->res->dom->at('ul.errors li')->all_text,
+            "Another location now has this name, so nothing was saved. "
+            . "Go back to the location's details and give this one another name.", "$what: the refusal";
+        my $link = $t->tx->res->dom->at('ul.errors li a');
+        is $link->text, "the location's details", "$what: with a link";
+
+        # The start page shows the same run, so its link has to work too.
+        $t->get_ok('/location-management')->text_is('h2', 'Contact Person for Boat House');
+
+        $t->get_ok($link->attr('href'))->status_is(200);
+        ($action, my $fields) = form_of('location-details');
+        is_deeply { %$fields{ keys %answer } }, \%answer, "$what: the details hold what was typed";
+        $t->post_ok($action => form => { %$fields, name => 'Boat House' })->status_is(200)
+          ->text_is('ul.errors li', 'Another location has this name. Give this one its own.', "$what: the same name is refused there");
+        ($action, $fields) = form_of('location-details');
+        $t->post_ok($action => form => { %$fields, name => "Boat House $what" })->status_is(200)
+          ->text_is('h2', "Contact Person for Boat House $what", "$what: renamed");
+        choose_contact();
+        $t->content_like(qr/saved/i, "$what: saved");
+
+        my $saved = $stored->("Boat House $what");
+        is_deeply [ $saved->address_info, $saved->capacity, $saved->time_zone ],
+            [ { city => 'Tampa' }, 12, 'America/Chicago' ], "$what: with everything else that was typed";
+        $dao->db->delete('locations', { id => $other->id });
+    }
+    is $stored->('Pier'), undef, 'the edited location was renamed, not copied';
+};
+
+subtest 'going back to change the city' => sub {
+    open_details(action => 'new');
+    my ($action) = form_of('location-details');
+    my %answer = ( name => 'Harbor', city => 'Orlando', time_zone => 'America/New_York' );
+    $t->post_ok($action => form => {%answer})->status_is(200);
+
+    $t->get_ok($action)->status_is(200);
+    ($action, my $fields) = form_of('location-details');
+    $t->post_ok($action => form => { %$fields, city => 'Tampa' })->status_is(200)
+      ->text_is('h2', 'Contact Person for Harbor');
+    choose_contact();
+    is_deeply $stored->('Harbor')->address_info, { city => 'Tampa' }, 'the new city is saved';
+};
+
 done_testing();
