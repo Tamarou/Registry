@@ -1046,6 +1046,8 @@ subtest 'two tabs on one step' => sub {
 subtest 'a refusal shows nothing to someone signed out' => sub {
     my $other = theme_of( { 'made/other' => "# Other\n" } );
     my $place = make_place( name => 'HELD PLACE' );
+
+    # What is looked for has letters that no random token of a page has, as those are hex.
     my %gone  = (
         'signed out in another tab' => sub { $t->ua->post( '/auth/logout' => form => { csrf_token => $t->tx->res->dom->at('input[name=csrf_token]')->val } ) },
         'no longer an admin'        => sub { $db->query( 'DELETE FROM registry.tenant_users WHERE user_id = ?', $user{second}->id ) },
@@ -1067,11 +1069,11 @@ subtest 'a refusal shows nothing to someone signed out' => sub {
                 # With the form's own token, and with one of the session there is now.
                 for my $with ( $token, undef ) {
                     $t->get_ok('/user-creation') if !$with;
-                    $t->post_ok( $address => $headers => form => { %$sent, capacity => '1e2', $with ? ( csrf_token => $with ) : () } );
+                    $t->post_ok( $address => $headers => form => { %$sent, capacity => 'TYPED SEATS', $with ? ( csrf_token => $with ) : () } );
                     my $res = $t->tx->res;
                     push @tries, my $try = [ $res->code, $res->headers->location, $res->dom->find('main, h1')->map('all_text')->join('|') . '' ];
                     like $try->[0], qr/\A(?:302|403)\z/, "$what: not answered with a page";
-                    $t->content_unlike( qr/HELD PLACE|1e2|location-details|_page_note|\Q$CAPACITY\E/, "$what: nothing of the form or of what is stored" );
+                    $t->content_unlike( qr/HELD PLACE|TYPED SEATS|location-details|_page_note|\Q$CAPACITY\E/, "$what: nothing of the form or of what is stored" );
                 }
             }
             $t->ua->max_redirects(5);
