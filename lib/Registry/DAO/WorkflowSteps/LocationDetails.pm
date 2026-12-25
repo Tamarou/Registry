@@ -21,6 +21,9 @@ method process ($db, $form_data, $run = undef) {
 
     return { stay => 1 } unless exists $form_data->{name};
 
+    # Of a field that was sent twice, the last one counts.
+    $form_data = { map { $_ => ref $form_data->{$_} eq 'ARRAY' ? $form_data->{$_}[-1] : $form_data->{$_} } keys %$form_data };
+
     my $location = $self->_editing($db, $run);
     my $name     = $form_data->{name} // '';
     my $capacity = trim( $form_data->{capacity} // '' );
@@ -29,7 +32,7 @@ method process ($db, $form_data, $run = undef) {
     my @wrong;
     push @wrong, [ name => 'Location name is required' ]
         unless length trim($name);
-    push @wrong, [ name => Registry::DAO::Location->NAME_TAKEN ]
+    push @wrong, [ name => 'Another location has this name. Give this one its own.' ]
         if !@wrong && Registry::DAO::Location->name_taken( $db, $name, $location );
     push @wrong, [ capacity => 'Capacity must be a positive integer' ]
         if length $capacity
@@ -71,17 +74,21 @@ method _address ($form_data, $location) {
     return { %address, map { $_ => $sent{$_} } grep { length $sent{$_} } keys %sent };
 }
 
+# What the form shows: what was answered in this run, when someone comes back to change it, and else
+# what is stored.
 method prepare_template_data ($db, $run, $params = {}) {
     my $location = $self->_editing($db, $run);
-    my $address  = $location ? $location->address_info : {};
+    my %shown    = (
+        ( map { $_ => $location ? $location->$_ : '' } qw(name capacity time_zone) ),
+        address_info => $location ? $location->address_info : {},
+        ( $run->data->{location_pending} // {} )->%*,
+    );
 
     return {
         editing    => $location ? 1 : 0,
-        name       => $location ? $location->name : '',
-        capacity   => $location ? $location->capacity : '',
-        time_zone  => $location ? $location->time_zone : '',
         time_zones => Registry::DAO::Location->time_zones($db),
-        map { $_ => $address->{$_} // '' } @ADDRESS_PARTS,
+        %shown{qw(name capacity time_zone)},
+        map { $_ => $shown{address_info}{$_} // '' } @ADDRESS_PARTS,
     };
 }
 

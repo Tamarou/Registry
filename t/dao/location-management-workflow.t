@@ -457,6 +457,8 @@ my %SENTENCE = (
     time_zone => 'Choose the time zone this location is in',
 );
 my $TAKEN = 'Another location has this name. Give this one its own.';
+my $TAKEN_SINCE = 'Another location now has this name, so nothing was saved. '
+    . "Go back to the location's details and give this one another name.";
 
 # Answers the details step with %sent, which it must refuse for @fields, in that order.
 sub refused_for ($what, $fields, %sent) {
@@ -522,14 +524,16 @@ subtest 'a name another location has' => sub {
         return answer_details($run, %sent), $run->data->{location_pending};
     };
 
-    # [ what is typed, whether a new location may have it, whether one being edited may ]. The name
-    # is unique as typed. So is the slug, made from the name of a new location: in small letters,
-    # with one "_" for each run of spaces.
+    # [ what is typed, whether a new location may have it, whether one being edited may ]. One being
+    # edited is refused only the name as typed, which the database wants unique. A new one is also
+    # refused a name that differs only in capitals or spaces.
     for my $case (
         [ 'Lakeside Hall',  0, 0 ],
         [ 'lakeside hall',  0, 1 ],
         [ 'Lakeside  Hall', 0, 1 ],
-        [ 'Lakeside Hall ', 1, 1 ],
+        [ 'Lakeside Hall ', 0, 1 ],
+        [ ' lakeside hall', 0, 1 ],
+        [ 'Lakeside_Hall',  1, 1 ],
         [ 'Lakeside Halls', 1, 1 ],
       )
     {
@@ -561,7 +565,7 @@ subtest 'a name another location has' => sub {
     my $people = sub { $db->select('users', 'count(*)')->array->[0] };
     my $n      = 0;
     for my $location (undef, $own) {
-        # A new location also meets one whose name differs only in capitals, by its slug.
+        # A new location also meets one whose name differs only in capitals.
         for my $taken ('Boat House', $location ? () : 'boat house') {
             $n++;
             for my $contact (
@@ -577,7 +581,7 @@ subtest 'a name another location has' => sub {
 
                 my $step   = $workflow->get_step($db, { slug => 'select-contact' });
                 my $result = eval { $run->process($db, $step, $contact) } // { died => $@ };
-                is_deeply $result, { errors => [$TAKEN] }, "$what: refused";
+                is_deeply $result, { errors => [$TAKEN_SINCE] }, "$what: refused";
                 is $people->(), $before, "$what: no contact person is created";
                 ok $run->data->{location_pending}, "$what: the answers are still in the run";
 
@@ -588,6 +592,79 @@ subtest 'a name another location has' => sub {
             }
         }
     }
+};
+
+subtest 'a name taken at the same moment' => sub {
+    # Another connection adds a location of that name, and commits half a second later.
+    my $other = Registry::DAO->new(url => $tdb->uri, schema => 'loc_mgmt')->db;
+    for my $taken ('Dock House', 'dock  house') {
+        my $run = run_editing(undef);
+        is answer_details($run, name => 'Dock House')->{errors}, undef, "'$taken': the details are accepted";
+
+        my $done;
+        $other->query(q{
+            WITH added AS (INSERT INTO locations (name, slug, time_zone) VALUES (?, 'dock_house', 'America/New_York') RETURNING id)
+            SELECT pg_sleep(0.5) FROM added
+        }, $taken, sub ($db, $err, $results) { $done = $err || 'added' });
+        my $writing = q{SELECT 1 FROM pg_locks WHERE relation = 'locations'::regclass AND mode = 'RowExclusiveLock'};
+        1 until $db->query($writing)->rows;
+
+        my $result = eval {
+            $run->process($db, $workflow->get_step($db, { slug => 'select-contact' }),
+                { contact_mode => 'existing', contact_id => $existing_user->id });
+        } // { died => $@ };
+        is_deeply $result, { errors => [$TAKEN_SINCE] }, "'$taken': refused";
+
+        Mojo::IOLoop->one_tick until $done;
+        is $done, 'added', "'$taken': the other location is saved";
+        $db->delete('locations', { name => $taken });
+    }
+};
+
+subtest 'a name a renamed location had is free' => sub {
+    my $add = sub ($name) {
+        my $run = run_editing(undef);
+        is answer_details($run, name => $name)->{errors}, undef, "'$name' is accepted";
+        answer_contact($run);
+        return Registry::DAO::Location->find($db, { name => $name });
+    };
+    my $first = $add->('Old Barn');
+    is $first->slug, 'old_barn', 'the first has the plain slug';
+    is saved($first, name => 'New Barn')->slug, 'old_barn', 'renamed, it keeps its slug';
+
+    my $second = $add->('Old Barn');
+    is $second->slug, 'old_barn_2', 'the second gets a free one';
+    saved($second, name => 'Newer Barn');
+    is $add->('Old Barn')->slug, 'old_barn_3', 'and so does the third';
+    is $add->('Old Barn 2')->slug, 'old_barn_2_2', 'a slug given out this way is not given twice';
+};
+
+subtest 'going back shows what was answered' => sub {
+    my $location = stored_location(address_info => { %PLACE, unit => '4' }, capacity => 25);
+    my %answer   = ( %PLACE, name => 'Dockside', city => 'Tampa', capacity => '', time_zone => 'America/Chicago' );
+    for my $editing ($location, undef) {
+        my $run = run_editing($editing);
+        answer_details($run, %answer);
+        my $offered = details_step()->prepare_template_data($db, $run);
+        is_deeply { map { $_ => $offered->{$_} // '' } keys %answer, 'unit', 'editing' },
+            { %answer, unit => '', editing => $editing ? 1 : 0 },
+            $editing ? 'editing a location' : 'a new location';
+    }
+    my $run = run_editing($location);
+    answer_details($run, name => 'Dockside');
+    is details_step()->prepare_template_data($db, $run)->{capacity}, 25, 'a capacity that was not sent is the stored one';
+};
+
+subtest 'a field sent twice' => sub {
+    my $saved = saved(stored_location(),
+        name => [ 'First Name', 'Last Name' ], capacity => [ '10', '20' ], time_zone => [ '', 'America/Chicago' ],
+        street_address => [ '100 River Rd', '7 Lake St' ], city => [ 'Orlando', 'Tampa' ], state => [ 'FL', '' ],
+        postal_code => [ '', '33601' ], country => [ 'USA', 'Canada' ], unit => [ '4', '5' ]);
+    is_deeply $saved->address_info,
+        { street_address => '7 Lake St', city => 'Tampa', postal_code => '33601', country => 'Canada', unit => '5' },
+        'the last of each part of the address counts';
+    is_deeply [ $saved->name, $saved->capacity, $saved->time_zone ], [ 'Last Name', 20, 'America/Chicago' ],
+        'and of every other field';
 };
 
 done_testing();

@@ -9,6 +9,13 @@ class Registry::DAO::WorkflowSteps::LocationContact :isa(Registry::DAO::Workflow
 use Registry::DAO::Location;
 use Registry::DAO::User;
 
+# The page makes "the location's details" a link to that step.
+use constant NAME_TAKEN_SINCE => 'Another location now has this name, so nothing was saved. '
+    . "Go back to the location's details and give this one another name.";
+
+# The earlier step that can be answered again from here, until the location is saved.
+method revises ($run) { return 'location-details' }
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
@@ -102,13 +109,10 @@ method process ($db, $form_data, $run = undef) {
     }
 
     # The name was free when the details were accepted, and may be taken since.
-    try {
-        $existing ? $existing->update($db, \%data) : Registry::DAO::Location->create($db, \%data);
-    }
-    catch ($e) {
-        die $e unless Registry::DAO::Location->is_name_taken_error($e);
-        return { errors => [ Registry::DAO::Location->NAME_TAKEN ] };
-    }
+    Registry::DAO::Location->hold_names($db);
+    return { errors => [NAME_TAKEN_SINCE] }
+        if Registry::DAO::Location->name_taken( $db, $data{name}, $existing );
+    $existing ? $existing->update($db, \%data) : Registry::DAO::Location->create($db, \%data);
 
     # Clear pending state on success.
     $run->update_data($db, {

@@ -22,9 +22,6 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
 
     sub table { 'locations' }
 
-    # What a person is told when name_taken, below, says so.
-    use constant NAME_TAKEN => 'Another location has this name. Give this one its own.';
-
     # The IANA zone names locations.time_zone is checked against, in order.
     sub time_zones ( $class, $db ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -46,24 +43,39 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
 
     sub create ( $class, $db, $data ) {
         _wrap_json_fields($data);
-        $data->{slug} //= _slug_for( $data->{name} );
+        $data->{slug} //= $class->_free_slug( $db, $data->{name} );
         $class->SUPER::create( $db, $data );
     }
 
-    sub _slug_for ($name) { lc( $name =~ s/\s+/_/gr ) }
-
-    # Whether the database would refuse $name because another location has it: for $location, a new name;
-    # without one, a new location. locations.name is unique as typed. A new location also gets a slug from
-    # its name, unique too, so there a difference in capitals or in how many spaces is none.
-    sub name_taken ( $class, $db, $name, $location = undef ) {
+    # The slug of a new location: its name in small letters, "_" for spaces, and a number when a location
+    # has that slug already. One that was renamed keeps the slug of its old name.
+    sub _free_slug ( $class, $db, $name ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->select( $class->table, 'id', $location
-            ? { name => $name, id => { '!=' => $location->id } }
-            : [ { name => $name }, { slug => _slug_for($name) } ] )->rows > 0;
+        my $base = lc( $name =~ s/\s+/_/gr );
+        my ( $slug, $n ) = ( $base, 1 );
+        $slug = $base . '_' . ++$n while $db->select( $class->table, 'id', { slug => $slug } )->rows;
+        return $slug;
     }
 
-    # Whether $error is the database refusing a location for the same reason.
-    sub is_name_taken_error ( $class, $error ) { $error =~ /"locations_(?:name|slug)_key"/ }
+    # Whether another location has $name. For $location, being edited, that is the name as typed, which
+    # the database wants unique. A new location is also refused a name that differs from another only in
+    # capitals or in how many spaces it has.
+    sub name_taken ( $class, $db, $name, $location = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( $class->table, 'id', { name => $name, id => { '!=' => $location->id } } )->rows > 0
+            if $location;
+        my $plain = sub ($text) { fc trim($text) =~ s/\s+/ /gr };
+        my $wanted = $plain->($name);
+        return !!grep { $plain->($_) eq $wanted } $db->select( $class->table, 'name' )->arrays->flatten->each;
+    }
+
+    # Holds back everyone else who adds or changes a location until the caller's transaction ends, so
+    # that what name_taken says stays true until the location is saved. Reading goes on.
+    sub hold_names ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( 'LOCK TABLE ' . $class->table . ' IN SHARE ROW EXCLUSIVE MODE' );
+        return;
+    }
 
     method update ($db, $data) {
         _wrap_json_fields($data);
