@@ -5,7 +5,9 @@
 The Registry template system is designed to be dynamic and user-modifiable,
 with filesystem templates serving only as initial bootstrapping content. This
 document explains how templates work, where they're stored, and how to work
-with them effectively.
+with them effectively. A page format that cannot run code is being built to let
+tenants edit their own pages: nothing uses it yet, and it is described in
+[pages.md](pages.md).
 
 ## Core Concepts
 

@@ -2,6 +2,7 @@ requires 'perl' => 'v5.42.0';
 requires "Mojolicious::Plugin::HTMX";
 requires 'App::Sqitch';
 requires 'Clone';
+requires 'CommonMark', '0.310100';  # reads page Markdown; needs the C library libcmark
 requires 'DateTime';
 requires 'DateTime::Format::Pg';
 requires 'Function::Parameters';

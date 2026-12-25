@@ -399,6 +399,15 @@ DISTRIBUTIONS
       ExtUtils::MakeMaker 0
       Storable 0
       perl 5.008001
+  CommonMark-0.310100
+    pathname: N/NW/NWELLNHOF/CommonMark-0.310100.tar.gz
+    provides:
+      CommonMark 0.310100
+      CommonMark::Node 0.310100
+    requirements:
+      Devel::CheckLib 0
+      ExtUtils::MakeMaker 0
+      perl 5.008
   Config-GitLike-1.18
     pathname: A/AL/ALEXMV/Config-GitLike-1.18.tar.gz
     provides:
@@ -1214,6 +1223,16 @@ DISTRIBUTIONS
       perl 5.008004
       strict 0
       warnings 0
+  Devel-CheckLib-1.16
+    pathname: M/MA/MATTN/Devel-CheckLib-1.16.tar.gz
+    provides:
+      Devel::CheckLib 1.16
+    requirements:
+      Exporter 0
+      ExtUtils::MakeMaker 0
+      File::Spec 0
+      File::Temp 0.16
+      perl 5.004050
   Devel-FindPerl-0.016
     pathname: L/LE/LEONT/Devel-FindPerl-0.016.tar.gz
     provides:

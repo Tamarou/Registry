@@ -52,6 +52,7 @@ sudo apt-get update
 sudo apt-get install -y \
     postgresql postgresql-contrib \
     libpq-dev \
+    libcmark-dev \
     build-essential \
     libargon2-dev \
     pkg-config \
@@ -61,7 +62,7 @@ sudo apt-get install -y \
 
 **macOS:**
 ```bash
-brew install postgresql libpq libargon2 pkg-config
+brew install postgresql libpq libargon2 pkg-config cmark
 ```
 
 #### 2. Install Perl Dependencies
@@ -221,6 +222,7 @@ Architecture decisions are recorded in `docs/decisions/`. A decision is accepted
 - [ADR 008 assessment](docs/assessments/008-tenant-driven-navigation-and-brand.md): tenant-configured navigation and brand, accepted 2026-12-14.
 - [ADR 008 plan assessment (milestone `tenant-nav-and-brand`)](docs/assessments/tenant-nav-and-brand.md): the implementation plan for ADR 008, accepted 2026-12-15.
 - [Browser protection plan assessment](docs/assessments/browser-protection-plan.md): step 1 of the Markdown pages design, accepted 2026-12-23.
+- [Page parser plan assessment](docs/assessments/page-parser.md): step 2 of the Markdown pages design, accepted 2026-12-24.
 
 ## Development Workflow
 

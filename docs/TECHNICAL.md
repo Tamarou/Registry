@@ -15,6 +15,8 @@ designed with flexibility and maintainability in mind.
 ## Deployment Options
 
 ### Local Development
+Install the [system packages](../CONTRIBUTING.md#1-install-system-dependencies) first.
+
 ```bash
 # Clone the repository
 git clone https://github.com/Tamarou/Registry.git
@@ -74,6 +76,7 @@ docker run -p 3000:3000 \
 ## System Requirements
 - Perl 5.42+
 - PostgreSQL 12+
+- libcmark 0.30+
 - Docker (optional)
 
 ## Performance Considerations
