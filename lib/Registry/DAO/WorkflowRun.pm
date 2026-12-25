@@ -231,9 +231,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             $stay_result{template_data} = $step_result->{template_data}
                                        || $step_result->{data}
                 if ($step_result->{template_data} || $step_result->{data});
-            for my $key (qw( errors field_errors )) {
-                $stay_result{$key} = $step_result->{$key} if $step_result->{$key};
-            }
+            $stay_result{errors} = $step_result->{errors}
+                if $step_result->{errors};
             return \%stay_result;
         }
 

@@ -454,6 +454,12 @@ my %STEERED = ( map {
     } )
 } qw( one two three ) );
 
+# The run that this address is of.
+my sub run_at ($address) {
+    my ($id) = $address =~ m{/([-0-9a-f]{36})/} or return;
+    return $dao->find( WorkflowRun => { id => $id } );
+}
+
 subtest 'the step cannot steer the page' => sub {
     use_theme( theme_of( \%STEERED ) );
     sign_in('visitor');
@@ -495,6 +501,17 @@ subtest 'the step cannot steer the page' => sub {
     shown_ok( 'the next step over HTMX', 'three' );
     $t->post_ok( "/steered/$id/three" => form => {} );
     whole_ok( 'after stay', 'three' );
+
+    # This step stays with something to show, which goes over what it prepared and leaves the rest.
+    make_workflow( 'stayed', {}, { two => 'WorkflowSteps::OfferBasics' } );
+    use_theme( theme_of( { 'stayed/two' => { text => "# Stayed\n\n{{made.name}} of {{made.sessions}}\n",
+        contract => q[values => ['made.name', 'made.sessions'], data => sub { my $has = $_[0];
+            return { values => { 'made.name' => $has->{offer_name} // 'nothing', 'made.sessions' => ref $has->{sessions} } } }] } } ) );
+    $t->post_ok('/stayed');
+    my $address = $t->tx->req->url->path->to_string;
+    run_at($address)->update_data( $db, { session_program => { project_id => undef } } );
+    $t->get_ok($address)->status_is(200)->text_is( '#workflow-content p' => 'nothing of ARRAY', 'what a step prepared' );
+    $t->post_ok( $address => form => { offer_name => 'Wheel' } )->status_is(200)->text_is( '#workflow-content p' => 'Wheel of ARRAY', 'with what it gives when it stays' );
     use_theme($PROBE);
 };
 
@@ -607,10 +624,6 @@ my sub said_beside () {
 }
 my sub listed () { return texts( $t->tx->res->dom, '.errors li' ) }
 
-my sub run_at ($address) {
-    my ($id) = $address =~ m{/([-0-9a-f]{36})/} or return;
-    return $dao->find( WorkflowRun => { id => $id } );
-}
 my sub step_of ($address) { return run_at($address)->next_step($db)->slug }
 
 my %HTMX     = ( 'HX-Request' => 'true' );
@@ -858,6 +871,18 @@ subtest 'a refused form in a component' => sub {
         component_ok( "$what, which was sent", '' );
         is answers_in('two')->{word}, 'typed', "$what, which was sent: has its answer";
     }
+
+    # What a component is given of the form is what the person sent, and nothing that Registry put in it.
+    use_theme( theme_of(
+        { map { ( "asked/$_" => { text => "# Page\n\n``` shows-all\n```\n", contract => q[components => { 'shows-all' => {} }] } ) } qw( one two three ) },
+        components => q{'Test::PageProbe::ShowsAll'},
+        files      => { 'components/shows-all.html.ep' => '<pre><%= Mojo::JSON::to_json( { map { $_ => $seen->{$_} } qw( typed errors ) } ) %></pre>' },
+    ) );
+    $t->reset_session;
+    $t->post_ok('/asked')->status_is(200);
+    my $address = $t->tx->req->url->path->to_string;
+    $t->post_ok( $address => form => { answer => [ $odd, 'last' ], other => '', _page_note => 'x' } )->status_is(200);
+    is_deeply from_json( $t->tx->res->dom->at('shows-all pre')->text ), { typed => { answer => [ $odd, 'last' ], other => '' }, errors => { sure => $needed } }, 'all that was typed, without the CSRF token and the note';
     use_theme($PROBE);
 };
 
@@ -1024,6 +1049,20 @@ subtest 'two tabs on one step' => sub {
     $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } );
     answered_ok( $address, 'the second tab' );
     is_deeply [ step_of($address), run_at($address)->data ], [ 'select-contact', $data ], 'the run is where the first tab left it, with what it sent';
+
+    # Without a note, a field that was not sent has what the location step has for it, not the step the run is at.
+    $t->get_ok($address)->status_is(200);
+    my $progress = $t->tx->res->dom->at('workflow-progress')->attr('data-current-step');
+    my $held     = answers_in('location-details');
+    is $held->{name}, "First tab $places", 'the page has what the first tab sent';
+    delete $held->{probe_box};    # ticked by the page's default, which is no answer
+    $t->post_ok( $address => form => { name => 'Second tab', capacity => '1e2' } );
+    answered_ok( $address, 'a part of the form' );
+    is_deeply answers_in('location-details'), { %$held, name => 'Second tab', capacity => '1e2' }, 'what was not sent is still there';
+    is_deeply texts( $t->tx->res->dom, 'h1' ), ['Edit Location'], 'under the heading of the location step';
+    is $t->tx->res->dom->at('workflow-progress')->attr('data-current-step'), $progress, 'which is the step the progress shows';
+    isnt $progress, $t->get_ok( $address =~ s/location-details\z/select-contact/r )->tx->res->dom->at('workflow-progress')->attr('data-current-step'), 'and not the one the run is at';
+    $t->get_ok($address)->status_is(200);
     $t->post_ok( form_of('location-details') =~ s/location-details\z/select-contact/r => form => { contact_mode => 'existing', contact_id => $user{platform}->id } )->status_is(200);
     ok( Registry::DAO::Location->find( $db, { name => "First tab $places" } ), 'and it is saved' );
     $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } )->status_is( 200, 'after the end, too, it is no error' )->content_unlike(qr/Second tab/);
