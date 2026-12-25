@@ -48,10 +48,11 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     my sub as_answer ($sent) { return ref $sent eq 'ARRAY' ? [ grep { is_text($_) } @$sent ] : as_text($sent) }
 
     # The address that the page's forms are sent to, or undef. When the controller gave none, the route may
-    # have put the name of its method under this key.
+    # have put the name of its method under this key. A browser drops line breaks and tabs, and takes what
+    # starts with two slashes, of either kind, for another site.
     my sub action_of ($c) {
         my $action = $c->stash('action') // return undef;
-        return $action isa Mojo::URL || $action =~ m{\A/} ? "$action" : undef;
+        return $action isa Mojo::URL || $action =~ m{\A/(?![/\\])[^\x00-\x20]*\z} ? "$action" : undef;
     }
 
     # What $code gives. A refusal has a class of its own and goes on as it is; any other death names what died.

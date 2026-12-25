@@ -547,6 +547,12 @@ subtest 'a broken page does not take the site down' => sub {
     # A route puts the name of its method under the key that holds a form's address.
     use_theme( theme_of( { %STEERED, 'made/good' => "# Good\n" } ) );
     like error_page_ok( 'a form with no address', 'steered/one', sub { $t->get_ok('/named-probe/steered/one') } ), qr/address/, 'the log says what is missing';
+
+    # A browser reads each of these as an address on another site.
+    for my $elsewhere ( '//evil.example/x', '/\\evil.example/x', "/\t/evil.example/x", 'https://evil.example/x' ) {
+        local $stash{action} = $elsewhere;
+        like error_page_ok( "a form for $elsewhere", 'steered/one', sub { $t->get_ok('/page-probe/steered/one') } ), qr/address/, 'the log says what is missing';
+    }
     use_theme($PROBE);
     $app->mode($mode);
 };
