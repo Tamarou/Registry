@@ -503,10 +503,11 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     # Begin WebAuthn authentication ceremony (no auth required -- this IS login).
     # Accepts an email to look up the user's passkeys, then generates options.
     method webauthn_auth_begin {
-        my $body  = $self->req->json // {};
-        my $email = $body->{email} // '';
+        my $body  = $self->req->json;
+        my $email = ref $body eq 'HASH' ? $body->{email} : undef;
 
-        unless ($email) {
+        # One address: a list would be looked up as any of them.
+        if ( ref $email || !$email ) {
             return $self->render(
                 json   => { error => 'Email is required' },
                 status => 400,
@@ -523,12 +524,13 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             @cred_ids = map { $_->credential_id } @passkeys;
         }
         # An email with no passkey, or no account, is offered one credential
-        # id all the same, fixed per email, so the answer does not say which
-        # addresses have a passkey. No authenticator holds it, so it signs
-        # nobody in.
+        # id all the same, fixed per tenant and email, so the answer does not
+        # say which addresses have a passkey. The email is taken as it was
+        # typed, because that is how the account is looked up. No authenticator
+        # holds the id, so it signs nobody in.
         # The fixed word keeps this apart from what else the secret signs, session
         # cookies among them: the answer is a signature that anyone may ask for.
-        @cred_ids = ( hmac_sha256( encode( 'UTF-8', 'passkey-decoy:' . lc $email ), $self->app->secrets->[0] ) ) unless @cred_ids;
+        @cred_ids = ( hmac_sha256( encode( 'UTF-8', join ':', 'passkey-decoy', $self->tenant, $email ), $self->app->secrets->[0] ) ) unless @cred_ids;
 
         my $wa      = $self->$build_webauthn($db);
         my $options = $wa->generate_authentication_options(
