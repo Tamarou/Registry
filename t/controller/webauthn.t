@@ -248,9 +248,10 @@ subtest 'auth/begin signs nothing a visitor chose' => sub {
 };
 
 subtest 'auth/begin answers an email with no passkey as it answers one with a passkey' => sub {
-    my $ask = sub ($email) {
+    my $ask = sub ( $email, $tenant = undef ) {
         my $t_anon = Test::Registry::Mojo->new('Registry');
         $t_anon->app->helper( dao => sub { $db } );
+        $t_anon->app->helper( tenant => sub {$tenant} ) if $tenant;
         $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $email } )->status_is(200);
         return [ map { $_->{id} } $t_anon->tx->res->json->{allowCredentials}->@* ];
     };
@@ -262,6 +263,27 @@ subtest 'auth/begin answers an email with no passkey as it answers one with a pa
 
     my $bare = Registry::DAO::User->create( $db->db, { username => 'no_passkey_user', email => 'no_passkey@example.com', name => 'No Passkey' } );
     is scalar $ask->( $bare->email )->@*, 1, 'a real user with no passkey looks the same';
+
+    # Accounts are found by the exact address, in one tenant. So someone with a passkey gets another id for their
+    # address in capitals, or at another tenant, and so must everyone else.
+    my $holder = Registry::DAO::User->create( $db->db, { username => 'one_passkey_user', email => 'one_passkey@example.com', name => 'One Passkey' } );
+    Registry::DAO::Passkey->create( $db->db, { user_id => $holder->id, credential_id => 'a passkey of theirs', public_key => 'its key' } );
+    for my $email ( $holder->email, 'nobody-here@example.com' ) {
+        isnt $ask->( uc $email )->[0], $ask->($email)->[0], "$email: in capitals it has another id";
+    }
+    isnt $ask->( 'nobody-here@example.com', 'elsewhere' )->[0], $nobody->[0], 'and an address with no passkey has another one at another tenant';
+};
+
+subtest 'auth/begin takes one address and nothing else' => sub {
+    for my $email ( [ 'nobody@example.com', 'known@example.com' ], { '!=' => 'nobody@example.com' }, {}, [] ) {
+        my $t_anon = Test::Registry::Mojo->new('Registry');
+        $t_anon->app->helper( dao => sub { $db } );
+        $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $email } )->status_is(400);
+        ok !$t_anon->tx->res->json->{allowCredentials}, 'and offers no credential';
+    }
+    my $t_anon = Test::Registry::Mojo->new('Registry');
+    $t_anon->app->helper( dao => sub { $db } );
+    $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => ['nobody@example.com'] )->status_is(400);
 };
 
 subtest 'passkey sign-in is held to the sign-in rate limit' => sub {
