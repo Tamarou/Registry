@@ -5,12 +5,13 @@ use Object::Pad;
 
 class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Carp       qw(croak);
-    use List::Util qw(uniq);
+    use List::Util qw(any first uniq);
     use Mojo::ByteStream;
     use Mojo::File qw(path);
     use Mojo::URL;
     use Mojo::Util   qw(xml_escape);
     use Scalar::Util qw(blessed);
+    use Registry::FormNote;
     use Registry::Guard;
     use Registry::PageFormat::Kinds qw($SEEN);
     use Registry::PageHtml;
@@ -46,6 +47,31 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
     # A field may have several answers.
     my sub as_answer ($sent) { return ref $sent eq 'ARRAY' ? [ grep { is_text($_) } @$sent ] : as_text($sent) }
+
+    # The kinds of field that a browser sends nothing for when nothing in them is ticked.
+    my %IS_TICKED = map { $_ => 1 } qw(checkbox select-multi);
+
+    # The form of $document that a refusal is about, or undef when nothing says which: the one that a valid
+    # note names, or the only one there is.
+    my sub refused_form ( $document, $refused ) {
+        my @forms = $document->nodes('form');
+        return @forms == 1 ? $forms[0] : undef if !defined $refused->{form};
+        return first { $_->{id} eq $refused->{form} } @forms;
+    }
+
+    # What was typed in the form $node, by field, to take the place of its answers so far, %$answers.
+    my sub typed_in ( $node, $refused, $answers ) {
+        my $typed    = $refused->{typed};
+        my %is_blank = map { $_ => 1 } @{ $refused->{shown} // [] }, map {/\A([^\[]+)\[/} keys %$typed;
+
+        # Without a note nothing says whether a box was shown and left blank. An answer it has already is
+        # kept, but a default of the page must not tick what a person may have cleared.
+        my @fields = @{ $node->{fields} };
+        if ( !$refused->{shown} && any { exists $typed->{ $_->{id} } } @fields ) {
+            $is_blank{$_} = 1 for grep { !exists $answers->{$_} } map { $_->{id} } grep { $IS_TICKED{ $_->{kind} } } @fields;
+        }
+        return map { exists $typed->{$_} ? ( $_ => as_answer( $typed->{$_} ) ) : $is_blank{$_} ? ( $_ => '' ) : () } map { $_->{id} } @fields;
+    }
 
     # The address that the page's forms are sent to, or undef. When the controller gave none, the route may
     # have put the name of its method under this key. A browser drops line breaks and tabs, and takes what
@@ -102,15 +128,52 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             $answers{$form} = { map { $_ => as_answer( $sent->{$_} ) } keys %$sent };
         }
 
+        # A refused form comes back as it was typed, and the others as they were. When the note says which form it
+        # was, it was none of the components'.
+        my $refused      = $c->stash('refused');
+        my $refused_form = $refused && refused_form( $page->{document}, $refused );
+        my $refused_id   = $refused_form && $refused_form->{id};
+        $answers{$refused_id} = { %{ $answers{$refused_id} // {} }, typed_in( $refused_form, $refused, $answers{$refused_id} // {} ) } if $refused_form;
+        my $is_for_components = $refused && !defined $refused->{form};
+
         my @scripts;
-        my $show_component = $self->components( $c, \%values, \@scripts, { step_data => $step_data, action => $action } );
+        my $show_component = $self->components( $c, \%values, \@scripts, {
+            step_data => $step_data,
+            action    => $action,
+            errors    => $is_for_components ? $refused->{field_errors} : {},
+            typed     => $is_for_components ? $refused->{typed} : undef,
+        } );
+
+        # The note of which fields a form shows, for a form that a run is waiting for.
+        my $run      = $c->stash('run');
+        my $sealed = sub ($node) {
+            return Registry::FormNote->seal( $c->app->secrets->[0], {
+                run      => $run->id,
+                page     => $page->{name},
+                form     => $node->{id},
+                fields   => [ map { $_->{id} } @{ $node->{fields} } ],
+                version  => $theme->number,
+                revision => undef,
+            } );
+        };
         my $written = Registry::PageHtml->render( $page->{document}, {
-            title_is_shown => $contract->{layout} eq 'workflow' && !$is_fragment,
+
+            # The answer to a form over HTMX goes where the page is, under its heading.
+            title_is_shown => $is_fragment ? !!$refused : $contract->{layout} eq 'workflow',
             values         => \%values,
             lists          => $given->{lists},
             fields         => \%answers,
-            errors         => { form => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ $c->stash('errors') // [] } ] },
-            form           => sub ($node) { return { action => $action // croak "the form $node->{id} was given no address to be sent to" } },
+            errors         => {
+                form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $c->stash('errors') ) // [] } ],
+                fields => { $refused_form ? ( $refused_id => $refused->{field_errors} ) : () },
+            },
+            refused        => { $refused_form ? ( $refused_id => 1 ) : () },
+            form           => sub ($node) {
+                return {
+                    action => $action // croak("the form $node->{id} was given no address to be sent to"),
+                    hidden => { blessed $run ? ( _page_note => $sealed->($node) ) : () },
+                };
+            },
             component      => $show_component,
             photo          => sub ($photo) { return ( $given->{photos} // {} )->{$photo} },
         } );
@@ -155,8 +218,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     query         => { $c->req->query_params->pairs->@* },    # of a name sent twice, the last
                     number        => $number,
                     heading_level => $heading_level,
-                    errors        => {},
-                    typed         => undef,
+
+                    # Its own copies, as %$known is every component's.
+                    errors        => { $known->{errors}->%* },
+                    typed         => $known->{typed} && { $known->{typed}->%* },
                 } );
                 croak 'its data is no hash' if ref $data ne 'HASH';
 

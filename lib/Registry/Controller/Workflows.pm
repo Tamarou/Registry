@@ -6,6 +6,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
+    use Registry::FormNote;
     use Registry::Refusal;
     use Registry::Utility::BaseDomain ();
 
@@ -141,9 +142,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # subscription, setup_intent_id and payment_method_id: signup takes no card and runs no subscription.
         # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
         # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
+        # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
+        # returns to say where the run goes and what is shown. The base step returns what it was sent, so a posted
+        # one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|_page_note)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -421,15 +425,20 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # and the button looked like it had done nothing. The tenant-signup
         # rate limit is the refusal that made this visible.
         my $errors = $self->flash('validation_errors') || [];
+
+        # Pass query params to prepare_template_data so step classes can
+        # load section-specific data (e.g., admin dashboard filters).
+        return $self->_render_asked_step( $run, $step, $errors, $self->req->params->to_hash );
+    }
+
+    # The step that the address names, with these errors. %also is what its template is given besides.
+    method _render_asked_step ( $run, $step, $errors, $params = {}, %also ) {
+        my $dao = $self->dao;
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($errors);
 
         # Get workflow progress data
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-        # Pass query params to prepare_template_data so step classes can
-        # load section-specific data (e.g., admin dashboard filters).
-        my $params = $self->req->params->to_hash;
         my $template_data = $step->prepare_template_data($dao->db, $run, $params);
         # A step answers _not_found for a request it has nothing for (an unknown section).
         return $self->reply->not_found if delete $template_data->{_not_found};
@@ -459,8 +468,46 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
+            %also,
             $self->_given_step_data( $template, $template_data ),
         );
+    }
+
+    # The theme's page whose form this request sent, or undef: for an .ep page, and for a GET, because
+    # Stripe's return is one, and a page made for a form must not be what a reload of that address shows.
+    method _page_posted_from () {
+        return undef if $self->req->method ne 'POST';
+        return $self->page_for( $self->param('workflow') . '/' . $self->param('step') );
+    }
+
+    # The note in the form that was sent, or undef unless it was made for a form of this page in this run.
+    method _note_sent ( $run, $page ) {
+        my $note = Registry::FormNote->open( $self->app->secrets->[0], $self->req->params->to_hash->{_page_note} ) // return undef;
+        my $is_ours = $note->{run} eq $run->id && $note->{page} eq $page->{name} && ( $page->{contract}{forms} // {} )->{ $note->{form} };
+        return $is_ours ? $note : undef;
+    }
+
+    # Answers a refused form of $page with the page itself, which holds all that was typed. So nothing that
+    # was typed is kept anywhere. $result is what the step gave.
+    method _render_refusal ( $run, $step, $page, $result ) {
+        my %field_errors = ( $result->{field_errors} // {} )->%*;
+        my @errors;
+        for my $error ( ( $result->{_validation_errors} || $result->{errors} )->@* ) {
+            my $of_base = ref $error eq 'HASH';
+            push @errors, $of_base ? $error->{message} : $error;
+            $field_errors{ $error->{field} } //= $error->{message} if $of_base;
+        }
+
+        my $typed = $self->req->params->to_hash;
+        my $note  = $self->_note_sent( $run, $page );
+        delete $typed->@{qw( csrf_token _page_note )};
+        return $self->_render_asked_step( $run, $step, \@errors, {}, refused => {
+            form         => $note && $note->{form},
+            shown        => $note && $note->{fields},
+            errors       => \@errors,
+            field_errors => \%field_errors,
+            typed        => $typed,
+        } );
     }
 
     method process_workflow_run_step {
@@ -484,8 +531,14 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ( $step->can('revises') ) {
                 my $data = $self->req->params->to_hash;
                 $self->_apply_server_owned_data( $data, $run );
-                if ( my $errors = $run->revise( $dao->db, $step, $posted, $data ) ) {
-                    $self->flash( validation_errors => $errors );
+                if ( my $refused = $run->revise( $dao->db, $step, $posted, $data ) ) {
+                    if ( my $page = $self->_page_posted_from ) {
+                        my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+
+                        # Read again, because what the step wrote before it refused was undone.
+                        return $self->_render_refusal( $self->run, $asked, $page, $refused );
+                    }
+                    $self->flash( validation_errors => $refused->{_validation_errors} || $refused->{errors} );
                     $show = $posted;
                 }
             }
@@ -598,6 +651,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Steps may use either '_validation_errors' or 'errors' key.
         my $validation_errors = $result->{_validation_errors} || $result->{errors};
         if ($validation_errors) {
+            if ( my $page = $self->_page_posted_from ) {
+                return $self->_render_refusal( $run, $step, $page, $result );
+            }
+
             if ($self->is_htmx_request) {
                 # HTMX: re-render current step (a fragment) with errors
                 my $workflow_slug = $self->param('workflow');

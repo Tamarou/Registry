@@ -130,7 +130,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # run's JSONB data column to prevent transient metadata from polluting
     # the workflow state.
     my @TRANSIENT_KEYS = qw(
-        next_step errors data template_data _validation_errors stay redirect
+        next_step errors field_errors data template_data _validation_errors stay redirect
         retry retry_count retry_delay retry_exceeded should_retry
     );
 
@@ -170,7 +170,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # Answers the earlier step $slug again and saves what it gives, leaving the run at $at, the step
     # it stands on. Only a step $at->revises names is saved, and only while the run is still there: a
-    # request at the same moment may have moved it on. Returns the step's errors when it refuses.
+    # request at the same moment may have moved it on. Returns what the step gave when it refuses.
     method revise ( $db, $at, $slug, $new_data ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
@@ -182,8 +182,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow_id, slug => $slug } )
             // croak "no step $slug in this run's workflow";
         my $result = $step->process( $db, $new_data, $self );
-        my $errors = $result->{_validation_errors} || $result->{errors};
-        return $errors if $errors;
+        return $result if $result->{_validation_errors} || $result->{errors};
         delete $result->@{@TRANSIENT_KEYS};
         $self->update_data( $db, $result );
         $tx->commit if $tx;
@@ -232,8 +231,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             $stay_result{template_data} = $step_result->{template_data}
                                        || $step_result->{data}
                 if ($step_result->{template_data} || $step_result->{data});
-            $stay_result{errors} = $step_result->{errors}
-                if $step_result->{errors};
+            for my $key (qw( errors field_errors )) {
+                $stay_result{$key} = $step_result->{$key} if $step_result->{$key};
+            }
             return \%stay_result;
         }
 

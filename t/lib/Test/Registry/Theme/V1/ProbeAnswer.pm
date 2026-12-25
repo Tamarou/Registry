@@ -10,7 +10,9 @@ class Test::Registry::Theme::V1::ProbeAnswer :isa(Registry::Theme::Component) {
     method describe { return 'A question, with a form to answer it.' }
     method roles    { return 'everyone' }
 
-    method data ( $db, $options, $request ) { return { send_to => $request->{action} } }
+    method data ( $db, $options, $request ) {
+        return { send_to => $request->{action}, wrong => $request->{errors}, typed => $request->{typed} };
+    }
 }
 
 1;
