@@ -63,10 +63,10 @@ my sub error_for ( $definition, $used, $by ) {
 
     # Without its brackets, a name that starts with a mark could mean something else.
     my $is_plain = $name !~ /\n/ && $name =~ /\A\s*[^\W_]/ && $name !~ /\A\s*[0-9]+[.)](?:\s|\z)/;
-    my $shown    = $is_plain ? 'rite it as ' . cut( trim($name) . $rest ) : 'ut \ before the [';
-    my ( $Do, $do ) = $is_plain ? ( "W$shown", "w$shown" ) : ( "P$shown", "p$shown" );
-    my $apart   = 'with a blank line between such lines';
-    my $message =
+    my $do       = $is_plain ? 'write it as ' . cut( trim($name) . $rest ) : 'put \ before the [';
+    my $Do       = ucfirst $do;
+    my $apart    = 'with a blank line between such lines';
+    my $message  =
         defined $used ? 'Links to "' . cut( trim( $name =~ s/\s+/ /gr ) ) . qq(" use the address on line $used, so this line is not shown. Take it out, or $do to show it.)
         : defined $by ? 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no '
             . ( $by eq 'link' ? 'address' : 'name of a photo' ) . ". $Do to show it, $apart, or "
