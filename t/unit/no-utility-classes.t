@@ -449,6 +449,13 @@ subtest 'every template is in @MOVED' => sub {
     is_deeply \@missing, [], 'none is missing' or diag join "\n", @missing;
 };
 
+subtest 'nor does the HTML of a platform web component use one' => sub {
+    for my $file ( grep {/\.ep\z/} map { path($_)->list_tree->map('to_string')->each } qw( themes t/fixtures/themes ) ) {
+        my @problems = moved_problems( $file, $classes );
+        is_deeply \@problems, [], $file or diag join "\n", @problems;
+    }
+};
+
 subtest 'every moved template uses the shell' => sub {
     my %seen;
     for my $file (@MOVED) {
