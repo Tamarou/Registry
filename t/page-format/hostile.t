@@ -230,6 +230,9 @@ subtest 'huge pages' => sub {
         is $errors->[0]{code}, 'too_deep', '... for its depth';
     }
 
+    # One address that is almost one of email, so that a pattern may try it many ways.
+    soon_ok( "an address of a\@ and many $_", '[x](a@' . substr( $_ x $FULL, 0, $FULL - 10 ) . '@)' ) for '.', 'b.', 'b';
+
     # Reading definitions asks CommonMark again, which must not make its slowest pages slow.
     my $used = "[a]\n\n[a]: /b\n\n";
     soon_ok( 'as many lists as are read, blank lines and a definition', $used . '* - ' x 100 . "\n" x 101_900 );
