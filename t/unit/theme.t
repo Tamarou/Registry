@@ -4,51 +4,12 @@
 use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
-use Mojo::File qw(path tempdir);
+use Mojo::File qw(path);
 use Mojo::Util qw(encode);
 use Registry::Theme;
+use Test::Registry::MadeTheme qw( component_class keep_folder make_theme write_file write_version );
 
 my %PROBE = ( root => 't/fixtures/themes', namespace => 'Test::Registry::Theme' );
-
-# Where the classes of the themes made here are found.
-my $classes = tempdir;
-push @INC, "$classes";
-
-my sub write_file ( $file, $bytes ) {
-    $file->dirname->make_path;
-    $file->spew($bytes);
-    return $file;
-}
-
-# Writes the class of version $number of a theme. %has holds the Perl that each
-# method returns, and besides, more Perl for the file.
-my sub write_version ( $namespace, $number, %has ) {
-    my %returns = ( contracts => '{}', components => '()', general => '()', %has );
-    my $besides = delete $returns{besides} // '';
-    my $methods = join '', map {"sub $_ { return $returns{$_} }\n"} sort keys %returns;
-    write_file( $classes->child( split( /::/, $namespace ), "V$number.pm" ),
-        "use 5.42.0;\nuse Object::Pad;\nuse Registry::Theme::Component;\n$besides\npackage ${namespace}::V$number;\n$methods\n1;\n" );
-    return;
-}
-
-# The Perl of a platform web component's class. %methods holds what each method returns.
-my sub component_class ( $class, %methods ) {
-    my %returns = ( name => q{'made-note'}, describe => q{'A note.'}, roles => q{'everyone'}, %methods );
-    my $methods = join ' ', map {"method $_ { return $returns{$_} }"} grep { defined $returns{$_} } sort keys %returns;
-    return "class $class :isa(Registry::Theme::Component) { $methods }\n";
-}
-
-# A theme with one version and a name of its own, made of the Perl in %has and
-# the files in %$files, by their path in the version's folder.
-my $made = 0;
-my @kept;    # the folders, which go when nothing holds them
-my sub make_theme ( $files, %has ) {
-    my $namespace = 'MadeForTest::Theme' . ++$made;
-    write_version( $namespace, 1, %has );
-    push @kept, my $root = tempdir;
-    write_file( $root->child( 1, $_ ), $files->{$_} ) for keys %$files;
-    return ( root => "$root", namespace => $namespace );
-}
 
 # What a piece of code dies of, or a blank.
 my sub death_of ($code) {
@@ -70,7 +31,7 @@ my %PAGE_FILE = ( 'pages/made/page.md' => "# Made\n" );
 subtest 'a page is found by its name' => sub {
     my $theme = Registry::Theme->version( 1, %PROBE );
     is $theme->number, 1, 'the version knows its number';
-    is_deeply $theme->page_names, [ 'probe/full', 'probe/plain' ], 'the names of its pages, sorted';
+    is_deeply $theme->page_names, [ 'location-management/location-details', 'probe/full', 'probe/plain' ], 'the names of its pages, sorted';
 
     my $page = $theme->page('probe/plain');
     is_deeply [ sort keys %$page ], [qw(contract document name)], 'a page holds these';
@@ -83,7 +44,7 @@ subtest 'a page is found by its name' => sub {
     is $plain->{frame}, 'contained', 'a frame that is not given is contained';
     is ref $plain->{data}, 'CODE', 'the contract keeps what the theme alone reads';
     my $full = $theme->contract('probe/full');
-    is_deeply $full->{components}, { 'probe-note' => { required => 1, options => { says => { required => 1 } } } },
+    is_deeply $full->{components}{'probe-note'}, { required => 1, options => { says => { required => 1 } } },
         'a component has the options of its class';
 
     is $theme->component('probe-note')->name, 'probe-note', 'a component is found by its name';
@@ -161,7 +122,7 @@ subtest 'the names of shipped pages' => sub {
     write_file( path( $where{root}, @$_ ), "{{bad\n" )
         for [qw(2 pages made page.md)], [qw(10 pages later page.md)], [qw(2 pages made Notes.md)], [qw(old pages made gone.md)], [qw(2 components made x.md)];
     is_deeply [ Registry::Theme->shipped_page_names(%where) ], [ 'later/page', 'made/page' ], 'each name once, sorted, from every version, and none is read';
-    is_deeply [ Registry::Theme->shipped_page_names(%PROBE) ], [ 'probe/full', 'probe/plain' ], 'those of the test theme';
+    is_deeply [ Registry::Theme->shipped_page_names(%PROBE) ], [ 'location-management/location-details', 'probe/full', 'probe/plain' ], 'those of the test theme';
     is scalar( grep {/\Aprobe/} Registry::Theme->shipped_page_names ), 0, q{which are not in Registry's own};
 };
 
@@ -269,7 +230,7 @@ subtest 'every shipped page keeps its contract' => sub {
     is_deeply faults_in(), [], q{every page of Registry's own theme does};
     is_deeply faults_in(%PROBE), [], 'and of the test theme';
 
-    push @kept, my $copy = tempdir;
+    my $copy = keep_folder();
     for my $file ( path( $PROBE{root} )->list_tree->each ) {
         write_file( $copy->child( $file->to_rel( $PROBE{root} ) ), $file->slurp );
     }
@@ -304,7 +265,7 @@ subtest 'a name that only looks like a page' => sub {
 subtest 'two versions do not mix' => sub {
     my %themes;    # by a label
     for my $namespace ( 'MadeForTest::North', 'MadeForTest::South' ) {
-        push @kept, my $root = tempdir;
+        my $root = keep_folder();
         for my $number ( 1, 2 ) {
             my $label = "$namespace $number";
             my $class = "${namespace}::V${number}::Note";
@@ -317,7 +278,7 @@ subtest 'two versions do not mix' => sub {
     }
 
     # The same classes, over the files of another folder.
-    push @kept, my $elsewhere = tempdir;
+    my $elsewhere = keep_folder();
     write_file( $elsewhere->child('1/pages/made/page.md'), "Elsewhere\n" );
     write_file( $elsewhere->child( 1, $NOTE ),             'Elsewhere' );
     $themes{Elsewhere} = [ 1, root => "$elsewhere", namespace => 'MadeForTest::North' ];
