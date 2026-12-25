@@ -180,9 +180,10 @@ my @NOT_YET = qw(
     workflow-creation/landing
 );
 
-# Every file, hidden or not. A link to a directory is not walked, so it counts
-# as a file, and as one that is in no list.
-my @files = path('templates')->list_tree({ dir => 1, hidden => 1 })->grep(sub { -l || !-d })
+# Hidden files (.DS_Store, an editor's swap file) are left out, as Mojolicious
+# leaves them out. A link to a directory is not walked, so it counts as a file,
+# and as one that is in no list.
+my @files = path('templates')->list_tree({ dir => 1 })->grep(sub { -l || !-d })
     ->map(sub { $_->to_rel('templates')->to_string })->each;
 
 # Converted pages are found on disk: the Markdown of the highest-numbered theme.
