@@ -9,13 +9,16 @@ Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the ses
 
 | id | raiser | round | class | section | consequence if it ships | answer | status |
 |---|---|---|---|---|---|---|---|
-| A1, B1 | A, B | 1 | blocking | Calls, tasks 2 and 4 | a `#` heading vanishes in layout `app` and in fragments | the heading stays unless the layout prints it | open |
-| A2, B2 | A, B | 1 | blocking | Tasks 3, 8 | the storefront loses its width, background and wrapper | `frame` and `description` in the contract | open |
-| A3 | A | 1 | blocking | Task 8 | a criterion that cannot pass: the family's panels need a script today | the test says what works without one | open |
-| A4, B5 | A, B | 1 | blocking | Focus 3, calls | a promise that is false, and `coordinates` erased | promise corrected; unknown address keys are kept | open |
-| A5 | A | 1 | blocking | Task 1 | the list cannot be built before themes exist | *converted* is read from disk | open |
-| A6, B3 | A, B | 1 | blocking | Tasks 2, 4, 5 | typed answers and errors by field, which the owner approved, dropped without a word | both are built, for converted pages | open |
-| B4 | B | 1 | blocking | Tasks 2, 3, 5 | values, lists and answers have no source; the stash gives wrong ones | `data` in the contract | open |
+| A1, B1 | A, B | 1 | blocking | Calls, tasks 2 and 4 | a `#` heading vanishes in layout `app` and in fragments | the heading stays unless the layout prints it | released, round 2 |
+| A2, B2 | A, B | 1 | blocking | Tasks 3, 8 | the storefront loses its width, background and wrapper | `frame` and `description` in the contract | released, round 2 |
+| A3 | A | 1 | blocking | Task 8 | a criterion that cannot pass: the family's panels need a script today | the test says what works without one | released, round 2 |
+| A4, B5 | A, B | 1 | blocking | Focus 3, calls | a promise that is false, and `coordinates` erased | promise corrected; unknown address keys are kept | released, round 2 |
+| A5 | A | 1 | blocking | Task 1 | the list cannot be built before themes exist | *converted* is read from disk | released, round 2 |
+| A6, B3 | A, B | 1 | blocking | Tasks 2, 4, 5 | typed answers and errors by field, which the owner approved, dropped without a word | both are built, for converted pages | released, round 2 |
+| B4 | B | 1 | blocking | Tasks 2, 3, 5 | values, lists and answers have no source; the stash gives wrong ones | `data` in the contract | released, round 2 |
+| B14 | B | 2 | blocking | Tasks 2, 3, 4 | a refused form inside a component says nothing and loses what was typed | the list has a place without a form block; `%request` has `errors` and `typed` | open |
+| B6 | B | 1, promoted 2 | blocking | Task 3 | a component with a forgotten `roles` is shown to visitors | `roles` is `everyone` or a list; one without it dies at load | open |
+| C6 | C | 2 | residual; the drafter found it false | Task 10 | the pull request would describe a page that is not there | production's deploy log shows no edited row; the sentence is gone | answered |
 
 ## Residuals, carried to the issues
 
@@ -27,7 +30,6 @@ Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the ses
 | A10 | Tasks 5, 8 | The operator's `.ep` editor must not list a converted page: an edit there would change nothing. |
 | A11 | Task 3 | `no-inline-scripts.t`, `self-hosted-scripts.t` and `no-studio-copy.t` read `themes/` too. |
 | A13 | Task 5, 9 | Take the note out of the parameters before the step runs. `Object::find` orders by `created_at`, which `theme_pages` lacks. The handler must not add a CSRF field: a hook does. |
-| B6 | Task 3 | `roles` is `everyone` or a list; a component without it dies at load. |
 | B7 | Task 5 | The note also holds the version and revision, for step 7. |
 | B8 | Task 3 | `%request` holds the tenant, person, roles, run, the step's data, the form's address, errors, query, block number and heading level. A component may declare `script`. |
 | B9 | Task 9 | `current( $db, $page, $base_version )`, so own pages of two versions never mix. With `theme_is_own` false, `page_for` uses `theme_version`. Step 7's built pages have no shipped contract. |
@@ -35,5 +37,25 @@ Subject: `docs/superpowers/plans/2026-12-25-page-rendering.md`. Drafter: the ses
 | B11 | Task 4 | Component templates come from the shipped file, never a `templates` row of that name. |
 | B12 | Task 3 | Refuse an `index` page in a theme until `Workflows::index` and the `/:workflow` guard ask `page_for`. |
 | B13 | Tasks 2, 5, 8 | The filter form posts to the address of the page it is on. A required select with no default keeps an empty first choice. Say that layouts, styles, scripts and workflows join the theme before the first upgrade. |
+| A14, B15, C3 | Task 4 | `lib/Registry/Controller/Workflows.pm` belongs in its files. One method answers a refused POST of a converted page, status 200, for HTMX and not. Every render passes the step's data whole, under one stash key; on `stay` it includes the result's `template_data`. |
+| A15, B16 | Tasks 4, 5 | `errors` stays a list of sentences. A step adds `field_errors`, `{ id => sentence }`, each also in `errors`; add it to `@TRANSIENT_KEYS` and to what `stay` copies. The base step's `{ field, message }` is taken too. |
+| A16, B17, C2 | Tasks 2, 4 | On a refusal the typed answers replace the stored ones, and a field the note lists that was not sent is blank (checkbox, `select-multi`). A file cannot be put back: say so to the person. |
+| A17, B21 | Task 4, step 8 | Only a POST is answered with the page; Stripe's return keeps its redirect. `review` and `revise` still redirect: settle them when such a page is converted. |
+| A18 | Step 8 | Back or a reload can send a refused POST again. A page that charges or books needs its own decision; record it in the design. |
+| A20 | Task 4 | A refusal swapped into a page already on screen would show its heading twice: set `title_is_shown`. |
+| A21 | Task 5 | When the street, city, state, postal code or country changes, drop `coordinates`. |
+| B18 | Tasks 2, 4 | Key errors and typed answers by form, then field. The note names the form that was sent. |
+| B19, C1, B13 | Tasks 2, 5 | **A criterion:** a `select` with no answer and no default starts on an empty choice, an optional one always has it, and a blank value is never "(current)". A new location has no time zone chosen, and a browser will not send the form until one is. |
+| B20 | Task 4 | The handler supplies `tenant.name`; `data` adds the page's own values. |
+| C4 | Task 8 | As A7: one read of the sessions on sale for each view, however many blocks. |
+| C5 | Step 4 | A slug with a dot or an apostrophe cannot be named in an option. Settle before the editor opens. |
+| C7 | Task 4 | `$c->layout` in a handler ignores the fragment rule; do not set a layout when `_htmx_fragment` is set. |
 
-Shown to work by A's prototype: the `page` handler, the layout loop, `<title>`, fill-in with a signed note, and components from `.ep`. `t/controller/location-management.t` passed unchanged on it.
+Shown to work by A's prototype: the `page` handler, the layout loop, `<title>`, fill-in with a signed note, and components from `.ep`. `t/controller/location-management.t` passed unchanged on it. In round 2 A also tried the refused form as the answer to the POST, in Chromium with and without JavaScript: refused twice, reloaded, Back and Forward.
+
+## Rounds
+
+| Round | Revision | A, fit with the live application | B, design and security | C, fresh | D, fresh |
+|---|---|---|---|---|---|
+| 1 | `21e5f350` | modify | modify | | |
+| 2 | `f79e8234` | accept | modify | accept | |

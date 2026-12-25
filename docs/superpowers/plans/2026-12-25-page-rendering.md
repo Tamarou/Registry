@@ -101,7 +101,7 @@ It knows nothing of Mojolicious controllers or the database.
 - [ ] Write `subtest 'ordinary Markdown'`: one case for each node type in `docs/architecture/pages.md`, "The tree", with its exact HTML. Tight and loose lists differ. A heading keeps its level. The first `#` heading is returned as `title`, and is in `html` as the `h1` unless `title_is_shown`; a second one is an `h2`.
 - [ ] Write `subtest 'everything is escaped'`. Put `<b>&"'` and `{{x}}` in text, link text, an address, a title, a label, a placeholder, a default, a choice, a button, a value and a current value. Parse the result with `Mojo::DOM`: the only elements are the ones expected, and each text reads back as typed. Compare the number of places with a count in the test.
 - [ ] Write `subtest 'every kind of field'`: each of the 14 kinds, with a label tied to it by `for` and `id`, help tied by `aria-describedby`, `required`, limits, choices, a named list, a default, and a current value that wins over the default. A current value that is no longer among the choices is kept as a choice of its own, marked "(current)", so that saving does not change it. Ids hold the form's id, so two forms with a `name` field do not clash.
-- [ ] Write `subtest 'errors'`: the list, with class `errors` and `role="alert"`, stands above the first form; a field's own error is tied to it by `aria-describedby`, with `aria-invalid`; an error for a field the page does not have is still in the list.
+- [ ] Write `subtest 'errors'`: the list, with class `errors` and `role="alert"`, stands above the first form, or at the top of the page, after a leading `h1`, when the page has no form block. `PageHtml` always prints it, and a component never does. A field's own error is tied to it by `aria-describedby`, with `aria-invalid`; an error for a field the page does not have is still in the list.
 - [ ] Write `subtest 'nothing typed is lost'`: 3,000 generated pages with no errors, from the generator in `t/page-format/hostile.t` (move what both need to `t/lib/Test/Registry/PageGenerator.pm`). Every typed word is in the text or an attribute of the HTML.
 - [ ] For each: see it fail, implement, see it pass, commit.
 
@@ -117,7 +117,7 @@ It knows nothing of Mojolicious controllers or the database.
   - `title`; `layout` (`workflow` or `app`); `description`, the line the workflow layout prints under the title.
   - `frame`: `contained`, or `full` for a full-width page with the background and one `landing-page` element around the whole page, as the storefront has today.
   - `data`: code that is given what the step's `prepare_template_data` returned, and returns `{ values, lists, fields }` as task 2 takes them. The handler reads nothing for them from the stash, where a field called `status` or `action` would find something else.
-- `Registry::Theme::Component`: `name`, `describe`, `options` (as a contract takes them, with `of => 'location'` or `'program-type'` on a `record`), `roles` (empty means everyone), `data( $db, \%options, \%request )`, `template`.
+- `Registry::Theme::Component`: `name`, `describe`, `options` (as a contract takes them, with `of => 'location'` or `'program-type'` on a `record`), `roles` (`everyone`, or a list of roles; one without it dies at load), `data( $db, \%options, \%request )`, `template`. `%request` includes `errors` by field and `typed`, the refused answers, so that a component with a form shows both beside its own fields.
 
 - [ ] Write the tests, over a small theme kept in `t/`: a page is found by name; `../` and an absolute path in a name find nothing; a page with an error dies with its name and line; an unknown version dies; asking twice reads the file once; a component whose option type is unknown dies at load.
 - [ ] Write `subtest 'every shipped page keeps its contract'`, over every version and page in `themes/`. This is the design's "cannot drift apart" test.
@@ -135,6 +135,7 @@ It knows nothing of Mojolicious controllers or the database.
   - A frame of `full` gives the background, the full width and one `landing-page` element.
   - An HTMX request gets the fragment without the shell, as an `.ep` page does.
   - A step that refuses a form of a converted page: the page comes back at once, with every typed value in its field, each error beside its field and in the list. With HTMX and without. An `.ep` page still redirects as today.
+  - A refused form inside a component: the list is shown once, and the component is given the errors and what was typed.
   - A name with no page still uses its `.ep` file. A stored `templates` row of a converted page's name is not shown, whatever is in it.
   - A page listed in `%PAGE_AUTHORITY` is refused through this handler too.
   - `{{tenant.name}}` is the brand's display name.
@@ -183,7 +184,7 @@ number-input capacity "Capacity" min=1
 ### Task 6: First pull request
 
 - [ ] Document themes, contracts and the `page` handler in `docs/architecture/templates.md` and `pages.md`, whose "Nothing uses the format yet" is no longer true. Say what an admin still cannot do.
-- [ ] On production, read-only: list any stored `location-management/location-details` row that differs from the shipped file, in every schema. Carry an edit over by hand, or stop.
+- [ ] On production, check that no stored row of the page differs from the shipped file, in any schema. The deploy's own log says so: `registry template import` prints `edited template:` for each that does, and printed none on 2026-12-25. Carry an edit over by hand, or stop.
 - [ ] Whole-branch review, full Perl and Chromium suites, pull request, CI, the owner's approval, merge commit, deploy check.
 
 ### Task 7: The program catalog
@@ -202,7 +203,7 @@ number-input capacity "Capacity" min=1
 
 **The components:**
 - `family-home`: roles `parent` and `student`. No options.
-- `program-list`: everyone. Options `location` (a location's slug) and `program-type` (a program type's slug), each narrowing the list. With `location` set, the location filter is not shown.
+- `program-list`: roles `everyone`. Options `location` (a location's slug) and `program-type` (a program type's slug), each narrowing the list. With `location` set, the location filter is not shown.
 
 - [ ] Write `platform-components.t`: each component seen as a visitor, parent, student, staff member, admin and another tenant's admin. `family-home` gives nothing at all to those it is not for.
 - [ ] Write the tests of the options: each narrows the list; an option that names a record that is gone shows nothing in place of the component, and the rest of the page is shown; two `program-list` blocks on a page have different ids and their filters do not change each other.
@@ -232,7 +233,7 @@ number-input capacity "Capacity" min=1
 ### Task 10: Second pull request
 
 - [ ] Update the two architecture documents, and the design's "Order".
-- [ ] On production, read-only: compare the stored `tenant-storefront/program-listing` rows with the shipped file. The platform's own row holds an old marketing page, which `/tenant-storefront` on the platform's host shows today. From this release that address lists the platform's programs, like any tenant's. The platform's front page is another workflow and does not change. Say so in the pull request.
+- [ ] On production, compare the stored `tenant-storefront/program-listing` rows with the shipped file, as in task 6.
 - [ ] As task 6: review, suites, pull request, CI, approval, merge, deploy check.
 
 ## What this does not do
