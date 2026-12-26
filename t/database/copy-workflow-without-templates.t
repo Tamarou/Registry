@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: copy-workflow-without-templates: copy_workflow copies all of a workflow but its stored templates, in registry and every tenant schema.
+# ABOUTME: copy-workflow-without-templates: copy_workflow copies what it did before but no stored template, in registry and every tenant schema.
 # ABOUTME: No row changes, a tenant's rows from before stay, and its copy of a workflow can still be replaced.
 use 5.42.0;
 use lib qw(lib t/lib);
@@ -36,8 +36,8 @@ for my $step ( [qw( in in )], [qw( hall out )], [qw( out out )] ) {
     my ( $slug, $template ) = @$step;
     $previous = $db->query( q{INSERT INTO registry.workflow_steps
             (workflow_id, slug, description, class, metadata, depends_on, template_id, outcome_definition_id)
-            VALUES (?, ?, ?, 'Registry::DAO::WorkflowStep', ?::jsonb, ?, ?, ?) RETURNING id},
-        $workflow, $slug, "The $slug", qq({"step": "$slug"}), $previous, $template{$template},
+            VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?) RETURNING id},
+        $workflow, $slug, "The $slug", "Registry::DAO::WorkflowSteps::\u$slug", qq({"step": "$slug"}), $previous, $template{$template},
         $slug eq 'hall' ? $outcome : undef )->array->[0];
 }
 
@@ -120,7 +120,7 @@ subtest 'copy_workflow is replaced in registry and in every tenant, and no row c
     is_deeply all_rows(), $rows_before, 'every workflow, step and template is as it was';
 };
 
-subtest 'a copy brings all of the workflow but its templates' => sub {
+subtest 'a copy brings what it did before, but no template' => sub {
     tenant('cw_late');
     copy_into($_) for qw( order cw_late );
     for my $schema (qw( order cw_late )) {
