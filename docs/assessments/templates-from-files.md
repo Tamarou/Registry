@@ -3,7 +3,7 @@
 
 # Assessment minute: templates come from files only
 
-**Recommendation: PENDING ROUND 2.**
+**Recommendation: accept.** Two rounds. In round 2 nobody held a blocking finding; B accepted, and A accepted with A7 and A8 folded in, which they are.
 
 Subject: `docs/superpowers/plans/2026-12-26-templates-from-files.md`. Drafter: the session that wrote the plan, so not counted as independent. Participants: A (rendering), B (data and deploy), both on a prototype.
 
@@ -17,15 +17,17 @@ Subject: `docs/superpowers/plans/2026-12-26-templates-from-files.md`. Drafter: t
 
 | id | round | class | consequence if it ships | answer | status |
 |---|---|---|---|---|---|
-| A1, B1 | 1 | blocking | the plan promises that the release before can start again; it refuses a database with a change it does not know | perigrin ruled: forward only. The promise is gone | |
+| A1, B1 | 1 | blocking | the plan promises that the release before can start again; it refuses a database with a change it does not know | perigrin ruled: forward only. The promise is gone | released, round 2 |
 | A2 | 1 | residual | an edit saved since the last deploy vanishes without a word | task 4 also reads the log for a save in the editor | answered |
 | A3 | 1 | residual | a page of a built workflow answers 500, as today | left for step 7 of the design | answered |
 | A4 | 1 | residual | the editor's tests fail between two tasks | the editor goes first | answered |
 | A5, B4 | 1 | residual | files missed | listed in tasks 2 and 3 | answered |
 | A6 | 1 | residual | the new test passes on the old code | task 2 says how to see it fail | answered |
-| B2 | 1 | residual | "no stored template" is not so while `copy_workflow` copies them | it stays until pull request 2; the criterion is that nothing needs the table | answered |
+| B2 | 1 | residual | "no stored template" is not so while `copy_workflow` copies them | settled by A7's fix | answered |
 | B3 | 1 | residual | the precedent named deletes more than it should | the migration is described itself | answered |
 | B5 | 1 | residual | pull request 2 breaks provisioning | task 3 tests the application without the table | answered |
 | B6 | 1 | residual | the second list is short | extended | answered |
 | B7 | 2 | residual | two tests are red between tasks | moved to task 1 | answered |
 | B8 | 2 | residual | `clone_schema` is named by mistake | removed | answered |
+| A7 | 2 | residual | replacing a tenant's copy of a workflow dies on a duplicate template name | a migration replaces `copy_workflow` with one that copies none | answered |
+| A8 | 2 | residual | the test without the table passes only because nothing is linked | the test links registry's steps, as production's are | answered |

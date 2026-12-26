@@ -59,7 +59,8 @@
 
 - [ ] `shipped_slug` reads shipped files and registry's workflows only.
 - [ ] Health does not ask for templates. A comparison of a tenant's workflow with the platform's does not look at template text.
-- [ ] `copy_workflow` stays as it is until pull request 2, so a new tenant may still get rows that nothing reads. No Perl code names the table any more: test that the application provisions a tenant, is healthy and shows its pages on a database without it. `WorkflowStep` keeps its `template_id` field until pull request 2.
+- [ ] A migration `copy-workflow-without-templates` replaces `copy_workflow`, in registry and in each tenant's schema, with one that copies no template and links no step to one. It drops nothing; the release still serving shows such a step from its file. Without this, taking `templates` out of `_drop_workflow_copy` makes replacing a tenant's copy die on `templates_name_key`, and provisioning would still need the table.
+- [ ] No Perl code names the table any more. Test on a database without it, whose registry steps **are linked** to a template as production's are: the application provisions a tenant, replaces its copy of a workflow, is healthy and shows its pages. `WorkflowStep` keeps its `template_id` field until pull request 2.
 - [ ] `t/database/shell-precheck.t` uses the removed class. It must still prove what its migration did.
 - [ ] Documents: `docs/architecture/workflows.md`, `docs/guides/tenant-navigation-and-brand.md`, `docs/operations/platform-tenant-bootstrap.md`, `docs/decisions/001` (a note), `docs/architecture/templates.md`, `docs/architecture/pages.md` (step 2 of converting a page goes), `CLAUDE.md`, `CONTRIBUTING.md`, the design's step 9, `docs/specs/template-editor-workflow.md` marked as history.
 
@@ -70,4 +71,4 @@
 
 ## Pull request 2, in a later release: drop the table
 
-One migration, with `-- contract: retire-template-editor`: drop `workflow_steps.template_id` and `templates` in every schema, and take them out of `copy_workflow`, which each tenant's schema also holds, and out of `WorkflowStep` and the test schema. `clone_schema` does not name them. Ten older verify scripts and some revert scripts read the table and need a guard. It waits only until pull request 1 is live, so that no release still serving reads the table.
+One migration, with `-- contract: retire-template-editor`: drop `workflow_steps.template_id` and `templates` in every schema, and take them out of `WorkflowStep` and the test schema. `clone_schema` does not name them. Ten older verify scripts and some revert scripts read the table and need a guard. It waits only until pull request 1 is live, so that no release still serving reads the table.
