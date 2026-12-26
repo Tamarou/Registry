@@ -35,9 +35,17 @@ templates/
       └── workflow.html.ep
 ```
 
-Every tenant is shown the same files. Nothing about a page is kept in the
-database, so there is nothing to import. To change a page, change its file and
-deploy.
+Templates are files only, and the same for every tenant. There is nothing to import.
+To change one, change its file and deploy.
+
+A page in Markdown is different: a tenant can have
+[its own version](pages.md#a-tenants-own-page), which is kept in the tenant's
+schema. That is text and is never compiled as a template. No tenant can write one
+yet. For each name, the first of these that exists is shown:
+
+1. the tenant's own page, if the tenant's settings say that its pages are its own
+2. the Markdown page that comes with Registry
+3. the `.html.ep` file
 
 The slug of a workflow and the name of a folder in `templates/` are the same
 word. So a tenant cannot make a workflow under the name of a folder that Registry

@@ -94,6 +94,11 @@ subtest 'a page with a mistake' => sub {
     ok $theme->page('made/page'), 'the other page still works';
 };
 
+# A tenant's own pages are made from one version, and any install it moves to must have that one (ADR 009).
+subtest 'no version is missing' => sub {
+    is_deeply [ sort { $a <=> $b } Registry::Theme->numbers ], [ 1 .. Registry::Theme->newest ], 'the shipped versions are 1 to the newest, without a gap';
+};
+
 subtest 'versions' => sub {
     is( Registry::Theme->version(1)->number, 1, q{version 1 of Registry's own theme is there} );
     is( Registry::Theme->version( 1, %PROBE ), Registry::Theme->version( 1, %PROBE, root => path('t/fixtures/themes/')->to_abs ), 'one object for the same theme' );

@@ -27,12 +27,17 @@ class Registry::Theme::Component {
     #   roles          an arrayref of that person's roles
     #   run            the workflow run
     #   step_data      what the step's prepare_template_data returned
-    #   action         the address that a form on this page posts to
+    #   action         the address that a form on this page posts to, for one visitor's run
+    #   path           the path of the page's own address, without its query, for a form that filters
     #   query          a hash of the address's query, all text: the last of a name sent twice
     #   number         this block's number among those of its name
+    #   count          how many blocks of its name the page has
     #   heading_level  the level its heading has on the page
     #   errors         { $field_id => $text }
     #   typed          the refused answers by field, or undef
+    # A component with nothing to show, such as one whose option names a record that is
+    # gone, returns undef. It leaves no element and no script on the page, and the log
+    # has a warning.
     method data ( $db, $options, $request ) { return {} }
 
     # The path of a script file that Registry serves, such as /js/components/x.js.

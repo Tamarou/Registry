@@ -1,17 +1,12 @@
 # ABOUTME: Workflow step listing the programs whose sessions are on sale, with the price anyone can get.
-# ABOUTME: Powers the tenant storefront, the family's home, from session resources and their current offer versions.
+# ABOUTME: Powers the tenant storefront, the family's home, from the program catalog (DAO::ProgramCatalog).
 use 5.42.0;
 use utf8;
 
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowStep) {
-    use DateTime;
-    use Registry::Utility::PriceFormat qw(format_price);
-    use Registry::DAO::OfferVersion;
-    use Registry::DAO::Project;
-    use Registry::DAO::ProgramType;
-    use Registry::DAO::Resource;
+    use Registry::DAO::ProgramCatalog;
 
     method process ($db, $form_data, $run = undef) {
         # The program-listing step stays on the page. Registration
@@ -19,144 +14,8 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         return { stay => 1 };
     }
 
-    # The words announcing conditional prices, by the condition that gives each.
-    my %CONDITION_WORDS = ( family_holds_entitlement => 'Sibling', before => 'early-bird' );
-
-    # Every session of a published program that is still on sale and that some
-    # current version buys, each { project, location_id, location, resource_id,
-    # name, first_day, last_day, weekdays, start, free, waitlist, from_cents,
-    # from_price, conditions_words, checkout_url }, by first day then name. A
-    # session is a resource with days (Resource->on_sale); the days are shown
-    # in its first day's location's zone.
-    method _sessions_on_sale ($db) {
-        my $days = $db->query(q{
-            SELECT r.id AS resource_id, r.name, r.waitlist,
-                   p.id AS project_id, p.name AS project_name, p.slug AS project_slug, p.notes AS project_notes,
-                   p.program_type_slug, p.metadata AS project_metadata,
-                   p.created_at AS project_created_at, p.updated_at AS project_updated_at,
-                   e.location_id, l.name AS location_name, l.slug AS location_slug,
-                   to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD') AS day,
-                   to_char(e.time AT TIME ZONE l.time_zone, 'HH24:MI') AS start,
-                   to_char(e.time AT TIME ZONE l.time_zone, 'Dy') AS weekday
-              FROM events e
-              JOIN resources r ON r.id = e.session_resource_id
-              JOIN projects p ON p.id = e.project_id
-              JOIN locations l ON l.id = e.location_id
-             WHERE p.status = 'published'
-             ORDER BY e.time
-        })->expand->hashes;
-
-        my ( %by_resource, @order );
-        for my $day (@$days) {
-            push @order, $day->{resource_id} unless $by_resource{ $day->{resource_id} };
-            push @{ $by_resource{ $day->{resource_id} } }, $day;
-        }
-
-        # shortcut: about seven queries per session on sale (version choice, free seats,
-        # waitlist, conditions), fine for a studio's dozens; batch them per page past a few hundred.
-        my $at = DateTime->now->iso8601 . 'Z';
-        my @sessions;
-        for my $id (@order) {
-            my @days = @{ $by_resource{$id} };
-            my $row  = $days[0];
-            my $resource = Registry::DAO::Resource->find( $db, { id => $id } );
-            next unless $resource->on_sale($db);
-
-            my @versions = map { $_->{version} }
-                Registry::DAO::OfferVersion->choosable_for( $db, $id, { at => $at } )->@*;
-            next unless @versions;
-
-            my ($from) = grep { !@{ $_->conditions } } @versions;
-            my %announced = map { $CONDITION_WORDS{ $_->{kind} } => 1 }
-                grep { $CONDITION_WORDS{ $_->{kind} } }
-                map  { @{ $_->conditions } }
-                grep { @{ $_->conditions } && $_->could_be_chosen( $db, $at ) } @versions;
-            my @words = grep { $announced{$_} } map { $CONDITION_WORDS{$_} } qw( family_holds_entitlement before );
-
-            my %seen;
-            push @sessions, {
-                project => Registry::DAO::Project->new(
-                    id                => $row->{project_id},
-                    name              => $row->{project_name},
-                    slug              => $row->{project_slug},
-                    notes             => $row->{project_notes},
-                    program_type_slug => $row->{program_type_slug},
-                    metadata          => $row->{project_metadata} || {},
-                    created_at        => $row->{project_created_at},
-                    updated_at        => $row->{project_updated_at},
-                ),
-                location_id      => $row->{location_id},
-                location         => $row->{location_name},
-                resource_id      => $id,
-                name             => $row->{name},
-                first_day        => $row->{day},
-                last_day         => $days[-1]{day},
-                weekdays         => [ grep { !$seen{$_}++ } map { $_->{weekday} } @days ],
-                start            => $row->{start},
-                free             => $resource->free_for_public($db),
-                waitlist         => ( $resource->waitlist->{kind} // '' ) eq 'queue' ? 1 : 0,
-                from_cents       => $from ? $from->price_cents : undef,
-                from_price       => $from ? format_price( $from->price_cents, $from->currency ) : undef,
-                conditions_words => @words
-                    ? ucfirst( join( ' and ', @words ) ) . ' prices available'
-                    : undef,
-                checkout_url     => '/session-checkout',
-            };
-        }
-        return [ sort { $a->{first_day} cmp $b->{first_day} || $a->{name} cmp $b->{name} } @sessions ];
-    }
-
     method prepare_template_data ($db, $run, $params = {}) {
-        $db = $db->db if $db isa Registry::DAO;
-
-        my $on_sale = $self->_sessions_on_sale($db);
-
-        # The filter options come from everything on sale, not from what the
-        # filters left.
-        my %locations = map { $_->{location_id} => { id => $_->{location_id}, name => $_->{location} } } @$on_sale;
-        my %program_types;
-        for my $slug ( grep { defined } map { $_->{project}->program_type_slug } @$on_sale ) {
-            $program_types{$slug} ||= Registry::DAO::ProgramType->find_by_slug( $db, $slug );
-        }
-
-        # Only a plain date filters; anything else is ignored.
-        $params = { %$params };
-        for my $key (qw( date_from date_to )) {
-            delete $params->{$key} unless ( $params->{$key} // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a;
-        }
-
-        my @shown = grep {
-            my $s = $_;
-            ( !$params->{location}     || $s->{location_id} eq $params->{location} )
-         && ( !$params->{program_type} || ( $s->{project}->program_type_slug // '' ) eq $params->{program_type} )
-         && ( !$params->{date_from}    || $s->{first_day} ge $params->{date_from} )
-         && ( !$params->{date_to}      || $s->{last_day} le $params->{date_to} )
-        } @$on_sale;
-
-        my %programs;
-        for my $s (@shown) {
-            my $program = $programs{ $s->{project}->id } ||= {
-                project      => $s->{project},
-                program_type => $s->{project}->program_type_slug
-                    ? $program_types{ $s->{project}->program_type_slug }
-                    : undef,
-                sessions     => [],
-            };
-            push @{ $program->{sessions} }, $s;
-        }
-
-        my @sorted = sort { $a->{project}->name cmp $b->{project}->name } values %programs;
-
-        # Group programs by program type for catalog display
-        my %grouped;
-        for my $prog (@sorted) {
-            my $type_slug = $prog->{project}->program_type_slug || 'other';
-            push @{$grouped{$type_slug}}, $prog;
-        }
-
-        my $filter_locations = [ sort { $a->{name} cmp $b->{name} } values %locations ];
-        my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
-            map { { slug => $_->slug, name => $_->name } } grep { defined } values %program_types ];
+        my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
 
         # The family home's menu, from this step's metadata, as a home hands it
         # to its template. The shell's bar shows it (home_menu), asking the run
@@ -164,12 +23,10 @@ class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowS
         my $menu = $self->metadata->{menu};
 
         return {
-            menu                 => ref $menu eq 'ARRAY' ? $menu : [],
-            programs             => \@sorted,
-            grouped_programs     => \%grouped,
-            filter_locations     => $filter_locations,
-            filter_program_types => $filter_program_types,
-            run                  => $run,
+            menu    => ref $menu eq 'ARRAY' ? $menu : [],
+            $catalog->for_public($params)->%*,
+            catalog => $catalog,    # for a page's program lists: one read serves them all
+            run     => $run,
         };
     }
 }

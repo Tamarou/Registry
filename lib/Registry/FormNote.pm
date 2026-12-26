@@ -15,7 +15,7 @@ my $KIND = 'form-note:1';
 # The longest text opened. A form of 100 fields of 64 characters needs half of this.
 my $MAX_LENGTH = 20_000;
 
-# What a note holds. revision alone may be missing or undef: there is none until tenants have their own pages.
+# What a note holds. revision alone may be missing or undef: a shipped page has none.
 my @REQUIRED = qw(run page form fields version);
 my %KNOWN    = map { $_ => 1 } @REQUIRED, 'revision';
 
