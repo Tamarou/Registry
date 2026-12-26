@@ -27,6 +27,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     my $MOST_KEPT = 500;
 
     field $theme;          # the newest version of its place
+    field %place;          # root and namespace, as Registry::Theme takes them
     field %is_shipped;     # the names of the pages of every version there
     field %is_version;     # and the numbers of those versions
     field %own_pages;      # the own pages that were read, { page }, which is undef for a refused one, by tenant and revision
@@ -39,9 +40,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         croak "Registry::Plugin::Pages takes a theme, not $unknown" if defined $unknown;
         $theme = $conf->{theme} // Registry::Theme->version( Registry::Theme->newest );
         croak 'The theme must be a Registry::Theme' if !( $theme isa Registry::Theme );
-        my %where = ( root => $theme->root, namespace => $theme->namespace );
-        %is_shipped = map { $_ => 1 } Registry::Theme->shipped_page_names(%where);
-        %is_version = map { $_ => 1 } Registry::Theme->numbers(%where);
+        %place      = ( root => $theme->root, namespace => $theme->namespace );
+        %is_shipped = map { $_ => 1 } Registry::Theme->shipped_page_names(%place);
+        %is_version = map { $_ => 1 } Registry::Theme->numbers(%place);
 
         # The page this request's tenant sees under this template's name, or undef: { name, document, contract, theme,
         # revision }. theme is the version it comes from, and revision the id of the tenant's own page, or undef for a
@@ -62,8 +63,8 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return;
     }
 
-    my sub log_once ( $c, $is_told, $about, $message ) {
-        $c->app->log->error($message) if !$is_told->{$about}++;
+    method log_once ( $c, $about, $message ) {
+        $c->app->log->error($message) if !$is_told{$about}++;
         return;
     }
 
@@ -72,10 +73,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $slug   = $c->tenant;
         my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $slug } ) // return ( $slug, $theme, 0 );
         my $number = $tenant->theme_version;
-        return ( $slug, Registry::Theme->version( $number, root => $theme->root, namespace => $theme->namespace ), $tenant->theme_is_own )
+        return ( $slug, Registry::Theme->version( $number, %place ), $tenant->theme_is_own )
             if $is_version{$number};
 
-        log_once( $c, \%is_told, $slug, "Tenant $slug is on version $number of the theme, which is not here: it is shown the pages of version @{[ $theme->number ]}" );
+        $self->log_once( $c, $slug, "Tenant $slug is on version $number of the theme, which is not here: it is shown the pages of version @{[ $theme->number ]}" );
         return ( $slug, $theme, 0 );
     }
 
@@ -94,7 +95,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $key  = "$slug " . $row->id;
         my $read = $own_pages{$key} //= do {
             my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
-            log_once( $c, \%is_told, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
+            $self->log_once( $c, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
                     . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
             push @kept, $key;
             delete $own_pages{ shift @kept } if @kept > $MOST_KEPT;
