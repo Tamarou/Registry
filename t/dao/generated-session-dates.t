@@ -270,5 +270,5 @@ subtest 'a start that is not a date or weeks outside 1 to 52 are refused' => sub
 
 subtest 'the generate step keeps its interface' => sub {
     can_ok( 'Registry::DAO::WorkflowSteps::GenerateEvents', $_ )
-        for qw( template day_name_to_offset prepare_data create_session_for_location );
+        for qw( day_name_to_offset prepare_data create_session_for_location );
 };

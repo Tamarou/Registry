@@ -257,8 +257,8 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     }
 
     # The component's template, given this data in a stash of its own: what the application keeps there for
-    # the request, and nothing of the page. The template's text is handed over, not its name, because a
-    # stored template may have that name.
+    # the request, and nothing of the page. The text of the theme's file is handed over, not a name, because
+    # the renderer finds names in templates/ and not in a theme.
     method component_html ( $c, $name, $data ) {
         my $file  = $theme->component_file($name);
         my $text  = path($file)->slurp('UTF-8') // croak "$file is not saved as UTF-8";

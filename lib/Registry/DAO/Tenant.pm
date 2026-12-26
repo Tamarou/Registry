@@ -1329,11 +1329,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # The registry schema holds a DB template named 'tenant-storefront/program-listing'
         # containing the REGISTRY marketing page ("Your art deserves a real business").
         # copy_workflow copied it into the tenant schema because the program-listing
-        # workflow step's template_id pointed to it.  DBTemplates resolves DB templates
+        # workflow step's template_id pointed to it.  The renderer once took DB templates
         # before the filesystem, so tenants would serve the marketing page instead of
         # the program catalog (templates/tenant-storefront/program-listing.html.ep).
         # Fix: NULL the step's template_id and delete the template from the tenant
-        # schema so DBTemplates falls back to the correct filesystem catalog.
+        # schema.
         # (refs #173 #229)
         $db->query(qq{
             UPDATE ${schema}.workflow_steps ws
