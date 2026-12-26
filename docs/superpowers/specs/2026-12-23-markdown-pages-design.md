@@ -433,6 +433,9 @@ disk only. These go:
 
 The table itself is dropped in a later release.
 
+All of this was done on 2026-12-26 but the last: see step 9 under
+[Order](#order). There are no edited rows to look for before a conversion now.
+
 ## Themes and versions
 
 perigrin, 2026-12-23: customers get snapshots of their templates and layouts "so
@@ -500,8 +503,9 @@ place before the first tenant goes live.
 
 ## Editing
 
-The existing Template Editor workflow becomes the page editor. It keeps its
-slug, `template-editor`, and is for a tenant's admins.
+The page editor is a workflow for a tenant's admins, `template-editor`. (The
+Template Editor of that slug, which edited `.ep` templates for the platform's
+operator, was removed on 2026-12-26.)
 
 - **List:** every page the tenant owns, by the name people see, marked as
   shipped, edited, or needing attention.
@@ -700,7 +704,11 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 8. **Converting the rest,** an area at a time: storefront, checkout and booking;
    family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
    public site and signup.
-9. **Stop running `.ep` from the database.**
+9. **Stop running `.ep` from the database.** Brought forward and done on
+   2026-12-26, before steps 4 to 8, because every stored template was a copy of a
+   shipped file. The Template Editor workflow is gone too, so step 4 makes the page
+   editor as a new workflow. The `templates` table is dropped in the release
+   after. See [the plan](../plans/2026-12-26-templates-from-files.md).
 
 Day one needs steps 1 to 8; #576 starts after step 9. Each step is one or more
 pull requests, and the site works throughout, because a page not yet converted

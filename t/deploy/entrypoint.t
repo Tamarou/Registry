@@ -33,14 +33,12 @@ sub run_entrypoint (%exit_for) {
     my $bin = "$dir/bin";
     mkdir $bin;
 
-    # ./registry is called with a subcommand -- workflow, template, platform,
-    # daemon -- so one shim covers them all and keys its exit code on $1, and
+    # ./registry is called with a subcommand -- workflow, platform, daemon -- so one shim covers them all and keys its exit code on $1, and
     # for `platform` on its own subcommand too.
     _shim( "$dir/registry", <<"SH" );
 echo "registry \$1 \$2" >> "$dir/calls.log"
 case "\$1 \$2" in
     workflow*)          exit @{[ $exit_for{workflow}  // 0 ]} ;;
-    template*)          exit @{[ $exit_for{template}  // 0 ]} ;;
     "platform check")     exit @{[ $exit_for{check}     // 0 ]} ;;
     "platform bootstrap") exit @{[ $exit_for{bootstrap} // 0 ]} ;;
     *)                  exit 0 ;;
@@ -99,13 +97,6 @@ subtest 'a failed workflow import stops the boot' => sub {
     unlike $out, qr/Server is ready/, 'and never reaches the server start';
 };
 
-subtest 'a failed template import stops the boot' => sub {
-    my ( $status, $out ) = run_entrypoint( template => 1 );
-
-    isnt $status, 0,
-        'the entrypoint exits non-zero when the template import fails';
-};
-
 # A refused boot that has already migrated leaves the database ahead of the
 # code still serving, and that code then cannot restart: sqitch finds changes
 # its plan does not list. So a production configuration that bootstrap would
@@ -139,11 +130,14 @@ subtest 'outside production a bad platform configuration does not stop the boot'
 };
 
 subtest 'a clean deploy still boots' => sub {
-    my ( $status, $out ) = run_entrypoint();
+    my ( $status, $out, $calls ) = run_entrypoint();
 
     is $status, 0, 'the entrypoint exits zero when everything succeeds';
     like $out, qr/Database schema deployed successfully/,
         'and says so';
+    is_deeply [ grep { !/\Aregistry daemon/ } @$calls ], [ 'sqitch', 'registry workflow import', 'registry platform bootstrap' ],
+        'it migrates, imports the workflows and prepares the platform, and nothing else'
+        or diag explain $calls;
 };
 
 # `./registry job` is not a command (lib/Registry/Command has no `job`); the web

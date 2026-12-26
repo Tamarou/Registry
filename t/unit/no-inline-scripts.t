@@ -4,10 +4,10 @@
 
 use 5.42.0;
 use warnings;
-use lib qw(lib);
+use lib qw(lib t/lib);
 use Test::More;
 use Mojo::File qw(path);
-use Registry::InlineScript;
+use Test::Registry::InlineScript;
 
 # What a line of script may not hold: HTML set from a string, text run as code, or an event attribute.
 my $FORBIDDEN = qr{
@@ -22,7 +22,7 @@ subtest 'no template holds an inline script' => sub {
     ok scalar @files, 'there are templates to scan';
     my @hits;
     for my $file (@files) {
-        push @hits, map {"$file:$_->{line} $_->{what}"} Registry::InlineScript::find( $file->slurp('UTF-8') );
+        push @hits, map {"$file:$_->{line} $_->{what}"} Test::Registry::InlineScript::find( $file->slurp('UTF-8') );
     }
     is join( "\n", @hits ), '', 'none found';
 };

@@ -244,7 +244,25 @@ What changes in the consequences:
 - A template that holds an inline script does not work, in a file or in a
   stored row edited in the template editor. `t/unit/no-inline-scripts.t` fails
   for a file, the deploy log names a stored row, and the browser tests fail on
-  any script the policy refuses.
+  any script the policy refuses. (Since 2026-12-26 there are only files: see the
+  next amendment.)
 - The static site deploys on its own, so a page can be served before its new
   script file is. A page that must not break gets its file in an earlier
   release.
+
+## Amendment, 2026-12-26
+
+**No text from the database is compiled as Perl.** Templates come from files
+only.
+
+Until now a row of the `templates` table took the place of the file of its name,
+and was compiled and run. The platform's operator could change a row in the
+template editor, and each deploy imported the files into the table. Anyone who
+could write to that table could run code on the server, whatever the browser
+policy said.
+
+The editor, the import and everything that read or wrote the table are removed.
+The table stays for one release, because the release before still reads it during
+the deploy. A later release drops it.
+
+What is given up: the operator can no longer change a page without a deploy.

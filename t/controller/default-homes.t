@@ -77,7 +77,7 @@ my @SETTINGS_LINKS = qw( /admin/domains /admin/connections /admin/brand );
 # admin task workflows a tenant runs, in order. Staff see those whose rows admit staff.
 my @ADMIN_MENU = qw(
     /in-studio-day-view /makeup-booking /program-setup /in-studio-class-setup /in-studio-schedule
-    /location-management /user-creation /offer-publishing /entitlement-decision /template-editor
+    /location-management /user-creation /offer-publishing /entitlement-decision
 );
 my @STAFF_MENU = qw( /in-studio-day-view /makeup-booking /program-setup /location-management /user-creation );
 my %STAFF_SEES = map { $_ => 1 } @STAFF_MENU;
@@ -309,14 +309,11 @@ subtest 'staff see no program creation link and are refused it' => sub {
       ->element_exists_not( 'form[action*="callcc/program-creation"]', 'nor offers it as a callcc' );
 };
 
-subtest 'the platform home links the template editor from Settings' => sub {
+subtest "the platform home's Settings panel links its listed pages and no other" => sub {
     my $t = app_as($alex);
-    $t->get_ok('/platform-dashboard')->status_is(200)
-      ->element_exists( '#home-settings a[href="/template-editor"]', 'Settings links the template editor' );
-    $t->get_ok('/template-editor')->status_is( 200, 'which answers' )->element_exists( 'header.shell-bar', 'on the shell' );
-    $t->get_ok('/admin/templates')->status_is( 302, '/admin/templates redirects' )
-      ->header_is( Location => '/template-editor', 'to the canonical editor page' );
-    tenant_get( app_as($morgan), '/admin/templates' )->status_is(302)->header_is( Location => '/template-editor' );
+    $t->get_ok('/platform-dashboard')->status_is(200);
+    is_deeply $t->tx->res->dom->find('#home-settings a')->map( attr => 'href' )->to_array,
+        [ @SETTINGS_LINKS, '/workflow-creation' ], 'the settings pages, then the workflow builder';
 };
 
 subtest 'hidden staff entries are refused' => sub {

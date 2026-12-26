@@ -19,13 +19,8 @@ use Test::Registry::SoloVersion qw( publish_solo_version );
 use Test::Registry::Fixtures;
 
 use Registry::DAO qw(Workflow);
-use Registry::DAO::Template;
 use Mojo::Home;
-use Mojo::File;
 use YAML::XS qw(Load);
-
-my $template_file = 'templates/registry-storefront/landing.html.ep';
-plan skip_all => "Template file $template_file not found" unless -f $template_file;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -36,12 +31,6 @@ my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->
 for my $file (@files) {
     next if Load($file->slurp)->{draft};
     Workflow->from_yaml($dao, $file->slurp);
-}
-
-# Import all templates from filesystem (seeds the DB)
-my @tmpl_files = Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)->each;
-for my $file (@tmpl_files) {
-    Registry::DAO::Template->import_from_file($dao, $file);
 }
 
 # Seed registry-like data: project with registration_workflow metadata
@@ -59,13 +48,6 @@ my $session = make_session($dao->db, name => 'Get Started',
     project_id => $project->id, location_id => $location->id, teacher_id => $teacher->id,
     capacity => 999999, days => [ map { days_from_now($_) } 30 .. 32 ]);
 session_offer($dao->db, $session, price_cents => 0);
-
-# Load the registry landing page template into the DB
-my $template_content = Mojo::File->new($template_file)->slurp;
-$dao->db->update('templates',
-    { content => $template_content },
-    { name => 'tenant-storefront/program-listing' },
-);
 
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper(dao => sub { $dao });

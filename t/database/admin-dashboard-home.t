@@ -19,8 +19,10 @@ my $pg = test_postgresql() or die $Test::PostgreSQL::errstr;
 $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
 my $db = Mojo::Pg->new( $pg->uri )->db;
 
-# The home the YAML declares, which the deploy must write.
-my $HOME = YAML::XS::LoadFile('workflows/admin-dashboard.yml')->{steps}[0]{metadata};
+# The home the YAML declares now, and the one it declared when the change shipped, which the
+# deploy must write: retire-template-editor has since taken the last entry from both.
+my $HOME_NOW = YAML::XS::LoadFile('workflows/admin-dashboard.yml')->{steps}[0]{metadata};
+my $HOME     = { %$HOME_NOW, menu => [ $HOME_NOW->{menu}->@*, { slug => 'template-editor', label => 'Templates', group => 'Site' } ] };
 
 sub tenant ($slug) {
     $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES (?, ?)}, "Tenant $slug", $slug );
@@ -90,10 +92,10 @@ my ( $ok, $out ) = deploy();
 subtest 'default rows get the metadata in every schema' => sub {
     ok $ok, 'deploys' or diag $out;
     ok deployed(), 'and the change is recorded';
-    is ref $HOME, 'HASH', 'the YAML declares a home';
+    is ref $HOME_NOW, 'HASH', 'the YAML declares a home';
     is_deeply $HOME->{home_for}, [qw( admin staff )], 'for admin and staff';
     is $HOME->{home_rank}, 10, 'at rank 10';
-    is_deeply metadata($_), $HOME, "$_: the YAML's home" for qw( registry adh_null adh_empty );
+    is_deeply metadata($_), $HOME, "$_: the home its YAML declared" for qw( registry adh_null adh_empty );
     is metadata( 'adh_null', 'user-creation' ), undef, 'no other workflow is touched';
 };
 
@@ -145,6 +147,12 @@ subtest 'an operator-edited menu survives a re-run' => sub {
     is_deeply metadata($_), $HOME, "$_: the default again" for qw( registry adh_null );
     my ( $vok, $vout ) = verify();
     ok $vok, 'verifies' or diag $vout;
+};
+
+subtest "after every later change a default row has today's YAML's home" => sub {
+    my ( $dok, $dout ) = sqitch_captured( 'deploy', '-t', $pg->uri );
+    ok $dok, 'deploys the rest' or diag $dout;
+    is_deeply metadata($_), $HOME_NOW, "$_: what the YAML declares" for qw( registry adh_null );
 };
 
 done_testing;

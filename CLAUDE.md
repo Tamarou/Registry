@@ -23,9 +23,8 @@ make reset
 # Deploy database migrations only
 carton exec sqitch deploy
 
-# Import workflows and templates
+# Import workflows
 carton exec ./registry workflow import registry
-carton exec ./registry template import registry
 ```
 
 ## Test Requirements

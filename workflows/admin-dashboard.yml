@@ -7,15 +7,15 @@ roles: [admin, staff]
 description: |
   Single-step admin dashboard. Loads overview stats, program data,
   events, waitlist, and notifications. Filter actions use stay
-  semantics. Admin tools (drop/transfer approval, template editor,
-  program creation) launch via callcc continuations.
+  semantics. Admin tools (drop/transfer approval, program creation)
+  launch via callcc continuations.
 
 steps:
   - slug: dashboard-overview
     description: Admin dashboard with sections and callcc into admin tools
     class: Registry::DAO::WorkflowSteps::AdminDashboardOverview
-    # The home: sql/deploy/admin-dashboard-home.sql writes the same value onto
-    # stored rows, and t/database/admin-dashboard-home.t holds the two equal.
+    # The home: import leaves a stored row alone, so a change here needs a
+    # migration too, and t/database/admin-dashboard-home.t holds the two equal.
     metadata:
       home_for: [admin, staff]
       home_rank: 10
@@ -29,4 +29,3 @@ steps:
         - { slug: user-creation, label: People, group: People }
         - { slug: offer-publishing, label: Payments, group: Money }
         - { slug: entitlement-decision, label: Requests, group: Money }
-        - { slug: template-editor, label: Templates, group: Site }

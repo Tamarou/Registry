@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Registry::InlineScript finds each thing in a template's text the browser policy stops, at the line it starts.
+# ABOUTME: Test::Registry::InlineScript finds each thing in a template's text the browser policy stops, at the line it starts.
 # ABOUTME: Each pattern in both quote styles, in capitals and split over lines, and what looks like one and is not.
 use 5.42.0;
 use warnings;
@@ -7,10 +7,10 @@ use utf8;
 
 use lib qw(lib t/lib);
 use Test::More;
-use Registry::InlineScript;
+use Test::Registry::InlineScript;
 
 # What find() returns, as "line what" strings.
-sub found ($text) { [ map {"$_->{line} $_->{what}"} Registry::InlineScript::find($text) ] }
+sub found ($text) { [ map {"$_->{line} $_->{what}"} Test::Registry::InlineScript::find($text) ] }
 
 # Each sample is put after two lines of text, so what starts it is on line 3.
 my %finds = (

@@ -31,12 +31,12 @@ const personaFrom = (storageState) => signedInPersonas(storageState.cookies)[0];
 const runAndMeterCounts = (schema) => Object.fromEntries([schema, 'registry'].flatMap((s) => ['workflow_runs', 'metering_events']
   .map((table) => [`${s}.${table}`, queryJson(testDB, s, `SELECT count(*)::int AS n FROM ${table}`)[0].n])));
 
-// The tenant's copy of a landing page, which the renderer prefers to the file.
-const landing = 'user-creation/index';
-const templateSql = 'SELECT content FROM templates WHERE name = ?';
-const setLanding = (content) => execSql(testDB, tenant.slug, 'UPDATE templates SET content = ? WHERE name = ?', content, landing);
-const breakLanding = () => setLanding('% stash status => 404;\nGone');
-const mendLanding = () => setLanding(tenant.landingCopy);
+// The class of the first step of the tenant's copy of People. Signup's refuses anyone who is not on the
+// platform's host, so with it the page answers 403.
+const landingStep = "slug = 'landing' AND workflow_id = (SELECT id FROM workflows WHERE slug = 'user-creation')";
+const setLanding = (stepClass) => execSql(testDB, tenant.slug, `UPDATE workflow_steps SET class = ? WHERE ${landingStep}`, stepClass);
+const breakLanding = () => setLanding('Registry::DAO::WorkflowSteps::SignupPlace');
+const mendLanding = () => setLanding(tenant.landingClass);
 
 test.describe.configure({ mode: 'serial' });
 
@@ -45,7 +45,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await newTenant(browser, testDB, tenant);
   const family = seedFamily(testDB, tenant.slug);
   const ids = { admin: tenant.adminId, staff: tenant.staffId, parent: family.parent, student: family.student };
-  tenant.landingCopy = queryJson(testDB, tenant.slug, templateSql, landing)[0]?.content;
+  tenant.landingClass = queryJson(testDB, tenant.slug, `SELECT class FROM workflow_steps WHERE ${landingStep}`)[0]?.class;
   for (const [who, id] of Object.entries(ids)) {
     personas[who] = personaFrom(await signedInState(browser, testDB, tenant.slug, id, tenant.base));
   }
@@ -60,12 +60,12 @@ test.describe('menu sweep fails on a broken link', () => {
     expect(clean.problems, 'the signed-up tenant admin menu answers').toEqual([]);
     expect(clean.checked, 'People, a landing page, is requested').toContain('/user-creation');
 
-    // A scratch copy of People's landing page that answers 404, then the copy put back.
-    expect(tenant.landingCopy, `${tenant.slug} has its own copy of ${landing}`).toBeTruthy();
+    // People's landing page refuses, then is as it was.
+    expect(tenant.landingClass, `${tenant.slug} has its own copy of People`).toBeTruthy();
     breakLanding();
     try {
       const broken = await sweep(browser, admin);
-      expect(broken.problems).toEqual(['/user-creation answers 404']);
+      expect(broken.problems).toEqual(['/user-creation answers 403']);
     } finally {
       mendLanding();
     }
