@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     field $id :param :reader;
     field $slug :param :reader;
     field $workflow_id :param :reader;
+    # The column is dropped in a later release. Until then it comes with each row, and nothing uses it.
     field $template_id :param :reader           = undef;
     field $outcome_definition_id :param :reader = undef;
     field $description :param :reader;

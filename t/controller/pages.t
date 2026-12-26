@@ -67,6 +67,7 @@ $t->ua->max_redirects(5);
 
 # A controller of Registry's own kind, for what a plain route's does not go through.
 class Test::PageProbe::Probe :isa(Registry::Controller) {
+    method plain   { $self->render( template => 'probe/plain', action => '/sent' ) }
     method by_name { $self->render( template => $self->param('name') ) }
 }
 
@@ -82,6 +83,7 @@ my %stash;    # what else the next page is rendered with
         $c->session( user_id => $c->stash('id') );
         $c->render( text => 'signed in' );
     } );
+    $routes->get('/plain-probe')->to( namespace => 'Test::PageProbe', controller => 'probe', action => 'plain' );
     $routes->get('/named-probe/*name')->to( namespace => 'Test::PageProbe', controller => 'probe', action => 'by_name' );
 
     # Ahead of the /:workflow catch-alls.
@@ -286,7 +288,7 @@ subtest 'a stored row is not shown' => sub {
     $t->get_ok('/location-management')->status_is(200);
     $t->post_ok( form_of('list-or-create') => form => { action => 'new' } )->status_is(200)->text_is( h1 => 'New Location', 'the page of a workflow' );
     is page_ok('probe/full')->at('probe-note h2')->text, 'A note for you', 'a component';
-    $t->get_ok('/named-probe/probe/plain')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a page asked for by name' )->content_unlike(qr/STORED/);
+    $t->get_ok('/plain-probe')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a page asked for by name' )->content_unlike(qr/STORED/);
 
     $db->update( 'templates', { content => $was{$_} }, { name => $_ } ) for keys %was;
 };
