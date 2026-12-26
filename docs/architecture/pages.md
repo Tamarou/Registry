@@ -1642,6 +1642,9 @@ heading itself. A title or a layout that it sets does not reach the page.
   the other blocks.
 - **The same with HTMX.** `hx-history="false"` makes Back ask for the page again.
   The copy that HTMX keeps has lost what was chosen in the lists.
+- **What Firefox remembers.** When it loads a page again, it puts what was last
+  chosen back into its forms. `autocomplete="off"` on the filters' form stops that, so
+  the lists show what the page says.
 
 **Read the database once for several blocks.** A step can put an object that has
 read it into what `prepare_template_data` returns. Each block finds it in

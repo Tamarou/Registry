@@ -12,9 +12,10 @@
     %# A plain form (GET). With a script, choosing in a list asks for the page with what is chosen in every
     %# block's lists, and never with the hidden fields: htmx makes what is in <noscript> live after Back.
     %# hx-history: what htmx keeps of a page has lost what was chosen, so Back asks for the page again.
+    %# autocomplete: Firefox would put the last choice back into the lists of a page that it loads again.
     <div hx-get="<%= $path %>" hx-target="#<%= $catalog_id %>" hx-select="#<%= $catalog_id %>"
          hx-trigger="change" hx-push-url="true" hx-history="false" hx-include="program-list form select">
-      <form method="GET" action="<%= $path %>" class="program-filters">
+      <form method="GET" action="<%= $path %>" class="program-filters" autocomplete="off">
         % for my $list (@$lists) {
         <div>
           <label for="<%= $list->{id} . $id_end %>" class="program-filters-label"><%= $list->{label} %></label>
