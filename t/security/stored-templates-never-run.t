@@ -152,6 +152,25 @@ subtest 'a template linked to a step is never run' => sub {
     }
 };
 
+subtest 'a stored name does not lead out of the folder of templates' => sub {
+    my $outside = path('t')->to_abs->child( 'outside-' . $$ . '.html.ep' )->spew("OUTSIDE <%= 7 * 191 %>\n");
+    my $slug    = '../../t/' . $outside->basename =~ s/\.html\.ep\z//r;
+    my %visitor = ( registry => 'visitor, platform', $TENANT => 'visitor, tenant' );
+    for my $schema ( sort keys %schema_db ) {
+        my $sdb = $schema_db{$schema};
+        my $wf  = $schema eq 'registry' ? 'registry-storefront' : 'tenant-storefront';
+        my ( $id, $first ) = $sdb->query( 'SELECT id, first_step FROM workflows WHERE slug = ?', $wf )->array->@*;
+        $sdb->query( 'UPDATE workflow_steps SET slug = ? WHERE workflow_id = ? AND slug = ?', $slug, $id, $first );
+        $sdb->query( 'UPDATE workflows SET first_step = ? WHERE id = ?', $slug, $id );
+        my $page = page_of( $visitor{$schema}, '/' );
+        like $page, qr/\A500\n/, "$schema: a step whose slug climbs out of it has no page";
+        unlike $page, qr/OUTSIDE/, 'and the file it leads to is not shown';
+        $sdb->query( 'UPDATE workflow_steps SET slug = ? WHERE workflow_id = ? AND slug = ?', $first, $id, $slug );
+        $sdb->query( 'UPDATE workflows SET first_step = ? WHERE id = ?', $first, $id );
+    }
+    $outside->remove;
+};
+
 subtest 'the landing page and the storefront are the shipped ones' => sub {
     store_rows(qw( registry-storefront/landing tenant-storefront/program-listing ));
     is link_step( $_, 'tenant-storefront', 'program-listing', 'registry-storefront/landing' ), 1, 'the storefront is linked to a landing page, as once in production'

@@ -70,7 +70,7 @@ subtest 'Template rendering with UTF-8' => sub {
 <p>Arabic: مرحبا بالعالم</p>
 <p>Hebrew: שלום עולם</p>
 <p>Emoji: 😀🎉🌟</p>
-<%= stash('dynamic_content') || '' %>
+<p id="stored"><%= $self->workflow($workflow)->description %></p>
 TEMPLATE
 
     write_page( 'test-utf8/display', $template_content );
@@ -79,6 +79,7 @@ TEMPLATE
     my $workflow = $dao->create('Registry::DAO::Workflow' => {
         name => 'Test UTF-8 Workflow',
         slug => 'test-utf8',
+        description => join( ' ', @test_strings ),
         public => 1,    # the gate refuses a workflow with no entry
     });
 
@@ -106,6 +107,9 @@ TEMPLATE
     for my $test_string (@test_strings) {
         $t->content_like(qr/\Q$test_string\E/, "Template contains: $test_string");
     }
+
+    # The file's own text is right even when the renderer has the wrong encoding, which then undoes itself.
+    $t->text_is( '#stored' => join( ' ', @test_strings ), 'and text from the database is as it was stored' );
 };
 
 subtest 'Form submission with UTF-8' => sub {

@@ -30,6 +30,9 @@ class Registry::Controller :isa(Mojolicious::Controller) {
         unshift @args, 'template' if @args % 2;
         my %args = @args;
 
+        # The slug of a stored step is part of a name, and must not lead to a file that is no template.
+        Carp::croak "the template name $args{template} leads out of the folder of templates" if ( $args{template} // '' ) =~ m{(?:\A|/)\.\.(?:/|\z)};
+
         if ( $args{template} && !defined( $args{handler} // $self->stash('handler') ) && $self->page_for( $args{template} ) ) {
             $args{handler} = 'page';
         }
