@@ -5,7 +5,7 @@ use Object::Pad;
 
 class Registry::DAO::ProgramType :isa(Registry::DAO::Object) {
     use Carp qw( croak );
-    use Mojo::JSON qw( decode_json encode_json );
+    use Mojo::JSON qw( from_json encode_json );
     
     field $id :param :reader;
     field $slug :param :reader;
@@ -17,10 +17,11 @@ class Registry::DAO::ProgramType :isa(Registry::DAO::Object) {
     sub table { 'program_types' }
     
     ADJUST {
-        # Decode JSON config if it's a string
+        # Decode JSON config if it's a string. PostgreSQL gives characters, and
+        # decode_json takes bytes: it dies of an accent or a curly quote.
         if (defined $config && !ref $config) {
             try {
-                $config = decode_json($config);
+                $config = from_json($config);
             }
             catch ($e) {
                 croak "Failed to decode program type config: $e";

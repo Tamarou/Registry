@@ -19,6 +19,7 @@ use Test::Registry::Sessions qw(make_session session_offer);
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
+use Registry::DAO::ProgramType;
 use Registry::DAO::WaitlistEntry;
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -134,6 +135,13 @@ subtest 'GET / returns 200 with program listing' => sub {
     $t->content_like(qr/Super Awesome Cool Pottery Studio/, 'Location visible');
     $t->content_like(qr/Week 1 - Open/, 'The session is named');
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
+};
+
+# Its description is not on this page, but the page reads the whole row.
+subtest 'a program type described with an accent and a curly quote' => sub {
+    Registry::DAO::ProgramType->find( $db, { slug => 'summer-camp' } )
+        ->update( $db, { config => { description => "The child\x{2019}s café day" } } );
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_like(qr/Potter/);
 };
 
 subtest 'the from price is the cheapest unconditioned version' => sub {
