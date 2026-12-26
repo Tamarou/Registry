@@ -210,7 +210,7 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', $narrows );
 
     # Checked here: a later change deletes the workflow.
-    subtest "$narrows narrows registry's row and a studio's copy" => sub {
+    subtest "$narrows narrows registry's row and a tenant's copy" => sub {
         is_deeply $entry->( $_ => 'template-editor' ), declared( $yaml{'template-editor'} ),
           "$_.template-editor has what its YAML declared" for qw(registry backfilled);
     };
