@@ -13,7 +13,6 @@ use Registry::DAO::User;
 use Registry::DAO::Project;
 use Test::Registry::Sessions qw( make_session );
 use Mojo::Home;
-use Mojo::File;
 use Mojo::JSON qw(encode_json);
 use YAML::XS qw(Load);
 
