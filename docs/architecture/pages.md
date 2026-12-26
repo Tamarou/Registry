@@ -1145,8 +1145,9 @@ my $page  = $theme->page('location-management/location-details');    # { name, d
 platform web components from its own version.
 
 **A version stays for good.** Once a release has shipped a version, it is never
-taken out, and the numbers have no gaps (`t/unit/theme.t` checks that). A tenant's
-own pages are made from one version, and need it wherever the tenant goes. See
+taken out, and the numbers have no gaps. `t/unit/theme.t` finds a gap, but not that
+the newest version is gone, so that is for whoever reviews a change. A tenant's own
+pages are made from one version, and need it wherever the tenant goes. See
 [ADR 009](../decisions/009-a-tenant-can-leave.md).
 
 **Some parts are not in the theme yet:** the layouts, the base styles, the scripts
@@ -1848,6 +1849,8 @@ every example in this document and checks it.
 | `t/dao/theme-page.t`, `t/dao/theme-settings.t` | Saving a tenant's own page, and its settings |
 | `t/database/theme-pages.t` | The two tables in every tenant's schema |
 | `t/controller/own-pages.t` | Which page a tenant is shown |
+| `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
+| `t/playwright/back-to-a-filtered-page.spec.js` | Going Back to a filtered page shows the whole page |
 | `t/controller/own-storefront.t`, `t/playwright/own-storefront.spec.js` | A tenant's own storefront with two program lists |
 | `t/controller/theme-moves.t` | A tenant's own pages, moved to another install |
 | `t/security/theme-page-is-text.t` | That a stored page is only ever text, and that nothing on the web saves one |

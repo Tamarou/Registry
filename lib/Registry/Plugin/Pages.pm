@@ -72,7 +72,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     # The request's tenant, the version of the theme it is on, and whether its own pages go before those of it. A tenant
     # without a schema gets the newest version, and nothing of the platform's.
     method theme_of ($c) {
-        my $slug   = $c->tenant;
+        my $slug = $c->tenant;
 
         # The tenant helper serves the platform's site at the subdomain of a tenant that has no schema.
         my ($of_host) = ( $c->stash('registry.host_tenant') // [] )->@*;
