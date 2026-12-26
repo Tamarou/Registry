@@ -331,6 +331,8 @@ class Registry::DAO::WorkflowSteps::YourNewStep :isa(Registry::DAO::WorkflowStep
 
 # Create the step's page, named after the workflow and the step
 # themes/1/pages/<workflow-slug>/<step-slug>.md
+# and its contract in lib/Registry/Theme/V1.pm, without which the application
+# does not start (docs/architecture/pages.md, "A contract in a theme")
 
 # Add tests
 # t/dao/workflow-steps/your-new-step.t

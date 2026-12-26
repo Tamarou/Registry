@@ -1,6 +1,6 @@
 # ABOUTME: The one definition of what counts as inline script in a template's text: what the browser policy stops or a page may not hold.
 # ABOUTME: Matches the whole text, ignoring case, so a tag or attribute split over lines is found, at the line where it starts.
-package Registry::InlineScript;
+package Test::Registry::InlineScript;
 use 5.42.0;
 
 use Mojo::DOM;
