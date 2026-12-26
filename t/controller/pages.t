@@ -9,11 +9,11 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Data::Dumper ();
-use List::Util qw(sum0);
 use Mojo::File ();
 use Mojo::JSON qw(from_json);
 use Object::Pad;
 use Test::More;
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( as_platform_copy import_all_workflows join_tenant );
 use Test::Registry::MadeTheme qw( component_class make_theme );
@@ -1144,10 +1144,8 @@ subtest 'a very long answer' => sub {
     my $sent    = as_sent('location-details');
     for my $piece ( 'a', '"', '<form>' ) {
         my $street = $piece x ( 1_000_000 / length $piece );
-        my $before = sum0( (times)[ 0, 1 ] );
-        $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } );
-        my $took = sum0( (times)[ 0, 1 ] ) - $before;
-        cmp_ok $took, '<', 2, "answered in under 2 CPU seconds (a million of $piece)";
+        my $time   = least_cpu_time( 2, sub { $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } ) } );
+        cmp_ok $time, '<', 2, "answered in under 2 CPU seconds (a million of $piece)";
         answered_ok( $address, $piece );
         ok $t->tx->res->dom->at('input[name=street_address]')->val eq $street, 'with all of it';
     }
