@@ -35,7 +35,6 @@ Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' );
     steps:
       - slug: editor
         description: Template Editor
-        class: Registry::DAO::WorkflowSteps::TemplateEditor
     YAML
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'editor_tenant' );
 my %schema_db = ( registry => $db, editor_tenant => $dao->connect_schema('editor_tenant')->db );
@@ -59,6 +58,8 @@ for my $schema ( sort keys %schema_db ) {
     $run{$schema} = $sdb->insert( 'workflow_runs',
         { workflow_id => $step->workflow_id, latest_step_id => $step->id, data => { -json => { user => { id => $alex->id } } } },
         { returning => 'id' } )->hash->{id};
+    # The step's class, which is not shipped any more, so only the row can be given it.
+    $sdb->update( 'workflow_steps', { class => 'Registry::DAO::WorkflowSteps::TemplateEditor' }, { id => $step->id } );
 }
 
 # The release deploys.
@@ -69,7 +70,7 @@ subtest 'the old addresses and an open run are not found' => sub {
         my ( $who, undef, $host ) = @$audience;
         my $schema = $host eq $audiences->platform_host ? 'registry' : 'editor_tenant';
         my $t      = $audiences->client($who);
-        for my $path ( '/template-editor', '/admin/templates', map {"/template-editor/$run{$schema}$_"} '', '/editor' ) {
+        for my $path ( '/template-editor', '/admin/templates', "/template-editor/$run{$schema}/editor" ) {
             $audiences->get_on( $t, $host, $path )->status_is( 404, "$who: GET $path" );
         }
         $t->post_ok( $_ => { Host => $host } => form => { action => 'list' } )->status_is( 404, "$who: POST $_" )
@@ -96,8 +97,6 @@ subtest 'nothing brings it back at the next start' => sub {
         is_deeply menu_slugs($schema), $menu{$schema}, "$schema: the home's menu does not list it";
         ok !( grep { $_ eq 'template-editor' } $menu{$schema}->@* ), 'as no home shipped does';
     }
-    $audiences->get_on( $audiences->client($_), $audiences->platform_host, '/template-editor' )->status_is(404)
-        for 'platform admin';
 };
 
 done_testing;

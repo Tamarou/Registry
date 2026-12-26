@@ -130,9 +130,12 @@ subtest 'a run of another workflow that continued its run stays' => sub {
 subtest 'every other row is as it was' => sub {
     for my $schema (@RETIRED_IN) {
         is_deeply $now{$schema}{templates}, $was{$schema}{templates}, "$schema: each template stays, the editor's too";
-        for my $table (qw( workflows workflow_runs )) {
+        for my $table (qw( workflows workflow_steps workflow_runs )) {
             my %left = $was{$schema}{$table}->%{ keys $now{$schema}{$table}->%* };
-            delete $_->{$continuing} for \%left, $now{$schema}{$table};
+            # The rows the two subtests above look at: a step with a menu, and the continuing run.
+            my @changed = ( $continuing, grep { $left{$_} =~ /"menu"/ } keys %left );
+            delete $now{$schema}{$table}->@{@changed};
+            delete @left{@changed};
             is_deeply $now{$schema}{$table}, \%left, "$schema: $table";
         }
     }

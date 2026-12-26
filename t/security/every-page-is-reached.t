@@ -248,10 +248,9 @@ for my $path ( sort keys %EXCEPTION ) {
 }
 ok $prefix_used->{$_}, "the exception prefix $_ still covers an unreached page" for sort keys %EXCEPTION_PREFIX;
 
-# The two pages ADR 008's amendment brought back: reached from a home panel, not a menu.
+# Program creation, which ADR 008's amendment brought back: reached from a home panel, not a menu.
 ok( ( grep { $_ eq 'tenant admin' } @{ $reached{'/program-creation'} || [] } ), 'the tenant admin reaches program creation' );
 ok( !( grep { $_ eq '/program-creation' } @{ $menu_of{'tenant admin'} } ), 'from a panel, not the menu' );
-ok( ( grep { $_ eq 'platform admin' } @{ $reached{'/template-editor'} || [] } ), 'the platform admin reaches the template editor' );
 
 # The pages no menu lists, each reached from a home panel by an audience its run gate admits.
 for my $case (

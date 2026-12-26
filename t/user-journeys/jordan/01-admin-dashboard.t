@@ -163,11 +163,6 @@ subtest 'Jordan can navigate to program creation' => sub {
       ->content_like(qr/program|Program/, 'Program creation page rendered');
 };
 
-subtest 'Jordan can access template editor' => sub {
-    $t->get_ok('/template-editor')
-      ->status_is(200);
-};
-
 subtest 'Jordan can access domain management' => sub {
     $t->get_ok('/admin/domains')
       ->status_is(200);

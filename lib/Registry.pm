@@ -1509,10 +1509,6 @@ class Registry :isa(Mojolicious) {
         # admin and a guard only in the template is not a guard.
         $admin->post('/people/:id/role')->to('people#role')->name('admin_people_role');
 
-        # The template editor is template-editor's page; the old address goes there. A fixed
-        # same-host path: nothing in the request chooses where this goes.
-        $admin->get('/templates' => sub ($c) { $c->redirect_to('/template-editor') })->name('admin_templates');
-
         # Publish / unpublish programs and sessions.
         $admin->post('/programs/:id/status')
             ->to('admin_dashboard#set_program_status')

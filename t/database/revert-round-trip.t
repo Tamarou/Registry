@@ -118,6 +118,7 @@ my @CHANGES = qw(
     tenant-message-reach
     remove-leftover-template-rows
     remove-landing-page-row
+    retire-template-editor
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten
