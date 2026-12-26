@@ -22,18 +22,18 @@ my $dao     = $test_db->db;
 my $db      = $dao->db;
 
 # Workflows have to exist in registry before a tenant can gain them by
-# accepting Solo: the accept copies per-workflow (and templates per step), so a
-# registry schema with none produces a tenant with none -- which the fleet query
-# would then correctly report as unhealthy. Importing them is what makes this
-# fixture a provisioned tenant rather than an empty one.
+# accepting Solo: the accept copies per-workflow, so a registry schema with none
+# produces a tenant with none -- which the fleet query would then correctly
+# report as unhealthy. Importing them is what makes this fixture a provisioned
+# tenant rather than an empty one.
 for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
     next if Load( $file->slurp )->{draft};
     Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
 }
 
 # Templates too, through the command production uses (docker-entrypoint.sh runs
-# `template import` on every deploy). Accepting copies them per workflow step,
-# so a registry schema without them produces a tenant without them.
+# `template import` on every deploy): registry's steps are linked to them, and
+# a tenant that copies the steps gets none, which is no fault of its health.
 {
     local $ENV{DB_URL} = $test_db->uri;
     my $app = Registry->new;
@@ -87,7 +87,8 @@ subtest 'provisioning health is reported per tenant' => sub {
     my $ok = $fleet->{healthy_studio};
     ok $ok->{schema_present}, 'the schema exists';
     ok $ok->{health}{workflows} > 0, 'workflows were imported';
-    ok $ok->{health}{templates} > 0, 'templates were imported';
+    is $db->query('SELECT count(*) FROM healthy_studio.templates')->array->[0], 0, 'no template was copied';
+    is_deeply $ok->{problems}, [], 'which is no problem';
     ok $ok->{health}{owner_resident},
         'and the owner is resident in the tenant schema, not only in registry';
     ok $ok->{healthy}, 'so the tenant reads as healthy';

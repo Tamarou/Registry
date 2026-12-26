@@ -1,5 +1,5 @@
-# ABOUTME: Tests that Tenant->provision does not copy the registry marketing template
-# ABOUTME: into the tenant schema, so tenants render the catalog, not the marketing page.
+# ABOUTME: A tenant that gains tenant-storefront gets none of registry's stored templates,
+# ABOUTME: not even the marketing page that registry's program-listing step is linked to.
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer keyword_any);
@@ -32,9 +32,8 @@ import_all_workflows($dao);
 #
 # The marketing template content is the REGISTRY landing page
 # ("Your art deserves a real business") which has CTAs that start 'tenant-signup',
-# NOT 'summer-camp-registration'.  When copy_workflow copies this template into the
-# tenant schema, DBTemplates serves it to the tenant instead of the disk catalog.
-# (refs #173 #229)
+# NOT 'summer-camp-registration'.  Copied into a tenant, it once took the place of
+# the disk catalog (refs #173 #229).
 
 my $marketing_content = q{<h1>Your art deserves a real business.</h1><a href="/callcc/tenant-signup">Start your own art education business</a>};
 
@@ -68,8 +67,7 @@ my ($listing_step_reloaded) = $dao->find(WorkflowStep => { id => $listing_step->
 is $listing_step_reloaded->template_id, $marketing_tpl->id,
     'program-listing step is now linked to the marketing template (production bug precondition)';
 
-# Now provision a tenant -- this calls copy_workflow which would copy the linked
-# marketing template into the tenant schema unless provision explicitly removes it.
+# Now provision a tenant, and accept Solo, which calls copy_workflow.
 my $admin = Registry::DAO::User->create($db, {
     username  => 'storefront_prov_admin',
     user_type => 'admin',
@@ -85,36 +83,16 @@ my $tenant = Registry::DAO::Tenant->provision($db, {
 ok $tenant, 'provision returned a tenant';
 accept_solo( $db, $tenant );    # which copies tenant-storefront, as signup does
 
-# The registry schema seeds a DB template named tenant-storefront/program-listing
-# whose content is the REGISTRY marketing page ("Your art deserves a real business").
-# copy_workflow copies that template into the tenant schema, and DBTemplates resolves
-# DB templates before the filesystem. If the tenant schema has that DB template, a
-# parent visiting the tenant storefront sees the marketing page with a tenant-signup
-# CTA instead of the program catalog with summer-camp-registration CTAs (refs #173 #229).
-#
-# After provision, the tenant schema MUST NOT have that marketing template row.
-# DBTemplates will then fall back to the filesystem template, i.e. the catalog.
-
 my $tenant_dao = Registry::DAO->new(url => $ENV{DB_URL}, schema => $tenant->slug);
 my $tenant_db  = $tenant_dao->db;
 
-my $tenant_marketing_tpl = $tenant_db->select(
-    'templates',
-    ['id', 'name'],
-    { name => 'tenant-storefront/program-listing' },
-)->hash;
+is $tenant_db->query('SELECT count(*) FROM templates')->array->[0], 0,
+    'the tenant holds no stored template, so not the marketing page either';
 
-ok !$tenant_marketing_tpl,
-    'provisioned tenant schema has NO tenant-storefront/program-listing template (catalog uses filesystem fallback)';
-
-# The workflow step itself must still exist (workflow intact, just no overriding DB template)
 my ($tenant_storefront_wf) = $tenant_dao->find(Workflow => { slug => 'tenant-storefront' });
 ok $tenant_storefront_wf, 'tenant-storefront workflow still exists after provision';
 
 my ($tenant_listing_step) = $tenant_dao->find(WorkflowStep => { slug => 'program-listing' });
 ok $tenant_listing_step, 'program-listing workflow step still exists';
 
-# template_id must be NULL after the marketing template was removed; that is correct.
-# The step renders by name (tenant-storefront/program-listing) not by template_id.
-ok !$tenant_listing_step->template_id,
-    'program-listing step has no template_id (renders by name via filesystem fallback)';
+ok !$tenant_listing_step->template_id, 'and is linked to none: its page is found by name';

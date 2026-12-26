@@ -57,8 +57,8 @@ workflows. It never passes by being called `registry`.
 A tenant gains a workflow in one way only: by **accepting a platform offer**
 whose version grants the workflow's run right. Accepting creates the
 entitlement and copies the workflow into the tenant's schema in the same
-transaction. It copies the workflow's steps, templates, roles or public mark,
-and the outcome definitions its steps use. If any copy fails, the tenant gets
+transaction. It copies the workflow's steps, roles or public mark, and the
+outcome definitions its steps use. Pages come from files, so none is copied. If any copy fails, the tenant gets
 neither the entitlement nor any partial workflow.
 
 Never grant a workflow with a migration, a CLI command or a hand copy into a
@@ -284,16 +284,10 @@ Each line names the field and both values:
 | `` `<slug>`: steps: registry `…`; tenant `…` `` | The step order differs |
 | `` `<slug>`: roles: … `` / `` public: … `` | Who may run it differs |
 | `` `<slug>` step `<step>`: class: … `` | That step's class differs |
-| `` `<slug>` step `<step>`: template: … `` | That step's template name differs |
-| `` `<slug>` step `<step>`: template content: … `` | The template's exact content differs, shown as a sha256 prefix and byte length |
 | `- error: …` | That tenant's schema is missing or unreadable; the other tenants are still compared |
 
-The report expects two things and does not list them:
-
-- the absence of `tenant-signup` and `registry-storefront` from a tenant;
-- a tenant's `tenant-storefront` `program-listing` step having no template.
-  Provisioning unlinks it on purpose (#173, #229). A tenant step linked to
-  some other template is still reported.
+The report expects a tenant to lack `tenant-signup` and `registry-storefront`,
+and does not list that. It does not look at stored templates, which no page uses.
 
 "Missing from the tenant" is measured against all of `registry`'s workflows,
 not against what the tenant holds a run right to.

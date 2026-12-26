@@ -65,19 +65,24 @@ sub bare_tenant ($slug) {
 }
 
 # Workflow $slug as schema $schema holds it: the row, and its steps in slug
-# order with class, template name and content, and outcome definition.
+# order with class and outcome definition.
 sub definition ( $schema, $slug ) {
     my $q  = $db->dbh->quote_identifier($schema);
     my $wf = $db->query( "SELECT id, name, slug, description, first_step, roles, public
                             FROM $q.workflows WHERE slug = ?", $slug )->hash or return undef;
     my $steps = $db->query( qq{
-        SELECT s.slug, s.class, s.description, d.slug AS depends_on, t.name AS template, t.content,
-               s.outcome_definition_id
+        SELECT s.slug, s.class, s.description, d.slug AS depends_on, s.outcome_definition_id
           FROM $q.workflow_steps s
           LEFT JOIN $q.workflow_steps d ON d.id = s.depends_on
-          LEFT JOIN $q.templates t ON t.id = s.template_id
          WHERE s.workflow_id = ? ORDER BY s.slug }, delete $wf->{id} )->hashes->to_array;
     return { %$wf, steps => $steps };
+}
+
+# How many steps of schema $schema are linked to a stored template, and how many of those it holds.
+sub stored_templates ($schema) {
+    my $q = $db->dbh->quote_identifier($schema);
+    return $db->query( "SELECT (SELECT count(*) FROM $q.workflow_steps WHERE template_id IS NOT NULL) AS linked,
+                               (SELECT count(*) FROM $q.templates) AS held" )->hash;
 }
 
 sub copies ( $schema, $slug ) {
@@ -97,7 +102,7 @@ subtest 'a tenant without a copy gains it by accepting' => sub {
     my $result = Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() );
 
     is_deeply definition( 'accept_fresh', 'user-creation' ), definition( 'registry', 'user-creation' ),
-        "the tenant's copy has the platform's steps, classes, templates and outcome definition";
+        "the tenant's copy has the platform's steps, classes and outcome definition";
     is_deeply definition( 'accept_fresh', 'program-creation' ), definition( 'registry', 'program-creation' ),
         'and so does every workflow the offer grants';
     is $db->query( 'SELECT schema->>? FROM accept_fresh.outcome_definitions WHERE id = ?', 'fields', $outcome )
@@ -105,8 +110,8 @@ subtest 'a tenant without a copy gains it by accepting' => sub {
     ok( Registry::DAO::Tenant->holds( $db, $tenant->id, "run:" . $_ ), "it holds the run right for $_" )
         for qw( user-creation program-creation );
     is $result->{workflows}{'user-creation'}, 'copied', 'the accept reports the copy';
-    is scalar( grep { defined $_->{template} } definition( 'accept_fresh', 'user-creation' )->{steps}->@* ), 3,
-        'every step brought its template';
+    cmp_ok stored_templates('registry')->{linked}, '>', 0, "registry's steps are linked to stored templates";
+    is_deeply stored_templates('accept_fresh'), { linked => 0, held => 0 }, 'and the copy brought none';
 };
 
 # Tenant $schema already holds a copy of $slug, as provisioning left it.
@@ -157,8 +162,7 @@ subtest 'a replace ruling gets the platform definition' => sub {
     is_deeply definition( 'accept_replace', 'user-creation' ), definition( 'registry', 'user-creation' ),
         "the platform's definition replaced the copy";
     is copies( 'accept_replace', 'user-creation' ), 1, 'one copy';
-    is $db->query('SELECT count(*) FROM accept_replace.templates')->array->[0], 8,
-        "the old copy's templates went with it";
+    is_deeply stored_templates('accept_replace'), { linked => 0, held => 0 }, 'and no stored template';
     is $result->{workflows}{'user-creation'}, 'replaced', 'reported as replaced';
 };
 
@@ -184,17 +188,15 @@ subtest 'accepting twice yields one copy and one entitlement' => sub {
 
 subtest 'failed copy leaves no entitlement and no partial workflow' => sub {
     my $tenant = bare_tenant('accept_fails');
-    # A template already named as one user-creation's copy inserts, so the
-    # copy fails partway: after program-creation and user-creation's steps.
-    $db->insert( 'accept_fails.templates',
-        { name => 'user-creation/info', slug => 'stray-info', content => 'stray' } );
-    ok refusal_of( sub { Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() ) } ),
-        'the accept fails';
+    # Only user-creation has an info step, and steps are joined up last, so
+    # the copy fails partway: after program-creation and user-creation's steps.
+    $db->query( q{ALTER TABLE accept_fails.workflow_steps ADD CONSTRAINT info_follows_nothing
+                  CHECK (slug <> 'info' OR depends_on IS NULL)} );
+    like refusal_of( sub { Registry::DAO::Tenant->accept_platform_offer( $db, $tenant, grant() ) } ),
+        qr/info_follows_nothing/, 'the accept fails';
     is entitlements($tenant), 0, 'no entitlement';
     is $db->query('SELECT count(*) FROM accept_fails.workflows')->array->[0], 0, 'no workflow';
     is $db->query('SELECT count(*) FROM accept_fails.workflow_steps')->array->[0], 0, 'no steps';
-    is_deeply $db->query('SELECT slug FROM accept_fails.templates')->arrays->flatten->to_array, ['stray-info'],
-        'no copied template, and the stray one untouched';
 };
 
 subtest 'replace ruling applies only to its tenant and slug' => sub {
@@ -287,6 +289,7 @@ subtest 'platform definition untouched by accept' => sub {
         return {
             map( { $_ => definition( 'registry', $_ ) } qw( user-creation program-creation tenant-storefront ) ),
             templates => $db->query('SELECT id, name, slug, content FROM registry.templates ORDER BY id')->hashes->to_array,
+            links     => $db->query('SELECT id, template_id FROM registry.workflow_steps ORDER BY id')->hashes->to_array,
             outcomes  => $db->query('SELECT id, name, schema::text FROM registry.outcome_definitions ORDER BY id')->hashes->to_array,
         };
     };

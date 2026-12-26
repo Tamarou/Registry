@@ -67,16 +67,10 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
-    # Every workflow step in $schema (already quoted), by slug, as rows with
-    # its template's name and content.
+    # Every workflow step in $schema (already quoted), by slug, as rows of id,
+    # workflow_id, slug, depends_on and class.
     sub step_rows_in_schema ( $class, $db, $schema ) {
-        return $db->query( qq{
-            SELECT s.id, s.workflow_id, s.slug, s.depends_on, s.class,
-                   t.name AS template, t.content
-              FROM $schema.workflow_steps s
-              LEFT JOIN $schema.templates t ON t.id = s.template_id
-             ORDER BY s.slug
-        } )->hashes->each;
+        return $db->query("SELECT id, workflow_id, slug, depends_on, class FROM $schema.workflow_steps ORDER BY slug")->hashes->each;
     }
 
     # The workflows in the schema $db is on whose first step's metadata claims $role as a home:
