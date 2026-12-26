@@ -400,6 +400,10 @@ photo's name.
 - **Only a tenant's own theme is stored,** in a new table in each tenant's
   schema. Each save adds a revision of one page, with the page's name, the
   source, who saved it and when. Nothing is overwritten.
+- **The theme's settings are in the tenant's schema too:** the version it is on, and
+  whether its theme is its own. A tenant must be able to leave for an install of its
+  own and take along what it made and chose
+  ([ADR 009](../../decisions/009-a-tenant-can-leave.md)).
 - **To show a page:** use the tenant's own theme if it has one, otherwise the
   files of the version it is on. See "Themes and versions".
 
@@ -485,15 +489,16 @@ included: a security hole, a payment or registration that goes wrong in
 Registry's code, and wording the law requires where Registry supplies it. The
 admin is told.
 
-**What it costs.** Each version is kept as files, with its component code, until
-no tenant is on it, and is tested until then. A database change must keep every
-version in use working, not only the previous release. So a theme version is
-released on purpose and seldom. It is not every deploy.
+**What it costs.** Each version is kept as files, with its component code, and is
+tested. A version that was released is never taken out, because the install that a
+tenant leaves for must have the version its pages were made from
+([ADR 009](../../decisions/009-a-tenant-can-leave.md)). A database change must keep
+every version working, not only the previous release. So a theme version is released
+on purpose and seldom. It is not every deploy.
 
 **My calls, to check while reading**
 
-- Nobody is ever moved by force on day one. A rule for retiring old versions can
-  wait until one is a burden.
+- Nobody is ever moved by force.
 - The platform's own site is on a theme like any tenant's.
 - Only admins are asked.
 
@@ -696,14 +701,34 @@ too, because its steps now have pages. Its answers page is off limits, as above.
    could become a CPAN module later. Built; the format is described in
    [pages.md](../../architecture/pages.md).
 3. **Rendering, contracts and storage,** proven on two pages: the location form
-   and the storefront.
-4. **The editor,** opened to tenant admins for converted pages.
+   and the storefront. Done. A tenant's own pages are
+   [stored and shown](../../architecture/pages.md#a-tenants-own-page), but nothing
+   saves one yet.
+4. **The editor,** opened to tenant admins for converted pages. To settle in it:
+   - A browser may reach `Registry::DAO::ThemePage->save` only once reading a page
+     has a time limit. A limit has to stop a running C library, so reading needs a
+     process of its own.
+   - The pages that a process keeps once read need a limit by size too. A valid page
+     of 100 KB of dense emphasis took 33 MB, and 500 are kept.
+   - `save` does not notice that someone else saved in between. The editor has to
+     refuse such a save.
+   - An option cannot name a record whose slug has a dot or an apostrophe, and a
+     location's slug may have one (C5 and D4 of the
+     [assessment](../../assessments/page-rendering.md)).
+   - A page with a `#` heading and an empty program list without a heading has two
+     `h1`.
 5. **Photos.**
 6. **A tenant's own styles.** After photos, because a stylesheet may use them.
 7. **Workflows tenants build:** kinds, starter pages, who it is for, answers.
-8. **Converting the rest,** an area at a time: storefront, checkout and booking;
-   family pages; staff pages; admin tasks; dashboards; sign-in; the platform's
-   public site and signup.
+   `page_for` answers only names that a version ships, and a built page has no
+   shipped contract (B9), so both have to change.
+8. **Converting the rest,** an area at a time: checkout and booking; family pages;
+   staff pages; admin tasks; dashboards; sign-in; the platform's public site and
+   signup. The storefront was converted in step 3. Back or a reload can send a
+   refused form again, so a page that charges or books needs a decision first (A18).
+   A refusal at a step called `review` still redirects, which loses what was typed
+   (A17). A refused change to an earlier step already answers with the page, if that
+   page is converted (B21).
 9. **Stop running `.ep` from the database.** Brought forward and done on
    2026-12-26, before steps 4 to 8, because every stored template was a copy of a
    shipped file. The Template Editor workflow is gone too, so step 4 makes the page

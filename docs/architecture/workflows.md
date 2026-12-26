@@ -51,6 +51,8 @@ steps:
 A step has no `template:` key. Its page is the file named
 `<workflow-slug>/<step-slug>`: `themes/<version>/pages/<workflow-slug>/<step-slug>.md`
 or `templates/<workflow-slug>/<step-slug>.html.ep`. See [Templates](templates.md).
+A tenant may have its own version of a Markdown page: see
+[A tenant's own page](pages.md#a-tenants-own-page).
 
 A step may carry `metadata`, a mapping that home resolution and background
 workflows read. It is stored in the step's `jsonb` column with its YAML types

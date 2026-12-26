@@ -698,6 +698,9 @@ The Registry design system is consolidated into two CSS files:
 #### `/public/css/app.css`
 - Layout containers (`.container`, `.container-sm`, `.container-md`, `.container-lg`)
 - Landing page components (`.landing-page`, `.landing-hero`, `.landing-features`, `.landing-feature-card`)
+- Less space around a landing page's section (`.landing-features.is-compact`) and above its button (`.landing-cta-container.is-close`)
+- The lists that filter programs (`.program-filters`, `.program-filters-label`)
+- The elements of platform web components that hold sections (`family-home`, `program-list`), shown as blocks
 - Buttons (`.btn`, `.landing-cta-button`, `[data-variant]` buttons)
 - Cards (`.card`, `.landing-feature-card`)
 - Forms (inputs, selects, textareas, labels, help text)
@@ -983,6 +986,7 @@ helpers, or a script that toggles a class `app.css` does not define.
 ## 16. Web Components
 
 The Registry system includes custom web components built with Web Components API.
+They run in the browser. A *platform web component*, such as `program-list`, is something else: a part of a Markdown page whose HTML the server writes, described in [Pages in Markdown](architecture/pages.md#platform-web-components).
 
 ### Workflow Progress Component
 

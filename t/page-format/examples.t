@@ -7,6 +7,7 @@ use Mojo::File qw(curfile);
 use Test::More;
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
+use Registry::Theme;
 
 binmode $_, ':encoding(UTF-8)'
     for Test::More->builder->output, Test::More->builder->failure_output;
@@ -15,7 +16,16 @@ my $DOCS     = curfile->dirname->dirname->sibling('docs');
 my $DESIGN   = $DOCS->child('superpowers/specs/2026-12-23-markdown-pages-design.md');
 my $DOCUMENT = $DOCS->child('architecture/pages.md');
 
-# What the examples may use.
+# The options of each platform web component that ships with the newest version, as a class gives them, by its name.
+my $NEWEST = Registry::Theme->version( Registry::Theme->newest );
+my %SHIPS  = map { $_->name => $_->options } map { $_->new } ( $NEWEST->namespace . '::V' . $NEWEST->number )->components;
+
+# Such options as a contract holds them, which is without what a record is a record of.
+sub checked ($options) {
+    return { map { my $about = $options->{$_}; $_ => { %$about{ grep { $_ ne 'of' } keys %$about } } } keys %$options };
+}
+
+# What the examples may use. The component example-list is invented, and program-list is the real one.
 my %CONTRACT = (
     values => ['tenant.name'],
     lists  => [ 'time_zones', 'locations' ],
@@ -31,12 +41,12 @@ my %CONTRACT = (
         },
     },
     components => {
-        'program-list' => {
+        'program-list' => { options => checked( $SHIPS{'program-list'} ) },
+        'example-list' => {
             options => {
-                location => { type => 'record' },
-                limit    => { type => 'number' },
-                sort     => { type => 'one_of', choices => [qw(date name)] },
-                note     => { type => 'text' },
+                limit => { type => 'number' },
+                sort  => { type => 'one_of', choices => [qw(date name)] },
+                note  => { type => 'text' },
             },
         },
     },
@@ -132,6 +142,18 @@ subtest 'when there is too much' => sub {
         is $error->{code}, $code, "$code is the last error";
         is substr( $error->{message}, 0, length $start ), $start, '... and its message starts as the table says';
     }
+};
+
+# The rows of the table under "The ones there are": the options that each names, by the component.
+subtest 'the components that ship' => sub {
+    my ($part) = $DOCUMENT->slurp('UTF-8') =~ /^#### The ones there are\n(.*?)^#/ms;
+    my @rows   = ( $part // '' ) =~ /^\| `([^`]+)` \|.*\| ([^|]*) \|$/gm;
+    my %table;
+    while ( my ( $name, $options ) = splice @rows, 0, 2 ) {
+        ok !$table{$name}, "$name has one row";
+        $table{$name} = [ sort $options =~ /`([^`]+)`/g ];
+    }
+    is_deeply \%table, { map { $_ => [ sort keys $SHIPS{$_}->%* ] } keys %SHIPS }, 'the table has each of them, with its options, and no other';
 };
 
 subtest 'every code' => sub {

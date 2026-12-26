@@ -6,6 +6,8 @@ covers:
   - lib/Registry/DAO/TenantBrand.pm
   - lib/Registry/Controller/Brand.pm
   - templates/layouts/_menu.html.ep
+  - lib/Registry/Theme/V1/FamilyHome.pm
+  - themes/1/components/family-home.html.ep
 ---
 
 # Pages, Homes, Menus and Brand
@@ -351,6 +353,11 @@ The family home is the tenant's storefront. Signed in as a parent it shows
 these panels above the program listing: My bookings, Upcoming events, Recent
 attendance, Waitlist and Messages.
 
+The panels are the platform web component `family-home`. To add or move one, change
+the list in its class, `lib/Registry/Theme/V1/FamilyHome.pm`. The HTML around each
+panel is in `themes/1/components/family-home.html.ep`. How such a component works is
+in [Pages in Markdown](../architecture/pages.md#writing-a-platform-web-component).
+
 A student is family too (ADR 008, decision 10), and lands on the same home,
 with less:
 
@@ -391,9 +398,11 @@ the default.
 
 ## 8. Changing a home's page (operator)
 
-A home's page is a file in `templates/`, such as
-`templates/admin-dashboard/dashboard-overview.html.ep`. Every tenant with that
-home is shown the same file. To change it, change the file and deploy.
+A home's page is a file: `templates/admin-dashboard/dashboard-overview.html.ep` for
+admins and staff, and `themes/1/pages/tenant-storefront/program-listing.md` for
+families. Every tenant with that home is shown the same file. To change it, change
+the file and deploy. (Registry can keep a tenant's own version of a page in
+Markdown, but [nobody can write one yet](../architecture/pages.md#a-tenants-own-page).)
 
 What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),
