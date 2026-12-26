@@ -35,17 +35,17 @@ my %HOST      = map { $_->[0] => $_->[2] } $audiences->audiences;
 my $STORED = 'RAN-<%= 7 * 191 %>';
 
 # What asks the renderer in the ways that no page of Registry's does: for a name that nothing shipped has,
-# as a page, a layout and a partial, and for a step with no template named.
+# as a page, a layout and a partial, and for a step with no template named. A controller has a method called workflow.
 class Test::StoredTemplates::Probe :isa(Registry::Controller) {
-    method page     { $self->render( template => 'nobody/ships-this' ) }
-    method layout   { $self->render( template => 'terms', terms_version => 1, layout => 'nobody/ships-this' ) }
-    method partial  { $self->render( text => $self->include('nobody/ships-this') // 'nothing' ) }
-    method workflow { $self->render( workflow => 'user-creation' ) }
-    method step     { $self->render( workflow => 'user-creation', step => 'info' ) }
-    method object   { $self->render( template => $self->dao->find( Template => { name => 'linked/thing' } ) ) }
+    method by_page     { $self->render( template => 'nobody/ships-this' ) }
+    method by_layout   { $self->render( template => 'terms', terms_version => 1, layout => 'nobody/ships-this' ) }
+    method by_partial  { $self->render( text => $self->include('nobody/ships-this') // 'nothing' ) }
+    method by_workflow { $self->render( workflow => 'user-creation' ) }
+    method by_step     { $self->render( workflow => 'user-creation', step => 'info' ) }
+    method by_row      { $self->render( template => $self->dao->find( Template => { name => 'linked/thing' } ) ) }
 }
-my @BY_NAME = qw( page layout partial );
-my @BY_STEP = qw( workflow step object );
+my @BY_NAME = qw( by_page by_layout by_partial );
+my @BY_STEP = qw( by_workflow by_step by_row );
 
 my $log = '';
 open my $log_handle, '>', \$log or die $!;
@@ -108,7 +108,7 @@ subtest 'a stored row is never run, whatever its name' => sub {
             unlike $page, qr/RAN-/, "$who: $path holds nothing of a row";
             is $page, $shipped{$who}{$path}, "$who: $path is as it was";
         }
-        unlike page_of( $who, "/stored-probe/$_" ), qr/RAN-/, "$who: nor does a name that is not shipped, as a $_" for @BY_NAME;
+        unlike page_of( $who, "/stored-probe/$_" ), qr/RAN-/, "$who: nor does a name that is not shipped, $_" for @BY_NAME;
     }
 };
 
@@ -121,11 +121,13 @@ sub link_step ( $sdb, $slug, $step, $name ) {
 subtest 'a template linked to a step is never run' => sub {
     my %built = ( 'platform admin' => 'built-by-platform', 'tenant admin' => 'built-by-tenant' );
     store_rows('linked/thing');
-    is link_step( $schema_db{$_}, 'user-creation', 'info', 'linked/thing' ), 1, "$_: a step of a shipped workflow is linked" for sort keys %schema_db;
+    for my $schema ( sort keys %schema_db ) {
+        is link_step( $schema_db{$schema}, 'user-creation', $_, 'linked/thing' ), 1, "$schema: the step $_ of a shipped workflow is linked" for qw( landing info );
+    }
     for my $who (@WHO) {
         my $page = page_of( $who, '/user-creation' );
         is $page, $shipped{$who}{'/user-creation'}, "$who: the page of its workflow is as it was";
-        unlike page_of( $who, "/stored-probe/$_" ), qr/RAN-/, "$who: nor is it run when a caller names the $_" for @BY_STEP;
+        unlike page_of( $who, "/stored-probe/$_" ), qr/RAN-/, "$who: nor is it run when a caller asks $_" for @BY_STEP;
     }
 
     # A workflow made with the builder, as an admin of each does it. Its step names the template. A row
