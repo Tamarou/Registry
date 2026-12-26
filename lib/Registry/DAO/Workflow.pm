@@ -44,7 +44,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     my %SHIPPED;    # the first part of each shipped file's name, read once for each %where
 
     # Whether Registry ships anything at $slug: a page of a theme (<slug>/...), a folder of
-    # templates/, or a row of registry's, a workflow or a template, which can outlive its file.
+    # templates/, or a workflow of registry's, which can outlive its file.
     # %where is what Registry::Theme takes. $slug was typed by a person, so it is only compared.
     sub shipped_slug ( $class, $db, $slug, %where ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -55,10 +55,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
         };
         return 1 if $files->{ $slug // '' };
-        return $db->query( q{
-            SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = $1)
-                OR EXISTS (SELECT 1 FROM registry.templates WHERE starts_with(name, $1 || '/'))
-        }, $slug )->array->[0];
+        return $db->query( 'SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = ?)', $slug )->array->[0];
     }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,
@@ -67,16 +64,10 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
-    # Every workflow step in $schema (already quoted), by slug, as rows with
-    # its template's name and content.
+    # Every workflow step in $schema (already quoted), by slug, as rows of id,
+    # workflow_id, slug, depends_on and class.
     sub step_rows_in_schema ( $class, $db, $schema ) {
-        return $db->query( qq{
-            SELECT s.id, s.workflow_id, s.slug, s.depends_on, s.class,
-                   t.name AS template, t.content
-              FROM $schema.workflow_steps s
-              LEFT JOIN $schema.templates t ON t.id = s.template_id
-             ORDER BY s.slug
-        } )->hashes->each;
+        return $db->query("SELECT id, workflow_id, slug, depends_on, class FROM $schema.workflow_steps ORDER BY slug")->hashes->each;
     }
 
     # The workflows in the schema $db is on whose first step's metadata claims $role as a home:

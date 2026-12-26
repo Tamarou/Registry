@@ -23,7 +23,6 @@ use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
-use Registry::Command::template;
 use Registry::Command::workflow;
 
 class Registry :isa(Mojolicious) {
@@ -135,8 +134,8 @@ class Registry :isa(Mojolicious) {
 
     # Registers a template handler with the check for authority in the page: a
     # template Registry::Guard::%PAGE_AUTHORITY lists is refused before it
-    # renders, whether the file or a stored row (which may lack the template's
-    # own declaration) would be served. The renderer's own add_handler skips it.
+    # renders, whether or not its file declares the guard. The renderer's own
+    # add_handler skips it.
     # Two handlers are left alone: epl compiles what ep hands it and nothing
     # selects it by name, and csv writes data from the stash and never reads a page.
     method add_page_handler ( $handler_name, $code ) {
@@ -224,10 +223,7 @@ class Registry :isa(Mojolicious) {
         # HTMX plugin provides is_htmx_request, htmx->res->push_url, etc.
         $self->plugin('Mojolicious::Plugin::HTMX');
 
-        # DB-stored templates as first-class renderer citizens
-        $self->plugin('Mojolicious::Plugin::DBTemplates');
-
-        # The handler DBTemplates installed serves every page, include and
+        # Mojolicious's own handler of .ep files serves every page, include and
         # layout by name, so it goes back through the check.
         $self->add_page_handler( ep => $self->renderer->handlers->{ep} );
 
@@ -1196,13 +1192,10 @@ class Registry :isa(Mojolicious) {
         $self->hook(
             before_server_start => sub ( $server, @ ) {
                 $self->import_schemas;
-                $self->import_templates;
                 $self->import_workflows(); # Use defaults: schema='registry', files=undef, verbose=0
                 $self->setup_recurring_jobs;
             }
         );
-
-        # DB-first template resolution handled in Controller::render.
 
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
@@ -1322,10 +1315,6 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Database-first template resolution: check the tenant's schema for a
-        # customized template before falling back to the filesystem default.
-        # This is the mechanism that enables the workflow marketplace -- tenants
-        # can customize templates without modifying platform files.
         # Inject the CSRF hidden input into every HTML form in the rendered response.
         # This covers all templates without requiring each one to be updated individually.
         # The token value comes from the session-bound csrf_token helper.
@@ -1508,10 +1497,6 @@ class Registry :isa(Mojolicious) {
         # rule lives in the DAO, because this group is open to staff as well as
         # admin and a guard only in the template is not a guard.
         $admin->post('/people/:id/role')->to('people#role')->name('admin_people_role');
-
-        # The template editor is template-editor's page; the old address goes there. A fixed
-        # same-host path: nothing in the request chooses where this goes.
-        $admin->get('/templates' => sub ($c) { $c->redirect_to('/template-editor') })->name('admin_templates');
 
         # Publish / unpublish programs and sessions.
         $admin->post('/programs/:id/status')
@@ -1852,24 +1837,6 @@ class Registry :isa(Mojolicious) {
             for my $line (split /\n/, $output) {
                 $self->log->debug($line) if $line;
             }
-        }
-    }
-
-    method import_templates () {
-        # Delegate to Registry::Command::template for consistent logic
-        my $template_cmd = Registry::Command::template->new(app => $self);
-
-        # Capture output and log it instead of printing to stdout
-        my $output = '';
-        {
-            local *STDOUT;
-            open STDOUT, '>', \$output;
-            $template_cmd->load('registry');
-        }
-
-        # Log each imported template
-        for my $line (split /\n/, $output) {
-            $self->log->debug($line) if $line;
         }
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: A form that needs a yes first carries its question in data-confirm, whole whatever name is in it, and no event attribute:
-# ABOUTME: deactivating a person, removing a domain and reverting a template.
+# ABOUTME: deactivating a person and removing a domain.
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 
 use 5.42.0;
@@ -11,13 +11,11 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant workflow_process_step_url );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
-use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
-use Registry::DAO::Workflow;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -77,23 +75,6 @@ subtest 'removing a domain asks, with the domain as written' => sub {
         asks( $t, qq{form[action="/admin/domains/$id/remove"]}, "Remove domain $domain? This cannot be undone." );
         $db->delete( 'tenant_domains', { id => $id } );
     }
-};
-
-subtest 'reverting a template asks' => sub {
-    my $operator = Registry::DAO::User->create( $db,
-        { username => 'ca_operator', name => 'CA Operator', user_type => 'admin', email => 'ca_operator@confirm.test' } );
-    join_tenant( $dao, $operator );
-    my $template = Registry::DAO::Template->create( $db,
-        { name => 'test/confirm', slug => 'test-confirm', content => '<h1>Original</h1>' } );
-
-    my $t = app_as($operator);
-    $t->get_ok('/template-editor')->status_is(200);
-    my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'template-editor' } );
-    my $run      = $workflow->latest_run($db);
-    $t->post_ok( workflow_process_step_url( $workflow, $run, $workflow->first_step($db) ) =>
-            form => { action => 'edit', template_id => $template->id } )->status_is(200);
-    asks( $t, 'form:has(input[name="action"][value="revert"])',
-        'Revert to default content? Your changes will be lost.' );
 };
 
 done_testing;

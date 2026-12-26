@@ -33,9 +33,6 @@ my @OWN = (
     [ 'Where an app asks for permission' => qw(
         oauth/consent oauth/error
     ) ],
-    [ 'The page editor itself: a bad edit must not lock an admin out' => qw(
-        template-editor/editor
-    ) ],
 );
 
 # Pages still to be written in Markdown. This list may only shrink, and the

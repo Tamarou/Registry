@@ -91,10 +91,10 @@ sub guarded ($name) {
 # class by the tenant's own row, which a tenant admin can author under any slug, so the run gate
 # cannot protect a page whose authority is not the request tenant's own. Each such shipped
 # template declares its guard on its first line (`page_requires`), and this list names the same
-# guard for it, so a stored row that shadows the file without the declaration is still refused:
+# guard for it, so a page whose declaration is lost is still refused:
 # the renderer asks this list before any listed template renders, and the run gate asks it of a
 # slug before any of that slug's steps run. t/security/page-authority-declared.t holds every
-# template here to its declaration, in the file and in every stored row.
+# template here to its declaration.
 our %PAGE_AUTHORITY = (
     # Signup makes a tenant on the platform, against the platform's signup places.
     ( map { ( "tenant-signup/$_" => 'request_on_platform' ) } qw( index _landing landing profile users review complete ) ),

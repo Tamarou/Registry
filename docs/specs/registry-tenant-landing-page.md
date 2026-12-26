@@ -1,5 +1,8 @@
 # Registry Tenant Landing Page Spec
 
+> **History, in part.** Since 2026-12-26 templates come from files only: there is no template
+> editor and no template import. See [Templates](../architecture/templates.md).
+
 ## Audience
 
 Jordan -- art teacher, busy, discovering TinyArtEmpire for the first time via referral. Give her 30 seconds of scannable content.

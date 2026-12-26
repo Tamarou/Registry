@@ -33,6 +33,8 @@ push @SHIPPED, qw( summer-camp-registration pricing-plan-creation session-creati
 # And those retire-stale-workflows deleted (workflow-step-creation was a draft, so never listed).
 push @SHIPPED, qw( __default__ event-creation location-creation outcome-definition-creation
     program-creation-enhanced project-creation );
+# And the one retire-template-editor deleted.
+push @SHIPPED, 'template-editor';
 @SHIPPED = sort @SHIPPED;
 
 my $sqitch = App::Sqitch->new();

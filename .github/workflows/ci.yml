@@ -181,14 +181,12 @@ jobs:
         export PGPASSWORD=postgres
         carton exec sqitch deploy db:pg://postgres@localhost/registry_test
 
-    - name: Import workflows and templates
+    - name: Import workflows
       run: |
         export PGPASSWORD=postgres
         export DB_URL="postgresql://postgres:postgres@localhost:5432/registry_test"
         echo "Importing workflows..."
         carton exec ./registry workflow import registry || echo "Workflow import failed, continuing..."
-        echo "Importing templates..."
-        carton exec ./registry template import registry || echo "Template import failed, continuing..."
         echo "Import phase completed"
 
     - name: Clean test database

@@ -1,5 +1,11 @@
 # Template Editor Workflow Specification
 
+> **History.** This describes a workflow that was removed on 2026-12-26. Templates
+> come from files only, and nothing described here exists any more. See
+> [Templates](../architecture/templates.md) for how pages work now, and
+> [the pages design](../superpowers/specs/2026-12-23-markdown-pages-design.md#editing)
+> for the editor that is planned.
+
 ## Overview
 
 A workflow for tenant admins to customize their templates through a raw

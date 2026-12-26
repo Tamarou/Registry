@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Pins the read-only report of how each tenant's workflow copies differ from registry's:
-# ABOUTME: slug, step order, step class and template (name and exact content), as committable Markdown.
+# ABOUTME: slug, step order and step class, but no stored template, as committable Markdown.
 use 5.42.0;
 use warnings;
 use experimental 'defer';
@@ -8,6 +8,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw(link_stored_templates);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
@@ -15,35 +16,18 @@ use Registry::WorkflowDivergence;
 use Mojo::Home;
 use YAML::XS qw(Load);
 use Registry;
-use Registry::Command::template;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 
-# Workflows and templates in registry the way production has them, so a
-# provisioned tenant holds real copies of both.
+# Workflows in registry the way production has them, each step linked to a stored
+# template, so a provisioned tenant holds real copies.
 for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
     next if Load( $file->slurp )->{draft};
     Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
 }
-{
-    local $ENV{DB_URL} = $test_db->uri;
-    my $out = '';
-    local *STDOUT;
-    open STDOUT, '>', \$out;
-    Registry::Command::template->new( app => Registry->new )->load('registry');
-}
-
-# Production links registry's tenant-storefront/program-listing step to the
-# platform's marketing template ('template import' does it; see
-# t/dao/tenant-storefront-provision.t), and provisioning unlinks the tenant's.
-is $db->query(q{
-    UPDATE registry.workflow_steps s
-       SET template_id = (SELECT id FROM registry.templates WHERE name = 'tenant-storefront/program-listing')
-      FROM registry.workflows w
-     WHERE w.id = s.workflow_id AND w.slug = 'tenant-storefront' AND s.slug = 'program-listing'
-})->rows, 1, 'registry program-listing step linked to its template, as in production';
+link_stored_templates($db);
 
 my $owner = Test::Registry::Fixtures::create_user( $db,
     { username => 'div_owner', name => 'Div Owner', email => 'owner@div.test', user_type => 'admin' } );
@@ -127,32 +111,23 @@ subtest 'a reordered step is reported in the step order' => sub {
       qr/^- `offer-publishing`: steps: registry `resource, offer-basics, offer-price, one-time-payment, .*`; tenant `resource, offer-price, offer-basics, one-time-payment, .*`$/m;
 };
 
-# The tenant's template for one step that has one: [step, workflow, template name].
-sub a_templated_step ($slug) {
-    my $schema = $db->dbh->quote_identifier($slug);
-    return $db->query( qq{
-        SELECT s.slug, w.slug, t.name FROM $schema.workflow_steps s
-          JOIN $schema.workflows w ON w.id = s.workflow_id
-          JOIN $schema.templates t ON t.id = s.template_id
-         WHERE w.slug = 'offer-publishing' AND s.slug = 'publish'
-    } )->array;
-}
-
-subtest 'a template content change is reported' => sub {
+# A tenant from before copies stopped bringing templates holds rows, which it may have edited.
+subtest 'stored templates are not compared' => sub {
     my $slug = provision();
-    my ( $step, $wf, $name ) = a_templated_step($slug)->@*;
-    ok $name, 'the step has a template to change';
-    in_tenant( $slug, q{UPDATE templates SET content = content || '<p>ours</p>' WHERE name = ?}, $name );
-    like section( Registry::WorkflowDivergence::report($db), $slug ),
-      qr/^- `$wf` step `$step`: template content: registry sha256 `[0-9a-f]{12}` \(\d+ bytes\); tenant sha256 `[0-9a-f]{12}` \(\d+ bytes\)$/m;
-};
-
-subtest 'a template name change is reported' => sub {
-    my $slug = provision();
-    my ( $step, $wf, $name ) = a_templated_step($slug)->@*;
-    in_tenant( $slug, q{UPDATE templates SET name = 'ours/publish' WHERE name = ?}, $name );
-    like section( Registry::WorkflowDivergence::report($db), $slug ),
-      qr/^- `$wf` step `$step`: template: registry `\Q$name\E`; tenant `ours\/publish`$/m;
+    is $db->query( q{SELECT t.name FROM registry.templates t JOIN registry.workflow_steps s ON s.template_id = t.id
+                       JOIN registry.workflows w ON w.id = s.workflow_id
+                      WHERE w.slug = 'offer-publishing' AND s.slug = 'publish'} )->array->[0], 'offer-publishing/publish',
+        "registry's step is linked to a template";
+    for my $theirs ( [ 'offer-publishing/publish', '<p>ours</p>' ], [ 'ours/publish', "caf\x{e9}" ] ) {
+        my ( $name, $content ) = @$theirs;
+        in_tenant( $slug, q{UPDATE workflow_steps SET template_id = NULL} );
+        in_tenant( $slug, q{DELETE FROM templates} );
+        in_tenant( $slug, q{INSERT INTO templates (name, slug, content) VALUES (?, 'publish', ?)}, $name, $content );
+        in_tenant( $slug, q{UPDATE workflow_steps s SET template_id = t.id FROM templates t, workflows w
+                             WHERE w.slug = 'offer-publishing' AND s.workflow_id = w.id AND s.slug = 'publish'} );
+        is section( Registry::WorkflowDivergence::report($db), $slug ), "\nNo differences.\n\n", "the tenant's is $name";
+        is_deeply [ Registry::WorkflowDivergence::differences_for( $db, $slug, 'offer-publishing' ) ], [], 'nor when an offer is accepted';
+    }
 };
 
 subtest 'a tenant-only slug is reported' => sub {
@@ -196,6 +171,18 @@ subtest 'the workflow divergence command prints the report and writes nothing' =
     is $out, Registry::WorkflowDivergence::report($db), 'it prints the Markdown report';
     like $out, qr/^# Tenant workflow divergence$/m, 'with its heading';
     is_deeply $counts->(), $before, 'no workflow, step or template row changed in any schema';
+};
+
+subtest 'the workflow show command lists the steps in order' => sub {
+    local $ENV{DB_URL} = $test_db->uri;
+    my $out = '';
+    {
+        local *STDOUT;
+        open STDOUT, '>', \$out;
+        Registry::Command::workflow->new( app => Registry->new )->run( 'show', 'registry', 'user-creation' );
+    }
+    is_deeply [ $out =~ m{^\s*\* /user-creation/:run/(\S+) \(}mg ], [qw( landing info complete )], 'each step once';
+    unlike $out, qr/template/i, 'and no stored template';
 };
 
 # The report reads a tenant's workflows; a view stands in for that tenant's table and writes a row
@@ -253,21 +240,6 @@ subtest 'a missing schema after an unreadable one reports its own error' => sub 
     $db->query('DROP SCHEMA div_0_a_bad');
 };
 
-subtest 'program-listing with a template of its own is still reported' => sub {
-    my $slug = provision();
-    in_tenant( $slug, q{
-        INSERT INTO templates (name, slug, content) VALUES ('ours/listing', 'ours-listing', '<p>ours</p>')
-    } );
-    in_tenant( $slug, q{
-        UPDATE workflow_steps s SET template_id = (SELECT id FROM templates WHERE name = 'ours/listing')
-          FROM workflows w
-         WHERE w.slug = 'tenant-storefront' AND s.workflow_id = w.id AND s.slug = 'program-listing'
-    } );
-    like section( Registry::WorkflowDivergence::report($db), $slug ),
-      qr/^- `tenant-storefront` step `program-listing`: template: registry `tenant-storefront\/program-listing`; tenant `ours\/listing`$/m,
-      'only its unlinking is expected';
-};
-
 subtest 'tenant schema names are quoted' => sub {
     my $slug   = provision();
     my $quoted = 'div-q"x';
@@ -289,20 +261,6 @@ subtest 'platform schema not reported as a tenant' => sub {
     unlike Registry::WorkflowDivergence::report($db), qr/^## registry$/m, 'registry has no section';
 };
 
-subtest 'missing template on one side reported' => sub {
-    my $slug = provision();
-    in_tenant( $slug, q{
-        UPDATE workflow_steps s SET template_id = NULL FROM workflows w
-         WHERE w.slug = 'offer-publishing' AND s.workflow_id = w.id AND s.slug = 'publish'
-    } );
-    my @warnings;
-    local $SIG{__WARN__} = sub { push @warnings, @_ };
-    my $body = section( Registry::WorkflowDivergence::report($db), $slug );
-    like $body, qr/^- `offer-publishing` step `publish`: template: registry `offer-publishing\/publish`; tenant \(none\)$/m;
-    like $body, qr/^- `offer-publishing` step `publish`: template content: registry sha256 `[0-9a-f]{12}` \(\d+ bytes\); tenant \(none\)$/m;
-    is_deeply \@warnings, [], 'no warnings';
-};
-
 subtest 'unexpected skipped slug copy reported' => sub {
     my $slug = provision();
     for my $wf (qw( tenant-signup registry-storefront )) {
@@ -312,13 +270,6 @@ subtest 'unexpected skipped slug copy reported' => sub {
     my $body = section( Registry::WorkflowDivergence::report($db), $slug );
     like $body, qr/^- `$_`: the tenant holds a copy; provisioning never copies it$/m, $_
       for qw( tenant-signup registry-storefront );
-};
-
-subtest 'whitespace only template change reported' => sub {
-    my $slug = provision();
-    in_tenant( $slug, q{UPDATE templates SET content = content || ' ' WHERE name = 'offer-publishing/publish'} );
-    like section( Registry::WorkflowDivergence::report($db), $slug ),
-      qr/^- `offer-publishing` step `publish`: template content: /m;
 };
 
 subtest 'report output is deterministic' => sub {

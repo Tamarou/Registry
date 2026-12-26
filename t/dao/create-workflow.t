@@ -82,20 +82,17 @@ else {
             {
                 slug        => 'test-landing',
                 description => 'Test Landing Page',
-                class       => 'Registry::DAO::WorkflowStep',
-                template    => 'test-workflow-landing'
+                class       => 'Registry::DAO::WorkflowStep'
             },
             {
                 slug        => 'test-info',
                 description => 'Test Info Page',
-                class       => 'Registry::DAO::WorkflowStep',
-                template    => 'test-workflow-info'
+                class       => 'Registry::DAO::WorkflowStep'
             },
             {
                 slug        => 'test-complete',
                 description => 'Test Completion Page',
-                class       => 'Registry::DAO::WorkflowStep',
-                template    => 'test-workflow-complete'
+                class       => 'Registry::DAO::WorkflowStep'
             }
         ]
     };

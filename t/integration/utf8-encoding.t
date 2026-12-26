@@ -6,6 +6,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use utf8;
+use Mojo::File qw( tempdir );
 use Test::More;
 use Test2::Plugin::UTF8;    # test names here are non-ASCII; give TAP a UTF-8 layer
 use Test::Registry::DB;
@@ -32,6 +33,14 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 
 my $t = Test::Registry::Mojo->new('Registry');
+
+# The pages of this test's workflows: files saved as UTF-8, in a folder of their own.
+my $pages = tempdir;
+push $t->app->renderer->paths->@*, "$pages";
+sub write_page ( $name, $content ) {
+    $pages->child("$name.html.ep")->tap( sub { $_->dirname->make_path } )->spew( $content, 'UTF-8' );
+    $t->app->renderer->warmup;    # which lists the files there are
+}
 
 # Test UTF-8 characters from various languages
 my @test_strings = (
@@ -61,33 +70,26 @@ subtest 'Template rendering with UTF-8' => sub {
 <p>Arabic: مرحبا بالعالم</p>
 <p>Hebrew: שלום עולם</p>
 <p>Emoji: 😀🎉🌟</p>
-<%= stash('dynamic_content') || '' %>
+<p id="stored"><%= $self->workflow($workflow)->description %></p>
 TEMPLATE
 
-    # Create test template in database
-    my $template = $dao->create('Registry::DAO::Template' => {
-        name    => 'test-utf8/display',
-        slug    => 'test-utf8-display',
-        content => $template_content,
-    });
+    write_page( 'test-utf8/display', $template_content );
 
     # Create workflow for UTF-8 testing
     my $workflow = $dao->create('Registry::DAO::Workflow' => {
         name => 'Test UTF-8 Workflow',
         slug => 'test-utf8',
+        description => join( ' ', @test_strings ),
         public => 1,    # the gate refuses a workflow with no entry
     });
 
     # Create workflow step
-    my $step = Registry::DAO::WorkflowStep->create($dao->db, {
+    Registry::DAO::WorkflowStep->create($dao->db, {
         workflow_id => $workflow->id,
         slug        => 'display',
         description => 'UTF-8 Display Test Step',
         class       => 'Registry::DAO::WorkflowStep',
     });
-
-    # Set template for the step
-    $step->set_template($dao->db, $template);
 
     # Update workflow with first step
     $dao->db->update(
@@ -105,6 +107,9 @@ TEMPLATE
     for my $test_string (@test_strings) {
         $t->content_like(qr/\Q$test_string\E/, "Template contains: $test_string");
     }
+
+    # The file's own text is right even when the renderer has the wrong encoding, which then undoes itself.
+    $t->text_is( '#stored' => join( ' ', @test_strings ), 'and text from the database is as it was stored' );
 };
 
 subtest 'Form submission with UTF-8' => sub {
@@ -126,12 +131,7 @@ subtest 'Form submission with UTF-8' => sub {
 </form>
 TEMPLATE
 
-    # Create form template
-    my $form_template_obj = $dao->create('Registry::DAO::Template' => {
-        name    => 'test-utf8-form/input',
-        slug    => 'test-utf8-form-input',
-        content => $form_template,
-    });
+    write_page( 'test-utf8-form/input', $form_template );
 
     # Create workflow for form testing
     my $form_workflow = $dao->create('Registry::DAO::Workflow' => {
@@ -154,15 +154,13 @@ TEMPLATE
         class       => 'Registry::DAO::WorkflowStep',
     });
 
-    my $form_step = Registry::DAO::WorkflowStep->create($dao->db, {
+    Registry::DAO::WorkflowStep->create($dao->db, {
         workflow_id => $form_workflow->id,
         slug        => 'input',
         description => 'UTF-8 Form Input Step',
         class       => 'Registry::DAO::WorkflowStep',
         depends_on  => $landing_step->id,
     });
-
-    $form_step->set_template($dao->db, $form_template_obj);
 
     $dao->db->update(
         'workflows',
@@ -261,12 +259,7 @@ subtest 'Dynamic content with UTF-8' => sub {
 </script>
 TEMPLATE
 
-    # Create template
-    my $dynamic_template_obj = $dao->create('Registry::DAO::Template' => {
-        name    => 'test-utf8-dynamic/form',
-        slug    => 'test-utf8-dynamic-form',
-        content => $dynamic_template,
-    });
+    write_page( 'test-utf8-dynamic/form', $dynamic_template );
 
     # Create workflow
     my $dynamic_workflow = $dao->create('Registry::DAO::Workflow' => {
@@ -283,7 +276,7 @@ TEMPLATE
         class       => 'Registry::DAO::WorkflowStep',
     });
 
-    my $dynamic_step = Registry::DAO::WorkflowStep->create($dao->db, {
+    Registry::DAO::WorkflowStep->create($dao->db, {
         workflow_id => $dynamic_workflow->id,
         slug        => 'form',
         description => 'UTF-8 Dynamic Form Step',
@@ -291,18 +284,6 @@ TEMPLATE
         outcome_definition_id => $outcome_def->id,
         depends_on  => $dynamic_landing->id,
     });
-
-    $dynamic_step->set_template($dao->db, $dynamic_template_obj);
-
-    # DBTemplates indexes template NAMES at renderer warmup and skips the DB
-    # lookup for anything absent from that index. Warmup has already run by
-    # now -- subtest 1 triggered it -- so a template created here is never
-    # served and the step renders a 500. The plugin ships
-    # db_templates.invalidate for exactly this, and this is its first caller.
-    #
-    # Subtest 1 escaped it by creating its template before the first request,
-    # and subtest 2 by never rendering its template at all: it only POSTs.
-    $t->app->db_templates->invalidate;
 
     $dao->db->update(
         'workflows',

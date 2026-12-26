@@ -95,7 +95,6 @@ carton exec sqitch deploy
 
 # Import initial data
 carton exec ./registry workflow import registry
-carton exec ./registry template import registry
 
 # Report, read-only, how each tenant's workflow copies differ from registry's
 carton exec ./registry workflow divergence registry
@@ -224,6 +223,7 @@ Architecture decisions are recorded in `docs/decisions/`. A decision is accepted
 - [Browser protection plan assessment](docs/assessments/browser-protection-plan.md): step 1 of the Markdown pages design, accepted 2026-12-23.
 - [Page parser plan assessment](docs/assessments/page-parser.md): step 2 of the Markdown pages design, accepted 2026-12-24.
 - [Page rendering plan assessment](docs/assessments/page-rendering.md): step 3 of the Markdown pages design, accepted 2026-12-25.
+- [Templates from files plan assessment](docs/assessments/templates-from-files.md): step 9 of the Markdown pages design, brought forward, accepted 2026-12-26.
 
 ## Development Workflow
 
@@ -327,12 +327,12 @@ class Registry::DAO::WorkflowSteps::YourNewStep :isa(Registry::DAO::WorkflowStep
         # Your logic here
         return { next_step => 'next-step-id' };
     }
-    
-    method template { 'path/to/template' }
 }
 
-# Create corresponding template
-# templates/path/to/template.html.ep
+# Create the step's page, named after the workflow and the step
+# themes/1/pages/<workflow-slug>/<step-slug>.md
+# and its contract in lib/Registry/Theme/V1.pm, without which the application
+# does not start (docs/architecture/pages.md, "A contract in a theme")
 
 # Add tests
 # t/dao/workflow-steps/your-new-step.t

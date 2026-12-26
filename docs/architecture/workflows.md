@@ -48,9 +48,9 @@ steps:
     class: Registry::DAO::WorkflowSteps::RegistrationComplete
 ```
 
-A step has no `template:` key. Its page is the template named
-`<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
-`template import` links the step to its template row by that name.
+A step has no `template:` key. Its page is the file named
+`<workflow-slug>/<step-slug>`: `themes/<version>/pages/<workflow-slug>/<step-slug>.md`
+or `templates/<workflow-slug>/<step-slug>.html.ep`. See [Templates](templates.md).
 
 A step may carry `metadata`, a mapping that home resolution and background
 workflows read. It is stored in the step's `jsonb` column with its YAML types
@@ -164,8 +164,8 @@ the tenant's answers 403 from its `landing_data` (a `Registry::Refusal`, with no
 data) even when the gate admits the slug, and its template declares the same
 guard on its first line, `% page_requires('<guard>')`, which throws the refusal
 for `around_action` to render as 403 before any of the page renders. The
-renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
-the declaration is still refused. The step classes behind those pages
+renderer asks `%PAGE_AUTHORITY` too, so a page that loses its declaration is
+still refused. The step classes behind those pages
 (`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
 refuse in a schema that is not the platform's before they read anything.
 
@@ -356,19 +356,7 @@ Templates define how workflow steps are presented to users. They are HTML templa
 - Present relevant information to users
 - Handle user interactions
 
-The database stores templates with the following structure:
-
-```sql
-CREATE TABLE IF NOT EXISTS templates (
-    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-    name text UNIQUE NOT NULL,
-    slug text UNIQUE NOT NULL,
-    content text NOT NULL,
-    metadata jsonb NULL,
-    notes text NULL,
-    created_at timestamp with time zone DEFAULT now()
-);
-```
+They are files, found by name. See [Templates](templates.md).
 
 ### Validations
 
@@ -566,7 +554,7 @@ carton exec ./registry workflow divergence registry
 It compares every tenant schema in `registry.tenants` with `registry`, and is read-only: it only runs `SELECT`s. For each tenant it reports:
 
 - a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens and `platform-dashboard` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
-- for a shared slug, the step order (the `first_step`/`depends_on` walk), and for each shared step its `class`, its template by name, and its template by exact content (no whitespace normalising; content is shown as a sha256 prefix and byte length). One template difference is expected and not reported: provisioning unlinks the tenant's `tenant-storefront` `program-listing` template on purpose (#173, #229), because registry's is the platform's marketing page and a tenant must fall back to its catalog on disk. Only the tenant having no template there is excused; a tenant step linked to some other template is still reported.
+- for a shared slug, the step order (the `first_step`/`depends_on` walk) and its roles and public mark, and for each shared step its `class`. Its description and its metadata, such as a home's menu, are not compared.
 
 Every difference names the field and both values. `registry` itself is never a section, and a tenant whose schema is missing or unreadable gets an error line while the others are still compared. The output is Markdown, one section per tenant in slug order, and is what `docs/reviews/tenant-workflow-divergence.md` records.
 
