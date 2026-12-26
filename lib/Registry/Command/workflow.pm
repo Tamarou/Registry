@@ -68,23 +68,14 @@ class Registry::Command::workflow :isa(Mojolicious::Command) {
                 JOIN step_tree st ON ws.depends_on = st.id
                 WHERE ws.workflow_id = ?
             )
-            SELECT st.*, t.id as template_id, t.name as template_name
-            FROM step_tree st
-            LEFT JOIN templates t ON t.id = st.template_id
+            SELECT * FROM step_tree
             ORDER BY level, slug;
             END_SQL
 
         say "Steps:";
         for my $step (@steps) {
-
-            my $template =
-              $step->{template_name}
-              ? "$step->{template_name} ($step->{template_id})"
-              : '[no template found]';
-
             print <<~"END";
 				* /${\$workflow->slug}/:run/$step->{slug} ($step->{id})
-				  - Template: $template
 				  - Description: $step->{description}
 				END
         }

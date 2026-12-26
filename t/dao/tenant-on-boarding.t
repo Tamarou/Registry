@@ -103,4 +103,9 @@ Registry::DAO::Template->import_from_file( $dao, $_ )
     # the tenant schema's own (cloned, unused) copy directly.
     is $dao2->db->query('SELECT count(*) FROM tenants')->array->[0], 0,
       'No tenants exists';
+
+    is $dao2->db->query('SELECT count(*) > 0 FROM workflows')->array->[0], 1,
+      'It has its workflows';
+    is $dao2->db->query('SELECT count(*) FROM templates')->array->[0], 0,
+      'and no stored template';
 }

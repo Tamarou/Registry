@@ -1,12 +1,10 @@
 # ABOUTME: Read-only report of how each tenant's copy of the workflows differs from the platform's (registry schema).
-# ABOUTME: Compares slugs, step order, step class and template by name and exact content; output is Markdown, one section per tenant.
+# ABOUTME: Compares slugs, step order, roles, public mark and step class; output is Markdown, one section per tenant.
 use 5.42.0;
 use experimental 'signatures';
 
 package Registry::WorkflowDivergence;
 
-use Digest::SHA qw( sha256_hex );
-use Encode      qw( encode_utf8 );
 use Mojo::File;
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
@@ -21,11 +19,6 @@ my %NOT_COPIED = map { $_ => 1 } qw(
 # Is workflow $slug the platform's alone, never copied to a tenant? The list
 # accepting the platform's offer reads, whatever the offer grants.
 sub never_copied ($slug) { $NOT_COPIED{$slug} ? 1 : 0 }
-
-# Steps whose template provisioning unlinks in the tenant on purpose (refs #173
-# #229): registry's is the platform's marketing page, and the tenant must fall
-# back to the disk catalog. Only the tenant having no template is expected.
-my %UNLINKED = ( 'tenant-storefront' => { 'program-listing' => 1 } );
 
 # Every workflow in $schema (already quoted), by slug, each with its steps in
 # walk order: first_step, then the depends_on chain (children by slug), then
@@ -55,12 +48,6 @@ sub _workflows ( $db, $schema ) {
 
 sub _name ($v) { defined $v ? "`$v`" : '(none)' }
 
-sub _content ($v) {
-    return '(none)' unless defined $v;
-    my $bytes = encode_utf8($v);
-    return sprintf 'sha256 `%s` (%d bytes)', substr( sha256_hex($bytes), 0, 12 ), length $bytes;
-}
-
 # How workflow $slug's copy differs from the platform's, one line per field.
 sub _compare ( $slug, $platform, $copy ) {
     # A row the tenant authored under the same slug is its own workflow, not a copy of registry's.
@@ -79,14 +66,7 @@ sub _compare ( $slug, $platform, $copy ) {
     my %mine = map { $_->{slug} => $_ } $copy->{steps}->@*;
     for my $p ( sort { $a->{slug} cmp $b->{slug} } $platform->{steps}->@* ) {
         my $c = $mine{ $p->{slug} } or next;
-        my $unlinked = $UNLINKED{$slug}{ $p->{slug} } && !defined $c->{template};
-        for ( [ class => 'class', \&_name ], [ template => 'template', \&_name ], [ content => 'template content', \&_content ] ) {
-            my ( $field, $label, $show ) = @$_;
-            next if $unlinked && $field ne 'class';
-            next if ( $p->{$field} // "\0none" ) eq ( $c->{$field} // "\0none" );
-            push @lines, sprintf "- `%s` step `%s`: %s: registry %s; tenant %s",
-              $slug, $p->{slug}, $label, $show->( $p->{$field} ), $show->( $c->{$field} );
-        }
+        push @lines, "- `$slug` step `$p->{slug}`: class: registry `$p->{class}`; tenant `$c->{class}`" if $p->{class} ne $c->{class};
     }
     return @lines;
 }

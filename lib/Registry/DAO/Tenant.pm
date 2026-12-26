@@ -800,7 +800,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             my $health = eval {
                 $db->query( <<~"SQL", $row->{id} )->hash;
                     SELECT (SELECT COUNT(*) FROM $schema.workflows) AS workflows,
-                           (SELECT COUNT(*) FROM $schema.templates) AS templates,
                            EXISTS (
                                SELECT 1
                                  FROM $schema.users su
@@ -824,7 +823,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             $row->{health} = $health;
 
             push @problems, 'no workflows imported' unless $health->{workflows};
-            push @problems, 'no templates imported' unless $health->{templates};
             push @problems, 'owner is not resident in the tenant schema'
               unless $health->{owner_resident};
 
@@ -1291,17 +1289,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return \%n;
     }
 
-    # Deletes workflow $workflow_id from $schema (quoted): its steps, the
-    # templates only they used, and its row.
+    # Deletes workflow $workflow_id from $schema (quoted): its steps and its row.
     # shortcut: a copy with runs is refused by their foreign keys, rolling the
     # accept back; keep or move the runs once a replaced copy can have some.
     sub _drop_workflow_copy ( $class, $db, $schema, $workflow_id ) {
-        my $templates = $db->query( "SELECT array_agg(DISTINCT template_id) FROM $schema.workflow_steps
-                                      WHERE workflow_id = ?", $workflow_id )->array->[0] // [];
         $db->query( "DELETE FROM $schema.workflow_steps WHERE workflow_id = ?", $workflow_id );
-        $db->query( "DELETE FROM $schema.templates t WHERE t.id = ANY(?::uuid[])
-                        AND NOT EXISTS (SELECT 1 FROM $schema.workflow_steps s WHERE s.template_id = t.id)",
-            [ grep { defined } @$templates ] );
         $db->query( "DELETE FROM $schema.workflows WHERE id = ?", $workflow_id );
     }
 
@@ -1318,37 +1310,10 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     }
 
     # Copies registry workflow $wf ({ id, slug }) into tenant $slug's schema,
-    # with its steps, templates, role data and the outcome definitions its
-    # steps use.
+    # with its steps, role data and the outcome definitions its steps use.
     sub _copy_platform_workflow ( $class, $db, $slug, $wf ) {
-        my $schema = $db->dbh->quote_identifier($slug);
         $class->_copy_outcome_definitions( $db, $slug, $wf->{id} );
         $db->query( 'SELECT copy_workflow(dest_schema => ?, workflow_id => ?)', $slug, $wf->{id} );
-        return unless $wf->{slug} eq 'tenant-storefront';
-
-        # The registry schema holds a DB template named 'tenant-storefront/program-listing'
-        # containing the REGISTRY marketing page ("Your art deserves a real business").
-        # copy_workflow copied it into the tenant schema because the program-listing
-        # workflow step's template_id pointed to it.  The renderer once took DB templates
-        # before the filesystem, so tenants would serve the marketing page instead of
-        # the program catalog (templates/tenant-storefront/program-listing.html.ep).
-        # Fix: NULL the step's template_id and delete the template from the tenant
-        # schema.
-        # (refs #173 #229)
-        $db->query(qq{
-            UPDATE ${schema}.workflow_steps ws
-               SET template_id = NULL
-              FROM ${schema}.workflows wf, ${schema}.templates tpl
-             WHERE wf.slug = 'tenant-storefront'
-               AND ws.workflow_id = wf.id
-               AND ws.slug = 'program-listing'
-               AND ws.template_id = tpl.id
-               AND tpl.name = 'tenant-storefront/program-listing'
-        });
-        $db->query(qq{
-            DELETE FROM ${schema}.templates
-             WHERE name = 'tenant-storefront/program-listing'
-        });
     }
 
     # provision: single canonical path for creating a fully-provisioned tenant.
@@ -1422,12 +1387,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             FROM registry.program_types
             ON CONFLICT (slug) DO NOTHING
         });
-
-        # NOTE: Templates are copied per-workflow by copy_workflow (which creates
-        # new template rows linked to the tenant's workflow steps).  A bulk copy
-        # here would conflict with copy_workflow's template inserts because both
-        # the tenant schema and copy_workflow use the same unique-constrained name
-        # column, and copy_workflow does not use ON CONFLICT.
 
         # Set the first user as primary
         if (@$users) {
