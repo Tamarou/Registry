@@ -69,34 +69,34 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return;
     }
 
-    # The request's tenant, a connection to its schema, the version of the theme it is on, and whether its own pages
-    # go before those of it. A tenant without a schema gets the newest version, and nothing of the platform's.
+    # The request's tenant, the version of the theme it is on, and whether its own pages go before those of it. A tenant
+    # without a schema gets the newest version, and nothing of the platform's.
     method theme_of ($c) {
         my $slug   = $c->tenant;
 
         # The tenant helper serves the platform's site at the subdomain of a tenant that has no schema.
         my ($of_host) = ( $c->stash('registry.host_tenant') // [] )->@*;
-        return ( $slug, undef, $theme, 0 ) if $slug eq 'registry' && ( $of_host // $slug ) ne $slug;
+        return ( $slug, $theme, 0 ) if $slug eq 'registry' && ( $of_host // $slug ) ne $slug;
 
         my $db       = $c->dao($slug)->db;
         my $settings = eval { Registry::DAO::ThemeSettings->of($db) } // do {
             my $death = $@;
             die $death if Registry::DAO::Tenant->schema_slug($db) eq $slug;
             $self->log_once( $c, $slug, "Tenant $slug has no schema: it is shown the pages of version @{[ $theme->number ]} of the theme" );
-            return ( $slug, undef, $theme, 0 );
+            return ( $slug, $theme, 0 );
         };
         my $number = $settings->version;
-        return ( $slug, $db, Registry::Theme->version( $number, %place ), $settings->is_own ) if $is_version{$number};
+        return ( $slug, Registry::Theme->version( $number, %place ), $settings->is_own ) if $is_version{$number};
 
         $self->log_once( $c, $slug, "Tenant $slug is on version $number of the theme, which is not here: it is shown the pages of version @{[ $theme->number ]}" );
-        return ( $slug, $db, $theme, 0 );
+        return ( $slug, $theme, 0 );
     }
 
     # What page_for gives for the name of a page that ships.
     method find_page ( $c, $name ) {
-        my ( $slug, $db, $version, $is_own ) = @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] };
+        my ( $slug, $version, $is_own ) = @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] };
         my $shipped = $version->page($name) // return undef;
-        my $row = $is_own && Registry::DAO::ThemePage->current( $db, $name, $version->number );
+        my $row = $is_own && Registry::DAO::ThemePage->current( $c->dao($slug)->db, $name, $version->number );
         my $own = $row && $self->own_page( $c, $slug, $version, $row );
         return $own ? { %$own, theme => $version, revision => $row->id } : { %$shipped, theme => $version, revision => undef };
     }
