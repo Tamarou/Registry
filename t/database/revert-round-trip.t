@@ -120,6 +120,7 @@ my @CHANGES = qw(
     remove-landing-page-row
     retire-template-editor
     copy-workflow-without-templates
+    theme-pages
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten

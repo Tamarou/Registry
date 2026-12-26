@@ -5,7 +5,6 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Exception;
-use Test::Registry::Fixtures;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
 use Test::Registry::Postgres;
@@ -16,7 +15,7 @@ my $SOLO_V1 = '00000000-0000-0000-0003-000000000001';
 
 my $pgsql = test_postgresql() or plan skip_all => $Test::PostgreSQL::errstr;
 my $uri   = $pgsql->uri;
-# Held, and on registry's search_path, as Registry::DAO sets it, for create_tenant.
+# Held, and on registry's search_path, as Registry::DAO sets it, for clone_schema.
 my $pg    = Mojo::Pg->new($uri)->search_path( [ 'registry', 'public' ] );
 my $db    = $pg->db;
 
@@ -48,7 +47,9 @@ my $solo_v2_plan = do {
 };
 
 sub tenant_linked_to ( $slug, $plan_id ) {
-    Test::Registry::Fixtures::create_tenant( $db, { name => $slug, slug => $slug } );
+    # With SQL, because Tenant->create writes a column that this schema does not have yet.
+    $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', $slug, $slug );
+    $db->query( 'SELECT clone_schema(?)', $slug );
     $db->query( 'UPDATE registry.tenants SET platform_pricing_plan_id = ? WHERE slug = ?', $plan_id, $slug );
     return $db->query( 'SELECT id FROM registry.tenants WHERE slug = ?', $slug )->hash->{id};
 }

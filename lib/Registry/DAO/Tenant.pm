@@ -13,6 +13,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::PriceOps::RevenueShare ();
     use Registry::WorkflowDivergence ();
     use Registry::DAO::TenantBrand;
+    use Registry::Theme;
     field $id :param :reader = undef;
     field $name :param :reader;
     field $slug :param :reader //= __PACKAGE__->slug_for_name($name);
@@ -27,6 +28,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     field $stripe_customer_id        :param :reader = undef;    # the platform's Stripe Customer for it, as Stripe returned it
     # Whom its program and session messages reach; undef is Registry::DAO::Message's default.
     field $message_reach             :param :reader = undef;
+    # The version of the theme its pages come from, and whether its own pages (Registry::DAO::ThemePage) go before those.
+    field $theme_version             :param :reader = 1;
+    field $theme_is_own              :param :reader = 0;
 
     # registry.tenants is the directory. clone_schema gives every tenant schema
     # an empty copy of this table, and a tenant connection searches its own
@@ -149,6 +153,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # outright rather than quietly changing it.
     sub create ( $class, $db, $data ) {
         $data->{slug} //= $class->slug_for_name( $data->{name} );
+        $data->{theme_version} //= Registry::Theme->newest;
         $class->SUPER::create( $db, $data );
     }
 

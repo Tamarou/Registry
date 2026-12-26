@@ -49,9 +49,10 @@ my %pg_for;
 sub own ($slug) { ( $pg_for{$slug} //= Mojo::Pg->new($uri)->search_path( [$slug] ) )->db }
 
 sub provision ($slug) {
-    my $tenant = Registry::DAO::Tenant->create( $db, { name => "Studio $slug", slug => $slug } );
+    # With SQL, because Tenant->create writes a column that this schema does not have yet.
+    $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', "Studio $slug", $slug );
     $db->query( 'SELECT registry.clone_schema(dest_schema => ?)', $slug );
-    return $tenant;
+    return Registry::DAO::Tenant->find( $db, { slug => $slug } );
 }
 
 sub plant_workflow ( $schema, $slug ) {
