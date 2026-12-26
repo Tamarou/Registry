@@ -1,4 +1,4 @@
-# ABOUTME: Shows a theme's Markdown pages: the template handler `page`, page_for, which finds a name's page, and page_answers.
+# ABOUTME: Shows a theme's Markdown pages, or a tenant's own: the template handler `page`, page_for, which finds a name's page, and page_answers.
 # ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout.
 use 5.42.0;
 use Object::Pad;
@@ -11,6 +11,8 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Mojo::URL;
     use Mojo::Util   qw(xml_escape);
     use Scalar::Util qw(blessed);
+    use Registry::DAO::Tenant;
+    use Registry::DAO::ThemePage;
     use Registry::FormNote;
     use Registry::Guard;
     use Registry::PageFormat::Kinds qw($SEEN);
@@ -21,7 +23,15 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     # { form => { field => $answer } } and { name => $address }.
     my %GIVES = map { $_ => 1 } qw(values lists fields photos);
 
-    field $theme;
+    # How many of the tenants' own pages are kept once read.
+    my $MOST_KEPT = 500;
+
+    field $theme;          # the newest version of its place
+    field %is_shipped;     # the names of the pages of every version there
+    field %is_version;     # and the numbers of those versions
+    field %own_pages;      # the own pages that were read, { page }, which is undef for a refused one, by tenant and revision
+    field @kept;           # the keys of those, oldest first
+    field %is_told;        # what was logged once and is not again
 
     # Loaded again with another theme, it takes the place of what was there.
     method register ( $app, $conf ) {
@@ -29,15 +39,68 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         croak "Registry::Plugin::Pages takes a theme, not $unknown" if defined $unknown;
         $theme = $conf->{theme} // Registry::Theme->version( Registry::Theme->newest );
         croak 'The theme must be a Registry::Theme' if !( $theme isa Registry::Theme );
+        my %where = ( root => $theme->root, namespace => $theme->namespace );
+        %is_shipped = map { $_ => 1 } Registry::Theme->shipped_page_names(%where);
+        %is_version = map { $_ => 1 } Registry::Theme->numbers(%where);
 
-        # The page this request's tenant sees under this template's name, { name, document, contract }, or undef.
-        # Every request gets the same one, so nothing may change it.
-        $app->helper( page_for => sub ( $c, $name ) { return $theme->page($name) } );
+        # The page this request's tenant sees under this template's name, or undef: { name, document, contract, theme,
+        # revision }. theme is the version it comes from, and revision the id of the tenant's own page, or undef for a
+        # shipped one. Every request gets the same document and contract, so nothing may change them.
+        #
+        # The renderer asks for every template, those of the error pages too, which must show without a database: a
+        # name that no version ships is answered at once. One request is always given the same answer.
+        $app->helper( page_for => sub ( $c, $name ) {
+            return undef if !$is_shipped{ $name // '' };
+            my $found = $c->stash->{'registry.pages'} //= {};
+            $found->{$name} = $self->find_page( $c, $name ) if !exists $found->{$name};
+            return $found->{$name};
+        } );
 
         # The answers that the forms of $page hold when its step has prepared $step_data: { form => { field => $answer } }.
         $app->helper( page_answers => sub ( $c, $page, $step_data ) { return $self->answers( $page, $step_data ) } );
         $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
         return;
+    }
+
+    my sub log_once ( $c, $is_told, $about, $message ) {
+        $c->app->log->error($message) if !$is_told->{$about}++;
+        return;
+    }
+
+    # The request's tenant, the version of the theme it is on, and whether its own pages go before those of it.
+    method theme_of ($c) {
+        my $slug   = $c->tenant;
+        my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $slug } ) // return ( $slug, $theme, 0 );
+        my $number = $tenant->theme_version;
+        return ( $slug, Registry::Theme->version( $number, root => $theme->root, namespace => $theme->namespace ), $tenant->theme_is_own )
+            if $is_version{$number};
+
+        log_once( $c, \%is_told, $slug, "Tenant $slug is on version $number of the theme, which is not here: it is shown the pages of version @{[ $theme->number ]}" );
+        return ( $slug, $theme, 0 );
+    }
+
+    # What page_for gives for the name of a page that ships.
+    method find_page ( $c, $name ) {
+        my ( $slug, $version, $is_own ) = @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] };
+        my $shipped = $version->page($name) // return undef;
+        my $row = $is_own && Registry::DAO::ThemePage->current( $c->dao($slug)->db, $name, $version->number );
+        my $own = $row && $self->own_page( $c, $slug, $version, $row );
+        return $own ? { %$own, theme => $version, revision => $row->id } : { %$shipped, theme => $version, revision => undef };
+    }
+
+    # The page in this row of the tenant $slug, or undef when it does not keep its contract. A revision never changes, so
+    # each is read once, also one that is refused. Two tenants may have revisions of the same id.
+    method own_page ( $c, $slug, $version, $row ) {
+        my $key  = "$slug " . $row->id;
+        my $read = $own_pages{$key} //= do {
+            my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
+            log_once( $c, \%is_told, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
+                    . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
+            push @kept, $key;
+            delete $own_pages{ shift @kept } if @kept > $MOST_KEPT;
+            { page => $page };
+        };
+        return $read->{page};
     }
 
     # What a visitor sent may have come back from a run as a list, when its name was sent twice, or as a
@@ -156,7 +219,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $is_for_components = $refused && !defined $refused->{form};
 
         my @scripts;
-        my $show_component = $self->components( $c, \%values, \@scripts, {
+        my $show_component = $self->components( $c, $page, \%values, \@scripts, {
             step_data => $step_data,
             action    => $action,
             errors    => $is_for_components ? $refused->{field_errors} : {},
@@ -171,8 +234,8 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 page     => $page->{name},
                 form     => $node->{id},
                 fields   => [ map { $_->{id} } @{ $node->{fields} } ],
-                version  => $theme->number,
-                revision => undef,
+                version  => $page->{theme}->number,
+                revision => $page->{revision},
             } );
         };
         my $written = Registry::PageHtml->render( $page->{document}, {
@@ -211,15 +274,15 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     }
 
     # The code that Registry::PageHtml calls for each block of a component. It adds the scripts of those it
-    # shows to @$scripts. %$known is what every component on this page is told.
-    method components ( $c, $values, $scripts, $known ) {
+    # shows to @$scripts. $page is theirs, and %$known is what every component on this page is told.
+    method components ( $c, $page, $values, $scripts, $known ) {
         my ( $dao, $requester );    # one for the page, asked for by its first component
         my $text_of = sub (@nodes) {
             return join '', map { $_->{type} eq 'value' ? $values->{ $_->{name} } // croak "the value $_->{name} is missing" : $_->{text} } @nodes;
         };
         return sub ( $node, $number, $heading_level ) {
             my $name      = $node->{name};
-            my $component = $theme->component($name);
+            my $component = $page->{theme}->component($name);
             my $roles     = $component->roles;
             $dao       //= $c->dao;
             $requester //= $c->requester;
@@ -245,7 +308,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 croak 'its data is no hash' if ref $data ne 'HASH';
 
                 push @$scripts, $component->script // ();
-                return Mojo::ByteStream->new( "<$name>\n" . $self->component_html( $c, $name, {
+                return Mojo::ByteStream->new( "<$name>\n" . $self->component_html( $c, $page, $name, {
                     %$data,
                     heading       => defined $heading && $heading =~ $SEEN ? $heading : undef,
                     heading_level => $heading_level,
@@ -259,8 +322,8 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     # The component's template, given this data in a stash of its own: what the application keeps there for
     # the request, and nothing of the page. The text of the theme's file is handed over, not a name, because
     # the renderer finds names in templates/ and not in a theme.
-    method component_html ( $c, $name, $data ) {
-        my $file  = $theme->component_file($name);
+    method component_html ( $c, $page, $name, $data ) {
+        my $file  = $page->{theme}->component_file($name);
         my $text  = path($file)->slurp('UTF-8') // croak "$file is not saved as UTF-8";
         my $stash = $c->stash;
         local $c->{stash} = {
