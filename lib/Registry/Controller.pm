@@ -49,7 +49,16 @@ class Registry::Controller :isa(Mojolicious::Controller) {
         }
 
         if ( my $template = $args{template} ) {
-            unless ( $template isa Registry::DAO::Template ) {
+            my $is_stored = $template isa Registry::DAO::Template;
+
+            # A page of the theme takes the place of any template of its name. A caller may name another
+            # handler for a file, but the text of a stored template is never compiled in place of a page.
+            my $name = $is_stored ? $template->name : $template;
+            if ( ( $is_stored || !defined( $args{handler} // $self->stash('handler') ) ) && $self->page_for($name) ) {
+                return $self->SUPER::render( %args, template => $name, handler => 'page' );
+            }
+
+            unless ($is_stored) {
                 # Template resolution (filesystem and DB) is handled by
                 # Mojolicious::Plugin::DBTemplates in the renderer pipeline.
                 return $self->SUPER::render( template => $template, %args );

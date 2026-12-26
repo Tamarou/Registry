@@ -6,9 +6,11 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     no warnings 'experimental::builtin';
     use Mojo::JSON qw(decode_json);
     use Carp qw(croak);
+    use Mojo::File ();
     use Registry::DAO::Resource;
     use Registry::DAO::Offer;
     use Registry::DAO::Entitlement;
+    use Registry::Theme;
 
 
     field $id :param :reader;
@@ -37,10 +39,22 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # The first-step metadata keys that make a workflow a home (set_home, home_of).
     our @HOME_KEYS = qw( home_for home_rank menu );
 
-    # Whether Registry ships anything at $slug: a workflow of registry's, or a
-    # template a page there would render (<slug>/...), which can outlive its workflow.
-    sub shipped_slug ( $class, $db, $slug ) {
+    # Found as this file is loaded, while a relative path to it still leads here.
+    my $TEMPLATES = Mojo::File::curfile->dirname->dirname->dirname->dirname->child('templates');
+    my %SHIPPED;    # the first part of each shipped file's name, read once for each %where
+
+    # Whether Registry ships anything at $slug: a page of a theme (<slug>/...), a folder of
+    # templates/, or a row of registry's, a workflow or a template, which can outlive its file.
+    # %where is what Registry::Theme takes. $slug was typed by a person, so it is only compared.
+    sub shipped_slug ( $class, $db, $slug, %where ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $files = $SHIPPED{ join "\0", map { $_, $where{$_} // '' } sort keys %where } //= do {
+            my @folders = $TEMPLATES->list( { dir => 1 } )->grep( sub {-d} )->map('basename')->each;
+            # When templates/ is missing or cannot be read it lists nothing, which would free every slug.
+            die "Cannot read the shipped templates in $TEMPLATES\n" unless @folders;
+            +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
+        };
+        return 1 if $files->{ $slug // '' };
         return $db->query( q{
             SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = $1)
                 OR EXISTS (SELECT 1 FROM registry.templates WHERE starts_with(name, $1 || '/'))

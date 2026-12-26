@@ -32,6 +32,9 @@ my $MOST_PAIRS = 50_000_000;
 # The types that are a level.
 my %IS_LEVEL = map { $_ => 1 } qw(block_quote list emph strong link image);
 
+# The types that lead to something besides their words.
+my %IS_LINKED = map { $_ => 1 } qw(link image);
+
 # What each type that may appear in a tree holds, besides its type, line and
 # children. The names are CommonMark's own.
 my %FIELDS = (
@@ -259,6 +262,13 @@ my sub _has_words ( $holder, @other ) {
     return;
 }
 
+# Of these nodes, each inside the one before, the first photo and the links and photos in it.
+my sub _from_photo (@open) {
+    my @linked = grep { $IS_LINKED{ $_->{type} } } @open;
+    shift @linked while @linked && $linked[0]{type} ne 'image';
+    return @linked;
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
@@ -351,6 +361,20 @@ sub parse ( $class, $source ) {
 
         if ( $event == EVENT_EXIT ) {
             my $done = $HOLDS_OTHERS{$type} ? pop @open : undef;    # as on entry: a type not listed was never put there
+
+            # Only the text of a photo's description is shown, so the address of a link
+            # or the name of a photo in it would be lost. Their words take their place.
+            # What one of them holds goes with it, so only the outermost has an error.
+            if ( $IS_LINKED{$type} && ( my @around = _from_photo(@open) ) ) {
+                splice @{ $open[-1]{children} }, -1, 1, @{ $done->{children} };
+                my $what = $type eq 'image' ? 'photo' : 'link';
+                $refuse->( {
+                    line    => $done->{line},
+                    code    => 'image',
+                    message => "The description of a photo holds only words: take this $what out of it, and put it before or after the photo.",
+                } ) if @around == 1;
+                next;
+            }
 
             # The words of a refused link take its place.
             if ( $type eq 'link' ) {

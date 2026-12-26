@@ -43,8 +43,38 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
 
     sub create ( $class, $db, $data ) {
         _wrap_json_fields($data);
-        $data->{slug} //= lc( $data->{name} =~ s/\s+/_/gr );
+        $data->{slug} //= $class->_free_slug( $db, $data->{name} );
         $class->SUPER::create( $db, $data );
+    }
+
+    # The slug of a new location: its name in small letters, "_" for spaces, and a number when a location
+    # has that slug already. One that was renamed keeps the slug of its old name.
+    sub _free_slug ( $class, $db, $name ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $base = lc( $name =~ s/\s+/_/gr );
+        my ( $slug, $n ) = ( $base, 1 );
+        $slug = $base . '_' . ++$n while $db->select( $class->table, 'id', { slug => $slug } )->rows;
+        return $slug;
+    }
+
+    # Whether another location has $name. For $location, being edited, that is the name as typed, which
+    # the database wants unique. A new location is also refused a name that differs from another only in
+    # capitals or in how many spaces it has.
+    sub name_taken ( $class, $db, $name, $location = undef ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->select( $class->table, 'id', { name => $name, id => { '!=' => $location->id } } )->rows > 0
+            if $location;
+        my $plain = sub ($text) { fc trim($text) =~ s/\s+/ /gr };
+        my $wanted = $plain->($name);
+        return !!grep { $plain->($_) eq $wanted } $db->select( $class->table, 'name' )->arrays->flatten->each;
+    }
+
+    # Holds back everyone else who adds or changes a location until the caller's transaction ends, so
+    # that what name_taken says stays true until the location is saved. Reading goes on.
+    sub hold_names ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( 'LOCK TABLE ' . $class->table . ' IN SHARE ROW EXCLUSIVE MODE' );
+        return;
     }
 
     method update ($db, $data) {
