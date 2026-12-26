@@ -94,6 +94,14 @@ subtest 'provisioning health is reported per tenant' => sub {
     ok $ok->{healthy}, 'so the tenant reads as healthy';
 };
 
+subtest 'a tenant with no workflows is reported' => sub {
+    my $empty_owner = Registry::DAO::User->create( $db, { username => 'empty_owner', name => 'Empty Owner', user_type => 'admin', email => 'empty@fleet.test' } );
+    Registry::DAO::Tenant->provision( $db, { name => 'Empty Place', slug => 'empty_place', users => [$empty_owner] } );    # and accepts no offer
+    my $row = fleet_by_slug()->{empty_place};
+    ok scalar( grep { $_ eq 'no workflows imported' } $row->{problems}->@* ), 'its problems name it' or diag explain $row->{problems};
+    ok !$row->{healthy}, 'and it is not healthy';
+};
+
 subtest 'a tenant with no schema is reported, not raised' => sub {
     # The whole point. Asking a missing schema for its workflow count raises,
     # and a screen that dies on the first broken tenant tells Alex nothing about
