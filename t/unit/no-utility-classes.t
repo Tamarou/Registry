@@ -164,7 +164,6 @@ my @MOVED = (
       templates/in-studio-schedule/schedule.html.ep
       templates/location-management/complete.html.ep
       templates/location-management/list-or-create.html.ep
-      templates/location-management/location-details.html.ep
       templates/location-management/select-contact.html.ep
       templates/makeup-booking/credit.html.ep
       templates/makeup-booking/done.html.ep
@@ -448,6 +447,13 @@ subtest 'every template is in @MOVED' => sub {
     my %moved = map { $_ => 1 } @MOVED;
     my @missing = grep { !$moved{$_} } sort grep {/\.ep\z/} path('templates')->list_tree->map('to_string')->each;
     is_deeply \@missing, [], 'none is missing' or diag join "\n", @missing;
+};
+
+subtest 'nor does the HTML of a platform web component use one' => sub {
+    for my $file ( grep {/\.ep\z/} map { path($_)->list_tree->map('to_string')->each } qw( themes t/fixtures/themes ) ) {
+        my @problems = moved_problems( $file, $classes );
+        is_deeply \@problems, [], $file or diag join "\n", @problems;
+    }
 };
 
 subtest 'every moved template uses the shell' => sub {

@@ -9,6 +9,13 @@ class Registry::DAO::WorkflowSteps::LocationContact :isa(Registry::DAO::Workflow
 use Registry::DAO::Location;
 use Registry::DAO::User;
 
+# The page makes "the location's details" a link to that step.
+use constant NAME_TAKEN_SINCE => 'Another location now has this name, so nothing was saved. '
+    . "Go back to the location's details and give this one another name.";
+
+# The earlier step that can be answered again from here, until the location is saved.
+method revises ($run) { return 'location-details' }
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
@@ -17,6 +24,10 @@ method process ($db, $form_data, $run = undef) {
     my $pending = $run->data->{location_pending};
     return { errors => ['Missing location details; restart the workflow.'] }
         unless $pending && ref $pending eq 'HASH';
+
+    # A new contact person is kept only if the location is saved.
+    my $raw = $db isa Registry::DAO ? $db->db : $db;
+    my $tx  = $raw->dbh->{AutoCommit} ? $raw->begin : undef;
 
     my ($contact_id, @errors);
 
@@ -38,7 +49,6 @@ method process ($db, $form_data, $run = undef) {
             # Pre-check: if a user already has this email, point Victoria
             # at the existing-user picker instead of hitting the DB
             # unique-constraint error.
-            my $raw = $db isa Registry::DAO ? $db->db : $db;
             my $existing = $raw->query(
                 q{SELECT u.id FROM users u
                   JOIN user_profiles up ON up.user_id = u.id
@@ -92,20 +102,24 @@ method process ($db, $form_data, $run = undef) {
     $data{contact_person_id} = $contact_id;
 
     my $editing_id = $run->data->{editing_location_id};
+    my $existing;
     if ($editing_id) {
-        my $existing = Registry::DAO::Location->find($db, { id => $editing_id });
+        $existing = Registry::DAO::Location->find($db, { id => $editing_id });
         return { errors => ['Location no longer exists'] } unless $existing;
-        $existing->update($db, \%data);
     }
-    else {
-        Registry::DAO::Location->create($db, \%data);
-    }
+
+    # The name was free when the details were accepted, and may be taken since.
+    Registry::DAO::Location->hold_names($db);
+    return { errors => [NAME_TAKEN_SINCE] }
+        if Registry::DAO::Location->name_taken( $db, $data{name}, $existing );
+    $existing ? $existing->update($db, \%data) : Registry::DAO::Location->create($db, \%data);
 
     # Clear pending state on success.
     $run->update_data($db, {
         location_pending     => undef,
         editing_location_id  => undef,
     });
+    $tx->commit if $tx;
 
     return { next_step => 'complete' };
 }

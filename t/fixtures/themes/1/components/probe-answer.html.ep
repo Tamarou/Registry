@@ -1,0 +1,18 @@
+%# ABOUTME: The HTML of the test theme's probe-answer.
+%# ABOUTME: Shows its heading and a form of its own, sent where the page's forms are, with what was typed and refused.
+% if (defined $heading) {
+%= tag "h$heading_level" => $heading
+% }
+<form method="POST" action="<%= $send_to %>">
+    <label for="probe-answer-<%= $number %>">Answer</label>
+    <input type="text" id="probe-answer-<%= $number %>" name="answer" value="<%= $typed->{answer} %>">
+    % if ( defined $wrong->{answer} ) {
+    <small class="error"><%= $wrong->{answer} %></small>
+    % }
+    <input type="checkbox" id="probe-sure-<%= $number %>" name="sure" value="1"<%= $typed->{sure} ? ' checked' : '' %>>
+    <label for="probe-sure-<%= $number %>">I am sure</label>
+    % if ( defined $wrong->{sure} ) {
+    <small class="error"><%= $wrong->{sure} %></small>
+    % }
+    <button type="submit">Answer</button>
+</form>

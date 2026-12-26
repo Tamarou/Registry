@@ -102,7 +102,7 @@ class Foo :isa(Bar) {
   - **Test-only infrastructure belongs in `t/lib/` files** - NEVER add test-specific methods or infrastructure to core production classes. Test helpers, mocks, and specialized test infrastructure should be isolated in the test directory structure.
 - **Scripts come from files**: scripts go in `public/js/`, one file per behaviour in `public/js/pages/`, loaded with `<script src="<%= static_url %>/js/pages/NAME.js"></script>` and given their data in `data-*` attributes. No inline script, event attribute, `javascript:` link or `hx-on`: the browser refuses them, and `t/unit/no-inline-scripts.t` fails. The static site deploys on its own, so a page that must not break gets its new script file in an earlier release.
 - **Template Extension**: Every page renders in the shell, `layouts/app` (`% layout 'app'`). Workflow steps and landing pages take `extends 'layouts/workflow'`, which itself extends `layouts/app` and adds the workflow heading, progress and `data-layout="workflow"`. Under HTMX (`HX-Request: true`, not boosted) both `layout` and `extends` are skipped, so a step answers with its fragment alone.
-- **Pages in Markdown**: `docs/architecture/pages.md` describes the format in which tenants will write their own pages, read by `lib/Registry/PageFormat.pm`. Nothing uses the format yet.
+- **Pages in Markdown**: a page with a file in `themes/<version>/pages/` is Markdown, checked against its contract (`lib/Registry/Theme.pm`) and shown by `lib/Registry/Plugin/Pages.pm` in place of any `.ep` template of its name. Write new pages this way; `docs/architecture/pages.md` describes the format, themes, contracts and how to convert a page.
 
 ### Important Notes
 

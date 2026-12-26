@@ -56,7 +56,7 @@ my @RESERVED = grep { Mojolicious::Routes::Route->new->is_reserved($_) } qw(
 is @RESERVED, 17, 'every name that Mojolicious keeps for itself' or diag "@RESERVED";
 
 my @OURS = qw( run step workflow errors errors_json data_json workflow_progress outcome_definition_id
-    _section _not_found resume_run_ids current_user self c _S _H mojo.string mojo.maybe mojo.content mojo.rendered mojo.captures registry.brand );
+    _section _not_found resume_run_ids current_user title_html refused self c _S _H mojo.string mojo.maybe mojo.content mojo.rendered mojo.captures registry.brand );
 
 my $as_it_is = do {
     my ( $t, $profile ) = signup_with( {} );

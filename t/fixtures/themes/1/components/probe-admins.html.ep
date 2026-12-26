@@ -1,0 +1,3 @@
+%# ABOUTME: The HTML of the test theme's probe-admins.
+%# ABOUTME: Shows who is asking, which only an admin sees.
+<p>For admins only: you are <%= $who %></p>

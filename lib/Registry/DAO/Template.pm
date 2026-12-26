@@ -7,6 +7,7 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
     use Digest::SHA qw( sha256_hex );
     use Mojo::Util   qw( decode );
     use Registry::InlineScript;
+    use Registry::Theme;
 
     field $id :param :reader;
     field $name :param :reader;
@@ -183,18 +184,26 @@ class Registry::DAO::Template :isa(Registry::DAO::Object) {
         return $moved;
     }
 
+    # The names that are Markdown pages now, as keys. Nothing shows a stored row of one, though each schema may
+    # still have it from before.
+    sub converted_names ($class) {
+        return { map { $_ => 1 } Registry::Theme->version( Registry::Theme->newest )->page_names->@* };
+    }
+
     # Every stored row, in registry and each tenant, that a deploy's import will
     # not bring up to date: its content is not what its stamp names, it has no
-    # stamp, or no file of its name is shipped. $shipped has a key for each
+    # stamp, or no file of its name is shipped. A page that is Markdown now is
+    # left out: there is nothing to do about its row. $shipped has a key for each
     # template file's name. Returns { schema, name, inline_script, no_file }
     # for each, by schema then name; inline_script is 1 when the row holds
     # something the browser policy stops. Run after refresh_tenant_copies.
     sub edited_rows ( $class, $db, $shipped ) {
+        my $converted = $class->converted_names;
         my @edited;
         for my $slug ( sort 'registry', _tenants_with_templates($db) ) {
             my $schema = $db->dbh->quote_identifier($slug);
             my $rows   = $db->query( "SELECT name, content, metadata->>'imported_sha256' AS stamp FROM $schema.templates" )->hashes;
-            for my $row ( sort { $a->{name} cmp $b->{name} } @$rows ) {
+            for my $row ( sort { $a->{name} cmp $b->{name} } grep { !$converted->{ $_->{name} } } @$rows ) {
                 my $no_file = $shipped->{ $row->{name} } ? 0 : 1;
                 next if !$no_file && ( $row->{stamp} // '' ) eq _sha( $row->{content} );
                 push @edited, {

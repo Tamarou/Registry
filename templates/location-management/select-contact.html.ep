@@ -7,7 +7,12 @@
 % if (my $errors = stash('errors')) {
     <ul class="errors">
         % for my $e (@$errors) {
-            <li><%= $e %></li>
+            % my ( $before, $details, $after ) = split /(the location's details)/, $e, 2;
+            <li><%= $before %>\
+            % if ($details) {
+<a href="<%= url_for('workflow_step', workflow => 'location-management', run => $run->id, step => 'location-details') %>"><%= $details %></a><%= $after %>\
+            % }
+</li>
         % }
     </ul>
 % }
