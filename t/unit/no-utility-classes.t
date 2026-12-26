@@ -114,10 +114,9 @@ my @MOVED = (
       templates/workflow-not-included.html.ep
     ),
 
-    # The storefronts, which keep no_container and their background effects
+    # The platform's storefront, which keeps no_container and its background effects
     qw(
       templates/registry-storefront/landing.html.ep
-      templates/tenant-storefront/program-listing.html.ep
     ),
 
     # The workflow step templates and the outcome form

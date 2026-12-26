@@ -76,12 +76,21 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return map { exists $typed->{$_} ? ( $_ => as_answer( $typed->{$_} ) ) : $is_blank{$_} ? ( $_ => '' ) : () } map { $_->{id} } @fields;
     }
 
+    # An address on this site. A browser drops line breaks and tabs, and takes what starts with two slashes,
+    # of either kind, for another site.
+    my $OURS = qr{\A/(?![/\\])[^\x00-\x20]*\z};
+
     # The address that the page's forms are sent to, or undef. When the controller gave none, the route may
-    # have put the name of its method under this key. A browser drops line breaks and tabs, and takes what
-    # starts with two slashes, of either kind, for another site.
+    # have put the name of its method under this key.
     my sub action_of ($c) {
         my $action = $c->stash('action') // return undef;
-        return $action isa Mojo::URL || $action =~ m{\A/(?![/\\])[^\x00-\x20]*\z} ? "$action" : undef;
+        return $action isa Mojo::URL || $action =~ $OURS ? "$action" : undef;
+    }
+
+    # The path of the page's own address. A visitor chose it, so one that leads elsewhere becomes the front page's.
+    my sub path_of ($c) {
+        my $path = $c->req->url->path->to_string;
+        return $path =~ $OURS ? $path : '/';
     }
 
     # What $code gives. A refusal has a class of its own and goes on as it is; any other death names what died.
@@ -156,7 +165,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $is_for_components = $refused && !defined $refused->{form};
 
         my @scripts;
-        my $show_component = $self->components( $c, \%values, \@scripts, {
+        my $show_component = $self->components( $c, $page, \%values, \@scripts, {
             step_data => $step_data,
             action    => $action,
             errors    => $is_for_components ? $refused->{field_errors} : {},
@@ -212,8 +221,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
     # The code that Registry::PageHtml calls for each block of a component. It adds the scripts of those it
     # shows to @$scripts. %$known is what every component on this page is told.
-    method components ( $c, $values, $scripts, $known ) {
+    method components ( $c, $page, $values, $scripts, $known ) {
         my ( $dao, $requester );    # one for the page, asked for by its first component
+        my %count;
+        $count{ $_->{name} }++ for $page->{document}->nodes('component');
         my $text_of = sub (@nodes) {
             return join '', map { $_->{type} eq 'value' ? $values->{ $_->{name} } // croak "the value $_->{name} is missing" : $_->{text} } @nodes;
         };
@@ -234,14 +245,20 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     person        => $requester->{user} && { $requester->{user}->%* },
                     roles         => [ grep { length } $requester->{role} // '' ],
                     run           => $c->stash('run'),
+                    path          => path_of($c),
                     query         => { $c->req->query_params->pairs->@* },    # of a name sent twice, the last
                     number        => $number,
+                    count         => $count{$name},
                     heading_level => $heading_level,
 
                     # Its own copies, as %$known is every component's.
                     errors        => { $known->{errors}->%* },
                     typed         => $known->{typed} && { $known->{typed}->%* },
                 } );
+                if ( !defined $data ) {
+                    $c->log->warn("The page $page->{name} of the tenant $requester->{tenant} is shown without the platform web component $name: it had nothing to show");
+                    return Mojo::ByteStream->new('');
+                }
                 croak 'its data is no hash' if ref $data ne 'HASH';
 
                 push @$scripts, $component->script // ();

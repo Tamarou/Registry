@@ -11,6 +11,8 @@ use lib qw(lib t/lib);
 use Data::Dumper ();
 use Mojo::File ();
 use Mojo::JSON qw(from_json);
+use Mojo::Transaction::HTTP;
+use Mojo::URL;
 use Object::Pad;
 use Test::More;
 use Test::Registry::CpuTime qw(least_cpu_time);
@@ -79,6 +81,8 @@ my %stash;    # what else the next page is rendered with
         $c->render( handler => 'page', template => $c->stash('name'), action => '/sent', %stash );
     } );
     $routes->get('/ep-probe/*name')->to( cb => sub ($c) { $c->render( template => $c->stash('name') ) } );
+    $routes->get( '/*any' => { any => '' } )->requires( headers => { 'X-Any-Path' => qr/1/ } )
+        ->to( cb => sub ($c) { $c->render( handler => 'page', template => 'made/page' ) } );
     $routes->get('/sign-in-probe/:id')->to( cb => sub ($c) {
         $c->session( user_id => $c->stash('id') );
         $c->render( text => 'signed in' );
@@ -112,12 +116,12 @@ my sub sign_in ($name) {
 my sub page_ok ( $name, $headers = {} ) { return $t->get_ok( "/page-probe/$name" => $headers )->status_is(200)->tx->res->dom }
 my sub texts ( $dom, $selector ) { return $dom->find($selector)->map('all_text')->to_array }
 
-# What the application logs as an error while $code runs, which is then not on stderr.
-my sub errors_logged ($code) {
+# What the application logs at $level or above while $code runs, which is then not on stderr.
+my sub errors_logged ( $code, $level = 'error' ) {
     my @logged;
     my $log = $app->log;
     my @subscribers = $log->subscribers('message')->@*;
-    local $ENV{LOG_LEVEL} = 'error';    # which the log of each request reads
+    local $ENV{LOG_LEVEL} = $level;    # which the log of each request reads
     $log->unsubscribe('message');
     $log->on( message => sub ( $, $, @lines ) { push @logged, "@lines" } );
     $code->();
@@ -376,8 +380,8 @@ subtest 'what a component is given' => sub {
     my $dom = $t->get_ok( '/page-probe/made/page?a=1&a=2&b=%3Cb%3E&c[x]=1&d' => $HOST{northpages} )->status_is(200)->tx->res->dom;
     my @seen = map { from_json( $_->text ) } $dom->find('shows-all pre')->each;
     my %same = ( tenant => 'northpages', person => 'Staff Person', roles => ['staff'], run => undef, step_data => { greeting => 'Hi' }, action => '/sent',
-        query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, db => 'Mojo::Pg::Database',
-        keys => [ sort qw( tenant person roles run step_data action query number heading_level errors typed ) ] );
+        path => '/page-probe/made/page', count => 2, query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, db => 'Mojo::Pg::Database',
+        keys => [ sort qw( tenant person roles run step_data action path query number count heading_level errors typed ) ] );
     is_deeply $seen[0], { %same, number => 1, heading_level => 2 }, 'all that it may ask of the request';
     is_deeply $seen[1], { %same, number => 2, heading_level => 3 }, 'and the second block has its own place';
     is_deeply texts( $dom, 'shows-all i' ), [ 'First North Clay|2|1|North Clay & North Clay', 'none|3|2|none' ], 'its heading and options are text, with the values put in';
@@ -392,6 +396,84 @@ subtest 'what a component is given' => sub {
     is $dom->find('main script[src$="/js/components/nav-sheet.js"][defer]')->size, 1, 'its script is there once';
     is $dom->at('main shows-all ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
     %stash = ();
+    use_theme($PROBE);
+};
+
+# The answer to a request for $target as it is, which no URL object has tidied up.
+my sub ask_for ($target) {
+    my $loop = $t->ua->ioloop;
+    my $tx   = Mojo::Transaction::HTTP->new;
+    $loop->client( { port => $t->ua->server->url->port } => sub ( $, $error, $stream ) {
+        die $error if $error;
+        $stream->on( read  => sub ( $, $bytes ) { $tx->res->parse($bytes) } );
+        $stream->on( close => sub { $loop->stop } );
+        $stream->write("GET $target HTTP/1.1\r\nHost: localhost\r\nX-Any-Path: 1\r\nConnection: close\r\n\r\n");
+    } );
+    $loop->start;
+    return $tx->res;
+}
+
+subtest 'a path that leads elsewhere' => sub {
+    use_theme( theme_of(
+        { 'made/page' => { text => "``` shows-all\n```\n", contract => q[components => { 'shows-all' => {} }] } },
+        components => q{'Test::PageProbe::ShowsAll'},
+        files      => { 'components/shows-all.html.ep' => qq{<pre><%= Mojo::JSON::to_json(\$seen) %></pre><a href="<%= \$seen->{path} %>">x</a>\n} },
+    ) );
+    my %path = (
+        '/a/page?x=1'             => '/a/page',
+        '/'                       => '/',
+        '//evil.example/x'        => '/',
+        '///evil.example'         => '/',
+        '//evil.example%2Fx?a=//' => '/',
+        '/%2Fevil.example'        => '/%2Fevil.example',
+        '/%2F%2Fevil.example/x'   => '/%2F%2Fevil.example/x',
+        '/\\evil.example'         => '/%5Cevil.example',
+        '/%5Cevil.example'        => '/%5Cevil.example',
+        '\\\\evil.example/x'      => '/',
+        '/a"onclick=x'            => '/a%22onclick=x',
+        '/a%22onclick=x'          => '/a%22onclick=x',
+        q{/a'b}                   => q{/a'b},
+        '/<b>evil'                => '/%3Cb%3Eevil',
+        '/%3Cb%3Eevil'            => '/%3Cb%3Eevil',
+        '/a%0d%0ab%09'            => '/a%0D%0Ab%09',
+    );
+    for my $target ( sort keys %path ) {
+        my $res = ask_for($target);
+        is $res->code, 200, "$target: 200";
+        my $path = from_json( $res->dom->at('shows-all pre')->text )->{path};
+        is lc $path, lc $path{$target}, "$target: the path";
+        is $res->dom->at('shows-all a')->attr('href'), $path, 'is one attribute';
+        is( Mojo::URL->new($path)->to_abs( Mojo::URL->new('https://here.example/y') )->host, 'here.example', 'and leads to no other host' );
+    }
+    use_theme($PROBE);
+};
+
+subtest 'a component with nothing to show' => sub {
+    my %page = map { ( "made/$_" => { text => "# Made\n\nBefore.\n\n``` made-$_\n# Heading\n```\n\nAfter.\n", contract => "components => { 'made-$_' => {} }" } ) } qw( undef list text );
+    my %data = ( undef => 'undef', list => '[]', text => q{'words'} );
+    use_theme( theme_of(
+        \%page,
+        files      => { map { ( "components/made-$_.html.ep" => "HELD\n" ) } keys %data },
+        components => 'qw( ' . join( ' ', map {"MadeForTest::Nothing::\u$_"} sort keys %data ) . ' )',
+        besides    => join( '', map { component_class( "MadeForTest::Nothing::\u$_", name => "'made-$_'", data => $data{$_}, script => q{'/js/components/nav-sheet.js'} ) } sort keys %data ),
+    ) );
+    sign_in('visitor');
+
+    my $dom;
+    my $logged = errors_logged( sub { $dom = page_ok( 'made/undef', $HOST{northpages} ) }, 'warn' );
+    is_deeply texts( $dom, '#workflow-content p' ), [ 'Before.', 'After.' ], 'the rest of the page is there';
+    $t->content_unlike( qr/made-undef|HELD|Heading/, 'and no trace of the component' );
+    is $dom->find('main script[src$="nav-sheet.js"]')->size, 0, 'nor its script';
+    my @lines = split /\n/, $logged;
+    is scalar @lines, 1, 'one line is logged' or diag $logged;
+    like $logged, qr/\b\Q$_\E\b/, "that names $_" for qw( northpages made/undef made-undef );
+
+    is errors_logged( sub { page_ok( 'made/undef', $HOST{northpages} ) } ), '', 'which is a warning and no error';
+
+    for my $name (qw( list text )) {
+        $logged = errors_logged( sub { $t->get_ok("/page-probe/made/$name")->status_is( 500, "a $name is a fault" ) } );
+        like $logged, qr/made-$name: its data is no hash/, 'and the log says so';
+    }
     use_theme($PROBE);
 };
 

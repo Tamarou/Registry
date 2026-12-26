@@ -687,6 +687,10 @@ legend {
   margin-bottom: 1.5rem;
 }
 
+.landing-cta-container.is-close {
+  margin-top: var(--space-4);
+}
+
 /* ============================================================================
    8. FEATURES SECTION
    ============================================================================ */
@@ -700,6 +704,10 @@ legend {
 
 .features {
   background: var(--bg-secondary);
+}
+
+.landing-features.is-compact {
+  padding: var(--space-6) var(--space-4);
 }
 
 .landing-features-container {
@@ -734,6 +742,27 @@ legend {
 .landing-feature-description {
   color: var(--landing-text-secondary);
   line-height: 1.6;
+}
+
+/* Platform web components that hold sections: an unknown element is inline */
+family-home,
+program-list {
+  display: block;
+}
+
+/* The lists that filter a program-list */
+.program-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-4);
+}
+
+.program-filters-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--landing-text-secondary);
 }
 
 /* ============================================================================

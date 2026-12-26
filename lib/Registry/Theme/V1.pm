@@ -34,11 +34,17 @@ sub contracts ($class) {
                 };
             },
         },
+        'tenant-storefront/program-listing' => {
+            title      => 'Programs',
+            layout     => 'app',
+            frame      => 'full',
+            components => { 'family-home' => {}, 'program-list' => { required => 1 } },
+        },
     };
 }
 
 # The class of each platform web component.
-sub components ($class) { return }
+sub components ($class) { return qw( Registry::Theme::V1::FamilyHome Registry::Theme::V1::ProgramList ) }
 
 # The names of the components that every page may use.
 sub general ($class) { return }
