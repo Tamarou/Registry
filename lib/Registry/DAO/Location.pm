@@ -135,6 +135,12 @@ class Registry::DAO::Location :isa(Registry::DAO::Object) {
         );
     }
 
+    # This address_info on one line, without the parts it lacks: "1 Quay, Unit 4B, Tampa, FL 33601". Empty when it has none.
+    sub address_line ( $class, $info ) {
+        my ( $street, $unit, $city, $state, $postal_code ) = map { $_ // '' } $info->@{qw( street_address unit city state postal_code )};
+        return join ', ', grep {length} $street, length $unit ? "Unit $unit" : '', $city, join ' ', grep {length} $state, $postal_code;
+    }
+
     method has_coordinates() {
         my $coords = $address_info->{coordinates};
         return $coords && exists $coords->{lat} && exists $coords->{lng};
