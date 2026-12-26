@@ -265,6 +265,75 @@ subtest 'a choice that matches nothing' => sub {
         { programs => [], grouped => {}, %north }, "a visitor's location outside the author's";
 };
 
+subtest 'nothing on sale' => sub {
+    my $db      = tenant('catalog_empty')->db;
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    my %empty   = ( programs => [], grouped_programs => {}, filter_locations => [], filter_program_types => [] );
+    is_deeply $catalog->for_public, \%empty, 'empty lists and an empty hash';
+    is_deeply $catalog->for_public( { location => $north->id }, { program_type => 'clay' } ), \%empty,
+        'and the same when something is asked';
+};
+
+subtest 'one answer does not change the next' => sub {
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    my $first   = $catalog->for_public( { program_type => 'clay' } );
+
+    my $program = $first->{programs}[0];
+    my $session = $program->{sessions}[0];
+    push $program->{project}->metadata->{tags}->@*, 'changed';
+    $program->{program_type}->config->{session_pattern} = 'changed';
+    $session->{name} = 'changed';
+    push $session->{weekdays}->@*, 'changed';
+    push $program->{sessions}->@*, {};
+    push $first->{programs}->@*, {};
+    $first->{grouped_programs}{clay}->@* = ();
+    $first->{filter_locations}[0]{name} = 'changed';
+    $first->{filter_program_types}[0]{name} = 'changed';
+    delete $program->{project};
+
+    for ( {}, { location => $north->id }, { program_type => 'clay' } ) {
+        my $fresh = Registry::DAO::ProgramCatalog->on_sale($db);
+        is_deeply four( $catalog->for_public($_) ), four( $fresh->for_public($_) ),
+            'as a fresh catalog answers: ' . ( join( ' ', %$_ ) || 'no filter' );
+    }
+};
+
+subtest 'each tenant has a catalog of its own' => sub {
+    my %db;
+    for my $name (qw( red blue )) {
+        my $db = $db{$name} = tenant("catalog_$name")->db;
+        program_type( $db, "\u$name clay", 'clay' );
+        put_on_sale( $db, program( $db, "\u$name pots", program_type_slug => 'clay' ),
+            location( $db, "\u$name Hall", 'hall' ), 10 );
+    }
+
+    my %catalog = map { $_ => Registry::DAO::ProgramCatalog->on_sale( $db{$_} ) } qw( red blue );
+    for my $name (qw( red blue red )) {
+        my $answer = $catalog{$name}->for_public( {}, { program_type => 'clay' } );
+        is_deeply names($answer), {
+            programs  => ["\u$name pots"], grouped => { clay => ["\u$name pots"] },
+            locations => ["\u$name Hall"], types   => ["\u$name clay"],
+        }, "$name has its own program, place and type";
+        is $answer->{programs}[0]{program_type}->name, "\u$name clay", 'and the program its own type';
+    }
+};
+
+subtest 'the next read sees what changed' => sub {
+    my $db    = tenant('catalog_changed')->db;
+    my $hall  = location( $db, 'Hall', 'hall' );
+    my $first = put_on_sale( $db, program( $db, 'First' ), $hall, 10 );
+    my $next  = put_on_sale( $db, program( $db, 'Second' ), $hall, 20 );
+    $next->set_session_published( $db, 0 );
+
+    my $listed = sub { [ map { $_->{project}->name }
+        Registry::DAO::ProgramCatalog->on_sale($db)->for_public->{programs}->@* ] };
+    is_deeply $listed->(), ['First'], 'the first is on sale';
+
+    $first->set_session_published( $db, 0 );
+    $next->set_session_published( $db, 1 );
+    is_deeply $listed->(), ['Second'], 'the next read gives the second and not the first';
+};
+
 subtest 'days that do not exist' => sub {
     my @all  = qw( Ballet Bowls Chess Drums );
     my @case = (
