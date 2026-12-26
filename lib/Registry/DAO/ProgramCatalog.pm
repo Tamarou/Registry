@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::ProgramCatalog {
+    use Carp qw(croak);
     use DateTime;
     use Storable qw(dclone);
     use Registry::Utility::PriceFormat qw(format_price);
@@ -118,34 +119,43 @@ class Registry::DAO::ProgramCatalog {
         return [ sort { $a->{first_day} cmp $b->{first_day} || $a->{name} cmp $b->{name} } @sessions ];
     }
 
+    # Whether session $s is at location $location and of type $type; undef asks neither.
+    sub _is_of ( $s, $location, $type ) {
+        return ( !defined $location || $s->{location_id} eq $location )
+            && ( !defined $type || ( $s->{project}->program_type_slug // '' ) eq $type );
+    }
+
     # The programs on sale that a visitor's $filters leave, and the choices the
     # filters offer: { programs, grouped_programs, filter_locations,
     # filter_program_types }. $filters may hold location (an id), program_type
-    # (a slug), date_from and date_to (YYYY-MM-DD).
-    method for_public ( $filters = {} ) {
-        my $copy = dclone( [ $sessions, $program_types ] );
-        my ( $on_sale, $types ) = @$copy;
-        $_->{project} = Registry::DAO::Project->new( $_->{project}->%* ) for @$on_sale;
+    # (a slug), date_from and date_to (YYYY-MM-DD). $only is what the author of a
+    # page chose, a location and a program_type: what is outside it is treated as
+    # not on sale. A key of $only with nothing in it dies, and never means all.
+    method for_public ( $filters = {}, $only = {} ) {
+        for my $key ( sort keys %$only ) {
+            croak "no choice called $key" unless $key eq 'location' || $key eq 'program_type';
+            croak "the $key choice is blank or not a string"
+                if ref $only->{$key} || ( $only->{$key} // '' ) !~ /\S/;
+        }
+
+        my ( $copy, $types ) = @{ dclone( [ $sessions, $program_types ] ) };
+        $_->{project} = Registry::DAO::Project->new( $_->{project}->%* ) for @$copy;
+        my @offered = grep { _is_of( $_, $only->{location}, $only->{program_type} ) } @$copy;
 
         # The filter options come from everything on sale, not from what the
         # filters left.
-        my %locations = map { $_->{location_id} => { id => $_->{location_id}, name => $_->{location} } } @$on_sale;
+        my %locations = map { $_->{location_id} => { id => $_->{location_id}, name => $_->{location} } } @offered;
         my %program_types = map { $_ => $types->{$_} ? Registry::DAO::ProgramType->new( $types->{$_}->%* ) : undef }
-            grep { defined } map { $_->{project}->program_type_slug } @$on_sale;
+            grep { defined } map { $_->{project}->program_type_slug } @offered;
 
         # Only a plain date filters; anything else is ignored.
-        my $params = {%$filters};
-        for my $key (qw( date_from date_to )) {
-            delete $params->{$key} unless ( $params->{$key} // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a;
-        }
+        my ( $from, $to ) = map { ( $_ // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a ? $_ : undef } @$filters{qw( date_from date_to )};
 
         my @shown = grep {
-            my $s = $_;
-            ( !$params->{location}     || $s->{location_id} eq $params->{location} )
-         && ( !$params->{program_type} || ( $s->{project}->program_type_slug // '' ) eq $params->{program_type} )
-         && ( !$params->{date_from}    || $s->{first_day} ge $params->{date_from} )
-         && ( !$params->{date_to}      || $s->{last_day} le $params->{date_to} )
-        } @$on_sale;
+            _is_of( $_, $filters->{location} || undef, $filters->{program_type} || undef )
+         && ( !$from || $_->{first_day} ge $from )
+         && ( !$to   || $_->{last_day} le $to )
+        } @offered;
 
         my %programs;
         for my $s (@shown) {

@@ -156,6 +156,113 @@ subtest 'odd filters' => sub {
         [ 'two dates',                 { date_from    => [ days_from_now(15), days_from_now(25) ] }, @all ],
     );
     both_give( $db, @$_ ) for @case;
+
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    for my $key (qw( location program_type )) {
+        for my $blank ( undef, '', '  ', [], ['clay'] ) {
+            my $what = !defined $blank ? 'undef' : ref $blank ? "a list of " . @$blank : "'$blank'";
+            ok !eval { $catalog->for_public( {}, { $key => $blank } ); 1 }, "an author's $key of $what dies";
+            like $@, qr/$key/, "and says it was the $key";
+        }
+    }
+    ok !eval { $catalog->for_public( {}, { locaton => $north->id } ); 1 }, 'a misspelt choice dies';
+    like $@, qr/locaton/, 'and is named';
+
+    my %filters = ( date_from => 'soon', date_to => days_from_now(32), location => $north->id );
+    my %only    = ( location => $north->id );
+    my %filters_were = %filters;
+    my %only_were    = %only;
+    $catalog->for_public( \%filters, \%only );
+    is_deeply \%filters, \%filters_were, "the visitor's hash is as it was";
+    is_deeply \%only,    \%only_were,    "and the author's";
+};
+
+subtest 'one read serves every question' => sub {
+    my @sql;
+    $db->dbh->{Callbacks} = { prepare_cached => sub { push @sql, $_[1] if defined $_[1]; return } };
+    $db->query('SELECT 1');
+    ok @sql, 'the counter sees a query';
+
+    @sql = ();
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    ok @sql, 'the read runs some';
+
+    @sql = ();
+    my @filters = (
+        {}, { location => $north->id }, { location => $south->id }, { location => 'nowhere' },
+        { program_type => 'clay' }, { program_type => 'dance' }, { program_type => 'ghost' },
+        { date_from => days_from_now(20) }, { date_to => days_from_now(20) }, { date_from => 'soon' },
+    );
+    $catalog->for_public($_) for @filters;
+    $catalog->for_public( $_, { location => $north->id, program_type => 'clay' } ) for @filters;
+    is_deeply \@sql, [], 'and twenty questions run none';
+    delete $db->dbh->{Callbacks};
+};
+
+subtest 'what the author chose narrows the choices too' => sub {
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    my @case = (
+        [ 'a location', { location => $north->id }, {}, {
+            programs  => [qw( Bowls Chess )], grouped => { clay => ['Bowls'], other => ['Chess'] },
+            locations => ['North Hall'],      types   => ['Clay'],
+        } ],
+        [ 'a type', { program_type => 'dance' }, {}, {
+            programs  => ['Ballet'],     grouped => { dance => ['Ballet'] },
+            locations => ['South Hall'], types   => ['Dance'],
+        } ],
+        [ 'both', { location => $north->id, program_type => 'clay' }, {}, {
+            programs  => ['Bowls'],      grouped => { clay => ['Bowls'] },
+            locations => ['North Hall'], types   => ['Clay'],
+        } ],
+        [ 'a visitor on top', { location => $north->id }, { program_type => 'clay' }, {
+            programs  => ['Bowls'],      grouped => { clay => ['Bowls'] },
+            locations => ['North Hall'], types   => ['Clay'],
+        } ],
+        [ 'a visitor wanting later days', { location => $north->id }, { date_from => days_from_now(20) }, {
+            programs  => ['Chess'],      grouped => { other => ['Chess'] },
+            locations => ['North Hall'], types   => ['Clay'],
+        } ],
+    );
+    for (@case) {
+        my ( $what, $only, $filters, $expected ) = @$_;
+        is_deeply names( $catalog->for_public( $filters, $only ) ), $expected, $what;
+    }
+};
+
+subtest 'a program at two places' => sub {
+    my $db    = tenant('catalog_two_places')->db;
+    my $near  = location( $db, 'Near Hall', 'near-hall' );
+    my $far   = location( $db, 'Far Hall',  'far-hall' );
+    my $wheel = program( $db, 'Wheel' );
+    put_on_sale( $db, $wheel, $near, 10, 'Wheel near' );
+    put_on_sale( $db, $wheel, $far,  20, 'Wheel far' );
+
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    for ( [ $near, 'Wheel near' ], [ $far, 'Wheel far' ] ) {
+        my ( $place, $session ) = @$_;
+        my $programs = $catalog->for_public( {}, { location => $place->id } )->{programs};
+        is_deeply [ map { $_->{project}->name } @$programs ], ['Wheel'], "$session: the program is listed";
+        is_deeply [ map { $_->{name} } $programs->[0]{sessions}->@* ], [$session], "$session: with that session only";
+    }
+};
+
+subtest 'a choice that matches nothing' => sub {
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($db);
+    my %nothing = ( programs => [], grouped => {}, locations => [], types => [] );
+    my @case = (
+        [ 'a location nothing is at', { location => '00000000-0000-0000-0000-000000000000' } ],
+        [ 'a type nothing has',       { program_type => 'no-such-type' } ],
+        [ 'a location of 0',          { location     => '0' } ],
+        [ 'a type of 0',              { program_type => '0' } ],
+    );
+    for (@case) {
+        my ( $what, $only ) = @$_;
+        is_deeply names( $catalog->for_public( {}, $only ) ), \%nothing, $what;
+    }
+
+    my %north = ( locations => ['North Hall'], types => ['Clay'] );
+    is_deeply names( $catalog->for_public( { location => $south->id }, { location => $north->id } ) ),
+        { programs => [], grouped => {}, %north }, "a visitor's location outside the author's";
 };
 
 subtest 'days that do not exist' => sub {
