@@ -77,6 +77,9 @@ $app->log->handle($log_handle)->level('error');
 
 my @PERL = ( '<%= 7 * 191 %>', q{% die 'RAN';}, q{<% die 'RAN'; %>}, q{%= include 'errors/forbidden'}, '<%== 7 * 191 %>', '%= 7 * 191' );
 
+# What 7 * 191 leaves when it runs. A random token of the page may hold these digits, but only among others.
+my $RAN = qr/(?<![\w-])1337(?![\w-])/;
+
 # Where a page may hold text, with MARK for what is typed.
 my $FORM  = qq(``` form made\nMADE\n```\n);
 my %WHERE = (
@@ -102,7 +105,7 @@ subtest 'Perl in a stored page never runs' => sub {
             for my $who (qw( visitor admin )) {
                 my $what = "$who, $where, $mark";
                 sign_in($who);
-                $t->get_ok('/page-probe/made/page')->status_is( 200, "$what: 200" )->content_unlike( qr/1337/, "$what: it did not run" );
+                $t->get_ok('/page-probe/made/page')->status_is( 200, "$what: 200" )->content_unlike( $RAN, "$what: it did not run" );
                 my $shown = html_unescape( $t->tx->res->text );
                 like $shown, qr/OWN WORDS.*\Q$mark\E/s, "$what: it is shown as typed";
                 is $t->tx->res->dom->at('[data-refusal]'), undef, "$what: and includes nothing";
@@ -117,7 +120,7 @@ subtest 'Perl in a stored page never runs' => sub {
     sign_in('admin');
     $t->get_ok('/location-management')->status_is(200);
     $t->post_ok( $t->tx->res->dom->at('form[action*="/list-or-create"]')->attr('action') => form => { action => 'new' } )->status_is(200);
-    $t->content_unlike( qr/1337/, 'in a workflow it does not run' );
+    $t->content_unlike( $RAN, 'in a workflow it does not run' );
     like html_unescape( $t->tx->res->text ), qr/OWN WORDS.*@{[ join '.*', map {quotemeta} @PERL ]}/s, 'and is shown as typed';
     $app->plugin( 'Registry::Plugin::Pages' => { theme => Registry::Theme->version( 1, %PLACE ) } );
     is $log, undef, 'nothing died and nothing was refused' or diag $log;
