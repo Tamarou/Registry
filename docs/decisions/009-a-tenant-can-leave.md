@@ -44,14 +44,17 @@ only get shorter.
 
 | Data | Where | What a move has to do |
 |---|---|---|
-| Name, magic link expiry, whom messages reach | `registry.tenants` | copy |
+| Name, magic link expiry, whom messages reach | `registry.tenants`: `name`, `magic_link_expiry_hours`, `message_reach` | copy |
+| How the platform finds it, and when and from where it signed up | `registry.tenants`: `id`, `slug`, `created_at`, `created_from_ip` | stay behind. The new install has its own row for the platform |
 | Brand and logo | `registry.tenant_brands` | copy |
 | Contact and billing profile | `registry.tenant_profiles` | copy |
 | Who works there, and in which role | `registry.tenant_users` | copy, with their accounts and passkeys |
-| Domains | `registry.tenant_domains` | point them at the new install |
-| Stripe account | `registry.tenants` | connect it again. As the platform it sells for itself |
+| Domains | `registry.tenant_domains`, and `canonical_domain` of `registry.tenants` | point them at the new install |
+| Stripe account | `registry.tenants`: `stripe_connect_account_id`, `stripe_charges_enabled`, `stripe_details_submitted` | connect it again. As the platform it sells for itself |
 | What it holds from the platform | `registry.entitlements` | ends. A platform holds its own |
-| Usage, webhooks, tokens of connected apps | several tables of `registry` | stay behind |
+| Who it is to Stripe as a customer of the platform | `registry.tenants`: `stripe_customer_id` | stays behind |
+| Its place on the platform's own waitlist for signing up | `registry.waitlist_entries` | stays behind |
+| Usage, webhooks, events of subscriptions, tokens of connected apps | `registry.metering_events`, `registry.webhook_events`, `registry.subscription_events`, `registry.oauth_tokens`, `registry.oauth_authorization_codes` | stay behind |
 | The front page | `registry-storefront`, our own marketing page | the new platform needs its own storefront there |
 
 A passkey belongs to one domain. A tenant that leaves with its own domain keeps
