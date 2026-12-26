@@ -3,6 +3,7 @@ use 5.42.0;
 
 use Test::More;
 use lib qw(lib t/lib);
+use YAML::XS ();
 
 # Test workflow step classes for compilation and basic structure
 use_ok('Registry::DAO::WorkflowSteps::SelectProgram');
@@ -22,13 +23,14 @@ subtest 'Workflow Step Class Structure' => sub {
        'GenerateEvents inherits from WorkflowStep');
 };
 
-subtest 'Template Methods' => sub {
-    # Test that each step has the correct template method
-    # Check if classes have template methods defined
-    can_ok('Registry::DAO::WorkflowSteps::SelectProgram', 'template');
-    can_ok('Registry::DAO::WorkflowSteps::ChooseLocations', 'template');  
-    can_ok('Registry::DAO::WorkflowSteps::ConfigureLocation', 'template');
-    can_ok('Registry::DAO::WorkflowSteps::GenerateEvents', 'template');
+subtest 'The page of each step' => sub {
+    # A page is the file named for the workflow and the step.
+    my $workflow = YAML::XS::LoadFile('workflows/program-location-assignment.yml');
+    my %step_of  = map { $_->{class} => $_->{slug} } $workflow->{steps}->@*;
+    for my $class (qw( SelectProgram ChooseLocations ConfigureLocation GenerateEvents )) {
+        my $step = $step_of{"Registry::DAO::WorkflowSteps::$class"} // '(none)';
+        ok -f "templates/$workflow->{slug}/$step.html.ep", "$class has its page, $step";
+    }
 };
 
 subtest 'Day Name Mapping' => sub {

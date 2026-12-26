@@ -79,11 +79,11 @@ subtest 'layout includes the self-hosted HTMX script' => sub {
 # ============================================================
 
 subtest 'HTMX POST to stay action renders fragment (no layout)' => sub {
-    my ($workflow) = $dao->find(Workflow => { slug => 'template-editor' });
-    ok $workflow, 'template-editor workflow exists';
+    my ($workflow) = $dao->find(Workflow => { slug => 'admin-dashboard' });
+    ok $workflow, 'admin-dashboard workflow exists';
 
     # Start a run
-    $t->get_ok('/template-editor')->status_is(200);
+    $t->get_ok('/admin-dashboard')->status_is(200);
     my $run = $workflow->latest_run($dao->db);
 
     my $step = $run->next_step($dao->db) || $run->latest_step($dao->db);

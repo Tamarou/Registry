@@ -9,6 +9,8 @@ use experimental qw(signatures);
 use lib qw(lib t/lib);
 
 use File::Find ();
+use Mojo::Cache ();
+use Mojo::File ();
 use Test::More;
 use Test::Exception;
 use Test::Registry::Mojo;
@@ -174,49 +176,69 @@ subtest 'tenant-authored platform-dashboard is refused' => sub {
     is runs_of($row), 0, 'no run of it';
 };
 
-# Stores $content as the template $name in $schema, as an operator's edit or an old copy would.
-sub store_row ( $schema, $name, $content ) {
-    my $q = $db->dbh->quote_identifier($schema);
-    my $updated = $db->query( "UPDATE $q.templates SET content = ? WHERE name = ?", $content, $name )->rows;
-    $db->query( "INSERT INTO $q.templates (name, slug, content) VALUES (?, ?, ?)", $name, lc( $name =~ s/\W+/-/gr ), $content )
-        unless $updated;
-    # The renderer's index of stored names is registry's.
-    $db->query( 'INSERT INTO registry.templates (name, slug, content) VALUES (?, ?, ?)', $name, lc( $name =~ s/\W+/-/gr ), $content )
-        unless $db->query( 'SELECT 1 FROM registry.templates WHERE name = ?', $name )->rows;
-    $_->app->build_controller->db_templates->invalidate for $as_admin, $as_anon, $as_alex;
+# Stores $content as the template $name in registry and in the tenant, as an operator's edit or an old copy would.
+sub store_row ( $name, $content ) {
+    for my $schema ( 'registry', $slug ) {
+        my $q = $db->dbh->quote_identifier($schema);
+        $db->query( "INSERT INTO $q.templates (name, slug, content) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET content = EXCLUDED.content",
+            $name, lc( $name =~ s/\W+/-/gr ), $content );
+        is $db->query( "SELECT content FROM $q.templates WHERE name = ?", $name )->array->[0], $content, "$schema holds a row $name";
+    }
 }
 
-subtest 'refusal from a stored row is a clean 403' => sub {
-    store_row( 'registry', 'probe/declares', "% page_requires('operator');\nSTORED-ROW-BODY\n" );
-    my $before = length $log;
+# Runs $code with these template files, { name => text }, ahead of the shipped ones.
+sub with_files ( $files, $code ) {
+    my $folder = Mojo::File::tempdir;
+    $folder->child("$_.html.ep")->tap( sub { $_->dirname->make_path } )->spew( $files->{$_}, 'UTF-8' ) for keys %$files;
+    my @renderers = map { $_->app->renderer } $as_admin, $as_anon, $as_alex;
 
-    $as_alex->get_ok('/page-probe/probe/declares')->status_is(200)->content_like( qr/STORED-ROW-BODY/,
-        'the operator is served the stored row' );
+    # A renderer keeps the names it found and each page it compiled.
+    my sub look_again () { $_->cache( Mojo::Cache->new )->warmup for @renderers }
+    unshift $_->paths->@*, "$folder" for @renderers;
+    look_again();
+    $code->();
+    shift $_->paths->@* for @renderers;
+    look_again();
+}
 
-    my $tx = $as_anon->ua->get('/page-probe/probe/declares');
-    is $tx->res->code, 403, 'page_requires from a stored row refuses with 403';
-    like $tx->res->body, qr/data-refusal/, 'the refusal page, not an empty body';
-    unlike $tx->res->body, qr/STORED-ROW-BODY/, 'none of the stored row';
-    unlike substr( $log, $before ), qr/already been rendered/, 'no render within a render';
+subtest 'refusal from a page itself is a clean 403' => sub {
+    store_row( 'probe/declares', "STORED-ROW-BODY\n" );
+    with_files( { 'probe/declares' => "% page_requires('operator');\nFILE-BODY\n" }, sub {
+        my $before = length $log;
+
+        $as_alex->get_ok('/page-probe/probe/declares')->status_is(200)->content_is( "FILE-BODY\n", 'the operator is served the file, and nothing of the row' );
+
+        my $tx = $as_anon->ua->get('/page-probe/probe/declares');
+        is $tx->res->code, 403, 'page_requires in a page that is not listed refuses with 403';
+        like $tx->res->body, qr/data-refusal/, 'the refusal page, not an empty body';
+        unlike $tx->res->body, qr/FILE-BODY|STORED-ROW-BODY/, 'none of the page, nor of the row';
+        unlike substr( $log, $before ), qr/already been rendered/, 'no render within a render';
+    } );
 };
 
-subtest 'shadowing row without the declaration is refused' => sub {
-    # A tenant schema's copy of a platform page, its declaration removed.
-    my $file = Mojo::File->new('templates/tenant-signup/index.html.ep')->slurp('UTF-8');
-    ( my $bare = $file ) =~ s/^% page_requires.*\n//m;
-    unlike $bare, qr/page_requires/, 'the row carries no declaration';
-    store_row( $slug, 'tenant-signup/index', "SHADOW-TENANT-ROW\n$bare" );
-    my $tx = $as_admin->ua->get( '/page-probe/tenant-signup/index' => $host );
-    is $tx->res->code, 403, 'a tenant schema row is refused through the code list';
-    unlike $tx->res->body, qr/SHADOW-TENANT-ROW/, 'none of the row';
+subtest 'a page without the declaration is refused, and a row that shadows it is ignored' => sub {
+    my %page = (
+        'tenant-signup/index'                        => [ $as_admin, $host, $as_anon, '/tenant-signup' ],
+        'platform-fee-refund-exception/find-payment' => [ $as_anon, {}, $as_alex, '/platform-fee-refund-exception' ],
+    );
+    for my $name ( sort keys %page ) {
+        my ( $refused, $at, $admitted, $path ) = $page{$name}->@*;
+        ( my $bare = Mojo::File->new("templates/$name.html.ep")->slurp('UTF-8') ) =~ s/^% page_requires.*\n//m;
+        unlike $bare, qr/page_requires/, "$name: its declaration is removed";
 
-    # Registry's own row of an operator page, its declaration removed.
-    my $pfre = Mojo::File->new('templates/platform-fee-refund-exception/find-payment.html.ep')->slurp('UTF-8');
-    ( my $bare_pfre = $pfre ) =~ s/^% page_requires.*\n//m;
-    store_row( 'registry', 'platform-fee-refund-exception/find-payment', "SHADOW-REGISTRY-ROW\n$bare_pfre" );
-    $tx = $as_anon->ua->get('/page-probe/platform-fee-refund-exception/find-payment');
-    is $tx->res->code, 403, 'a registry row is refused through the code list';
-    unlike $tx->res->body, qr/SHADOW-REGISTRY-ROW/, 'none of the row';
+        store_row( $name, "SHADOW-ROW\n$bare" );
+        my $tx = $refused->ua->get( "/page-probe/$name" => $at );
+        is $tx->res->code, 403, "$name: with such a row, 403";
+        unlike $tx->res->body, qr/SHADOW-ROW/, "$name: none of the row";
+        $admitted->get_ok($path)->status_is(200)->element_exists('form')->content_unlike( qr/SHADOW-ROW/, "$name: whoever may see the page sees the file" );
+
+        with_files( { $name => "SHADOW-FILE\n$bare" }, sub {
+            my $tx = $refused->ua->get( "/page-probe/$name" => $at );
+            is $tx->res->code, 403, "$name: a file without the declaration is refused through the code list";
+            unlike $tx->res->body, qr/SHADOW-FILE/, "$name: none of the file";
+            $admitted->get_ok($path)->status_is(200)->content_like( qr/SHADOW-FILE/, "$name: the file was there to be shown" );
+        } );
+    }
 };
 
 subtest 'only the refusal class becomes 403' => sub {

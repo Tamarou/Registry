@@ -22,23 +22,18 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 $ENV{DB_URL} = $test_db->uri;
 
-# sql/test-schema.sql seeds tenant-storefront/program-listing with the PLATFORM
-# marketing page -- the production hack (registry's copy of a tenant template,
-# hand-edited on 2026-05-31) baked into the fixture. import_from_file is
-# insert-only, so importing the real file cannot displace it, and provisioning
-# would then copy the platform's page into the tenant. Drop it so the file wins.
-# t/controller/tenant-storefront.t carries the same workaround for the same
-# reason; #352 makes import reconcile and removes the need for both.
-$dao->db->query(
-    q{DELETE FROM templates WHERE name = 'tenant-storefront/program-listing'} );
+# sql/test-schema.sql seeds a stored tenant-storefront/program-listing with the
+# PLATFORM marketing page -- the production hack (registry's copy of a tenant
+# template, hand-edited on 2026-05-31) baked into the fixture. It stays here:
+# pages come from files, so neither the apex nor a tenant shows it.
+like $dao->db->query( 'SELECT content FROM templates WHERE name = ?', 'tenant-storefront/program-listing' )->array->[0],
+    qr/Your art deserves a real business/, "the stored template of a tenant's storefront is the platform's page";
 
 my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each;
 for my $file (@files) {
     next if Load($file->slurp)->{draft};
     Workflow->from_yaml( $dao, $file->slurp );
 }
-Registry::DAO::Template->import_from_file( $dao, $_ )
-  for Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)->each;
 
 my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper( dao => sub { $dao } );
@@ -55,10 +50,12 @@ subtest 'the platform has a storefront workflow of its own' => sub {
     my $step = $wf->first_step( $dao->db );
     ok $step, 'it has a first step' or return;
 
-    my $template = $step->template( $dao->db );
-    ok $template, 'the step has a template' or return;
-    is $template->name, 'registry-storefront/landing',
-        'and it is the platform landing page, not the tenant catalog';
+    # A step's page is the file of its workflow's slug and its own.
+    my $page = join '/', $wf->slug, $step->slug;
+    is $page, 'registry-storefront/landing',
+        'and its page is the platform landing page, not the tenant catalog';
+    ok $t->app->renderer->template_path( { template => $page, format => 'html', handler => 'ep' } ),
+        'which is shipped';
 };
 
 subtest 'the root route picks the storefront that belongs to the requester' => sub {

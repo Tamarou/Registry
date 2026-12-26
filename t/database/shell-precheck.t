@@ -10,7 +10,6 @@ use Test::Registry::UtilityClasses qw( utility_classes );
 use Mojo::File qw( tempfile );
 use Mojo::Pg;
 use POSIX ();
-use Registry::DAO::Template;
 use experimental 'signatures';
 
 my $CHANGE = 'shell-precheck';
@@ -22,7 +21,7 @@ my $db = Mojo::Pg->new( $pg->uri )->db;
 
 # Registry's templates as the old layouts have them: most name a layout the shell
 # removes and some use section 13's utility classes. Unedited copies of these are
-# what refresh_tenant_copies moves onto the shell, so they are no edit.
+# what the refresh of the time moves onto the shell, so they are no edit.
 my %TEMPLATE = (
     'admin-dashboard/dashboard-overview' => <<~'EP',
         % layout 'dashboard';
@@ -50,6 +49,18 @@ my %TEMPLATE = (
 );
 
 my @TENANTS = qw( sp_north sp_south sp_east );
+
+# What followed each import of registry's templates when this change was deployed: a tenant's
+# copy that still holds what its stamp names takes registry's content, and its stamp.
+sub refresh_tenant_copies () {
+    my $sha = sub ($col) {"encode(sha256(convert_to($col, 'UTF8')), 'hex')"};
+    $db->query( qq{
+        UPDATE "$_".templates t
+           SET content = r.content, metadata = t.metadata || jsonb_build_object('imported_sha256', ${\ $sha->('r.content') })
+          FROM registry.templates r
+         WHERE r.name = t.name AND r.content <> t.content AND t.metadata->>'imported_sha256' = ${\ $sha->('t.content') }
+    } ) for @TENANTS;
+}
 
 sub tenant ($slug) {
     $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES (?, ?)}, "Tenant $slug", $slug );
@@ -234,7 +245,7 @@ subtest 'an unstamped copy identical to registry\'s is stamped, so the refresh m
     for my $name ( 'admin-dashboard/dashboard-overview', 'teacher/attendance', 'messages/index' ) {
         $db->query( q{UPDATE registry.templates SET content = ? WHERE name = ?}, qq{% layout 'app';\n<h1>$name</h1>\n}, $name );
     }
-    Registry::DAO::Template->refresh_tenant_copies($db);
+    refresh_tenant_copies();
     for my $row ( sort keys %copy ) {
         my ( $schema, $name ) = split /\./, $row, 2;
         is $db->query( qq{SELECT content FROM "$schema".templates WHERE name = ?}, $name )->array->[0], qq{% layout 'app';\n<h1>$name</h1>\n},

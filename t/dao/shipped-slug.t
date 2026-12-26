@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: A slug Registry ships a page, a template file or a row for is taken, so no tenant may make a workflow under it.
+# ABOUTME: A slug Registry ships a page, a template file or a workflow for is taken, so no tenant may make a workflow under it.
 # ABOUTME: The files count without any row, because a converted page never gets one, and from whatever directory is asked.
 use 5.42.0;
 use warnings;
@@ -32,8 +32,7 @@ $SIG{__WARN__} = sub { $warned++; print STDERR @_ };
 sub taken ( $slug, %where ) { Registry::DAO::Workflow->shipped_slug( $db, $slug, %where ) ? 1 : 0 }
 
 sub rows_for ($slug) {
-    return $db->query( q{SELECT (SELECT count(*) FROM registry.workflows WHERE slug = $1)
-        + (SELECT count(*) FROM registry.templates WHERE starts_with(name, $1 || '/'))}, $slug )->array->[0];
+    return $db->query( 'SELECT count(*) FROM registry.workflows WHERE slug = ?', $slug )->array->[0];
 }
 
 subtest 'a slug with a page and no row' => sub {
@@ -58,11 +57,11 @@ subtest 'a slug with a template file and no row' => sub {
 };
 
 subtest 'a slug with a row and no file' => sub {
-    is taken($_), 0, "$_ is free before it has a row" for qw( only-a-workflow only-a-template );
+    is taken('only-a-workflow'), 0, 'free before it has a row';
     $db->insert( 'registry.workflows', { slug => 'only-a-workflow', name => 'Only a workflow', description => '' } );
     $db->insert( 'registry.templates', { name => 'only-a-template/index', slug => 'only-a-template-index', content => '' } );
-    is taken('only-a-workflow'), 1, 'a row in registry.workflows';
-    is taken('only-a-template'), 1, 'a row in registry.templates';
+    is taken('only-a-workflow'), 1, 'a row in registry.workflows takes it';
+    is taken('only-a-template'), 0, 'a row in registry.templates takes nothing';
 };
 
 my $admin = Test::Registry::Fixtures::create_user( $dao,

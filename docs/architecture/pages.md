@@ -1204,9 +1204,9 @@ A field cannot have a name that the workflow controller keeps for itself. See
 
 Controllers call `render( template => $name )` as before.
 `Registry::Controller::render` asks `page_for` first. If there is a page, the
-`page` handler shows it, and an `.ep` file or a stored `templates` row of that
-name is not used. The exception is a caller that names another handler for a file.
-If there is no page, all is as it was.
+`page` handler shows it, and an `.ep` file of that name is not used. The exception
+is a caller that names another handler. If there is no page, the `.ep` file is
+shown.
 
 `Registry::PageHtml` writes the HTML from the page's tree. Every word that was
 typed, and every value, is escaped.
@@ -1460,41 +1460,36 @@ To convert an old one:
      `file-input` needs that work first.
    - List what the format cannot write, such as a table, or an attribute like
      `autocomplete`. Each such part becomes a platform web component, or goes.
-2. **Look for stored rows in production.** A tenant's copy may have been edited,
-   and it is not shown once the page is converted. The log of the last deploy
-   names each edited row in a line that starts with `edited template:`. Look
-   before you convert, because the import does not report a converted page. Carry
-   an edit over by hand, or stop.
-3. **Take pictures of the old page,** narrow and wide, light and dark, and with an
+2. **Take pictures of the old page,** narrow and wide, light and dark, and with an
    error.
-4. **Find who uses it.** Search the code and the tests for its name. Look for an
+3. **Find who uses it.** Search the code and the tests for its name. Look for an
    `include` of the page, a link to an `id` on it, and scripts and tests that look
    for its markup. Some tests use a page only as an example of an `.ep` page: give
    them another one. An id in a converted form is the form's id, a dot and the
    field's id: `location.name`.
-5. **Prepare the step.**
+4. **Prepare the step.**
    - `prepare_template_data` returns the present answer of every field in the
      contract, also of those the page leaves out.
    - Where the step refuses, it returns `field_errors` beside `errors`.
    - Compare the names of its fields with [those a field cannot
      have](#names-that-a-field-cannot-have). A name with brackets needs a platform
      web component or a new name.
-6. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It
+5. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It
    passes `action`, and `step_data` if the contract needs it. Only the workflow
    controller answers a refused form with what was typed, so another one needs
    that written.
-7. **Write the page** in `themes/1/pages/<workflow>/<step>.md`.
-8. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a
+6. **Write the page** in `themes/1/pages/<workflow>/<step>.md`.
+7. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a
    contract, or a contract without a page, stops the application from starting.
-9. **Delete the `.ep` file.** The stored rows stay, and are never shown.
-10. **Change the two lists.** In `t/unit/page-list.t`, take the name out of
-    `@NOT_YET` and lower `$MOST_LEFT` by one. In `t/unit/no-utility-classes.t`,
-    take the file out of `@MOVED`.
-11. **Test it.** Through the application, try: a new record and an old one, a
+8. **Delete the `.ep` file.**
+9. **Change the two lists.** In `t/unit/page-list.t`, take the name out of
+   `@NOT_YET` and lower `$MOST_LEFT` by one. In `t/unit/no-utility-classes.t`,
+   take the file out of `@MOVED`.
+10. **Test it.** Through the application, try: a new record and an old one, a
     refused form, a field that the page leaves out, a field that is cleared, a
     form with no note, and people who may not see the page. Then run `t/unit`,
-    `t/security` and the tests from step 4.
-12. **Compare it with the pictures,** and list every change that a person can see
+    `t/security` and the tests from step 3.
+11. **Compare it with the pictures,** and list every change that a person can see
     in the pull request.
 
 ### How blocks are read

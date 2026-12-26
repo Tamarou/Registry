@@ -10,7 +10,6 @@ use Test::More;
 use Mojo::Home;
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Entitlement;
-use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::WorkflowDivergence;
 use Test::Registry::DB;
@@ -21,8 +20,6 @@ my $dao     = $test_db->db;
 my $db      = $dao->db;
 
 import_all_workflows($dao);
-Registry::DAO::Template->import_from_file( $dao, $_ )
-  for Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)->each;
 
 # Signup's checkout step makes no Stripe call on Solo's $0 base.
 local $ENV{STRIPE_PUBLISHABLE_KEY};

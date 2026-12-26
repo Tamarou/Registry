@@ -218,7 +218,6 @@ my @MOVED = (
       templates/session-setup/refund-policy.html.ep
       templates/session-setup/sessions.html.ep
       templates/session-setup/use-policy.html.ep
-      templates/template-editor/editor.html.ep
       templates/tenant-signup/_landing.html.ep
       templates/tenant-signup/complete.html.ep
       templates/tenant-signup/index.html.ep

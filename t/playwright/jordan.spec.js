@@ -180,23 +180,7 @@ test.describe('Jordan: running the business day', () => {
     await captureScreens(registryPage, 'admin-dashboard/publish-refused-stripe-connect', testInfo);
   });
 
-  // His home's menu lists the template editor under Site. Following the
-  // entry, not typing the address, is what proves the page can be reached.
-  test('he reaches the template editor by following his menu', { tag: ['@journey:template-editor'] }, async ({ registryPage, testDB }, testInfo) => {
-    await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
-
-    const link = (await openMenu(registryPage, 'Site')).getByRole('link', { name: 'Templates', exact: true });
-    await expect(link, 'his menu offers the template editor').toBeVisible();
-    await link.click();
-    await registryPage.waitForLoadState('networkidle');
-
-    await expect(registryPage).toHaveURL(/\/template-editor$/);
-    await expect(registryPage.locator('h1'), 'and it opens').toHaveText('Template Editor');
-    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
-    await captureScreens(registryPage, 'template-editor/templates-list', testInfo);
-  });
-
-  // The workflow builder sits beside the templates in his home's Settings panel; no menu lists it.
+  // The workflow builder is in his home's Settings panel; no menu lists it.
   test('he reaches workflow-creation by following links from his home', { tag: ['@journey:workflow-creation'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, loginToken(testDB, tenant.slug, data.admin_id));
 

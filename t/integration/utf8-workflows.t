@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Test UTF-8 handling in Registry workflow system
-# ABOUTME: Ensures proper encoding in workflows, templates, and database storage
+# ABOUTME: Ensures proper encoding in workflows and database storage
 
 use 5.42.0;
 use utf8;
@@ -19,55 +19,6 @@ my $dao = $test_db->db;
 # Initialize test app with the test database
 $ENV{DB_URL} = $test_db->uri;
 my $t = Test::Mojo->new('Registry');
-
-# UTF-8 test strings
-my @test_strings = (
-    'Café français',
-    'Größe über älteren',
-    'Niño español',
-    '日本語テスト',
-    '中文测试',
-    'Тест кириллица',
-    'مرحبا بالعالم',
-    'שלום עולם',
-    '😀🎉🌟',
-);
-
-subtest 'Template storage and retrieval with UTF-8' => sub {
-    # Create template with UTF-8 content
-    my $template_content = <<'TEMPLATE';
-% layout 'workflow';
-% title 'UTF-8 Test - テスト';
-<h2>International Content - 国際コンテンツ</h2>
-<p>French: Café français</p>
-<p>German: Größe über älteren</p>
-<p>Spanish: Niño español</p>
-<p>Japanese: 日本語テスト</p>
-<p>Chinese: 中文测试</p>
-<p>Russian: Тест кириллица</p>
-<p>Arabic: مرحبا بالعالم</p>
-<p>Hebrew: שלום עולם</p>
-<p>Emoji: 😀🎉🌟</p>
-TEMPLATE
-
-    my $template = $dao->create('Registry::DAO::Template' => {
-        name    => 'test-utf8/display',
-        slug    => 'test-utf8-display',
-        content => $template_content,
-    });
-
-    ok($template, 'Template created');
-    is($template->name, 'test-utf8/display', 'Template name correct');
-
-    # Retrieve template and check content
-    my ($retrieved) = $dao->find('Registry::DAO::Template' => { id => $template->id });
-    ok($retrieved, 'Template retrieved');
-
-    # Check that UTF-8 content is preserved
-    for my $test_string (@test_strings) {
-        like($retrieved->content, qr/\Q$test_string\E/, "Template content contains: $test_string");
-    }
-};
 
 subtest 'Workflow with UTF-8 data' => sub {
     # Create workflow with UTF-8 name and description

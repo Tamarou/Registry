@@ -7,11 +7,10 @@ use Registry::DAO;
 # Create database and deploy schema
 my $db = Test::Registry::DB->new();
 
-# Import workflows and templates immediately
+# Import workflows immediately
 my $dao = $db->db();
 eval {
     $dao->import_workflows(['workflows/tenant-signup.yml']);
-    $dao->import_templates(['registry']);
 };
 
 # Print just the URL
