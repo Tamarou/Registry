@@ -1255,7 +1255,8 @@ Controllers call `render( template => $name )` as before.
 `Registry::Controller::render` asks `page_for` first. If there is a page, the
 `page` handler shows it, and an `.ep` file of that name is not used. The exception
 is a caller that names another handler. If there is no page, the `.ep` file is
-shown.
+shown. A route whose action is only a callback, as some tests add, has no
+`Registry::Controller`: it must give `handler => 'page'` itself.
 
 `Registry::PageHtml` writes the HTML from the page's tree. Every word that was
 typed, and every value, is escaped.
@@ -1424,8 +1425,8 @@ Registry::DAO::ThemePage->save( $db, {
 | `unknown_record` | An option names a location or a program type that the tenant does not have. This is looked for only when the page has no other mistake |
 
 **`save` dies** when it is called wrongly: a key is missing, is a reference or is
-one it does not know; there is no version `base_version`; or `saved_by` is not a
-uuid.
+one it does not know; there is no version `base_version`; or a page without
+mistakes has a `saved_by` that is not a uuid.
 
 **What `save` does not do:**
 
@@ -1566,7 +1567,9 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
 
 Add the class to `components` in `lib/Registry/Theme/V1.pm`. Then name the
 platform web component in the contract of each page that may use it, or in
-`general` if every page may.
+`general` if every page may. Last, add its row to the table under
+[The ones there are](#the-ones-there-are): `t/page-format/examples.t` compares that
+with the code.
 
 | Method | Returns |
 |---|---|
@@ -1705,9 +1708,14 @@ To convert an old one:
    the old page had an element with the class `landing-page` around it, leave that
    out and set `frame => 'full'`, which writes it.
 8. **Delete the `.ep` file.**
-9. **Change the two lists.** In `t/unit/page-list.t`, take the name out of
-   `@NOT_YET` and lower `$MOST_LEFT` by one. In `t/unit/no-utility-classes.t`,
-   take the file out of `@MOVED`.
+9. **Change the lists and the themes of tests.**
+   - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
+     by one. In `t/unit/no-utility-classes.t`, take the file out of `@MOVED`.
+   - Some tests run the application with a theme of their own: the one in
+     `t/fixtures/themes`, or one that `Test::Registry::MadeTheme` makes. That theme
+     does not have your page, and the `.ep` file is gone, so a journey that reaches
+     the page fails, as one in `t/controller/pages.t` may. Add the page and a
+     contract to that theme. `t/unit/theme.t` lists the pages of `t/fixtures/themes`.
 10. **Test it.** Through the application, try: a new record and an old one, a
     refused form, a field that the page leaves out, a field that is cleared, a
     form with no note, and people who may not see the page. Then run `t/unit`,
