@@ -1,12 +1,12 @@
-# ABOUTME: Checks the page-authority code list against the shipped templates and every stored copy of them.
-# ABOUTME: declaration_problems names each template that lacks its guard's declaration, in a file or a schema's row.
+# ABOUTME: Checks the page-authority code list against the shipped templates.
+# ABOUTME: declaration_problems names each template that lacks its guard's declaration, and each entry that names no template.
 use 5.42.0;
 
 package Test::Registry::PageAuthority;
 
 use Exporter 'import';
 use Mojo::File;
-use Registry::DAO::Tenant;
+use Registry::Guard;
 
 our @EXPORT_OK = qw( declaration_problems declared_guard );
 
@@ -19,18 +19,15 @@ sub declared_guard ($text) {
 }
 
 # Every problem with the code list $list (template name => guard name), read against the files under
-# $root and the `templates` rows of registry and every tenant schema in $db:
+# $root:
 #   - a listed name with no file (a stale entry), or a guard with no predicate;
-#   - a file, or any stored row of that name, whose declaration is missing or names another guard;
+#   - a file of that name whose declaration is missing or names another guard;
 #   - a file that declares a guard the list does not name it under.
-# Returns a list of strings; empty when the list and every copy agree.
-sub declaration_problems ( $db, $list, %opt ) {
+# Returns a list of strings; empty when the list and the files agree.
+sub declaration_problems ( $list, %opt ) {
     my $root  = Mojo::File->new( $opt{root} // 'templates' );
     my $guard = $opt{guards} // \%Registry::Guard::GUARD;
     my @problems;
-
-    my @schemas = ( 'registry', map { $_->{slug} } grep { $_->{present} }
-        Registry::DAO::Tenant->slugs_with_schema_presence($db) );
 
     for my $name ( sort keys %$list ) {
         my $want = $list->{$name};
@@ -43,16 +40,6 @@ sub declaration_problems ( $db, $list, %opt ) {
         my $got = declared_guard( $file->slurp('UTF-8') );
         push @problems, "$name: the file declares @{[ $got // 'nothing' ]}, not $want"
             unless ( $got // '' ) eq $want;
-
-        for my $schema (@schemas) {
-            my $q = $db->dbh->quote_identifier($schema);
-            next unless $db->query( 'SELECT to_regclass(?)', "$q.templates" )->array->[0];
-            for my $row ( $db->query( "SELECT content FROM $q.templates WHERE name = ?", $name )->hashes->each ) {
-                my $stored = declared_guard( $row->{content} );
-                push @problems, "$name: the $schema row declares @{[ $stored // 'nothing' ]}, not $want"
-                    unless ( $stored // '' ) eq $want;
-            }
-        }
     }
 
     for my $file ( $root->list_tree->grep(qr/\.html\.ep\z/)->each ) {

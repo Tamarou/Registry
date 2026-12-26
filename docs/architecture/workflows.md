@@ -48,9 +48,9 @@ steps:
     class: Registry::DAO::WorkflowSteps::RegistrationComplete
 ```
 
-A step has no `template:` key. Its page is the template named
-`<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
-`template import` links the step to its template row by that name.
+A step has no `template:` key. Its page is the file named
+`<workflow-slug>/<step-slug>`: `themes/<version>/pages/<workflow-slug>/<step-slug>.md`
+or `templates/<workflow-slug>/<step-slug>.html.ep`. See [Templates](templates.md).
 
 A step may carry `metadata`, a mapping that home resolution and background
 workflows read. It is stored in the step's `jsonb` column with its YAML types
@@ -164,8 +164,8 @@ the tenant's answers 403 from its `landing_data` (a `Registry::Refusal`, with no
 data) even when the gate admits the slug, and its template declares the same
 guard on its first line, `% page_requires('<guard>')`, which throws the refusal
 for `around_action` to render as 403 before any of the page renders. The
-renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
-the declaration is still refused. The step classes behind those pages
+renderer asks `%PAGE_AUTHORITY` too, so a page that loses its declaration is
+still refused. The step classes behind those pages
 (`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
 refuse in a schema that is not the platform's before they read anything.
 
@@ -356,19 +356,7 @@ Templates define how workflow steps are presented to users. They are HTML templa
 - Present relevant information to users
 - Handle user interactions
 
-The database stores templates with the following structure:
-
-```sql
-CREATE TABLE IF NOT EXISTS templates (
-    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-    name text UNIQUE NOT NULL,
-    slug text UNIQUE NOT NULL,
-    content text NOT NULL,
-    metadata jsonb NULL,
-    notes text NULL,
-    created_at timestamp with time zone DEFAULT now()
-);
-```
+They are files, found by name. See [Templates](templates.md).
 
 ### Validations
 

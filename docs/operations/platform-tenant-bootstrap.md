@@ -246,43 +246,10 @@ exception (see section 6).
 
 1. `sqitch deploy`
 2. `./registry workflow import registry`
-3. `./registry template import registry`
-4. `./registry platform bootstrap`
+3. `./registry platform bootstrap`
 
-Steps 1 to 3 stop the boot in any mode. Step 4 stops it only in production. The
+Steps 1 and 2 stop the boot in any mode. Step 3 stops it only in production. The
 worker service runs none of them.
-
-Step 3 also refreshes each tenant's copies of registry's templates, but only a
-copy whose import stamp matches its content. An unstamped copy is left alone,
-and a deploy NOTICE (`homes-precheck-remedy`, for the home templates) names it
-with the command that stamps it:
-`./registry template import <tenant> <name>...` imports only the named
-templates into that tenant. Do not run a bare `./registry template import
-<tenant>` for this: it imports every file and overwrites each of the tenant's
-unstamped copies that differs from its file, edits included.
-
-Step 3 then prints one `edited template:` line for each stored row that a
-deploy will not update, in `registry` or in a tenant. The row was edited, has
-no import stamp, or has no template file any more:
-
-```
-edited template: example_tenant location-management/list-or-create
-edited template: example_tenant tenant-signup/users (has an inline script)
-edited template: example_tenant old-workflow/old-step (no template file)
-```
-
-No such line means every stored row is up to date. A line can end with either
-mark, or both:
-
-- `(has an inline script)`: the row's text holds a script, an event attribute
-  such as `onclick`, or something else that the page policy stops. That part of
-  the page does not work now, and the page shows no error. Carry the row over by
-  hand at once: put the
-  template file's current text in the row, with the tenant's own changes made
-  again and no inline script.
-- `(no template file)`: `templates/` no longer has a file of that name, so
-  nothing will ever update the row. Confirm that nothing renders it (no
-  workflow step or page names it), then leave it or delete it.
 
 The boot log shows the outcome:
 

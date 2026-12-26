@@ -214,8 +214,8 @@ order. The gate asks the questions in this order, and the first "no" decides.
 A landing page (`<slug>/index`) renders with no run, from its first step's
 `landing_data`, which is told who is asking. A page whose authority is not the
 tenant's answers **403** from its `landing_data` even when the gate admits the
-slug, and its template's declaration refuses it again as it renders, from the
-file or from any stored row, with none of the page.
+slug, and its template's declaration refuses it again as it renders, with none
+of the page.
 
 Two more cases:
 
@@ -287,7 +287,7 @@ Each line names the field and both values:
 | `- error: …` | That tenant's schema is missing or unreadable; the other tenants are still compared |
 
 The report expects a tenant to lack `tenant-signup` and `registry-storefront`,
-and does not list that. It does not look at stored templates, which no page uses.
+and does not list that.
 
 "Missing from the tenant" is measured against all of `registry`'s workflows,
 not against what the tenant holds a run right to.

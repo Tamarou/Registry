@@ -20,10 +20,6 @@ for my $file (@files) {
     Workflow->from_yaml( $dao, $file->slurp );
 }
 
-Registry::DAO::Template->import_from_file( $dao, $_ )
-  for Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)
-  ->each;
-
 {
     # create a new tenant
     my ($workflow) = $dao->find( Workflow => { slug => 'tenant-signup' } );
@@ -106,6 +102,4 @@ Registry::DAO::Template->import_from_file( $dao, $_ )
 
     is $dao2->db->query('SELECT count(*) > 0 FROM workflows')->array->[0], 1,
       'It has its workflows';
-    is $dao2->db->query('SELECT count(*) FROM templates')->array->[0], 0,
-      'and no stored template';
 }

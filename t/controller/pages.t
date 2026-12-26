@@ -21,7 +21,6 @@ use Test::Registry::Mojo;
 use Registry::Controller;
 use Registry::DAO::Location;
 use Registry::DAO::ProgramType;
-use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
@@ -68,8 +67,7 @@ $t->ua->max_redirects(5);
 
 # A controller of Registry's own kind, for what a plain route's does not go through.
 class Test::PageProbe::Probe :isa(Registry::Controller) {
-    our $STORED;
-    method stored  { $self->render( template => $STORED, action => '/sent' ) }
+    method plain   { $self->render( template => 'probe/plain', action => '/sent' ) }
     method by_name { $self->render( template => $self->param('name') ) }
 }
 
@@ -85,7 +83,7 @@ my %stash;    # what else the next page is rendered with
         $c->session( user_id => $c->stash('id') );
         $c->render( text => 'signed in' );
     } );
-    $routes->get('/stored-probe')->to( namespace => 'Test::PageProbe', controller => 'probe', action => 'stored' );
+    $routes->get('/plain-probe')->to( namespace => 'Test::PageProbe', controller => 'probe', action => 'plain' );
     $routes->get('/named-probe/*name')->to( namespace => 'Test::PageProbe', controller => 'probe', action => 'by_name' );
 
     # Ahead of the /:workflow catch-alls.
@@ -268,17 +266,13 @@ subtest 'the workflow shows the page' => sub {
 
 subtest 'a stored row is not shown' => sub {
     my $content = "<%= die 'ran' %>\n% die 'ran';\nSTORED\n";
-    my ( %row, %was );
+    my %was;
     for my $name (qw( location-management/location-details probe/plain probe-note components/probe-note made/other )) {
-        my %of = ( content => $name eq 'made/other' ? 'STORED' : $content );
-
-        # A migration stores the first.
-        my $was = $dao->find( Template => { name => $name } );
-        $was{$name} = $was->content if $was;
-        $dao->create( Template => { name => $name, slug => $name =~ s/\W/-/gr, %of } ) if !$was;
-        $db->update( 'templates', \%of, { name => $name } );
-        $row{$name} = $dao->find( Template => { name => $name } );
-        like $row{$name}->content, qr/STORED/, "there is a row of the name $name";
+        my $was = $db->select( 'templates', 'content', { name => $name } )->array;
+        $was{$name} = $was->[0] if $was;
+        $db->query( 'INSERT INTO templates (name, slug, content) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET content = EXCLUDED.content',
+            $name, $name =~ s/\W/-/gr, $name eq 'made/other' ? 'STORED' : $content );
+        like $db->select( 'templates', 'content', { name => $name } )->array->[0], qr/STORED/, "there is a row of the name $name";
     }
     $app->renderer->warmup;
 
@@ -294,13 +288,7 @@ subtest 'a stored row is not shown' => sub {
     $t->get_ok('/location-management')->status_is(200);
     $t->post_ok( form_of('list-or-create') => form => { action => 'new' } )->status_is(200)->text_is( h1 => 'New Location', 'the page of a workflow' );
     is page_ok('probe/full')->at('probe-note h2')->text, 'A note for you', 'a component';
-    $Test::PageProbe::Probe::STORED = 'probe/plain';
-    $t->get_ok('/stored-probe')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a page asked for by name' )->content_unlike(qr/STORED/);
-
-    for my $name (qw( probe/plain made/other )) {
-        $Test::PageProbe::Probe::STORED = $row{$name};
-        not_found_ok( '/stored-probe', "the row $name, handed to render" );
-    }
+    $t->get_ok('/plain-probe')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a page asked for by name' )->content_unlike(qr/STORED/);
 
     $db->update( 'templates', { content => $was{$_} }, { name => $_ } ) for keys %was;
 };

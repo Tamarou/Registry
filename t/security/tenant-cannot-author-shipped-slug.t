@@ -13,7 +13,6 @@ use Test::Registry::Helpers qw( import_all_workflows );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO;
 use Registry::DAO::Tenant;
-use Registry::DAO::Template;
 use Registry::DAO::Workflow;
 use Registry::Utility::WorkflowProcessor;
 
@@ -58,10 +57,9 @@ subtest 'a shipped workflow the tenant already holds' => sub {
 };
 
 subtest 'a slug with shipped templates and no workflow' => sub {
-    Registry::DAO::Template->create( $db, { name => 'retired-flow/index', slug => 'retired-flow-index', content => 'SHIPPED' } );
-    ok author( $tdao, 'retired-flow' )->{errors}, 'refused: its shipped page would render';
-    # An underscore is a LIKE wildcard, and must not match the hyphen here.
-    ok !author( $tdao, 'retired_flow' )->{errors}, 'a slug that only resembles it is free';
+    is $db->query(q{SELECT count(*) FROM registry.workflows WHERE slug = 'parent_dashboard'})->array->[0], 0, 'no workflow has the slug parent_dashboard';
+    ok author( $tdao, 'parent_dashboard' )->{errors}, 'refused: its shipped pages would render';
+    ok !author( $tdao, 'parent-dashboard' )->{errors}, 'a slug that only resembles it is free';
 };
 
 subtest 'the slugs a tenant may use' => sub {

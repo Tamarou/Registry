@@ -8,10 +8,10 @@ use Test::More;
 use Mojo::Home;
 
 use Test::Registry::DB;
+use Test::Registry::Helpers qw( link_stored_templates );
 use Test::Registry::Offers qw( offer_terms );
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
-use Registry::DAO::Template;
 use Registry::DAO::Resource;
 use Registry::DAO::Offer;
 use Registry::DAO::Entitlement;
@@ -21,15 +21,10 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 
-# Two platform workflows, with their templates, as `template import` and
-# `workflow import` leave them in registry.
+# Two platform workflows, their steps linked to stored templates, as they are in production.
 my $home = Mojo::Home->new;
-# The workflow goes in first: importing a template links it to the step of its name.
-for my $wf (qw( user-creation program-creation )) {
-    Registry::DAO::Workflow->from_yaml( $dao, $home->child( 'workflows', "$wf.yml" )->slurp );
-    Registry::DAO::Template->import_from_file( $dao, $_ )
-        for $home->child( 'templates', $wf )->list->grep(qr/\.html\.ep$/)->each;
-}
+Registry::DAO::Workflow->from_yaml( $dao, $home->child( 'workflows', "$_.yml" )->slurp ) for qw( user-creation program-creation );
+link_stored_templates($db);
 # And one that carries the public mark rather than roles.
 Registry::DAO::Workflow->from_yaml( $dao, $home->child(qw( workflows tenant-storefront.yaml ))->slurp );
 

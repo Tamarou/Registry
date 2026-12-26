@@ -14,8 +14,6 @@ use Registry::DAO::User;
 use Registry::DAO::Workflow;
 use Mojo::Home;
 use YAML::XS qw(Load);
-use Registry;
-use Registry::Command::template;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -29,20 +27,6 @@ my $db      = $dao->db;
 for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
     next if Load( $file->slurp )->{draft};
     Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
-}
-
-# Templates too, through the command production uses (docker-entrypoint.sh runs
-# `template import` on every deploy): registry's steps are linked to them, and
-# a tenant that copies the steps gets none, which is no fault of its health.
-{
-    local $ENV{DB_URL} = $test_db->uri;
-    my $app = Registry->new;
-    my $out = '';
-    {
-        local *STDOUT;
-        open STDOUT, '>', \$out;
-        Registry::Command::template->new( app => $app )->load('registry');
-    }
 }
 
 # A healthy tenant, provisioned the way provision() does it.
@@ -87,8 +71,7 @@ subtest 'provisioning health is reported per tenant' => sub {
     my $ok = $fleet->{healthy_studio};
     ok $ok->{schema_present}, 'the schema exists';
     ok $ok->{health}{workflows} > 0, 'workflows were imported';
-    is $db->query('SELECT count(*) FROM healthy_studio.templates')->array->[0], 0, 'no template was copied';
-    is_deeply $ok->{problems}, [], 'which is no problem';
+    is_deeply $ok->{problems}, [], 'nothing is a problem';
     ok $ok->{health}{owner_resident},
         'and the owner is resident in the tenant schema, not only in registry';
     ok $ok->{healthy}, 'so the tenant reads as healthy';

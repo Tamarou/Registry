@@ -3,15 +3,14 @@
 use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer keyword_any);
-use Test::More import => [qw(done_testing is ok)];
+use Test::More import => [qw(done_testing is like ok)];
 defer { done_testing };
 
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
-use Registry::DAO::Template;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw(import_all_workflows);
+use Test::Registry::Helpers qw(import_all_workflows link_stored_templates);
 use Test::Registry::SoloVersion qw(accept_solo);
 
 my $t_db = Test::Registry::DB->new;
@@ -21,51 +20,14 @@ my $db = $dao->db;
 
 import_all_workflows($dao);
 
-# Simulate the production state: the tenant-storefront/program-listing DB template
-# exists in the registry schema (with marketing content) and is linked to the
-# program-listing workflow step via template_id.
-#
-# In production, 'registry template import registry' creates this DB template from
-# the disk file and links it to the step via set_template().  The test-schema.sql
-# seeds the template row (marketing content) but not the step link, so we create
-# both here to reproduce the exact production bug path.
-#
-# The marketing template content is the REGISTRY landing page
-# ("Your art deserves a real business") which has CTAs that start 'tenant-signup',
-# NOT 'summer-camp-registration'.  Copied into a tenant, it once took the place of
-# the disk catalog (refs #173 #229).
-
-my $marketing_content = q{<h1>Your art deserves a real business.</h1><a href="/callcc/tenant-signup">Start your own art education business</a>};
-
-# Ensure the marketing template exists in the registry schema
-my $existing_tpl = $dao->find('Registry::DAO::Template' => { name => 'tenant-storefront/program-listing' });
-my $marketing_tpl;
-if ($existing_tpl) {
-    $marketing_tpl = $existing_tpl;
-} else {
-    $marketing_tpl = $dao->create('Registry::DAO::Template' => {
-        name    => 'tenant-storefront/program-listing',
-        slug    => 'tenant-storefront-program-listing',
-        content => $marketing_content,
-        notes   => 'Registry marketing landing page (platform-level)',
-    });
-}
-ok $marketing_tpl, 'registry schema has tenant-storefront/program-listing template';
-
-# Link the template to the program-listing workflow step (simulating 'template import')
-my ($storefront_wf) = $dao->find(Workflow => { slug => 'tenant-storefront' });
-ok $storefront_wf, 'tenant-storefront workflow exists';
-
-my ($listing_step) = $dao->find(WorkflowStep => { slug => 'program-listing' });
+# Registry's program-listing step is linked to a stored template that holds the platform's landing page
+# ("Your art deserves a real business"), as in production. Copied into a tenant, it once took the place of
+# the catalog (refs #173 #229).
+link_stored_templates($db);
+my ($listing_step) = $dao->find( WorkflowStep => { slug => 'program-listing' } );
 ok $listing_step, 'program-listing step exists';
-
-# Link the marketing template to the workflow step
-$listing_step->set_template($dao->db, $marketing_tpl);
-
-# Reload to confirm the link was created
-my ($listing_step_reloaded) = $dao->find(WorkflowStep => { id => $listing_step->id });
-is $listing_step_reloaded->template_id, $marketing_tpl->id,
-    'program-listing step is now linked to the marketing template (production bug precondition)';
+like $db->query( 'SELECT content FROM templates WHERE id = ?', $listing_step->template_id )->array->[0], qr/Your art deserves a real business/,
+    'and is linked to the marketing template';
 
 # Now provision a tenant, and accept Solo, which calls copy_workflow.
 my $admin = Registry::DAO::User->create($db, {

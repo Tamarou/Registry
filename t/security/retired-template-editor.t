@@ -83,11 +83,9 @@ subtest 'nothing brings it back at the next start' => sub {
         'the tenant still holds the run right, which a copy would follow' );
 
     # As docker-entrypoint.sh does, then the server's own start.
-    for my $what (qw( workflow template )) {
-        my ( $out, $err, $exit ) = capture { system $^X, '-Ilib', './registry', $what, 'import', 'registry' };
-        is $exit, 0, "registry $what import registry" or diag $err;
-        like $out, qr/admin-dashboard/, 'which imports what is shipped';
-    }
+    my ( $out, $err, $exit ) = capture { system $^X, '-Ilib', './registry', qw( workflow import registry ) };
+    is $exit, 0, 'registry workflow import registry' or diag $err;
+    like $out, qr/admin-dashboard/, 'which imports what is shipped';
     $audiences->client('platform admin')->app->server( Mojo::Server->new );
     my $reconciled = Registry::DAO::Tenant->reconcile_granted_workflows($db);
     is_deeply $reconciled->{failed}, [], 'and the sweep that runs every few minutes';

@@ -57,8 +57,8 @@ Two rules decide who sees a page, and both are asked before anything renders:
   tenant's own (the platform's screens, tenant signup, the fee-refund
   exception) declares a guard on its template's first line,
   `% page_requires('<guard>')`, and `Registry::Guard::%PAGE_AUTHORITY` names
-  the same guard. The guard holds whatever workflow row or stored template a
-  tenant supplies under that slug. This is step 7 of the 403 checklist.
+  the same guard. The guard holds whatever workflow row a tenant supplies
+  under that slug. This is step 7 of the 403 checklist.
 
 Most pages a tenant admin visits are pages of workflows the tenant already
 holds, so no new run right was needed (ADR 008 amendment). A few screens are
@@ -317,7 +317,7 @@ from panels and links on a home page:
 | `/entitlement-decision` | Admin home, pending requests panel (also in the menu) | admin |
 | `/messages` | Messages panel on the admin home and the family home | admin, staff, parent, student |
 | `/teacher/attendance/:event_id` | Admin home, today's events panel, one link per event | admin, staff |
-| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/template-editor`, `/workflow-creation` | Platform home, Settings | platform admin |
+| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/workflow-creation` | Platform home, Settings | platform admin |
 | `/messages`, `/platform/jobs` (Minion's dashboard), `/platform-fee-refund-exception` | Platform home, More | platform admin; `/platform/jobs` and the fee-refund exception for an operator only |
 
 A link to a workflow shows only when the run gate admits the viewer, and a
@@ -389,41 +389,17 @@ reach wider than the tenant's choice: compose refuses it with 400 and sends
 nothing. The setting is stored in `registry.tenants.message_reach`; `NULL` is
 the default.
 
-## 8. Home templates and the deploy pre-checks (operator)
+## 8. Changing a home's page (operator)
 
-A home's page is a template, and each tenant holds its own copies of
-templates as rows. `registry template import registry` refreshes a tenant's
-copy only when its import stamp matches its content. An unstamped copy (one
-from before stamps, or one edited) keeps its old body.
+A home's page is a file in `templates/`, such as
+`templates/admin-dashboard/dashboard-overview.html.ep`. Every tenant with that
+home is shown the same file. To change it, change the file and deploy.
 
-Three migrations check those copies before a deploy changes what they rely
-on. They write their findings as NOTICEs and stop the deploy with an error
-when a copy was edited:
-
-| Migration | Stops the deploy on | Names in a NOTICE |
-|---|---|---|
-| `homes-precheck` | An edited tenant copy of a home template (`admin-dashboard/…`, `tenant-storefront/…`) | Each home whose metadata the default-home migrations will skip, and each unedited copy no refresh will move |
-| `homes-precheck-remedy` | Nothing | The same unedited copies again, with the remedy that stamps one copy alone |
-| `shell-precheck` | An edited copy that still names a layout the shell removed (`dashboard`, `default`, `teacher`) or a retired helper class | Each unedited copy it stamped itself, so the refresh moves it onto the shell |
-
-To stamp a copy a NOTICE names, import that template alone:
-
-```bash
-carton exec ./registry template import <tenant> <name>...
-```
-
-For example, `registry template import sacp admin-dashboard/dashboard-overview`.
-The names are checked before any row is written. **Do not run a bare
-`registry template import <tenant>` for this:** it imports every file and
-overwrites each of the tenant's unstamped copies that differs from its file,
-edits included.
-
-When a pre-check stops the deploy, either edit the named copy so it no longer
-uses what was removed, or replace it with the shipped file by importing it by
-name, which discards the tenant's edit. Then deploy again. The order of
-commands on each start is in
+What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),
 section 4.
+
+---
 
 ## 9. Setting the brand (tenant admin)
 
@@ -489,7 +465,6 @@ always had. Bookmarks keep working.
 | `/admin/dashboard` | `/admin-dashboard` | The admin and staff home. Its `/admin/dashboard/<panel>` fragment routes stay. |
 | `/admin/people` | `/user-creation` | People is `user-creation`'s landing page. The `POST /admin/people/:id/…` actions stay. |
 | `/admin/billing` | `/offer-publishing` | Payments is `offer-publishing`'s landing page (admin only). `/admin/billing/connect`, `/refresh` and `/return` stay. |
-| `/admin/templates` | `/template-editor` | |
 | `/parent/dashboard` | The viewer's home | The family home is `/`. The `/parent/dashboard/<panel>` fragment routes stay. |
 | `/teacher/` and `/teacher/dashboard` | The viewer's home | The admin home's today's events panel. `/teacher/attendance/:event_id` stays. |
 | `/platform/` | `/platform-tenants` | Platform admin only |

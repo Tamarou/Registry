@@ -13,7 +13,6 @@ use Registry::DAO::PlatformSetting;
 use Registry::DAO::Tenant;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
-use Registry::DAO::Template;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
 use Registry::DAO::WorkflowRun;

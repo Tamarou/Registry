@@ -23,7 +23,6 @@ use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
-use Registry::Command::template;
 use Registry::Command::workflow;
 
 class Registry :isa(Mojolicious) {
@@ -1193,7 +1192,6 @@ class Registry :isa(Mojolicious) {
         $self->hook(
             before_server_start => sub ( $server, @ ) {
                 $self->import_schemas;
-                $self->import_templates;
                 $self->import_workflows(); # Use defaults: schema='registry', files=undef, verbose=0
                 $self->setup_recurring_jobs;
             }
@@ -1839,24 +1837,6 @@ class Registry :isa(Mojolicious) {
             for my $line (split /\n/, $output) {
                 $self->log->debug($line) if $line;
             }
-        }
-    }
-
-    method import_templates () {
-        # Delegate to Registry::Command::template for consistent logic
-        my $template_cmd = Registry::Command::template->new(app => $self);
-
-        # Capture output and log it instead of printing to stdout
-        my $output = '';
-        {
-            local *STDOUT;
-            open STDOUT, '>', \$output;
-            $template_cmd->load('registry');
-        }
-
-        # Log each imported template
-        for my $line (split /\n/, $output) {
-            $self->log->debug($line) if $line;
         }
     }
 
