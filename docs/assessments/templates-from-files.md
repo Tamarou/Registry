@@ -27,3 +27,5 @@ Subject: `docs/superpowers/plans/2026-12-26-templates-from-files.md`. Drafter: t
 | B3 | 1 | residual | the precedent named deletes more than it should | the migration is described itself | answered |
 | B5 | 1 | residual | pull request 2 breaks provisioning | task 3 tests the application without the table | answered |
 | B6 | 1 | residual | the second list is short | extended | answered |
+| B7 | 2 | residual | two tests are red between tasks | moved to task 1 | answered |
+| B8 | 2 | residual | `clone_schema` is named by mistake | removed | answered |
