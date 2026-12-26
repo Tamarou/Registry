@@ -180,7 +180,9 @@ class Registry::DAO::ProgramCatalog {
         }
 
         my $filter_locations = [ sort { $a->{name} cmp $b->{name} } values %locations ];
-        my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
+
+        # Unlike a location's, the name of a type may be another's too.
+        my $filter_program_types = [ sort { $a->{name} cmp $b->{name} || $a->{slug} cmp $b->{slug} }
             map { { slug => $_->slug, name => $_->name } } grep { defined } values %type_of ];
 
         return {

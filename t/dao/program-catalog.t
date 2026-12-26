@@ -143,6 +143,13 @@ subtest 'the catalog gives what the step gives' => sub {
     }
 };
 
+# Ballet's days are 20, 21 and 22 days away.
+subtest 'a session that spans the chosen day' => sub {
+    my $day = days_from_now(21);
+    both_give( $db, 'from its middle day', { date_from => $day }, qw( Chess Drums ) );
+    both_give( $db, 'to its middle day',   { date_to   => $day }, 'Bowls' );
+};
+
 subtest 'odd filters' => sub {
     my @all  = qw( Ballet Bowls Chess Drums );
     my @case = (
@@ -231,6 +238,20 @@ subtest 'what the author chose narrows the choices too' => sub {
         my ( $what, $only, $filters, $expected ) = @$_;
         is_deeply names( $catalog->for_public( $filters, $only ) ), $expected, $what;
     }
+};
+
+subtest 'program types that share a name' => sub {
+    my $db    = tenant('catalog_same_names')->db;
+    my $hall  = location( $db, 'Hall', 'hall' );
+    my @slugs = map {"clay-$_"} 'a' .. 'h';
+    for my $slug ( reverse @slugs ) {
+        program_type( $db, "Name of $slug", $slug );
+        put_on_sale( $db, program( $db, "Pots of $slug", program_type_slug => $slug ), $hall, 10 );
+    }
+    $db->query(q{UPDATE program_types SET name = 'Clay'});
+
+    my $types = Registry::DAO::ProgramCatalog->on_sale($db)->for_public->{filter_program_types};
+    is_deeply [ map { $_->{slug} } @$types ], \@slugs, 'stand in the order of their slugs';
 };
 
 subtest 'a program at two places' => sub {
