@@ -3,7 +3,7 @@ use Object::Pad;
 
 class Registry::DAO::FamilyMember :isa(Registry::DAO::Object) {
     use Carp qw( croak );
-    use Mojo::JSON qw( decode_json encode_json );
+    use Mojo::JSON qw( from_json encode_json );
 
     
     field $id :param :reader;
@@ -20,11 +20,12 @@ class Registry::DAO::FamilyMember :isa(Registry::DAO::Object) {
     sub table { 'family_members' }
     
     ADJUST {
-        # Decode JSON fields if they're strings
+        # Decode JSON fields if they're strings. PostgreSQL gives characters, and
+        # decode_json takes bytes: it dies of an accent or a curly quote.
         for my $field ($medical_info, $emergency_contact) {
             if (defined $field && !ref $field) {
                 try {
-                    $field = decode_json($field);
+                    $field = from_json($field);
                 }
                 catch ($e) {
                     croak "Failed to decode JSON: $e";

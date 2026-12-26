@@ -121,4 +121,14 @@ subtest 'unknown path fragment is 404' => sub {
     }
 };
 
+# A browser keeps answers by address, and shows what it kept when someone goes Back.
+subtest 'a fragment is not kept as the page of its address' => sub {
+    for my $case ( [ 'a fragment', '/user-creation', 'HX-Request' => 'true' ], [ 'a page', '/user-creation' ], [ 'a missing page', '/no-such-page-anywhere' ] ) {
+        my ( $what, $path, %headers ) = @$case;
+        my %varies = map { lc $_ => 1 } split /\s*,\s*/, get_page( $path, %headers )->res->headers->vary // '';
+        ok $varies{$_}, "$what varies by $_" for qw( hx-request hx-boosted hx-history-restore-request );
+    }
+    unlike get_page('/css/app.css')->res->headers->vary // '', qr/HX-/i, 'a file is one answer';
+};
+
 done_testing;

@@ -2,7 +2,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::Project :isa(Registry::DAO::Object) {
-    use Mojo::JSON qw(decode_json encode_json);
+    use Mojo::JSON qw(from_json encode_json);
     use Carp qw(croak);
 
 
@@ -37,10 +37,11 @@ class Registry::DAO::Project :isa(Registry::DAO::Object) {
     }
 
     ADJUST {
-        # Decode JSON metadata if it's a string
+        # Decode JSON metadata if it's a string. PostgreSQL gives characters, and
+        # decode_json takes bytes: it dies of an accent or a curly quote.
         if (defined $metadata && !ref $metadata) {
             try {
-                $metadata = decode_json($metadata);
+                $metadata = from_json($metadata);
             }
             catch ($e) {
                 croak "Failed to decode project metadata: $e";

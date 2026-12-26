@@ -240,6 +240,13 @@ class Registry :isa(Mojolicious) {
                 && !$c->htmx->req->history_restore_request;
         } );
 
+        # Both answers have one address. Without this a browser that goes Back to it
+        # shows the fragment it kept as a page of its own, with no styles or menus.
+        $self->hook( after_dispatch => sub ($c) {
+            $c->res->headers->append( Vary => 'HX-Request, HX-Boosted, HX-History-Restore-Request' )
+                if !$c->stash('mojo.static');
+        } );
+
         # A fragment skips the page's wrapper, whichever way the template names
         # it (`% layout 'foo'` or `% extends 'layouts/foo'`); the stash values
         # given alongside (title and the like) are still set.
