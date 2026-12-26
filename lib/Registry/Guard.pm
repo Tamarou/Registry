@@ -94,7 +94,7 @@ sub guarded ($name) {
 # guard for it, so a page whose declaration is lost is still refused:
 # the renderer asks this list before any listed template renders, and the run gate asks it of a
 # slug before any of that slug's steps run. t/security/page-authority-declared.t holds every
-# template here to its declaration, in the file and in every stored row.
+# template here to its declaration.
 our %PAGE_AUTHORITY = (
     # Signup makes a tenant on the platform, against the platform's signup places.
     ( map { ( "tenant-signup/$_" => 'request_on_platform' ) } qw( index _landing landing profile users review complete ) ),

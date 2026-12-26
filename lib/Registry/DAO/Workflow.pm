@@ -44,7 +44,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     my %SHIPPED;    # the first part of each shipped file's name, read once for each %where
 
     # Whether Registry ships anything at $slug: a page of a theme (<slug>/...), a folder of
-    # templates/, or a row of registry's, a workflow or a template, which can outlive its file.
+    # templates/, or a workflow of registry's, which can outlive its file.
     # %where is what Registry::Theme takes. $slug was typed by a person, so it is only compared.
     sub shipped_slug ( $class, $db, $slug, %where ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -55,10 +55,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
         };
         return 1 if $files->{ $slug // '' };
-        return $db->query( q{
-            SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = $1)
-                OR EXISTS (SELECT 1 FROM registry.templates WHERE starts_with(name, $1 || '/'))
-        }, $slug )->array->[0];
+        return $db->query( 'SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = ?)', $slug )->array->[0];
     }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,

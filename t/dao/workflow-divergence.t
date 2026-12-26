@@ -8,6 +8,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw(link_stored_templates);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
@@ -15,25 +16,18 @@ use Registry::WorkflowDivergence;
 use Mojo::Home;
 use YAML::XS qw(Load);
 use Registry;
-use Registry::Command::template;
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 
-# Workflows and templates in registry the way production has them, each step
-# linked to its template, so a provisioned tenant holds real copies.
+# Workflows in registry the way production has them, each step linked to a stored
+# template, so a provisioned tenant holds real copies.
 for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
     next if Load( $file->slurp )->{draft};
     Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
 }
-{
-    local $ENV{DB_URL} = $test_db->uri;
-    my $out = '';
-    local *STDOUT;
-    open STDOUT, '>', \$out;
-    Registry::Command::template->new( app => Registry->new )->load('registry');
-}
+link_stored_templates($db);
 
 my $owner = Test::Registry::Fixtures::create_user( $db,
     { username => 'div_owner', name => 'Div Owner', email => 'owner@div.test', user_type => 'admin' } );

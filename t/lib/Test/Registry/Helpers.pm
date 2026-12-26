@@ -15,6 +15,7 @@ package Test::Registry::Helpers {
             days_from_now        => __PACKAGE__->can('days_from_now'),
             import_all_workflows             => __PACKAGE__->can('import_all_workflows'),
             join_tenant          => __PACKAGE__->can('join_tenant'),
+            link_stored_templates => __PACKAGE__->can('link_stored_templates'),
             as_platform_copy     => __PACKAGE__->can('as_platform_copy'),
             own_run_right        => __PACKAGE__->can('own_run_right'),
             tenant_authored_row  => __PACKAGE__->can('tenant_authored_row'),
@@ -152,6 +153,17 @@ package Test::Registry::Helpers {
             my $workflow = Registry::DAO::Workflow->from_yaml($dao, $file->slurp);
             as_platform_copy( $dao, $workflow, rights => $opt{rights} // 1 );
         }
+    }
+
+    # Registry's schema as earlier releases left it, in production too: a row of `templates` for each
+    # template file, and each step linked to the row of its page. Nothing reads either.
+    sub link_stored_templates ($db) {
+        require Mojo::File;
+        $db->query( q{INSERT INTO registry.templates (name, slug, content) VALUES (?, ?, 'stored') ON CONFLICT DO NOTHING}, $_, s{\W+}{-}gr )
+          for Mojo::File->new('templates')->list_tree->grep(qr/\.html\.ep\z/)->map( sub { $_->to_rel('templates')->to_string =~ s/\.html\.ep\z//r } )->each;
+        $db->query( q{UPDATE registry.workflow_steps s SET template_id = t.id FROM registry.templates t, registry.workflows w
+                       WHERE w.id = s.workflow_id
+                         AND t.name IN ( w.slug || '/' || s.slug, CASE WHEN s.slug = 'landing' THEN w.slug || '/index' END )} );
     }
 
     # A workflow row written into a studio's schema by a fixture that stands for registry's workflow copied

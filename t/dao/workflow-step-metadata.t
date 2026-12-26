@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Tests that WorkflowStep and Template metadata fields work correctly.
+# ABOUTME: Tests that the WorkflowStep metadata field works correctly.
 # ABOUTME: Validates #152 - metadata reader accessibility and null handling.
 
 use 5.42.0;
@@ -10,7 +10,6 @@ defer { done_testing };
 
 use Test::Registry::DB;
 use Registry::DAO::WorkflowStep;
-use Registry::DAO::Template;
 
 my $test_db = Test::Registry::DB->new;
 my $dao = $test_db->db;
@@ -47,19 +46,4 @@ subtest 'WorkflowStep metadata defaults to empty hash for null DB values' => sub
     my $step = Registry::DAO::WorkflowStep->find($dao->db, { slug => 'null-meta-test' });
     ok $step, 'Found step with null metadata';
     is ref($step->metadata), 'HASH', 'null metadata coerced to empty hashref';
-};
-
-subtest 'Template metadata is accessible and null-safe' => sub {
-    # Create a template with no metadata to test null coercion
-    my $tmpl = Registry::DAO::Template->create($dao->db, {
-        name    => 'meta-test/example',
-        slug    => 'meta-test-example',
-        content => '<p>test</p>',
-    });
-    ok $tmpl, 'Created template';
-
-    ok $tmpl->can('metadata'), 'Template has metadata reader method';
-    my $meta = $tmpl->metadata;
-    ok defined $meta, 'metadata returns a defined value';
-    is ref($meta), 'HASH', 'metadata is a hashref (null coerced to {})';
 };

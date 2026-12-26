@@ -227,17 +227,6 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         return $value;
     }
 
-    method set_template ( $db, $template_id ) {
-        $template_id = $template_id->id
-          if $template_id isa Registry::DAO::Template;
-        $db = $db->db if $db isa Registry::DAO;
-        $db->update(
-            $self->table,
-            { template_id => $template_id },
-            { id          => $id }
-        );
-    }
-
     method workflow ($db) {
         Registry::DAO::Workflow->find( $db, { id => $workflow_id } );
     }

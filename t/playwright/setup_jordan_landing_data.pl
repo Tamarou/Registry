@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Seeds test data for Jordan's landing page browser tests.
-# ABOUTME: Creates registry-like storefront data and loads the custom landing page template.
+# ABOUTME: Creates registry-like storefront data.
 
 use 5.42.0;
 use warnings;
@@ -8,7 +8,6 @@ use utf8;
 
 use lib qw(lib t/lib);
 use Registry::DAO qw(Workflow);
-use Registry::DAO::Template;
 use Registry::DAO::Location;
 use Registry::DAO::User;
 use Registry::DAO::Project;
@@ -27,20 +26,6 @@ for my $file (@files) {
     next if Load($file->slurp)->{draft};
     Workflow->from_yaml($dao, $file->slurp);
 }
-
-my @tmpl_files = Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)->each;
-for my $file (@tmpl_files) {
-    Registry::DAO::Template->import_from_file($dao, $file);
-}
-
-# The landing page has its own workflow and its own template now --
-# Registry.pm's storefront_workflow sends the registry host to
-# registry-storefront/landing, and import_from_file above has already loaded
-# it. Overwriting tenant-storefront/program-listing with this content predates
-# that split, and it does not stay local to this spec: the template row is
-# shared, so every spec that ran afterwards saw the marketing page where the
-# program listing should be. Nancy's storefront test was the first to assert
-# that listing, and the first to notice.
 
 # All four singletons use find-or-create so re-running is safe.
 

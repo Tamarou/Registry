@@ -15,7 +15,6 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows );
 use Registry::Controller;
 use Registry::DAO;
-use Registry::DAO::Template;
 use Registry::DAO::Workflow;
 use Registry::Theme;
 
@@ -42,10 +41,9 @@ class Test::StoredTemplates::Probe :isa(Registry::Controller) {
     method by_partial  { $self->render( text => $self->include('nobody/ships-this') // 'nothing' ) }
     method by_workflow { $self->render( workflow => 'user-creation' ) }
     method by_step     { $self->render( workflow => 'user-creation', step => 'info' ) }
-    method by_row      { $self->render( template => $self->dao->find( Template => { name => 'linked/thing' } ) ) }
 }
 my @BY_NAME = qw( by_page by_layout by_partial );
-my @BY_STEP = qw( by_workflow by_step by_row );
+my @BY_STEP = qw( by_workflow by_step );
 
 my $log = '';
 open my $log_handle, '>', \$log or die $!;

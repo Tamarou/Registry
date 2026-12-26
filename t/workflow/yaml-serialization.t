@@ -22,19 +22,14 @@ my $dao = $test_db->db;
         }
     );
 
-    my $template = $dao->create(
-        Template => {
-            name    => 'Test Template',
-            slug    => 'test-template',
-            content => '<form>Test content</form>',
-        }
-    );
+    # A step of an earlier release may be linked to a stored template.
+    my $template_id = $dao->db->insert( 'templates', { name => 'Test Template', slug => 'test-template', content => '' }, { returning => 'id' } )->hash->{id};
 
     $workflow->add_step(
         $dao,
         {
             slug        => 'step-one',
-            template_id => $template->id,
+            template_id => $template_id,
             description => 'A test step',
         }
     );
@@ -198,15 +193,6 @@ subtest 'metadata keeps its types' => sub {
 };
 
 {
-    # Import templates
-    my @templates =
-      Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)
-      ->each;
-
-    for (@templates) {
-        Registry::DAO::Template->import_from_file( $dao, $_ );
-    }
-
     # Import schemas/outcome definitions
     my @schemas =
       Mojo::Home->new->child('schemas')->list->grep(qr/\.json$/)->each;

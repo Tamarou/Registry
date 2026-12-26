@@ -26,7 +26,7 @@ $ENV{DB_URL} = $test_db->uri;
 # PLATFORM marketing page -- the production hack (registry's copy of a tenant
 # template, hand-edited on 2026-05-31) baked into the fixture. It stays here:
 # pages come from files, so neither the apex nor a tenant shows it.
-like $dao->find( Template => { name => 'tenant-storefront/program-listing' } )->content,
+like $dao->db->query( 'SELECT content FROM templates WHERE name = ?', 'tenant-storefront/program-listing' )->array->[0],
     qr/Your art deserves a real business/, "the stored template of a tenant's storefront is the platform's page";
 
 my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each;

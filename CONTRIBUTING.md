@@ -95,7 +95,6 @@ carton exec sqitch deploy
 
 # Import initial data
 carton exec ./registry workflow import registry
-carton exec ./registry template import registry
 
 # Report, read-only, how each tenant's workflow copies differ from registry's
 carton exec ./registry workflow divergence registry
@@ -328,12 +327,10 @@ class Registry::DAO::WorkflowSteps::YourNewStep :isa(Registry::DAO::WorkflowStep
         # Your logic here
         return { next_step => 'next-step-id' };
     }
-    
-    method template { 'path/to/template' }
 }
 
-# Create corresponding template
-# templates/path/to/template.html.ep
+# Create the step's page, named after the workflow and the step
+# themes/1/pages/<workflow-slug>/<step-slug>.md
 
 # Add tests
 # t/dao/workflow-steps/your-new-step.t
