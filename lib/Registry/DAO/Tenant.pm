@@ -1362,6 +1362,12 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # Joins the caller's, so signup writes its users in the same one.
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
+        # clone_schema adds foreign keys to registry.tenants, which locks the whole
+        # table. Two signups that had each added a row by then waited for each
+        # other, and one died. Locked first, the second waits here for the first.
+        # Reading goes on.
+        $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
+
         my $tenant = $class->create($db, \%tenant_data);
 
         $db->query('SELECT clone_schema(?)', $tenant->slug);
