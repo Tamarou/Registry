@@ -13,6 +13,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::PriceOps::RevenueShare ();
     use Registry::WorkflowDivergence ();
     use Registry::DAO::TenantBrand;
+    use Registry::DAO::ThemeSettings;
+    use Registry::Theme;
     field $id :param :reader = undef;
     field $name :param :reader;
     field $slug :param :reader //= __PACKAGE__->slug_for_name($name);
@@ -1365,6 +1367,10 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         my $tenant = $class->create($db, \%tenant_data);
 
         $db->query('SELECT clone_schema(?)', $tenant->slug);
+
+        # A new tenant starts on the newest version of the theme, which its own schema says.
+        $class->use_schema_for_transaction( $db, $tenant->slug );
+        Registry::DAO::ThemeSettings->save( $db, { version => Registry::Theme->newest, is_own => 0 } );
 
         # clone_schema changes the connection's search_path to the new schema
         # when run inside a transaction.  Reset it to registry so subsequent

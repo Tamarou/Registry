@@ -157,6 +157,13 @@ my sub complete ( $contract, $components, $general ) {
     return \%whole;
 }
 
+# The errors of a page's text, which is characters, and the page, or undef when there are any.
+my sub read_text ( $name, $text, $contract ) {
+    my $document = Registry::PageFormat->parse($text);
+    my $errors   = check( $contract, $document );
+    return ( $errors, @$errors ? undef : { name => $name, document => $document, contract => $contract } );
+}
+
 # Reads a page's file, or dies with its first mistake.
 my sub read_page ( $name, $bytes, $contract ) {
 
@@ -164,16 +171,15 @@ my sub read_page ( $name, $bytes, $contract ) {
     my $source = $bytes =~ /\0/ ? undef : decode( 'UTF-8', $bytes );
     die "page $name: its file is not saved as UTF-8\n" if !defined $source;
 
-    my $document = Registry::PageFormat->parse($source);
-    my ($first)  = @{ check( $contract, $document ) };
-    die "page $name, line $first->{line}: $first->{message}\n" if $first;
-    return { name => $name, document => $document, contract => $contract };
+    my ( $errors, $page ) = read_text( $name, $source, $contract );
+    die "page $name, line $errors->[0]{line}: $errors->[0]{message}\n" if !$page;
+    return $page;
 }
 
 class Registry::Theme {
     field $number    :param :reader;
-    field $root      :param;
-    field $namespace :param;
+    field $root      :param :reader;
+    field $namespace :param :reader;
 
     # Each by its name. Nothing that is asked for ever becomes a path.
     field %files;
@@ -236,6 +242,12 @@ class Registry::Theme {
         return max( numbers_in($namespace) ) // croak "The theme $namespace has no version";
     }
 
+    # The number of every version there is, in no order. Loads none of them.
+    sub numbers ( $class, %where ) {
+        my ( undef, $namespace ) = place(%where);
+        return numbers_in($namespace);
+    }
+
     # The name of every page in any version, sorted. Loads no version and reads no page.
     # A version whose pages cannot be read would list none, and free their names for others to take.
     sub shipped_page_names ( $class, %where ) {
@@ -262,6 +274,13 @@ class Registry::Theme {
         };
         die $read->{death} if !$read->{page};
         return $read->{page};
+    }
+
+    # read_source( $name, $text ) -> ( \@errors, $page ), for a page's text from elsewhere, as characters. The errors are
+    # what Registry::PageFormat::Check gives for this version's contract, and $page is undef when there are any.
+    method read_source ( $name, $text ) {
+        my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
+        return read_text( $name, $text, $contract );
     }
 
     # These two are shared by every caller as well.
