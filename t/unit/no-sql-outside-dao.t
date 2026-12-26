@@ -10,7 +10,6 @@ use Mojo::File qw( path );
 # moves them). A count may only go down: lower it here when a call moves, and
 # never raise it or add a file.
 my %ALLOWED = (
-    'lib/Mojolicious/Plugin/DBTemplates.pm'     => 1,
     'lib/Registry.pm'                           => 4,
     'lib/Registry/Command/workflow.pm'          => 1,
     'lib/Registry/Controller/Webhooks.pm'       => 3,

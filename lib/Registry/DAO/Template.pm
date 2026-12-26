@@ -1,5 +1,5 @@
 # ABOUTME: DAO class for DB-stored templates with content, metadata, and file import.
-# ABOUTME: Used by DBTemplates plugin to serve tenant-customizable templates from the database.
+# ABOUTME: No page is made of them: the renderer reads files, and nothing may compile the text of a row.
 use 5.42.0;
 use Object::Pad;
 

@@ -135,11 +135,6 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         Registry::DAO::WorkflowStep->find( $db, { depends_on => $id } );
     }
 
-    method template ($db) {
-        die "no template set for step $slug ($id)" unless $template_id;
-        return Registry::DAO::Template->find( $db, { id => $template_id } );
-    }
-    
     # Default template data preparation - can be overridden by specific step classes.
     # $params is an optional hashref of query parameters from the request,
     # allowing step classes to load section-specific data for HTMX partial updates.

@@ -278,22 +278,31 @@ subtest 'a stored row is not shown' => sub {
         $dao->create( Template => { name => $name, slug => $name =~ s/\W/-/gr, %of } ) if !$was;
         $db->update( 'templates', \%of, { name => $name } );
         $row{$name} = $dao->find( Template => { name => $name } );
+        like $row{$name}->content, qr/STORED/, "there is a row of the name $name";
     }
     $app->renderer->warmup;
-    $t->get_ok('/ep-probe/made/other')->status_is(200)->content_like( qr/STORED/, 'a row of a name with no page is shown, so rows are found here' );
+
+    # What asks for something that only a row has: an error, and none of the row.
+    my sub not_found_ok ( $path, $what ) {
+        like errors_logged( sub { $t->get_ok($path)->status_is( 500, "$what: 500" )->content_unlike( qr/STORED/, "$what: none of the row" ) } ),
+            qr/Could not render a response/, "$what: because there is no such template";
+    }
+    not_found_ok( '/ep-probe/made/other',    'a name that only a row has' );
+    not_found_ok( '/named-probe/made/other', q{the same through Registry's controller} );
 
     sign_in('platform');
     $t->get_ok('/location-management')->status_is(200);
     $t->post_ok( form_of('list-or-create') => form => { action => 'new' } )->status_is(200)->text_is( h1 => 'New Location', 'the page of a workflow' );
     is page_ok('probe/full')->at('probe-note h2')->text, 'A note for you', 'a component';
+    $Test::PageProbe::Probe::STORED = 'probe/plain';
+    $t->get_ok('/stored-probe')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a page asked for by name' )->content_unlike(qr/STORED/);
 
-    $Test::PageProbe::Probe::STORED = $row{'probe/plain'};
-    $t->get_ok('/stored-probe')->status_is(200)->text_is( h1 => "Good morning from $PLATFORM", 'a stored template handed to render' )->content_unlike(qr/STORED/);
-    $Test::PageProbe::Probe::STORED = $row{'made/other'};
-    $t->get_ok('/stored-probe')->status_is(200)->content_like( qr/STORED/, 'one whose name has no page is still shown' );
+    for my $name (qw( probe/plain made/other )) {
+        $Test::PageProbe::Probe::STORED = $row{$name};
+        not_found_ok( '/stored-probe', "the row $name, handed to render" );
+    }
 
     $db->update( 'templates', { content => $was{$_} }, { name => $_ } ) for keys %was;
-    $app->renderer->warmup;
 };
 
 subtest 'a component asks who is there' => sub {
