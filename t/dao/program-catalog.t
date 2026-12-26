@@ -1,0 +1,173 @@
+#!/usr/bin/env perl
+# ABOUTME: Tests the catalog of what is on sale: one read, then what a visitor and a page's author chose.
+# ABOUTME: Holds it to what the storefront's listing step gave before the catalog was split out of it.
+use 5.42.0;
+use warnings;
+use utf8;
+
+use lib qw(lib t/lib);
+use Scalar::Util qw(blessed);
+use Test::More;
+
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw(days_from_now);
+use Test::Registry::Sessions qw(make_session session_offer);
+use Registry::DAO;
+use Registry::DAO::ProgramCatalog;
+use Registry::DAO::ProgramType;
+use Registry::DAO::WorkflowSteps::ProgramListing;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+
+# A tenant with a schema of its own, and a handle on it.
+sub tenant ($slug) {
+    Test::Registry::Fixtures::create_tenant( $dao->db, { name => "Tenant $slug", slug => $slug } );
+    $dao->db->query( 'SELECT clone_schema(?)', $slug );
+    return Registry::DAO->new( url => $test_db->uri, schema => $slug );
+}
+
+sub location ( $db, $name, $slug ) {
+    return Test::Registry::Fixtures::create_location( $db, { name => $name, slug => $slug, address_info => {} } );
+}
+
+sub program_type ( $db, $name, $slug, %o ) {
+    return Registry::DAO::ProgramType->create( $db, { name => $name, slug => $slug, %o } );
+}
+
+sub program ( $db, $name, %o ) {
+    return Test::Registry::Fixtures::create_project( $db, { name => $name, %o } );
+}
+
+# A priced session of $program in $location, three days from $n days away.
+sub put_on_sale ( $db, $program, $location, $n, $name = $program->name . ' session' ) {
+    my $session = make_session( $db, name => $name, project_id => $program->id, location_id => $location->id,
+        days => [ map { days_from_now( $n + $_ ) } 0 .. 2 ] );
+    session_offer( $db, $session, price_cents => 10000 );
+    return $session;
+}
+
+sub step_data ( $db, $filters = {} ) {
+    my $step = Registry::DAO::WorkflowSteps::ProgramListing->new(
+        id => 1, slug => 'program-listing', workflow_id => 1,
+        description => 'test', class => 'Registry::DAO::WorkflowSteps::ProgramListing',
+    );
+    return $step->prepare_template_data( $db, undef, $filters );
+}
+
+# An answer's four keys with every object laid open, so that two can be compared.
+sub plain ($value) {
+    return [ map { plain($_) } @$value ] if ref $value eq 'ARRAY';
+    return { map { $_ => plain( $value->{$_} ) } keys %$value } if ref $value eq 'HASH';
+    return $value unless blessed($value) && $value->can('slug');
+    my @fields = $value isa Registry::DAO::Project
+        ? qw( id name slug notes program_type_slug metadata created_at updated_at status )
+        : qw( id name slug config created_at updated_at );
+    return { map { $_ => plain( $value->$_ ) } @fields };
+}
+
+sub four ($data) {
+    return plain( { map { $_ => $data->{$_} } qw( programs grouped_programs filter_locations filter_program_types ) } );
+}
+
+# The names in an answer: its programs, their groups, and the two lists of choices.
+sub names ($data) {
+    return {
+        programs => [ map { $_->{project}->name } $data->{programs}->@* ],
+        grouped  => { map {
+            $_ => [ map { $_->{project}->name } $data->{grouped_programs}{$_}->@* ]
+        } keys $data->{grouped_programs}->%* },
+        locations => [ map { $_->{name} } $data->{filter_locations}->@* ],
+        types     => [ map { $_->{name} } $data->{filter_program_types}->@* ],
+    };
+}
+
+my %GROUP = ( Ballet => 'dance', Bowls => 'clay', Chess => 'other', Drums => 'ghost' );
+
+# What the main tenant's names are when @programs are shown and every choice is offered.
+sub showing (@programs) {
+    my %grouped;
+    push $grouped{ $GROUP{$_} }->@*, $_ for @programs;
+    return {
+        programs  => \@programs,
+        grouped   => \%grouped,
+        locations => [ 'North Hall', 'South Hall' ],
+        types     => [ 'Clay', 'Dance' ],
+    };
+}
+
+# Asks the step and the catalog for $filters: each names @programs, and neither warns.
+sub both_give ( $db, $what, $filters, @programs ) {
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    is_deeply names( step_data( $db, $filters ) ), showing(@programs), "$what: the step";
+    is_deeply names( Registry::DAO::ProgramCatalog->on_sale($db)->for_public($filters) ), showing(@programs),
+        "$what: the catalog";
+    is_deeply \@warnings, [], "$what warns of nothing";
+}
+
+# The main tenant: two places, two program types, a program with no type, and one
+# whose type has no row, which the foreign key has to be taken away to make.
+my $main  = tenant('catalog_main');
+my $db    = $main->db;
+my $north = location( $db, 'North Hall', 'north-hall' );
+my $south = location( $db, 'South Hall', 'south-hall' );
+program_type( $db, 'Clay',  'clay', config => { session_pattern => 'weekly' } );
+program_type( $db, 'Dance', 'dance' );
+$db->query('ALTER TABLE projects DROP CONSTRAINT fk_projects_program_type');
+
+put_on_sale( $db, program( $db, 'Bowls', program_type_slug => 'clay', metadata => { tags => ['wheel'] } ), $north, 10 );
+put_on_sale( $db, program( $db, 'Ballet', program_type_slug => 'dance' ), $south, 20 );
+put_on_sale( $db, program( $db, 'Chess' ), $north, 30 );
+put_on_sale( $db, program( $db, 'Drums', program_type_slug => 'ghost' ), $south, 40 );
+
+subtest 'the catalog gives what the step gives' => sub {
+    my $catalog = Registry::DAO::ProgramCatalog->on_sale($main);
+    my @case = (
+        [ 'no filter',    {},                                       qw( Ballet Bowls Chess Drums ) ],
+        [ 'a location',   { location     => $south->id },           qw( Ballet Drums ) ],
+        [ 'a type',       { program_type => 'clay' },               'Bowls' ],
+        [ 'a first day',  { date_from    => days_from_now(20) },    qw( Ballet Chess Drums ) ],
+        [ 'a last day',   { date_to      => days_from_now(32) },    qw( Ballet Bowls Chess ) ],
+        [ 'all together', {
+            location  => $south->id,       program_type => 'dance',
+            date_from => days_from_now(15), date_to     => days_from_now(25),
+        }, 'Ballet' ],
+    );
+    for (@case) {
+        my ( $what, $filters, @programs ) = @$_;
+        my $answer = $catalog->for_public($filters);
+        is_deeply names($answer), showing(@programs), "$what: the names";
+        is_deeply four($answer), four( step_data( $db, $filters ) ), "$what: what the step gives";
+    }
+};
+
+subtest 'odd filters' => sub {
+    my @all  = qw( Ballet Bowls Chess Drums );
+    my @case = (
+        [ 'a date of soon',            { date_from    => 'soon' },                       @all ],
+        [ 'an end of soon',            { date_to      => 'soon' },                       @all ],
+        [ 'a location that is no uuid', { location    => 'not-a-uuid' } ],
+        [ 'a blank location',          { location     => '' },                           @all ],
+        [ 'a blank program type',      { program_type => '' },                           @all ],
+        [ 'two locations',             { location     => [ $north->id, $south->id ] } ],
+        [ 'two program types',         { program_type => [ 'clay', 'dance' ] } ],
+        [ 'two dates',                 { date_from    => [ days_from_now(15), days_from_now(25) ] }, @all ],
+    );
+    both_give( $db, @$_ ) for @case;
+};
+
+subtest 'days that do not exist' => sub {
+    my @all  = qw( Ballet Bowls Chess Drums );
+    my @case = (
+        [ 'from 31 February', { date_from => '2026-02-31' }, @all ],
+        [ 'to 31 February',   { date_to   => '2026-02-31' } ],
+        [ 'from month 99',    { date_from => '9999-99-99' } ],
+        [ 'to month 99',      { date_to   => '9999-99-99' }, @all ],
+        [ 'from after to',    { date_from => days_from_now(30), date_to => days_from_now(10) } ],
+    );
+    both_give( $db, @$_ ) for @case;
+};
+
+done_testing;
