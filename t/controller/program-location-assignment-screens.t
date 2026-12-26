@@ -27,7 +27,8 @@ import_all_workflows($dao);
 my $admin = Test::Registry::Fixtures::create_user( $dao,
     { username => 'pla_admin', name => 'PLA Admin', email => 'admin@pla.test', user_type => 'admin' } );
 join_tenant( $dao, $admin, 'admin' );
-my $hall    = Test::Registry::Fixtures::create_location( $db, { name => 'Hall', slug => 'hall' } );
+my $hall    = Test::Registry::Fixtures::create_location( $db, { name => 'Hall', slug => 'hall',
+    address_info => { street_address => '1 Quay', unit => '4B', city => 'Tampa', state => 'FL', postal_code => '33601' } } );
 my $project = Registry::DAO::Project->create( $db, { name => 'Walk Club', status => 'published', metadata => {} } );
 
 my $t = Test::Registry::Mojo->new('Registry');
@@ -52,7 +53,9 @@ sub submit_step ( $screen, %fields ) {
 my $loc = $hall->id;
 $t->get_ok('/program-location-assignment')->status_is(200);
 submit_step( 'select-program',   project_id   => $project->id );
+$t->text_is( '.choice-body .item-meta' => '1 Quay, Unit 4B, Tampa, FL 33601', 'choose-locations shows the address' );
 submit_step( 'choose-locations', location_ids => $loc );
+$t->text_is( 'fieldset > p.item-meta' => '1 Quay, Unit 4B, Tampa, FL 33601', 'and so does configure-location' );
 my $run_id = ( $t->tx->req->url->path =~ m{/program-location-assignment/([^/]+)/} )[0];
 
 subtest 'configure-location offers no price and no waitlist switch' => sub {
