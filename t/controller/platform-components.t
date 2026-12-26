@@ -270,8 +270,8 @@ subtest 'two lists on one page' => sub {
 
         my $asks = $block->at('[hx-get]');
         is $asks->tag, 'div', "block $number: a script asks from around the form";
-        is_deeply [ $asks->attr->@{qw( hx-target hx-select hx-trigger hx-include hx-push-url )} ],
-            [ "#program-catalog$end", "#program-catalog$end", 'change', 'program-list form select', 'true' ], "block $number: for its own catalog, with the lists of all";
+        is_deeply [ $asks->attr->@{qw( hx-target hx-select hx-trigger hx-include hx-push-url hx-history )} ],
+            [ "#program-catalog$end", "#program-catalog$end", 'change', 'program-list form select', 'true', 'false' ], "block $number: for its own catalog, with the lists of all";
         is $block->find('form[hx-get]')->size, 0, "block $number: and not from the form";
     }
     is $dom->at('#filter-location')->val,   $east, 'the first shows what was chosen in it';
@@ -476,7 +476,7 @@ subtest 'a query that is broken' => sub {
 
 subtest 'headings in their order' => sub {
     sign_in('parent');
-    my sub levels ( $dom, $number = 1 ) { return $dom->find('program-list')->[ $number - 1 ]->find('h1, h2, h3, h4, h5, h6')->map('tag')->uniq->join(' ')->to_string }
+    my sub levels ( $dom, $number = 1 ) { return $dom->find('program-list')->[ $number - 1 ]->find('h1, h2, h3, h4, h5, h6, h7, h8')->map('tag')->uniq->join(' ')->to_string }
     is levels( shown() ), 'h2 h3', 'the shipped page';
     is shown()->find('main h1')->size, 0, 'has no h1 while programs are listed';
 

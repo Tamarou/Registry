@@ -74,6 +74,14 @@ test.describe('the storefront', () => {
         await expect(programs).toHaveCount(0);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('No programs match your filters');
 
+        if (javaScriptEnabled) {
+          await page.goBack();
+          await expect(programs, 'Back shows what was listed').toHaveText([clay.program_name]);
+          await expect(page.getByLabel('Location', { exact: true }), 'and what was chosen').toHaveValue(clay.location.id);
+          await expect(page.getByLabel('Program Type', { exact: true })).toHaveValue('');
+          await choose('Program Type', 'Summer Camp', { location: clay.location.id, program_type: 'summer-camp' });
+        }
+
         await page.getByRole('link', { name: 'view all programs' }).click();
         await expect(page).toHaveURL(`${tenant.base}/tenant-storefront`);
         await expect(programs).toHaveText(both);
