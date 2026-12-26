@@ -64,6 +64,16 @@ my $dao = $test_db->db;
       qr/123 Main St.*Suite 456.*Portland, OR, 97201.*USA/s,
       'Address formats correctly';
 }
+
+{
+    my %address = ( street_address => '1 Quay', unit => '4B', city => 'Tampa', state => 'FL', postal_code => '33601', country => 'US', coordinates => { lat => 1, lng => 2 } );
+    my $line = sub (@parts) { return Registry::DAO::Location->address_line( { %address{@parts} } ) };
+    is $line->( keys %address ), '1 Quay, Unit 4B, Tampa, FL 33601', 'an address on one line';
+    is $line->(qw( city state )), 'Tampa, FL', 'without the parts it lacks';
+    is $line->('postal_code'), '33601', 'or with one part only';
+    is $line->(), '', 'nothing when it has none';
+    is( Registry::DAO::Location->address_line( { street_address => '', city => undef, state => 'FL' } ), 'FL', 'a blank part is none' );
+}
 __END__
 {
     # Test coordinate validation

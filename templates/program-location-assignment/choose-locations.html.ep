@@ -12,8 +12,8 @@
                 <input type="checkbox" name="location_ids" value="<%= $location->id %>">
                 <span class="choice-body">
                     <strong><%= $location->name %></strong>
-                    <% if ($location->address) { %>
-                        <span class="item-meta"><%= $location->address %></span>
+                    <% if ( length( my $address = $location->address_line( $location->address_info ) ) ) { %>
+                        <span class="item-meta"><%= $address %></span>
                     <% } %>
                     <span class="item-meta">
                         <% if ($location->capacity) { %>
