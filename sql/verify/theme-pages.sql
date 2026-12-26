@@ -1,4 +1,4 @@
--- ABOUTME: Verify registry and every tenant schema that exists has theme_pages with its index, and theme_settings with its row.
+-- ABOUTME: Verify registry and every tenant schema that exists has theme_pages with its index and theme_settings, with a row in registry's.
 -- ABOUTME: Fails naming the schema and what it lacks: a table, a column, the index or the row.
 
 -- Verify registry:theme-pages on pg
@@ -10,7 +10,6 @@ DECLARE
     s       name;
     t       text;
     missing text;
-    has_row boolean;
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -37,12 +36,12 @@ BEGIN
         IF to_regclass(format('%I.theme_pages_page_saved_at_idx', s)) IS NULL THEN
             RAISE EXCEPTION 'theme_pages in schema % lacks its index on page and saved_at', s;
         END IF;
-
-        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.theme_settings)', s) INTO has_row;
-        IF NOT has_row THEN
-            RAISE EXCEPTION 'theme_settings in schema % has no row', s;
-        END IF;
     END LOOP;
+
+    -- A tenant may have no row, which means version 1: the release that still serves during the deploy makes such ones.
+    IF NOT EXISTS (SELECT 1 FROM registry.theme_settings) THEN
+        RAISE EXCEPTION 'theme_settings in schema registry has no row';
+    END IF;
 END $$;
 
 ROLLBACK;

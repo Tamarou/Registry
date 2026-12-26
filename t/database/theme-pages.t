@@ -6,7 +6,11 @@ use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
+use File::Temp ();
+use Mojo::File qw(path);
 use Mojo::Pg;
+use POSIX qw(WNOHANG);
+use Time::HiRes qw( sleep time );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Test::Registry::Postgres;
@@ -114,9 +118,13 @@ subtest 'verify finds a schema that was missed' => sub {
     }
     refused_ok( 'without the index', 'ALTER INDEX was_there.theme_pages_page_saved_at_idx RENAME TO gone', qr/schema was_there lacks its index/ );
     db()->query('ALTER INDEX was_there.gone RENAME TO theme_pages_page_saved_at_idx');
-    refused_ok( 'without the row', 'DELETE FROM was_there.theme_settings', qr/theme_settings in schema was_there has no row/ );
-    db()->query('INSERT INTO was_there.theme_settings (version) VALUES (1)');
+    refused_ok( 'registry without the row', 'DELETE FROM registry.theme_settings', qr/theme_settings in schema registry has no row/ );
+    db()->query('INSERT INTO registry.theme_settings (version) VALUES (1)');
     sqitch_ok( 'with all of it back it passes', 'verify' );
+
+    # The release that still serves during the deploy makes tenants without the row.
+    db()->query('DELETE FROM was_there.theme_settings');
+    sqitch_ok( 'a tenant without the row passes', 'verify' );
 
     # Gone and not only under another name.
     refused_ok( 'dropped', 'DROP TABLE was_there.theme_pages', qr/schema was_there lacks the table theme_pages/ );
@@ -131,6 +139,53 @@ subtest 'it reverts and deploys again' => sub {
     is_deeply [ map { scalar @$_ } tables_in('registry')->@* ], [ 10, 7 ], 'and in registry';
     is_deeply settings_in($_), [ [ 1, 0 ] ], "$_ is on version 1" for qw( registry was_there came_later );
     sqitch_ok( 'verify passes', 'verify' );
+};
+
+subtest 'a signup that overlaps the deploy gets the tables' => sub {
+    my $LIMIT = 60;    # seconds, for each wait here
+    sqitch_ok( 'the change is not there yet', @REVERT );
+    my $signup = db();
+    my $tx     = $signup->begin;
+    $signup->query(q{INSERT INTO registry.tenants (name, slug) VALUES ('signing_up', 'signing_up')});
+    $signup->query(q{SELECT registry.clone_schema('signing_up')});
+
+    # A process of its own, which gives up when it waits too long for the lock.
+    my $log = File::Temp->new;
+    my $pid = fork // die "Cannot fork: $!";
+    if ( !$pid ) {
+        $ENV{PGOPTIONS} = "-c lock_timeout=${LIMIT}s";
+        open STDOUT, '>',  "$log" or POSIX::_exit(1);
+        open STDERR, '>&', \*STDOUT or POSIX::_exit(1);
+        exec $^X, '-MApp::Sqitch', '-e', 'App::Sqitch->new->run(@ARGV)', 'sqitch', $DEPLOY[0], '-t', $pg->uri, @DEPLOY[ 1 .. $#DEPLOY ] or POSIX::_exit(1);
+    }
+
+    # Asks again until $code gives something, the deploy ends or the time is up.
+    my $status;
+    my sub wait_for ($code) {
+        my $end = time + $LIMIT;
+        while ( time < $end ) {
+            my $found = $code->();
+            return $found if $found;
+            return 0      if defined $status;
+            $status = $? if waitpid( $pid, WNOHANG ) == $pid;
+            sleep 0.05;
+        }
+        return 0;
+    }
+    my $watch = db();
+    ok wait_for( sub { $watch->query(q{SELECT count(*) FROM pg_locks WHERE relation = 'registry.tenants'::regclass AND NOT granted})->array->[0] } ),
+        'the deploy waits for the signup';
+    $tx->commit;
+    ok wait_for( sub { defined $status } ), 'then it ends';
+    if ( !defined $status ) {
+        kill KILL => $pid;
+        waitpid $pid, 0;
+        $status = $?;
+    }
+    is( $status, 0, 'and has deployed' ) or diag path("$log")->slurp;
+    is_deeply tables_in('signing_up'), tables_in('registry'), 'the new tenant has both tables';
+    is_deeply [ map { $_ && scalar @$_ } tables_in('signing_up')->@* ], [ 10, 7 ], 'which are there';
+    is_deeply scalar( eval { settings_in('signing_up') } ), [ [ 1, 0 ] ], 'with the row';
 };
 
 done_testing;
