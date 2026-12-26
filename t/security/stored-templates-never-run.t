@@ -130,8 +130,9 @@ subtest 'a template linked to a step is never run' => sub {
         unlike page_of( $who, "/stored-probe/$_" ), qr/RAN-/, "$who: nor is it run when a caller asks $_" for @BY_STEP;
     }
 
-    # A workflow made with the builder, as an admin of each does it. Its step names the template. A row
-    # gets the name of its page once it is made, because the builder takes a stored name for one in use.
+    # A workflow made with the builder, as an admin of each does it. The builder links its step to no template,
+    # though the form names one; it is linked here, as the builder once did. A row gets the name of its page
+    # once it is made, because the builder takes a stored name for one in use.
     for my $who ( sort keys %built ) {
         my $t      = $audiences->client($who);
         my $schema = $who eq 'tenant admin' ? $TENANT : 'registry';
@@ -142,8 +143,9 @@ subtest 'a template linked to a step is never run' => sub {
             'steps[0][slug]' => 'landing', 'steps[0][class]' => 'Registry::DAO::WorkflowStep', 'steps[0][template]' => 'stored-linked-thing' } )->status_is(302);
         $audiences->get_on( $t, $HOST{$who}, $t->tx->res->headers->location )->status_is(200);
         $t->post_ok( $t->tx->res->dom->at('main form[method=POST]')->attr('action') => \%host )->status_is(302);
-        is $schema_db{$schema}->query( q{SELECT t.name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id JOIN templates t ON t.id = s.template_id
-            WHERE w.slug = ?}, $slug )->arrays->flatten->join(' '), 'linked/thing', "$who: the workflow is there, with its step linked";
+        is_deeply $schema_db{$schema}->query( q{SELECT s.slug, s.template_id FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+            WHERE w.slug = ?}, $slug )->arrays->to_array, [ [ landing => undef ] ], "$who: the workflow is there, with its step linked to nothing";
+        is link_step( $schema_db{$schema}, $slug, 'landing', 'linked/thing' ), 1, "$who: its step is linked";
 
         store_rows("$slug/landing");
         my $page = page_of( $who, "/$slug" );

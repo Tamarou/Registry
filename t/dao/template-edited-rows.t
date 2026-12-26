@@ -37,7 +37,8 @@ sub import_output (@names) {
 }
 sub edited_lines (@names) { [ grep {/^edited template:/} split /\n/, import_output(@names) ] }
 
-# Workflows and templates in registry, then a tenant that has copied both.
+# Workflows and templates in registry, then a tenant that has copied the workflows, and that
+# holds the templates too, as each did that copied them before copies stopped bringing any.
 for my $file ( Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each ) {
     next if Load( $file->slurp )->{draft};
     Registry::DAO::Workflow->from_yaml( $dao, $file->slurp );
@@ -47,6 +48,7 @@ my $owner = Registry::DAO::User->create( $db,
     { username => 'rows_owner', name => 'Rows Owner', user_type => 'admin', email => 'owner@rows.test' } );
 my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Rows', slug => 'rows_tenant', users => [$owner] } );
 accept_solo( $db, $tenant );
+$db->query( 'INSERT INTO rows_tenant.templates (name, slug, content, metadata) SELECT name, slug, content, metadata FROM registry.templates' );
 # Tenants whose schema is gone, or was made and never filled, are passed over.
 $db->query( 'INSERT INTO registry.tenants (name, slug) VALUES (?, ?)', $_, $_ ) for qw( gone half );
 $db->query('CREATE SCHEMA half');
