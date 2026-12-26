@@ -16,6 +16,7 @@ use Test::Registry::MadeTheme qw( component_class make_theme );
 use Test::Registry::Mojo;
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
+use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
 use Registry::Theme;
 
@@ -27,8 +28,8 @@ import_all_workflows($dao);
 
 my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'Clayhouse', slug => 'clayhouse', users => [] } );
 accept_solo( $db, $tenant );    # which lets it run the workflow
-$tenant->update( $db, { theme_is_own => 1 } );
 my $in_tenant = $dao->connect_schema('clayhouse')->db;
+Registry::DAO::ThemeSettings->save( $in_tenant, { version => 1, is_own => 1 } );
 my $admin     = Registry::DAO::User->create( $db, { username => 'admin', name => 'Admin Person', email => 'admin@text.test', user_type => 'parent' } );
 $tenant->add_user( $db, $admin, 0, 'admin' );
 $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'clayhouse', $admin->id );
@@ -89,6 +90,7 @@ my %WHERE = (
     link         => "[MARK](/classes)\n",
     list         => "- MARK\n",
     'code block' => "```\nMARK\n```\n",
+    'code line 2' => "```\nfirst\nMARK\n```\n",
     code         => "Type `MARK` here\n",
     label        => $FORM =~ s/MADE/text-input word "MARK"/r,
     help         => $FORM =~ s/MADE/text-input word "Word" help="MARK"/r,

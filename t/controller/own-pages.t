@@ -33,20 +33,23 @@ import_all_workflows($dao);
 
 my @TENANTS = qw( clayhouse kilnyard potworks );
 my ( %tenant, %in, %admin );
+$tenant{registry} = Registry::DAO::Tenant->platform($db);
 for my $slug (@TENANTS) {
     $tenant{$slug} = Registry::DAO::Tenant->provision( $db, { name => "\u$slug", slug => $slug, users => [] } );
     accept_solo( $db, $tenant{$slug} );    # which lets it run the workflow
     $in{$slug} = $dao->connect_schema($slug)->db;
 }
+$in{registry} = $db;
 my sub make_user ( $name, $role, $home, @known_at ) {
     my $user = Registry::DAO::User->create( $db, { username => $name, name => "\u$name Person", email => "$name\@own.test", user_type => 'parent' } );
     $tenant{$home}->add_user( $db, $user, 0, $role );
-    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $_, $user->id ) for $home, @known_at;
+    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $_, $user->id ) for grep { $_ ne 'registry' } $home, @known_at;
     return $user;
 }
 
 # An admin of each, the second known at the first, where it has no role.
 $admin{$_} = make_user( "admin_$_", 'admin', $_, $_ eq 'kilnyard' ? 'clayhouse' : () ) for @TENANTS;
+$admin{registry} = make_user( 'operator', 'admin', 'registry' );
 my $parent = make_user( 'parent', 'parent', 'clayhouse' );
 
 my $t   = Test::Registry::Mojo->new('Registry');
@@ -79,7 +82,12 @@ my %DATA    = ( step_data => { time_zones => ['UTC'] } );    # what the location
 # The shipped location page with words of a tenant's own. No random token of a page has these letters.
 my sub own_text ( $words, $text = $SHIPPED ) { return $text =~ s/\n\n/\n\n$words\n\n/r }
 
-my sub set_theme ( $slug, %to ) { $tenant{$slug}->update( $db, { theme_version => 1, theme_is_own => 0, %to } ); return }
+# With SQL, because a test may put a tenant on a version that does not ship.
+my sub set_theme ( $slug, %to ) {
+    my %row = ( only_row => 1, version => 1, is_own => 0, %to );
+    $in{$slug}->insert( 'theme_settings', \%row, { on_conflict => [ only_row => \%row ] } );
+    return;
+}
 my sub store ( $slug, $source, %but ) {
     my $saved = Registry::DAO::ThemePage->save( $in{$slug}, { page => $DETAILS, source => $source, base_version => 1, saved_by => $admin{$slug}->id, %but } );
     return $saved->{page} // die "not saved: $saved->{errors}[0]{message}";
@@ -91,7 +99,7 @@ my sub plant ( $slug, $source, %but ) {
 }
 my sub start_again () {
     $_->query('DELETE FROM theme_pages') for values %in;
-    set_theme($_) for @TENANTS;
+    set_theme($_) for sort keys %in;
     %stash = %DATA;
     return;
 }
@@ -155,12 +163,12 @@ subtest 'an own page is shown when the theme is its own' => sub {
         is Registry::DAO::ThemePage->current( $in{clayhouse}, $DETAILS, 1 )->source, $row->source, "$what: the stored page is kept";
     }
     shown_ok( 'stored', '' );
-    set_theme( 'clayhouse', theme_is_own => 1 );
+    set_theme( 'clayhouse', is_own => 1 );
     shown_ok( 'its own', 'Our own words' );
     set_theme('clayhouse');
     shown_ok( 'no longer its own', '' );
 
-    set_theme( $_, theme_is_own => 1 ) for qw( clayhouse kilnyard );
+    set_theme( $_, is_own => 1 ) for qw( clayhouse kilnyard );
     shown_ok( 'both have their own, and the other has not changed this page', 'Our own words' );
     my $found = asked_at('kilnyard')->page_for($DETAILS);
     is_deeply [ sort keys %$found ], [qw( contract document name revision theme )], 'page_for gives all of a page';
@@ -171,7 +179,7 @@ subtest 'an own page is shown when the theme is its own' => sub {
 
 subtest 'a save is seen at the next request' => sub {
     start_again();
-    set_theme( 'clayhouse', theme_is_own => 1 );
+    set_theme( 'clayhouse', is_own => 1 );
     is words_at('clayhouse'), '', 'before the first';
     for my $words ( 'First words', 'Second words' ) {
         store( 'clayhouse', own_text($words) );
@@ -188,7 +196,7 @@ subtest 'a save is seen at the next request' => sub {
 
 subtest 'a page that no longer keeps its contract' => sub {
     start_again();
-    set_theme( $_, theme_is_own => 1 ) for qw( clayhouse kilnyard );
+    set_theme( $_, is_own => 1 ) for qw( clayhouse kilnyard );
     my $wrong = own_text('SPOILT WORDS') =~ s/^text-input city/text-input town/mr;
     my %id    = map { $_ => plant( $_, $wrong ) } qw( clayhouse kilnyard );
     my $logged = errors_logged( sub { is words_at('clayhouse'), '', 'the shipped page is shown' for 1 .. 3 } );
@@ -208,7 +216,7 @@ subtest 'a stored page is read once' => sub {
     start_again();
     my $text = own_text('Read once');
     store( $_, $text ) for qw( clayhouse kilnyard );
-    set_theme( $_, theme_is_own => 1 ) for qw( clayhouse kilnyard );
+    set_theme( $_, is_own => 1 ) for qw( clayhouse kilnyard );
     is_deeply times_read( sub { words_at('clayhouse') for 1 .. 10 } ), { $text => 1 }, 'ten requests read it once';
     is_deeply times_read( sub { words_at($_) for ( 'kilnyard', 'clayhouse' ) x 3 } ), { $text => 1 }, q{another tenant's is read once as well};
 
@@ -230,7 +238,7 @@ subtest 'a stored page is read once' => sub {
 
 subtest 'what an own page leaves out is kept' => sub {
     start_again();
-    set_theme( 'clayhouse', theme_is_own => 1 );
+    set_theme( 'clayhouse', is_own => 1 );
     my %address = ( street_address => '1 Quay', unit => '4B', city => 'Tampa', state => 'FL', postal_code => '33601', country => 'US' );
     my $n       = 0;
     my sub make_place () {
@@ -299,8 +307,8 @@ subtest 'all of a page is of one version' => sub {
     write_file( path( $where{root}, 2, 'components', 'made-mark.html.ep' ), file_of(2) );
 
     use_theme( Registry::Theme->version( 2, %where ) );
-    set_theme( 'kilnyard', theme_version => 2 );
-    set_theme( 'potworks', theme_is_own => 1 );
+    set_theme( 'kilnyard', version => 2 );
+    set_theme( 'potworks', is_own => 1 );
     my $own = Registry::DAO::ThemePage->save( $in{potworks}, { page => 'made/page', source => text_of( 1, 'own-page' ), base_version => 1, saved_by => $admin{potworks}->id }, %where )->{page};
 
     $t->reset_session;
@@ -320,7 +328,7 @@ subtest 'all of a page is of one version' => sub {
     }
 
     # The row of version 1 is not the page of a tenant that has gone on to version 2.
-    set_theme( 'potworks', theme_version => 2, theme_is_own => 1 );
+    set_theme( 'potworks', version => 2, is_own => 1 );
     $host = 'potworks';
     $t->get_ok('/page-probe/made/page')->status_is(200)->text_is( 'main p' => 'page-2 contract-2', 'made from another version, it is not shown' );
     use_theme( Registry::Theme->version(1) );
@@ -328,7 +336,7 @@ subtest 'all of a page is of one version' => sub {
 
 subtest 'an error page asks nothing of the database' => sub {
     start_again();
-    set_theme( 'clayhouse', theme_is_own => 1 );
+    set_theme( 'clayhouse', is_own => 1 );
     my @sql;
     my $connect = $app->renderer->helpers->{dao};
     $app->helper( dao => sub (@args) {
@@ -339,9 +347,10 @@ subtest 'an error page asks nothing of the database' => sub {
     my sub queries ( $slug, $name ) { @sql = (); asked_at($slug)->page_for($name); return scalar @sql }
 
     queries( 'clayhouse', $DETAILS );    # which looks once for the schema
-    is queries( 'clayhouse', $DETAILS ), 2, 'the counter sees the tenant and its own page asked for';
-    unlike $sql[0], qr/theme_pages/, 'the tenant first';
-    like $sql[1], qr/theme_pages/, 'then its page';
+    is queries( 'clayhouse', $DETAILS ), 2, 'the counter sees the settings and the own page asked for';
+    like $sql[0], qr/theme_settings/, 'the settings first';
+    like $sql[1], qr/theme_pages/, 'then the page';
+    is scalar( grep {/registry/} @sql ), 0, 'and nothing of registry';
     is queries( 'kilnyard', $DETAILS ), 1 + grep( {/schemata/} @sql ), 'a tenant without a theme of its own is asked for alone';
     is scalar( grep {/theme_pages/} @sql ), 0, 'and theme_pages is not read';
     is queries( 'clayhouse', $_ ), 0, ( $_ // 'undef' ) . ': none' for qw( not_found exception errors/forbidden layouts/app made/up ), undef;
@@ -360,8 +369,8 @@ subtest 'an error page asks nothing of the database' => sub {
 
 subtest 'a version that does not ship' => sub {
     start_again();
-    set_theme( 'clayhouse', theme_version => 99 );
-    set_theme( 'kilnyard', theme_version => 99, theme_is_own => 1 );
+    set_theme( 'clayhouse', version => 99 );
+    set_theme( 'kilnyard', version => 99, is_own => 1 );
     plant( 'kilnyard', own_text('Of version 99'), base_version => 99 );
     plant( 'kilnyard', own_text('Of version 1') );
     for my $slug (qw( clayhouse kilnyard )) {
@@ -371,12 +380,62 @@ subtest 'a version that does not ship' => sub {
     }
 };
 
+subtest 'a tenant without a schema gets nothing of the platform' => sub {
+    start_again();
+
+    # The platform has its own page, and is on another version than the newest, which the plugin has.
+    my %page  = ( contracts => q[{ 'made/page' => { title => 'Made', layout => 'app' } }] );
+    my %where = make_theme( { 'pages/made/page.md' => "Version one\n" }, %page );
+    write_version( $where{namespace}, 2, %page );
+    write_file( path( $where{root}, 2, 'pages', 'made', 'page.md' ), "Version two\n" );
+    use_theme( Registry::Theme->version( 2, %where ) );
+    plant( 'registry', "Of the platform\n", page => 'made/page' );
+    set_theme( 'registry', is_own => 1 );
+    is words_at( 'registry', 'made/page' ), 'Of the platform', 'the platform is shown its own page';
+
+    my $missing = Registry::DAO::Tenant->create( $db, { name => 'Schemaless', slug => 'schemaless' } );
+    $db->insert( 'registry.tenant_domains', { tenant_id => $missing->id, domain => 'schemaless.test', status => 'verified' } );
+    my %host = ( 'by its subdomain' => 'schemaless.localhost', 'by its own domain' => 'schemaless.test' );
+    for my $how ( sort keys %host ) {
+        my $c = $app->build_controller;
+        $c->req->headers->host( $host{$how} );
+        my $found;
+        my $logged = errors_logged( sub { $found = $c->page_for('made/page') } );
+        is_deeply [ $found->{revision}, $found->{theme}->number ], [ undef, 2 ], "$how: the page of the plugin's own theme";
+        is_deeply $logged, [ $how eq 'by its own domain' ? 'Tenant schemaless has no schema: it is shown the pages of version 2 of the theme' : () ], "$how: what is logged";
+    }
+    is words_at( 'schemaless', 'made/page' ), 'Version two', 'and that is what a browser gets';
+
+    # A schema without the table is another matter, which must not pass unseen.
+    $db->query('ALTER TABLE potworks.theme_settings RENAME TO gone');
+    ok !eval { asked_at('potworks')->page_for('made/page'); 1 }, 'a schema without the table is an error';
+    like $@, qr/theme_settings/, 'which names it';
+    $db->query('ALTER TABLE potworks.gone RENAME TO theme_settings');
+    use_theme( Registry::Theme->version(1) );
+};
+
+subtest 'an operator who acts as a tenant is shown its pages' => sub {
+    start_again();
+    store( 'clayhouse', own_text('Words of the tenant') );
+    store( 'registry',  own_text('Words of the platform') );
+    set_theme( $_, is_own => 1 ) for qw( clayhouse registry );
+    my %as = ( 'X-As-Tenant' => 'clayhouse' );
+    my sub words_ok ( $words, $what, @headers ) {
+        $t->get_ok( "/page-probe/$DETAILS" => {@headers} )->status_is(200)->content_like( qr/$words/, $what );
+    }
+    sign_in( $admin{registry}, 'registry' );
+    words_ok( 'Words of the platform', 'at the platform' );
+    words_ok( 'Words of the tenant', 'acting as the tenant, at the same address', %as );
+    sign_in( undef, 'registry' );
+    words_ok( 'Words of the platform', 'a visitor cannot act as it', %as );
+};
+
 subtest 'two tenants with the same revision id' => sub {
     start_again();
     my $id = '99999999-8888-4777-8666-555555555555';
     for my $slug (qw( clayhouse kilnyard )) {
         plant( $slug, own_text("Words of $slug"), id => $id );
-        set_theme( $slug, theme_is_own => 1 );
+        set_theme( $slug, is_own => 1 );
     }
     is words_at($_), "Words of $_", "$_ is shown its own" for ( 'clayhouse', 'kilnyard' ) x 2;
 };
@@ -408,7 +467,7 @@ subtest 'an own page lets nobody else in' => sub {
     }
     my $of_shipped = answers();
     store( 'clayhouse', own_text('WORDS OF OUR OWN') );
-    set_theme( 'clayhouse', theme_is_own => 1 );
+    set_theme( 'clayhouse', is_own => 1 );
     is_deeply answers(), $of_shipped, 'each is answered as for the shipped page';
     sign_in( $admin{clayhouse}, 'clayhouse' );
     $t->get_ok($address)->status_is(200)->content_like( qr/WORDS OF OUR OWN/, 'the admin of the tenant is shown it' );

@@ -155,23 +155,14 @@ subtest 'one tenant never sees the pages of another' => sub {
 
 subtest 'a new tenant starts on the newest theme with no pages' => sub {
     saved_ok( $db{registry}, given() );
-    my $newest  = Registry::Theme->newest;
-    my %by      = ( create => { name => 'By Create', slug => 'by_create' }, provision => { name => 'By Provision', slug => 'by_provision', users => [] } );
+    my %by = ( create => { name => 'By Create', slug => 'by_create' }, provision => { name => 'By Provision', slug => 'by_provision', users => [] } );
     for my $method ( sort keys %by ) {
-        my $made = Registry::DAO::Tenant->$method( $registry, $by{$method} );
-        $registry->query( 'SELECT registry.clone_schema(?)', $made->slug ) if $method eq 'create';
-        for my $tenant ( $made, Registry::DAO::Tenant->find( $registry, { slug => $made->slug } ) ) {
-            is_deeply [ $tenant->theme_version, $tenant->theme_is_own ], [ $newest, 0 ], "$method: on the newest version, with no theme of its own";
-        }
-        is_deeply $PAGES->revisions( connect_to( $made->slug ), $DETAILS ), [], "$method: and no pages, though the platform has one";
+        my $tenant = Registry::DAO::Tenant->$method( $registry, $by{$method} );
+        $registry->query( 'SELECT registry.clone_schema(?)', $tenant->slug ) if $method eq 'create';
+        is_deeply $PAGES->revisions( connect_to( $tenant->slug ), $DETAILS ), [], "$method: it has no pages, though the platform has one";
+        is_deeply connect_to( $tenant->slug )->query('SELECT version, is_own FROM theme_settings')->arrays->to_array,
+            $method eq 'create' ? [] : [ [ Registry::Theme->newest, 0 ] ], "$method: " . ( $method eq 'create' ? 'which does nothing about themes' : 'it is on the newest version, with no theme of its own' );
     }
-
-    # A later version than any that ships, for as long as its class is there: 1 is also the column's default.
-    write_version( 'Registry::Theme', 1000 );
-    is( Registry::DAO::Tenant->create( $registry, { name => 'Later', slug => 'on_later' } )->theme_version, 1000, 'the newest is asked for, not taken to be 1' );
-    is( Registry::DAO::Tenant->create( $registry, { name => 'First', slug => 'on_first', theme_version => 1 } )->theme_version, 1, 'one that is given a version keeps it' );
-    unlink grep {-f} map {"$_/Registry/Theme/V1000.pm"} @INC;
-    is( Registry::Theme->newest, $newest, 'and that version is gone again' );
     clear();
 };
 

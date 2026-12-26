@@ -1,5 +1,5 @@
--- ABOUTME: Verify registry and every tenant schema that exists has theme_pages, with each column and its index.
--- ABOUTME: Fails naming the schema and what it lacks, or the column that registry.tenants lacks.
+-- ABOUTME: Verify registry and every tenant schema that exists has theme_pages with its index, and theme_settings with its row.
+-- ABOUTME: Fails naming the schema and what it lacks: a table, a column, the index or the row.
 
 -- Verify registry:theme-pages on pg
 
@@ -8,34 +8,39 @@ BEGIN;
 DO $$
 DECLARE
     s       name;
+    t       text;
     missing text;
+    has_row boolean;
 BEGIN
-    SELECT string_agg(c, ', ') INTO missing FROM unnest(ARRAY['theme_version', 'theme_is_own']) c
-     WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a
-                        WHERE a.attrelid = 'registry.tenants'::regclass AND a.attname = c AND a.attnotnull AND NOT a.attisdropped);
-    IF missing IS NOT NULL THEN
-        RAISE EXCEPTION 'registry.tenants lacks the required column(s) %', missing;
-    END IF;
-
     FOR s IN
         SELECT 'registry'::name
         UNION ALL
         SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
     LOOP
         CONTINUE WHEN to_regnamespace(format('%I', s)) IS NULL;
-        IF to_regclass(format('%I.theme_pages', s)) IS NULL THEN
-            RAISE EXCEPTION 'schema % lacks the table theme_pages', s;
-        END IF;
 
-        SELECT string_agg(c, ', ') INTO missing FROM unnest(ARRAY['id', 'page', 'source', 'base_version', 'saved_by', 'saved_at']) c
-         WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a
-                            WHERE a.attrelid = to_regclass(format('%I.theme_pages', s)) AND a.attname = c AND a.attnotnull AND NOT a.attisdropped);
-        IF missing IS NOT NULL THEN
-            RAISE EXCEPTION 'theme_pages in schema % lacks the required column(s) %', s, missing;
-        END IF;
+        FOREACH t IN ARRAY ARRAY['theme_pages', 'theme_settings'] LOOP
+            IF to_regclass(format('%I.%I', s, t)) IS NULL THEN
+                RAISE EXCEPTION 'schema % lacks the table %', s, t;
+            END IF;
+
+            SELECT string_agg(c, ', ') INTO missing
+              FROM unnest(CASE t WHEN 'theme_pages' THEN ARRAY['id', 'page', 'source', 'base_version', 'saved_by', 'saved_at']
+                                 ELSE ARRAY['only_row', 'version', 'is_own'] END) c
+             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a
+                                WHERE a.attrelid = to_regclass(format('%I.%I', s, t)) AND a.attname = c AND a.attnotnull AND NOT a.attisdropped);
+            IF missing IS NOT NULL THEN
+                RAISE EXCEPTION '% in schema % lacks the required column(s) %', t, s, missing;
+            END IF;
+        END LOOP;
 
         IF to_regclass(format('%I.theme_pages_page_saved_at_idx', s)) IS NULL THEN
             RAISE EXCEPTION 'theme_pages in schema % lacks its index on page and saved_at', s;
+        END IF;
+
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.theme_settings)', s) INTO has_row;
+        IF NOT has_row THEN
+            RAISE EXCEPTION 'theme_settings in schema % has no row', s;
         END IF;
     END LOOP;
 END $$;

@@ -1,5 +1,5 @@
 -- ABOUTME: theme_pages holds a tenant's own version of a page, one row for each revision, in registry and every tenant schema.
--- ABOUTME: registry.tenants gets the version of the theme a tenant is on, and whether its theme is its own.
+-- ABOUTME: theme_settings says which version of the theme a tenant is on, and whether its theme is its own. Both can move with the tenant (ADR 009).
 
 -- Deploy registry:theme-pages to pg
 -- requires: copy-workflow-without-templates
@@ -7,16 +7,6 @@
 BEGIN;
 
 SET client_min_messages = 'warning';
-
--- Both have a default, so the release still serving goes on making tenants.
-ALTER TABLE registry.tenants
-    ADD COLUMN theme_version integer NOT NULL DEFAULT 1 CHECK (theme_version > 0),
-    ADD COLUMN theme_is_own  boolean NOT NULL DEFAULT false;
-
-COMMENT ON COLUMN registry.tenants.theme_version IS
-    'The version of Registry''s theme that the tenant''s pages come from, or that its own theme was copied from.';
-COMMENT ON COLUMN registry.tenants.theme_is_own IS
-    'Whether the tenant''s own pages, in theme_pages of its schema, are shown in place of the shipped ones.';
 
 DO $$
 DECLARE
@@ -42,6 +32,16 @@ BEGIN
         $f$, s);
         -- With the default name, as clone_schema's LIKE ... INCLUDING ALL gives, so every schema names it alike.
         EXECUTE format('CREATE INDEX ON %I.theme_pages (page, saved_at DESC)', s);
+
+        -- One row at most, because only_row can only be true. A tenant without one is on version 1.
+        EXECUTE format($f$
+            CREATE TABLE %I.theme_settings (
+                only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+                version  integer NOT NULL CHECK (version > 0),
+                is_own   boolean NOT NULL DEFAULT false
+            )
+        $f$, s);
+        EXECUTE format('INSERT INTO %I.theme_settings (version) VALUES (1)', s);
     END LOOP;
 END $$;
 
