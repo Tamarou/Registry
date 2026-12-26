@@ -175,6 +175,10 @@ subtest 'odd filters' => sub {
     $catalog->for_public( \%filters, \%only );
     is_deeply \%filters, \%filters_were, "the visitor's hash is as it was";
     is_deeply \%only,    \%only_were,    "and the author's";
+
+    my ( %asks_nothing, %chose_nothing );
+    $catalog->for_public( \%asks_nothing, \%chose_nothing );
+    is_deeply [ \%asks_nothing, \%chose_nothing ], [ {}, {} ], 'and empty hashes gain no keys';
 };
 
 subtest 'one read serves every question' => sub {

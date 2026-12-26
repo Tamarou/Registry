@@ -142,14 +142,15 @@ class Registry::DAO::ProgramCatalog {
         $_->{project} = Registry::DAO::Project->new( $_->{project}->%* ) for @$copy;
         my @offered = grep { _is_of( $_, $only->{location}, $only->{program_type} ) } @$copy;
 
-        # The filter options come from everything on sale, not from what the
-        # filters left.
+        # The filter options come from everything on sale that the author left, not
+        # from what the visitor's filters left.
         my %locations = map { $_->{location_id} => { id => $_->{location_id}, name => $_->{location} } } @offered;
-        my %program_types = map { $_ => $types->{$_} ? Registry::DAO::ProgramType->new( $types->{$_}->%* ) : undef }
+        my %type_of = map { $_ => $types->{$_} ? Registry::DAO::ProgramType->new( $types->{$_}->%* ) : undef }
             grep { defined } map { $_->{project}->program_type_slug } @offered;
 
         # Only a plain date filters; anything else is ignored.
-        my ( $from, $to ) = map { ( $_ // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a ? $_ : undef } @$filters{qw( date_from date_to )};
+        my ( $from, $to ) = map { ( $filters->{$_} // '' ) =~ /\A\d{4}-\d\d-\d\d\z/a ? $filters->{$_} : undef }
+            qw( date_from date_to );
 
         my @shown = grep {
             _is_of( $_, $filters->{location} || undef, $filters->{program_type} || undef )
@@ -162,7 +163,7 @@ class Registry::DAO::ProgramCatalog {
             my $program = $programs{ $s->{project}->id } ||= {
                 project      => $s->{project},
                 program_type => $s->{project}->program_type_slug
-                    ? $program_types{ $s->{project}->program_type_slug }
+                    ? $type_of{ $s->{project}->program_type_slug }
                     : undef,
                 sessions     => [],
             };
@@ -180,7 +181,7 @@ class Registry::DAO::ProgramCatalog {
 
         my $filter_locations = [ sort { $a->{name} cmp $b->{name} } values %locations ];
         my $filter_program_types = [ sort { $a->{name} cmp $b->{name} }
-            map { { slug => $_->slug, name => $_->name } } grep { defined } values %program_types ];
+            map { { slug => $_->slug, name => $_->name } } grep { defined } values %type_of ];
 
         return {
             programs             => \@sorted,
