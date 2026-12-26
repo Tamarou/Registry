@@ -8,6 +8,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 
+use CommonMark;
 use Mojo::File qw(path);
 use Test::More;
 use Test::Registry::DB;
@@ -20,7 +21,6 @@ use Registry::DAO::Tenant;
 use Registry::DAO::ThemePage;
 use Registry::DAO::User;
 use Registry::FormNote;
-use Registry::PageFormat;
 use Registry::Theme;
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
@@ -133,13 +133,13 @@ my sub asked_at ($slug) {
     return $c;
 }
 
-# How often each text is read while $code runs, by the real parser.
+# How often each text is read while $code runs, counted where the page reader hands it to CommonMark, which reads it still.
 my sub times_read ($code) {
-    my $parse = Registry::PageFormat->can('parse');
+    my $parse = CommonMark->can('parse_document');
     my %read;
     {
         no warnings 'redefine';
-        local *Registry::PageFormat::parse = sub ( $class, $source ) { $read{$source}++; return $class->$parse($source) };
+        local *CommonMark::parse_document = sub ( $class, $source, @more ) { $read{ $source =~ s/\n\n\z//r }++; return $class->$parse( $source, @more ) };
         $code->();
     }
     return \%read;
