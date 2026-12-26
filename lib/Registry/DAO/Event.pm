@@ -5,6 +5,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     use Carp         qw( carp );
     use DateTime;
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Location;
 
 
     field $id :param :reader;
@@ -238,7 +239,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         $days = 7 unless defined $days && $days =~ /\A\d{1,3}\z/;
 
         # One row for each child and day, however many seats or bookings reach it.
-        return $db->query(q{
+        my $events = $db->query(q{
             SELECT * FROM (
                 SELECT DISTINCT ON (fm.id, ev.id)
                        ev.id AS event_id, ev.time AS at,
@@ -247,7 +248,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                        to_char((ev.time + ev.duration * interval '1 minute') AT TIME ZONE l.time_zone, 'HH12:MI AM') AS finish,
                        (ev.time AT TIME ZONE l.time_zone)::date - (now() AT TIME ZONE l.time_zone)::date AS days_away,
                        r.name AS session_name, l.name AS location_name,
-                       l.address_info->>'address' AS location_address,
+                       l.address_info AS location_address,
                        fm.child_name, x.mark AS attendance_status
                   FROM entitlements e
                   JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
@@ -260,7 +261,9 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                    AND ev.time >= now() AND ev.time <= now() + make_interval(days => ?)
                  ORDER BY fm.id, ev.id, (x.mark IS NULL), r.name
             ) days ORDER BY at, child_name, event_id
-        }, $parent_id, $parent_id, $days)->hashes->to_array;
+        }, $parent_id, $parent_id, $days)->expand->hashes->to_array;
+        $_->{location_address} = Registry::DAO::Location->address_line( $_->{location_address} // {} ) for @$events;
+        return $events;
     }
 
     # What only a day's list reads, per event: the marks taken and whether it has a register.
