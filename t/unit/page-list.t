@@ -37,7 +37,7 @@ my @OWN = (
 
 # Pages still to be written in Markdown. This list may only shrink, and the
 # number is its length.
-my $MOST_LEFT = 135;
+my $MOST_LEFT = 134;
 my @NOT_YET = qw(
     admin-dashboard/dashboard-overview
     admin-dashboard/edit_session
@@ -164,7 +164,6 @@ my @NOT_YET = qw(
     tenant-signup/profile
     tenant-signup/review
     tenant-signup/users
-    tenant-storefront/program-listing
     user-creation/complete
     user-creation/index
     user-creation/info
