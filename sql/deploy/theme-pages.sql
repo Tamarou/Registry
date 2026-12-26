@@ -8,6 +8,10 @@ BEGIN;
 
 SET client_min_messages = 'warning';
 
+-- The release still serving takes signups meanwhile. One that is still open has cloned a registry without these
+-- tables, and the loop below would not see its tenant. This waits for it, and holds the next until these are there.
+LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE;
+
 DO $$
 DECLARE
     s name;
