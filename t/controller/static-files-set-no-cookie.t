@@ -131,7 +131,8 @@ on_each_host 'the static prefix is honoured' => sub (%H) {
 on_each_host 'a write to a static path is not sessionless' => sub (%H) {
     my $t      = client();
     my $marked = marks($t);
-    $t->post_ok( '/favicon.svg' => \%H )->status_is( 403, 'a tokenless POST is refused' )
+    my $cookie = session_cookie( $t, user_id => $member->{admin}->id );
+    $t->post_ok( '/favicon.svg' => { %H, Cookie => $cookie } )->status_is( 403, 'a tokenless POST is refused' )
       ->content_is( 'CSRF token validation failed', 'by the CSRF check, which reads the session' );
     is $marked->(), 0, 'the request is not marked sessionless';
     ok defined set_cookie($t), 'and the session the check read is written back';
