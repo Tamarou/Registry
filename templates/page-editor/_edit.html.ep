@@ -78,9 +78,12 @@
 % } else {
 <div class="page-editing">
     <div>
-        %# A browser that opens this address again puts back what was typed, by the names in the form. It must not do so
-        %# beside the id of a revision that was not there when that was typed.
-        <form method="post" action="<%= $action %>" name="opened-<%= $screen->{opened} %>" data-page-form>
+        %# A browser that goes Back to a page it no longer has asks for it again, and puts what was typed into the new
+        %# form when that looks like the old one. It must not stand beside the id of a revision that its writer never
+        %# saw, or a save would replace that unseen. So the form is another one after each save: Chromium goes by the
+        %# names of the first two fields, and Firefox by the name of the form.
+        <form method="post" action="<%= $action %>" name="after-<%= $screen->{opened} %>" data-page-form>
+            <input type="hidden" name="after-<%= $screen->{opened} %>">
             <input type="hidden" name="page" value="<%= $name %>">
             <input type="hidden" name="opened" value="<%= $screen->{opened} %>">
             <div class="form-group"><%= $box->() %></div>

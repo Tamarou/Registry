@@ -181,7 +181,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             source       => $text,
             base_version => $theme->number,
             saved_by     => $form->{user}{id},
-            opened       => $seen && $seen->id,
+            opened       => $opened || undef,
 
             # Not when they are shown already: somebody may go back to the shipped pages while this one is read.
             make_own => !$was_own,
