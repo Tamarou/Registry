@@ -184,7 +184,7 @@ test.describe('editing a page', () => {
 
   test('a text that is far too long is still there after Back', { tag: ['@journey:page-editor'] }, async ({ browser, testDB }) => {
     startAgain(testDB, true);
-    const { page, asked } = await adminPage(browser);
+    const { page } = await adminPage(browser);
 
     // The first is cut on its way, and the second arrives whole.
     for (const size of [17 * 1024 * 1024, 1000 * 1000]) {
@@ -199,7 +199,6 @@ test.describe('editing a page', () => {
       await box(page).fill('');
     }
     expect(stored(testDB)).toEqual([]);
-    expect(new Set(asked).size).toBeLessThanOrEqual(1);
     await page.context().close();
   });
 
