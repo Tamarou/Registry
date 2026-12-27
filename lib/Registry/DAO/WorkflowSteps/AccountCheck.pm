@@ -50,7 +50,8 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
                 purpose => 'login',
             });
 
-            my $base_url = $form_data->{_base_url} // $ENV{BASE_URL} // '';
+            # Never from the form: the mail would carry the sign-in link to whatever site it named.
+            my $base_url = $ENV{BASE_URL} // '';
             my $notification = Registry::DAO::Notification->create($db, {
                 user_id  => $user->id,
                 type     => 'magic_link_login',
