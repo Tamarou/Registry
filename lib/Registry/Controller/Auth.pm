@@ -271,6 +271,9 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             $self->_landing;    # an invite lands on registration; the unused return_to goes too
             return $self->redirect_to('/auth/register-passkey');
         }
+
+        # The next full page offers to set up Face ID (layouts/app), once.
+        $self->session( offer_passkey => 1 ) unless Registry::DAO::Passkey->for_user( $self->dao->db, $token->user_id );
         return $self->redirect_to( $self->_landing );
     }
 
@@ -376,6 +379,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     method register_passkey {
         return $self->redirect_to('/auth/login?return_to=/auth/register-passkey') unless $self->stash('current_user');
 
+        delete $self->session->{offer_passkey};    # this is what it offers
         $self->render(template => 'auth/register-passkey');
     }
 

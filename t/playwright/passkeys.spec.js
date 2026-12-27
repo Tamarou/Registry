@@ -196,3 +196,83 @@ test.describe('a browser without passkeys', () => {
     expect(asked).toEqual([]);
   });
 });
+
+test.describe('the offer after a sign-in by email', () => {
+  const offer = (page) => page.getByRole('region', { name: 'Face ID or a fingerprint' });
+
+  test('leads to the page for a passkey, and from there on', async ({ page, testDB }, testInfo) => {
+    const user = seed(testDB);
+    // Where the page begins, on every frame: panels that load later move things below that, not it.
+    await page.addInitScript(() => {
+      window.tops = new Set();
+      const look = () => {
+        const main = document.querySelector('main');
+        if (main) window.tops.add(Math.round(main.getBoundingClientRect().top + window.scrollY));
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await addVirtualAuthenticator(page);
+    await loginWithToken(page, user.token, ORIGIN);
+    const home = new URL(page.url()).pathname;
+    expect(home, 'the sign-in lands where it always did').not.toMatch(/^\/auth\//);
+    await expect(offer(page)).toBeVisible();
+    await expect(offer(page)).toContainText('Use Face ID or a fingerprint next time?');
+    expect(await page.evaluate(() => document.activeElement === document.body), 'it does not take the focus').toBe(true);
+    expect(await page.evaluate(() => document.querySelector('header.shell-bar').getBoundingClientRect().bottom
+      - document.getElementById('passkey-offer').getBoundingClientRect().top), 'under the bar').toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => [...window.tops]), 'and does not move the page').toHaveLength(1);
+    await captureScreens(page, 'passkey offer', testInfo);
+
+    await offer(page).getByRole('link', { name: 'Set it up' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('h1')).toHaveText('Add a Passkey');
+    await expect(page.getByRole('link', { name: 'Go on' })).toBeHidden();
+    await page.click('#register-passkey-btn');
+    await page.getByRole('link', { name: 'Go on' }).click();
+    await expect(page, 'on their home').toHaveURL(`${ORIGIN}${home}`);
+    await expect(offer(page)).toHaveCount(0);
+  });
+
+  test('"Not now" hides it, and this browser is not asked again', async ({ page, testDB }) => {
+    await addVirtualAuthenticator(page);
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    await offer(page).getByRole('button', { name: 'Not now' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(offer(page)).toBeHidden();
+    await expect(page.locator('main'), 'the keyboard goes on with the page').toBeFocused();
+    expect(await page.evaluate(() => Object.entries({ ...localStorage })), 'only a time is kept')
+      .toEqual([['no-passkey-offer-until', expect.stringMatching(/^\d+$/)]]);
+
+    await page.context().clearCookies();
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    await expect(page.locator('#passkey-offer'), 'the server offers').toHaveCount(1);
+    await expect(page.locator('#passkey-offer'), 'the browser does not show it').toBeHidden();
+    // A year later it may.
+    await page.evaluate(() => localStorage.setItem('no-passkey-offer-until', Date.now() - 1));
+    await page.context().clearCookies();
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    await expect(offer(page)).toBeVisible();
+  });
+
+  for (const [what, options] of [['on a device that cannot do it', {}], ['without JavaScript', { javaScriptEnabled: false }]]) {
+    test(`is not shown ${what}`, async ({ browser, testDB }) => {
+      const page = await (await browser.newContext(options)).newPage();
+      await loginWithToken(page, seed(testDB).token, ORIGIN);
+      await expect(page.locator('#passkey-offer')).toHaveCount(1);
+      await expect(page.locator('#passkey-offer')).toBeHidden();
+      await page.context().close();
+    });
+  }
+});
+
+test('the long button stays inside a narrow phone', async ({ page }) => {
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${ORIGIN}/auth/login`);
+    const button = page.getByRole('button', { name: 'Sign in with Face ID, fingerprint or passkey' });
+    const [box, card] = [await button.boundingBox(), await page.locator('main .card').boundingBox()];
+    expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(card.x + card.width - 8);
+    expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth), 'with all its words').toBeLessThanOrEqual(0);
+  }
+});

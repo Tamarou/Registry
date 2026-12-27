@@ -11,6 +11,7 @@
     <button id="register-passkey-btn" type="button" class="btn btn-primary">Add a passkey</button>
 
     <p id="passkey-message" role="status"></p>
+    <p id="passkey-go-on" hidden><a class="btn btn-secondary" href="<%= home_url %>">Go on</a></p>
 </div>
 
 <script src="<%= static_url %>/js/pages/passkeys.js"></script>

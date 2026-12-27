@@ -196,6 +196,21 @@ reached only through a passkey, so the sign-in page has one button for all of
 them: "Sign in with Face ID, fingerprint or passkey". Verification of the user is
 `preferred`, not required: a security key that is only touched works too.
 
+### The Offer after a Sign-In by Email
+
+Whoever signs in by the button or the code of a mail, and has no passkey in this
+tenant, is offered one: "Use Face ID or a fingerprint next time?", with "Set it
+up" and "Not now". It stands above the first full page of the shell, and changes no
+landing. The session holds `offer_passkey` from the sign-in until that page is
+rendered; fragments, error pages and pages with `no_offers` (the connector's
+consent) leave it for the next. An invite leads to the page for a passkey itself.
+
+The offer is hidden in the HTML. `public/js/passkey-offer.js` shows it where the
+device can verify its user. The pages of the sign-in ask the device beforehand and
+keep the answer for the tab, so the offer is there before the page is painted; only
+when there is no answer yet does it appear a moment later. "Not now" is remembered
+in the browser for a year, as a time and nothing else.
+
 ## Magic Links Implementation
 
 ### Token Generation

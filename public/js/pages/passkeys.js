@@ -84,6 +84,9 @@
                     }
                 });
                 msgEl.textContent = 'Passkey added. You can now sign in with it on this device.';
+                document.getElementById('passkey-go-on').hidden = false;
+                // Back to the page that offered this must not offer it again (passkey-offer.js).
+                try { sessionStorage.setItem('can-use-face-id', '0'); } catch (closed) { /* nothing is remembered */ }
             } catch (e) {
                 msgEl.textContent = sentenceFor(e,
                     'No passkey was added. Try again when you are ready.',

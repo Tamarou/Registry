@@ -374,6 +374,7 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 | `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap |
 | `.shell-group` | A `<details>` per menu group, gathering every entry of that group where its name first appears: an accordion in the sheet, a dropdown from 768px |
 | `.shell-link` | One menu entry, a link, or a button (Sign out, whose form stands after the page); `aria-current="page"` marks the current one with an accent bar |
+| `.shell-offer` | One offer above the page, right after a sign-in by email: a labelled region with a sentence, a link and "Not now". Hidden until its script shows it |
 | `.shell-main` | The page's content, centred, at most 1200px wide |
 | `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |
 
@@ -402,6 +403,7 @@ interface:
 | `enable_background_effects` | stash | The grid background and floating shapes behind the page |
 | `no_container` | stash | The page in a bare `<main>`, full width, for pages that set their own width (storefronts) |
 | `own_main` | stash | The page brings its own `<main>` (the workflow layout); the shell adds none |
+| `no_offers` | stash | No offer above this page (the connector's consent) |
 | `head` | content block | More `<head>`, after the stylesheets, the brand and the CSRF meta |
 | `javascript` | content block | Scripts at the end of `<body>` |
 
