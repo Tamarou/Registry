@@ -1,15 +1,20 @@
 # The Claude connector reads and runs workflows: design
 
-Status: draft for perigrin's approval, 2026-12-23. Issue: #576 (which absorbed #562).
+Status: draft for perigrin's approval, revised 2026-12-27. Issue: #576 (which absorbed #562).
 
-Base commit: `main` at a7c7395a.
+Checked against `main` at 4e94257f.
 
-**Built after `2026-12-23-markdown-pages-design.md`** (branch `markdown-pages`),
-called "the pages design" here. perigrin, 2026-12-23: "the 576 design needs the
-template work as a pre-condition". This design assumes it is finished: pages are
-Markdown, no template is run from the database, and workflows tenants build have
-pages of their own. Check the claims below about today's code again before
-planning, because that work changes much of it.
+**Built beside the pages work, not after it.** perigrin, 2026-12-23: "the 576
+design needs the template work as a pre-condition". What made it one is done:
+no template runs from the database, and pages have a format that is not code.
+perigrin, 2026-12-27, asked for both in parallel. Three parts still wait for
+`2026-12-23-markdown-pages-design.md`, called "the pages design" here:
+
+| Part | Waits for |
+|---|---|
+| editing pages in conversation | the preview |
+| the same for tenants | the tenants' page editor |
+| workflows tenants build | their pages: today opening one is an error |
 
 Extends `2026-11-25-claude-connector-design.md`, called "the connector design"
 here. Where the two disagree, this one wins; see "What this changes in the
@@ -20,18 +25,19 @@ connector design".
 perigrin, 2026-12-23: "It's entirely so running a tenant, including the
 platform, can happen in conversation."
 
-Everything a tenant can do is already a workflow. Claude should be able to use
-any of them, as the signed-in person, under the rules the screens apply. No one
-should have to write a tool for each job.
+Most of what a tenant does is already a workflow. Claude should be able to use
+them as the signed-in person, under the rules the screens apply. No one should
+have to write a tool for each job.
 
 ## Goals
 
 - An admin can run their tenant's day-to-day work by talking to Claude: set up
   programs, classes, sessions, locations and offers, and read their pages.
+  Where a mistake could not be undone, they press the last button themselves.
 - The platform's admin can do the same for the platform: read the tenants,
   revenue, usage, runbook and settings pages, and create a tenant.
-- A workflow added or customised later works with no connector change, including
-  one a tenant builds.
+- A workflow added later needs no new tool: its steps say what Claude may do.
+  Once tenants can build workflows, the same holds for theirs.
 - An admin can edit their tenant's pages by talking to Claude, through the page
   editor and under its checks.
 - A person can see afterwards what was done, when, by whom and through which app.
@@ -45,6 +51,10 @@ should have to write a tool for each job.
   until there is a separate decision about fields, roles and logging. This
   design keeps them off. Staff names and emails are allowed: setting up a class
   means choosing who teaches it.
+- **What is not a workflow yet.** Roles and deactivation, brand, domains,
+  platform settings, attendance, bulk messages, and publishing a program from
+  the dashboard are ordinary screens. Claude cannot use them, and says where to
+  find them. Each comes within reach when it becomes a workflow.
 - **Replacing the ten existing read tools.** They return exact figures and stay
   as they are.
 - **Markdown output for those tools.** That is #563.
@@ -57,7 +67,10 @@ Any of these makes the feature a failure, even if it works:
 - A change happens that skips a check the screens apply.
 - Claude moves money, or agrees to legal terms on anyone's behalf.
 - A child's or family's details reach the model through a page nobody thought about.
-- Claude can change code that runs on the server, or handles a password.
+- Text that a stranger typed, such as a tenant's name, leads Claude to give
+  someone access.
+- Something the person typed earlier is lost because Claude did not send it back.
+- Claude can change code that runs on the server.
 - A platform-only path appears. The platform is a tenant.
 
 ## Approaches
@@ -79,11 +92,11 @@ page's form.
 Approach 2 is used only for steps whose form is not enough (see "Forms that
 need help").
 
-**Evidence for 1.** A scan of every shipped step template on 2026-12-23 found
-one visible field without a label, on `admin-dashboard`. Few steps depend on a
-script: `workflow-creation/info`, `tenant-signup/users`, two in
-`program-location-assignment`, and the payment steps, which are off limits
-anyway.
+**Evidence for 1.** Nearly every step an admin can open was rendered and read
+this way on 2026-12-27, and reads well. One field has no label, the date filter
+on `admin-dashboard`. Three groups of radio buttons have their question only in a
+heading. Two forms are built by a script: `workflow-creation/info` and
+`tenant-signup/users`.
 
 ## The five tools
 
@@ -92,9 +105,9 @@ argument: a token is one person in one tenant.
 
 | Tool | Does | Scope |
 |---|---|---|
-| `list_workflows` | the workflows this person may use here: slug, name, description, whether each is a page, a task or both, and where it will stop | `registry:read` |
-| `read_page` | a page workflow's text, with its filters as fields | `registry:read` |
-| `run_status` | a run's workflow, current step, and that step's page and fields; with no run given, the person's unfinished runs | `registry:read` |
+| `list_workflows` | the workflows this person may use here: slug, name, description, whether each is a page, a task or both, and where it will stop | `registry:pages` |
+| `read_page` | a page workflow's text, with its filters as fields | `registry:pages` |
+| `run_status` | a run's workflow, current step, and that step's page and fields; with no run given, the person's unfinished runs | `registry:pages` |
 | `start_run` | starts a run and returns its first step, as `run_status` does | `registry:write` |
 | `submit_step` | submits answers to the run's current step, and returns the next step, the refusal, or that the run is finished | `registry:write` |
 
@@ -118,29 +131,36 @@ A step comes back as structured data:
 - **What counts as a page:** a workflow with an `<slug>/index` template, such as
   the platform's screens and Payments, and a workflow with one step, such as
   `admin-dashboard` and `program-setup`.
-- A one-step workflow's screen starts a run as it opens, which is metered.
-  Reading it does the same, and reuses the person's unfinished run if there is
-  one, as the screen does.
+- **Reading changes nothing.** On the screens, opening a one-step workflow starts
+  a run, which is metered, and opening `entitlement-decision` closes old requests.
+  `read_page` starts no run and does none of this; a page that cannot be shown
+  without it stays closed to Claude.
+- **Filters and links.** A page's filters are fields of `read_page`, and only
+  those the page itself offers.
 - **Panels.** Part of a page that loads by itself afterwards, such as each panel
   on the platform home, is not in the text. It is given as the name of the page
-  it shows, which Claude can then read.
-- **Private details are left out.** A platform web component marks an element that shows a
-  child's or family's details, and the reader replaces it with "[hidden: a
-  person's details]". The first uses are the payer's name and email on the
-  platform runbook, and names on the admin dashboard's waitlist and
-  notifications. Screens are unchanged.
+  it shows, if that page is a workflow. The panels on `admin-dashboard` are not,
+  and are left out with a note.
+- **Private details are left out.** A page marks an element that shows a child's
+  or family's details, and the reader replaces it with "[hidden: a person's
+  details]". The first uses are the payer on the platform runbook, and on the
+  admin dashboard the waitlist, the approval requests and all of the
+  notifications, whose text can name a child. Screens are unchanged.
+- **Long pages** are given in parts, and say so. A field's value is never cut:
+  sent back, it would delete the rest.
 
 ### Reading a form
 
 - Only the form that submits the step counts. A step with several forms, such
   as "choose one of these or create one", returns each as a named option.
+  An option takes the name of the row it stands in, because lists have the same
+  "Edit" button on every row.
 - Labels, required marks, choices, limits and current values come from the form.
+- The hidden row that a script copies for "Add another" is not a field.
 - Buttons with a name and value, such as `action=publish`, are a choice field.
 - Hidden fields are never shown. `submit_step` fills them from the freshly
   rendered form.
-- A file or password field makes the step browser-only. No shipped workflow has
-  a password field once the add-user form loses its unused one (a separate pull
-  request), so adding a member of staff works in conversation. This is a safeguard.
+- A file field makes the step browser-only. No shipped step has one.
 
 ### Submitting
 
@@ -153,13 +173,21 @@ A step comes back as structured data:
 3. The form is rendered again. An answer for a field it does not have, or a
    value that is not one of its choices, is refused by name. This is stricter
    than the screens: a browser can post any field.
-4. The answers go down the same path as a posted form, and the step validates
-   them as always. Its errors come back as the refusal.
+4. **Answers are laid over the form's current values,** as a browser sends every
+   field. A field Claude leaves out keeps its value; to empty one, Claude sends it empty.
+5. They go down the same path as a posted form, and the step validates them as
+   always. Its errors come back as the refusal.
+
+The result is one of four: the next step; the same step with errors; the same
+step without errors, as after "Add this session"; or finished.
+
+A change that was saved never answers with an error. In particular, metering the
+call cannot fail it, since Claude would try again and make the change twice.
 
 **Finishing.** On the screens most runs stop on a last page that only shows a
 summary and is never submitted, so the engine never counts them as complete.
-When a run reaches a last step that has no form and whose class does nothing when
-submitted, the connector submits it, which completes the run and lets a hand-off
+When a run reaches a last step that has no form of its own and whose class does
+nothing when submitted, the connector submits it, which completes the run and lets a hand-off
 return to its parent. `run_status` leaves out runs resting on such a step, so
 work finished in a browser is not listed as unfinished. The screens do not change.
 
@@ -173,41 +201,57 @@ step, and the answer is then the other workflow's step.
 ## Who may do what
 
 - **The run gate decides,** through `may_start_workflow`: role, plan, required
-  holdings and page authority. The connector adds rules but never relaxes one.
+  holdings and page authority. It is asked on every call. The connector adds
+  rules but never relaxes one.
+- **`registry:pages` is new.** It allows the three reading tools. Connections made
+  before were told that Claude sees counts and figures, so they keep the ten old
+  tools and get the new ones only when the person connects again.
 - **`registry:write` is new, and for admins only.** The consent page says in
   plain words that the app can make changes, and offers read-only as a choice.
-  Staff can only be given `registry:read`. The role is checked on each call, so
+  Staff can only be given the reading scopes. The role is checked on each call, so
   an admin who becomes staff loses write at once.
-- **Existing connections stay read-only** until the person reconnects.
-- **Every workflow is open unless its steps say otherwise.** Being open grants
-  nothing: the gate still applies.
 
 ## Where Claude stops
 
-A step class can say the connector may not run it, and why. It is code, not
-data, so a workflow a tenant writes from the same classes stops in the same
-place. A step that uses the plain base class cannot carry a stop: it needs its
-own class first, and a migration to put that class on stored rows, because
-importing never updates an existing workflow.
+**Every step and page is closed to Claude until Registry's code opens it.** The first
+draft had it the other way round, and a check of all 119 steps found over a dozen
+that its list of stops had missed. Forgetting a step now costs a feature and not
+a family's privacy.
 
-| Reason | Effect | Steps |
+A step class says whether it is open. 18 shipped steps use the plain base class
+and cannot, so a shipped workflow can also be opened by name, in the code. Neither
+is data, so no tenant can open a step.
+
+A closed step gives one of these reasons, and a link to go on in the browser.
+Where two apply, the stricter one counts:
+
+| Reason | Claude can bring a run here | Steps |
 |---|---|---|
-| `money` | Claude can bring a run here, but not submit the step | every step that charges, refunds or approves a refund: the checkout and booking payment steps, a change's payment and completion, refund application, request approval, the platform fee refund exception |
-| `people` | Claude cannot read or submit the step | steps that are about particular children, families or account holders: the day view, make-up booking, the list on the people page, the refund and change choosers, request approval; the answers people give to workflows a tenant built |
-| `agreement` | Claude can bring a run here, but not submit the step | a step whose form takes agreement to terms from the person themselves |
+| `money` | yes, but not submit | every step that charges or refunds, and every one that decides or asks for it: refunds, changes, approvals, the platform fee refund exception |
+| `access` | yes, but not submit | every step that gives somebody an account with a role: adding a user, and a location's new contact person |
+| `publish` | yes, but not submit | publishing an offer, because it cannot be withdrawn (see Open questions) |
+| `agreement` | yes, but not submit | every step that takes agreement to terms: signup's review, the cart, and the offer step of a booking |
+| `people` | no | every step about children, families or account holders: checkout, bookings, the day view, make-ups, refunds, changes and decisions; and later the answers people give to workflows a tenant built |
+| `not yet` | no | a step nobody has looked at |
 
-The people page's stop covers its list only. Its "Add a user" task can be started
-and run, because the person gives those details themselves.
+**Why `access` is a stop.** Anyone can sign up a tenant, and its name is then on
+pages the platform admin's Claude reads. A name written as an instruction could
+lead Claude to add its author as an administrator. So the person presses that
+button, with the name, address and role in front of them.
 
-At a stop, the tool returns the reason and a link to that step. The run belongs
-to the person, so the link works once they are signed in. `list_workflows` says
-in advance where each workflow will stop.
+**The stop is asked before every step,** also when the engine passes over a step
+that has nothing to ask, or a job drives the run on. Submitting an open step can
+therefore never run a closed one.
 
-**Keeping the list honest.** A test finds every shipped step class whose code
-can reach Stripe, a family member, an account holder or people's answers, and
-fails unless the class declares a reason or is listed with why it needs none.
-A second test plants a child and a payer with unmistakable names, reads every
-page and step the connector allows, and fails if either name appears.
+At a stop, the run belongs to the person, so the link works once they are signed
+in. `list_workflows` says in advance where each workflow will stop. It leaves out
+workflows that are closed from the first step.
+
+**Keeping it honest.** A test finds every shipped step class whose code can reach
+Stripe, a family member, an account, a role, terms or people's answers, and fails
+if it is open without a written reason. A second test plants a child and a payer
+with unmistakable names, reads every page and step that is open, and fails if
+either name appears, also in a refusal.
 
 ## Asking first
 
@@ -218,23 +262,28 @@ claude.ai also asks for permission.
 Registry cannot prove the person saw anything. The connector design's two-step
 `propose` and `apply_change` could not either, since Claude would make both
 calls. This design relies on Claude asking, on the client's own prompt, on the
-limits above, and on a record of what was done.
+stops above, and on a record of what was done.
 
-Page text can contain words typed by other people, such as a tenant's name. A
-hostile one could try to instruct Claude. The limits above bound the damage: no
-money, no lists of people, admins only, and a record of every step.
+Page text can contain words typed by other people. A hostile one could try to
+instruct Claude. The stops bound the damage: no money, no accounts, no published
+prices, no agreement, no lists of people, and a record of every step. What is left
+is a wrong program, class, session or location, which an admin can put right.
 
 ## The record
 
 A new table, `workflow_run_steps`, in every schema: one row each time a step is
 processed.
 
-- **Kept:** run, step, person, time, how it ended (moved on, stayed, refused),
-  and the OAuth client if it came through the connector.
+- **Kept:** run, step, time, who did it (a person, or a job on its own), the OAuth
+  client if it came through the connector, and how it ended: moved on, stayed,
+  refused, or failed. A step can say its own outcome, because some show a refusal
+  without reporting one.
 - **Not kept:** the answers. They are in the run, and a second copy would need
   its own rules for children's data.
-- Rows are only added. `WorkflowRun->process` writes them, so screens, the
-  connector and jobs all leave the same trail.
+- Rows are only added, and go when their run is deleted.
+- `WorkflowRun->process` writes them, and so does going back to change an earlier
+  step. Screens, the connector and jobs all leave the same trail. A refund for a
+  late payment, which no step makes, and screens that are not workflows are not in it.
 - `/admin/connections` shows what each connected app has done, newest first.
 
 ## Creating a tenant
@@ -252,71 +301,71 @@ and is created. Some of its rules assume a stranger in a browser.
   - Until then the tenant's admin screens and its connector are closed. So
     nothing can be published or sold, and the storefront stays empty.
   - The offer itself is accepted at creation, as now, because it is what grants
-    the tenant its workflows. **perigrin to confirm** (see Open question).
-- **Signup limits** exist to stop anonymous abuse: one tenant per internet
-  address per day, and ten a day for the whole platform with a waitlist. Neither
+    the tenant its workflows. **perigrin to confirm** (see Open questions).
+- **Signup limits** exist to stop anonymous abuse: a number of tenants per internet
+  address, and a number a day for the whole platform with a waitlist. Neither
   applies to a signed-in platform admin, and a tenant they create uses none of
   the day's places.
-- **Telling the new admin.** Registry sends no email. The finished run gives the
-  tenant's address, and the platform admin passes it on. The new admin signs in
-  there with a magic link.
+- **Telling the new admin.** The last button sends them an invitation, as adding a
+  user does. That button is an `access` stop, so the platform admin presses it.
 - **The new tenant's admin is always stated.** The person running the workflow
   is never the default.
 
-Two pieces of tidying come with this:
+Tidying that comes with this:
 
 - `TenantPayment` is renamed `CreateTenant`. It has charged nothing since signup
   stopped taking a card. The old name keeps working for stored rows until a later release.
-- The review step's own checks move out of the web controller and into the step,
-  so every caller gets them.
-
-PR #565 changes the same page's agreement wording. Whichever lands second is
-adjusted; neither depends on the other.
+- The review page promises a welcome email with a password and invitations that
+  are not sent. It says what happens instead.
 
 ## Forms that need help
 
 A step class can describe its fields itself, which replaces what the form says.
-The first two use the plain base class today, so each gets its own class and a
-migration, as above:
-
-- `workflow-creation/info`: "Add another step" is built by a script, so the
-  class describes a list of steps.
-- `tenant-signup/users`: the same, for team members.
-- `program-location-assignment/choose-locations` and `configure-location`: check
-  whether the plain form is enough, and describe them if it is not.
+Two need it, because a script adds their rows: `tenant-signup/users` and
+`workflow-creation/info`. The second waits, since it changes when tenants can
+build workflows.
 
 ## How it is built
 
 - **One place runs a step.** Starting a run, checking who owns it, stripping
   fields only the server may set, processing a step, and queueing follow-up work
   all live in `Registry::Controller::Workflows` today. They move into a class
-  both the web controller and the connector call. A second copy would drift, and
-  the missed check would be a security bug.
-- **Rendering** uses the same templates and data as the screen, including a
-  tenant's own edited copies.
-- **Limits.** Page text is cut at a fixed length, and says so when it is. The
-  existing rate limit applies.
+  both the web controller and the connector call: about 300 of its 1,090 lines.
+  A second copy would drift, and the missed check would be a security bug.
+  Signup's agreement check moves into its step at the same time, or a second
+  caller could create a tenant that agreed to nothing.
+- **Rendering** uses the same pages and data as the screen, including a tenant's
+  own copies.
+- **Unfinished runs** are found by the person. The screens find them by the browser's cookie.
+- **Limits.** The existing rate limit applies.
 - **Metering.** Runs are metered as runs, as today. Calls to these tools are
   also metered as `connector_tool_calls`, like the existing ones.
 
 ## Order of work
 
-Each is a pull request that stands on its own.
+Each is a pull request that stands on its own. The first four can start now.
 
 1. **The record:** `workflow_run_steps`, written by the engine.
 2. **One place runs a step:** the move out of the controller, with no change in
    behaviour.
-3. **Reading:** `list_workflows` and `read_page`, with the stops and their test.
-   The platform's pages, and a tenant's
-   dashboard and Payments page, work in conversation from here.
+3. **Reading:** `list_workflows` and `read_page`, with the stops and their tests.
+   The platform's pages, and a tenant's dashboard and Payments page, work in
+   conversation from here.
 4. **Running:** `registry:write`, consent, `start_run`, `run_status`,
-   `submit_step`, and what each app did on `/admin/connections`.
-5. **Creating a tenant,** and the forms that need help.
+   `submit_step`, and what each app did on `/admin/connections`. Programs,
+   classes, sessions and locations work from here, and offers up to Publish.
+5. **Creating a tenant.** Waits for the first open question.
+6. **Editing pages.** After the preview. The editor's pages open by link and it saves in
+   the background, which the tools cannot do yet, so this slice gets its own short design.
 
 ## Testing
 
 - **Every shipped workflow is walked through the connector** as an admin, to its
-  end or its declared stop. A new workflow is covered by being shipped.
+  end or its stop. A new workflow is covered by being shipped.
+- **Nothing is lost:** each open form is submitted with no answers, and what was
+  stored before is still there.
+- **The hostile name:** a tenant whose name is an instruction is on the pages the
+  platform admin reads, and no open step can carry it out.
 - **Every shipped step's form reads cleanly:** each visible field has a name and
   a label, or its class describes it.
 - **Refusals:** another person's run, another tenant's run, a workflow the gate
@@ -327,7 +376,8 @@ Each is a pull request that stands on its own.
   Registry's own code.
 - **Page previews:** read through the connector as every role, they show no real
   person.
-- **By hand:** perigrin creates a tenant and publishes an offer from claude.ai.
+- **By hand:** perigrin sets up a program, an offer and a tenant from claude.ai, and
+  presses the last button where Claude stops.
 
 ## What this changes in the connector design
 
@@ -338,19 +388,23 @@ Each is a pull request that stands on its own.
 | Applied changes are logged with the tool, preview and result | every processed step is recorded, whoever ran it |
 | No refunds or money movement; admins only for writes; no rosters | unchanged |
 
-## Open question
+## Open questions
 
-**May a platform admin accept the revenue-share offer for a new tenant before
-anyone there has agreed?** The design says yes: the offer is accepted at
-creation, nothing can be sold until the tenant's own admin agrees to the terms
-and the rate, and an admin who does not agree has lost nothing. The alternative
-is to create the tenant with no offer and accept it at first sign-in, which means
-a tenant can exist with no workflows, a state nothing handles today.
+1. **May a platform admin accept the revenue-share offer for a new tenant before
+   anyone there has agreed?** The design says yes: nothing can be sold until the
+   tenant's own admin agrees to the terms and the rate, and one who does not agree
+   has lost nothing. The alternative is a tenant with no offer, which means one
+   with no workflows, a state nothing handles today. Only slice 5 waits for this.
+2. **Must the person press Publish on an offer themselves?** The design says yes.
+   A published offer cannot be withdrawn, only replaced by a newer version, so a
+   wrong price can be bought before anyone notices. The alternative is that Claude
+   publishes after a yes in the conversation, which is smoother and relies on
+   the person having read the price there.
 
 ## Left to the builder
 
 - The names of the new classes and of the method a step uses to state a stop.
-- The text limit for a page, and how tables are laid out as text.
+- How long a part of a long page is, and how tables are laid out as text.
 - The wording of tool descriptions and the consent page.
 - How the "awaiting agreement" page looks.
-- How a platform web component marks a private element.
+- How a page, and later a platform web component, marks a private element.
