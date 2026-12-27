@@ -24,16 +24,17 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     # { form => { field => $answer } } and { name => $address }.
     my %GIVES = map { $_ => 1 } qw(values lists fields photos);
 
-    # How many of the tenants' own pages are kept once read.
-    my $MOST_KEPT = 500;
+    # How many characters the sources of the tenants' own pages that are kept once read may have in all.
+    my $MOST_KEPT = 500_000;
 
-    field $theme;          # the newest version of its place
-    field %place;          # root and namespace, as Registry::Theme takes them
-    field %is_shipped;     # the names of the pages of every version there
-    field %is_version;     # and the numbers of those versions
-    field %own_pages;      # the own pages that were read, { page }, which is undef for a refused one, by tenant and revision
-    field @kept;           # the keys of those, oldest first
-    field %is_told;        # what was logged once and is not again
+    field $theme;              # the newest version of its place
+    field %place;              # root and namespace, as Registry::Theme takes them
+    field %is_shipped;         # the names of the pages of every version there
+    field %is_version;         # and the numbers of those versions
+    field %own_pages;          # the own pages that were read, { page, errors }, whose page is undef for a refused one, by tenant and revision
+    field @kept;               # the key of each of those and the length of its source, oldest first
+    field $kept_length = 0;    # and these lengths added up
+    field %is_told;            # what was logged once and is not again
 
     # Loaded again with another theme, it takes the place of what was there.
     method register ( $app, $conf ) {
@@ -102,18 +103,31 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     }
 
     # The page in this row of the tenant $slug, or undef when it does not keep its contract. A revision never changes, so
-    # each is read once, also one that is refused. Two tenants may have revisions of the same id.
+    # each is read once while it is kept, also one that is refused. Two tenants may have revisions of the same id.
     method own_page ( $c, $slug, $version, $row ) {
         my $key  = "$slug " . $row->id;
-        my $read = $own_pages{$key} //= do {
+        my $read = $own_pages{$key} // do {
             my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
             $self->log_once( $c, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
                     . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
-            push @kept, $key;
-            delete $own_pages{ shift @kept } if @kept > $MOST_KEPT;
-            { page => $page };
+            $self->keep( $key, length $row->source, { page => $page, errors => $errors } );
         };
         return $read->{page};
+    }
+
+    # Keeps what was read from a source of this length, in the place of the oldest, and gives it back. What is longer
+    # than all that may be kept takes no place.
+    method keep ( $key, $length, $read ) {
+        return $read if $length > $MOST_KEPT;
+        $own_pages{$key} = $read;
+        push @kept, [ $key, $length ];
+        $kept_length += $length;
+        while ( $kept_length > $MOST_KEPT ) {
+            my ( $oldest, $its_length ) = @{ shift @kept };
+            delete $own_pages{$oldest};
+            $kept_length -= $its_length;
+        }
+        return $read;
     }
 
     # What a visitor sent may have come back from a run as a list, when its name was sent twice, or as a
