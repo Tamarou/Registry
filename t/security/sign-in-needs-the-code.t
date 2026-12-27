@@ -13,7 +13,7 @@ use Digest::SHA qw(hmac_sha256);
 use Email::Sender::Simple;
 use MIME::Base64 qw(decode_base64);
 use MIME::QuotedPrint qw(decode_qp);
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use Registry::Controller::Auth;
 use Registry::DAO;
 use Registry::DAO::MagicLinkToken;
@@ -58,6 +58,9 @@ my sub ask ( $email, $t = browser() ) {
 my sub type_in ( $t, $code ) { return $t->post_ok( '/auth/magic/code' => form => { code => $code } ) }
 my sub wrong ( $code, $by = 1 ) { return sprintf '%06d', ( $code + $by ) % 1_000_000 }
 my sub is_in ($t) { return $t->get_ok('/auth/register-passkey')->tx->res->code == 200 }
+
+# The hash of the token made last for an account.
+my sub hash_for ($user) { return $db->query( 'SELECT token_hash FROM magic_link_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', $user->id )->array->[0] }
 
 # Clears the way for one more mail to an account, as an hour does.
 my sub an_hour_later () { $db->query(q{UPDATE magic_link_tokens SET created_at = created_at - interval '61 minutes'}) }
@@ -111,10 +114,11 @@ subtest 'opening the link changes nothing' => sub {
 };
 
 subtest 'the ways of the code on the page are gone' => sub {
-    my $asker = ask( account()->email );
+    my $user  = account();
+    my $asker = ask( $user->email );
     my $link  = last_mail()->{link};
     $asker->content_unlike( qr/\b[0-9a-f]{64}\b/, 'the page holds no handle' )->element_exists_not('main script');
-    my $hash = session_of($asker)->{sign_in_request};
+    my $hash = hash_for($user);
     browser()->post_ok("$link/approve")->status_is(404);
     browser()->get_ok("/auth/magic/poll/$hash")->status_is(404);
     browser()->post_ok("/auth/magic/poll/$hash/complete")->status_is(404);
@@ -206,9 +210,10 @@ my sub at_once ( $n, @subs ) {
 }
 
 subtest 'tries at the same time cannot be more than five' => sub {
-    my $asker = ask( account()->email );
+    my $user  = account();
+    my $asker = ask( $user->email );
     my $code  = last_mail()->{code};
-    my $hash  = session_of($asker)->{sign_in_request};
+    my $hash  = hash_for($user);
     is at_once( 12, sub ($own) { Registry::DAO::MagicLinkToken->try_code( $own, $hash ) } ), 5, 'five of twelve are let through';
     type_in( $asker, $code )->status_is( 422, 'the code is spent by them' );
 
@@ -277,11 +282,10 @@ subtest 'a code is good once, and using either spends both' => sub {
     ok !is_in($asker), 'which signs nobody in';
 
     my $old = ask( $user->email );
-    my $cookies = session_of($old)->{sign_in_request};
     $mail = last_mail();
     type_in( $old, $mail->{code} )->status_is(302);
     is session_of($old)->{sign_in_request}, undef, 'and the request leaves the session';
-    is( Registry::DAO::MagicLinkToken->try_code( $db, $cookies ), undef, 'nor can it be tried again' );
+    is( Registry::DAO::MagicLinkToken->try_code( $db, hash_for($user) ), undef, 'nor can it be tried again' );
 };
 
 subtest 'a code is good for its own request only' => sub {
@@ -291,6 +295,55 @@ subtest 'a code is good for its own request only' => sub {
     my $second = ask( $user->email );
     type_in( $second, $code )->status_is( 422, 'the code of an earlier mail, in the browser that asked again' );
     type_in( $first,  $code )->status_is( 302, 'which is good where it was asked for' );
+};
+
+subtest 'the code of the last mail sent here works, whatever was asked for since' => sub {
+    my $user  = account();
+    my $asker = browser();
+    ask( $user->email, $asker ) for 1 .. 5;
+    my $code = last_mail()->{code};
+    my $sent = mails();
+    ask( $user->email, $asker ) for 6 .. 7;
+    is scalar( mails() ), $sent, 'the sixth and the seventh request send no mail';
+    type_in( $asker, wrong($code) )->status_is(422);
+    ask( $user->email, $asker );
+    type_in( $asker, $code )->status_is( 302, 'the code of the fifth works' );
+    ok is_in($asker), 'and signs in';
+
+    my $asked = account();
+    my $owner = ask( $asked->email );
+    $code = last_mail()->{code};
+    ask( $asked->email ) for 1 .. 5;    # each in a browser of its own, by a stranger
+    isnt last_mail()->{code}, $code, 'mails that a stranger asked for came later';
+    ask( $asked->email, $owner );
+    type_in( $owner, $code )->status_is( 302, 'the one the owner asked for works on, also after asking in vain' );
+};
+
+subtest 'a mail that could not be sent does not end the code of the one before' => sub {
+    my $user  = account();
+    my $asker = ask( $user->email );
+    my $code  = last_mail()->{code};
+    my @warned;
+    {
+        no warnings qw( redefine once );
+        local *Email::Sender::Transport::Test::delivery_failure = sub { Email::Sender::Failure->new('No route to the mail server') };
+        local $SIG{__WARN__} = sub { push @warned, @_ };
+        ask( $user->email, $asker );
+    }
+    like "@warned", qr/No route to the mail server/, 'the second mail did not go';
+    type_in( $asker, $code )->status_is(302);
+};
+
+# Whoever has an account of their own could otherwise learn of any address whether it has one: by whether their own code
+# still works after they asked for that address.
+subtest 'the own code tells nothing about another address' => sub {
+    my $own = account();
+    for my $other ( account()->email, 'nobody@example.test' ) {
+        my $t = ask( $own->email );
+        my $code = last_mail()->{code};
+        ask( $other, $t );
+        type_in( $t, $code )->status_is( 422, "after asking for $other" );
+    }
 };
 
 subtest 'a code ends with its link' => sub {
@@ -424,25 +477,42 @@ my sub answer_of ($t) {
     return { code => $res->code, body => $body, headers => \%headers, session => { map { $_ => length $session->{$_} } keys %$session } };
 }
 
+# What anybody may do who knows an address, and all that they are given on the way: the answers, and in which of them the
+# request in the session is another one than before, or one that was there already.
+my sub all_said_to ( $address, $has_mail ) {
+    my $t = browser();
+    my ( @said, %request_at );
+    my sub note_answer {
+        my $request = session_of($t)->{sign_in_request} // 'none';
+        push @said, { answer_of($t)->%*, request_from => $request_at{$request} //= scalar @said };
+    }
+    # Seven requests are two more than there are mails, and three wrong codes to each more than all that are taken in a day.
+    for my $n ( 1 .. 7 ) {
+        ask( $address, $t );
+        note_answer();
+        my $code = $has_mail ? last_mail()->{code} : '123456';
+        type_in( $t, $_ ), note_answer() for wrong( $code, 1 ), wrong( $code, 2 ), wrong( $code, 3 ), 'x';
+    }
+    ask( $_, $t ), note_answer() for 'someone.else@example.test', $address, $address;
+    return \@said;
+}
+
 subtest 'an address that cannot sign in here is answered as any other' => sub {
     my %address = ( real => account()->email, none => 'nobody@example.test', closed => account()->email, roleless => account(undef)->email, empty => '' );
     Registry::DAO::User->find( $db, { email => $address{closed} } )->update( $db, { deactivated_at => \'now()' } );
-    my %said;
-    for my $which ( sort keys %address ) {
-        my $t = ask( $address{$which} );
-        push $said{$which}->@*, answer_of($t);
-        my $code = $which =~ /real|roleless/ ? last_mail()->{code} : '123456';
-        for my $n ( 1 .. 6 ) {
-            type_in( $t, wrong( $code, $n ) );
-            push $said{$which}->@*, answer_of($t);
-        }
-        type_in( $t, 'x' );
-        push $said{$which}->@*, answer_of($t);
-        ask( $address{$which}, $t );
-        push $said{$which}->@*, answer_of($t);
-    }
-    is $said{real}[0]{session}{sign_in_request}, 64, 'the session holds a request';
+    my $before = mails();
+    my %said   = map { $_ => all_said_to( $address{$_}, !!m/real|roleless/ ) } sort keys %address;
+    is mails() - $before, 10, 'two of them had their five mails';
     is_deeply $said{$_}, $said{real}, $_ for grep { $_ ne 'real' } sort keys %said;
+    cmp_ok $said{real}[0]{session}{sign_in_request}, '>', 64, 'the session holds a request';
+    my @from = map { $_->{request_from} } $said{real}->@*;
+    is_deeply [ @from[ map { $_ * 5 } 0 .. 6 ], @from[ 35 .. 37 ] ], [ map( { $_ * 5 } 0 .. 6 ), 35 .. 37 ], 'another one after each asking, also when no mail goes';
+};
+
+subtest 'the session gives the hash of the request to nobody' => sub {
+    my $user = account();
+    my $t    = ask( $user->email );
+    unlike encode_json( session_of($t) ), qr/@{[ hash_for($user) ]}/;
 };
 
 subtest 'the page of an account just made has no box' => sub {

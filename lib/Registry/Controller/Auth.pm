@@ -16,8 +16,8 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use Registry::Utility::ReturnTo;
     use MIME::Base64 qw(decode_base64url);
     use Crypt::URandom qw(urandom);
-    use Digest::SHA qw(hmac_sha256);
-    use Mojo::Util qw(secure_compare);
+    use Digest::SHA qw(hmac_sha256 sha256_hex);
+    use Mojo::Util qw(decrypt_cookie encode encrypt_cookie secure_compare);
 
     method login {
         # Where to come back to after signing in: a same-host path or nothing, held
@@ -99,8 +99,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
 
     # The code in the mail for the request with this hash. Made from the hash and
     # the app's secret, so it is stored nowhere, and neither the link nor the
-    # session, which holds the hash, gives it away. The fixed words keep this
-    # apart from what else the secret signs.
+    # hash gives it away. The fixed words keep this apart from what else the secret signs.
     method _sign_in_code ($hash) {
         return sprintf '%06d', unpack( 'N', hmac_sha256( "code-in-sign-in-mail:$hash", $self->app->secrets->[0] ) ) % 1_000_000;
     }
@@ -121,13 +120,33 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         $self->render( template => 'auth/magic-link-sent', takes_code => 1, %more );
     }
 
+    # The request whose code this browser may type: the hash of the token in the last
+    # mail that was sent to it, or a random one when there is none, so that no code is
+    # right. Anybody can read their own session, so the request is encrypted there, anew
+    # each time: whether it is another one than before would say that a mail went, and so
+    # that the address has an account.
+    #
+    # It belongs to the address it was asked for. A request for another address ends it
+    # whether or not that one gets a mail: else the code of one's own account would still
+    # work, or not, and say which.
+    method _remember_request ($email, $sent) {
+        my $address = sha256_hex( encode 'UTF-8', $email );
+        my ( $last, $asked_for ) = $self->_request_here;
+        my $hash = $sent                           ? $sent->token_hash
+                 : $last && $asked_for eq $address ? $last
+                 :                                   unpack 'H*', urandom(32);
+        $self->session( sign_in_request => encrypt_cookie( "$hash $address", $self->app->secrets->[0], 'sign-in-request' ) );
+    }
+
+    # Its hash, and the digest of the address, or nothing.
+    method _request_here () {
+        my $kept = decrypt_cookie( $self->session('sign_in_request') // '', $self->app->secrets->[0], 'sign-in-request' );
+        return split / /, $kept // '';
+    }
+
     method request_magic_link {
         my $email = $self->param('email') // '';
-
-        # The session gets the hash of a request whether or not the address has an
-        # account: anybody can read their own session, and one without it would say
-        # that there is none. This one belongs to no link, so no code is right.
-        my $hash = unpack 'H*', urandom(32);
+        my $sent;
 
         if ($email) {
             try {
@@ -171,9 +190,10 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                         },
                     });
                     # Passed on for the mail alone: the row keeps no code.
-                    $hash = $token->token_hash;
-                    $notification->send( $db, sign_in_code => $self->_sign_in_code($hash) );
-                    $self->app->log->info("Magic link email sent to $email");
+                    if ( $notification->send( $db, sign_in_code => $self->_sign_in_code( $token->token_hash ) ) ) {
+                        $sent = $token;
+                        $self->app->log->info("Magic link email sent to $email");
+                    }
                 }
             }
             catch ($e) {
@@ -181,7 +201,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             }
         }
 
-        $self->session( sign_in_request => $hash );
+        $self->_remember_request( $email, $sent );
         $self->_ask_for_code;
     }
 
@@ -201,7 +221,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             unless $typed =~ /\A[0-9]{6}\z/;
 
         my $db    = $self->dao->db;
-        my $hash  = $self->session('sign_in_request') // '';
+        my $hash  = ( $self->_request_here )[0] // '';
         my $token = Registry::DAO::MagicLinkToken->try_code( $db, $hash );
         my $right = secure_compare( $typed, $self->_sign_in_code($hash) );
 
