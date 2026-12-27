@@ -9,6 +9,7 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now import_all_workflows );
@@ -68,7 +69,9 @@ my $app = $t->app;
 }
 
 my sub save ( $slug, $source ) {
-    return Registry::DAO::ThemePage->save( $in{$slug}, { page => $PAGE, source => $source, base_version => 1, saved_by => $admin->id } );
+    my $newest = Registry::DAO::ThemePage->current( $in{$slug}, $PAGE, 1 );
+    return settle( Registry::DAO::ThemePage->save_p( $in{$slug},
+        { page => $PAGE, source => $source, base_version => 1, saved_by => $admin->id, opened => $newest && $newest->id } ) );
 }
 my sub saved_ok ( $slug, $source ) { return is_deeply save( $slug, $source )->{errors}, undef, "$slug: it is saved" }
 my sub stored   ($slug)            { return scalar Registry::DAO::ThemePage->revisions( $in{$slug}, $PAGE )->@* }

@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 
 use Mojo::File qw(path);
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows join_tenant );
 use Test::Registry::Mojo;
@@ -27,9 +28,11 @@ my $tenant = Registry::DAO::Tenant->provision( $old->db, { name => 'Clayhouse', 
 my $saver  = Registry::DAO::User->create( $old->db, { username => 'saver', name => 'Saver Person', email => 'saver@moves.test', user_type => 'parent' } );
 $tenant->add_user( $old->db, $saver, 0, 'admin' );
 my $from = $old->connect_schema('clayhouse')->db;
-my @saved = map {
-    Registry::DAO::ThemePage->save( $from, { page => $DETAILS, source => $_, base_version => 1, saved_by => $saver->id } )->{page}
-} "An earlier one\n\n$SOURCE", $SOURCE;
+my @saved;
+for my $source ( "An earlier one\n\n$SOURCE", $SOURCE ) {
+    my %page = ( page => $DETAILS, source => $source, base_version => 1, saved_by => $saver->id, opened => @saved ? $saved[-1]->id : undef );
+    push @saved, settle( Registry::DAO::ThemePage->save_p( $from, \%page ) )->{page};
+}
 Registry::DAO::ThemeSettings->save( $from, { version => 1, is_own => 1 } );
 
 # Its own install, where it is the platform.

@@ -7,6 +7,7 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::MadeTheme qw( component_class make_theme );
 use Registry::DAO;
@@ -41,7 +42,10 @@ my %MADE = make_theme(
         options => q[{ place => { type => 'record', of => 'location' }, kind => { type => 'record', of => 'program-type' }, word => {} }] ),
 );
 
-my sub save ( $db, $source ) { return $PAGES->save( $db, { page => $PAGE, source => $source, base_version => 1, saved_by => $ADMIN }, %MADE ) }
+my sub save ( $db, $source ) {
+    my $newest = $PAGES->current( $db, $PAGE, 1 );
+    return settle( $PAGES->save_p( $db, { page => $PAGE, source => $source, base_version => 1, saved_by => $ADMIN, opened => $newest && $newest->id }, %MADE ) );
+}
 my sub saved_ok ( $db, $source, $what = 'it is saved' ) {
     my $saved = save( $db, $source );
     is_deeply $saved->{errors} // [], [], $what;

@@ -7,6 +7,7 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::MadeTheme qw( make_theme write_file write_version );
 use Mojo::File qw(path);
@@ -20,7 +21,8 @@ binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_outpu
 my $test_db = Test::Registry::DB->new;
 my $PAGES   = 'Registry::DAO::ThemePage';
 my $DETAILS = 'location-management/location-details';
-my $SOURCE  = path("themes/1/pages/$DETAILS.md")->slurp('UTF-8');
+my $SHIPPED = path("themes/1/pages/$DETAILS.md")->slurp('UTF-8');
+my $SOURCE  = $SHIPPED =~ s/"Continue"/"Go on"/r;    # a tenant's own words, because the shipped text is not stored
 my $ADMIN   = '11111111-2222-4333-8444-555555555555';
 
 my $registry = $test_db->db->db;
@@ -42,11 +44,20 @@ my sub given (%but) { return { page => $DETAILS, source => $SOURCE, base_version
 my sub made  (%but) { return ( given( page => 'made/both', source => "Mine\n", %but ), %MADE ) }
 my sub rows ($slug) { return $db{$slug}->query('SELECT * FROM theme_pages ORDER BY saved_at, id')->hashes->to_array }
 my sub clear () { $_->query('DELETE FROM theme_pages') for values %db; return }
+
+# Into the table with SQL, so without a check, a limit or a look at who else saved. Gives the id.
+my sub plant ( $slug, %but ) { return $db{$slug}->insert( 'theme_pages', given(%but), { returning => 'id' } )->hash->{id} }
 my sub ids (@pages) { return [ map { $_->id } @pages ] }
+
+# Saves a page that was opened just before, unless the test says what was open.
+my sub save_p ( $db, $data, %where ) {
+    my $newest = exists $data->{opened} ? undef : $PAGES->current( $db, @$data{qw( page base_version )} );
+    return $PAGES->save_p( $db, { opened => $newest && $newest->id, %$data }, %where );
+}
 
 # Saves what must be right, and gives the row.
 my sub saved_ok ( $db, @args ) {
-    my $saved = $PAGES->save( $db, @args );
+    my $saved = settle( save_p( $db, @args ) );
     is_deeply $saved->{errors} // [], [], 'it is saved';
     return $saved->{page};
 }
@@ -54,7 +65,7 @@ my sub saved_ok ( $db, @args ) {
 # Refuses what is wrong: each error as "line code", with nothing stored anywhere. Gives the errors.
 my sub refused_ok ( $what, $expect, $db, @args ) {
     my $before = [ map { rows($_) } sort keys %db ];
-    my $saved  = $PAGES->save( $db, @args );
+    my $saved  = settle( save_p( $db, @args ) );
     is_deeply [ sort keys %$saved ], ['errors'], "$what: no page comes back";
     is_deeply [ map {"$_->{line} $_->{code}"} @{ $saved->{errors} } ], $expect, "$what: its errors, with their lines";
     is_deeply [ map { rows($_) } sort keys %db ], $before, "$what: the table is as it was";
@@ -97,14 +108,14 @@ subtest 'two saves keep both' => sub {
     is $PAGES->revisions( $db{east}, $DETAILS )->[1]->source, $SOURCE, 'the first as it was';
 
     my $tx   = $db{east}->begin;
-    my @more = map { saved_ok( $db{east}, given( source => "$_\n\n$SOURCE" ) ) } qw( Third Fourth );
+    my @more = map { plant( 'east', source => "$_\n\n$SOURCE" ) } qw( Third Fourth );
     $tx->commit;
-    is $PAGES->current( $db{east}, $DETAILS, 1 )->id, $more[1]->id, 'of two in one transaction the second is current';
-    is_deeply ids( $PAGES->revisions( $db{east}, $DETAILS )->@* ), ids( reverse $first, $second, @more ), 'and all four are in order';
+    is $PAGES->current( $db{east}, $DETAILS, 1 )->id, $more[1], 'of two in one transaction the second is current';
+    is_deeply ids( $PAGES->revisions( $db{east}, $DETAILS )->@* ), [ reverse ids( $first, $second )->@*, @more ], 'and all four are in order';
 
     # A clock that gives the same time twice.
     $db{east}->query(q{UPDATE theme_pages SET saved_at = '2026-01-01'});
-    my @by_id = reverse sort { $a cmp $b } ids( $first, $second, @more )->@*;
+    my @by_id = reverse sort { $a cmp $b } ids( $first, $second )->@*, @more;
     is $PAGES->current( $db{east}, $DETAILS, 1 )->id, $by_id[0], 'saved at the same time: by id';
     is_deeply ids( $PAGES->revisions( $db{east}, $DETAILS )->@* ), \@by_id, 'and all of them so';
 
@@ -147,23 +158,43 @@ subtest 'own pages of two versions do not mix' => sub {
     clear();
 };
 
-subtest 'a fault of the caller dies' => sub {
-    my sub dies_ok ( $what, $says, $data ) {
-        ok !eval { $PAGES->save( $db{east}, $data ); 1 }, "$what: it dies";
+subtest 'a fault of the caller rejects' => sub {
+    my sub rejects_ok ( $what, $says, $data, @where ) {
+        my $promise = eval { $PAGES->save_p( $db{east}, $data, @where ) };
+        isa_ok $promise, 'Mojo::Promise', "$what: nothing is thrown, and what comes back";
+        ok !eval { settle($promise); 1 }, "$what: it is rejected";
         like $@, $says, "$what: and says why";
         is_deeply rows('east'), [], "$what: the table is as it was";
     }
+    my sub first_save (%but) { return given( opened => undef, %but ) }
     for my $key (qw( page source base_version saved_by )) {
-        my $data = given();
+        my $data = first_save();
         delete $data->{$key};
-        dies_ok( "without $key", qr/needs its $key/, $data );
-        dies_ok( "$key is undef", qr/needs its $key/, given( $key => undef ) );
-        dies_ok( "$key is a reference", qr/needs its $key/, given( $key => \"'x'" ) );
+        rejects_ok( "without $key", qr/needs its $key/, $data );
+        rejects_ok( "$key is undef", qr/needs its $key/, first_save( $key => undef ) );
+        rejects_ok( "$key is a reference", qr/needs its $key/, first_save( $key => \"'x'" ) );
     }
-    dies_ok( 'an unknown key', qr/has no saved_at/, given( saved_at => '2020-01-01' ) );
-    dies_ok( "the version '$_'", qr/There is no version/, given( base_version => $_ ) ) for ( 99, 0, -1, '01', 'one', '' );
-    dies_ok( "saved by '$_'", qr/uuid/, given( saved_by => $_ ) ) for ( '', 'someone' );
-    ok !eval { $PAGES->save( $db{east}, given(), rot => 't' ); 1 }, 'an unknown place of a theme dies too';
+    rejects_ok( 'without opened', qr/needs opened/, given() );
+    rejects_ok( 'opened is a reference', qr/needs opened/, first_save( opened => \'x' ) );
+    rejects_ok( 'an unknown key', qr/has no saved_at/, first_save( saved_at => '2020-01-01' ) );
+    rejects_ok( 'no hash', qr/HASH/, 'x' );
+    rejects_ok( "the version '$_'", qr/There is no version/, first_save( base_version => $_ ) ) for ( 99, 0, -1, '01', 'one', '' );
+    rejects_ok( "saved by '$_'", qr/uuid/, first_save( saved_by => $_ ) ) for ( '', 'someone', "$ADMIN\n" );
+    rejects_ok( 'an unknown place of a theme', qr/not rot/, first_save(), rot => 't' );
+
+    my $tx = $db{east}->begin;
+    rejects_ok( 'a transaction is open', qr/transaction/, first_save() );
+    ok !$db{east}->dbh->{AutoCommit}, 'and it is still open, for whoever opened it';
+    undef $tx;
+
+    # Opened while the page was read.
+    my $promise = $PAGES->save_p( $db{east}, first_save() );
+    $tx = $db{east}->begin;
+    ok !eval { settle($promise); 1 }, 'one that was opened since: it is rejected too';
+    like $@, qr/transaction/, 'and says why';
+    ok !$db{east}->dbh->{AutoCommit}, 'and leaves it open';
+    undef $tx;
+    is_deeply rows('east'), [], 'and nothing is stored';
 };
 
 subtest 'a source that cannot be stored' => sub {
@@ -174,18 +205,6 @@ subtest 'a source that cannot be stored' => sub {
     refused_ok( '102,401 characters', ['1 too_long'], $db{east}, made( source => 'a' x 102_401 ) );
 };
 
-subtest 'two people save at once' => sub {
-    my @people = map { connect_to('east') } 1 .. 2;
-    $_->query(q{SET lock_timeout = '5s'}) for @people;
-    my @open  = map { $_->begin } @people;
-    my @saved = map { saved_ok( $people[$_], given( source => "Person $_\n\n$SOURCE" ) ) } 0 .. 1;
-    $_->commit for reverse @open;
-
-    is_deeply [ map { $_->{id} } rows('east')->@* ], ids(@saved), 'both are kept';
-    is_deeply [ map { $PAGES->current( $_, $DETAILS, 1 )->id } @people ], [ ( $saved[1]->id ) x 2 ], 'and both people get the one that was saved last';
-    clear();
-};
-
 subtest 'a page comes back as it was saved' => sub {
     my %source = (
         'what a browser sends' => "\x{feff}Caf\x{e9} \x{1f3fa} a\\\\b \\* 'q' \$1 ? :x\r\n\r\nna\x{ef}ve \x{2028}\r\n\r\n",
@@ -193,8 +212,9 @@ subtest 'a page comes back as it was saved' => sub {
     );
     for my $what ( sort keys %source ) {
         my $saved = saved_ok( $db{east}, made( source => $source{$what} ) );
-        ok $saved->source eq $source{$what}, "$what: as it is saved";
-        ok $PAGES->current( $db{east}, 'made/both', 1 )->source eq $source{$what}, "$what: and as it is read";
+        my $stored = $source{$what} =~ s/\r\n/\n/gr;
+        ok $saved->source eq $stored, "$what: as it is saved";
+        ok $PAGES->current( $db{east}, 'made/both', 1 )->source eq $stored, "$what: and as it is read";
     }
     clear();
 };

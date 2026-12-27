@@ -11,6 +11,7 @@ use lib qw(lib t/lib);
 use CommonMark;
 use Mojo::File qw(path);
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
 use Test::Registry::MadeTheme qw( component_class make_theme write_file write_version );
@@ -89,7 +90,9 @@ my sub set_theme ( $slug, %to ) {
     return;
 }
 my sub store ( $slug, $source, %but ) {
-    my $saved = Registry::DAO::ThemePage->save( $in{$slug}, { page => $DETAILS, source => $source, base_version => 1, saved_by => $admin{$slug}->id, %but } );
+    my %page   = ( page => $DETAILS, source => $source, base_version => 1, saved_by => $admin{$slug}->id, %but );
+    my $newest = Registry::DAO::ThemePage->current( $in{$slug}, @page{qw( page base_version )} );
+    my $saved  = settle( Registry::DAO::ThemePage->save_p( $in{$slug}, { %page, opened => $newest && $newest->id } ) );
     return $saved->{page} // die "not saved: $saved->{errors}[0]{message}";
 }
 
@@ -294,7 +297,8 @@ subtest 'all of a page is of one version' => sub {
     use_theme( Registry::Theme->version( 2, %where ) );
     set_theme( 'kilnyard', version => 2 );
     set_theme( 'potworks', is_own => 1 );
-    my $own = Registry::DAO::ThemePage->save( $in{potworks}, { page => 'made/page', source => text_of( 1, 'own-page' ), base_version => 1, saved_by => $admin{potworks}->id }, %where )->{page};
+    my $own = settle( Registry::DAO::ThemePage->save_p( $in{potworks},
+        { page => 'made/page', source => text_of( 1, 'own-page' ), base_version => 1, saved_by => $admin{potworks}->id, opened => undef }, %where ) )->{page};
 
     $t->reset_session;
     $host = 'clayhouse';

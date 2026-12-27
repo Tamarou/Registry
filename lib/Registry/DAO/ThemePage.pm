@@ -5,11 +5,15 @@ use Object::Pad;
 
 class Registry::DAO::ThemePage {
     use Carp qw(croak);
+    use Mojo::Promise;
     use Registry::DAO::Location;
     use Registry::DAO::ProgramType;
+    use Registry::DAO::Tenant;
+    use Registry::DAO::ThemeSettings;
     use Registry::PageFormat::Kinds qw($HIDDEN cut wrong_word);
     use Registry::PageFormat::Mistakes;
     use Registry::PageFormat::Nearest;
+    use Registry::PageReader;
     use Registry::Theme;
 
     field $id           :param :reader;
@@ -25,6 +29,12 @@ class Registry::DAO::ThemePage {
 
     # What PostgreSQL does not store as text: a zero byte, half a character, and what is no character at all.
     my $NOT_KEPT = qr/[\0\x{d800}-\x{dfff}]|[^\0-\x{10ffff}]/;
+
+    my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    # How often a tenant may save in an hour, all its pages together, and how often when it only puts a page back.
+    my $MOST_SAVED    = 60;
+    my $MOST_PUT_BACK = 120;
 
     # How a record that an option names is found, by the option's "of", how all are listed in the order of their
     # names, and what a message calls one.
@@ -136,35 +146,113 @@ class Registry::DAO::ThemePage {
         return [ $mistakes->told ];
     }
 
-    # What is wrong with the page, as Registry::PageFormat::Check tells it: { line, code, message }.
-    my sub errors_in ( $class, $db, $theme, $name, $text ) {
-        return [ { line => 1, code => 'unknown_page', message => 'There is no page called `' . cut($name) . '` in this version of the theme.' } ]
+    # What is wrong with the page that can be told without reading it, as Registry::PageFormat::Check tells it, or undef.
+    my sub error_unread ( $theme, $name, $text ) {
+        return { line => 1, code => 'unknown_page', message => 'There is no page called `' . cut($name) . '` in this version of the theme.' }
             if !$theme->contract($name);
-
-        if ( $text =~ $NOT_KEPT ) {
-            my $above = substr( $text, 0, $-[0] ) =~ s/\r\n?/\n/gr;
-            return [ { line => 1 + $above =~ tr/\n//, code => 'unreadable', message => 'There is a character in this line that cannot be stored: delete the line and type it again.' } ];
-        }
-        my ( $errors, $read ) = $theme->read_source( $name, $text );
-        return $read ? $class->missing_records( $db, $read ) : $errors;
+        return undef if $text !~ $NOT_KEPT;
+        return { line => 1 + substr( $text, 0, $-[0] ) =~ tr/\n//, code => 'unreadable', message => 'There is a character in this line that cannot be stored: delete the line and type it again.' };
     }
 
-    # save( $db, { page, source, base_version, saved_by } ) -> { errors => [...] }, or { page => $row } once it is stored.
-    # $db is on the tenant's schema, and %where is what Registry::Theme->version takes. Nothing that a browser can
-    # reach may call this until reading a page has a time limit.
-    sub save ( $class, $db, $data, %where ) {
+    # A copy of what the caller of save_p gave, with one kind of line end, or death for a fault of the caller.
+    my sub page_to_save ($data) {
+        my %page = %$data;
         for my $key (@GIVEN) {
-            croak "a page to save needs its $key, as plain text" if !defined $data->{$key} || ref $data->{$key};
+            croak "a page to save needs its $key, as plain text" if !defined $page{$key} || ref $page{$key};
         }
-        my %is_given = map { $_ => 1 } @GIVEN;
-        my ($unknown) = grep { !$is_given{$_} } sort keys %$data;
-        croak "a page to save has no $unknown" if defined $unknown;
+        croak 'a page to save needs opened: the id of the newest revision there was, or undef' if !exists $page{opened} || ref $page{opened};
+        my %is_known = map { $_ => 1 } @GIVEN, qw(opened make_own);
+        my ($unknown) = grep { !$is_known{$_} } sort keys %page;
+        croak "a page to save has no $unknown"       if defined $unknown;
+        croak 'saved_by must be the uuid of a user' if $page{saved_by} !~ $UUID;
+        $page{source} = Registry::PageReader->with_lf( $page{source} );
+        return \%page;
+    }
 
-        $db = raw($db);
-        my $errors = errors_in( $class, $db, Registry::Theme->version( $data->{base_version}, %where ), @$data{qw(page source)} );
-        return { errors => $errors } if @$errors;
-        my $row = $db->query( "INSERT INTO theme_pages (page, source, base_version, saved_by) VALUES (?, ?, ?, ?) RETURNING $COLUMNS", @$data{@GIVEN} )->hash;
-        return { page => $class->new(%$row) };
+    my sub check_no_transaction ($db) {
+        croak 'save_p makes a transaction of its own, and this handle has one open' if !$db->dbh->{AutoCommit};
+        return;
+    }
+
+    # The error that this tenant saved too often in the last hour, or undef. A text that is $put_back may be saved for longer.
+    my sub too_many_saves ( $db, $put_back ) {
+        my $minutes = $db->query( <<~'SQL' )->arrays->flatten;
+            SELECT ceil( extract( epoch FROM saved_at + interval '1 hour' - now ) / 60 )::int
+            FROM theme_pages, clock_timestamp() AS now
+            WHERE saved_at > now - interval '1 hour'
+            ORDER BY saved_at DESC
+            SQL
+        my $times = @$minutes;
+        return undef if $times < $MOST_SAVED;
+        my $most = $put_back->() ? $MOST_PUT_BACK : $MOST_SAVED;
+        return undef if $times < $most;
+
+        # Once this row is an hour old, there are fewer than $most.
+        my $wait = $minutes->[ $most - 1 ];
+        return { code => 'too_many_saves', message => "Your pages were saved $times times in the last hour. Try again in $wait " . ( $wait == 1 ? 'minute.' : 'minutes.' ) };
+    }
+
+    # Stores a page that has no mistake, unless it is there or somebody else saved, in the transaction that is open.
+    my sub store ( $class, $db, $page, $shipped, $opened ) {
+
+        # For all pages of the tenant, because the limit counts them all.
+        $db->query(q{SELECT pg_advisory_xact_lock( hashtextextended( 'theme_pages:' || current_schema(), 0 ) )});
+
+        # The same text comes first: Save pressed twice must not say that somebody else saved.
+        my $source = $page->{source};
+        my $newest = $class->current( $db, @$page{qw(page base_version)} );
+        if ( $source ne ( $newest ? $newest->source : $shipped ) ) {
+            return { newer => $newest } if $newest && $newest->id ne $opened;
+            my $error = too_many_saves( $db, sub {
+                return $source eq $shipped || $db->query( 'SELECT EXISTS ( SELECT FROM theme_pages WHERE page = ? AND source = ? )', $page->{page}, $source )->array->[0];
+            } );
+            return { errors => [$error] } if $error;
+            my $row = $db->query( "INSERT INTO theme_pages (page, source, base_version, saved_by) VALUES (?, ?, ?, ?) RETURNING $COLUMNS", @$page{@GIVEN} )->hash;
+            $newest = $class->new(%$row);
+        }
+        Registry::DAO::ThemeSettings->use_own($db) if $page->{make_own};
+        return { page => $newest };
+    }
+
+    # save_p( $db, { page, source, base_version, saved_by, opened, make_own } ) -> a promise of { errors => [...] }, of
+    # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision }, whose revision is
+    # undef when there is none and the text is the shipped one. opened is the id of the newest revision there was when the
+    # page was opened, or undef, and make_own shows the tenant's own pages from now on. The promise is rejected for a fault
+    # of the caller. $db is on the tenant's schema, with no transaction open, and does one save at a time. %where is what
+    # Registry::Theme->version takes. No other code may store a page.
+    sub save_p ( $class, $db, $data, %where ) {
+        my $saving = eval {
+            $db = raw($db);
+            my $page = page_to_save($data);
+            check_no_transaction($db);
+            my ( $name, $source, $version ) = @$page{qw(page source base_version)};
+            my $theme = Registry::Theme->version( $version, %where );
+            my $error = error_unread( $theme, $name, $source );
+            return Mojo::Promise->resolve( { errors => [$error] } ) if $error;
+
+            my $opened = '';
+            if ( defined $page->{opened} ) {
+                my $revision = $class->revision( $db, $name, $page->{opened} ) // croak "opened must be the id of a revision of $name";
+                $opened = $revision->id;
+            }
+            my $tenant = Registry::DAO::Tenant->schema_slug($db);
+            Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
+                my $errors = $answers->[0]{errors};
+                return { errors => $errors } if @$errors;
+
+                # The limit has passed this text, so it may be read here.
+                ( $errors, my $read ) = $theme->read_source( $name, $source );
+                $errors = $class->missing_records( $db, $read ) if $read;
+                return { errors => $errors } if @$errors;
+
+                check_no_transaction($db);
+                my $tx     = $db->begin;
+                my $answer = store( $class, $db, $page, Registry::PageReader->with_lf( $theme->source($name) ), $opened );
+                $tx->commit;
+                return $answer;
+            } );
+        };
+        return $saving // Mojo::Promise->reject($@);
     }
 
     # The newest revision of $page that was made from version $base_version, or undef.
@@ -173,9 +261,16 @@ class Registry::DAO::ThemePage {
         return $row ? $class->new(%$row) : undef;
     }
 
-    # Every revision of $page, newest first, whatever version it was made from.
-    sub revisions ( $class, $db, $page ) {
-        return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST", $page )->hashes->map( sub { $class->new(%$_) } )->to_array;
+    # The revision of $page with this id, or undef, also when $id is no uuid.
+    sub revision ( $class, $db, $page, $id ) {
+        return undef if ( $id // '' ) !~ $UUID;
+        my $row = raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? AND id = ?", $page, $id )->hash;
+        return $row ? $class->new(%$row) : undef;
+    }
+
+    # Every revision of $page, or the $most newest, newest first, whatever version it was made from.
+    sub revisions ( $class, $db, $page, $most = undef ) {
+        return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 }
 
