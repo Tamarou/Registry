@@ -1204,12 +1204,24 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # A form that another site sends comes without our cookie (SameSite=Lax),
+        # and never begins a session: its cookie would take the place of the one
+        # the browser has, and sign its person out. Whatever the answer did,
+        # nothing of a session is kept.
+        $self->hook( after_dispatch => sub ($c) {
+            return if uc( $c->req->method ) =~ /\A(?:GET|HEAD)\z/;
+            my $origin = $c->req->headers->origin // return;
+            return if ( Mojo::URL->new($origin)->host_port // '' ) eq ( $c->req->url->to_abs->host_port // '' );
+            return if defined $c->signed_cookie( $c->app->sessions->cookie_name );
+            delete @{ $c->stash }{qw( mojo.session mojo.active_session )};
+        } );
+
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
         # Accepts token from the csrf_token form field or the X-CSRF-Token header.
         $self->hook(
             before_dispatch => sub ($c) {
-                my $method = $c->req->method;
+                my $method = uc $c->req->method;    # as the router takes it
 
                 # Only validate state-changing HTTP methods
                 return unless $method =~ /\A(?:POST|PUT|PATCH|DELETE)\z/;
@@ -1260,15 +1272,20 @@ class Registry :isa(Mojolicious) {
                   || $c->req->headers->header('X-CSRF-Token')
                   || '';
 
+                # A form that another site sends comes without our cookie. No
+                # token is made for it: that would begin a new session, whose
+                # cookie takes the place of the one the browser has, and so
+                # signs its person out.
+                my $held = $c->session->{csrf_token};
+
                 # Mojolicious masks each issued token afresh (BREACH), so
                 # compare through its own unmasking check, never with eq.
-                $c->csrf_token;    # ensures the session holds a token
-                my $check = $c->app->validator->validation
-                    ->csrf_token( $c->session->{csrf_token} // '' )
+                my $check = defined $held && $c->app->validator->validation
+                    ->csrf_token($held)
                     ->input( { csrf_token => $supplied } )
                     ->csrf_protect;
 
-                if ( $check->has_error('csrf_token') ) {
+                if ( !$check || $check->has_error('csrf_token') ) {
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
@@ -1330,6 +1347,9 @@ class Registry :isa(Mojolicious) {
                 return unless $format && $format eq 'html';
                 return unless ref $output eq 'SCALAR';
                 return if $c->stash('registry.sessionless');
+
+                # A token begins a session, so only a form is a reason for one.
+                return unless $$output =~ /<form\b/i;
 
                 my $token = $c->csrf_token;
                 my $hidden = qq{<input type="hidden" name="csrf_token" value="$token">};
@@ -1651,6 +1671,7 @@ class Registry :isa(Mojolicious) {
         $auth->post('/magic/poll/:token_hash/complete')->to('Auth#magic_link_complete_by_hash');
         $auth->get('/magic/:token')->to('Auth#verify_magic_link');
         $auth->post('/magic/:token/complete')->to('Auth#complete_magic_link');
+        $auth->post('/magic/:token/approve')->to('Auth#approve_magic_link');
         $auth->post('/logout')->to('Auth#logout');
         $auth->get('/verify-email/:token')->to('Auth#verify_email');
         $auth->get('/register-passkey')->to('Auth#register_passkey');

@@ -29,16 +29,10 @@
 
         var msgEl = document.getElementById('passkey-login-message');
         loginBtn.addEventListener('click', async function () {
-            var email = document.getElementById('email').value.trim();
-            if (!email) {
-                msgEl.textContent = 'Enter your email address first.';
-                return;
-            }
             msgEl.textContent = '';
             try {
-                var options = await postJson('/auth/webauthn/auth/begin', { email: email });
+                var options = await postJson('/auth/webauthn/auth/begin');
                 options.challenge = b64urlToBuf(options.challenge);
-                (options.allowCredentials || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
                 var cred = await navigator.credentials.get({ publicKey: options });
                 var response = {
                     clientDataJSON: bufToB64url(cred.response.clientDataJSON),
@@ -71,7 +65,6 @@
                 options.challenge = b64urlToBuf(options.challenge);
                 // The user id is sent as text, not base64url.
                 options.user.id = new TextEncoder().encode(options.user.id);
-                (options.excludeCredentials || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
                 var cred = await navigator.credentials.create({ publicKey: options });
                 await postJson('/auth/webauthn/register/complete', {
                     id: cred.id, rawId: bufToB64url(cred.rawId), type: cred.type,

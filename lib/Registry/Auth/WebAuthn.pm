@@ -18,7 +18,7 @@ class Registry::Auth::WebAuthn {
     field $rp_name :param :reader;
     field $origin :param :reader;
 
-    method generate_registration_options ($user_id, $user_name, $user_display_name, %opts) {
+    method generate_registration_options ($user_id, $user_name, $user_display_name) {
         my $challenge = Registry::Auth::WebAuthn::Challenge->generate;
 
         return {
@@ -38,34 +38,26 @@ class Registry::Auth::WebAuthn {
                 { type => 'public-key', alg => -8 },
             ],
             authenticatorSelection => {
-                residentKey      => 'preferred',
-                userVerification => 'preferred',
+                # The passkey itself names its person at sign-in, so it must be one
+                # that the device can find without being told whose. The second key
+                # says the same to older browsers.
+                residentKey        => 'required',
+                requireResidentKey => \1,
+                userVerification   => 'preferred',
             },
             timeout     => 60000,
             attestation => 'none',
-            %{ $opts{exclude_credentials} ? {
-                excludeCredentials => [
-                    map { { type => 'public-key', id => encode_base64url($_) } }
-                    @{$opts{exclude_credentials}}
-                ]
-            } : {} },
         };
     }
 
-    method generate_authentication_options (%opts) {
+    # No credentials are listed: the browser offers those it holds for this site.
+    method generate_authentication_options () {
         my $challenge = Registry::Auth::WebAuthn::Challenge->generate;
-
-        my @allow_creds;
-        if ($opts{allow_credentials}) {
-            @allow_creds = map {
-                { type => 'public-key', id => encode_base64url($_) }
-            } @{$opts{allow_credentials}};
-        }
 
         return {
             challenge        => $challenge,
             rpId             => $rp_id,
-            allowCredentials => \@allow_creds,
+            allowCredentials => [],
             userVerification => 'preferred',
             timeout          => 60000,
         };

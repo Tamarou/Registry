@@ -1,5 +1,10 @@
 # Magic Link Verification Flow
 
+> **Changed 2026-12-27.** Opening the link no longer verifies it: that let in
+> whoever had asked for it. The asking page shows a 4-digit code, and
+> `POST /auth/magic/:token/approve` takes it. See `docs/specs/auth-system.md`,
+> "Verification Flow", for what is true now.
+
 ## Overview
 
 Redesign the magic link consumption flow to prevent two real-world
