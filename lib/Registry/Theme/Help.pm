@@ -14,6 +14,9 @@ use Registry::Theme;
 
 my $FENCE = '```';
 
+# What is said of every value.
+my $NOTE = 'Use it in headings and sentences, not inside a form.';
+
 # Whether a page may name a record by this short name at all. It takes no time, so that a tenant with thousands that none
 # can does not wait while each is tried. Those that pass may still need quotes.
 my $LONGEST = 200;
@@ -38,25 +41,41 @@ my sub option_line ( $option, $about, $value ) {
     return undef;
 }
 
-# The line of a block that shows this option, or undef when it is left out: a record that the tenant does not have would
+my sub such_as ($about) { return $Registry::PageFormat::Check::OPTION_TYPES{ $about->{type} // 'text' }{such_as} // $about->{choices}[0] }
+
+# The line to add to a block for this option, or undef when there is none: a record that the tenant does not have would
 # pass the check, and then the page could not be saved.
 my sub option_example ( $option, $about, $records ) {
-    my $type    = $about->{type} // 'text';
-    my $such_as = $Registry::PageFormat::Check::OPTION_TYPES{$type}{such_as} // $about->{choices}[0];
+    my $type   = $about->{type} // 'text';
     my @values =
           $type eq 'record' ? grep { may_be_written($_) } map { $_->{slug} } @{ $records->{ $about->{of} } // [] }
         : $type eq 'one_of' ? @{ $about->{choices} }
-        :                     $such_as;
+        :                     such_as($about);
     for my $value (@values) {
         my $line = option_line( $option, $about, $value );
         return $line if defined $line;
     }
-    return $about->{required} ? "$option $such_as" : undef;
+    return undef;
 }
 
-my sub component_example ( $name, $options, $records ) {
-    my @lines = grep {defined} map { option_example( $_, $options->{$_} // {}, $records ) } sort keys %$options;
-    return join "\n", "$FENCE $name", @lines, $FENCE;
+# What the help says of a component. Its block has only the options that it must have: any other may narrow what the
+# component shows, down to nothing, and whoever copies the block would not know why.
+my sub component_help ( $component, $about, $records ) {
+    my $takes   = $about->{options};
+    my @options = map { {
+        name     => $_,
+        describe => $takes->{$_}{describe},
+        example  => option_example( $_, $takes->{$_}, $records ),
+        required => $takes->{$_}{required} ? 1 : 0,
+    } } sort keys %$takes;
+    my @lines = map { $_->{example} // "$_->{name} " . such_as( $takes->{ $_->{name} } ) } grep { $_->{required} } @options;
+    return {
+        name     => $component->name,
+        describe => $component->describe,
+        example  => join( "\n", "$FENCE " . $component->name, @lines, $FENCE ),
+        required => $about->{required} ? 1 : 0,
+        options  => \@options,
+    };
 }
 
 # The line of the shipped page that holds this field, or undef when it cannot stand in a form as it is: a field in JSON has
@@ -84,7 +103,9 @@ my sub list_example ( $list, $shipped, @fields ) {
 }
 
 # of( $theme, $page_name, \%records ) -> { values, lists, fields, components }, each a list in the order of names, of
-# { name, describe, example, required }. An entry of fields has form too, the id of its form. \%records is what the tenant
+# { name, describe, example, required }. An entry of values has note too, which says where it cannot stand; one of fields
+# has form, the id of its form; and one of components has options, a list of the same four, where example is the line to
+# add to the block, or undef when the tenant has no record to name. \%records is what the tenant
 # has, in the order in which it is offered: { location => [ { name, slug }, ... ], 'program-type' => [ ... ] }.
 sub of ( $class, $theme, $page_name, $records = {} ) {
     my $page = $theme->page($page_name) // croak 'The theme has no page called ' . ( $page_name // 'nothing' );
@@ -119,19 +140,11 @@ sub of ( $class, $theme, $page_name, $records = {} ) {
     @fields = sort { $a->{name} cmp $b->{name} || $a->{form} cmp $b->{form} } @fields;
 
     return {
-        values => [ map { { name => $_, describe => $say->{values}{$_}, example => "{{$_}}", required => 0 } } sort @{ $contract->{values} } ],
+        values => [ map { { name => $_, describe => $say->{values}{$_}, example => "{{$_}}", required => 0, note => $NOTE } } sort @{ $contract->{values} } ],
         lists  => [ map { { name => $_, describe => $say->{lists}{$_}, example => list_example( $_, \%shipped, @fields ), required => 0 } }
                 sort { $a cmp $b } uniq @{ $contract->{lists} // [] } ],
         fields     => \@fields,
-        components => [ map {
-            my $about = $contract->{components}{$_};
-            {
-                name     => $_,
-                describe => $theme->component($_)->describe,
-                example  => component_example( $_, $about->{options}, $records ),
-                required => $about->{required} ? 1 : 0,
-            }
-        } sort keys %{ $contract->{components} } ],
+        components => [ map { component_help( $theme->component($_), $contract->{components}{$_}, $records ) } sort keys %{ $contract->{components} } ],
     };
 }
 

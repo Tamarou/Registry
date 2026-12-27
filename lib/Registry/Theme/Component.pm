@@ -10,8 +10,9 @@ class Registry::Theme::Component {
     method name     { croak ref($self) . ' has no name' }
     method describe { croak ref($self) . ' does not describe itself' }
 
-    # Its options, as a contract takes them (docs/architecture/pages.md). One of
-    # the type record also has of, what it is a record of: location or program-type.
+    # Its options, as a contract takes them (docs/architecture/pages.md), each with
+    # describe, a sentence for an admin on what it does. One of the type record also
+    # has of, what it is a record of: location or program-type.
     method options { return {} }
 
     # Who may see it: 'everyone', or an arrayref of roles from

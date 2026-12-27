@@ -11,13 +11,17 @@ class Registry::Theme::V1::ProgramList :isa(Registry::Theme::Component) {
     use Registry::DAO::ProgramType;
 
     method name     { return 'program-list' }
-    method describe { return 'The programs on sale, which a visitor can filter and register for. It can be held to one location or one program type.' }
+    method describe { return 'The programs on sale. Visitors can narrow them down and register.' }
     method roles    { return 'everyone' }
 
     method options {
         return {
-            location       => { type => 'record', of => 'location' },
-            'program-type' => { type => 'record', of => 'program-type' },
+            location => { type => 'record', of => 'location', describe => 'Shows only the programs at this place.' },
+            'program-type' => {
+                type     => 'record',
+                of       => 'program-type',
+                describe => 'Shows only the programs of this type. Together with a location, only those that are both.',
+            },
         };
     }
 

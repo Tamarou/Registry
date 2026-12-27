@@ -46,7 +46,7 @@ subtest 'a page is found by its name' => sub {
     is $plain->{frame}, 'contained', 'a frame that is not given is contained';
     is ref $plain->{data}, 'CODE', 'the contract keeps what the theme alone reads';
     my $full = $theme->contract('probe/full');
-    is_deeply $full->{components}{'probe-note'}, { required => 1, options => { says => { required => 1 } } },
+    is_deeply $full->{components}{'probe-note'}, { required => 1, options => { says => { required => 1, describe => 'What the note says.' } } },
         'a component has the options of its class';
 
     is $theme->component('probe-note')->name, 'probe-note', 'a component is found by its name';
@@ -78,7 +78,7 @@ subtest 'what a theme adds to a contract' => sub {
             . component_class('MadeForTest::Added::Note'),
     );
     my $theme = Registry::Theme->version( 1, %where );
-    my %options = ( options => { where => { type => 'record', of => 'location' } } );
+    my %options = ( options => { where => { type => 'record', of => 'location', describe => 'What where is.' } } );
     is_deeply $theme->contract('made/page')->{components},  { 'made-place' => \%options }, 'every page may use a general component, and no other';
     is_deeply $theme->contract('made/other')->{components}, { 'made-place' => { required => 1, %options } }, 'one that a page must have stays required';
     ok $theme->page('made/other'), 'a page with an option that is a record is read';
@@ -235,13 +235,18 @@ subtest 'what a theme may not hold' => sub {
         [ 'a record of nothing', qr/made-note.*option a\b.*\bof\b/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'record' } }] ) ],
         [ 'a record of an unknown kind', qr/made-note.*option a\b.*planet/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'record', of => 'planet' } }] ) ],
         [ 'an of on another type', qr/made-note.*option a\b.*\bof\b/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'number', of => 'location' } }] ) ],
+        [ 'an option without a sentence', qr/made-note.*no sentence.*option b\b/, { $NOTE => '' },
+            with_component( bare => 1, options => q[{ a => { describe => 'A word.' }, b => {} }] ) ],
+        [ 'an option that is undef', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => undef }] ) ],
+        [ 'an option with a blank sentence', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => { describe => ' ' } }] ) ],
+        [ 'an option whose sentence is no text', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => { describe => ['A word.'] } }] ) ],
         [ 'a component without its file', qr/made-note.*file/, {}, with_component() ],
         [ 'a script elsewhere', qr/made-note.*https:\/\/example\.com/, { $NOTE => '' }, with_component( script => q{'https://example.com/js/x.js'} ) ],
         [ 'a script that climbs out', qr/made-note.*theme\.css/, { $NOTE => '' }, with_component( script => q{'/js/../css/theme.css'} ) ],
         [ 'a script that is not there', qr/made-note.*nav-shete/, { $NOTE => '' }, with_component( script => q{'/js/components/nav-shete.js'} ) ],
         [ 'a script that is a folder', qr/made-note.*\/js\/components/, { $NOTE => '' }, with_component( script => q{'/js/components'} ) ],
     );
-    is scalar @faults, 56, 'every fault is tried';
+    is scalar @faults, 60, 'every fault is tried';
     for my $fault (@faults) {
         my ( $what, $message, $files, @has ) = @$fault;
         my %where = make_theme( $files, bare => 1, @has );

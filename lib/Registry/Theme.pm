@@ -69,13 +69,13 @@ my sub page_files ( $root, $number ) {
 
 my sub is_text ($given) { return defined $given && !ref $given && $given =~ $SEEN }
 
-# The options of a component as check takes them, which is without of. What is
+# The options of a component as check takes them, which is without of and describe. What is
 # not a hash is left as it is, for check to refuse.
 my sub checked_options ($options) {
     return $options if ref $options ne 'HASH';
     my %checked = %$options;
     for my $about ( grep { ref eq 'HASH' } values %checked ) {
-        $about = { %$about{ grep { $_ ne 'of' } keys %$about } };
+        $about = { %$about{ grep { !/\A(?:of|describe)\z/ } keys %$about } };
     }
     return \%checked;
 }
@@ -118,6 +118,8 @@ my sub check_component ( $component, $file ) {
         my $of = $about->{of} // 'nothing';
         die "the option $name is a record, and its of is $of: it can be @{[ sort keys %RECORDS ]}\n" if !$RECORDS{$of};
     }
+    my ($missing) = sort grep { !is_text( ( $options->{$_} // {} )->{describe} ) } keys %{ $options // {} };
+    die "there is no sentence for the option $missing: give it describe\n" if defined $missing;
 
     my $roles = $component->roles;
     my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;

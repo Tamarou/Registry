@@ -118,6 +118,9 @@ my sub with_component ( $text, $name, $example ) {
     return "$text\n\n$example\n";
 }
 
+# The block with the line of this option added, or in the place of the line that it has.
+my sub with_option ( $block, $option ) { return $block =~ s/^\Q$option->{name}\E .*\n//mr =~ s/\n(?=```\z)/\n$option->{example}\n/r }
+
 # What is wrong with the examples of this help, each put into the shipped page.
 my sub wrong_examples ( $theme, $name, $help ) {
     my $text = $theme->source($name);
@@ -126,6 +129,9 @@ my sub wrong_examples ( $theme, $name, $help ) {
         ( map { [ $_, with_field( $text, $help, $_->{form}, $_->{name}, $_->{example} ) ] } @{ $help->{fields} } ),
         ( map { [ $_, with_component( $text, $_->{name}, $_->{example} ) ] } @{ $help->{components} } ),
     );
+    for my $component ( @{ $help->{components} } ) {
+        push @tries, map { [ $_, with_component( $text, $component->{name}, with_option( $component->{example}, $_ ) ) ] } grep { defined $_->{example} } @{ $component->{options} };
+    }
     for my $list ( @{ $help->{lists} } ) {
         my ( $kind, $id ) = split ' ', $list->{example};
         push @tries, [ { %$list, name => "$list->{name}, which is no select line" }, "{{bad" ] if $kind ne 'select';
@@ -156,9 +162,17 @@ subtest 'every page says what it may use' => sub {
 
         for my $kind ( sort keys %$help ) {
             for my $entry ( @{ $help->{$kind} } ) {
-                is_deeply [ sort keys %$entry ], [ sort qw(name describe example required), $kind eq 'fields' ? 'form' : () ], "$name: what is said of $entry->{name}";
-                like $entry->{describe}, qr/\A\p{Lu}.*[.]\z/, 'in a sentence';
-                unlike $entry->{describe}, qr/\b(?:values?|lists?|fields?|widgets?|studios?)\b/i, 'and in no words of ours';
+                my %besides = ( values => 'note', fields => 'form', components => 'options' );
+                is_deeply [ sort keys %$entry ], [ sort qw(name describe example required), $besides{$kind} // () ], "$name: what is said of $entry->{name}";
+                for my $said ( $entry->{describe}, $entry->{note} // (), map { $_->{describe} } @{ $entry->{options} // [] } ) {
+                    like $said, qr/\A\p{Lu}.*[.]\z/, 'in a sentence';
+                    unlike $said, qr/\b(?:values?|lists?|fields?|widgets?|studios?)\b/i, 'and in no words of ours';
+                }
+            }
+            for my $entry ( $kind eq 'components' ? @{ $help->{$kind} } : () ) {
+                my $takes = $theme->component( $entry->{name} )->options;
+                is_deeply [ map { [ @$_{qw(name required)} ] } @{ $entry->{options} } ], [ map { [ $_, $takes->{$_}{required} ? 1 : 0 ] } sort keys %$takes ],
+                    "$name: the options of $entry->{name}, each once and in order";
             }
         }
         push $of_name{ $contract->{describe}{page} }->@*, $name if $theme == $NEWEST;
@@ -182,8 +196,11 @@ subtest 'every example can be used' => sub {
         is_deeply wrong_examples( $theme, $name, help( $theme, $name, @$_ ) ), [], "$name, with " . ( @$_ ? 'records' : 'none' ) for [], [ \%HAS ];
     }
 
-    is by_name( help( $made, 'made/page', \%HAS )->{components} )->{'made-all'}{example},
-        "$FENCE made-all\ncount 5\nhall east_hall\nkind camps\nopen yes\norder by day\nplain Welcome\nsays Welcome\n$FENCE", 'a component is its whole block';
+    my $all = by_name( help( $made, 'made/page', \%HAS )->{components} )->{'made-all'};
+    is $all->{example}, "$FENCE made-all\ncount 5\n$FENCE", 'a component is its block, with the options that it must have';
+    is_deeply [ map { $_->{example} } @{ $all->{options} } ],
+        [ 'count 5', 'hall east_hall', 'kind camps', 'open yes', 'order by day', 'plain Welcome', 'says Welcome' ], 'and each option is a line to add';
+    is_deeply $all->{options}[1], { name => 'hall', describe => 'What hall is.', example => 'hall east_hall', required => 0 }, 'one option, whole';
     is by_name( help( $made, 'made/page' )->{components} )->{'made-plain'}{example}, "$FENCE made-plain\n$FENCE", 'one with no options too';
     is_deeply [ map { $_->{example} } @{ help( $made, 'made/page' )->{values} } ], [ '{{made.word}}', '{{tenant.name}}' ], 'a value is in its braces';
 
@@ -197,6 +214,14 @@ subtest 'every example can be used' => sub {
         $help->{$kind}[0]{example} = $example;
         cmp_ok scalar @{ wrong_examples( $made, 'made/page', $help ) }, '>', 0, "a wrong example is found: " . ( $example =~ s/\n/ /gr );
     }
+    my $help = help( $made, 'made/page' );
+    by_name( by_name( $help->{components} )->{'made-all'}{options} )->{open}{example} = 'open maybe';
+    is scalar @{ wrong_examples( $made, 'made/page', $help ) }, 1, 'and so is a wrong line of an option';
+
+    # The note holds: a page refuses in a form what it takes outside.
+    my $value = $help->{values}[0];
+    like $value->{note}, qr/not inside a form/, 'a value says where it cannot stand';
+    is_deeply errors_in( $made, 'made/page', $made->source('made/page') =~ s/Your name/$value->{example}/r ), ['line 8: A form cannot hold a {{value}}: write the words out.'], 'which is so';
 };
 
 subtest 'a field shows the line of the shipped page' => sub {
@@ -227,12 +252,12 @@ subtest 'a field shows the line of the shipped page' => sub {
         'without the marks of a quote or a list, and a field that has no line of its own gets one';
 };
 
-# The example of program-list for a tenant with these records.
-my sub programs_for ($records) { return by_name( help( $NEWEST, $STOREFRONT, $records )->{components} )->{'program-list'}{example} }
+# The lines that program-list can have for a tenant with these records, by option.
+my sub lines_for ($records) { return { map { $_->{name} => $_->{example} } by_name( help( $NEWEST, $STOREFRONT, $records )->{components} )->{'program-list'}{options}->@* } }
 
-# The option of this name in an example, as its page reads it, or undef.
-my sub option_in ( $example, $option ) {
-    my ( $errors, $page ) = $NEWEST->read_source( $STOREFRONT, $example );
+# The option of this name as its page reads the line, or undef.
+my sub option_in ( $line, $option ) {
+    my ( $errors, $page ) = $NEWEST->read_source( $STOREFRONT, "$FENCE program-list\n$line\n$FENCE\n" );
     return "refused: $errors->[0]{message}" if !$page;
     my ($component) = $page->{document}->nodes('component');
     my ($found) = grep { $_->{name} eq $option } @{ $component->{options} };
@@ -240,16 +265,16 @@ my sub option_in ( $example, $option ) {
 }
 
 subtest 'examples name what the tenant has' => sub {
-    is programs_for( { location => [ { name => q{St. Mary's Hall}, slug => q{st._mary's_hall} }, { name => 'Main', slug => 'main' } ] } ),
-        "$FENCE program-list\nlocation st._mary's_hall\n$FENCE", 'the first location, and no program type';
-    is programs_for( { 'program-type' => [ { name => 'After school', slug => 'after school' } ] } ),
-        "$FENCE program-list\nprogram-type after school\n$FENCE", 'the first program type, and no location';
-    is programs_for( { location => [ { name => 'A', slug => 'a' } ], 'program-type' => [ { name => 'B', slug => 'b' } ] } ),
-        "$FENCE program-list\nlocation a\nprogram-type b\n$FENCE", 'both';
-    is programs_for($_), "$FENCE program-list\n$FENCE", 'neither' for {}, { location => [], 'program-type' => [] };
+    is_deeply lines_for( { location => [ { name => q{St. Mary's Hall}, slug => q{st._mary's_hall} }, { name => 'Main', slug => 'main' } ] } ),
+        { location => q{location st._mary's_hall}, 'program-type' => undef }, 'the first location, and no program type';
+    is_deeply lines_for( { 'program-type' => [ { name => 'After school', slug => 'after school' } ] } ),
+        { location => undef, 'program-type' => 'program-type after school' }, 'the first program type, and no location';
+    is_deeply lines_for( { location => [ { name => 'A', slug => 'a' } ], 'program-type' => [ { name => 'B', slug => 'b' } ] } ),
+        { location => 'location a', 'program-type' => 'program-type b' }, 'both';
+    is_deeply lines_for($_), { location => undef, 'program-type' => undef }, 'neither' for {}, { location => [], 'program-type' => [] };
     for my $kind (qw(location program-type)) {
         for my $slug ( q{st._mary's_hall}, 'the big hall' ) {
-            is option_in( programs_for( { $kind => [ { name => 'A name', slug => $slug } ] } ), $kind ), $slug, "$kind $slug is read as that one";
+            is option_in( lines_for( { $kind => [ { name => 'A name', slug => $slug } ] } )->{$kind}, $kind ), $slug, "$kind $slug is read as that one";
         }
     }
 
@@ -264,6 +289,7 @@ subtest 'examples name what the tenant has' => sub {
     is place_for('east'),    "$FENCE made-place\nhall east\n$FENCE",      'an option that must be there names the first too';
     is place_for(),          "$FENCE made-place\nhall main-hall\n$FENCE", 'and an invented one when there is none';
     is place_for('{{odd}}'), "$FENCE made-place\nhall main-hall\n$FENCE", 'or none that can be written';
+    is help( $theme, 'made/page' )->{components}[0]{options}[0]{example}, undef, 'which is no line to add';
 
     like death_of( sub { help( $NEWEST, $STOREFRONT, { program_type => [] } ) } ), qr/no records of the kind program_type/, 'a misspelt kind is refused';
     like death_of( sub { help( $NEWEST, 'no/page' ) } ), qr/no page called no\/page/, 'and so is a page that is not there';
@@ -277,21 +303,21 @@ subtest 'a short name that is hard to write can be copied' => sub {
     for my $kind (qw(location program-type)) {
         for my $slug (@can) {
             my $shown = length $slug > 40 ? 'one of ' . length($slug) . ' letters' : $slug;
-            is option_in( programs_for( { $kind => [ { name => 'A name', slug => $slug } ] } ), $kind ), $slug, "$kind $shown";
+            is option_in( lines_for( { $kind => [ { name => 'A name', slug => $slug } ] } )->{$kind}, $kind ), $slug, "$kind $shown";
         }
         for my $slug (@cannot) {
             my $shown = substr $slug =~ s/[\r\n]/ /gr, 0, 40;
             my %odd = ( name => 'A name', slug => $slug );
-            is programs_for( { $kind => [ \%odd ] } ), "$FENCE program-list\n$FENCE", "$kind that cannot be written is left out: $shown";
-            is option_in( programs_for( { $kind => [ \%odd, { name => 'B', slug => 'next' } ] } ), $kind ), 'next', 'and the next one is used';
+            is lines_for( { $kind => [ \%odd ] } )->{$kind}, undef, "$kind that cannot be written is left out: $shown";
+            is option_in( lines_for( { $kind => [ \%odd, { name => 'B', slug => 'next' } ] } )->{$kind}, $kind ), 'next', 'and the next one is used';
         }
     }
 
     # Whoever opens the editor waits for this, and so does everyone else on the server.
     my @many = map { ( { name => 'A', slug => "{{hall_$_}}" }, { name => 'B', slug => $_ x 300 } ) } 1 .. 5_000;
-    my $example;
-    cmp_ok least_cpu_time( 0.3, sub { $example = programs_for( { location => [ @many, { name => 'C', slug => 'last' } ] } ) } ), '<', 0.3, 'thousands that cannot be written cost little';
-    is option_in( $example, 'location' ), 'last', 'and the one after them is found';
+    my $line;
+    cmp_ok least_cpu_time( 0.3, sub { $line = lines_for( { location => [ @many, { name => 'C', slug => 'last' } ] } )->{location} } ), '<', 0.3, 'thousands that cannot be written cost little';
+    is option_in( $line, 'location' ), 'last', 'and the one after them is found';
 };
 
 # Taking something out is an error exactly when the help says that it is required.

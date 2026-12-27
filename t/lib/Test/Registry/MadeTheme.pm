@@ -59,8 +59,17 @@ sub write_version ( $namespace, $number, %has ) {
     return;
 }
 
-# The Perl of a platform web component's class. %methods holds what each method returns.
+# Options, each with a sentence, unless it has a describe of its own.
+sub with_option_sentences ($options) {
+    return $options if ref $options ne 'HASH';
+    return { map { $_ => { describe => "What $_ is.", %{ $options->{$_} // {} } } } keys %$options };
+}
+
+# The Perl of a platform web component's class. %methods holds what each method returns. An option without describe
+# gets one, unless bare is true.
 sub component_class ( $class, %methods ) {
+    my $is_bare = delete $methods{bare};
+    $methods{options} = __PACKAGE__ . "::with_option_sentences($methods{options})" if defined $methods{options} && !$is_bare;
     my %returns = ( name => q{'made-note'}, describe => q{'A note.'}, roles => q{'everyone'}, %methods );
     my $methods = join ' ', map {"method $_ { return $returns{$_} }"} grep { defined $returns{$_} } sort keys %returns;
     return "class $class :isa(Registry::Theme::Component) { $methods }\n";

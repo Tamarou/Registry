@@ -16,10 +16,13 @@ use Test::Registry::Mojo;
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Location;
+use Registry::DAO::ProgramType;
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemePage;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
+use Registry::Theme;
+use Registry::Theme::Help;
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
 
@@ -167,6 +170,24 @@ subtest 'a location that is deleted afterwards' => sub {
         $t->content_unlike( qr/In the west|\L$place\E-hall/, "$place: with no trace of its own" );
         is scalar @$logged, 1, "$place: one line is logged";
         like $logged->[0], qr/\Awarn: .*\Q$PAGE\E of the tenant clayhouse .* program-list/, "$place: a warning, which says where";
+    }
+};
+
+# An admin copies what stands beside the editor's text box. A line that narrows the list is only ever added on purpose.
+subtest 'copying an example hides no program' => sub {
+    my %has  = ( location => 'Registry::DAO::Location', 'program-type' => 'Registry::DAO::ProgramType' );
+    my $help = Registry::Theme::Help->of( Registry::Theme->version(1), $PAGE,
+        { map { $_ => [ map { { name => $_->name, slug => $_->slug } } $has{$_}->list( $in{kilnyard} )->@* ] } keys %has } );
+    my ($list) = grep { $_->{name} eq 'program-list' } @{ $help->{components} };
+
+    saved_ok( kilnyard => "$list->{example}\n" );
+    is_deeply [ map { sort @$_ } listed( storefront('kilnyard') )->@* ], [ 'East at kilnyard', 'West at kilnyard' ], 'every program is there';
+
+    my %shows = ( location => ['East at kilnyard'], 'program-type' => [] );    # no program is of the first type
+    is_deeply [ map { $_->{name} } @{ $list->{options} } ], [ sort keys %shows ], 'the lines that can be added';
+    for my $option ( @{ $list->{options} } ) {
+        saved_ok( kilnyard => $list->{example} =~ s/\n(?=```\z)/\n$option->{example}\n/r . "\n" );
+        is_deeply [ map {@$_} listed( storefront('kilnyard') )->@* ], $shows{ $option->{name} }, "$option->{example}: it narrows the list, as it says";
     }
 };
 

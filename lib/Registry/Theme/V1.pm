@@ -30,7 +30,7 @@ sub contracts ($class) {
                 fields => {
                     location => {
                         name           => 'What the location is called, such as Main Hall. No two locations can have the same name.',
-                        time_zone      => 'The time zone the location is in. Class times there go by it.',
+                        time_zone      => 'The time zone of the location. Its class times are shown in this time zone.',
                         street_address => 'The street and the number of the building.',
                         unit           => 'The part of the building, such as a floor, a suite or a room number.',
                         city           => 'The town or city.',
