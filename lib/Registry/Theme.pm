@@ -126,6 +126,11 @@ my sub check_component ( $component, $file ) {
     my $is_known = ref $roles eq 'ARRAY' ? @$roles && !any { !$known{ $_ // '' } } @$roles : ( $roles // '' ) eq 'everyone';
     die "roles must say who may see it: 'everyone', or a list of @{[ sort keys %known ]}\n" if !$is_known;
 
+    my $is_for_everyone = $roles eq 'everyone';
+    my $has_example     = $component->can('example');
+    die "it needs example, which stands in for data where nobody real may be shown\n" if !$is_for_everyone && !$has_example;
+    die "its example would never be shown, because its roles are everyone\n"          if $is_for_everyone  && $has_example;
+
     die "there is no file $file\n" if !-f $file;
 
     my $script = $component->script // return;
