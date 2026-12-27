@@ -41,6 +41,12 @@ class Registry::DAO::ThemeSettings {
             SQL
         return $class->new(%$row);
     }
+
+    # Shows the tenant's own pages from now on, on the version it is on.
+    sub use_own ( $class, $db ) {
+        raw($db)->query( "INSERT INTO theme_settings ($COLUMNS) VALUES (?, true) ON CONFLICT (only_row) DO UPDATE SET is_own = true", $class->new->version );
+        return;
+    }
 }
 
 1;
