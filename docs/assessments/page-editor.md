@@ -67,6 +67,15 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | D1 | Task 5 | The platform may not hold Solo itself. The migration moves any holder. |
 | D3 | Task 5 | As A23. |
 | D6 | Tasks 2, 6 | As A20, C3. |
+| B21 | Its own pull request | Another site can sign out whoever visits it: the refusal of a form without our cookie begins a session. Mended with the rule about links. |
+| C6 | Task 6 | As A9: a reading that dies must not lose the text. |
+| D2 | Task 5 | As A14: Solo's new version leaves out `run:template-editor`. |
+| D4 | Task 5 | As B24. |
+| D5 | Tasks 5, 6 | Task 5 tests who may enter; each action's test comes with the action, in task 6. |
+| D7 | Task 2 | A text that is the same as the newest stores nothing, but `make_own` is still done. |
+| D8 | Tasks 1, 2 | `read_p` and `save_p` keep the last argument that names another theme, for tests. |
+| D10 | Task 8 | As B13: an answer with its own policy loses the usual one, so the preview sends both in one. |
+| D11 | Task 5 | The migration of the menus locks `registry.tenants`, as `theme-pages` does, for a signup that is open. |
 | D9 | Tasks 4, 6 | Nothing gives a shipped page's text, which the editor opens and "Start this page again" puts back. |
 
 **These must be criteria, not notes,** because a promise of the plan rests on them (C, round 3): C2, A9, A19, C4, and A20 with C3.
@@ -83,3 +92,9 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | 1 | `2eab88ad` | modify | modify | | |
 | 2 | `819d3186` | modify | modify | modify | |
 | 3 | `1ff89ea1` | accept | accept | accept | accept |
+
+## Settled after the assessment
+
+- The editor is the platform's alone until the preview ships: `page-editor` is in the list of workflows that are never copied, and the Solo version moves to the milestone `page-preview` (chain, 2026-12-27).
+- A page may take half a second of processor time to read, not a quarter (A10).
+- On the screens the shipped page is "the original page", because an admin may not know the name Registry.
