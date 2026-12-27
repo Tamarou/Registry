@@ -185,11 +185,12 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         $self->_ask_for_code;
     }
 
-    # One answer for a wrong code, one that is spent and an address with no
-    # account: any other would say which it was.
+    # One answer for a wrong code, one that is spent, an account that has had its
+    # wrong codes for the day and an address with no account: any other would say
+    # which it was.
     method _refuse_code () {
         $self->_ask_for_code( status => 422, code_error =>
-            'That code did not work. Use the code from the newest mail. After 5 wrong tries it ends: then use the button in the mail, or ask for a new mail.' );
+            'That code did not work. Use the code from the newest mail that you asked for on this device. After too many wrong codes none works for a while: then use the button in the mail.' );
     }
 
     # POST /auth/magic/code -- signs in the browser that asked for the mail, by the
@@ -213,7 +214,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         }
 
         try {
-            $token->consume($db);
+            $token->consume( $db, code_was_right => 1 );
         }
         catch ($e) {
             # Used, or too old, in the moment since it was tried.

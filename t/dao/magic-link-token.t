@@ -108,6 +108,35 @@ subtest 'try_code() counts a try before anything else' => sub {
     lives_ok { $token->consume($db) } 'the link still works';
 };
 
+subtest 'ten wrong codes a day for one account, over all its mails' => sub {
+    my $guessed = Registry::DAO::User->create($db, { username => 'guessed_user', email => 'guessed@example.com', name => 'Guessed' });
+    my $mail  = sub ($who = $guessed) { (Registry::DAO::MagicLinkToken->generate_for_mail($db, { user_id => $who->id, expires_in => 1 }))[0] };
+    my $try   = sub ($token) { Registry::DAO::MagicLinkToken->try_code($db, $token->token_hash) };
+    my $later = sub ($hours) { $db->db->query(q{UPDATE magic_link_tokens SET created_at = created_at - interval '1 hour' * $1, expires_at = expires_at - interval '1 hour' * $1 WHERE user_id = $2}, $hours, $guessed->id) };
+
+    for (1 .. 12) {
+        my $right = $try->($mail->()) or last;
+        $right->consume($db, code_was_right => 1);
+        $later->(2);
+    }
+    is $db->db->query('SELECT count(*) FROM magic_link_tokens WHERE user_id = ? AND consumed_at IS NOT NULL', $guessed->id)->array->[0], 12, 'a right code is not counted';
+
+    my @mails = map { $mail->() } 1 .. 4;
+    ok $try->($mails[0]), "wrong code $_ of the first mail" for 1 .. 4;
+    ok $try->($mails[1]), "wrong code $_ of the second" for 1 .. 5;
+    ok $try->($mails[2]), 'the tenth, of the third';
+    is $try->($_), undef, 'no mail has a try left' for @mails;
+    ok $try->($mail->(Registry::DAO::User->create($db, { username => 'other_user', email => 'other@example.com', name => 'Other' }))), 'another account does';
+    lives_ok { $mails[3]->consume($db) } 'a link still works';
+    is $try->($mails[2]), undef, 'and gives no tries back';
+
+    # The first try can have been made as late as its mail was good, which is what the day is counted from.
+    $later->(24);
+    is $try->($mail->()), undef, 'a day after the mails were sent';
+    $later->(1.1);
+    ok $try->($mail->()), 'and a day after they ended';
+};
+
 subtest 'try_code() is for a login that can still be used' => sub {
     my $make = sub ($more) { (Registry::DAO::MagicLinkToken->generate($db, { user_id => $user->id, purpose => 'login', %$more }))[0] };
     my $used = $make->({});

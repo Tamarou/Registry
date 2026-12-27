@@ -62,6 +62,8 @@ my sub is_in ($t) { return $t->get_ok('/auth/register-passkey')->tx->res->code =
 # Clears the way for one more mail to an account, as an hour does.
 my sub an_hour_later () { $db->query(q{UPDATE magic_link_tokens SET created_at = created_at - interval '61 minutes'}) }
 
+my sub a_day_later () { $db->query(q{UPDATE magic_link_tokens SET created_at = created_at - interval '26 hours', expires_at = expires_at - interval '26 hours'}) }
+
 # What a browser can read of its own session: the cookie is signed, not encrypted.
 my sub session_of ($t) {
     my ($cookie) = grep { $_->name eq 'mojolicious' } $t->ua->cookie_jar->all->@*;
@@ -174,11 +176,14 @@ subtest 'an old cookie gives no tries back' => sub {
     replay($code)->status_is( 422, 'the right code after five wrong ones' );
 };
 
-# Runs $code in $n processes at the same time, each with a database handle of its own. Gives how many said yes.
-my sub at_once ( $n, $code ) {
+# Runs $code in $n processes at the same time, each with a database handle of its own, and with what $each gives
+# for it. Gives how many said yes.
+my sub at_once ( $n, @subs ) {
+    my ( $code, $each ) = reverse @subs;
     pipe my $gate, my $open or die $!;
     my @pids;
     for my $i ( 1 .. $n ) {
+        my @given = $each ? $each->() : ();
         my $pid = fork // die "Cannot fork: $!";
         if ( !$pid ) {
             close $open;
@@ -186,7 +191,7 @@ my sub at_once ( $n, $code ) {
                 my $own = Registry::DAO->new( url => $tdb->uri )->db;
                 $own->query('SELECT 1');
                 sysread $gate, my $byte, 1;    # returns when the parent closes the gate
-                $code->($own);
+                $code->( $own, @given );
             };
             warn $@ if $@;
             require POSIX;
@@ -206,6 +211,51 @@ subtest 'tries at the same time cannot be more than five' => sub {
     my $hash  = session_of($asker)->{sign_in_request};
     is at_once( 12, sub ($own) { Registry::DAO::MagicLinkToken->try_code( $own, $hash ) } ), 5, 'five of twelve are let through';
     type_in( $asker, $code )->status_is( 422, 'the code is spent by them' );
+
+    my $busy  = account();
+    my @mails = map { ( Registry::DAO::MagicLinkToken->generate_for_mail( $db, { user_id => $busy->id } ) )[0]->token_hash } 1 .. 4;
+    my $next  = 0;
+    is at_once( 16, sub { $mails[ $next++ % 4 ] }, sub ( $own, $mail ) { Registry::DAO::MagicLinkToken->try_code( $own, $mail ) } ), 10, 'and ten over all the mails of an account';
+};
+
+subtest 'after ten wrong codes in a day only the link signs in' => sub {
+    my $user  = account();
+    my $asker = browser();
+    for ( 1 .. 2 ) {
+        ask( $user->email, $asker );
+        type_in( $asker, wrong( last_mail()->{code}, $_ ) )->status_is(422) for 1 .. 5;
+    }
+    my $eleventh = $asker->tx->res->dom->at('main')->all_text;
+    ask( $user->email, $asker );
+    my $mail = last_mail();
+    type_in( $asker, $mail->{code} )->status_is( 422, 'the right code of a new mail is refused' );
+    is $asker->tx->res->dom->at('main')->all_text, $eleventh, 'and the page does not say why';
+    ok !is_in($asker), 'nobody is in';
+    $asker->post_ok("$mail->{link}/complete")->status_is( 302, 'the link of the same mail works' );
+    ok is_in($asker), 'and signs in';
+
+    a_day_later();
+    $asker = ask( $user->email );
+    type_in( $asker, last_mail()->{code} )->status_is( 302, 'a day later the code works again' );
+};
+
+subtest 'whoever types the right code each time is never held up' => sub {
+    my $user = account();
+    for ( 1 .. 12 ) {
+        my $asker = ask( $user->email );
+        type_in( $asker, last_mail()->{code} )->status_is(302);
+        an_hour_later();
+    }
+};
+
+subtest 'every page with the box says that the link in the mail works too' => sub {
+    my $asker = ask( account()->email );
+    my sub says_so ($when) { like $asker->tx->res->dom->at('main')->all_text, qr/Sign In button in the mail.{1,40}works too/s, $when }
+    says_so('after asking');
+    type_in( $asker, 'x' );
+    says_so('after what is no code');
+    type_in( $asker, wrong( last_mail()->{code} ) );
+    says_so('after a wrong code');
 };
 
 subtest 'a code is good once, and using either spends both' => sub {

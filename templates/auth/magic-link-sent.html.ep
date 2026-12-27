@@ -23,7 +23,7 @@
     </form>
 
     <h2>Sign in on another device</h2>
-    <p>Press the Sign In button in the mail. It signs in the device you read the mail on.</p>
+    <p>The Sign In button in the mail works too, also when the code does not. It signs in the device you read the mail on.</p>
     <p><a href="/auth/login">Ask for a new mail</a></p>
 % } else {
     <p>If an account exists for that email address, we have sent it a mail.

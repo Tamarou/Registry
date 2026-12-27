@@ -20,7 +20,7 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
     field $consumed_at :param :reader = undef;
     field $created_at :param :reader = undef;
 
-    use constant { CODE_TRIES => 5, MAILS_AN_HOUR => 5 };
+    use constant { CODE_TRIES => 5, WRONG_CODES_A_DAY => 10, MAILS_AN_HOUR => 5 };
 
     sub table { 'magic_link_tokens' }
 
@@ -68,17 +68,27 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
     }
 
     # Counts one try of the code that belongs to the token with this hash, and gives
-    # the token, or nothing when its code cannot be used any more. Counted before
-    # anybody looks whether the code is right, and by one statement, so that tries
-    # that come together, or to several processes, are never more than CODE_TRIES.
+    # the token, or nothing when its code cannot be used any more, or its account has
+    # had its wrong codes for the day. Counted before anybody looks whether the code
+    # is right, and with the account's row held as in generate_for_mail, so that tries
+    # that come together, or to several processes, are never more than either number.
+    #
+    # Every try counts as wrong until consume is told that it was right. When a try
+    # was made is not kept, only that it was made before its token ended, so the day
+    # is counted from there: a little longer than one, never shorter.
     sub try_code ($class, $db, $hash) {
         $db = $db->db if $db isa Registry::DAO;
-        my $row = $db->query( <<~'SQL', $hash, CODE_TRIES )->hash;
-            UPDATE magic_link_tokens SET code_tries = code_tries + 1
+        my $tx = $db->begin;
+        $db->query( 'SELECT 1 FROM users WHERE id = (SELECT user_id FROM magic_link_tokens WHERE token_hash = ?) FOR NO KEY UPDATE', $hash );
+        my $row = $db->query( <<~'SQL', $hash, CODE_TRIES, WRONG_CODES_A_DAY )->hash;
+            UPDATE magic_link_tokens t SET code_tries = code_tries + 1
              WHERE token_hash = ? AND code_tries < ? AND purpose = 'login'
                AND consumed_at IS NULL AND expires_at > now()
+               AND (SELECT sum(code_tries) FROM magic_link_tokens
+                     WHERE user_id = t.user_id AND expires_at > now() - interval '24 hours') < ?
             RETURNING *
             SQL
+        $tx->commit;
         return $row ? $class->new(%$row) : undef;
     }
 
@@ -94,7 +104,8 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
         return $exp < DateTime->now(time_zone => 'UTC');
     }
 
-    method consume ($db) {
+    # code_was_right: it is spent by its code, whose try (try_code) was not a wrong one.
+    method consume ($db, %how) {
         croak "Token already consumed" if $consumed_at;
         croak "Token has expired"      if $self->is_expired;
 
@@ -103,7 +114,7 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
         # Atomic conditional UPDATE prevents double-consumption under concurrency
         my $result = $db->update(
             $self->table,
-            { consumed_at => \'now()' },
+            { consumed_at => \'now()', $how{code_was_right} ? ( code_tries => \'code_tries - 1' ) : () },
             { id => $id, consumed_at => undef },
             { returning => '*' }
         )->expand->hash;
