@@ -18,7 +18,6 @@ let storageState;
 test.describe('the preview of a page', () => {
   test.beforeAll(async ({ browser, testDB }) => {
     tenant = await newTenant(browser, testDB);
-    seedTenant(testDB, 'setup_page_editor.pl', tenant.slug);
     seedTenant(testDB, 'setup_nancy_storefront_data.pl', tenant.slug);
     storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
 

@@ -28,9 +28,7 @@ location.
 is you, start with [Editing your pages](../guides/editing-pages.md). It takes you
 through each task. Come here for all that a page can hold.
 
-So far only the platform's admin has the editor, because a save is public at once.
-Tenants get it together with a preview. The plan for that is in the
-[design](../superpowers/specs/2026-12-23-markdown-pages-design.md).
+The platform's admin has the editor, and so has the admin of every tenant on Solo.
 
 - To write a page, read [Writing a page](#writing-a-page).
 - To work on the code, read [For developers](#for-developers) as well.

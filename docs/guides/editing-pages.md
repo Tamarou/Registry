@@ -16,8 +16,6 @@ Before you start:
 - Everyone sees a change as soon as you save it.
 - You can undo every save.
 
-So far only the platform's admin has Pages.
-
 In this guide:
 
 1. [Open a page](#1-open-a-page)

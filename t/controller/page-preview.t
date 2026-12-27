@@ -21,7 +21,6 @@ use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now import_all_workflows );
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::ReadingChild qw(reading_child);
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
@@ -42,7 +41,6 @@ import_all_workflows($dao);
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
 my $tenant    = $audiences->tenant;
-give_page_editor( $dao, $tenant );
 my $in_tenant = $dao->connect_schema('clayhouse')->db;
 my %user      = map { $_->[0] =~ s/\Atenant //r => $_->[1] } $audiences->audiences;
 
@@ -50,8 +48,7 @@ my %user      = map { $_->[0] =~ s/\Atenant //r => $_->[1] } $audiences->audienc
 my %host = ( clayhouse => $audiences->tenant_host );
 for my $slug (qw( kilnyard bareyard )) {
     my $other = Registry::DAO::Tenant->provision( $db, { name => "\u$slug", slug => $slug, users => [] } );
-    accept_solo( $db, $other );
-    give_page_editor( $dao, $other ) if $slug eq 'kilnyard';
+    accept_solo( $db, $other ) if $slug eq 'kilnyard';
     $user{"$slug admin"} = Registry::DAO::User->create( $db, { username => "${slug}_admin", name => "\u$slug Admin", user_type => 'admin', email => "admin\@$slug.test" } );
     $other->add_user( $db, $user{"$slug admin"}, 0, 'admin' );
     $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $user{"$slug admin"}->id );

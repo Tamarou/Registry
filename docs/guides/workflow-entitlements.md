@@ -77,14 +77,14 @@ published it. Its stored set is:
   retired `__default__`, `event-creation`, `location-creation`,
   `outcome-definition-creation`, `program-creation-enhanced`,
   `project-creation` and `workflow-step-creation`, and Solo v6 lists no run
-  right for them.
+  right for them. Solo v7 (`solo-grants-page-editor`) lists the run right to
+  `page-editor`, and no longer that to `template-editor`, which
+  `retire-template-editor` deleted.
 
 `tenant-signup` and `registry-storefront` are `registry`'s alone: accepting
 never copies them, even under an offer that granted them. The same holds for every
 workflow that `Registry::WorkflowDivergence::never_copied` names: the platform's own
-screens and home, and `page-editor`. The page editor is on that list only until it
-has a preview, because what is saved in it is public at once. Then a Solo version
-will list it.
+screens and home.
 
 The set is data stored on the offer version. Nothing works out "every
 workflow" when a tenant accepts. A workflow shipped later reaches a studio
