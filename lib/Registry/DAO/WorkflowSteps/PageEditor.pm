@@ -7,7 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep) {
     use DateTime::Format::Pg;
-    use List::Util qw(any first);
+    use List::Util qw(any first uniq);
     use Registry::DAO::Tenant;
     use Registry::DAO::ThemePage;
     use Registry::DAO::ThemeSettings;
@@ -27,6 +27,9 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # How many characters of a refused text are shown again. Every tenant waits while the server writes them, and a request
     # may hold sixteen million. What is longer is still in the browser, one step back.
     my $MOST_SHOWN = 500_000;
+
+    # How many versions of a page its history lists.
+    my $MOST_LISTED = 50;
 
     # A POST to the workflow's own address would start a run and drop the promise of a save, so it is
     # answered 405. A form posts to its run. A GET starts a run, because there is no landing page.
@@ -76,24 +79,29 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         return \@pages;
     }
 
-    # The version of the theme whose pages are edited, and whether people see the tenant's own. One that is not in this
-    # release is shown as Registry::Plugin::Pages shows it.
+    # The version of the theme whose pages are edited, whether people see the tenant's own, and whether the tenant is on
+    # that version. One that is not in this release is shown as Registry::Plugin::Pages shows it.
     my sub theme_of ($db) {
         my $settings = Registry::DAO::ThemeSettings->of($db);
         my $is_here  = any { $_ eq $settings->version } Registry::Theme->numbers;
         my $theme    = Registry::Theme->version( $is_here ? $settings->version : Registry::Theme->newest );
-        return ( $theme, $is_here && $settings->is_own ? 1 : 0 );
+        return ( $theme, $is_here && $settings->is_own ? 1 : 0, $is_here );
     }
 
-    # Who saved this revision, by the name in the tenant's own users or undef when they are not there, and when: { iso, words }.
-    my sub saved ( $db, $revision ) {
-        my $user = Registry::DAO::User->find( $db, { id => $revision->saved_by } );
-        my $at   = DateTime::Format::Pg->parse_timestamptz( $revision->saved_at )->set_time_zone('UTC');
-        return {
-            by => $user && ( $user->name || $user->username ),
-            at => { iso => $at->strftime('%Y-%m-%dT%H:%M:%SZ'), words => $at->strftime('%B %d, %Y at %I:%M %p UTC') },
-        };
+    # The name of the user $id in the tenant's own users, or undef when they are not there.
+    my sub name_of ( $db, $id ) {
+        my $user = Registry::DAO::User->find( $db, { id => $id } );
+        return $user && ( $user->name || $user->username );
     }
+
+    # A time of the database as { iso, words }.
+    my sub time_of ($saved_at) {
+        my $at = DateTime::Format::Pg->parse_timestamptz($saved_at)->set_time_zone('UTC');
+        return { iso => $at->strftime('%Y-%m-%dT%H:%M:%SZ'), words => $at->strftime('%B %d, %Y at %I:%M %p UTC') };
+    }
+
+    # Who saved this revision, and when.
+    my sub saved ( $db, $revision ) { return { by => name_of( $db, $revision->saved_by ), at => time_of( $revision->saved_at ) } }
 
     # Whether this revision, if there is one, is another text than the shipped one.
     my sub is_changed ( $theme, $revision ) {
@@ -103,13 +111,21 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # The list of pages. What state each is in, the page itself asks (page_state), because only Registry::Plugin::Pages
     # keeps the pages that were read.
     my sub list_screen ( $class, $db ) {
-        my ( $theme, $is_own ) = theme_of($db);
+        my ( $theme, $is_own, $is_here ) = theme_of($db);
         my @pages = $class->pages_of( $db, $theme )->@*;
+        my @changed;
         for my $page (@pages) {
             my $revision = Registry::DAO::ThemePage->current( $db, $page->{page}, $theme->number );
             $page->{saved} = $revision && saved( $db, $revision );
+            push @changed, $page->{title} if is_changed( $theme, $revision );
         }
-        return { name => 'list', title => 'Pages', is_own => $is_own, pages => \@pages };
+        return { name => 'list', title => 'Pages', is_own => $is_own, pages => \@pages, come_back => $is_own || !$is_here ? [] : \@changed };
+    }
+
+    # The titles of the pages besides $page that visitors see changed once the tenant's own are shown. None while they are.
+    my sub come_back ( $db, $theme, $is_own, $page, $pages ) {
+        return [] if $is_own;
+        return [ map { $_->{title} } grep { $_ != $page && is_changed( $theme, Registry::DAO::ThemePage->current( $db, $_->{page}, $theme->number ) ) } @$pages ];
     }
 
     # What the page of this name may use (Registry::Theme::Help), and the records that it may name, each { name, typed }.
@@ -130,13 +146,12 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my ( $theme, $is_own ) = theme_of($db);
         my $pages  = $class->pages_of( $db, $theme );
         my $page   = first { $_->{page} eq $name } @$pages or return undef;
-        my @others = $is_own ? () : grep { is_changed( $theme, Registry::DAO::ThemePage->current( $db, $_->{page}, $theme->number ) ) } grep { $_ != $page } @$pages;
         return {
             name      => 'edit',
             title     => $page->{title},
             page      => $page,
             is_own    => $is_own,
-            come_back => [ map { $_->{title} } @others ],
+            come_back => come_back( $db, $theme, $is_own, $page, $pages ),
             help      => help_of( $db, $theme, $name ),
             %form,
         };
@@ -157,7 +172,45 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         );
     }
 
+    # The history of the page $name, or undef when the tenant has none of that name: its newest versions without their
+    # texts, or the version $revision alone, with its text. %more is what is said, and opened, when it is not the newest now.
+    my sub history_screen ( $class, $db, $name, $revision = undef, %more ) {
+        my ( $theme, $is_own ) = theme_of($db);
+        my $pages  = $class->pages_of( $db, $theme );
+        my $page   = first { $_->{page} eq $name } @$pages or return undef;
+        my $newest = Registry::DAO::ThemePage->current( $db, $name, $theme->number );
+        my %screen = (
+            name   => 'history',
+            title  => qq{History of "$page->{title}"},
+            page   => $page,
+            is_own => $is_own,
+            newest => $newest ? $newest->id : '',
+            opened => $newest ? $newest->id : '',
+        );
+        if ($revision) {
+            return { %screen, version => { id => $revision->id, text => $revision->source, saved( $db, $revision )->%* }, come_back => come_back( $db, $theme, $is_own, $page, $pages ), %more };
+        }
+        my @saves = Registry::DAO::ThemePage->saves( $db, $name, $MOST_LISTED + 1 )->@*;
+        my $left  = @saves > $MOST_LISTED && pop @saves;
+        my %name  = map { $_ => name_of( $db, $_ ) } uniq map { $_->{saved_by} } @saves;
+        return {
+            %screen,
+            versions     => [ map { { id => $_->{id}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
+            most         => $left ? $MOST_LISTED : undef,
+            has_original => $is_own && is_changed( $theme, $newest ) ? 1 : 0,
+            %more,
+        };
+    }
+
     my sub answer ($screen) { return { stay => 1, template_data => { screen => $screen } } }
+
+    # What an address with a view asks for: a page's history, or one version of it. Undef when there is no such thing.
+    my sub asked_history ( $class, $db, $params ) {
+        my ( $name, $view, $id ) = @$params{qw(page view revision)};
+        return undef if $view ne 'history';
+        my $revision = exists $params->{revision} ? Registry::DAO::ThemePage->revision( $db, $name, $id ) // return undef : undef;
+        return history_screen( $class, $db, $name, $revision );
+    }
 
     # The first line of what a save died of, for the log. The lines after it may hold what was typed.
     my sub reason_of ($death) { return substr "$death" =~ s/\R.*//sr, 0, 200 }
@@ -208,9 +261,71 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         );
     }
 
+    # Saves an earlier version of the form's page again, or its original text. Whatever comes of it, the answer is the
+    # history as it is then, or the version alone while its question waits for a tick.
+    my sub go_back ( $class, $db, $form, $is_original ) {
+        my $name = $form->{page} // '';
+        my ( $theme, $was_own ) = theme_of($db);
+        return answer( { list_screen( $class, $db )->%*, is_gone => 1 } ) if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
+        my $told = sub (%more) { return answer( history_screen( $class, $db, $name, undef, %more ) // { list_screen( $class, $db )->%*, is_gone => 1 } ) };
+
+        # An id that names no revision of this page says that none was seen.
+        my $seen   = Registry::DAO::ThemePage->revision( $db, $name, $form->{opened} );
+        my $opened = $seen ? $seen->id : '';
+        my $text;
+        if ($is_original) {
+            return $told->( done => 'original already' ) if !$was_own || !is_changed( $theme, Registry::DAO::ThemePage->current( $db, $name, $theme->number ) );
+            $text = $theme->source($name);
+        }
+        else {
+            my $revision = Registry::DAO::ThemePage->revision( $db, $name, $form->{revision} ) // return $told->( is_missing => 1 );
+            return answer( history_screen( $class, $db, $name, $revision, opened => $opened, asks => 1 ) ) if !$was_own && ( $form->{make_own} // '' ) ne '1';
+            $text = $revision->source;
+        }
+        return Registry::DAO::ThemePage->save_p( $db, {
+            page         => $name,
+            source       => $text,
+            base_version => $theme->number,
+            saved_by     => $form->{user}{id},
+            opened       => $opened || undef,
+            make_own     => !$was_own,
+        } )->then(
+            sub ($result) {
+                return $told->( errors => Registry::PageFormat::Mistakes->with_quotes( $result->{errors}, $text ) ) if $result->{errors};
+                if ( my $newer = $result->{newer} ) {
+                    return $told->( newer => { saved( $db, $newer )->%*, is_yours => $newer->saved_by eq $form->{user}{id} } );
+                }
+                return $told->( done => $is_original ? 'original' : $was_own && $result->{page}->id eq $opened ? 'same' : 'put back' );
+            },
+            sub ($death) { return $told->( failed => reason_of($death) ) },
+        );
+    }
+
+    # Shows visitors the tenant's own pages, or the original ones, and answers with the list, which says which. For the
+    # whole site, so no page is opened and nothing is lost when somebody saves meanwhile.
+    my sub show_pages ( $class, $db, $is_own ) {
+        my $settings = Registry::DAO::ThemeSettings->of($db);
+        my $screen   = list_screen( $class, $db );
+        return answer( { %$screen, has_none => 1 } ) if $is_own && !$screen->{is_own} && !$screen->{come_back}->@*;
+        if ( $screen->{is_own} != $is_own ) {
+            Registry::DAO::ThemeSettings->save( $db, { version => $settings->version, is_own => $is_own } );
+            $screen = list_screen( $class, $db );
+        }
+        return answer( { %$screen, done => $screen->{is_own} ? 'own' : 'original' } );
+    }
+
+    # What each word of a form that has no text does.
+    my %DOES = (
+        'put-back'    => sub ( $class, $db, $form ) { return go_back( $class, $db, $form, 0 ) },
+        'start-again' => sub ( $class, $db, $form ) { return go_back( $class, $db, $form, 1 ) },
+        'use-shipped' => sub ( $class, $db, $ ) { return show_pages( $class, $db, 0 ) },
+        'use-own'     => sub ( $class, $db, $ ) { return show_pages( $class, $db, 1 ) },
+    );
+
     # A form says in `do` what it asks for. One that lacks what its word needs is none of the editor's: it gets the list.
     method process ( $db, $form, $run = undef ) {
         refuse_unless_admin( $db, $form->{user} );    # the controller's; it drops a posted one
+        if ( my $does = $DOES{ $form->{do} // '' } ) { return $does->( ref $self, $db, $form ) }
         my $is_whole = !grep { !defined || ref } @$form{qw(page source)};
         my $is_shown = $is_whole && length $form->{source} <= $MOST_SHOWN;
         return save( ref $self, $db, $form ) if ( $form->{do} // '' ) eq 'save' && $is_shown;
@@ -221,7 +336,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     method prepare_template_data ( $db, $run, $params = {} ) {
         refuse_unless_admin( $db, $run && $run->data->{user} );    # the controller's too, which no form can send
         return { screen => list_screen( ref $self, $db ) } if !exists $params->{page};
-        my $screen = opened_screen( ref $self, $db, $params->{page} );
+        my $screen = exists $params->{view} ? asked_history( ref $self, $db, $params ) : opened_screen( ref $self, $db, $params->{page} );
         return $screen ? { screen => $screen } : { _not_found => 1 };
     }
 }

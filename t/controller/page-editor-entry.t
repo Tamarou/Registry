@@ -180,12 +180,35 @@ subtest 'who may post to it' => sub {
 };
 
 subtest 'a link changes nothing' => sub {
-    my $before = stored();
-    my $page   = 'tenant-storefront/program-listing';
+    my $page = 'tenant-storefront/program-listing';
+
+    # An earlier version in both schemas, to be put back.
+    my %earlier = map {
+        $_ => $dao->connect_schema($_)->db->query( q{INSERT INTO theme_pages (page, source, base_version, saved_by, saved_at)
+            VALUES (?, ?, 1, ?, now() - interval '1 day') RETURNING id}, $page, "# Before\n\n``` program-list\n```\n", $platform->primary_user($db)->id )->array->[0]
+    } map { $_->[3] } @LET_IN;
+    my $kept = [ map { $db->query("SELECT id FROM $_.theme_pages")->arrays->flatten->each } keys %earlier ];
+
+    # What there is before the word $do: it does something only while the tenant's own pages are shown, or are not.
+    my $before;
+    my $set = sub ($do) {
+        for my $schema ( keys %earlier ) {
+            my $sdb = $dao->connect_schema($schema)->db;
+            $sdb->query( 'DELETE FROM theme_pages WHERE id != ALL(?::uuid[])', $kept );
+            Registry::DAO::ThemeSettings->save( $sdb, { version => 1, is_own => $do eq 'use-own' ? 0 : 1 } );
+        }
+        $before = stored();
+    };
 
     # For each word that does something, a form that does it: there would be nothing to see if the step refused it.
     my $text = "# $PLANTED\n\n``` program-list\n```\n";
-    my %does = ( save => { page => $page, source => $text, make_own => 1 } );
+    my %does = (
+        save          => { page => $page, source => $text, make_own => 1 },
+        'put-back'    => { page => $page, make_own => 1 },
+        'start-again' => { page => $page },
+        'use-shipped' => {},
+        'use-own'     => {},
+    );
     for (@LET_IN) {
         my ( $who, $t, $host, $schema ) = @$_;
         my $newest = Registry::DAO::ThemePage->current( $dao->connect_schema($schema)->db, $page, 1 )->id;
@@ -196,7 +219,8 @@ subtest 'a link changes nothing' => sub {
             is_deeply stored(), $before, "$what: no page and no setting has changed";
         };
         for my $do (@DO) {
-            my %field = ( page => $page, source => $PLANTED, make_own => 1, revision => $newest, opened => $newest, ( $does{$do} // {} )->%* );
+            $set->($do);
+            my %field = ( page => $page, source => $PLANTED, make_own => 1, revision => $earlier{$schema}, opened => $newest, ( $does{$do} // {} )->%* );
             my $link  = Mojo::URL->new('/page-editor')->query( do => $do, %field );
             for my $verb (qw( get_ok head_ok )) {
                 my $had = runs($schema)->@*;
@@ -220,15 +244,14 @@ subtest 'a link changes nothing' => sub {
     # Each of those forms does it, when it is sent.
     for my $do ( sort keys %does ) {
         my ( $who, $t, $host, $schema ) = $LET_IN[0]->@*;
-        my $sdb    = $dao->connect_schema($schema)->db;
-        my $newest = Registry::DAO::ThemePage->current( $sdb, $page, 1 )->id;
+        $set->($do);
+        my $newest = Registry::DAO::ThemePage->current( $dao->connect_schema($schema)->db, $page, 1 )->id;
         my ($run)  = runs($schema)->@*;
         $t->get_ok( '/page-editor' => { Host => $host } );
-        $t->post_ok( "/page-editor/$run->{id}/pages" => { Host => $host } => form => { do => $do, opened => $newest, $does{$do}->%* } )->status_is(200);
+        $t->post_ok( "/page-editor/$run->{id}/pages" => { Host => $host } => form => { do => $do, opened => $newest, revision => $earlier{$schema}, $does{$do}->%* } )->status_is(200);
         isnt encode_json( stored() ), encode_json($before), "$do, by a form, changes something";
-        $sdb->query( 'DELETE FROM theme_pages WHERE source = ?', $text );
-        is_deeply stored(), $before, 'which is taken back';
     }
+    $set->('save');
 };
 
 subtest 'a post to its address starts nothing' => sub {
