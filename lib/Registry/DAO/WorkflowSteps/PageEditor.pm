@@ -117,15 +117,15 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         for my $page (@pages) {
             my $revision = Registry::DAO::ThemePage->current( $db, $page->{page}, $theme->number );
             $page->{saved} = $revision && saved( $db, $revision );
-            push @changed, $page->{title} if is_changed( $theme, $revision );
+            push @changed, $page if is_changed( $theme, $revision );
         }
-        return { name => 'list', title => 'Pages', is_own => $is_own, pages => \@pages, come_back => $is_own || !$is_here ? [] : \@changed };
+        return { name => 'list', title => 'Pages', is_own => $is_own, pages => \@pages, changed => \@changed, come_back => $is_own || !$is_here ? [] : \@changed };
     }
 
-    # The titles of the pages besides $page that visitors see changed once the tenant's own are shown. None while they are.
+    # The pages besides $page whose changes visitors may see once the tenant's own are shown. None while they are.
     my sub come_back ( $db, $theme, $is_own, $page, $pages ) {
         return [] if $is_own;
-        return [ map { $_->{title} } grep { $_ != $page && is_changed( $theme, Registry::DAO::ThemePage->current( $db, $_->{page}, $theme->number ) ) } @$pages ];
+        return [ grep { $_ != $page && is_changed( $theme, Registry::DAO::ThemePage->current( $db, $_->{page}, $theme->number ) ) } @$pages ];
     }
 
     # What the page of this name may use (Registry::Theme::Help), and the records that it may name, each { name, typed }.
@@ -325,6 +325,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # A form says in `do` what it asks for. One that lacks what its word needs is none of the editor's: it gets the list.
     method process ( $db, $form, $run = undef ) {
         refuse_unless_admin( $db, $form->{user} );    # the controller's; it drops a posted one
+        return answer( list_screen( ref $self, $db ) ) if $form->{_is_cut};           # its page says so
         if ( my $does = $DOES{ $form->{do} // '' } ) { return $does->( ref $self, $db, $form ) }
         my $is_whole = !grep { !defined || ref } @$form{qw(page source)};
         my $is_shown = $is_whole && length $form->{source} <= $MOST_SHOWN;

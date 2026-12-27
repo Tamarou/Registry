@@ -68,6 +68,14 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         # What an admin is told of the page of this name, as state_of gives it, and the pages that they must look at.
         $app->helper( page_state              => sub ( $c, $name ) { return $self->state_of( $c, $name ) } );
         $app->helper( pages_needing_attention => sub ($c) { return $self->needing_attention($c) } );
+        $app->helper( own_pages_told          => sub ( $c, $pages, $is_shown ) { return $self->own_told( $c, $pages, $is_shown ) } );
+
+        # A request that was cut may hold a form that looks whole. A step cannot see the request, so the page editor's form
+        # says it. A browser that says so itself is only refused.
+        $app->hook( before_dispatch => sub ($c) {
+            my $req = $c->req;
+            $req->params->append( _is_cut => 1 ) if $req->is_limit_exceeded && defined $req->param('do');
+        } );
         $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
         return;
     }
@@ -121,11 +129,13 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
     # What an admin is told of the page $name: { state, errors, visitors_see, nobody_registers }. state is shipped, own,
     # kept (the tenant has its own version, and its pages are not shown) or attention. Only the last has errors, each with the
-    # line it quotes, and visitors_see, a sentence. A page that is not shown is not read.
-    method state_of ( $c, $name ) {
+    # line it quotes, visitors_see, a sentence, and is_original, when that is the shipped page. A page that is not shown is
+    # not read, unless $as_shown asks what would be told if the tenant's own pages were shown.
+    method state_of ( $c, $name, $as_shown = 0 ) {
         my ( $slug, $version, $is_own ) = $self->theme_here($c);
+        $is_own ||= $as_shown;
         my $shipped = $version->source($name) // croak "Version @{[ $version->number ]} of the theme has no page called $name";
-        my $told    = sub ( $state, %more ) { return { state => $state, errors => [], visitors_see => undef, nobody_registers => 0, %more } };
+        my $told    = sub ( $state, %more ) { return { state => $state, errors => [], visitors_see => undef, is_original => 0, nobody_registers => 0, %more } };
 
         my $db  = $c->dao($slug)->db;
         my $row = Registry::DAO::ThemePage->current( $db, $name, $version->number );
@@ -138,8 +148,28 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return $told->( 'attention',
             errors           => Registry::PageFormat::Mistakes->with_quotes( $errors, $row->source ),
             visitors_see     => $page ? 'Visitors see this page without that part' : 'Visitors see the original page',
+            is_original      => $page ? 0 : 1,
             nobody_registers => $page && lost_every_list( $page, $errors ) ? 1 : 0,
         );
+    }
+
+    # What visitors get of these pages, as the page editor lists them, whose text the tenant changed: when its own pages are
+    # shown ($is_shown), or once they are. In words, and nothing is promised that a mistake or a switch keeps from them.
+    method own_told ( $c, $pages, $is_shown ) {
+        my ( @seen, @original );
+        for my $page (@$pages) {
+            next if !$c->may_start_workflow( $page->{workflow} );
+            my $is_original = $self->state_of( $c, $page->{page}, 1 )->{is_original};
+            push @{ $is_original ? \@original : \@seen }, $page->{title};
+        }
+        my $titles = join ', ', @seen;
+        my $see    = $is_shown ? 'see' : 'will see';
+        return join ' ',
+            !$is_shown ? ( @seen ? "Visitors will also see your versions of: $titles." : () )
+            : @seen == @$pages ? 'Everyone sees your own pages now.'
+            : @seen            ? "Everyone sees your versions of: $titles."
+            :                    'Your own pages are in use now.',
+            map {qq{Your version of "$_" has a problem, so visitors $see the original.}} @original;
     }
 
     # The pages of the request's tenant in the state attention, as the page editor lists them, each with what state_of says.

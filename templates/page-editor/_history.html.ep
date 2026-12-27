@@ -4,6 +4,8 @@
 % my $name    = $page->{page};
 % my $here    = url_for('/page-editor')->query( page => $name, view => 'history' );
 % my $version = $screen->{version};
+% my $is_open = may_start_workflow( $page->{workflow} );
+% my $closed  = 'Nobody can open this page now, because it is switched off.';
 % my $when    = begin
 <time datetime="<%= $_[0]{iso} %>"><%= $_[0]{words} %></time>\
 % end
@@ -14,9 +16,9 @@
 % my $seen = begin
     % my $told = page_state($name);
     % if ( $told->{state} eq 'attention' ) {
-<strong>Has a problem.</strong> <%= $told->{visitors_see} %>.
+<strong>Has a problem.</strong> <%= $is_open ? "$told->{visitors_see}." : $closed %>
     % } else {
-Visitors see this version now.
+<%= $is_open ? 'Visitors see this version now.' : $closed %>
     % }
 % end
 %# A form that goes back. It knows the newest version that its reader has seen, so that nobody's save is replaced unseen.
@@ -55,16 +57,15 @@ Visitors see this version now.
     %= include 'page-editor/_errors', errors => $errors
 </div>
 % } elsif ( my $done = $screen->{done} ) {
-    % my $is_open = may_start_workflow( $page->{workflow} );
 <div class="alert alert-success" role="status" tabindex="-1" autofocus>
     % if ( $done eq 'original already' || $done eq 'original' && !$screen->{is_own} ) {
-    <p>Visitors already see the original page.</p>
+    <p><%= $is_open ? 'Visitors already see the original page.' : "This page has its original text already. $closed" %></p>
     % } elsif ( $done eq 'same' ) {
     <p>Nothing was changed: the newest version has the same text.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>The version you chose is the newest one now, but visitors see the original page: somebody went back to the original pages meanwhile.</p>
+    <p>The version you chose is the newest one now, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : " $closed" %></p>
     % } else {
-    <p><%= $done eq 'original' ? 'The original page is back.' : 'The version you chose is put back.' %> <%= $is_open ? 'Everyone sees this now.' : 'Nobody can open this page now, because it is switched off.' %></p>
+    <p><%= $done eq 'original' ? 'The original page is back.' : 'The version you chose is put back.' %> <%= $is_open ? 'Everyone sees this now.' : $closed %></p>
     % }
     % if ($is_open) {
     <p><a href="<%= $page->{address} %>">See the page</a></p>
@@ -72,12 +73,15 @@ Visitors see this version now.
 </div>
 % }
 % if ( !$screen->{is_own} && $screen->{newest} && !$screen->{asks} ) {
-<p class="panel-muted">Visitors see the original page now. When you put a version back, you are asked before your own pages are shown. To show them as they are, go to <a href="/page-editor">the list of pages</a>.</p>
+<p class="panel-muted"><%= $is_open ? 'Visitors see the original page now.' : $closed %> When you put a version back, you are asked before your own pages are shown. To show them as they are, go to <a href="/page-editor">the list of pages</a>.</p>
 % }
 % if ($version) {
 <section class="stack">
     <p>Saved by <%= $who->( $version->{by} ) %> on <%= $when->( $version->{at} ) %>.</p>
     % if ( $version->{id} ne $screen->{newest} || $screen->{asks} ) {
+        % if ( !$is_open && ( $screen->{is_own} || $screen->{asks} ) ) {
+    <p><%= $closed %></p>
+        % }
     <%= $form->( 'put-back', 'Put this one back', $version->{id} ) %>
     % } elsif ( $screen->{is_own} ) {
     <p><%= $seen->() %></p>
@@ -89,14 +93,14 @@ Visitors see this version now.
 % } else {
     % if ( $screen->{has_original} ) {
 <div class="stack">
-    <p>The original page can always come back. Everyone sees it at once, and your versions stay in this list.</p>
+    <p>The original page can always come back. <%= $is_open ? 'Everyone sees it at once, and your' : 'Your' %> versions stay in this list.</p>
     <%= $form->( 'start-again', 'Go back to the original page' ) %>
 </div>
     % }
     % if ( !$screen->{versions}->@* ) {
 <p>You have not changed this page yet.</p>
     % }
-    % if ( $screen->{is_own} && $screen->{versions}->@* > 1 ) {
+    % if ( $is_open && $screen->{is_own} && $screen->{versions}->@* > 1 ) {
 <p>Everyone sees an earlier version as soon as you put it back.</p>
     % }
 <div class="item-list">

@@ -3,5 +3,5 @@
 <div class="form-group">
     <input type="checkbox" id="make_own" name="make_own" value="1"<% if ( $screen->{is_ticked} ) { %> checked<% } %>>
     <label for="make_own">Use my own pages.</label>
-    <p class="form-help">Later improvements to the original pages will not change them. Everything else still updates, and you can go back at any time.<% if ( $screen->{come_back}->@* ) { %> Visitors will also see your versions of: <%= join ', ', $screen->{come_back}->@* %>.<% } %></p>
+    <p class="form-help">Later improvements to the original pages will not change them. Everything else still updates, and you can go back at any time. <%= own_pages_told( $screen->{come_back}, 0 ) %></p>
 </div>

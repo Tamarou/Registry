@@ -10,6 +10,7 @@ use lib qw(lib t/lib);
 
 use Mojo::Promise;
 use Mojo::URL;
+use Mojo::Util qw(url_escape);
 use Test::More;
 use Test::Registry::Audiences;
 use Test::Registry::DB;
@@ -616,6 +617,169 @@ subtest 'a reading that fails puts nothing back and says so' => sub {
     $is_as_it_was->('a full line');
     kill CONT => $held;
     Mojo::Promise->all(@line)->wait;
+};
+
+subtest 'a request that is cut does nothing, as it says' => sub {
+    my $part = 'part-of-a-form';
+    my $huge = 'x' x ( 17 * 1024 * 1024 );
+
+    # The fields that do something first, whole, and then more than the server takes.
+    my $send = sub ( $type, $form ) {
+        my %fields = map { $_ => $form->{fields}{$_} // '' } keys $form->{fields}->%*;
+        my $body   = $type eq 'multipart'
+            ? join '', map {"--$part\r\nContent-Disposition: form-data; name=\"$_\"\r\n\r\n$fields{$_}\r\n"} sort keys %fields
+            : join '', map { "$_=" . url_escape( $fields{$_} ) . '&' } sort keys %fields;
+        $body .= $type eq 'multipart' ? "--$part\r\nContent-Disposition: form-data; name=\"more\"\r\n\r\n$huge\r\n--$part--\r\n" : "more=$huge";
+        my $ua = $mine->ua;
+        my %headers = ( %HOST, 'Content-Type' => $type eq 'multipart' ? "multipart/form-data; boundary=$part" : 'application/x-www-form-urlencoded' );
+        $mine->tx( $ua->start( $ua->build_tx( POST => $form->{action} => \%headers => $body ) ) );
+        return;
+    };
+    for my $do (qw( save put-back start-again use-shipped use-own )) {
+        for my $type (qw( urlencoded multipart )) {
+            start_over( $do eq 'use-own' ? 0 : 1 );
+            my $old = plant( front('Spring') );
+            plant( front('Summer') );
+            $do eq 'save' ? $mine->get_ok( Mojo::URL->new('/page-editor')->query( page => $FRONT ) => {%HOST} ) : $do =~ /\Ause-/ ? list() : history();
+            my $form = form_for( $do, $do eq 'put-back' ? $old : () );
+            $form->{fields}{source} = front('Autumn') if $do eq 'save';
+            my $stored = stored();
+            $send->( $type, $form );
+            is $mine->tx->res->code, 200, "$do, $type: it is answered";
+            is said(), 'What you sent is too long to show here, and nothing is saved. Press Back to have your text whole, and make it shorter.', 'and refused';
+            settle_all();
+            is_deeply stored(), $stored, 'which is true';
+            is said('status'), '', 'and nothing else is said';
+            send_form($form);
+            isnt "@{[ sources()->@*, settings()->{is_own} ]}", "@{[ map( { $_->{source} } $stored->{clayhouse}[0]->@* ), $stored->{clayhouse}[1]{is_own} ]}", 'the same fields alone do it';
+        }
+    }
+};
+
+subtest 'nobody is said to see a page that is switched off' => sub {
+    my $off = 'Nobody can open this page now, because it is switched off.';
+    my $said_ok = sub ($what) {
+        my $words = words_of( dom()->at('[data-page-editor]') );
+        like $words, qr/\Q$off\E/, "$what: it is said that nobody can open it";
+        unlike $words, qr/(?:Visitors|Everyone) (?:already |also )?sees? /, "$what: and nobody is said to see anything" or diag $words;
+        unlike $words, qr/visitors see/, "$what: anywhere";
+    };
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
+    my $edit = sub () { $mine->get_ok( Mojo::URL->new('/page-editor')->query( page => $DETAILS ) => {%HOST} )->status_is(200) };
+    for my $is_own ( 1, 0 ) {
+        my $how = $is_own ? 'own pages shown' : 'original pages shown';
+        start_over($is_own);
+        my $old = plant( details('Spring'), page => $DETAILS );
+        my $new = plant( details('Summer'), page => $DETAILS );
+        history($DETAILS);
+        $said_ok->("$how, the history");
+        my $back  = form_for( 'put-back', $old );
+        my $start = form_for('start-again');
+        for my $id ( $old, $new ) {
+            history( $DETAILS, revision => $id );
+            $said_ok->( "$how, " . ( $id eq $new ? 'the newest version' : 'an earlier version' ) );
+        }
+        send_form($back);
+        $said_ok->("$how, putting back without a tick");
+        send_form( $back, make_own => 1 );
+        like said('status'), qr/\AThe version you chose is put back\. \Q$off\E\z/, "$how: put back";
+        $said_ok->("$how, putting back");
+        history($DETAILS);
+        $start //= form_for('start-again');
+        send_form( form_for('start-again') );
+        like said('status'), qr/\AThe original page is back\. \Q$off\E\z/, "$how: started again";
+        $said_ok->("$how, starting again");
+        send_form($start);
+        like said('status'), qr/\AThis page has its original text already\. \Q$off\E\z/, "$how: twice";
+        $said_ok->("$how, starting again twice");
+        history($DETAILS);
+        send_form( form_for( 'put-back', $old ) );
+        history($DETAILS);
+        send_form( form_for( 'put-back', rows()->[2]{id} ) );
+        like said('status'), qr/\ANothing was changed/, "$how: the same text";
+        $said_ok->("$how, the same text");
+
+        # The edit screen.
+        set_own($is_own);
+        $edit->();
+        $said_ok->("$how, the edit screen");
+        send_form( form_for('save'), source => details("new $is_own"), $is_own ? () : ( make_own => 1 ) );
+        $said_ok->("$how, a save");
+
+        # The list says it of this page alone.
+        set_own($is_own);
+        list();
+        my $entry = words_of( dom()->at(qq{[data-page="$DETAILS"]}) );
+        like $entry, qr/\Q$off\E/, "$how: the list says so";
+        unlike $entry, qr/[Vv]isitors/, 'and not that visitors see it';
+        unlike words_of( dom()->at(qq{[data-page="$FRONT"]}) ), qr/switched off/, 'of this page alone';
+    }
+
+    # Somebody goes back to the original pages while it is read.
+    for my $do (qw( put-back save )) {
+        start_over();
+        my $old = plant( details('Spring'), page => $DETAILS );
+        plant( details('Summer'), page => $DETAILS );
+        $do eq 'save' ? $edit->() : history($DETAILS);
+        my $form = form_for( $do, $do eq 'save' ? () : $old );
+        reading_child()->then( sub ($) { set_own(0) } );
+        send_form( $form, $do eq 'save' ? ( source => details('Autumn') ) : () );
+        like said('status'), qr/somebody went back to the original pages meanwhile/, "$do: that is said";
+        $said_ok->("$do, and the original pages came back");
+    }
+
+    # A page with a problem.
+    for my $is_own ( 1, 0 ) {
+        start_over($is_own);
+        plant( "# $MARK\n", page => $DETAILS );
+        history($DETAILS);
+        $said_ok->('a version with a problem');
+        $edit->();
+        $said_ok->('which is opened');
+        list();
+        unlike words_of( dom()->at(qq{[data-page="$DETAILS"]}) ), qr/[Vv]isitors|Nobody can register/, 'and is listed';
+    }
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
+};
+
+subtest 'only what visitors will get is promised' => sub {
+    my $broken = "# $MARK\n\n{{no.such}}\n\n$LIST";
+    my $press  = sub () { list(); my $form = form_for('use-own'); send_form($form); return $form->{words} };
+
+    start_over(0);
+    plant($broken);
+    plant( details('fine'), page => $DETAILS );
+    my $words = $press->();
+    like $words, qr/Visitors will also see your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
+    is said('status'), 'Everyone sees your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
+    unlike visit(), qr/$MARK/, 'which a visitor finds';
+
+    # The question of the edit screen and of the history has the same words.
+    set_own(0);
+    my $asked = qr/ Your version of "Front page: programs" has a problem, so visitors will see the original\.\z/;
+    my $older = plant( details('older'), page => $DETAILS, saved_at => '2020-01-01' );
+    for my $view ( {}, { view => 'history', revision => $older } ) {
+        $mine->get_ok( Mojo::URL->new('/page-editor')->query( page => $DETAILS, %$view ) => {%HOST} )->status_is(200);
+        my $question = words_of( dom()->at('label[for=make_own] + p') );
+        like $question, $asked, 'the question of the edit screen and of the history says it too';
+        unlike $question, qr/see your versions of/, 'and promises nothing';
+    }
+
+    start_over(0);
+    plant($broken);
+    unlike $press->(), qr/see your versions of|everyone/i, 'with that one alone, nothing is promised';
+    is said('status'), 'Your own pages are in use now. Your version of "Front page: programs" has a problem, so visitors see the original.', 'nor said';
+
+    # One that is shown without a part, and one that nobody can open.
+    start_over(0);
+    plant( "# $MARK\n\n$LIST\n``` program-list\nlocation gone-hall\n```\n" );
+    plant( details('off'), page => $DETAILS );
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
+    $words = $press->();
+    like $words, qr/Visitors will also see your versions of: Front page: programs\. Show my pages again\z/, 'one without a part is seen, and one that is switched off is not promised';
+    is said('status'), 'Everyone sees your versions of: Front page: programs.', 'as the answer says';
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
+    start_over();
 };
 
 done_testing;
