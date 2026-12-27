@@ -230,6 +230,7 @@ subtest 'a fault of the caller rejects' => sub {
 
     my $tx = $db{east}->begin;
     rejects_ok( 'a transaction is open', qr/transaction/, first_save() );
+    rejects_ok( 'a transaction is open, and the page has a mistake', qr/transaction/, first_save( source => "Words\n" ) );
     ok !$db{east}->dbh->{AutoCommit}, 'and it is still open, for whoever opened it';
     undef $tx;
 
