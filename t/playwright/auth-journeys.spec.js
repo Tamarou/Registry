@@ -402,4 +402,94 @@ test.describe('The code in the mail', () => {
       await page.context().close();
     });
   }
+
+  // Presses `button` twice, 40 ms apart, as a hurried hand does, while the server takes a second to answer.
+  // Gives how often `path` was asked, and what the button said meanwhile.
+  async function pressTwice(page, path, button) {
+    let asked = 0;
+    await page.route(`**${path}`, async (route) => {
+      asked += 1;
+      await new Promise((r) => setTimeout(r, 1000));
+      await route.continue();
+    });
+    const said = await button.evaluate(async (el) => {
+      el.click();
+      await new Promise((r) => setTimeout(r, 40));
+      el.click();
+      return el.textContent;
+    });
+    await expect(button).toHaveCount(0); // the next page is here
+    await page.waitForLoadState('networkidle');
+    await page.unroute(`**${path}`);
+    return { asked, said };
+  }
+  const isIn = async (page) => {
+    await page.goto('/auth/register-passkey');
+    await expect(page.locator('#register-passkey-btn')).toBeVisible();
+  };
+
+  test('two presses, 40 ms apart, send each form of the sign-in once', async ({ browser, testDB }) => {
+    const page = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    const { code } = await askForMail(page, testDB, 'twice');
+    await page.getByLabel('Code from the mail').fill(code);
+    expect(await pressTwice(page, '/auth/magic/code', page.locator('form[action="/auth/magic/code"] button')))
+      .toEqual({ asked: 1, said: 'Signing in…' });
+    await isIn(page);
+    await page.context().close();
+
+    const other = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    await other.goto('/auth/login');
+    await other.fill('#email', 'nobody_at_all@notreal.invalid');
+    expect(await pressTwice(other, '/auth/magic/request', other.locator('form[action="/auth/magic/request"] button')))
+      .toEqual({ asked: 1, said: 'Sending…' });
+    await expect(other.locator('h1')).toHaveText('Check Your Email');
+
+    const { plaintext } = await createUserWithMagicToken(testDB, { email: `twice_link_${Date.now()}@example.com`, username: `twice_link_${Date.now()}` });
+    await other.goto(`/auth/magic/${plaintext}`);
+    expect(await pressTwice(other, `/auth/magic/${plaintext}/complete`, other.locator('main form button')))
+      .toEqual({ asked: 1, said: 'Signing in…' });
+    await isIn(other);
+    await other.context().close();
+  });
+
+  test('the button works again after a refusal, after Back and when no answer comes', async ({ browser, testDB }) => {
+    const page = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    const { code } = await askForMail(page, testDB, 'again');
+    await page.goBack();
+    await expect(page.locator('form[action="/auth/magic/request"] button')).toHaveText('Send Magic Link');
+    await page.goForward();
+
+    const button = page.locator('form[action="/auth/magic/code"] button');
+    await page.getByLabel('Code from the mail').fill(String((Number(code) + 1) % 1000000).padStart(6, '0'));
+    await button.click();
+    await expect(page.locator('#code-error')).toBeVisible();
+    await expect(button).toHaveText('Sign in');
+    await page.getByLabel('Code from the mail').fill(code);
+
+    // The page stays while the answer is waited for: the form is sent into a frame, and never arrives.
+    await page.clock.install();
+    await page.route('**/auth/magic/code', (route) => route.abort());
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.name = 'nowhere';
+      document.body.appendChild(frame);
+      document.querySelector('form[action="/auth/magic/code"]').target = 'nowhere';
+    });
+    // Playwright turns the browser's store of whole pages off, so the page is told of its return as the browser would.
+    const comesBack = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    for (const [what, happens] of [['after Back', comesBack], ['after half a minute', () => page.clock.runFor(31000)]]) {
+      await button.click();
+      await expect(button).toHaveText('Signing in…');
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await expect(button, 'the keyboard stays where it was').toBeFocused();
+      await happens();
+      await expect(button, what).toHaveText('Sign in');
+      await expect(button).not.toHaveAttribute('aria-disabled');
+    }
+    await page.unroute('**/auth/magic/code');
+    await page.evaluate(() => { document.querySelector('form[action="/auth/magic/code"]').target = ''; });
+    await button.click();
+    await expect(page).not.toHaveURL(/\/auth\//);
+    await page.context().close();
+  });
 });

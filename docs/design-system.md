@@ -1119,6 +1119,18 @@ asks it when the form is submitted; a no sends nothing, by HTMX either. Write th
 button `disabled`: `confirm.js` enables it, also in a form HTMX adds later, so if the script does
 not load the action cannot be sent unasked. No page uses `onsubmit` or `onclick` for this.
 
+### Sending a Form Once
+```html
+<form method="post" action="/auth/magic/code" data-send-once="Signing in…">
+  <button type="submit" class="btn btn-primary">Sign in</button>
+</form>
+```
+
+A browser drops the answer to a first press when a second follows. Where that answer matters, as the
+session of a sign-in does, the form says in `data-send-once` what its button shows until the answer
+is here, and the page loads `/js/send-once.js`. A second press then does nothing. The button works
+again when the page comes back with Back, or when no answer came for half a minute.
+
 ## 18. Integration with Registry Application
 
 ### Current Implementation Status

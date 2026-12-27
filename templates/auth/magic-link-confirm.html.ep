@@ -11,7 +11,7 @@
     <p><a href="<%= stash('home') // '/' %>">Go to your dashboard</a></p>
 % } else {
     <h2>Sign in on this device</h2>
-    <form method="post" action="/auth/magic/<%= stash('plaintext') %>/complete">
+    <form method="post" action="/auth/magic/<%= stash('plaintext') %>/complete" data-send-once="Signing in…">
         <button type="submit" class="btn btn-primary">Sign In</button>
     </form>
 %   if (stash('was_asked_for')) {
@@ -22,5 +22,6 @@
 </div>
 
 % content_for javascript => begin
+<script src="<%= static_url %>/js/send-once.js"></script>
 <script src="<%= static_url %>/js/passkey-offer.js"></script>
 % end

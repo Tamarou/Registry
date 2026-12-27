@@ -14,7 +14,7 @@
 %   if ($error) {
     <p class="alert alert-error" role="alert" id="code-error"><%= $error %></p>
 %   }
-    <form method="post" action="/auth/magic/code">
+    <form method="post" action="/auth/magic/code" data-send-once="Signing in…">
         <div class="form-group">
             <label for="code">Code from the mail</label>
             <input type="text" id="code" name="code" required inputmode="numeric" autocomplete="one-time-code"<% if ($error) { %> aria-describedby="code-error" aria-invalid="true"<% } %>>
@@ -34,5 +34,6 @@
 </div>
 
 % content_for javascript => begin
+<script src="<%= static_url %>/js/send-once.js"></script>
 <script src="<%= static_url %>/js/passkey-offer.js"></script>
 % end
