@@ -3,13 +3,12 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, newTenant, queryJson, seedTenant, signedInState } = require('./journey_helpers');
+const { execSql, newTenant, phoneOf, queryJson, seedTenant, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
 const FRONT = 'tenant-storefront/program-listing';
 const LIST = '``` program-list\n```\n';
-const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
 // The buttons of the editor that reach out of a window of this width, or whose words reach out of the button. The window is
 // not asked: a phone's is made wider by what does not fit.
@@ -42,6 +41,7 @@ test.describe('going back', () => {
       plant(testDB, fine);
       plant(testDB, `# Summer classes\n\n${LIST}`);
 
+      const PHONE = phoneOf(browser);
       const context = await browser.newContext({ storageState, javaScriptEnabled, ...PHONE });
       const page = await context.newPage();
       const visitor = await (await browser.newContext(PHONE)).newPage();

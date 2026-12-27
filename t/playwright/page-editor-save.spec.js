@@ -3,7 +3,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, newTenant, queryJson, seedTenant, signedInState } = require('./journey_helpers');
+const { execSql, newTenant, phoneOf, queryJson, seedTenant, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
@@ -121,15 +121,19 @@ test.describe('editing a page', () => {
     // Back to a page that the browser no longer has: it asks for it again, and puts back what was typed. Not once somebody
     // has saved, or the words would stand beside the id of a revision that their writer never saw, and replace it.
     answers.leave = true;
+    // Only Chromium can be told to forget the page. Another browser may still have it, as it was.
+    const canForget = browser.browserType().name() === 'chromium';
     const opened = () => page.locator('[name=opened]').inputValue();
     const awayAndBack = async (meanwhile) => {
       await box(page).fill(`# Mine\n\n${LIST}`);
       await page.locator('header [data-brand]').click();
       await expect(page.locator('[data-page-editor]')).toHaveCount(0);
       meanwhile();
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Network.enable');
-      await cdp.send('Network.clearBrowserCache');
+      if (canForget) {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Network.enable');
+        await cdp.send('Network.clearBrowserCache');
+      }
       await page.goBack();
       await expect(box(page)).toBeVisible();
     };
@@ -137,8 +141,14 @@ test.describe('editing a page', () => {
     await awayAndBack(() => {});
     await expect(box(page), 'the words are back').toHaveValue(`# Mine\n\n${LIST}`);
     await awayAndBack(() => plant(testDB, `# Theirs\n\n${LIST}`));
-    expect(await opened(), 'the form is a new one').not.toBe(before);
-    await expect(box(page), 'with the text of its revision').toHaveValue(`# Theirs\n\n${LIST}`);
+    if (canForget || await opened() !== before) {
+      expect(await opened(), 'the form is a new one').not.toBe(before);
+      await expect(box(page), 'with the text of its revision').toHaveValue(`# Theirs\n\n${LIST}`);
+    } else {
+      await expect(box(page), 'the page as it was left').toHaveValue(`# Mine\n\n${LIST}`);
+      await save(page);
+      await expect(page.locator('[data-saved-source]'), 'and it replaces nothing unseen').toContainText('# Theirs');
+    }
     await page.context().close();
   });
 
@@ -206,7 +216,7 @@ test.describe('editing a page', () => {
     startAgain(testDB, true);
     const long = `# Long\n\n${'word '.repeat(400)}\n\n${'x'.repeat(600)}\n\n${'A line of words.\n\n'.repeat(300)}${LIST}`;
     plant(testDB, long);
-    const { page } = await adminPage(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const { page } = await adminPage(browser, phoneOf(browser));
     const fits = async (what) => expect(await horizontalOverflow(page), `${what}: nothing is wider than the window`).toBeLessThanOrEqual(0);
     await page.goto(`${tenant.base}${ADDRESS}`);
     await expect(box(page)).toHaveValue(long);

@@ -5,7 +5,7 @@ const path = require('path');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, homePage, loginToken, loginWithToken, newTenant, queryJson, seedTenant, signedInState } = require('./journey_helpers');
+const { execSql, homePage, loginToken, loginWithToken, newTenant, phoneOf, queryJson, seedTenant, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
@@ -215,7 +215,7 @@ test.describe('the guide to editing pages', () => {
 
   test('a broken page is put right on a phone', { tag: ['@journey:page-editor'] }, async ({ browser, testDB }, testInfo) => {
     startAgain(testDB, true);
-    const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+    const phone = phoneOf(browser);
     const context = await browser.newContext({ storageState, ...phone });
     const editor = await context.newPage();
     execSql(testDB, tenant.slug, "INSERT INTO locations (name, slug, time_zone) VALUES ('Old Barn', 'old-barn', 'America/New_York')");
