@@ -151,6 +151,7 @@ subtest 'the examples of the shipped theme can be shown' => sub {
         is $lines->size, $panels, "the panels of a $role";
         is scalar( grep { @$_ >= 2 && @$_ <= 3 } @$lines ), $panels, 'each has two or three lines';
         is_deeply [ grep { !/\ASample / } map {@$_} @$lines ], [], 'and each line says that it is a sample';
+        is_deeply [ grep {/pottery|clay/i} map {@$_} @$lines ], [], 'and none names a subject that a tenant here may really teach';
     }
 
     # The example of the location form holds what its step prepares, by the same names.
@@ -225,6 +226,38 @@ subtest 'only a page marked as an example shows one' => sub {
     is_deeply \%asked, { 'page example' => 1, 'admins example' => 1, 'all data' => 1 }, 'and the data of the others is not asked for';
     is_deeply words_of( $t->get_ok('/example-probe/made/bare')->status_is(200)->tx->res->dom ), ['seen'],
         'where the contract has no example, the components get nothing of what the step prepared';
+
+    # Neither what was refused nor a run is an example's, whoever shows the page.
+    $app->plugin( 'Registry::Plugin::Pages' => { theme => Registry::Theme->version( Registry::Theme->newest ) } );
+    my $refused = { errors => ['REAL refusal'], field_errors => { name => 'REAL error' }, typed => { name => 'REAL HALL' }, shown => ['name'] };
+    my $run     = Registry::DAO::Workflow->find( $db, { slug => 'location-management' } )->new_run($db);
+    %stash = ( refused => $refused, errors => ['REAL refusal'], run => $run );
+    my $sent = sub ($is_example) {
+        %planted = ( is_example => $is_example );
+        return body_of('location-management/location-details');
+    };
+    my $real = $sent->(0);
+    is scalar( () = "$real" =~ /REAL/g ), 3, 'a page that is none shows what was refused, why, and what was typed';
+    ok $real->at('[name=_page_note]'), 'and holds the note of its run';
+    my $example = $sent->(1);
+    unlike $example, qr/REAL/, 'an example shows none of it';
+    is $example->at('[name=_page_note]'), undef, 'and no note';
+    is $example->at('[name=name]')->val, 'Sample Hall', 'but what is invented';
+    $app->plugin( 'Registry::Plugin::Pages' => { theme => Registry::Theme->version( 1, make_theme(
+        { 'pages/made/page.md' => "``` made-told\n```\n", 'components/made-told.html.ep' => '<b><%= $told %></b>' },
+        components => q{'MadeForTest::Asked::Told'},
+        general    => q{'made-told'},
+        besides    => component_class( 'MadeForTest::Asked::Told', name => q{'made-told'},
+            data => q[{ told => join ' ', 'told', ( $_[2]{run} ? 'run' : () ), ( $_[2]{typed} ? 'typed' : () ), %{ $_[2]{errors} } }] ),
+        contracts  => q[{ 'made/page' => { title => 'Made', layout => 'app' } }],
+    ) ) } );
+    $sent = sub ($is_example) {
+        %planted = ( is_example => $is_example );
+        return $t->get_ok('/example-probe/made/page')->status_is(200)->tx->res->dom->at('b')->text;
+    };
+    is $sent->(0), 'told run typed name REAL error', 'a component of a page that is none is told of them';
+    is $sent->(1), 'told', 'and one of an example is not';
+    %stash = ();
 
     # An example that gives something else is a fault of the theme, and says which.
     $app->plugin( 'Registry::Plugin::Pages' => { theme => Registry::Theme->version( 1, make_theme(

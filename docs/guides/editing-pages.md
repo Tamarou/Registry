@@ -22,17 +22,18 @@ In this guide:
 
 1. [Open a page](#1-open-a-page)
 2. [Add a sentence above the programs](#2-add-a-sentence-above-the-programs)
-3. [Save for the first time](#3-save-for-the-first-time)
-4. [Change the sentence](#4-change-the-sentence)
-5. [Add a heading](#5-add-a-heading)
-6. [Show the programs of one place](#6-show-the-programs-of-one-place)
-7. [Undo](#7-undo)
-8. [Change a form](#8-change-a-form)
-9. [When it is not saved](#9-when-it-is-not-saved)
-10. [When a page has a problem](#10-when-a-page-has-a-problem)
-11. [Limits](#11-limits)
+3. [See it before you save it](#3-see-it-before-you-save-it)
+4. [Save for the first time](#4-save-for-the-first-time)
+5. [Change the sentence](#5-change-the-sentence)
+6. [Add a heading](#6-add-a-heading)
+7. [Show the programs of one place](#7-show-the-programs-of-one-place)
+8. [Undo](#8-undo)
+9. [Change a form](#9-change-a-form)
+10. [When it is not saved](#10-when-it-is-not-saved)
+11. [When a page has a problem](#11-when-a-page-has-a-problem)
+12. [Limits](#12-limits)
 
-Tasks 2 to 6 build on each other, so do them in order the first time.
+Tasks 2 to 7 build on each other, so do them in order the first time.
 
 ## 1. Open a page
 
@@ -53,7 +54,7 @@ The list also says how each page is doing:
 | **Changed by**, a name and a time | Visitors see your version |
 | **Changed just now** | Visitors see your version. It was saved a moment ago |
 | **You have your own version** | Your version is kept, but visitors see the original page. To show yours, see [Show the original pages for the whole site](#show-the-original-pages-for-the-whole-site) |
-| **Has a problem** | Something on the page needs you. See [When a page has a problem](#10-when-a-page-has-a-problem) |
+| **Has a problem** | Something on the page needs you. See [When a page has a problem](#11-when-a-page-has-a-problem) |
 | **Your front page is another page, which cannot be changed here yet.** | Your site starts with a page that is not in this list. You can still change the page of programs |
 | **Nobody can open this page now, because your plan does not include it.** | You can change the page and save it, but nobody sees it until your plan includes it again. If you have your own version, you also see **Your text is kept.** |
 
@@ -89,7 +90,27 @@ Choose a class below and register online.
 
 Your sentence stands between the two blocks. Nobody else sees it yet.
 
-## 3. Save for the first time
+## 3. See it before you save it
+
+You can look at the page with your changes first. Nobody else sees it, and nothing is
+saved.
+
+1. Below the box, find **See it as**. Choose who you want to be, such as **Visitor**
+   or **Parent**. Only people who can open the page are in the list.
+2. Press **Preview**.
+
+The page appears in a frame below the button. Your programs, places and prices are the
+real ones. **The people in it are invented.** Their bookings and messages are samples.
+
+- Links and buttons in the frame do nothing.
+- **It is always shown in light colours.**
+- If there is a mistake, the frame says what it is. See [When it is not
+  saved](#10-when-it-is-not-saved).
+
+To look again after another change, press **Preview** again. When you like what you see,
+save it.
+
+## 4. Save for the first time
 
 The first time you save, you are asked whether to use your own pages. If you say
 yes, later improvements to the original pages will not change them. Everything
@@ -111,7 +132,7 @@ Your sentence is above the programs.
 If you only want a quick look, press **See the page**. To come back, choose
 **Pages** in the menu and press **Edit**.
 
-## 4. Change the sentence
+## 5. Change the sentence
 
 1. After a save you are still on the page. If you have left it, choose **Pages** in
    the menu and press **Edit** below the page.
@@ -131,7 +152,7 @@ Our spring classes are open. Choose one below and register online.
 
 You see **Saved.** again. Visitors see the new sentence.
 
-## 5. Add a heading
+## 6. Add a heading
 
 A line that starts with `#` and a space is the main heading of the page. Use one.
 A line that starts with `##` and a space is a smaller heading. Use as many as you
@@ -165,7 +186,7 @@ missing.
 For lists, links, bold words and more, see
 [Writing a page](../architecture/pages.md#writing-a-page).
 
-## 6. Show the programs of one place
+## 7. Show the programs of one place
 
 Each of your places has a short name. The list of programs can show one place
 only, if you give it that short name.
@@ -233,7 +254,7 @@ location garden-room
 
 Visitors see two lists. A program at any other place is not on the page now.
 
-## 7. Undo
+## 8. Undo
 
 First decide what you want back:
 
@@ -292,9 +313,9 @@ there is nothing else to show. You see **You have no page of your own to show.**
 work is not lost: [put an earlier version back](#put-an-earlier-version-back).
 
 If you save a page while the original pages are shown, you are asked again whether
-to use your own pages, as in [task 3](#3-save-for-the-first-time).
+to use your own pages, as in [task 4](#4-save-for-the-first-time).
 
-## 8. Change a form
+## 9. Change a form
 
 **Adding or changing a location** is the form on which you add a place. Each line
 between the first line of its block and the last is one question. This is one:
@@ -353,7 +374,7 @@ If you take a question out, the answers you already have are kept. To ask it aga
 copy its line from **What this page may use**. For other kinds of question, see
 [Every kind of field](../architecture/pages.md#every-kind-of-field).
 
-## 9. When it is not saved
+## 10. When it is not saved
 
 The top of the page says why. Your text is still in the box, but nowhere else, so
 do not leave the page before it is saved.
@@ -423,6 +444,9 @@ You see a page called **Nothing was saved**, with your text in a box.
 
 You see **Saved.** Now you can close the first tab.
 
+If you pressed **Preview**, the frame says **You were signed out.** Your text is still in
+the box. **Press Save to get your text back.** Then do the steps above.
+
 Do the same when you read **You are not signed in as an admin of this site, so
 nothing was saved.** or **Somebody else is signed in now, so nothing was saved.**
 
@@ -467,7 +491,7 @@ You can still go back to an earlier version or to the original page while you wa
 You see **Something went wrong, and nothing was saved.** Copy your text, then press
 **Save** again. If it happens again, tell whoever looks after Registry for you.
 
-## 10. When a page has a problem
+## 11. When a page has a problem
 
 A page that was right when you saved it can get a problem later. This happens when,
 for example, the page names a location that is gone. Your home page then has the
@@ -497,7 +521,7 @@ You see **Saved.** On your home page, the page is no longer listed.
 If you cannot mend it now, [go back to the original
 page](#go-back-to-the-original-page).
 
-## 11. Limits
+## 12. Limits
 
 | What | The most you can have |
 |---|---|

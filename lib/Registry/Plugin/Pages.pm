@@ -333,14 +333,15 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     }
 
     # The HTML of the page, and what its layout reads from the stash. A page with is_example shows what its contract and its
-    # components invent for people. Only who gives the page can set that: find_page never does, and nothing that is sent
-    # is asked.
+    # components invent for people, and nothing of a run or of a form that was refused. Only who gives the page can set that:
+    # find_page never does, and nothing that is sent is asked.
     method write ( $c, $page ) {
         my $contract    = $page->{contract};
         my $is_full     = $contract->{frame} eq 'full';
         my $is_fragment = $c->stash('_htmx_fragment');
         my $step_data   = $page->{is_example} ? example_data( $contract, $c->dao->db ) : $c->stash('step_data') // {};
         my $action      = action_of($c);
+        my ( $run, $refused, $errors ) = $page->{is_example} ? () : @{ $c->stash }{qw(run refused errors)};
 
         my $given   = $self->given( $contract, $step_data );
         my %answers = %{ $given->{fields} };
@@ -351,7 +352,6 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
         # A refused form comes back as it was typed, and the others as they were. When the note says which form it
         # was, it was none of the components'.
-        my $refused      = $c->stash('refused');
         my $refused_form = $refused && refused_form( $page->{document}, $refused );
         my $refused_id   = $refused_form && $refused_form->{id};
         if ($refused_form) {
@@ -363,13 +363,13 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my @scripts;
         my $show_component = $self->components( $c, $page, \%values, \@scripts, {
             step_data => $step_data,
+            run       => $run,
             action    => $action,
             errors    => $is_for_components ? $refused->{field_errors} : {},
             typed     => $is_for_components ? $refused->{typed} : undef,
         } );
 
         # The note of which fields a form shows, for a form that a run is waiting for.
-        my $run    = $c->stash('run');
         my $sealed = sub ($node) {
             return Registry::FormNote->seal( $c->app->secrets->[0], {
                 run      => $run->id,
@@ -395,7 +395,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             fields         => \%answers,
             required       => \%required,
             errors         => {
-                form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $c->stash('errors') ) // [] } ],
+                form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $errors ) // [] } ],
                 fields => { $refused_form ? ( $refused_id => $refused->{field_errors} ) : () },
             },
             refused        => { $refused_form ? ( $refused_id => 1 ) : () },
@@ -450,7 +450,6 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     tenant        => $requester->{tenant},
                     person        => $requester->{user} && { $requester->{user}->%* },
                     roles         => [ grep { length } $requester->{role} // '' ],
-                    run           => $c->stash('run'),
                     path          => path_of($c),
                     query         => { $c->req->query_params->pairs->@* },    # of a name sent twice, the last
                     number        => $number,

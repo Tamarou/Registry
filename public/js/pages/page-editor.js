@@ -5,9 +5,15 @@
     if (!box) { return; }
 
     // The form that is sent leaves the page once. A link that is followed while it is on its way still asks.
+    // Preview sends it into the frame, which leaves nothing and saves nothing: that is only brought into view.
     let isSent = false;
     document.addEventListener('submit', function (event) {
-        if (event.target === box.form && !event.defaultPrevented) { isSent = true; }
+        if (event.target !== box.form || event.defaultPrevented) { return; }
+        if (event.submitter && event.submitter.formTarget === 'preview') {
+            document.querySelector('.page-preview').scrollIntoView({ block: 'nearest' });
+            return;
+        }
+        isSent = true;
     });
     window.addEventListener('pageshow', function () { isSent = false; });
 

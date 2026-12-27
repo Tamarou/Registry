@@ -29,11 +29,11 @@ class Registry::Theme::V1::FamilyHome :isa(Registry::Theme::Component) {
 
     # What each panel shows in an example, in place of what its route gives to a real family.
     my %SAMPLE = (
-        bookings          => [ 'Sample booking: Saturday pottery, 10 classes',      'Sample booking: Summer art camp, one week' ],
-        upcoming_events   => [ 'Sample class: Saturday pottery, 10:00 to 11:30',    'Sample class: Summer art camp, 9:00 to 15:00' ],
-        recent_attendance => [ 'Sample class: Saturday pottery, present',           'Sample class: Summer art camp, absent' ],
-        waitlist          => [ 'Sample place: Clay for beginners, number 2 in line', 'Sample place: First dance steps, number 5 in line' ],
-        messages          => [ 'Sample message: Please bring an apron on Saturday', 'Sample message: Welcome to the new season' ],
+        bookings          => [ 'Sample booking: Saturday chess, 10 classes',      'Sample booking: Summer swimming camp, one week' ],
+        upcoming_events   => [ 'Sample class: Saturday chess, 10:00 to 11:30',    'Sample class: Summer swimming camp, 9:00 to 15:00' ],
+        recent_attendance => [ 'Sample class: Saturday chess, present',           'Sample class: Summer swimming camp, absent' ],
+        waitlist          => [ 'Sample place: Chess for beginners, number 2 in line', 'Sample place: First dance steps, number 5 in line' ],
+        messages          => [ 'Sample message: Please bring a towel on Saturday', 'Sample message: Welcome to the new season' ],
     );
 
     method example ( $db, $options, $request ) {

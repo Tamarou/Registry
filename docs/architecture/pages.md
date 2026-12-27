@@ -12,6 +12,7 @@ covers:
   - lib/Registry/DAO/ThemePage.pm
   - lib/Registry/DAO/ThemeSettings.pm
   - lib/Registry/DAO/WorkflowSteps/PageEditor.pm
+  - lib/Registry/Controller/PagePreview.pm
   - templates/page-editor
 ---
 # Pages in Markdown
@@ -1307,7 +1308,7 @@ hash with any of these keys, and any other key is an error:
 `example` gets the tenant's `$db` and returns the same hash as the step's
 `prepare_template_data`, with everything about a person invented. `data` turns it
 into the page as usual. It is asked only when the page that `page_for` gives has
-`is_example`, which no request can set. The application does not start when a contract
+`is_example`. [The preview](#the-preview) sets that, and no request can. The application does not start when a contract
 has `data` and no `example`.
 
 The theme adds two things to each contract:
@@ -1630,10 +1631,30 @@ Registry::PageReader->read_p(
   for every text of a call that finds the line full.
 - **The promise is rejected** when the call is wrong, when no process can start, and
   when one dies of anything but a limit. The reason never holds any of the text.
+- **With `tree => 1`** beside `tenant`, the answer to a page without a mistake has its
+  `tree` too. `page_of( $name, $tree )` of the theme makes the page of it, so the
+  server does not read the text again.
 
 A browser sends `\r\n` at the end of a line, and pages are stored with `\n`.
 `Registry::PageReader->with_lf($text)` changes that. `read_p` and `save_p` do it
 themselves. Call it wherever else you count, compare or cut a text from a browser.
+
+### The preview
+
+`Registry::Controller::PagePreview` answers `POST /page-editor/preview` with the page as
+somebody else would see it. The answer goes into the frame below the text box, and
+nothing is stored.
+
+- **Nobody in it is real.** The page has `is_example`, and `current_user` is an invented
+  person whose id is new each time. `tenant_role` believes the role that the controller
+  puts in the stash under `registry.made_up_role`, and only while the page is written.
+- **It runs and sends nothing.** The answer has the usual policy with `sandbox` before
+  it. A sandbox does not stop links, so no `a` and no `area` keeps its address.
+- **The server waits while it writes the page,** at worst for about a second. That is
+  the time to go through a hundred thousand marks for their links. The text itself is
+  read elsewhere, one of each tenant at a time.
+- **Every answer can be shown in the frame,** the refusals too.
+  `templates/page-editor/preview.html.ep` has their words.
 
 ### What the editor says a page may use
 
@@ -1807,6 +1828,10 @@ its place, and `data` is not called.
 An example shows nothing of a real person, and its words say that it is a sample. A
 part that a script would load never arrives in an example, so the template shows
 invented content in its place, as that of `family-home` does.
+
+A component for everyone is asked for its `data` in an example too. Its `step_data` is
+then what the contract's `example` gives, or `{}` when the contract has none. On such a
+page no component gets a run, errors or answers, whatever the request holds.
 
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
@@ -2113,6 +2138,8 @@ every example in this document and checks it.
 | `t/controller/page-editor.t` | Editing and saving |
 | `t/controller/page-editor-history.t` | The history, and every way back |
 | `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
+| `t/controller/page-preview.t`, `t/playwright/page-preview.spec.js` | The preview: what each kind of person would see, who may ask, and what the frame may do |
+| `t/security/preview-shows-nobody.t` | That no preview shows a real person or anything of another tenant |
 | `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
 | `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
