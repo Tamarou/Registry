@@ -11,6 +11,8 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 
+    method link_may_carry () { return 'entitlement_id' }
+
     method process ( $db, $form_data, $run = undef ) {
         my $id = $form_data->{entitlement_id};
         my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );

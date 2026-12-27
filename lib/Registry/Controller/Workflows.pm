@@ -74,10 +74,14 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Bound before its first step runs: a signed-in starter by the `user`
         # written below, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
-        my $data =
-          $self->_apply_server_owned_data( $self->req->params->to_hash, $run );
 
-        $run->process( $dao->db, $first_step, $data );
+        # Only a form is checked for its token. A GET may be a link that anyone sent, so its first step is
+        # given nothing of the address but the names it says a link may carry.
+        my $sent = $self->req->params->to_hash;
+        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
+            if $self->req->method =~ /\A(?:GET|HEAD)\z/;
+
+        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ) );
         return $run;
     }
 

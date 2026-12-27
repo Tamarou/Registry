@@ -1260,15 +1260,20 @@ class Registry :isa(Mojolicious) {
                   || $c->req->headers->header('X-CSRF-Token')
                   || '';
 
+                # A form that another site sends comes without our cookie. No
+                # token is made for it: that would begin a new session, whose
+                # cookie takes the place of the one the browser has, and so
+                # signs its person out.
+                my $held = $c->session->{csrf_token};
+
                 # Mojolicious masks each issued token afresh (BREACH), so
                 # compare through its own unmasking check, never with eq.
-                $c->csrf_token;    # ensures the session holds a token
-                my $check = $c->app->validator->validation
-                    ->csrf_token( $c->session->{csrf_token} // '' )
+                my $check = defined $held && $c->app->validator->validation
+                    ->csrf_token($held)
                     ->input( { csrf_token => $supplied } )
                     ->csrf_protect;
 
-                if ( $check->has_error('csrf_token') ) {
+                if ( !$check || $check->has_error('csrf_token') ) {
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
@@ -1330,6 +1335,9 @@ class Registry :isa(Mojolicious) {
                 return unless $format && $format eq 'html';
                 return unless ref $output eq 'SCALAR';
                 return if $c->stash('registry.sessionless');
+
+                # A token begins a session, so only a form is a reason for one.
+                return unless $$output =~ /<form\b/i;
 
                 my $token = $c->csrf_token;
                 my $hidden = qq{<input type="hidden" name="csrf_token" value="$token">};

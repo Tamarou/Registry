@@ -33,6 +33,10 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     ADJUST { $metadata //= {} }
 
     sub table { 'workflow_steps' }
+
+    # The names that a link to the workflow may give its first step, such as the booking that "Transfer" is about.
+    # Whoever follows a link may not know what is in it, so a step lists only what changes nothing but its own run.
+    method link_may_carry () { return }
     
     method outcome_definition($db) {
         return unless $outcome_definition_id;
