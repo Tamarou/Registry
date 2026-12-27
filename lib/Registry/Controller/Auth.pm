@@ -111,6 +111,11 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # something to poll with: a page without them would say it has none. This
         # one belongs to no link, so it stays pending for ever.
         my $hash = unpack 'H*', urandom(32);
+
+        # Per tenant, falling back to the same hour the column and
+        # MagicLinkToken default to (#450). The page waits as long as this.
+        my $tenant = Registry::DAO::Tenant->find( $self->dao->db, { slug => $self->tenant } );
+        my $expiry = $tenant ? $tenant->magic_link_expiry_hours : 1;
         if ($email) {
             try {
                 my $dao  = $self->dao;
@@ -124,11 +129,6 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                 undef $user if $user && !$user->is_active;
 
                 if ($user) {
-                    my $tenant = Registry::DAO::Tenant->find($db, { slug => $self->tenant });
-                    # Per tenant, falling back to the same hour the column and
-                    # MagicLinkToken default to (#450).
-                    my $expiry = $tenant ? $tenant->magic_link_expiry_hours : 1;
-
                     my ($token, $plaintext) =
                         Registry::DAO::MagicLinkToken->generate($db, {
                             user_id    => $user->id,
@@ -166,7 +166,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             }
         }
 
-        $self->stash( token_hash => $hash, code => $self->_sign_in_code($hash) );
+        $self->stash( token_hash => $hash, code => $self->_sign_in_code($hash), wait_minutes => $expiry * 60 );
         $self->render(template => 'auth/magic-link-sent');
     }
 
@@ -196,8 +196,19 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     # scanners open links, and so do people who did not ask for one. The page has
     # two forms, one to sign in here and one for the code of another device.
     method verify_magic_link {
-        $self->_usable_token( $self->dao->db ) // return;
-        $self->render( template => 'auth/magic-link-confirm', plaintext => $self->param('token') );
+        my $token = $self->_usable_token( $self->dao->db ) // return;
+        $self->_ask_to_confirm($token);
+    }
+
+    # Only a login was asked for on some device, which shows the code. An invite
+    # or a verification comes from us.
+    method _ask_to_confirm ( $token, %more ) {
+        $self->render(
+            template   => 'auth/magic-link-confirm',
+            plaintext  => $self->param('token'),
+            takes_code => $token->purpose eq 'login',
+            %more,
+        );
     }
 
     # POST /auth/magic/:token/approve -- lets the browser that asked for the link
@@ -208,9 +219,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $token = $self->_usable_token($db) // return;
 
         unless ( secure_compare( trim( $self->param('code') // '' ), $self->_sign_in_code( $token->token_hash ) ) ) {
-            return $self->render(
-                template   => 'auth/magic-link-confirm',
-                plaintext  => $self->param('token'),
+            return $self->_ask_to_confirm( $token,
                 code_error => 'That code does not match. Check the other device, and type the 4 digits it shows.',
                 status     => 422,
             );
@@ -293,7 +302,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             $token->consume($db);
         }
         catch ($e) {
-            return $self->render( json => { ok => 1 } ) if $e =~ /already consumed/i;
+            return $self->_used_link if $e =~ /already consumed/i;
             $self->app->log->warn("Error completing magic link by hash: $e");
             $self->stash(error => 'This link is invalid or has expired.');
             return $self->render(template => 'auth/magic-link-error');
@@ -393,15 +402,13 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $db   = $dao->db;
         my $wa   = $self->$build_webauthn($db);
 
-        # Retrieve existing passkeys so we can exclude them from registration
-        my @existing = Registry::DAO::Passkey->for_user($db, $user->{id});
-        my @cred_ids = map { $_->credential_id } @existing;
-
+        # The passkeys they have are not excluded: a device that holds one of the
+        # older kind, which cannot sign in without an email, must be able to make
+        # a new one. One of the newer kind is replaced on the device.
         my $options = $wa->generate_registration_options(
             $user->{id},
             $user->{username},
             $user->{name},
-            exclude_credentials => \@cred_ids,
         );
 
         Registry::Auth::WebAuthn::Challenge->store($self, $options->{challenge});

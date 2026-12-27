@@ -6,7 +6,7 @@
 <h1><%= title %></h1>
 
 <div class="card">
-    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>">
+    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>" data-wait-minutes="<%= stash('wait_minutes') // '' %>">
         <p>If an account exists for that email address, we have sent a magic link.
            Please check your email and click the link to sign in.</p>
 % if (my $code = stash('code')) {

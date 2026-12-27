@@ -65,7 +65,6 @@
                 options.challenge = b64urlToBuf(options.challenge);
                 // The user id is sent as text, not base64url.
                 options.user.id = new TextEncoder().encode(options.user.id);
-                (options.excludeCredentials || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
                 var cred = await navigator.credentials.create({ publicKey: options });
                 await postJson('/auth/webauthn/register/complete', {
                     id: cred.id, rawId: bufToB64url(cred.rawId), type: cred.type,

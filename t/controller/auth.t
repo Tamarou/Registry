@@ -293,7 +293,7 @@ subtest 'POST /auth/magic/poll/:hash/complete on unverified token shows error' =
       ->content_like(qr/has not been approved/i, 'Shows not-yet-approved message, not 500');
 };
 
-subtest 'POST /auth/magic/poll/:hash/complete on already-consumed returns ok JSON' => sub {
+subtest 'POST /auth/magic/poll/:hash/complete on already-consumed says the link was used' => sub {
     my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
@@ -305,7 +305,7 @@ subtest 'POST /auth/magic/poll/:hash/complete on already-consumed returns ok JSO
 
     $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
       ->status_is(200)
-      ->json_is('/ok', 1, 'Returns ok:true gracefully');
+      ->content_like(qr/already/i, 'on a page, as the browser goes there itself');
 };
 
 subtest 'magic-link-sent page has CSRF token field' => sub {

@@ -8,7 +8,7 @@
     if (!hash) return;
 
     var POLL_INTERVAL_MS  = 2000;
-    var MAX_POLL_MS       = 30 * 60 * 1000; // 30 minutes
+    var MAX_POLL_MS       = Number(target.dataset.waitMinutes) * 60 * 1000; // as long as the link lasts
     var startedAt         = Date.now();
     var intervalId        = null;
 

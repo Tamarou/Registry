@@ -14,17 +14,18 @@
     <p role="status">Go back to the other device. You can close this page.</p>
 % } else {
     <h2>Sign in on this device</h2>
-    <form method="post" action="/auth/magic/<%= $plaintext %>/complete">
+    <form method="post" action="/auth/magic/<%= stash('plaintext') %>/complete">
         <button type="submit" class="btn btn-primary">Sign In</button>
     </form>
 
+%   if (stash('takes_code')) {
     <hr>
     <h2>Sign in on another device</h2>
     <p>Type the 4-digit code that your other device shows. Only use a code from a screen in front of you, never one that somebody sent or told you.</p>
-%   if (my $error = stash('code_error')) {
+%     if (my $error = stash('code_error')) {
     <p class="alert alert-error" role="alert" id="code-error"><%= $error %></p>
-%   }
-    <form method="post" action="/auth/magic/<%= $plaintext %>/approve">
+%     }
+    <form method="post" action="/auth/magic/<%= stash('plaintext') %>/approve">
         <div class="form-group">
             <label for="code">Code</label>
             <input type="text" id="code" name="code" required inputmode="numeric" autocomplete="off"
@@ -34,6 +35,7 @@
     </form>
 
     <p>If you did not ask to sign in, close this page.</p>
+%   }
 % }
     <p><a href="/auth/login">Back to sign in</a></p>
 </div>

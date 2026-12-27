@@ -165,8 +165,8 @@ The `tenants` table (or tenant config) needs:
 ### Authentication Flow
 
 1. Server generates challenge, stores in session
-2. Server sends list of `allowCredentials` (credential IDs for the user, if
-   known — or empty for discoverable credentials)
+2. Server sends an empty `allowCredentials`: nobody says who they are first, and
+   the passkey names its person
 3. Browser calls `navigator.credentials.get()` with challenge
 4. Browser returns assertion response
 5. Server verifies assertion signature against stored public key
@@ -175,7 +175,7 @@ The `tenants` table (or tenant config) needs:
 
 ### Discoverable Credentials
 
-Support discoverable credentials (resident keys) so the user doesn't need to
+Require discoverable credentials (`residentKey: required`) so the user doesn't need to
 enter their email/username first. The browser's credential picker shows
 available passkeys for the domain. This enables the ideal UX: visit site →
 biometric prompt → logged in.
@@ -201,10 +201,17 @@ https://<tenant_domain>/auth/magic/<base64url_token>
 2. Server extracts token from URL, computes SHA-256 hash
 3. Looks up `magic_link_tokens` by `token_hash` in the tenant schema
 4. Validates: not expired, not consumed
-5. Marks token as consumed (`consumed_at = now()`)
-6. Sets session cookie for the associated user
-7. Redirects to appropriate destination (invite → passkey registration,
+5. Shows a page, and changes nothing: mail scanners open links too
+6. **Sign In** on that page (POST) marks the token consumed
+   (`consumed_at = now()`) and signs in the device that opened the link
+7. Or: the page that asked for the link shows a 4-digit code. Typed where the
+   link was opened, it marks the token approved (`verified_at = now()`), and the
+   page that asked, which polls, signs its own device in
+8. Redirects to appropriate destination (invite → passkey registration,
    login → dashboard, etc.)
+
+The page that asked shows a code and polls the same way for an address with no
+account.
 
 ### Rate Limiting
 
@@ -309,7 +316,11 @@ link consumption, and during signup workflow).
 ```
 GET  /auth/login                  → Login page (passkey prompt + magic link request)
 POST /auth/magic/request          → Generate and send magic link
-GET  /auth/magic/:token           → Consume magic link, set session
+GET  /auth/magic/:token           → Page to sign in here, or to type another device's code (changes nothing)
+POST /auth/magic/:token/complete  → Sign in the device that opened the link
+POST /auth/magic/:token/approve   → Approve the device that asked, by the code it shows
+GET  /auth/magic/poll/:hash       → What the device that asked polls
+POST /auth/magic/poll/:hash/complete → Sign in the device that asked, once approved
 POST /auth/webauthn/register/begin   → Start passkey registration (returns challenge)
 POST /auth/webauthn/register/complete → Complete passkey registration
 POST /auth/webauthn/auth/begin       → Start passkey authentication (returns challenge)

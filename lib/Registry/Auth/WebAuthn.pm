@@ -18,7 +18,7 @@ class Registry::Auth::WebAuthn {
     field $rp_name :param :reader;
     field $origin :param :reader;
 
-    method generate_registration_options ($user_id, $user_name, $user_display_name, %opts) {
+    method generate_registration_options ($user_id, $user_name, $user_display_name) {
         my $challenge = Registry::Auth::WebAuthn::Challenge->generate;
 
         return {
@@ -47,12 +47,6 @@ class Registry::Auth::WebAuthn {
             },
             timeout     => 60000,
             attestation => 'none',
-            %{ $opts{exclude_credentials} ? {
-                excludeCredentials => [
-                    map { { type => 'public-key', id => encode_base64url($_) } }
-                    @{$opts{exclude_credentials}}
-                ]
-            } : {} },
         };
     }
 

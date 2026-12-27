@@ -133,4 +133,32 @@ subtest 'an address with no account is answered as any other' => sub {
     $user->update( $db, { deactivated_at => undef } );
 };
 
+# A page is compiled the first time it is shown, with the values it was given then. So each of these is the first
+# thing that its application shows: right after a restart, someone may have the page open already.
+subtest 'the pages of a link work first thing after a restart' => sub {
+    my ( undef, undef, $code ) = ask();
+    my $link = mailed_link();
+    browser()->post_ok( "$link/approve" => form => { code => $code } )->status_is(200)->content_like(qr/other device is signing in/);
+    my $owner = browser();
+    $owner->post_ok("$link/complete")->status_is(302);
+    $owner->get_ok($link)->status_is(200)->content_like(qr/already signed in/);
+};
+
+subtest 'only a link that somebody asked for has a place for the code' => sub {
+    for my $purpose (qw( login invite )) {
+        my ( undef, $plaintext ) = Registry::DAO::MagicLinkToken->generate( $db, { user_id => $user->id, purpose => $purpose } );
+        my $t = browser();
+        $t->get_ok("/auth/magic/$plaintext")->status_is(200)->element_exists('form[action$="/complete"]');
+        is $t->tx->res->dom->find('input[name=code]')->size, ( $purpose eq 'login' ? 1 : 0 ), $purpose;
+        $t->content_unlike(qr/did not ask/) if $purpose eq 'invite';
+    }
+};
+
+subtest 'the page that asked waits as long as the link lasts' => sub {
+    for my $email ( $user->email, 'nobody@example.test' ) {
+        my ($t) = ask($email);
+        is $t->tx->res->dom->at('#poll-target')->attr('data-wait-minutes'), 60, $email;
+    }
+};
+
 done_testing;
