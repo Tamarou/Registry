@@ -307,10 +307,15 @@ subtest 'only its admin may ask for a preview' => sub {
     my $before  = stored( $db, qw( clayhouse kilnyard ) );
     my $headers = { %$AT_HOME, Origin => 'http://' . $audiences->tenant_host };
     my %fields  = ( page => $FRONT, as => 'visitor', source => front('sent') );
-    for my $who ( sort keys %kept_out ) {
-        my $t = $kept_out{$who};
-        $t->get_ok( '/' => $AT_HOME )->post_ok( '/page-editor/preview' => $headers => form => {%fields} )->status_is( 403, $who )->content_unlike( qr/\Q$MARK\E|program-list/, '... sees no page' );
-        like words_of( $t->tx->res->dom->at('[role=alert]') ), $who =~ /visitor/ ? qr/\AYou were signed out\./ : qr/\AYou are not signed in as an admin of this site\./, '... and is told why';
+
+    # Again when the tenant's copy of the workflow lets others in.
+    for my $roles ( '{admin,staff,parent,student}', '{admin}' ) {
+        $in{clayhouse}->query( q{UPDATE workflows SET roles = ? WHERE slug = 'page-editor'}, $roles );
+        for my $who ( sort keys %kept_out ) {
+            my $t = $kept_out{$who};
+            $t->get_ok( '/' => $AT_HOME )->post_ok( '/page-editor/preview' => $headers => form => {%fields} )->status_is( 403, "$who, with $roles" )->content_unlike( qr/\Q$MARK\E|program-list/, '... sees no page' );
+            like words_of( $t->tx->res->dom->at('[role=alert]') ), $who =~ /visitor/ ? qr/\AYou were signed out\./ : qr/\AYou are not signed in as an admin of this site\./, '... and is told why';
+        }
     }
     $admin->get_ok( '/page-editor' => $AT_HOME )->post_ok( '/page-editor/preview' => $headers => form => {%fields} )->status_is( 200, 'the admin' )->text_is( h1 => "$MARK sent", '... sees it' );
     is_deeply stored( $db, qw( clayhouse kilnyard ) ), $before, 'and nothing is stored';
