@@ -1187,7 +1187,7 @@ page. [A tenant's own page](#a-tenants-own-page) needs no restart.
 ### A contract in a theme
 
 `Registry::Theme::V1->contracts` returns the contract of each page, by the page's
-name. It holds [what `check` takes](#the-contract), and six keys that `check`
+name. It holds [what `check` takes](#the-contract), and seven keys that `check`
 does not know:
 
 | Key | Holds |
@@ -1197,6 +1197,7 @@ does not know:
 | `description` | A line that the `workflow` layout shows under the heading. Leave it out for none |
 | `frame` | `contained`, which is the default, or `full` for a page as wide as the window, with the background of a landing page. Only the `app` layout can be that wide: `workflow` keeps the page at its own width |
 | `data` | Code that turns what the step prepared into what the page shows |
+| `example` | Code that gives what the step would prepare, for nobody real. A contract with `data` needs it |
 | `describe` | What the editor tells an admin about the page. Every contract needs it |
 
 This is the contract of the location form:
@@ -1247,6 +1248,23 @@ This is the contract of the location form:
             fields => { location => { %$step_data{@answers} } },
         };
     },
+
+    # The same for nobody real: a new location, with an address that is invented and the time zones there are.
+    example => sub ($db) {
+        return {
+            editing        => 0,
+            time_zones     => Registry::DAO::Location->time_zones($db),
+            name           => 'Sample Hall',
+            time_zone      => 'America/New_York',
+            street_address => '1 Example Street',
+            unit           => 'Room 2',
+            city           => 'Sampleville',
+            state          => 'NY',
+            postal_code    => '00000',
+            country        => 'USA',
+            capacity       => 20,
+        };
+    },
 },
 ```
 
@@ -1285,6 +1303,12 @@ hash with any of these keys, and any other key is an error:
   that saving the form does not change it.
 - A default that is not in its list counts as none, so a `select` starts on
   "Choose one".
+
+`example` gets the tenant's `$db` and returns the same hash as the step's
+`prepare_template_data`, with everything about a person invented. `data` turns it
+into the page as usual. It is asked only when the page that `page_for` gives has
+`is_example`, which no request can set. The application does not start when a contract
+has `data` and no `example`.
 
 The theme adds two things to each contract:
 
@@ -1745,7 +1769,8 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
     method roles    { return [ 'staff', 'admin' ] }
     method options  { return { says => { required => 1, describe => 'What the note says.' } } }
 
-    method data ( $db, $options, $request ) { return { reader => $request->{person}{name} } }
+    method data    ( $db, $options, $request ) { return { reader => $request->{person}{name} } }
+    method example ( $db, $options, $request ) { return { reader => 'Sample Person' } }
 }
 
 1;
@@ -1773,10 +1798,15 @@ with the code.
 | `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. There is no default: a class without it is refused |
 | `options` | Its options, [as a contract holds them](#the-contract). Each needs `describe`, a sentence for an admin on what it does. One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
+| `example( $db, \%options, \%request )` | The same, invented: it is asked in place of `data` when a page is shown as an example. A class whose `roles` are not `'everyone'` is refused without it, and one for everyone is refused with it, because its `data` is always shown |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
 The handler asks for `roles` every time. Someone with none of them sees nothing in
 its place, and `data` is not called.
+
+An example shows nothing of a real person, and its words say that it is a sample. A
+part that a script would load never arrives in an example, so the template shows
+invented content in its place, as that of `family-home` does.
 
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
@@ -1928,6 +1958,10 @@ To convert an old one:
    This is shortened: a sentence that is missing stops the application from starting.
    `t/unit/theme-help.t` finds an example that the editor would show and that cannot be
    used. It also lists the names that people have for the pages: add yours there.
+
+   If the contract has `data`, write `example` as well: what the step would prepare,
+   for nobody real. `t/unit/theme-examples.t` shows every page and every platform web
+   component with its example.
 8. **Delete the `.ep` file.**
 9. **Change the lists and the themes of tests.**
    - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
@@ -2065,6 +2099,7 @@ every example in this document and checks it.
 | `t/controller/pages.t` | Pages, refused forms and platform web components in the real application, with the theme in `t/fixtures/themes` |
 | `t/unit/page-list.t` | Which pages are converted, and which are not |
 | `t/controller/platform-components.t` | `family-home` and `program-list` in the real application |
+| `t/unit/theme-examples.t` | That no page or platform web component lacks its example, that each can be shown, and that no request can ask for one |
 | `t/unit/theme-help.t` | What the editor says a page may use, and that every example can be used |
 | `t/unit/page-reader.t` | Reading a text in a process of its own: the limits and the line |
 | `t/unit/editing-guide.t` | [The guide for admins](../guides/editing-pages.md): its examples, its words and its limits |
