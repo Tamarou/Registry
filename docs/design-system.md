@@ -344,6 +344,13 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
             <li><a class="shell-link" href="/<slug>" aria-current="page">Entry</a></li>
           </ul>
         </details>
+        <details class="shell-group">  <!-- the shell's own, last, for everyone signed in -->
+          <summary>Account</summary>
+          <ul>
+            <li><a class="shell-link" href="/auth/register-passkey">Add a passkey</a></li>
+            <li><button form="sign-out" class="shell-link">Sign out</button></li>
+          </ul>
+        </details>
       </nav>
     </div>
     <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
@@ -366,7 +373,7 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 | `.shell-sheet` | A `<dialog>` that holds the menu only while it is open: `showModal()` fills the screen with it, and closing it (Close, Escape, an entry, or widening past 768px) puts the menu back in `.shell-nav`, so the inline menu is never announced as a dialog |
 | `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap |
 | `.shell-group` | A `<details>` per menu group, gathering every entry of that group where its name first appears: an accordion in the sheet, a dropdown from 768px |
-| `.shell-link` | One menu entry; `aria-current="page"` marks the current one with an accent bar |
+| `.shell-link` | One menu entry, a link, or a button (Sign out, whose form stands after the page); `aria-current="page"` marks the current one with an accent bar |
 | `.shell-main` | The page's content, centred, at most 1200px wide |
 | `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |
 
@@ -405,7 +412,7 @@ belongs in a home's menu or on a home panel.
 
 The error pages render in the shell too, so its lookups (the viewer's home,
 the menu, the host's tenant) fail soft: each failure is logged and the bar
-falls back to `/`, no menu and the platform's host, and the brand to the
+falls back to `/`, only the group Account and the platform's host, and the brand to the
 tenant's or the platform's name. A request whose database errors still gets
 its 500 page in the shell.
 
@@ -452,7 +459,10 @@ The menu is not written into the layout. It is the `menu` in the metadata of
 the viewer's home (the workflow whose `home_for` names the viewer), each entry a plain link to `/<slug>`, shown only if
 `may_start_workflow` admits the viewer. Configuration can hide and arrange
 entries but never grant one. A page never adds its own links to the bar; a page
-that needs one belongs in a home's menu.
+that needs one belongs in a home's menu. The one group that is not from a home is
+Account (Add a passkey, Sign out): the layout writes it last, for everyone who is
+signed in, whatever their home lists. `public/js/sign-out.js` makes a page that the
+browser kept for Back ask the server again once its person has signed out.
 
 ## 5. Animation & Effects
 

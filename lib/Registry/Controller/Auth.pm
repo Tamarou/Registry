@@ -325,8 +325,13 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         }
     }
 
+    # The browser is also told to drop the pages it kept: Back would otherwise show
+    # them as they were, to whoever sits there next.
     method logout {
-        $self->session(expires => 1);
+        # A form of another site comes without our cookie: ending that empty session
+        # would take the place of the person's own.
+        $self->session(expires => 1) if $self->session('user_id');
+        $self->res->headers->header( 'Clear-Site-Data' => '"cache"' );
         $self->redirect_to('/');
     }
 

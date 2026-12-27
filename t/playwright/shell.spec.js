@@ -80,7 +80,7 @@ async function menuEntries(page) {
 async function expectAnswers(page, p, { name, href }) {
   const response = await page.request.get(`${p.base}${href}`);
   expect(response.status(), `${name} (${href}) answers below 400`).toBeLessThan(400);
-  expect(new URL(response.url()).pathname, `${name} (${href}) does not ask to sign in`).not.toMatch(/^\/auth\//);
+  expect(new URL(response.url()).pathname, `${name} (${href}) does not ask to sign in`).not.toBe('/auth/login');
 }
 
 // The server's own rule (Workflows#index): a workflow with a <slug>/index template renders that
@@ -457,4 +457,74 @@ test.describe('the shell without script and on the desktop', () => {
     await expect(first).not.toHaveAttribute('open', '');
     await page.context().close();
   });
+});
+
+test.describe('the group Account', () => {
+  // The bar's group, opened as a person does, and its Sign out.
+  async function signOut(page) {
+    const nav = await openMenu(page, 'Account');
+    await expect(nav.getByRole('link', { name: 'Add a passkey', exact: true })).toBeVisible();
+    const button = nav.getByRole('button', { name: 'Sign out', exact: true });
+    const box = await button.boundingBox();
+    expect(box.height, 'a touch target of at least 44px').toBeGreaterThanOrEqual(44);
+    await button.click();
+    await expect(page.locator('header.shell-bar a[href="/auth/login"]'), 'signed out').toBeVisible();
+  }
+
+  // A session of its own: signing out must not end the one the other tests use.
+  const ownPage = async (browser, p, options) => {
+    const storageState = await signedInState(browser, testDB, p.schema, p.id, p.base);
+    return homePage(browser, { ...p, storageState }, options);
+  };
+
+  for (const [who, p] of Object.entries(personas)) {
+    test(`${who}: signs out on a phone, and Back shows no private page`, async ({ browser }, testInfo) => {
+      const page = await ownPage(browser, p);
+      await openMenu(page, 'Account');
+      await captureScreens(page, `${who} account`, testInfo);
+      await page.goto(`${p.base}/auth/register-passkey`);
+      await signOut(page);
+      expect(new URL(page.url()).pathname, 'on the front page').toBe('/');
+      await page.goBack();
+      await expect(page.locator('#register-passkey-btn'), 'the page is asked for again').toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+      await expect(page).toHaveURL(/\/auth\/login$/);
+      await page.context().close();
+    });
+  }
+
+  // Playwright turns off the store in which a browser keeps whole pages for Back, so the event with
+  // which such a page returns is made here.
+  test('a page the browser kept asks again after a sign-out in another tab, and only then', async ({ browser }) => {
+    const kept = await ownPage(browser, personas.admin);
+    await kept.goto(`${personas.admin.base}/admin/brand`);
+    const typed = kept.locator('input[name="display_name"]');
+    await typed.fill('Typed and not saved');
+    const comesBack = () => kept.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+    await comesBack();
+    await kept.waitForTimeout(500);
+    await expect(typed, 'signed in, what was typed is still there').toHaveValue('Typed and not saved');
+
+    const other = await kept.context().newPage();
+    await other.setViewportSize(PHONE);
+    await other.goto(`${personas.admin.base}/auth/register-passkey`);
+    await signOut(other);
+    await comesBack();
+    await expect(kept, 'signed out, it is the sign-in page').toHaveURL(/\/auth\/login$/);
+    await kept.context().close();
+  });
+
+  test('signs out in the bar at 1280px', async ({ browser }) => {
+    const page = await ownPage(browser, personas.admin, { viewport: { width: 1280, height: 800 } });
+    await signOut(page);
+    await page.context().close();
+  });
+
+  for (const width of [375, 1280]) {
+    test(`signs out without JavaScript at ${width}px`, async ({ browser }) => {
+      const page = await ownPage(browser, personas.parent, { viewport: { width, height: 800 }, javaScriptEnabled: false });
+      await signOut(page);
+      await page.context().close();
+    });
+  }
 });

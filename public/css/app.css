@@ -2561,6 +2561,16 @@ select, input, textarea { max-width: 100%; }
   border-radius: var(--radius-md);
 }
 
+/* Sign out is a button, and looks like the links beside it */
+button.shell-link {
+  inline-size: 100%;
+  font: inherit;
+  text-align: start;
+  border-block: 0;
+  border-inline-end: 0;
+  cursor: pointer;
+}
+
 .shell-link:hover {
   color: var(--color-link-hover);
   background: var(--color-primary-light);

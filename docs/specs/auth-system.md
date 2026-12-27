@@ -62,7 +62,11 @@ store.
 - **Revocation**: Not supported server-side in pre-alpha. Admin can deactivate
   user accounts, which causes the `before_dispatch` hook to reject the session
   on next request.
-- **Logout**: Clears the session cookie
+- **Logout**: "Sign out", in the group Account of the menu on every page of a
+  signed-in person. It clears the session cookie, shows the public front page, and
+  has the browser drop the pages it kept (`Clear-Site-Data: "cache"`), so Back asks
+  for them again. A page that the browser kept whole asks again too
+  (`public/js/sign-out.js`)
 
 ## Data Model
 
@@ -97,7 +101,8 @@ CREATE TABLE IF NOT EXISTS magic_link_tokens (
     purpose text NOT NULL CHECK (purpose IN ('login', 'invite', 'recovery')),
     expires_at timestamptz NOT NULL,
     consumed_at timestamptz,
-    created_at timestamptz DEFAULT now()
+    created_at timestamptz DEFAULT now(),
+    code_tries integer NOT NULL DEFAULT 0  -- tries of the code in the mail
 );
 
 CREATE INDEX idx_magic_link_tokens_user_id ON magic_link_tokens(user_id);
@@ -162,6 +167,10 @@ The `tenants` table (or tenant config) needs:
 4. Server verifies attestation, extracts credential ID and public key
 5. Server stores in `passkeys` table with user-provided device name
 
+A signed-in person gets there by "Add a passkey", in the group Account of the
+menu. The passkey is named by their email address, which password managers show,
+or by the username where an account has no address.
+
 ### Authentication Flow
 
 1. Server generates challenge, stores in session
@@ -201,22 +210,48 @@ https://<tenant_domain>/auth/magic/<base64url_token>
 2. Server extracts token from URL, computes SHA-256 hash
 3. Looks up `magic_link_tokens` by `token_hash` in the tenant schema
 4. Validates: not expired, not consumed
-5. Shows a page, and changes nothing: mail scanners open links too
+5. Shows a page with one button, and changes nothing: mail scanners open links
+   too
 6. **Sign In** on that page (POST) marks the token consumed
    (`consumed_at = now()`) and signs in the device that opened the link
-7. Or: the page that asked for the link shows a 4-digit code. Typed where the
-   link was opened, it marks the token approved (`verified_at = now()`), and the
-   page that asked, which polls, signs its own device in
-8. Redirects to appropriate destination (invite → passkey registration,
+7. Redirects to appropriate destination (invite → passkey registration,
    login → dashboard, etc.)
 
-The page that asked shows a code and polls the same way for an address with no
-account.
+### The Code in the Mail
+
+The same mail carries a 6-digit code, for the device that asked. The page shown
+after asking has a box for it (`POST /auth/magic/code`), which works without
+JavaScript and takes spaces and dashes. The mail asks to give the code to nobody,
+and its subject does not hold it: a lock screen shows the subject.
+
+- **Which request**: the session holds the hash of the token it asked for, so a
+  code works only in the browser that asked. An address with no account, a
+  closed one, or one that has had its mails for the hour gives the session a
+  random hash of the same shape. The session cookie is signed, not encrypted:
+  anybody can read their own.
+- **Which code**: an HMAC of the token's hash under the application's secret. No
+  row holds it; the mail is given it on the way out.
+- **Five tries**: `magic_link_tokens.code_tries` is raised by one conditional
+  UPDATE before the code is looked at, so tries that come together, or to several
+  processes, are never more than five. The link in the mail still works after
+  them. What is not 6 digits is not counted.
+- **Once**: the code and the link spend the same `consumed_at`. Both end at
+  `expires_at`, and both ask whether the account is active and has a role here.
+- **One answer**: a wrong code, a spent one and an address with no account get the
+  same page. Only the right code is told that an account is closed. What remains
+  is time: an address with an account is answered later, because a mail is sent.
+
+A mail made by the account step of a booking (`AccountCheck`) has no code, and
+the page after it no box: no browser asked for that mail on the sign-in page.
+
+`verified_at` is no longer used. It held the approval of an earlier design.
 
 ### Rate Limiting
 
-- Magic link requests: 3 per email per hour per tenant
-- Failed token lookups: 10 per IP per hour (prevents enumeration)
+- Sign-in mails: 5 an hour for one account (`MagicLinkToken->generate_for_mail`).
+  Beyond that the page says the same, and no mail goes
+- `/auth/magic/request` and `/auth/magic/code`: the sign-in limit, 10 requests a
+  minute for one IP address
 
 ## API Key Implementation
 
@@ -315,12 +350,10 @@ link consumption, and during signup workflow).
 
 ```
 GET  /auth/login                  → Login page (passkey prompt + magic link request)
-POST /auth/magic/request          → Generate and send magic link
-GET  /auth/magic/:token           → Page to sign in here, or to type another device's code (changes nothing)
+POST /auth/magic/request          → Send the mail with the link and the code
+POST /auth/magic/code             → Sign in the device that asked, by the code in the mail
+GET  /auth/magic/:token           → Page with the button to sign in here (changes nothing)
 POST /auth/magic/:token/complete  → Sign in the device that opened the link
-POST /auth/magic/:token/approve   → Approve the device that asked, by the code it shows
-GET  /auth/magic/poll/:hash       → What the device that asked polls
-POST /auth/magic/poll/:hash/complete → Sign in the device that asked, once approved
 POST /auth/webauthn/register/begin   → Start passkey registration (returns challenge)
 POST /auth/webauthn/register/complete → Complete passkey registration
 POST /auth/webauthn/auth/begin       → Start passkey authentication (returns challenge)
@@ -445,10 +478,11 @@ Not needed (removed from earlier draft):
 | Scenario | User-Facing Behavior |
 |----------|---------------------|
 | Browser doesn't support WebAuthn | Hide passkey option, show magic link only |
-| User cancels passkey prompt | Show "Try again" + magic link fallback |
-| Credential not found in DB | "This passkey isn't recognized. Try a magic link instead." |
+| No passkey was used, or the prompt was cancelled | "No passkey was used. If this device has none for this site, sign in by email, then add one." |
+| Credential not found in DB, or any other failure | "Signing in with a passkey did not work. Try again, or sign in by email." Never the browser's own words |
 | Sign count regression (replay) | Reject auth, flag credential, prompt magic link |
-| Registration fails | "Setup failed. You can try again or use email login." |
+| Registration is cancelled | "No passkey was added. Try again when you are ready." |
+| Registration fails | "The passkey was not added, because something went wrong. Try again later." |
 
 ### Magic Link Errors
 
@@ -457,8 +491,8 @@ Not needed (removed from earlier draft):
 | Token expired | "This link has expired. Request a new one." with request form |
 | Token already used | "This link has already been used. Request a new one." |
 | Token not found | Generic "Invalid link" (don't leak whether token existed) |
-| Rate limited | "Too many requests. Please wait before requesting another link." |
-| Email not found in tenant | Generic "If this email exists, a link has been sent." (don't leak) |
+| Email not found in tenant, or its account had its mails for the hour | The same page as any other: "If an account exists for that email address, …" (don't leak) |
+| Code wrong, spent or too old, or no account | "That code did not work." and what to do, the same for all |
 
 ### API Key Errors
 

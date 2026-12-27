@@ -73,7 +73,7 @@ async function sweepMenu(browser, persona, { port, dispatchedTo, newContext }) {
       const response = await page.request.get(`${base}${href}`);
       checked.push(href);
       if (response.status() >= 400) problems.push(`${href} answers ${response.status()}`);
-      else if (/^\/auth\//.test(new URL(response.url()).pathname)) problems.push(`${href} asks to sign in`);
+      else if (new URL(response.url()).pathname === '/auth/login') problems.push(`${href} asks to sign in`);
     }
   } finally {
     await context.close();

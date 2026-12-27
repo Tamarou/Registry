@@ -1336,6 +1336,10 @@ class Registry :isa(Mojolicious) {
                 # WebAuthn endpoints have built-in origin validation via the protocol
                 return if $c->req->url->path =~ m{^/auth/webauthn/};
 
+                # Sign out, on a page that was open until its session ended: there
+                # is nothing to protect any more, and the person gets what they want.
+                return if $c->req->url->path->to_route eq '/auth/logout' && !$c->session('user_id');
+
                 # Minion's dashboard is Minion's own app, and Minion checks the
                 # CSRF token on its job and schedule changes itself. Here its
                 # requests are held to the other standard defence too: they must
