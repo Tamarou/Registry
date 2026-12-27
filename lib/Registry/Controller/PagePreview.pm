@@ -24,11 +24,13 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
         return 1;
     }
 
+    # Whether an admin of this tenant is asking, who has the editor. The gate of its workflow does not stand before this route.
+    my sub may_ask ($c) { return $c->has_role('admin') && $c->may_start_workflow('page-editor') }
+
     # Refuses whoever is no admin here with the editor, and an admin whose token ended. The CSRF hook asks this too. Somebody
     # may be signed in who is not known to this tenant.
     sub refuse ( $class, $c ) {
-        my $is_admin = $c->has_role('admin') && $c->may_start_workflow('page-editor');
-        return tell( $c, 403, why => $is_admin || !$c->stash('current_user') && !$c->session('user_id') ? 'signed_out' : 'no_admin' );
+        return tell( $c, 403, why => may_ask($c) || !$c->stash('current_user') && !$c->session('user_id') ? 'signed_out' : 'no_admin' );
     }
 
     # An id that no row has, because it is made here and now, as a version 4 uuid.
@@ -68,9 +70,8 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
     # POST /page-editor/preview, with the page, its text (source) and the role to see it as. The text is read as a save
     # would read it, in the same line, and only there: this process gets the tree of a page without a mistake.
     method show () {
-        my $stash = $self->stash;
-        $stash->{'registry.frame'} = 'inside';
-        return Registry::Controller::PagePreview->refuse($self) if !$self->has_role('admin') || !$self->may_start_workflow('page-editor');
+        $self->stash( 'registry.frame' => 'inside' );
+        return Registry::Controller::PagePreview->refuse($self) if !may_ask($self);
 
         # Of a request that was cut, any field may be what is missing.
         return tell( $self, 413, why => 'cut' ) if $self->req->is_limit_exceeded;

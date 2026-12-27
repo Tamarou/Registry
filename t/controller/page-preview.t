@@ -103,10 +103,9 @@ my sub browser ($who = undef, $slug = 'clayhouse' ) {
 my sub token ($t) { return $t->get_ok('/auth/login')->status_is(200)->tx->res->dom->at('input[name=csrf_token]')->{value} }
 
 # What the browser of whoever opened the editor sends with Preview.
-my %held;
 my sub form_of ( $t, %but ) {
-    $held{$t} //= token($t);
-    my %fields = ( csrf_token => $held{$t}, page => $FRONT, as => 'visitor', source => $TEXT{ $but{page} // $FRONT } // $TEXT{$FRONT}, opened => '', %but );
+    $t->{preview_token} //= token($t);
+    my %fields = ( csrf_token => $t->{preview_token}, page => $FRONT, as => 'visitor', source => $TEXT{ $but{page} // $FRONT } // $TEXT{$FRONT}, opened => '', %but );
     delete @fields{ grep { !defined $fields{$_} } keys %fields };
     $fields{source} =~ s/\n/\r\n/g if defined $fields{source};
     return \%fields;
@@ -172,6 +171,13 @@ subtest 'the page as each kind of person sees it' => sub {
         is $shown->find('[name=csrf_token], [name=_page_note]')->size, 0, '... with no token in its form';
         is $shown->at('body')->{'data-layout'}, 'workflow', '... in its own layout';
     }
+    # What was remembered of the admin who asks, that they may open the editor, is not said of anybody else.
+    my $metadata = q{UPDATE workflow_steps s SET metadata = %s FROM workflows w WHERE w.id = s.workflow_id AND w.slug = 'tenant-storefront' AND s.metadata ? 'menu'} =~ s/ \?/ \\?/r;
+    $in_tenant->query( sprintf $metadata, q{jsonb_set( s.metadata, '{menu}', s.metadata -> 'menu' || '[{"slug":"page-editor","label":"Only an admin"}]' )} );
+    my $menu = menu_in( dom( preview( $admin, as => 'parent' ) ) );
+    ok @$menu > 1 && !grep( {/Only an admin/} @$menu ), 'a parent has no entry that only an admin may open';
+    $in_tenant->query( sprintf $metadata, q{jsonb_set( s.metadata, '{menu}', ( s.metadata -> 'menu' ) - -1 )} );
+
     unlike join( "\n", @logged ), qr/$MARK|\[(?:warn|error|fatal)\]/, 'the log has nothing of the text, and no complaint';
 
     # Every list on a page has the same programs, which are read once.
@@ -301,7 +307,7 @@ subtest 'only an admin may ask' => sub {
 
     # An address is no way to ask.
     for my $method (qw( GET HEAD PUT DELETE )) {
-        $admin->tx( $admin->ua->start( $admin->ua->build_tx( $method => '/page-editor/preview?as=admin' => { %{ headers() }, 'X-CSRF-Token' => $held{$admin} } ) ) );
+        $admin->tx( $admin->ua->start( $admin->ua->build_tx( $method => '/page-editor/preview?as=admin' => { %{ headers() }, 'X-CSRF-Token' => $admin->{preview_token} } ) ) );
         $admin->status_is( 404, $method );
         as_usual_ok( $admin, $method );
     }
