@@ -364,6 +364,23 @@ subtest 'a page that needs attention says what people see' => sub {
     }
 };
 
+# Two processes serve while a deploy runs, so a page may get its first save between the step's look and the page's.
+subtest 'a page saved for the first time meanwhile' => sub {
+    start_again();
+    set_own( 'clayhouse', 1 );
+    plant( 'clayhouse', $DETAILS, $CHANGED );
+    my ( $t, $host ) = $admin{clayhouse}->@*;
+    my $looked = 0;
+    my $hook = $t->app->hook( before_render => sub ( $c, $args ) {
+        my $screen = $args->{screen} // $c->stash('screen') // return;
+        $looked += grep { delete $_->{saved} } $screen->{pages}->@*;
+    } );
+    my $entry = entry_of( 'clayhouse', $DETAILS );
+    $t->app->plugins->unsubscribe( before_render => $hook );
+    ok $looked, 'the step had not seen it';
+    like words_of($entry), qr/Changed just now/, 'the list opens and says so';
+};
+
 is_deeply [ grep { !/which cannot be shown, so the shipped one is/ } @logged ], [], 'nothing else was logged as an error';
 
 done_testing;

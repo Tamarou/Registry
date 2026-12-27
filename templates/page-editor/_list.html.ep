@@ -14,6 +14,9 @@
         <p class="item-meta">Not changed</p>
         % } elsif ( $state eq 'kept' ) {
         <p class="item-meta">You have your own version. Visitors see the original</p>
+        % } elsif ( $state eq 'own' && !$page->{saved} ) {
+            %# Saved for the first time since the step looked, by another process.
+        <p class="item-meta">Changed just now</p>
         % } elsif ( $state eq 'own' ) {
             % my $saved = $page->{saved};
             % my $at    = DateTime::Format::Pg->parse_timestamptz( $saved->{at} )->set_time_zone('UTC');
@@ -21,7 +24,7 @@
         % } else {
             % my $error = $told->{errors}[0];
         <p class="item-meta error"><strong>Has a problem</strong></p>
-        <p class="item-meta">Line <%= $error->{line} %><%= defined $error->{quote} ? qq(, "$error->{quote}") : '' %>: <%= $error->{message} %></p>
+        <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= $error->{message} %></p>
         <p class="item-meta"><%= $told->{visitors_see} %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
         % }
         <p class="item-meta item-meta-row">
