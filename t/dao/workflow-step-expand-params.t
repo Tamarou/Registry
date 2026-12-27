@@ -100,5 +100,5 @@ subtest 'a name nested deeper than any form of ours stays one name' => sub {
     $result = $step->expand_form_params( { $deep => 1 } );
     my ($after) = times;
     cmp_ok $after - $before, '<', 0.1, 'very many levels take no time';
-    ok exists $result->{$deep} && keys %$result == 1, 'and make no hashes';
+    is_deeply $result, {}, 'and the name is left out';
 };

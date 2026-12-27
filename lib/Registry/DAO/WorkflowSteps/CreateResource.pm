@@ -61,7 +61,7 @@ class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowS
         return { stay => 1, errors => ['Choose an existing resource, create one, or cover a class'] }
             unless $f{resource_mode} eq 'create';
 
-        my $name   = $f{resource_name} =~ s/\A\s+|\s+\z//gr;
+        my $name   = trim( $f{resource_name} );
         my $finite = $f{resource_kind} eq 'finite';
 
         my @errors;

@@ -603,11 +603,17 @@ class Registry :isa(Mojolicious) {
         # itself limits the parts of a multipart form, which is how a file comes.
         #
         # Mojolicious reads a body that calls itself a stream of events while it
-        # arrives, before any hook, event by event. No page takes one, so such a
-        # body loses its type before it is read, and is then a text like any other.
+        # arrives, before any hook, event by event, also in a part of a form. No
+        # page takes one, so it loses its type and is read as a text like any other.
         $self->hook(
             after_build_tx => sub ( $tx, $app ) {
-                $tx->req->content->on( body => sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse } );
+                my $read_as_text = sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse };
+                my $content      = $tx->req->content;
+                $content->on( body    => $read_as_text );
+                $content->on( upgrade => sub ( $, $multipart ) {
+                    # A part may call itself one too, and no form of ours has parts within parts.
+                    $multipart->on( part => sub ( $, $part ) { $part->auto_upgrade(0)->on( body => $read_as_text ) } );
+                } );
             }
         );
         # Registered before every other around_dispatch hook, so it runs first.

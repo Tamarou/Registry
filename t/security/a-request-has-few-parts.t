@@ -56,6 +56,14 @@ subtest 'events are not read from a request' => sub {
         my ( undef, $events ) = sent( $path, 'text/event-stream', $body );
         # Reading them took over a second for each million.
         cmp_ok $events, '<', $plain + 0.5, "$path: it costs what any text of its size does";
+
+        my sub form ($type) { return "--b\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Type: $type\r\n\r\n$body\r\n--b--\r\n" }
+        ( undef, $plain )  = sent( $path, 'multipart/form-data; boundary=b', form('text/plain') );
+        ( undef, $events ) = sent( $path, 'multipart/form-data; boundary=b', form('text/event-stream') );
+        cmp_ok $events, '<', $plain + 0.5, '... and so in a part of a form';
+        my $nested = "--c\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" . form('text/event-stream') . "\r\n--c--\r\n";
+        ( undef, $events ) = sent( $path, 'multipart/form-data; boundary=c', $nested );
+        cmp_ok $events, '<', $plain + 0.5, '... and in a part of a part';
     }
 };
 

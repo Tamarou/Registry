@@ -161,12 +161,13 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # keys such as UUIDs or slugs, because any sub-hash whose keys are all
     # non-negative integers is unconditionally converted to an arrayref.
     #
-    # A name of more than ten levels stays one flat name. No form of ours has one,
-    # and each level is a hash: a name of a few megabytes, which anyone may send,
-    # would fill the memory.
+    # A name of more than ten levels stays one flat name, and one of over 1,000
+    # characters is left out: no form of ours has either. Each level is a hash, so
+    # a name of a few megabytes, which anyone may send, would fill the memory, and
+    # a page cannot be shown with a field of such a name.
     method expand_form_params ($form_data) {
         my %out;
-        for my $key ( sort keys %$form_data ) {
+        for my $key ( sort grep { length $_ <= 1_000 } keys %$form_data ) {
             my $val = $form_data->{$key};
             if ( my ($head, $brackets) = $key =~ /\A([^\[]+)((?:\[[^\]]*\]){1,10})\z/ ) {
                 my @path = ( $head, $brackets =~ /\[([^\]]*)\]/g );

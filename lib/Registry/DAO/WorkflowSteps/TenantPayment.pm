@@ -211,7 +211,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my $raw = Registry::DAO::PlatformSetting->get( $db, $key );
         return $default unless defined $raw && $raw =~ /\S/;
 
-        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
+        my $v = trim($raw);
         return $v + 0 if $v =~ /\A[0-9]+\z/;
 
         warn "TenantPayment: $key is '$raw', which is not a number of tenants; using $default\n";
