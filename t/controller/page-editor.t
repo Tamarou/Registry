@@ -165,7 +165,7 @@ subtest 'a page is opened with its text and its help' => sub {
     open_page( $mine, $FRONT );
     is_deeply headings(), [ 'Words we fill in', 'Ready-made parts (platform web components)', 'Your places and kinds of program' ], 'that of the front page';
     my $help = words_of( at( $mine, '.page-help' ) );
-    like $help, qr/You can add a line: location (?:old-hall|"The Annexe ") Shows only the programs at this place\./, 'each line to add stands apart';
+    like $help, qr/You can add a line: location (?:old-hall|"The Annexe ") Shows only the programs at this place\. Your other places are listed below\. program-type/, 'each line to add stands apart';
     unlike $help, qr/``` program-list location/, 'and not in the block that is copied';
     my $records = $mine->tx->res->dom->find('[data-records] li')->map('all_text')->to_array;
     is_deeply [ grep {/Hall|Annexe|Evening/} @$records ], [ 'Type "The Annexe " for Annexe', 'Type old-hall for Old <Hall>', 'Type evening-clay for Evening Clay' ],
@@ -211,6 +211,44 @@ subtest 'a page is opened with its text and its help' => sub {
     $in{clayhouse}->query(q{UPDATE workflows SET slug = 'location-management' WHERE slug = 'gone'});
 };
 
+subtest 'the ways on from a page' => sub {
+    start_again(1);
+    my $links = sub { return [ map { [ $_->text, $_->{href} ] } $mine->tx->res->dom->find('form[data-page-form] ~ .item-meta-row a')->each ] };
+    my $both  = [ [ 'History', '/page-editor?page=tenant-storefront%2Fprogram-listing&view=history' ], [ 'All pages', '/page-editor' ] ];
+    my $form  = open_page( $mine, $FRONT );
+    is_deeply $links->(), $both, 'the history and the list, below the box';
+    send_form( $mine, $form, source => "# $MARK\n" );
+    is_deeply $links->(), $both, 'after a mistake too';
+};
+
+subtest 'why nobody can open a page' => sub {
+    my $why  = 'Nobody can open this page now, because your plan does not include it.';
+    my $said = sub { return words_of( at( $mine, 'form[data-page-form]' ) ) };
+    my $kept = sub { return scalar( () = words_of( at( $mine, '[data-page-editor]' ) ) =~ /Your text is kept\./g ) };
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
+    for my $is_own ( 1, 0 ) {
+        start_again($is_own);
+        my $form = open_page( $mine, $DETAILS );
+        like $said->(), qr/\Q$why\E\z/, 'it is said beside Save';
+        is $kept->(), 0, 'the original text is not called theirs';
+        $in{clayhouse}->insert( 'theme_pages', { page => $DETAILS, source => details('ours'), base_version => 1, saved_by => $second->id } );
+        open_page( $mine, $DETAILS );
+        like $said->(), qr/\Q$why\E Your text is kept\.\z/, 'one of their own is kept';
+        is $kept->(), 1, 'which is said once';
+    }
+    set_own(1);
+    my $form = open_page( $mine, $DETAILS );
+    send_form( $mine, $form, source => "# $MARK\n" );
+    is $kept->(), 0, 'a text that is refused is not said to be kept';
+    send_form( $mine, $form, source => details('again') );
+    is $kept->(), 1, 'one that is saved is, once';
+    $in{clayhouse}->insert( 'theme_pages', { page => $DETAILS, source => "# $MARK\n", base_version => 1, saved_by => $second->id } );
+    open_page( $mine, $DETAILS );
+    like said($mine), qr/\AThis page has a problem\. \Q$why\E Line/, 'with a problem too';
+    is $kept->(), 1, 'and it is kept, once';
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
+};
+
 subtest 'a save is shown at the next request' => sub {
     start_again(1);
     my $form = open_page( $mine, $FRONT );
@@ -240,7 +278,7 @@ subtest 'a save is shown at the next request' => sub {
 
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
     send_form( $mine, $form, source => details('nobody sees') );
-    is said( $mine, 'status' ), 'Saved. Nobody can open this page now, because it is switched off. Go on with this page', 'of a page that nobody can open, that is said';
+    is said( $mine, 'status' ), 'Saved. Nobody can open this page now, because your plan does not include it. Your text is kept. Go on with this page', 'of a page that nobody can open, that is said';
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
 };
 

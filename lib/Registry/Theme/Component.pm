@@ -6,7 +6,7 @@ use Object::Pad;
 class Registry::Theme::Component {
     use Carp qw(croak);
 
-    # Its name in a page, and a sentence for the editor's list.
+    # Its name in a page, and a sentence that the page editor shows an admin beside the text box: what people see here.
     method name     { croak ref($self) . ' has no name' }
     method describe { croak ref($self) . ' does not describe itself' }
 

@@ -455,7 +455,7 @@ versions. A tenant is always in one of two states:
 
 | | Registry's theme | Its own theme |
 |---|---|---|
-| **What it is** | a version it picked | a copy it made of one version, now its own |
+| **What it is** | a version it picked | that version, with the tenant's own pages in place of those it changed |
 | **Editing pages** | not without making its own theme | any page |
 | **New versions** | asked if it wants to upgrade | not offered. It can see what a new version changed and do the same itself |
 | **Who keeps the pages working** | Registry | the tenant |
@@ -465,13 +465,15 @@ When a newer one is released its admin is asked, with what changed and a preview
 of their site on it: **Upgrade** or **Not now**. Nothing changes until they
 answer. One button goes back.
 
-**Its own theme.** The first edit to a page asks: "Make this site your own? You
-can change every page. Registry will no longer upgrade it for you." Yes copies
-the version's page sources into the tenant's schema. They are Markdown, so they
-are safe to store. An admin can go back to Registry's theme at any time by
-picking a version; their own theme is kept.
+**Its own theme.** The first save of a page asks. As built, the question is a box to
+tick: "Use my own pages. Later improvements to the original pages will not change
+them. Everything else still updates, and you can go back at any time." Yes stores the
+page that was changed and sets `is_own`. **It copies nothing else:** a page that was
+not changed is shown from the version the tenant is on, and that version is never
+taken out. An admin can show Registry's pages again at any time with one button. Their
+own are kept, and one button brings them back.
 
-- **Components and layouts come from the version it was copied from,** pinned.
+- **Components and layouts come from the version it was made from,** pinned.
   They are Registry's code and layouts are Perl, so a tenant cannot store them.
   It places and styles them. Writing components of its own comes later, in the
   sandboxed frame.
@@ -503,14 +505,16 @@ on purpose and seldom. It is not every deploy.
 - Only admins are asked.
 
 The version is recorded, and components are built inside a versioned bundle,
-from step 3. Making a theme and upgrading come with the editor. All of it is in
-place before the first tenant goes live.
+from step 3. Own pages come with the editor. Upgrading comes with version 2,
+because until then there is nothing to upgrade to.
 
 ## Editing
 
-The page editor is a workflow for a tenant's admins, `template-editor`. (The
-Template Editor of that slug, which edited `.ep` templates for the platform's
-operator, was removed on 2026-12-26.)
+The page editor is a workflow for a tenant's admins, `page-editor`. (Another one,
+`template-editor`, edited `.ep` templates for the platform's operator. It was
+removed on 2026-12-26.) How an admin uses it is in
+[Editing your pages](../../guides/editing-pages.md). All of this is built but the
+preview.
 
 - **List:** every page the tenant owns, by the name people see, marked as
   shipped, edited, or needing attention.
@@ -526,11 +530,11 @@ operator, was removed on 2026-12-26.)
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
 - **History:** see any earlier version and restore it. Restoring adds a version.
-- **Start this page again:** puts back the page as it came with the theme. The
-  history stays.
+- **Go back to the original page:** puts back the page as it came with the theme.
+  The history stays.
 
 **If a fix that must reach everyone makes a tenant's own page unable to work,**
-people see that page from the version its theme was copied from, and the admin is
+people see that page from the version its theme was made from, and the admin is
 told on their home page and in the editor what to add. A page that cannot work is
 never shown.
 
@@ -702,21 +706,20 @@ too, because its steps now have pages. Its answers page is off limits, as above.
    [pages.md](../../architecture/pages.md).
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront. Done. A tenant's own pages are
-   [stored and shown](../../architecture/pages.md#a-tenants-own-page), but nothing
-   saves one yet.
-4. **The editor,** opened to tenant admins for converted pages. To settle in it:
-   - A browser may reach `Registry::DAO::ThemePage->save` only once reading a page
-     has a time limit. A limit has to stop a running C library, so reading needs a
-     process of its own.
-   - The pages that a process keeps once read need a limit by size too. A valid page
-     of 100 KB of dense emphasis took 33 MB, and 500 are kept.
-   - `save` does not notice that someone else saved in between. The editor has to
-     refuse such a save.
-   - An option cannot name a record whose slug has a dot or an apostrophe, and a
-     location's slug may have one (C5 and D4 of the
-     [assessment](../../assessments/page-rendering.md)).
-   - A page with a `#` heading and an empty program list without a heading has two
-     `h1`.
+   [stored and shown](../../architecture/pages.md#a-tenants-own-page).
+4. **The editor,** for converted pages. It is built, and the platform's admin has it.
+   **Next come the preview and, with it, the tenants:** until there is a preview, a
+   save is public before its author has seen it. What was settled:
+   - A text from a browser is read in a process of its own, within a time limit,
+     before anything else reads it: see
+     [Reading a text from a browser](../../architecture/pages.md#reading-a-text-from-a-browser).
+   - A process keeps the pages it has read by their length, 500,000 characters in all,
+     and not by their number.
+   - A save is refused when somebody else saved in between, and both texts are shown.
+   - An option can name a record whose short name has a dot or an apostrophe (C5 and
+     D4 of the [assessment](../../assessments/page-rendering.md)).
+   - A page with a `#` heading and an empty program list has one `h1`.
+   - A tenant can save 60 times an hour.
 5. **Photos.**
 6. **A tenant's own styles.** After photos, because a stylesheet may use them.
 7. **Workflows tenants build:** kinds, starter pages, who it is for, answers.

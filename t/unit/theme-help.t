@@ -253,6 +253,7 @@ subtest 'a field shows the line of the shipped page' => sub {
 };
 
 # The lines that program-list can have for a tenant with these records, by option.
+my sub option_note ($records) { return ( grep {defined} map { $_->{note} } by_name( help( $NEWEST, $STOREFRONT, $records )->{components} )->{'program-list'}{options}->@* )[0] }
 my sub lines_for ($records) { return { map { $_->{name} => $_->{example} } by_name( help( $NEWEST, $STOREFRONT, $records )->{components} )->{'program-list'}{options}->@* } }
 
 # The option of this name as its page reads the line, or undef.
@@ -272,6 +273,14 @@ subtest 'examples name what the tenant has' => sub {
     is_deeply lines_for( { location => [ { name => 'A', slug => 'a' } ], 'program-type' => [ { name => 'B', slug => 'b' } ] } ),
         { location => 'location a', 'program-type' => 'program-type b' }, 'both';
     is_deeply lines_for($_), { location => undef, 'program-type' => undef }, 'neither' for {}, { location => [], 'program-type' => [] };
+
+    # The example names one place, whichever comes first, so the others are pointed to when a page can name any.
+    my $note_with = sub (@slugs) { return option_note( { location => [ map { { name => 'A', slug => $_ } } @slugs ] } ) };
+    is $note_with->(qw( a b )), 'Your other places are listed below.', 'with two places';
+    is $note_with->('a'), undef, 'with one';
+    is $note_with->(), undef, 'with none';
+    is $note_with->( 'a', "b\nc", 'x' x 201 ), undef, 'and with others that no page can name';
+    is option_note( { 'program-type' => [ map { { name => $_, slug => $_ } } qw( a b ) ] } ), undef, 'nothing is said of places for kinds of program';
     for my $kind (qw(location program-type)) {
         for my $slug ( q{st._mary's_hall}, 'the big hall' ) {
             is option_in( lines_for( { $kind => [ { name => 'A name', slug => $slug } ] } )->{$kind}, $kind ), $slug, "$kind $slug is read as that one";

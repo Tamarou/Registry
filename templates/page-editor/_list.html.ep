@@ -36,7 +36,7 @@
             % }
         % }
         % if ( !$is_open ) {
-        <p class="item-meta">Nobody can open this page now, because it is switched off.</p>
+        <p class="item-meta"><%= include 'page-editor/_closed', kept => $state ne 'shipped' %></p>
         % }
         <p class="item-meta item-meta-row">
             <a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>" aria-label="Edit: <%= $page->{title} %>">Edit</a>

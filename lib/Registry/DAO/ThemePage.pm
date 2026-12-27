@@ -292,10 +292,10 @@ class Registry::DAO::ThemePage {
         return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
-    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at }: a list needs no text, and
-    # fifty of them may hold five million characters.
-    sub saves ( $class, $db, $page, $most ) {
-        return raw($db)->query( "SELECT id, saved_by, saved_at FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->to_array;
+    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original }: whether it
+    # has the text $original. A list needs no text, and fifty of them may hold five million characters.
+    sub saves ( $class, $db, $page, $most, $original ) {
+        return raw($db)->query( "SELECT id, saved_by, saved_at, source = ? AS is_original FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $original, $page, $most )->hashes->to_array;
     }
 }
 

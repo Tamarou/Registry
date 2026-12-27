@@ -5,9 +5,13 @@
 % my $here  = $page && url_for('/page-editor')->query( page => $name );
 % my $newer = $screen->{newer};
 % my $is_open = $page && may_start_workflow( $page->{workflow} );
-% my $closed  = 'Nobody can open this page now, because it is switched off.';
 %# Only the page's state says what is wrong with a page that was saved before. Nothing is asked of one that was just sent.
 % my $told   = $screen->{is_opened} && $screen->{is_own} ? page_state($name) : {};
+%# Why nobody can open the page. A text of their own is kept, which is said beside Save when the page is opened, and of a save that was just made.
+% my $has_own = $screen->{kept} || ( $told->{state} // 'shipped' ) ne 'shipped';
+% my $closed  = begin
+%= include 'page-editor/_closed', kept => shift
+% end
 % my $errors = $screen->{errors} // $told->{errors} // [];
 % if ( defined $screen->{failed} ) {
     % app->log->error("The page $name was not saved: $screen->{failed}");
@@ -27,7 +31,7 @@
 </div>
 % } elsif (@$errors) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
-    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? "$told->{visitors_see}." : $closed ) : 'Nothing is saved.' %></p>
+    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? "$told->{visitors_see}." : $closed->(0) ) : 'Nothing is saved.' %></p>
     %= include 'page-editor/_errors', errors => $errors
 </div>
 % } elsif ( my $done = $screen->{done} ) {
@@ -35,11 +39,11 @@
     % if ( $done eq 'nothing' ) {
     <p>Nothing was changed.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>Your text is saved, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : " $closed" %> To show yours, tick the box and save again.</p>
+    <p>Your text is saved, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->(0) %> To show yours, tick the box and save again.</p>
     % } elsif ( $done eq 'shown' ) {
     <p>This page was not changed. Your own pages are shown from now on.</p>
     % } else {
-    <p>Saved.<%= $is_open ? ' Everyone sees this now.' : " $closed" %></p>
+    <p>Saved.<%= $is_open ? ' Everyone sees this now.' : ' ' . $closed->(1) %></p>
     % }
     <p class="item-meta-row">
         % if ($is_open) {
@@ -63,7 +67,7 @@
 <p><a href="/page-editor">All pages</a></p>
 % } else {
 <div class="page-editing">
-    <div>
+    <div class="stack">
         %# A browser that goes Back to a page it no longer has asks for it again, and puts what was typed into the new
         %# form when that looks like the old one. It must not stand beside the id of a revision that its writer never
         %# saw, or a save would replace that unseen. So the form is another one after each save: Chromium goes by the
@@ -81,7 +85,7 @@
                 % if ($newer) {
                 <a href="<%= $here %>">Keep the saved one</a>
                 % }
-                <span class="form-help"><%= $is_open ? 'Everyone sees this at once.' : $closed %></span>
+                <span class="form-help"><%= $is_open ? 'Everyone sees this at once.' : $closed->($has_own) %></span>
             </div>
         </form>
         % if ($newer) {
@@ -91,6 +95,10 @@
 <%= $newer->{text} %></pre>
         </section>
         % }
+        <p class="item-meta-row">
+            <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">History</a>
+            <a href="/page-editor">All pages</a>
+        </p>
     </div>
     <details class="page-help">
         <summary>What this page may use</summary>
@@ -106,7 +114,7 @@
                 <p>You can add a line:</p>
                 <ul class="page-help-lines">
                     % for my $option (@options) {
-                    <li><code><%= $option->{example} // $option->{name} %></code> <%= $option->{describe} %><%= defined $option->{example} ? '' : ' You have none to name yet.' %></li>
+                    <li><code><%= $option->{example} // $option->{name} %></code> <%= $option->{describe} %><%= defined $option->{example} ? '' : ' You have none to name yet.' %><% if ( $option->{note} ) { %> <%= $option->{note} %><% } %></li>
                     % }
                 </ul>
                 % }
