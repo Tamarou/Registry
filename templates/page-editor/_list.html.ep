@@ -1,6 +1,5 @@
 %# ABOUTME: The page editor's list: each page by the name people use, what state it is in, and links to edit it and to see it.
 %# ABOUTME: The step gives the pages (screen), and page_state says the rest. Text that a tenant typed is escaped here.
-% require DateTime::Format::Pg;
 <div class="item-list">
 % for my $page ( $screen->{pages}->@* ) {
     % my $told  = page_state( $page->{page} );
@@ -19,8 +18,7 @@
         <p class="item-meta">Changed just now</p>
         % } elsif ( $state eq 'own' ) {
             % my $saved = $page->{saved};
-            % my $at    = DateTime::Format::Pg->parse_timestamptz( $saved->{at} )->set_time_zone('UTC');
-        <p class="item-meta">Changed by <%= $saved->{by} // 'someone who has left' %>, <time datetime="<%= $at->strftime('%Y-%m-%dT%H:%M:%SZ') %>"><%= $at->strftime('%B %d, %Y at %I:%M %p UTC') %></time></p>
+        <p class="item-meta">Changed by <%= $saved->{by} // 'someone who has left' %>, <time datetime="<%= $saved->{at}{iso} %>"><%= $saved->{at}{words} %></time></p>
         % } else {
             % my $error = $told->{errors}[0];
         <p class="item-meta error"><strong>Has a problem</strong></p>

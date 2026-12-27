@@ -269,9 +269,23 @@ my sub _from_photo (@open) {
     return @linked;
 }
 
+# too_long($source) -> the error that this text is longer than a page may be, or undef. A line end counts once, however
+# it is written. It takes no longer for a longer text, so ask it before anything else is done with one from a browser.
+sub too_long ( $class, $source ) {
+    my $length = length $source;
+    return undef if $length <= $MAX_LENGTH;
+    if ( $length <= 2 * $MAX_LENGTH + 1 ) {
+        $length -= () = $source =~ /\r\n/g;
+        $length-- if $source =~ /\A\x{feff}/;
+        return undef if $length <= $MAX_LENGTH;
+    }
+    return { line => 1, code => 'too_long', message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.' };
+}
+
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
 sub parse ( $class, $source ) {
     croak q{parse needs the page's source as a string} if !defined $source || ref $source;
+    my $too_long = $class->too_long($source);
 
     # Read these as CommonMark does, so that its lines and columns fit ours.
     $source =~ s/\A\x{feff}//;
@@ -287,8 +301,7 @@ sub parse ( $class, $source ) {
         $mistakes->add( { line => $line, code => $code, message => $message } );
         return Registry::PageFormat::Document->new( tree => { type => 'document', line => 1, children => [] }, mistakes => $mistakes );
     };
-    return $unread->( 1, 'too_long', 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.' )
-        if length $source > $MAX_LENGTH;
+    return $unread->( @$too_long{qw(line code message)} ) if $too_long;
 
     my @lines = split /\n/, $source;
     my $deep  = first { _is_deep( $lines[$_] ) } keys @lines;

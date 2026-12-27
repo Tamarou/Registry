@@ -19,10 +19,12 @@ use Test::Registry::OperatorRight qw(grant_in_schema);
 use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
+use Registry::DAO::ThemePage;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::PageReader;
 use Registry::Theme;
 
 my $test_db = Test::Registry::DB->new;
@@ -179,28 +181,54 @@ subtest 'who may post to it' => sub {
 
 subtest 'a link changes nothing' => sub {
     my $before = stored();
-    my %field  = ( page => 'tenant-storefront/program-listing', opened => $PLANTED, source => $PLANTED, make_own => 1, revision => $PLANTED );
+    my $page   = 'tenant-storefront/program-listing';
+
+    # For each word that does something, a form that does it: there would be nothing to see if the step refused it.
+    my $text = "# $PLANTED\n\n``` program-list\n```\n";
+    my %does = ( save => { page => $page, source => $text, make_own => 1 } );
     for (@LET_IN) {
         my ( $who, $t, $host, $schema ) = @$_;
+        my $newest = Registry::DAO::ThemePage->current( $dao->connect_schema($schema)->db, $page, 1 )->id;
+
+        # What a link began, and nobody waits for, has ended once a later reading for the same tenant has.
+        my $is_unchanged = sub ($what) {
+            Registry::PageReader->read_p( [ { version => 1, name => $page, source => $text } ], { tenant => $schema } )->wait;
+            is_deeply stored(), $before, "$what: no page and no setting has changed";
+        };
         for my $do (@DO) {
-            my $link = Mojo::URL->new('/page-editor')->query( do => $do, %field );
+            my %field = ( page => $page, source => $PLANTED, make_own => 1, revision => $newest, opened => $newest, ( $does{$do} // {} )->%* );
+            my $link  = Mojo::URL->new('/page-editor')->query( do => $do, %field );
             for my $verb (qw( get_ok head_ok )) {
                 my $had = runs($schema)->@*;
                 $t->reset_session;
                 $t->$verb( $link => { Host => $host } )->status_is( 200, "$who, $do, $verb: in a session without a run" );
                 is scalar runs($schema)->@*, $had + 1, 'which starts one';
+                $is_unchanged->("$who, $do, $verb");
 
                 $t->$verb( $link => { Host => $host } )->status_is( 200, 'and in one that has it' );
                 my ($run) = runs($schema)->@*;
                 $t->$verb( Mojo::URL->new("/page-editor/$run->{id}/pages")->query( do => $do, %field ) => { Host => $host } )->status_is( 200, 'and at its address' );
                 is scalar runs($schema)->@*, $had + 1, 'which start none';
+                $is_unchanged->("$who, $do, $verb, with a run");
             }
         }
         my %kept = map { $_ => 1 } map { keys( ( $_->{data} // {} )->%* ) } runs($schema)->@*;
-        is_deeply [ grep { $kept{$_} } 'do', keys %field ], [], "$who: no run has a field of the address";
+        is_deeply [ grep { $kept{$_} } qw( do page opened source make_own revision ) ], [], "$who: no run has a field of the address";
         is_deeply [ grep {/xyzzy/} map { encode_json( $_->{data} // {} ) } runs($schema)->@* ], [], 'nor anything that stood there';
     }
-    is_deeply stored(), $before, 'no page and no setting has changed';
+
+    # Each of those forms does it, when it is sent.
+    for my $do ( sort keys %does ) {
+        my ( $who, $t, $host, $schema ) = $LET_IN[0]->@*;
+        my $sdb    = $dao->connect_schema($schema)->db;
+        my $newest = Registry::DAO::ThemePage->current( $sdb, $page, 1 )->id;
+        my ($run)  = runs($schema)->@*;
+        $t->get_ok( '/page-editor' => { Host => $host } );
+        $t->post_ok( "/page-editor/$run->{id}/pages" => { Host => $host } => form => { do => $do, opened => $newest, $does{$do}->%* } )->status_is(200);
+        isnt encode_json( stored() ), encode_json($before), "$do, by a form, changes something";
+        $sdb->query( 'DELETE FROM theme_pages WHERE source = ?', $text );
+        is_deeply stored(), $before, 'which is taken back';
+    }
 };
 
 subtest 'a post to its address starts nothing' => sub {

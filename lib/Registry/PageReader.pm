@@ -11,6 +11,7 @@ use Mojo::IOLoop::Subprocess;
 use Mojo::Promise;
 use POSIX       qw(SIGVTALRM);
 use Time::HiRes qw(ITIMER_VIRTUAL setitimer);
+use Registry::PageFormat;
 use Registry::Theme;
 
 # How many seconds one text may take: of the processor, and by the clock.
@@ -45,12 +46,14 @@ my sub texts_of ( $texts, %where ) {
         }
         my $theme = Registry::Theme->version( $text->{version}, %where );
         croak "Version $text->{version} of the theme has no page called $text->{name}" if !$theme->contract( $text->{name} );
-        { theme => $theme, name => $text->{name}, source => __PACKAGE__->with_lf( $text->{source} ) };
+        my $too_long = Registry::PageFormat->too_long( $text->{source} );
+        { theme => $theme, name => $text->{name}, too_long => $too_long, source => $too_long ? undef : __PACKAGE__->with_lf( $text->{source} ) };
     } @$texts;
 }
 
-# A promise of the errors of one text, read in a process of its own.
+# A promise of the errors of one text, read in a process of its own. One that is too long needs none.
 my sub errors_p ($text) {
+    return Mojo::Promise->resolve( [ $text->{too_long} ] ) if $text->{too_long};
     my ( $theme, $name, $source ) = @$text{qw(theme name source)};
     my $promise = Mojo::Promise->new;
     my $process = Mojo::IOLoop::Subprocess->new;

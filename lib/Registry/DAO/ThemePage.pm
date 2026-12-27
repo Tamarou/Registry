@@ -10,6 +10,7 @@ class Registry::DAO::ThemePage {
     use Registry::DAO::ProgramType;
     use Registry::DAO::Tenant;
     use Registry::DAO::ThemeSettings;
+    use Registry::PageFormat;
     use Registry::PageFormat::Kinds qw($HIDDEN cut wrong_word);
     use Registry::PageFormat::Mistakes;
     use Registry::PageFormat::Nearest;
@@ -119,6 +120,9 @@ class Registry::DAO::ThemePage {
         return "$problem $say Copy it from here, because " . ( @slugs == 1 ? 'it' : 'one of them' ) . ' holds a character that cannot be seen.';
     }
 
+    # The records of this kind (record_kinds of Registry::Theme) that the tenant has, in the order of their names.
+    sub records ( $class, $db, $kind ) { return $RECORDS{$kind}{list}->( raw($db) ) }
+
     # missing_records( $db, $page ) -> \@errors: one for each option of the page's components that names a record this
     # tenant does not have, with the line of the option. $page is what Registry::Theme's read_source gives, or page_for,
     # and has no other mistake. The page of today may name what is gone tomorrow, so it can be asked again.
@@ -150,11 +154,13 @@ class Registry::DAO::ThemePage {
     my sub error_unread ( $theme, $name, $text ) {
         return { line => 1, code => 'unknown_page', message => 'There is no page called `' . cut($name) . '` in this version of the theme.' }
             if !$theme->contract($name);
+        my $too_long = Registry::PageFormat->too_long($text);
+        return $too_long if $too_long;
         return undef if $text !~ $NOT_KEPT;
         return { line => 1 + substr( $text, 0, $-[0] ) =~ tr/\n//, code => 'unreadable', message => 'There is a character in this line that cannot be stored: delete the line and type it again.' };
     }
 
-    # A copy of what the caller of save_p gave, with one kind of line end, or death for a fault of the caller.
+    # A copy of what the caller of save_p gave, with one kind of line end unless it is too long for a page, or death for a fault of the caller.
     my sub page_to_save ($data) {
         my %page = %$data;
         for my $key (@GIVEN) {
@@ -165,7 +171,7 @@ class Registry::DAO::ThemePage {
         my ($unknown) = grep { !$is_known{$_} } sort keys %page;
         croak "a page to save has no $unknown"       if defined $unknown;
         croak 'saved_by must be the uuid of a user' if $page{saved_by} !~ $UUID;
-        $page{source} = Registry::PageReader->with_lf( $page{source} );
+        $page{source} = Registry::PageReader->with_lf( $page{source} ) if !Registry::PageFormat->too_long( $page{source} );
         return \%page;
     }
 
