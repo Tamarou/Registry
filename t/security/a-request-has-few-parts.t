@@ -48,6 +48,17 @@ subtest 'a great many small parts are refused at once' => sub {
     }
 };
 
+subtest 'events are not read from a request' => sub {
+    # Mojolicious reads a body of this type event by event, before any of our code. Nothing here takes events.
+    my $body = "a\n\n" x 1_000_000;
+    for my $path (qw( /health /auth/login )) {
+        my ( undef, $plain )  = sent( $path, 'text/plain',        $body );
+        my ( undef, $events ) = sent( $path, 'text/event-stream', $body );
+        # Reading them took over a second for each million.
+        cmp_ok $events, '<', $plain + 0.5, "$path: it costs what any text of its size does";
+    }
+};
+
 subtest 'the limit is where it says' => sub {
     my ($at)   = sent( '/auth/magic/request', $FORM, join '&', 'email=nobody@example.test', ('a=b') x $MOST );
     my ($over) = sent( '/auth/magic/request', $FORM, join '&', 'email=nobody@example.test', ('a=b') x ( $MOST + 1 ) );

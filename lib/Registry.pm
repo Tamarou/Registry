@@ -602,6 +602,14 @@ class Registry :isa(Mojolicious) {
         # does not count: it arrives with its separators encoded. Mojolicious
         # itself limits the parts of a multipart form, which is how a file comes.
         #
+        # Mojolicious reads a body that calls itself a stream of events while it
+        # arrives, before any hook, event by event. No page takes one, so such a
+        # body loses its type before it is read, and is then a text like any other.
+        $self->hook(
+            after_build_tx => sub ( $tx, $app ) {
+                $tx->req->content->on( body => sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse } );
+            }
+        );
         # Registered before every other around_dispatch hook, so it runs first.
         my $MOST_PARTS = 10_000;
         $self->hook(

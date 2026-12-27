@@ -4,7 +4,25 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use experimental qw(defer);
 use Test::More import => [qw(done_testing is_deeply subtest)];
-defer { done_testing };
+defer { subtest 'a name nested deeper than any form of ours stays one name' => sub {
+    my $ten    = 'a' . '[b]' x 10;
+    my $eleven = "${ten}[b]";
+    my $result = $step->expand_form_params( { $ten => 1, $eleven => 2 } );
+    is $result->{$eleven}, 2, 'eleven levels are not taken apart';
+    my $at = $result->{a};
+    $at = $at->{b} for 1 .. 10;
+    is $at, 1, 'ten are';
+
+    # Anyone may send this: taking it apart needs a hash for each level, which takes hundreds of megabytes.
+    my $deep     = 'a' . '[]' x 300_000;
+    my ($before) = times;
+    $result = $step->expand_form_params( { $deep => 1 } );
+    my ($after) = times;
+    cmp_ok $after - $before, '<', 0.1, 'very many levels take no time';
+    ok exists $result->{$deep} && keys %$result == 1, 'and make no hashes';
+};
+
+done_testing };
 
 use Registry::DAO::WorkflowStep;
 

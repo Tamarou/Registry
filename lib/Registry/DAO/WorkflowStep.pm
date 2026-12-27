@@ -160,11 +160,15 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # IMPORTANT: a form field that must remain a MAP (hash) must use non-numeric
     # keys such as UUIDs or slugs, because any sub-hash whose keys are all
     # non-negative integers is unconditionally converted to an arrayref.
+    #
+    # A name of more than ten levels stays one flat name. No form of ours has one,
+    # and each level is a hash: a name of a few megabytes, which anyone may send,
+    # would fill the memory.
     method expand_form_params ($form_data) {
         my %out;
         for my $key ( sort keys %$form_data ) {
             my $val = $form_data->{$key};
-            if ( my ($head, $brackets) = $key =~ /\A([^\[]+)((?:\[[^\]]*\])+)\z/ ) {
+            if ( my ($head, $brackets) = $key =~ /\A([^\[]+)((?:\[[^\]]*\]){1,10})\z/ ) {
                 my @path = ( $head, $brackets =~ /\[([^\]]*)\]/g );
                 my $ref = \%out;
                 while ( @path > 1 ) {
