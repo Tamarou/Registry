@@ -3,9 +3,9 @@
 
 # Assessment minute: the page editor plan
 
-**Recommendation:** open. Round 2 is answered; round 3 follows.
+**Recommendation: accept.** Three rounds. In round 3 all four participants accepted, nobody raised or held a blocking finding, and no residual was promoted.
 
-Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the session that wrote the plan, so not counted as independent. Participants: A (fit with the application), B (security, and the admin who uses it), both on a prototype. `paad` is not installed.
+Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the session that wrote the plan, so not counted as independent. Participants: A (fit with the application) and B (security, and the admin who uses it) from round 1, C fresh in round 2, D fresh in round 3. A, B and C worked on prototypes, D by reading. `paad` is not installed.
 
 ## Ledger
 
@@ -23,8 +23,8 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | B6 | 1 | blocking | the plan lets the operator in, and `roles` keeps them out | they stay out, as in every tenant's tools (task 5) | released, round 2 |
 | B7 | 1 | blocking | Review Focus 3 describes what does not happen | corrected | released, round 2 |
 | B8 | 1 | blocking | the preview is missing from what an admin sees, and saving is public at once | both are said | released, round 2 |
-| A17, C1 | 2 | blocking | a link on another site publishes a page: a GET that starts a run gives the first step what the address holds | the rule is mended for every workflow, before the editor (a pull request of its own); task 5 tests it | answered |
-| B18 | 2 | blocking | the list never says that a page's location is gone | `ThemePage` looks the records up (task 5) | answered |
+| A17, C1 | 2 | blocking | a link on another site publishes a page: a GET that starts a run gives the first step what the address holds | the rule is mended for every workflow, before the editor (a pull request of its own); task 5 tests it | released, round 3 |
+| B18 | 2 | blocking | the list never says that a page's location is gone | `ThemePage` looks the records up (task 5) | released, round 3 |
 
 ## Residuals, carried to the issues
 
@@ -61,6 +61,15 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | C5 | Tasks 4, 6 | An example such as `main-hall` passes the check and is refused by the save. List the tenant's own locations and program types, and use a real one. |
 | C9 | Task 5 | As A15. |
 | C10 | Task 5 | The migration moves holders of the version before, as earlier ones did. |
+| A25, B19 | Task 6 | The page that shows typed text again holds no form and no token, its layout included, and is not given to another site's request: a session that it began would sign the admin out. Test: it sets no cookie. |
+| A26, B24 | Task 5 | The test of links covers a session with a run, and HEAD. What must not change is `theme_pages` and `theme_settings`: a first visit does add a run. |
+| C11 | Task 6 | Someone else signed in in another tab: the run is no longer theirs, and Save answers 404 without the text. Answer as for a sign-in that ended. |
+| D1 | Task 5 | The platform may not hold Solo itself. The migration moves any holder. |
+| D3 | Task 5 | As A23. |
+| D6 | Tasks 2, 6 | As A20, C3. |
+| D9 | Tasks 4, 6 | Nothing gives a shipped page's text, which the editor opens and "Start this page again" puts back. |
+
+**These must be criteria, not notes,** because a promise of the plan rests on them (C, round 3): C2, A9, A19, C4, and A20 with C3.
 
 ## Said on the open questions
 
@@ -69,7 +78,8 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 
 ## Rounds
 
-| Round | Revision | A | B | C, fresh |
-|---|---|---|---|---|
-| 1 | `2eab88ad` | modify | modify | |
-| 2 | `819d3186` | modify | modify | modify |
+| Round | Revision | A | B | C | D |
+|---|---|---|---|---|---|
+| 1 | `2eab88ad` | modify | modify | | |
+| 2 | `819d3186` | modify | modify | modify | |
+| 3 | `1ff89ea1` | accept | accept | accept | accept |
