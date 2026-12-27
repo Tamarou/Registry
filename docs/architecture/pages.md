@@ -1610,6 +1610,7 @@ in. An option that the page leaves out is not there.
 | `number` | Which block of this name it is on the page: 1 for the first |
 | `count` | How many blocks of this name the page has |
 | `heading_level` | The level for its heading, one below the heading before it |
+| `has_title` | Whether the page shows a main heading: a `#` heading of its own, or the one its layout prints. A page has one `h1`, so a component may only write one when this is false |
 | `errors` | `{ $field => $text }` for a refused form. Empty when nothing was refused |
 | `typed` | `{ $field => $answer }` for a refused form. Undef when nothing was refused |
 
