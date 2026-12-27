@@ -398,7 +398,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             photo          => sub ($photo) { return ( $given->{photos} // {} )->{$photo} },
         } );
 
-        my $html = $is_full ? qq(<div class="landing-page">\n$written->{html}</div>\n) : "$written->{html}";
+        # The class tells the styles that an admin wrote what is in it.
+        my $class = $is_full ? 'landing-page' : 'page-content';
+        my $html  = qq(<div class="$class">\n$written->{html}</div>\n);
         $html .= '<script src="' . xml_escape( $c->static_url . $_ ) . qq(" defer></script>\n) for uniq @scripts;
         return (
             $html,

@@ -426,11 +426,11 @@ You see **Saved.** Now you can close the first tab.
 Do the same when you read **You are not signed in as an admin of this site, so
 nothing was saved.** or **Somebody else is signed in now, so nothing was saved.**
 
-### The page takes too long to read
-
 If you pressed another button, such as **Put this one back**, the page is called
 **Nothing was changed** and has no box. Sign in, go back to **Pages** and press the
 button again.
+
+### The page takes too long to read
 
 You see **This page takes too long to read.**
 

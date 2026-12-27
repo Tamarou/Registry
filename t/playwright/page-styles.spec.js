@@ -1,8 +1,9 @@
 // ABOUTME: How an own storefront's words look in a browser, on a phone and in a wide window: a column with room at its sides, headings that
 // ABOUTME: fall in size, an empty list of a normal height with one main heading, and nothing pasted that is wider than the window.
+// ABOUTME: And how words look around the form of a step's page, in its card.
 const { test, expect } = require('./fixtures/base');
 const { contrastFailures, horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, newTenant, seedTenant } = require('./journey_helpers');
+const { execSql, newTenant, seedTenant, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
@@ -163,5 +164,89 @@ test.describe('the look of an own storefront', () => {
         expect(await outside(page, 12), `${width}: nothing is wider than the window`).toEqual([]);
       });
     }
+  });
+});
+
+test.describe("the look of words on a step's page", () => {
+  const FORM = '``` form location "Continue"\ntext-input name "Name"\nselect time_zone @time_zones label="Time zone"\n```';
+  let storageState;
+
+  test.beforeAll(async ({ browser, testDB }) => {
+    tenant = await newTenant(browser, testDB);
+    tenant.testDB = testDB;
+    storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
+    execSql(testDB, tenant.slug, 'UPDATE theme_settings SET is_own = true');
+  });
+
+  // Opens the form of a new location, with this text, in a window of each size.
+  const eachWay = async (browser, source, check) => {
+    execSql(tenant.testDB, tenant.slug,
+      "INSERT INTO theme_pages (page, source, base_version, saved_by) VALUES ('location-management/location-details', ?, 1, ?)", source, tenant.adminId);
+    for (const viewport of WINDOWS) {
+      for (const colorScheme of ['light', 'dark']) {
+        const context = await browser.newContext({ storageState, viewport, colorScheme });
+        const page = await context.newPage();
+        await page.goto(`${tenant.base}/location-management`);
+        await page.getByRole('button', { name: 'Create New Location' }).click();
+        await expect(page).toHaveURL(/\/location-details$/);
+        await check(page, `${viewport.width}, ${colorScheme}`);
+        await context.close();
+      }
+    }
+  };
+
+  test('words around a form have room and stay in the card', { tag: ['@journey:location-management'] }, async ({ browser }) => {
+    const long = 'Longword'.repeat(20);
+    const source = [
+      `# ${long}`, 'Please fill in **every** line.', '## Before you start', `- the address\n- ${long}\n  - the keys`, '1. one\n2. two', `> Ask Ana.\n>\n> ${long}`,
+      '```\nMonday   3:30 to 5:00\n```', '---', '##### Good to know', `[${long}](/x) and \`${long}\``, FORM, 'Thanks for this.', '',
+    ].join('\n\n');
+    await eachWay(browser, source, async (page, how) => {
+      expect(await horizontalOverflow(page), `${how}: the page does not scroll sideways`).toBe(0);
+      const found = await page.locator('#workflow-content').evaluate((card) => {
+        const { paddingLeft, paddingRight } = getComputedStyle(card);
+        const edges = card.getBoundingClientRect();
+        const [left, right] = [edges.left + parseFloat(paddingLeft), edges.right - parseFloat(paddingRight)];
+        const blocks = [...card.querySelectorAll('form')].at(-1).parentElement.children;
+        const shown = [...blocks].filter((block) => block.tagName !== 'SCRIPT');
+        const wrong = [];
+        shown.forEach((block, i) => {
+          const box = block.getBoundingClientRect();
+          if (box.left < left - 1 || box.right > right + 1) wrong.push(`${block.tagName} is outside`);
+          if (i && box.top - shown[i - 1].getBoundingClientRect().bottom < 12) wrong.push(`${block.tagName} is close to what is above it`);
+        });
+        for (const list of card.querySelectorAll('ul, ol')) {
+          if (parseFloat(getComputedStyle(list).paddingLeft) < 24) wrong.push(`${list.tagName} has no room for its marks`);
+        }
+        const quote = getComputedStyle(card.querySelector('blockquote'));
+        if (!(parseFloat(quote.borderLeftWidth) > 0 && parseFloat(quote.paddingLeft) > 0)) wrong.push('the quote looks like text');
+        return { wrong, many: shown.length };
+      });
+      expect(found, how).toEqual({ wrong: [], many: 11 });
+      expect((await contrastFailures(page)).filter(({ el }) => /page-content/.test(el)), `${how}: the words stand out`).toEqual([]);
+
+      // No step's contract has a photo yet, so one is put in as Registry::PageHtml writes it.
+      const [width, room] = await page.locator('#workflow-content blockquote').evaluate(async (quote) => {
+        const wide = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="300"/>')}`;
+        quote.insertAdjacentHTML('afterend', `<p><img src="${wide}" alt="A kiln"></p>`);
+        const photo = quote.nextElementSibling.firstElementChild;
+        await photo.decode();
+        return [photo.getBoundingClientRect().width, photo.parentElement.getBoundingClientRect().width];
+      });
+      expect(width, `${how}: a photo is no wider than the words`).toBeLessThanOrEqual(room);
+    });
+  });
+
+  test('a form alone stands at the top of its card', { tag: ['@journey:location-management'] }, async ({ browser }) => {
+    await eachWay(browser, `# Place\n\n${FORM}\n`, async (page, how) => {
+      const [above, below] = await page.locator('#workflow-content').evaluate((card) => {
+        const [outer, form] = [card, [...card.querySelectorAll('form')].at(-1)].map((node) => node.getBoundingClientRect());
+        const { paddingTop, paddingBottom, borderTopWidth } = getComputedStyle(card);
+        const edge = parseFloat(borderTopWidth);
+        return [form.top - outer.top - edge - parseFloat(paddingTop), outer.bottom - form.bottom - edge - parseFloat(paddingBottom)].map(Math.round);
+      });
+      expect([above, below], `${how}: with no more room than the card's`).toEqual([0, 0]);
+      await expect(page.locator('#workflow-content label.required')).toHaveText(['Name', 'Time zone']);
+    });
   });
 });

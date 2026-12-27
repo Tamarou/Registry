@@ -416,7 +416,7 @@ subtest 'what a component is given' => sub {
     is $seen[1]{person}, 'Staff Person', 'or who is there';
     unlike $dom->at('head')->to_string, qr/HEAD/, 'or its head';
     is $dom->find('main script[src$="/js/components/nav-sheet.js"][defer]')->size, 1, 'its script is there once';
-    is $dom->at('main shows-all ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
+    is $dom->at('main .page-content:has(shows-all) ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
     %stash = ();
     use_theme($PROBE);
 };
