@@ -374,8 +374,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->redirect_to(
             $self->url_for(
                 'workflow_step',
-                run  => $run->id,
-                step => $next_step->slug,
+                workflow => $workflow->slug,    # at / the address names none
+                run      => $run->id,
+                step     => $next_step->slug,
             )
         );
     }
