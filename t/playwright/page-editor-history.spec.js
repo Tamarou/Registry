@@ -11,11 +11,12 @@ const FRONT = 'tenant-storefront/program-listing';
 const LIST = '``` program-list\n```\n';
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
-// The buttons of the editor that reach out of the window, or whose words reach out of the button.
-const tooWide = (page) => page.locator('[data-page-editor] :is(button, .btn)').evaluateAll((all) => all.filter((button) => {
+// The buttons of the editor that reach out of a window of this width, or whose words reach out of the button. The window is
+// not asked: a phone's is made wider by what does not fit.
+const tooWide = (page, width) => page.locator('[data-page-editor] :is(button, .btn)').evaluateAll((all, edge) => all.filter((button) => {
   const { left, right } = button.getBoundingClientRect();
-  return left < 0 || right > innerWidth || button.scrollWidth > button.clientWidth;
-}).map((button) => button.textContent));
+  return left < 0 || right > edge || button.scrollWidth > button.clientWidth;
+}).map((button) => button.textContent), width);
 let tenant;
 let storageState;
 
@@ -55,7 +56,7 @@ test.describe('going back', () => {
         expect(await horizontalOverflow(page), `${what}: nothing is wider than the window`).toBeLessThanOrEqual(0);
         for (const width of [320, PHONE.viewport.width]) {
           await page.setViewportSize({ ...PHONE.viewport, width });
-          expect(await tooWide(page), `${what}, ${width}: every button is inside`).toEqual([]);
+          expect(await tooWide(page, width), `${what}, ${width}: every button is inside`).toEqual([]);
         }
       };
       const HISTORY = 'History of "Front page: programs"';
