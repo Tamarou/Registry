@@ -189,15 +189,15 @@ test.describe('Payment happy path', () => {
       await stripeFrame.locator('input[name="expiry"]').fill('12 / 34');
       await stripeFrame.locator('input[name="cvc"]').fill('123');
 
-      // The postal code renders once the card number is recognised, so it needs
-      // a wait rather than a visibility probe. Required, not optional: treating
-      // it as optional is what let an unfilled field reach Stripe unnoticed.
-      // The Element guesses the country from the browser's location, so a
-      // runner it places in Canada asked for a Canadian postal code and
-      // reformatted '10001' as '100 01'. Choose the country the ZIP belongs to.
+      // The Element guesses the country from the browser's location, and asks
+      // for a postal code in some countries only: a runner in Chile was never
+      // asked for one, and one in Canada had '10001' reformatted as '100 01'.
+      // So choose the country the ZIP belongs to before waiting for the field.
+      // Required, not optional: treating it as optional is what let an
+      // unfilled field reach Stripe unnoticed.
+      await stripeFrame.locator('select[name="country"]').selectOption('US', { timeout: 15000 });
       const postalCode = stripeFrame.locator('input[name="postalCode"]');
       await expect(postalCode).toBeVisible({ timeout: 15000 });
-      await stripeFrame.locator('select[name="country"]').selectOption('US');
       await postalCode.fill('10001');
       await expect(postalCode).toHaveValue('10001');
 

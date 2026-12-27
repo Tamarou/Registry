@@ -25,27 +25,19 @@
 </section>
 
 % if ($step_data->{show_stripe_form}) {
-<form id="payment-form">
+%# stripe-payment.js reads the payment from these attributes, and enables the button once Stripe's fields are mounted.
+<form id="payment-form"
+      data-publishable-key="<%= $ENV{STRIPE_PUBLISHABLE_KEY} // '' %>"
+      data-stripe-account="<%= $step_data->{stripe_account} // '' %>"
+      data-client-secret="<%= $step_data->{client_secret} // '' %>"
+      data-return-url="<%= url_for('workflow_step', workflow => 'in-studio-booking', run => $run->id, step => 'payment')->to_abs %>">
   <div id="payment-element"></div>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Pay $<%= $amount %></button>
+    <button type="submit" class="btn btn-primary" disabled>Pay $<%= $amount %></button>
   </div>
 </form>
 <script src="https://js.stripe.com/v3/"></script>
-<script>
-  // A direct charge's intent confirms only on the seller's account it was created on.
-  const stripe = Stripe(<%== Mojo::JSON::encode_json($ENV{STRIPE_PUBLISHABLE_KEY} // '') %>,
-    { stripeAccount: <%== Mojo::JSON::encode_json($step_data->{stripe_account} // '') %> });
-  const elements = stripe.elements({ clientSecret: <%== Mojo::JSON::encode_json($step_data->{client_secret} // '') %> });
-  elements.create('payment').mount('#payment-element');
-  document.getElementById('payment-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const { error } = await stripe.confirmPayment({ elements, confirmParams: {
-      return_url: <%== Mojo::JSON::encode_json(url_for('workflow_step', workflow => 'in-studio-booking', run => $run->id, step => 'payment')->to_abs->to_string) %>,
-    } });
-    if (error) alert(error.message);
-  });
-</script>
+<script src="<%= static_url %>/js/pages/stripe-payment.js"></script>
 % } else {
 <form method="POST" action="<%= $action %>">
   <div class="form-actions">

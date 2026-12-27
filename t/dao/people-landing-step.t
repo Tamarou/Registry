@@ -37,8 +37,7 @@ sub tenant_named ($slug) {
 # A person who is a member of $tenant with $role, copied into its schema as the platform does.
 sub member_of ( $tenant, $username, $user_type, $role ) {
     my $user = Registry::DAO::User->create( $db,
-        { username => $username, name => ucfirst($username), user_type => $user_type, email => "$username\@people.test",
-          password => 'not-a-secret-but-hashed' } );
+        { username => $username, name => ucfirst($username), user_type => $user_type, email => "$username\@people.test" } );
     $tenant->add_user( $db, $user, 0, $role );
     $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', $tenant->slug, $user->id );
     return $user;
@@ -115,7 +114,6 @@ subtest 'refuses a requester from another tenant' => sub {
 subtest 'people rows carry no secrets' => sub {
     my $data = $CLASS->landing_data( $adb, {}, requester => $as_admin );
     ok scalar $data->{people}->@*, 'there are rows to look at';
-    like +( Registry::DAO::User->people($adb) )[0]->passhash, qr/\A\$argon2/, 'the users behind them have a password hash';
     for my $person ( $data->{people}->@* ) {
         is ref $person, 'HASH', 'a plain hash, not the user object';
         my @secret = grep { /pass|hash|token|secret|session|reset/i } keys %$person;
@@ -136,7 +134,7 @@ subtest 'process creates nothing' => sub {
     my %before = ( tenant => $count->($adb), registry => $count->($db) );
 
     my $result = $step->process( $adb,
-        { username => 'sneaky', name => 'Sneaky', email => 'sneaky@people.test', user_type => 'admin', password => 'x' } );
+        { username => 'sneaky', name => 'Sneaky', email => 'sneaky@people.test', user_type => 'admin' } );
     is_deeply $result, {}, 'nothing carried into the run';
     is $count->($adb), $before{tenant},   'no user made in the tenant';
     is $count->($db),  $before{registry}, 'no user made in registry';

@@ -22,7 +22,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username => 'ceremony_user',
     email    => 'ceremony@example.com',
     name     => 'Ceremony User',
-    password => 'test_password',
 } );
 Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );    # sign-in needs a role here
 
@@ -44,7 +43,7 @@ sub signed_in_browser {
 }
 
 sub sign_in_with ( $b, $authenticator ) {
-    $b->post_ok( '/auth/webauthn/auth/begin' => \%json => json => { email => $user->email } )->status_is(200);
+    $b->post_ok( '/auth/webauthn/auth/begin' => \%json => json => {} )->status_is(200);
     return $b->post_ok( '/auth/webauthn/auth/complete' => \%json => json => $authenticator->assertion( $b->tx->res->json ) );
 }
 

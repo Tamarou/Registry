@@ -10,6 +10,8 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::SelectEntitlementForRefund :isa(Registry::DAO::WorkflowSteps::ChooseChangeTarget) {
     use Registry::DAO::Entitlement;
 
+    method link_may_carry () { return 'entitlement_id' }
+
     method process ( $db, $form_data, $run = undef ) {
         my $id = $form_data->{entitlement_id};
         my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );

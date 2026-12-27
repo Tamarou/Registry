@@ -47,7 +47,7 @@ Registry::DAO::Notification->create($dao->db, {
 
 my $admin = $dao->create(User => {
     username  => 'dashboard_admin_' . $$, name => 'Dashboard Admin',
-    email     => "dashboard_admin_$$\@test.local", user_type => 'admin', password => 'x',
+    email     => "dashboard_admin_$$\@test.local", user_type => 'admin',
 });
 join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
@@ -111,7 +111,7 @@ subtest 'pending_requests queues the request with its approve link' => sub {
 subtest 'staff see the queue read-only' => sub {
     my $staff = $dao->create(User => {
         username => 'dashboard_staff_' . $$, name => 'Dashboard Staff',
-        email => "dashboard_staff_$$\@test.local", user_type => 'staff', password => 'x',
+        email => "dashboard_staff_$$\@test.local", user_type => 'staff',
     });
     join_tenant( $dao, $staff );
     my $ts = Test::Registry::Mojo->new('Registry');

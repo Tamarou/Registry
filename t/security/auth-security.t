@@ -24,7 +24,6 @@ my $user = Registry::DAO::User->create($db, {
     username  => 'security_test_user',
     email     => 'security@example.com',
     name      => 'Security Tester',
-    password  => 'test_password',
 });
 
 subtest 'Token entropy - magic links have sufficient randomness' => sub {

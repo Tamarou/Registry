@@ -22,7 +22,6 @@ my $admin = $dao->create(User => {
     name      => 'Dashboard Admin',
     email     => "dashboard_actions_admin_$$\@test.local",
     user_type => 'admin',
-    password  => 'x',
 });
 join_tenant( $dao, $admin );
 authenticate_as($t, $admin);

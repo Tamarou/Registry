@@ -85,7 +85,7 @@ subtest 'stores a name holding markup as text' => sub {
 };
 
 subtest 'prunes unused clients older than a day, keeps used ones' => sub {
-    my $user = Registry::DAO::User->create( $db, { username => 'oauth_prune', email => 'prune@example.com', name => 'P', password => 'pw' } );
+    my $user = Registry::DAO::User->create( $db, { username => 'oauth_prune', email => 'prune@example.com', name => 'P' } );
     my $mk   = sub { Registry::DAO::OAuthClient->register( $db, { client_name => $_[0], redirect_uris => [$ok] } )->id };
     my ( $stale, $used_code, $used_token, $fresh ) = map { $mk->($_) } qw( stale code token fresh );
     $db->db->query( q{

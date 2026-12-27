@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Provisions one shared Test::PostgreSQL database for a whole Playwright run.
-# ABOUTME: Imports all workflows/templates, prints {url,pid} JSON, stays alive until SHUTDOWN.
+# ABOUTME: Imports all workflows, prints {url,pid} JSON, stays alive until SHUTDOWN.
 use 5.42.0;
 use strict;
 use warnings;
@@ -22,13 +22,9 @@ open my $orig, '>&', STDOUT or die $!;
 open STDOUT, '>', '/dev/null' or die $!;
 my $db = Test::Registry::DB->new;
 
-# Import all workflows AND templates exactly as production boot does. Templates
-# live on the app (Registry::import_templates at lib/Registry.pm:694), not the
-# DAO, so drive both through the CLI under the same perl/@INC.
-for my $kind (qw(workflow template)) {
-    system( $^X, '-Ilib', './registry', $kind, 'import', 'registry' ) == 0
-        or warn "$kind import failed (\$?=$?)\n";
-}
+# Import all workflows exactly as production boot does, through the CLI under the same perl/@INC.
+system( $^X, '-Ilib', './registry', 'workflow', 'import', 'registry' ) == 0
+    or warn "workflow import failed (\$?=$?)\n";
 # One database serves the whole run, and its specs sign up more than the ten studios a day the
 # platform allows: the operator's limit is raised here, as the operator would (never in the migration).
 {

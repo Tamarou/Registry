@@ -16,3 +16,8 @@ git zhi sync --push
 ```
 
 Once the chain is on the remote this file can be deleted.
+
+`browser-protection.bundle` holds every `refs/zhi/*` ref as of 2026-12-23,
+including the milestone `browser-protection` (17 open issues), refined and
+reviewed but not started. Restore it the same way; it contains the older
+milestone too.

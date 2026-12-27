@@ -53,19 +53,13 @@ deploy_schema() {
 
     # Same reasoning, and the consequence is more visible: a workflow that never
     # imported has no steps to run, so signup comes up and cannot take a
-    # registration. Templates are what those steps render.
-    echo "Importing workflows and templates..."
+    # registration.
+    echo "Importing workflows..."
     if ! ./registry workflow import registry; then
         echo "FATAL: workflow import failed -- refusing to start"
         return 1
     fi
     echo "Workflows imported successfully"
-
-    if ! ./registry template import registry; then
-        echo "FATAL: template import failed -- refusing to start"
-        return 1
-    fi
-    echo "Templates imported successfully"
 
     # Tamarou's Stripe account and readiness, from PLATFORM_STRIPE_ACCOUNT_ID
     # and PLATFORM_STRIPE_READY, onto the registry row the migrations created,

@@ -26,7 +26,6 @@ subtest 'Team setup with admin and team members' => sub {
     # Create admin user (in registry schema)
     my $admin_user = Test::Registry::Fixtures::create_user($db, {
         username => 'jadmin',
-        password => 'securepassword123',
         user_type => 'admin',
     });
     ok $admin_user, 'Admin user created successfully';
@@ -34,14 +33,12 @@ subtest 'Team setup with admin and team members' => sub {
     # Create team member users (in registry schema)
     my $staff_user = Test::Registry::Fixtures::create_user($db, {
         username => 'janestaff',
-        password => 'password123',
         user_type => 'staff',
     });
     ok $staff_user, 'Staff user created successfully';
     
     my $manager_user = Test::Registry::Fixtures::create_user($db, {
         username => 'bobmanager', 
-        password => 'password123',
         user_type => 'admin',
     });
     ok $manager_user, 'Manager user created successfully';
@@ -82,15 +79,12 @@ subtest 'Team setup with admin and team members' => sub {
     # Verify user types and authentication in tenant schema
     my ($tenant_admin) = $db->find('Registry::DAO::User' => { username => 'jadmin' });
     is $tenant_admin->user_type, 'admin', 'Admin user type correct';
-    ok $tenant_admin->check_password('securepassword123'), 'Admin password verification works';
     
     my ($tenant_staff) = $db->find('Registry::DAO::User' => { username => 'janestaff' });
     is $tenant_staff->user_type, 'staff', 'Staff user type correct';
-    ok $tenant_staff->check_password('password123'), 'Staff password verification works';
     
     my ($tenant_manager) = $db->find('Registry::DAO::User' => { username => 'bobmanager' });
     is $tenant_manager->user_type, 'admin', 'Manager user type correct';
-    ok $tenant_manager->check_password('password123'), 'Manager password verification works';
 };
 
 subtest 'Username generation from email' => sub {

@@ -19,7 +19,7 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
 sub signed_in ( $type, $name ) {
-    my $user = $dao->create( User => { username => $name, name => $name, email => "$name\@test.local", user_type => $type, password => 'x' } );
+    my $user = $dao->create( User => { username => $name, name => $name, email => "$name\@test.local", user_type => $type } );
     join_tenant( $dao, $user );
     my $t = Test::Registry::Mojo->new('Registry');
     authenticate_as( $t, $user );

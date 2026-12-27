@@ -48,9 +48,11 @@ steps:
     class: Registry::DAO::WorkflowSteps::RegistrationComplete
 ```
 
-A step has no `template:` key. Its page is the template named
-`<workflow-slug>/<step-slug>` (`templates/<workflow-slug>/<step-slug>.html.ep`);
-`template import` links the step to its template row by that name.
+A step has no `template:` key. Its page is the file named
+`<workflow-slug>/<step-slug>`: `themes/<version>/pages/<workflow-slug>/<step-slug>.md`
+or `templates/<workflow-slug>/<step-slug>.html.ep`. See [Templates](templates.md).
+A tenant may have its own version of a Markdown page: see
+[A tenant's own page](pages.md#a-tenants-own-page).
 
 A step may carry `metadata`, a mapping that home resolution and background
 workflows read. It is stored in the step's `jsonb` column with its YAML types
@@ -145,7 +147,10 @@ started (a step URL, or a GET that resumes the visitor's own run) is not
 refused for the allowance its own start spent; every other refusal still
 applies to it. The tenant is the one the request resolves to (`$c->tenant`),
 so a form `__tenant_slug`, an `X-As-Tenant` header or an `as-tenant` cookie
-naming another tenant borrows nothing. A lookup that errors refuses and is
+naming another tenant borrows nothing. The header and cookie work only on
+the platform's own address: a host that names no tenant, or names `registry`.
+On a tenant's subdomain or custom domain, verified or not, they are ignored
+(`docs/specs/custom-domains.md`, "Acting as another tenant"). A lookup that errors refuses and is
 logged: the gate fails closed. The platform tenant `registry` passes the same
 way, by holding its own run rights and resources, never by a slug check.
 `t/security/workflow-run-requires-entitlement.t` and
@@ -161,8 +166,8 @@ the tenant's answers 403 from its `landing_data` (a `Registry::Refusal`, with no
 data) even when the gate admits the slug, and its template declares the same
 guard on its first line, `% page_requires('<guard>')`, which throws the refusal
 for `around_action` to render as 403 before any of the page renders. The
-renderer asks `%PAGE_AUTHORITY` too, so a stored row shadowing the file without
-the declaration is still refused. The step classes behind those pages
+renderer asks `%PAGE_AUTHORITY` too, so a page that loses its declaration is
+still refused. The step classes behind those pages
 (`SignupPlace`, `TenantPayment`, `RegisterTenant`, the attendance-check sweep)
 refuse in a schema that is not the platform's before they read anything.
 
@@ -276,7 +281,6 @@ with the row migrations carried forward, and
 A workflow step is a single unit of work that users interact with. Each step is defined by:
 - A unique slug (within the workflow)
 - A description
-- A template ID (optional)
 - Metadata (JSON)
 - A dependency on a previous step (used for ordering)
 - A class name (for specialized steps)
@@ -289,7 +293,7 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
     slug text NOT NULL,
     description text NULL,
     workflow_id uuid NOT NULL REFERENCES workflows,
-    template_id uuid REFERENCES templates,
+    template_id uuid REFERENCES templates, -- not used any more
     metadata jsonb NULL,
     depends_on uuid REFERENCES workflow_steps,
     class text NULL,
@@ -353,19 +357,7 @@ Templates define how workflow steps are presented to users. They are HTML templa
 - Present relevant information to users
 - Handle user interactions
 
-The database stores templates with the following structure:
-
-```sql
-CREATE TABLE IF NOT EXISTS templates (
-    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-    name text UNIQUE NOT NULL,
-    slug text UNIQUE NOT NULL,
-    content text NOT NULL,
-    metadata jsonb NULL,
-    notes text NULL,
-    created_at timestamp with time zone DEFAULT now()
-);
-```
+They are files, found by name. See [Templates](templates.md).
 
 ### Validations
 
@@ -546,7 +538,7 @@ class Registry::DAO::InitiateProjectWorkflow :isa(Registry::DAO::WorkflowStep) {
 
 For the operator's task guide (gaining a workflow, the 403 checklist, running the divergence report and its rulings), see [How Tenants Gain and Run Workflows](../guides/workflow-entitlements.md).
 
-A tenant runs its own copy of a platform workflow, in its own schema. The copy arrives when the tenant accepts the platform's offer that grants the workflow's run right (`run:<slug>`): `Registry::DAO::Tenant->accept_platform_offer`, which tenant signup's accept step (`TenantPayment`, through `provision`) calls. Never a CLI or a migration. Accepting copies each workflow the offer version grants, from `registry` only, into the accepting tenant's schema only; submitted data naming another tenant or schema is ignored. The copy brings the workflow's steps with their classes, its templates, the outcome definitions its steps use, and its role data (`roles` or the `public` mark). The accept and the copies are one transaction: a copy that fails leaves no entitlement and no partial workflow.
+A tenant runs its own copy of a platform workflow, in its own schema. The copy arrives when the tenant accepts the platform's offer that grants the workflow's run right (`run:<slug>`): `Registry::DAO::Tenant->accept_platform_offer`, which tenant signup's accept step (`TenantPayment`, through `provision`) calls. Never a CLI or a migration. Accepting copies each workflow the offer version grants, from `registry` only, into the accepting tenant's schema only; submitted data naming another tenant or schema is ignored. The copy brings the workflow's steps with their classes, the outcome definitions its steps use, and its role data (`roles` or the `public` mark). The accept and the copies are one transaction: a copy that fails leaves no entitlement and no partial workflow.
 
 A tenant that already holds a copy of the slug:
 
@@ -554,7 +546,7 @@ A tenant that already holds a copy of the slug:
 - has it replaced by the platform's definition only under a `Ruling: replace <tenant>/<slug>` line in `docs/reviews/tenant-workflow-divergence.md`, perigrin's recorded rulings;
 - otherwise keeps it: under a `Ruling: merge <tenant>/<slug>` line, which needs a hand merge, or with no ruling. The accept's result names each kept copy, why, and its differences.
 
-So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two, or the platform's screens (`platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`) and its home (`platform-dashboard`), to a studio, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
+So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two, or the platform's screens (`platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`) its home (`platform-dashboard`) and the page editor (`page-editor`, until it has a preview), to a tenant, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
 
 ```bash
 carton exec ./registry workflow divergence registry
@@ -562,8 +554,8 @@ carton exec ./registry workflow divergence registry
 
 It compares every tenant schema in `registry.tenants` with `registry`, and is read-only: it only runs `SELECT`s. For each tenant it reports:
 
-- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens and `platform-dashboard` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
-- for a shared slug, the step order (the `first_step`/`depends_on` walk), and for each shared step its `class`, its template by name, and its template by exact content (no whitespace normalising; content is shown as a sha256 prefix and byte length). One template difference is expected and not reported: provisioning unlinks the tenant's `tenant-storefront` `program-listing` template on purpose (#173, #229), because registry's is the platform's marketing page and a tenant must fall back to its catalog on disk. Only the tenant having no template there is excused; a tenant step linked to some other template is still reported.
+- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens, `platform-dashboard` and `page-editor` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
+- for a shared slug, the step order (the `first_step`/`depends_on` walk) and its roles and public mark, and for each shared step its `class`. Its description and its metadata, such as a home's menu, are not compared.
 
 Every difference names the field and both values. `registry` itself is never a section, and a tenant whose schema is missing or unreadable gets an error line while the others are still compared. The output is Markdown, one section per tenant in slug order, and is what `docs/reviews/tenant-workflow-divergence.md` records.
 
@@ -573,12 +565,13 @@ For the operator's and tenant admin's task guide (showing and setting a home wit
 
 A tenant's navigation is built from its own workflow rows; there are no navigation tables and no tenant kinds in code.
 
-- **Page or task.** A workflow with a `<slug>/index` template is a page: `Workflows#index` renders that landing page from the first step's `landing_data` (told the requester) and starts no run. A workflow without one is a task: `GET /<slug>` finds or creates a run. A first step whose class says `page_only` (`Home`, `PlatformPage`) refuses a `POST /<slug>` with 405.
+- **Page or task.** A workflow with a `<slug>/index` template is a page: `Workflows#index` renders that landing page from the first step's `landing_data` (told the requester) and starts no run. A workflow without one is a task: `GET /<slug>` finds or creates a run. A first step whose class says `page_only` (`Home`, `PlatformPage`, `PageEditor`) refuses a `POST /<slug>` with 405. It does so without an `index` page too: then a `GET /<slug>` still starts a run, and forms post to the run's own address.
+- **A step that never completes.** The page editor (`Registry::DAO::WorkflowSteps::PageEditor`) is a workflow of one step whose every answer has `stay`, so its run goes on for as long as the person is signed in. The run holds nothing of what is edited. Its screens have addresses: a `GET` with a query, such as `/page-editor?page=<name>&view=history`, is answered from the query alone (`prepare_template_data`), so each can be linked, loaded again and opened in a second tab. Only a form changes anything. The step answers a save with a promise, so it is `page_only`: a `POST` to `/page-editor` would start a run and drop that promise.
 - **Home.** A home is a workflow whose first step's `metadata` has `home_for` (a list of roles), an optional integer `home_rank` and an optional `menu` of `{ slug, label, group? }` entries. `Registry::DAO::Workflow->homes_for_role` lists the request tenant's homes for a role, by rank then slug; the `home_for` helper takes the first that `may_start_workflow` admits, and `home_url` is its address (`/` for the storefront, or with no home). Sign-in, the shell's brand link, the 403 page and a run that completes with no continuation all go there.
 - **Menu.** The `home_menu` helper reads the home's `menu` on every request and keeps only the well-formed entries whose slug `may_start_workflow` admits; `layouts/_menu` renders each as a plain link to `/<slug>`, grouped. Configuration can arrange and hide, never grant.
 - **Writing a home.** `Workflow->validate_home` holds every home, shipped or set, to that shape and to slugs that exist in the schema; `Workflow->set_home` writes the three keys onto the first step in one statement. The operator's `registry home show|set` command calls them. A home with no step class of its own uses `Registry::DAO::WorkflowSteps::Home`, whose `landing_data` is the menu.
 - **Panels.** Any page requested with `HX-Request` (not boosted, not a history restore) renders without its layout, whether it uses `% layout` or `% extends`. A home embeds other pages and fragment routes as `data-home-panel` elements with `hx-get`; pages no menu lists are reached that way, and `t/security/every-page-is-reached.t` fails on a page no home reaches.
-- **Authority in the page.** A page whose authority is not the tenant's declares `% page_requires('<guard>')` on its template's first line, mirrored in `Registry::Guard::%PAGE_AUTHORITY`; the renderer and `may_start_workflow` (reason `authority`) both ask it, whatever row the tenant holds under that slug.
+- **Authority in the page.** A page whose authority is not the tenant's declares `% page_requires('<guard>')` on its template's first line, mirrored in `Registry::Guard::%PAGE_AUTHORITY`; the renderer and `may_start_workflow` (reason `authority`) both ask it, whatever row the tenant holds under that slug. The renderer asks whichever handler serves the page: register a new template handler with `$app->add_page_handler( $name => $code )`, never with the renderer's own `add_handler`, or it would skip the check.
 
 ## YAML Examples
 

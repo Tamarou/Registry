@@ -24,7 +24,6 @@ my $user = Registry::DAO::User->create($db, {
     email     => 'integration@example.com',
     name      => 'Integration Tester',
     user_type => 'admin',
-    password  => 'test_password',
 });
 Registry::DAO::Tenant->platform( $db )->add_user( $db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 

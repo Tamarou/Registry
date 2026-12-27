@@ -6,6 +6,8 @@ covers:
   - lib/Registry/DAO/TenantBrand.pm
   - lib/Registry/Controller/Brand.pm
   - templates/layouts/_menu.html.ep
+  - lib/Registry/Theme/V1/FamilyHome.pm
+  - themes/1/components/family-home.html.ep
 ---
 
 # Pages, Homes, Menus and Brand
@@ -41,12 +43,13 @@ template:
 | Kind | Has | `GET /<slug>` | Examples |
 |---|---|---|---|
 | **Page** | `templates/<slug>/index.html.ep` | Renders the landing page. No run starts. | `user-creation` (People), `offer-publishing` (Payments), `platform-dashboard`, `platform-tenants` |
-| **Task** | No `index` template | Starts a run (or resumes the visitor's own unfinished run) and renders its first step. | `program-setup`, `in-studio-day-view`, `session-checkout` |
+| **Task** | No `index` template | Starts a run (or resumes the visitor's own unfinished run) and renders its first step. | `program-setup`, `in-studio-day-view`, `session-checkout`, `page-editor` (Pages) |
 
 A landing page's data comes from its first step's `landing_data`, which is
-told who is asking. A step class that says `page_only` (`Home`,
-`PlatformPage`) is a page and nothing more: a `POST /<slug>` answers 405 and
-starts nothing.
+told who is asking. When the first step's class says `page_only`, a
+`POST /<slug>` answers 405 and starts nothing. `Home` and `PlatformPage` say it,
+because they are pages and nothing more. The page editor says it too, although it
+has no `index` template: a `GET` starts its run, and its forms post to that run.
 
 Two rules decide who sees a page, and both are asked before anything renders:
 
@@ -57,8 +60,8 @@ Two rules decide who sees a page, and both are asked before anything renders:
   tenant's own (the platform's screens, tenant signup, the fee-refund
   exception) declares a guard on its template's first line,
   `% page_requires('<guard>')`, and `Registry::Guard::%PAGE_AUTHORITY` names
-  the same guard. The guard holds whatever workflow row or stored template a
-  tenant supplies under that slug. This is step 7 of the 403 checklist.
+  the same guard. The guard holds whatever workflow row a tenant supplies
+  under that slug. This is step 7 of the 403 checklist.
 
 Most pages a tenant admin visits are pages of workflows the tenant already
 holds, so no new run right was needed (ADR 008 amendment). A few screens are
@@ -113,8 +116,8 @@ The default menus:
 
 | Home | Group: entries |
 |---|---|
-| `platform-dashboard` | Platform: Tenants, Revenue, Usage, Runbook, Settings. Platform tenant: People, Payments. |
-| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. Site: Templates. |
+| `platform-dashboard` | Platform: Tenants, Revenue, Usage, Runbook, Settings. Platform tenant: People, Payments, Pages. |
+| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. |
 | `tenant-storefront` | Book: Register for a program, Book a class. My bookings: Change a booking, Drop a booking. |
 
 Each tenant holds its own copy of these workflows, so the operator can change
@@ -124,7 +127,9 @@ equal to the previous default and names each copy it skips in a NOTICE
 (`admin-dashboard-home`, `storefront-family-home`).
 
 The menu is only the bar's list. What a home's page shows (its panels and
-their links) is its template, which only the operator can change (section 8).
+their links) is its page. An `.ep` page only the operator can change. A page in
+Markdown, such as the storefront, an admin with the page editor can change
+(section 8).
 
 ## 3. Showing and setting a home and menu (operator)
 
@@ -215,6 +220,36 @@ The file's shape:
 A menu entry is a slug, never a URL, and its text is escaped when shown. So a
 menu can arrange and hide links, and can never grant a page or inject markup.
 
+### Add Pages to a menu that was changed
+
+Pages opens the page editor. A deploy added it to the platform's menu
+(`platform-pages-menu`), but only if that menu was still the default. If it was
+not, the deploy said so in a NOTICE. Then add the entry yourself:
+
+1. Save what the home is now. `set` replaces all three keys, so start from this
+   file and never from an empty one:
+
+   ```bash
+   carton exec ./registry home show registry platform-dashboard > platform-home.json
+   ```
+
+2. In the file, add this entry at the end of the list `menu`, with a comma before
+   it:
+
+   ```json
+   { "slug": "page-editor", "label": "Pages", "group": "Platform tenant" }
+   ```
+
+3. Make it the home:
+
+   ```bash
+   carton exec ./registry home set registry platform-dashboard platform-home.json
+   ```
+
+It prints the home with the new entry, and Pages is in the platform admin's menu on
+the next page. Tenants do not have the page editor yet. They get their entry
+together with the preview.
+
 ### What `set` refuses
 
 Each refusal exits non-zero, prints the reason and writes nothing:
@@ -266,8 +301,8 @@ these hold. Check them in order:
    [the 403 checklist](workflow-entitlements.md#3-why-a-workflow-url-answers-403-or-404).
    Opening `/<slug>` as that person shows which.
 
-For example, staff do not see Payments, Class setup, Class schedule,
-Requests or Templates on the admin home: those workflows admit `admin` only.
+For example, staff do not see Payments, Class setup, Class schedule or
+Requests on the admin home: those workflows admit `admin` only.
 Students do not see Change a booking or Drop a booking: those admit
 `parent`, `admin` and `staff`.
 
@@ -317,7 +352,7 @@ from panels and links on a home page:
 | `/entitlement-decision` | Admin home, pending requests panel (also in the menu) | admin |
 | `/messages` | Messages panel on the admin home and the family home | admin, staff, parent, student |
 | `/teacher/attendance/:event_id` | Admin home, today's events panel, one link per event | admin, staff |
-| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/template-editor`, `/workflow-creation` | Platform home, Settings | platform admin |
+| `/admin/domains`, `/admin/connections`, `/admin/brand`, `/workflow-creation` | Platform home, Settings | platform admin |
 | `/messages`, `/platform/jobs` (Minion's dashboard), `/platform-fee-refund-exception` | Platform home, More | platform admin; `/platform/jobs` and the fee-refund exception for an operator only |
 
 A link to a workflow shows only when the run gate admits the viewer, and a
@@ -350,6 +385,11 @@ menu, linking it from a home's panel, or adding an exception with its reason.
 The family home is the tenant's storefront. Signed in as a parent it shows
 these panels above the program listing: My bookings, Upcoming events, Recent
 attendance, Waitlist and Messages.
+
+The panels are the platform web component `family-home`. To add or move one, change
+the list in its class, `lib/Registry/Theme/V1/FamilyHome.pm`. The HTML around each
+panel is in `themes/1/components/family-home.html.ep`. How such a component works is
+in [Pages in Markdown](../architecture/pages.md#writing-a-platform-web-component).
 
 A student is family too (ADR 008, decision 10), and lands on the same home,
 with less:
@@ -389,41 +429,26 @@ reach wider than the tenant's choice: compose refuses it with 400 and sends
 nothing. The setting is stored in `registry.tenants.message_reach`; `NULL` is
 the default.
 
-## 8. Home templates and the deploy pre-checks (operator)
+## 8. Changing a home's page
 
-A home's page is a template, and each tenant holds its own copies of
-templates as rows. `registry template import registry` refreshes a tenant's
-copy only when its import stamp matches its content. An unstamped copy (one
-from before stamps, or one edited) keeps its old body.
+Who can change a home's page depends on its kind:
 
-Three migrations check those copies before a deploy changes what they rely
-on. They write their findings as NOTICEs and stop the deploy with an error
-when a copy was edited:
-
-| Migration | Stops the deploy on | Names in a NOTICE |
+| Home | Its file | Who changes it |
 |---|---|---|
-| `homes-precheck` | An edited tenant copy of a home template (`admin-dashboard/…`, `tenant-storefront/…`) | Each home whose metadata the default-home migrations will skip, and each unedited copy no refresh will move |
-| `homes-precheck-remedy` | Nothing | The same unedited copies again, with the remedy that stamps one copy alone |
-| `shell-precheck` | An edited copy that still names a layout the shell removed (`dashboard`, `default`, `teacher`) or a retired helper class | Each unedited copy it stamped itself, so the refresh moves it onto the shell |
+| Admins and staff | `templates/admin-dashboard/dashboard-overview.html.ep` | The operator. It is an `.ep` page, and every tenant is shown the same file |
+| Families | `themes/1/pages/tenant-storefront/program-listing.md` | An admin with the page editor, for their own site only. It is a page in Markdown |
 
-To stamp a copy a NOTICE names, import that template alone:
+To change the file itself, change it and deploy. The page in Markdown is then
+changed only for tenants that show the original.
 
-```bash
-carton exec ./registry template import <tenant> <name>...
-```
+An admin follows [Editing your pages](editing-pages.md). So far only the platform
+has the page editor.
 
-For example, `registry template import sacp admin-dashboard/dashboard-overview`.
-The names are checked before any row is written. **Do not run a bare
-`registry template import <tenant>` for this:** it imports every file and
-overwrites each of the tenant's unstamped copies that differs from its file,
-edits included.
-
-When a pre-check stops the deploy, either edit the named copy so it no longer
-uses what was removed, or replace it with the shipped file by importing it by
-name, which discards the tenant's edit. Then deploy again. The order of
-commands on each start is in
+What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),
 section 4.
+
+---
 
 ## 9. Setting the brand (tenant admin)
 
@@ -489,7 +514,6 @@ always had. Bookmarks keep working.
 | `/admin/dashboard` | `/admin-dashboard` | The admin and staff home. Its `/admin/dashboard/<panel>` fragment routes stay. |
 | `/admin/people` | `/user-creation` | People is `user-creation`'s landing page. The `POST /admin/people/:id/…` actions stay. |
 | `/admin/billing` | `/offer-publishing` | Payments is `offer-publishing`'s landing page (admin only). `/admin/billing/connect`, `/refresh` and `/return` stay. |
-| `/admin/templates` | `/template-editor` | |
 | `/parent/dashboard` | The viewer's home | The family home is `/`. The `/parent/dashboard/<panel>` fragment routes stay. |
 | `/teacher/` and `/teacher/dashboard` | The viewer's home | The admin home's today's events panel. `/teacher/attendance/:event_id` stays. |
 | `/platform/` | `/platform-tenants` | Platform admin only |

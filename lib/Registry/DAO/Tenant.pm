@@ -13,6 +13,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     use Registry::PriceOps::RevenueShare ();
     use Registry::WorkflowDivergence ();
     use Registry::DAO::TenantBrand;
+    use Registry::DAO::ThemeSettings;
+    use Registry::Theme;
     field $id :param :reader = undef;
     field $name :param :reader;
     field $slug :param :reader //= __PACKAGE__->slug_for_name($name);
@@ -43,7 +45,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # EXECUTE in there quotes the name, so they are syntax errors.
     #
     # Routing already assumes the normalised form regardless.
-    # _extract_tenant_from_subdomain lowercases the Host header, and the tenant
+    # _host_tenant lowercases the Host header, and the tenant
     # helper's own regex is /\A[a-z][a-z0-9_]{0,62}\z/ -- so a mixed-case
     # tenant could never have been reached even had clone_schema built it.
     sub normalize_slug ( $class, $slug ) {
@@ -55,7 +57,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # A slug is three things at once, and each of them can be squatted:
     #
-    #   www         Registry.pm's _extract_tenant_from_subdomain returns undef
+    #   www         Registry.pm's _host_tenant returns undef
     #               for it explicitly, so a tenant provisioned as www could
     #               never be reached at its own URL. Inert by construction, and
     #               holding the name forever.
@@ -609,7 +611,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return 90 unless defined $raw && $raw =~ /\S/;
 
         my $v = lc $raw;
-        $v =~ s/^\s+|\s+$//g;
+        $v = trim($v);
 
         # 0 is never. The words are accepted too, because "never" is what a
         # person types when a form asks them, and refusing it would make the
@@ -800,7 +802,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             my $health = eval {
                 $db->query( <<~"SQL", $row->{id} )->hash;
                     SELECT (SELECT COUNT(*) FROM $schema.workflows) AS workflows,
-                           (SELECT COUNT(*) FROM $schema.templates) AS templates,
                            EXISTS (
                                SELECT 1
                                  FROM $schema.users su
@@ -824,7 +825,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             $row->{health} = $health;
 
             push @problems, 'no workflows imported' unless $health->{workflows};
-            push @problems, 'no templates imported' unless $health->{templates};
             push @problems, 'owner is not resident in the tenant schema'
               unless $health->{owner_resident};
 
@@ -1291,17 +1291,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return \%n;
     }
 
-    # Deletes workflow $workflow_id from $schema (quoted): its steps, the
-    # templates only they used, and its row.
+    # Deletes workflow $workflow_id from $schema (quoted): its steps and its row.
     # shortcut: a copy with runs is refused by their foreign keys, rolling the
     # accept back; keep or move the runs once a replaced copy can have some.
     sub _drop_workflow_copy ( $class, $db, $schema, $workflow_id ) {
-        my $templates = $db->query( "SELECT array_agg(DISTINCT template_id) FROM $schema.workflow_steps
-                                      WHERE workflow_id = ?", $workflow_id )->array->[0] // [];
         $db->query( "DELETE FROM $schema.workflow_steps WHERE workflow_id = ?", $workflow_id );
-        $db->query( "DELETE FROM $schema.templates t WHERE t.id = ANY(?::uuid[])
-                        AND NOT EXISTS (SELECT 1 FROM $schema.workflow_steps s WHERE s.template_id = t.id)",
-            [ grep { defined } @$templates ] );
         $db->query( "DELETE FROM $schema.workflows WHERE id = ?", $workflow_id );
     }
 
@@ -1318,37 +1312,10 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     }
 
     # Copies registry workflow $wf ({ id, slug }) into tenant $slug's schema,
-    # with its steps, templates, role data and the outcome definitions its
-    # steps use.
+    # with its steps, role data and the outcome definitions its steps use.
     sub _copy_platform_workflow ( $class, $db, $slug, $wf ) {
-        my $schema = $db->dbh->quote_identifier($slug);
         $class->_copy_outcome_definitions( $db, $slug, $wf->{id} );
         $db->query( 'SELECT copy_workflow(dest_schema => ?, workflow_id => ?)', $slug, $wf->{id} );
-        return unless $wf->{slug} eq 'tenant-storefront';
-
-        # The registry schema holds a DB template named 'tenant-storefront/program-listing'
-        # containing the REGISTRY marketing page ("Your art deserves a real business").
-        # copy_workflow copied it into the tenant schema because the program-listing
-        # workflow step's template_id pointed to it.  DBTemplates resolves DB templates
-        # before the filesystem, so tenants would serve the marketing page instead of
-        # the program catalog (templates/tenant-storefront/program-listing.html.ep).
-        # Fix: NULL the step's template_id and delete the template from the tenant
-        # schema so DBTemplates falls back to the correct filesystem catalog.
-        # (refs #173 #229)
-        $db->query(qq{
-            UPDATE ${schema}.workflow_steps ws
-               SET template_id = NULL
-              FROM ${schema}.workflows wf, ${schema}.templates tpl
-             WHERE wf.slug = 'tenant-storefront'
-               AND ws.workflow_id = wf.id
-               AND ws.slug = 'program-listing'
-               AND ws.template_id = tpl.id
-               AND tpl.name = 'tenant-storefront/program-listing'
-        });
-        $db->query(qq{
-            DELETE FROM ${schema}.templates
-             WHERE name = 'tenant-storefront/program-listing'
-        });
     }
 
     # provision: single canonical path for creating a fully-provisioned tenant.
@@ -1397,9 +1364,19 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # Joins the caller's, so signup writes its users in the same one.
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
 
+        # clone_schema adds foreign keys to registry.tenants, which locks the whole
+        # table. Two signups that had each added a row by then waited for each
+        # other, and one died. Locked first, the second waits here for the first.
+        # Reading goes on.
+        $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
+
         my $tenant = $class->create($db, \%tenant_data);
 
         $db->query('SELECT clone_schema(?)', $tenant->slug);
+
+        # A new tenant starts on the newest version of the theme, which its own schema says.
+        $class->use_schema_for_transaction( $db, $tenant->slug );
+        Registry::DAO::ThemeSettings->save( $db, { version => Registry::Theme->newest, is_own => 0 } );
 
         # clone_schema changes the connection's search_path to the new schema
         # when run inside a transaction.  Reset it to registry so subsequent
@@ -1422,12 +1399,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             FROM registry.program_types
             ON CONFLICT (slug) DO NOTHING
         });
-
-        # NOTE: Templates are copied per-workflow by copy_workflow (which creates
-        # new template rows linked to the tenant's workflow steps).  A bulk copy
-        # here would conflict with copy_workflow's template inserts because both
-        # the tenant schema and copy_workflow use the same unique-constrained name
-        # column, and copy_workflow does not use ON CONFLICT.
 
         # Set the first user as primary
         if (@$users) {

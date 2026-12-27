@@ -6,9 +6,11 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     no warnings 'experimental::builtin';
     use Mojo::JSON qw(decode_json);
     use Carp qw(croak);
+    use Mojo::File ();
     use Registry::DAO::Resource;
     use Registry::DAO::Offer;
     use Registry::DAO::Entitlement;
+    use Registry::Theme;
 
 
     field $id :param :reader;
@@ -37,14 +39,23 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # The first-step metadata keys that make a workflow a home (set_home, home_of).
     our @HOME_KEYS = qw( home_for home_rank menu );
 
-    # Whether Registry ships anything at $slug: a workflow of registry's, or a
-    # template a page there would render (<slug>/...), which can outlive its workflow.
-    sub shipped_slug ( $class, $db, $slug ) {
+    # Found as this file is loaded, while a relative path to it still leads here.
+    my $TEMPLATES = Mojo::File::curfile->dirname->dirname->dirname->dirname->child('templates');
+    my %SHIPPED;    # the first part of each shipped file's name, read once for each %where
+
+    # Whether Registry ships anything at $slug: a page of a theme (<slug>/...), a folder of
+    # templates/, or a workflow of registry's, which can outlive its file.
+    # %where is what Registry::Theme takes. $slug was typed by a person, so it is only compared.
+    sub shipped_slug ( $class, $db, $slug, %where ) {
         $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{
-            SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = $1)
-                OR EXISTS (SELECT 1 FROM registry.templates WHERE starts_with(name, $1 || '/'))
-        }, $slug )->array->[0];
+        my $files = $SHIPPED{ join "\0", map { $_, $where{$_} // '' } sort keys %where } //= do {
+            my @folders = $TEMPLATES->list( { dir => 1 } )->grep( sub {-d} )->map('basename')->each;
+            # When templates/ is missing or cannot be read it lists nothing, which would free every slug.
+            die "Cannot read the shipped templates in $TEMPLATES\n" unless @folders;
+            +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
+        };
+        return 1 if $files->{ $slug // '' };
+        return $db->query( 'SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = ?)', $slug )->array->[0];
     }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,
@@ -53,16 +64,10 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
-    # Every workflow step in $schema (already quoted), by slug, as rows with
-    # its template's name and content.
+    # Every workflow step in $schema (already quoted), by slug, as rows of id,
+    # workflow_id, slug, depends_on and class.
     sub step_rows_in_schema ( $class, $db, $schema ) {
-        return $db->query( qq{
-            SELECT s.id, s.workflow_id, s.slug, s.depends_on, s.class,
-                   t.name AS template, t.content
-              FROM $schema.workflow_steps s
-              LEFT JOIN $schema.templates t ON t.id = s.template_id
-             ORDER BY s.slug
-        } )->hashes->each;
+        return $db->query("SELECT id, workflow_id, slug, depends_on, class FROM $schema.workflow_steps ORDER BY slug")->hashes->each;
     }
 
     # The workflows in the schema $db is on whose first step's metadata claims $role as a home:
@@ -282,6 +287,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             }
         }
         return ( undef, $spent ? 'allowance_spent' : 'no_right' );
+    }
+
+    # The slug of the workflow that $tenant, whose schema $db is on, serves at /: the first of these that is installed,
+    # enabled, and one it can run (can_run, as a visitor would, or as %runner (started_by, user_id) says), or undef.
+    sub storefront ( $class, $db, $tenant, %runner ) {
+        for my $slug (qw( registry-storefront tenant-storefront )) {
+            my $workflow = $class->find( $db, { slug => $slug } ) or next;
+            return $slug if ( $class->can_run( $db, $workflow, { %runner, tenant_id => $tenant->id } ) )[0];
+        }
+        return undef;
     }
 
     method first_step_slug ($db) {

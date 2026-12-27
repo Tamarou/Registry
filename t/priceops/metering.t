@@ -250,7 +250,7 @@ subtest 'the studio\'s announcement is refused at compose past the allowance' =>
 
 my $scheduled;
 subtest 'a scheduled announcement holds allowance until staff cancel it' => sub {
-    compose( $session_four, scheduled_for => '2031-01-01 09:00:00+00' );
+    compose( $session_four, scheduled_for => '2031-01-01T09:00:00.000Z' );
     $alpha->{t}->status_is(302);
     ($scheduled) = $alpha->{db}->query( q{SELECT id FROM messages WHERE scheduled_for IS NOT NULL} )->array->@*;
     ok $scheduled, 'it is scheduled';

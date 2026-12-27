@@ -239,7 +239,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         $class->_signup_limit( $db, $data->{resource_id} );
         # The form's whitespace is not part of a name or an address.
-        $data = { %$data, map { $_ => ( $data->{$_} // '' ) =~ s/\A\s+|\s+\z//gr } qw( name email studio_name ) };
+        $data = { %$data, map { $_ => trim( $data->{$_} // '' ) } qw( name email studio_name ) };
         refuse("$_ is needed to wait for a place") for grep { !length $data->{$_} } qw( name email studio_name );
         require Registry::DAO::Notification;
         refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::plain_address( $data->{email} );

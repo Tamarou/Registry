@@ -18,7 +18,7 @@ class Registry::Auth::WebAuthn {
     field $rp_name :param :reader;
     field $origin :param :reader;
 
-    method generate_registration_options ($user_id, $user_name, $user_display_name, %opts) {
+    method generate_registration_options ($user_id, $user_name, $user_display_name) {
         my $challenge = Registry::Auth::WebAuthn::Challenge->generate;
 
         return {
@@ -38,41 +38,41 @@ class Registry::Auth::WebAuthn {
                 { type => 'public-key', alg => -8 },
             ],
             authenticatorSelection => {
-                residentKey      => 'preferred',
-                userVerification => 'preferred',
+                # The passkey itself names its person at sign-in, so it must be one
+                # that the device can find without being told whose. The second key
+                # says the same to older browsers.
+                residentKey        => 'required',
+                requireResidentKey => \1,
+                userVerification   => 'preferred',
             },
             timeout     => 60000,
             attestation => 'none',
-            %{ $opts{exclude_credentials} ? {
-                excludeCredentials => [
-                    map { { type => 'public-key', id => encode_base64url($_) } }
-                    @{$opts{exclude_credentials}}
-                ]
-            } : {} },
         };
     }
 
-    method generate_authentication_options (%opts) {
+    # No credentials are listed: the browser offers those it holds for this site.
+    method generate_authentication_options () {
         my $challenge = Registry::Auth::WebAuthn::Challenge->generate;
-
-        my @allow_creds;
-        if ($opts{allow_credentials}) {
-            @allow_creds = map {
-                { type => 'public-key', id => encode_base64url($_) }
-            } @{$opts{allow_credentials}};
-        }
 
         return {
             challenge        => $challenge,
             rpId             => $rp_id,
-            allowCredentials => \@allow_creds,
+            allowCredentials => [],
             userVerification => 'preferred',
             timeout          => 60000,
         };
     }
 
+    # What a browser sends is a few hundred bytes, or a few thousand with an
+    # attestation. JSON and CBOR of many small parts take far more memory than
+    # their size, so a long one is not read.
+    sub _within_limit ($encoded) {
+        croak 'The response of the authenticator is too long' if length( $encoded // '' ) > 20_000;
+        return $encoded // '';
+    }
+
     method verify_registration_response ($expected_challenge, $client_data_b64, $attestation_object_b64) {
-        my $client_data_json = decode_base64url($client_data_b64);
+        my $client_data_json = decode_base64url( _within_limit($client_data_b64) );
         my $client_data = decode_json($client_data_json);
 
         croak "Wrong ceremony type: expected webauthn.create, got $client_data->{type}"
@@ -84,7 +84,7 @@ class Registry::Auth::WebAuthn {
         croak "Challenge mismatch"
             unless $client_data->{challenge} eq $expected_challenge;
 
-        my $att_obj_bytes = decode_base64url($attestation_object_b64);
+        my $att_obj_bytes = decode_base64url( _within_limit($attestation_object_b64) );
         my $att_obj = decode_cbor($att_obj_bytes);
 
         my $auth_data = Registry::Auth::WebAuthn::AuthenticatorData->parse(
@@ -111,7 +111,7 @@ class Registry::Auth::WebAuthn {
         $expected_challenge, $client_data_b64, $authenticator_data_bytes,
         $signature, $credential_public_key_cbor, $stored_sign_count
     ) {
-        my $client_data_json = decode_base64url($client_data_b64);
+        my $client_data_json = decode_base64url( _within_limit($client_data_b64) );
         my $client_data = decode_json($client_data_json);
 
         croak "Wrong ceremony type: expected webauthn.get, got $client_data->{type}"

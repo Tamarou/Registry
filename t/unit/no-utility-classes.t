@@ -114,11 +114,9 @@ my @MOVED = (
       templates/workflow-not-included.html.ep
     ),
 
-    # The storefronts and the landing page, which keep no_container and their background effects
+    # The platform's storefront, which keeps no_container and its background effects
     qw(
-      templates/index.html.ep
       templates/registry-storefront/landing.html.ep
-      templates/tenant-storefront/program-listing.html.ep
     ),
 
     # The workflow step templates and the outcome form
@@ -165,7 +163,6 @@ my @MOVED = (
       templates/in-studio-schedule/schedule.html.ep
       templates/location-management/complete.html.ep
       templates/location-management/list-or-create.html.ep
-      templates/location-management/location-details.html.ep
       templates/location-management/select-contact.html.ep
       templates/makeup-booking/credit.html.ep
       templates/makeup-booking/done.html.ep
@@ -181,7 +178,15 @@ my @MOVED = (
       templates/offer-publishing/refund-policy.html.ep
       templates/offer-publishing/resource.html.ep
       templates/offer-publishing/use-policy.html.ep
-      templates/outcome-form.html.ep
+      templates/page-editor/_attention.html.ep
+      templates/page-editor/_closed.html.ep
+      templates/page-editor/_edit.html.ep
+      templates/page-editor/_errors.html.ep
+      templates/page-editor/_history.html.ep
+      templates/page-editor/_list.html.ep
+      templates/page-editor/_make_own.html.ep
+      templates/page-editor/ended.html.ep
+      templates/page-editor/pages.html.ep
       templates/platform-fee-refund-exception/apply.html.ep
       templates/platform-fee-refund-exception/complete.html.ep
       templates/platform-fee-refund-exception/confirm.html.ep
@@ -221,7 +226,6 @@ my @MOVED = (
       templates/session-setup/refund-policy.html.ep
       templates/session-setup/sessions.html.ep
       templates/session-setup/use-policy.html.ep
-      templates/template-editor/editor.html.ep
       templates/tenant-signup/_landing.html.ep
       templates/tenant-signup/complete.html.ep
       templates/tenant-signup/index.html.ep
@@ -275,6 +279,24 @@ sub toggled_classes ($code) {
         }
     }
     return @found;
+}
+
+# The CSS a script writes itself, comments removed: each template literal it sets
+# as the textContent of a variable holding a <style> element it created. The rest
+# of the script is not read, so a selector in its code is not a rule.
+sub own_css ($code) {
+    my @css;
+    for my $var ( $code =~ /(\w+)\s*=\s*document\.createElement\(\s*['"]style['"]\s*\)/g ) {
+        push @css, $code =~ /\b\Q$var\E\.textContent\s*=\s*`([^`]*)`/g;
+    }
+    return css_rules( join "\n", @css );
+}
+
+# The classes a script toggles that neither $app_rules (css_rules of app.css) nor
+# the script's own stylesheet defines.
+sub undefined_classes ( $code, $app_rules ) {
+    my $rules = join "\n", $app_rules, own_css($code);
+    return grep { !css_defines( $rules, $_ ) } toggled_classes($code);
 }
 
 # What a template does that the shell forbids: each section 13 class it names as a
@@ -342,17 +364,40 @@ subtest 'script-toggled classes stay defined' => sub {
 
     my @scripts = grep { !m{/vendor/} && /\.js\z/ } path('public/js')->list_tree->map('to_string')->each;
     cmp_ok scalar @scripts, '>', 2, 'the scripts are found';
-    my %toggled;
+    my ( %toggled, %undefined );
     for my $file ( @scripts, grep {/\.ep\z/} path('templates')->list_tree->map('to_string')->each ) {
-        push @{ $toggled{$_} }, $file for toggled_classes( path($file)->slurp('UTF-8') );
+        my $code = path($file)->slurp('UTF-8');
+        $toggled{$_}++ for toggled_classes($code);
+        push @{ $undefined{$_} }, $file for undefined_classes( $code, $app_css );
     }
     ok $toggled{hidden}, 'scripts toggle .hidden';
     for my $class ( sort keys %toggled ) {
-        ok css_defines( $app_css, $class ), "app.css defines .$class"
-          or diag "toggled in @{ $toggled{$class} }";
+        ok !$undefined{$class}, "app.css, or the script that toggles it, defines .$class"
+          or diag "toggled in @{ $undefined{$class} }";
     }
     my ($hidden) = $app_css =~ /(?:^|\})\s*\.hidden\s*\{([^}]*)\}/;
     like $hidden // '', qr/display\s*:\s*none/, '.hidden still hides';
+};
+
+subtest 'a class a script styles itself is accepted and no other' => sub {
+    my $script = q{
+        const style = document.createElement('style');
+        style.textContent = `
+            /* .commented */
+            .step { color: red; }
+        `;
+        const note = document.createElement('p');
+        note.textContent = `.shown {}`;
+        root.querySelector('.selected');
+        el.className = '%s';
+    };
+    my $undefined = sub ($class) { [ undefined_classes( sprintf( $script, $class ), '.hidden { display: none; }' ) ] };
+    is_deeply $undefined->('step'),      [],            'a class its own stylesheet defines is accepted';
+    is_deeply $undefined->('hidden'),    [],            'so is one app.css defines';
+    is_deeply $undefined->('nowhere'),   ['nowhere'],   'a class defined in neither place fails';
+    is_deeply $undefined->('selected'),  ['selected'],  'a class named only in a querySelector call fails';
+    is_deeply $undefined->('commented'), ['commented'], 'so does one only a comment in the stylesheet names';
+    is_deeply $undefined->('shown'),     ['shown'],     'and one in the text of an element that is not a style';
 };
 
 subtest 'checker flags helpers and old layouts' => sub {
@@ -409,6 +454,13 @@ subtest 'every template is in @MOVED' => sub {
     my %moved = map { $_ => 1 } @MOVED;
     my @missing = grep { !$moved{$_} } sort grep {/\.ep\z/} path('templates')->list_tree->map('to_string')->each;
     is_deeply \@missing, [], 'none is missing' or diag join "\n", @missing;
+};
+
+subtest 'nor does the HTML of a platform web component use one' => sub {
+    for my $file ( grep {/\.ep\z/} map { path($_)->list_tree->map('to_string')->each } qw( themes t/fixtures/themes ) ) {
+        my @problems = moved_problems( $file, $classes );
+        is_deeply \@problems, [], $file or diag join "\n", @problems;
+    }
 };
 
 subtest 'every moved template uses the shell' => sub {

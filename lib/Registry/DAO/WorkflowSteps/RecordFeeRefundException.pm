@@ -14,7 +14,7 @@ class Registry::DAO::WorkflowSteps::RecordFeeRefundException :isa(Registry::DAO:
         return { stay => 1, errors => [ $found->{error} ] } if $found->{error};
 
         my $reason = $form_data->{reason};
-        $reason = defined $reason && !ref $reason ? $reason =~ s/\A\s+|\s+\z//gr : '';
+        $reason = defined $reason && !ref $reason ? trim($reason) : '';
         return { stay => 1, errors => ['Give the reason the platform returns its fee'] } unless length $reason;
 
         my $payment = $found->{payment};

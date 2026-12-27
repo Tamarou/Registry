@@ -757,35 +757,4 @@
 }
 </style>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const termsCheckbox = document.getElementById('terms-accepted');
-    const proceedButton = document.getElementById('create-tenant');
-    if (!termsCheckbox) return; // signup unavailable: nothing to submit
-
-    // Enable/disable button based on terms acceptance
-    function updateButtonState() {
-        proceedButton.disabled = !termsCheckbox.checked;
-    }
-    
-    termsCheckbox.addEventListener('change', updateButtonState);
-    
-    // Initial state
-    updateButtonState();
-    
-    // Handle form submission
-    proceedButton.addEventListener('click', function(e) {
-        if (!termsCheckbox.checked) {
-            e.preventDefault();
-            alert('Please accept the Terms of Service and Privacy Policy to continue.');
-            return;
-        }
-        
-        // Add terms acceptance to the request
-        const formData = new FormData();
-        formData.append('terms_accepted', '1');
-        
-        // HTMX will handle the actual submission
-    });
-});
-</script>
+<script src="<%= static_url %>/js/pages/signup-review.js"></script>

@@ -78,18 +78,19 @@ subtest 'responsive design utilities are available' => sub {
       ->content_like(qr/\@media.*max-width.*768px/, 'Mobile breakpoint media query is defined')
       ->content_like(qr/\@media \(min-width: 768px\)/, 'The shell widens at 768px')
       ->content_like(qr/\@media \(min-width: 1280px\)/, 'and again at 1280px')
-      ->content_like(qr/\.btn-lg/, 'Button size variants are defined');
+      ->content_like(qr/\.btn-sm\s*\{/, 'The small button size is defined')
+      ->content_like(qr/\.btn-xl\s*\{/, 'and the extra large one');
 };
 
 subtest 'page-specific styles are included' => sub {
     $t->get_ok('/css/app.css')
       ->status_is(200)
       ->content_like(qr/\.shell-bar/, 'Shell styles are defined')
-      ->content_like(qr/\.payment-/, 'Payment page styles are defined')
+      ->content_like(qr/#payment-element\s*\{/, 'Payment page styles are defined')
       ->content_like(qr/\.success-/, 'Success page styles are defined')
-      ->content_like(qr/\.marketing/, 'Marketing page styles are defined')
-      ->content_like(qr/\.hero/, 'Hero section styles are defined')
-      ->content_like(qr/\.features/, 'Features section styles are defined');
+      ->content_like(qr/\.landing-page\s*\{/, 'Landing page styles are defined')
+      ->content_like(qr/\.landing-hero\b/, 'Hero section styles are defined')
+      ->content_like(qr/\.landing-features\b/, 'Features section styles are defined');
 };
 
 subtest 'CSS has proper syntax and structure' => sub {

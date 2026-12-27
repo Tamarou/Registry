@@ -1,5 +1,5 @@
 # ABOUTME: DAO for user accounts with profile data. Handles creation,
-# ABOUTME: password hashing, and auth relationship accessors (passkeys, tokens, API keys).
+# ABOUTME: and auth relationship accessors (passkeys, tokens, API keys). There are no passwords.
 use 5.42.0;
 use Object::Pad;
 
@@ -8,8 +8,6 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     use Scalar::Util qw( blessed );
     use experimental 'keyword_any';
 
-    use Crypt::Passphrase;
-
     # The roles users.check_user_type permits. Named here so change_role refuses
     # an unknown one with a sentence, rather than letting the CHECK constraint
     # reject it with a database error nobody can act on.
@@ -17,7 +15,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
 
     field $id :param :reader;
     field $username :param :reader;
-    field $passhash :param :reader = '';
+    field $passhash :param = undef;    # a column nothing uses, until a later release drops it
     field $name :param :reader = '';
     field $email :param :reader = '';
     field $birth_date :param :reader;
@@ -91,11 +89,10 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
 
     sub find ( $class, $db, $filter, $order = { -desc => 'u.created_at' } ) {
         $db = $db->db if $db isa Registry::DAO;
-        delete $filter->{password};
         
         # Join users and user_profiles tables to get complete user data
         my $query = q{
-            SELECT u.id, u.username, u.passhash, u.birth_date, u.user_type, u.grade, u.created_at,
+            SELECT u.id, u.username, u.birth_date, u.user_type, u.grade, u.created_at,
                    u.email_verified_at, u.invite_pending, u.deactivated_at, u.finances,
                    up.email, up.name
             FROM users u
@@ -128,10 +125,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     # (e.g. listing staff for teacher assignment) use this instead.
     sub list ( $class, $db, $filter = {}, $order = { -desc => 'u.created_at' } ) {
         $db = $db->db if $db isa Registry::DAO;
-        delete $filter->{password};
 
         my $query = q{
-            SELECT u.id, u.username, u.passhash, u.birth_date, u.user_type, u.grade, u.created_at,
+            SELECT u.id, u.username, u.birth_date, u.user_type, u.grade, u.created_at,
                    u.email_verified_at, u.invite_pending, u.deactivated_at, u.finances,
                    up.email, up.name
             FROM users u
@@ -177,11 +173,6 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         }
         
         try {
-            my $crypt = Crypt::Passphrase->new(
-                encoder    => 'Argon2',
-                validators => [ 'Bcrypt', 'SHA1::Hex' ],
-            );
-
             # Separate data for users and user_profiles tables
             # invite_pending is on this list because signup sets it. The column
             # and its reader existed since passwordless-auth; nothing wrote it,
@@ -189,18 +180,12 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             # yet" had no answer.
             my %user_data = map { $_ => $data->{$_} } 
                            grep { exists $data->{$_} } 
-                           qw(username password birth_date user_type grade invite_pending);
+                           qw(username birth_date user_type grade invite_pending);
             
             my %profile_data = map { $_ => $data->{$_} } 
                               grep { exists $data->{$_} } 
                               qw(email name phone data);
 
-            if (defined $user_data{password}) {
-                $user_data{passhash} = $crypt->hash_password(delete $user_data{password});
-            } else {
-                delete $user_data{password};  # ensure no stray key sent to DB
-            }
-            
             # Validate input lengths for security
             if (exists $profile_data{email} && defined $profile_data{email} && length($profile_data{email}) > 255) {
                 croak "Email address is too long (maximum 255 characters)";
@@ -241,6 +226,16 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         };
     }
     
+    # A username nobody in this schema has, from the part of $email before the @.
+    sub username_for_email ( $class, $db, $email ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $base = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
+        $base = 'user' unless length $base;
+        my ( $name, $n ) = ( $base, 1 );
+        $name = $base . ++$n while $db->select( 'users', 'id', { username => $name } )->rows;
+        return $name;
+    }
+
     # Whether this account may be used at all.
     #
     # Checked on every authenticated request, at the single point both auth paths
@@ -420,17 +415,6 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         my $row = $db->query(
             'UPDATE users SET deactivated_at = NULL WHERE id = ? RETURNING *', $id )->hash;
         return $row ? __CLASS__->new(%$row) : $self;
-    }
-
-    method check_password ($password) {
-        return 0 unless $password && $passhash;
-        
-        my $crypt = Crypt::Passphrase->new(
-            encoder    => 'Argon2',
-            validators => [ 'Bcrypt', 'SHA1::Hex' ],
-        );
-        
-        return $crypt->verify_password($password, $passhash);
     }
 
     method passkeys ($db) {

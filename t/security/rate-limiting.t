@@ -146,7 +146,7 @@ subtest 'Static asset paths are excluded from rate limiting' => sub {
     # The assets a page actually loads (public/css, public/js, public/images,
     # /favicon.svg) are served, not counted against the limit: a real file
     # returns 200 after the page limit is spent.
-    for my $asset (qw( /css/app.css /js/form-builder.js /favicon.svg )) {
+    for my $asset (qw( /css/app.css /js/theme.js /favicon.svg )) {
         $t->get_ok( $asset, { 'X-Forwarded-For' => $ip } )
           ->status_is( 200, "$asset is served after the limit is spent" );
     }

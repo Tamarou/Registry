@@ -38,7 +38,7 @@ my sub with_captured_log ($app, $level, $cb) {
 }
 
 subtest 'schema miss (subdomain, no schema) degrades to registry with a WARN' => sub {
-    # Build a controller with a Host header that _extract_tenant_from_subdomain
+    # Build a controller with a Host header that _host_tenant
     # will parse as slug 'ghosttenant'.  The real DB has no such schema, so the
     # query returns 0 rows and the tenant helper should:
     #   - return 'registry' (resilience)

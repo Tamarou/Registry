@@ -27,6 +27,9 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
 
+    # The earlier steps the review page's Edit links open again, until this run has made its tenant.
+    method revises ($run) { return $run->data->{tenant} ? () : qw( profile users ) }
+
     method process($db, $form_data, $run = undef) {
         Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
@@ -208,7 +211,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my $raw = Registry::DAO::PlatformSetting->get( $db, $key );
         return $default unless defined $raw && $raw =~ /\S/;
 
-        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
+        my $v = trim($raw);
         return $v + 0 if $v =~ /\A[0-9]+\z/;
 
         warn "TenantPayment: $key is '$raw', which is not a number of tenants; using $default\n";
@@ -310,6 +313,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$error] };
         }
 
+        # So is this one: the address may have been edited since process() checked it.
+        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
+
         # The day's places, under their lock to commit: a place held for this run
         # is used up with the studio; with none, the signup needs a free place
         # that nobody waiting is owed. The first page only looked.
@@ -342,7 +350,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             @user_data = ($admin);
             for my $member (@$team) {
                 next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/@.*$//r =~ s/[^a-zA-Z0-9]//gr;
+                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
                 push @user_data, {
                     name          => $member->{name},
                     email         => $member->{email},

@@ -79,7 +79,7 @@ class Registry::DAO::TenantBrand {
         eval {
             if ( exists $data->{display_name} ) {
                 my $name = $data->{display_name} // '';
-                $name =~ s/\A\s+|\s+\z//g;
+                $name = trim($name);
                 croak 'display name contains control characters' if $name =~ /\p{Cc}/;
                 croak 'display name is longer than ' . MAX_NAME_CHARS . ' characters' if length $name > MAX_NAME_CHARS;
                 $set{display_name} = length $name ? $name : undef;

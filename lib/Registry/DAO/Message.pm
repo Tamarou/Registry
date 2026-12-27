@@ -82,7 +82,9 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         my $made;
         try {
             my $tx = $db->begin;
-            my $sending = $opts{send_now} || $message_data->{scheduled_for};
+            # A message with a time waits for it, whatever send_now says: send_due_scheduled sends it.
+            my $now     = $opts{send_now} && !$message_data->{scheduled_for};
+            my $sending = $now || $message_data->{scheduled_for};
             if ( $sending && $message_data->{message_type} ne 'emergency' ) {
                 $class->_sending_lock($db);
                 my $left = $class->_bulk_left($db);
@@ -92,7 +94,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             # Create the message
             my $message = $class->create($db, {
                 %$message_data,
-                sent_at => $opts{send_now} ? \'now()' : undef
+                sent_at => $now ? \'now()' : undef
             });
             
             # Add recipients
@@ -104,9 +106,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                 });
             }
 
-            # If sending now and no scheduling, write the notification rows with the message
-            $made = $class->_send_notifications($db, $message, $recipient_ids, %opts, defer => 1)
-                if $opts{send_now} && !$message_data->{scheduled_for};
+            # If sending now, write the notification rows with the message
+            $made = $class->_send_notifications($db, $message, $recipient_ids, %opts, defer => 1) if $now;
 
             $tx->commit;
 

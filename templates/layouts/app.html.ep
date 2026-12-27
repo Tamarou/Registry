@@ -8,7 +8,7 @@
 %#   stash no_container               the page in a bare <main>, full width, for pages that set their own (storefronts)
 %#   stash own_main                   the page brings its own <main> (the workflow layout); the shell adds none
 %#   content 'head'                   more <head>, after the stylesheets, the brand and the CSRF meta
-%#   content 'javascript'             scripts at the end of <body>, after HTMX's CSRF wiring and the sheet script
+%#   content 'javascript'             scripts at the end of <body>, after csrf.js, confirm.js and the sheet script
 %#   content                          the page
 %# The menu is never a page's: a link the bar should carry belongs in a home's menu.
 %#
@@ -86,33 +86,8 @@
         % }
     </div>
 
-    <script>
-        // Inject the CSRF token into every form, including those HTMX swaps in later.
-        function injectCsrfTokens() {
-            var token = document.querySelector('meta[name="csrf-token"]');
-            if (!token) return;
-            var tokenValue = token.getAttribute('content');
-            document.querySelectorAll('form').forEach(function (form) {
-                if (!form.querySelector('input[name="csrf_token"]')) {
-                    var input = document.createElement('input');
-                    input.type = 'hidden';
-                    input.name = 'csrf_token';
-                    input.value = tokenValue;
-                    form.appendChild(input);
-                }
-            });
-        }
-        document.addEventListener('DOMContentLoaded', injectCsrfTokens);
-        document.addEventListener('htmx:afterSwap', injectCsrfTokens);
-
-        // Every HTMX request carries the token in the header the CSRF hook reads.
-        document.addEventListener('htmx:configRequest', function (event) {
-            var token = document.querySelector('meta[name="csrf-token"]');
-            if (token) {
-                event.detail.headers['X-CSRF-Token'] = token.getAttribute('content');
-            }
-        });
-    </script>
+    <script src="<%= static_url %>/js/csrf.js"></script>
+    <script src="<%= static_url %>/js/confirm.js"></script>
     <script src="<%= static_url %>/js/components/nav-sheet.js"></script>
     <%= content 'javascript' %>
 </body>

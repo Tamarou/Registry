@@ -129,11 +129,6 @@ subtest 'the layout carries the merged head' => sub {
       ->element_exists( '.shell > main#main',                         'the main it skips to' )
       ->element_exists( '.shell > main.shell-main #probe-body',       'the page in the main column' )
       ->element_exists_not( '.grid-background',                       'no background effects unless asked' );
-    my $inline = join "\n", $t->tx->res->dom->find('body script:not([src])')->map('text')->each;
-    like $inline, qr/htmx:configRequest/,    'HTMX requests carry the CSRF token';
-    like $inline, qr/X-CSRF-Token/,          'in the header the CSRF hook reads';
-    like $inline, qr/input\.name = 'csrf_token'/, 'forms get the token injected';
-    like $inline, qr/htmx:afterSwap/,        'swapped-in forms too';
 
     probe( client(), '/al-probe?enable_background_effects=1&no_container=1' )
       ->element_exists( 'body > .grid-background', 'background effects when asked' )
@@ -143,6 +138,31 @@ subtest 'the layout carries the merged head' => sub {
     probe( client(), '/al-probe?own_main=1' )
       ->element_exists_not( 'main', 'own_main: the page brings its own main, the shell adds none' )
       ->element_exists( '.shell > #probe-body', 'the page sits in the shell' );
+};
+
+# The addresses of the scripts at the end of <body>, in order, without the static site's.
+sub body_scripts ($t) {
+    return $t->tx->res->dom->find('body > script')->map( sub ($script) {
+        ( $script->attr('src') // 'inline' ) =~ s{.*(?=/js/)}{}r;
+    } )->to_array;
+}
+
+subtest 'the shell loads confirm.js before nav-sheet.js' => sub {
+    my $scripts = body_scripts( probe( client(), '/al-probe' ) );
+    is_deeply [ grep { m{/(?:confirm|nav-sheet)\.js\z} } @$scripts ],
+        [ '/js/confirm.js', '/js/components/nav-sheet.js' ], 'each once, in that order';
+};
+
+subtest 'the shell loads csrf.js then confirm.js' => sub {
+    my $t = probe( client(), '/al-probe' );
+    is_deeply [ body_scripts($t)->@[ 0 .. 2 ] ], [ '/js/csrf.js', '/js/confirm.js', '/js/components/nav-sheet.js' ],
+        'both before nav-sheet.js';
+    $t->element_exists_not( 'body > script[src$="/js/csrf.js"]:is([defer], [async])', 'csrf.js runs in its place' )
+      ->get_ok('/js/csrf.js')->status_is( 200, 'csrf.js is served' )
+      ->content_like( qr/htmx:configRequest/,          'HTMX requests carry the CSRF token' )
+      ->content_like( qr/X-CSRF-Token/,                'in the header the CSRF hook reads' )
+      ->content_like( qr/input\.name = 'csrf_token'/,  'forms get the token injected' )
+      ->content_like( qr/htmx:afterSwap/,              'swapped-in forms too' );
 };
 
 subtest 'the bar for the signed in' => sub {

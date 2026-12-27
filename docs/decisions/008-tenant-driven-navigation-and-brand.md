@@ -226,3 +226,10 @@ in the route-coverage test.
 - A tenant needs a UI arrangement a home's menu and template cannot express.
 - A tenant needs more brand control than name, logo and accent.
 - A real teacher-only role is wanted.
+
+## Amendment, 2026-12-26: templates come from files only
+
+What this decision says of template rows no longer holds. No page, layout or
+partial is read from the database, no tenant is given a template row, and the
+template editor is gone. The step metadata, homes and menus are as described.
+See [Templates](../architecture/templates.md).

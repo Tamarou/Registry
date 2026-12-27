@@ -27,7 +27,6 @@ import_all_workflows($dao);    # the offer's checkout
     # A teacher, and a session whose three days are past, so attendance can be taken
     my $teacher = $dao->create( User => {
         username => 'robotics.teacher',
-        password => 'password123',
         email => 'robotics.teacher@afterschool.org',
         name => 'Alex Robotics',
         user_type => 'staff'
@@ -47,7 +46,6 @@ import_all_workflows($dao);    # the offer's checkout
         username => 'sarah.johnson',
         email => 'sarah.johnson@email.com',
         name => 'Sarah Johnson',
-        password => 'password123',
         user_type => 'parent'
     });
     

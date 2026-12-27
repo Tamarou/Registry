@@ -7,6 +7,7 @@ use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
 use Registry::MCP;
+use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
@@ -23,7 +24,6 @@ use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
-use Registry::Command::template;
 use Registry::Command::workflow;
 
 class Registry :isa(Mojolicious) {
@@ -129,6 +129,34 @@ class Registry :isa(Mojolicious) {
         return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
     }
 
+    # Each handler registered with add_page_handler, by name: the code the
+    # renderer was given. Only add_page_handler writes it.
+    field %page_handlers;
+
+    # Registers a template handler with the check for authority in the page: a
+    # template Registry::Guard::%PAGE_AUTHORITY lists is refused before it
+    # renders, whether or not its file declares the guard. The renderer's own
+    # add_handler skips it.
+    # Two handlers are left alone: epl compiles what ep hands it and nothing
+    # selects it by name, and csv writes data from the stash and never reads a page.
+    method add_page_handler ( $handler_name, $code ) {
+        $page_handlers{$handler_name} = sub ( $renderer, $c, $output, $options ) {
+            # The template asked for, not its file name, which a variant or the handler's own name changes.
+            my $guard = defined $options->{inline} ? undef : Registry::Guard::page_authority( $options->{template} );
+            $c->page_requires($guard) if $guard;
+            return $code->( $renderer, $c, $output, $options );
+        };
+        $self->renderer->add_handler( $handler_name => $page_handlers{$handler_name} );
+        return $self;
+    }
+
+    # The sorted names of the handlers registered with add_page_handler, less
+    # any the renderer has since been given other code for.
+    method page_handlers {
+        my $serving = $self->renderer->handlers;
+        return sort grep { ( $serving->{$_} // '' ) eq $page_handlers{$_} } keys %page_handlers;
+    }
+
     method startup {
         # Replace default Mojolicious logger with structured JSON logger.
         # Level defaults to the LOG_LEVEL environment variable, falling back to 'info'.
@@ -196,22 +224,12 @@ class Registry :isa(Mojolicious) {
         # HTMX plugin provides is_htmx_request, htmx->res->push_url, etc.
         $self->plugin('Mojolicious::Plugin::HTMX');
 
-        # DB-stored templates as first-class renderer citizens
-        $self->plugin('Mojolicious::Plugin::DBTemplates');
+        # Mojolicious's own handler of .ep files serves every page, include and
+        # layout by name, so it goes back through the check.
+        $self->add_page_handler( ep => $self->renderer->handlers->{ep} );
 
-        # Authority in the page: a template Registry::Guard::%PAGE_AUTHORITY
-        # lists is refused before it renders, whether the file or a stored row
-        # (which may lack the template's own declaration) would be served.
-        # Wraps the handler DBTemplates installed, so every render by name
-        # (pages, includes, layouts) passes through it.
-        my $ep_handler = $self->renderer->handlers->{ep};
-        $self->renderer->add_handler( ep => sub ( $renderer, $c, $output, $options ) {
-            my $name = defined $options->{inline} ? undef : $renderer->template_name($options);
-            if ( defined $name and my $guard = Registry::Guard::page_authority( $name =~ s/\.\w+\.\w+\z//r ) ) {
-                $c->page_requires($guard);
-            }
-            return $ep_handler->( $renderer, $c, $output, $options );
-        } );
+        # The theme's Markdown pages, which take the place of the .ep files of their names.
+        $self->plugin('Registry::Plugin::Pages');
 
         # An HTMX request answers with the page's body alone, for every page:
         # HX-Request: true marks it, unless the request is boosted or restores
@@ -221,6 +239,13 @@ class Registry :isa(Mojolicious) {
                 if $c->is_htmx_request
                 && !$c->htmx->req->boosted
                 && !$c->htmx->req->history_restore_request;
+        } );
+
+        # Both answers have one address. Without this a browser that goes Back to it
+        # shows the fragment it kept as a page of its own, with no styles or menus.
+        $self->hook( after_dispatch => sub ($c) {
+            $c->res->headers->append( Vary => 'HX-Request, HX-Boosted, HX-History-Restore-Request' )
+                if !$c->stash('mojo.static');
         } );
 
         # A fragment skips the page's wrapper, whichever way the template names
@@ -367,115 +392,71 @@ class Registry :isa(Mojolicious) {
 
         $self->helper(
             tenant => sub ($c, $explicit_tenant = undef) {
-                # Determine tenant: explicit param > header/cookie (authed only) > subdomain > default
-                # X-As-Tenant and as-tenant cookie are restricted to authenticated
-                # users to prevent unauthenticated cross-tenant access.
-                # Check both session auth and bearer token (API key) auth.
-                # Acting as a tenant requires MEMBERSHIP of it, not merely a
-                # login. This value becomes __tenant_slug, which selects the
-                # Postgres schema every subsequent query runs against and the
-                # Stripe Connect account a charge is destined for -- so
-                # authentication alone let any logged-in user read and write
-                # another tenant's database and point settlement elsewhere.
+                # An explicit argument wins, and is returned before anything is
+                # looked up: the lookups below go through $c->dao('registry'),
+                # and the dao helper calls back here with that argument.
+                # Tenant slugs must be safe SQL identifiers, here and below.
+                my $slug_shape = qr/\A[a-z][a-z0-9_]{0,62}\z/;
+                return $explicit_tenant =~ $slug_shape ? $explicit_tenant : 'registry'
+                    if $explicit_tenant;
+
+                # Worked out once per request.
+                my ( $host_tenant, $source ) =
+                    @{ $c->stash->{'registry.host_tenant'} //= [ $self->_host_tenant($c) ] };
+                $host_tenant //= 'registry';
+
+                # The X-As-Tenant header and the as-tenant cookie work only on the
+                # platform's own address: an operator can act as any tenant, so a
+                # script on one tenant's page must not be able to ask for another.
+                # A host whose domain lookup failed, or that is somebody's
+                # unverified domain, is not the platform's address either.
                 #
-                # req->cookie returns a Mojo::Cookie::Request OBJECT, not a
-                # string. Passing it through stringified it to
-                # "as-tenant=<slug>", which failed the slug regex below and fell
-                # back to registry -- so the cookie half has never worked at all,
-                # including for t/playwright/payment-smoke.spec.js, which sets it
-                # and expects to be routed to a tenant.
-                # Skipped entirely when an explicit tenant is passed. That is
-                # not just an optimisation: the membership check below goes
-                # through $c->dao('registry'), and the dao helper calls
-                # $c->tenant(...) -- so without this short-circuit the recursive
-                # call re-enters here and never terminates. An explicit argument
-                # wins over the header regardless.
-                my $header_tenant;
+                # They need a signed-in person who may act as that tenant (see
+                # _acting_tenant_for): the value becomes __tenant_slug, which
+                # selects the Postgres schema every query runs against and the
+                # Stripe Connect account a charge is destined for.
+                #
                 # Never on a connector path: consent, codes and tokens bind to the
                 # host's tenant, not to whichever one an operator is acting as.
                 # Nor on a sessionless request (the logo): it is the host's tenant's, whoever asks.
-                if ( !$explicit_tenant
+                if (   $host_tenant eq 'registry'
+                    && $source !~ /\A(?:unknown|unverified)\z/
                     && !$c->stash('registry.sessionless')
                     && !is_connector_path( $c->req->url->path->to_route )  # the decoded path, as the router matches
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
-                    my $cookie    = $c->req->cookie('as-tenant');
+                    my $cookie    = $c->req->cookie('as-tenant');    # an object, not its value
                     my $requested = $c->req->headers->header('X-As-Tenant')
                                  || ( $cookie ? $cookie->value : undef );
-                    $header_tenant = $self->_acting_tenant_for( $c, $requested );
+                    my $acting_as = $self->_acting_tenant_for( $c, $requested );
+                    return $acting_as if $acting_as;
                 }
 
-                my $subdomain_tenant = $self->_extract_tenant_from_subdomain($c);
-                my $raw = $explicit_tenant
-                    || $header_tenant
-                    || $subdomain_tenant;
-
-                # Whether $raw came from the (heuristic) subdomain path -- the
-                # only path the defensive schema check guards (explicit param,
-                # X-As-Tenant, and verified custom domains are deliberate or
-                # already validated).
-                my $from_subdomain = !$explicit_tenant
-                    && !$header_tenant
-                    && defined $subdomain_tenant;
-
-                # Custom domain lookup: if no tenant found via subdomain/header/cookie,
-                # check whether the Host header matches a verified custom domain.
-                # Uses $c->dao('registry')->db so the lookup goes through the existing
-                # helper (respecting $ENV{DB_URL}) rather than a bare Registry::DAO->new.
-                # The per-request query is an accepted trade-off; the domain index makes
-                # it sub-millisecond.
-                unless ($raw) {
-                    my $host = lc($c->req->url->to_abs->host // '');
-                    if ($host && $host !~ /\blocalhost\b/) {
-                        try {
-                            require Registry::DAO::TenantDomain;
-                            # Keep the DAO object alive while using its db handle.
-                            # Without this, the Mojo::Pg object is garbage collected,
-                            # invalidating the database connection.
-                            my $registry_dao = $c->dao('registry');
-                            my $db = $registry_dao->db;
-                            my $td = Registry::DAO::TenantDomain->find_by_domain($db, $host);
-                            if ($td && $td->status eq 'verified') {
-                                require Registry::DAO::Tenant;
-                                my $tenant = Registry::DAO::Tenant->find($db, { id => $td->tenant_id });
-                                $raw = $tenant->slug if $tenant;
-                            }
-                        }
-                        catch ($e) {
-                            $c->app->log->warn("Custom domain lookup failed: $e");
-                        }
-                    }
-                }
-
-                $raw //= 'registry';
-
-                # Sanitize: tenant slugs must be safe SQL identifiers
-                return 'registry' unless $raw =~ /\A[a-z][a-z0-9_]{0,62}\z/;
-
-                return $raw if $raw eq 'registry';
+                return 'registry' unless $host_tenant =~ $slug_shape;
+                return $host_tenant if $host_tenant eq 'registry';
 
                 # Defensive fallback (subdomain path only): if a subdomain-resolved
                 # tenant has no Postgres schema, degrade to the registry/platform
                 # site instead of letting a "relation does not exist" 500 escape.
-                # Explicit param / X-As-Tenant / verified custom domains are
-                # deliberate and not second-guessed here. Cache positive
-                # (schema-exists) results per process to bound the catalog query
-                # to once per valid tenant; never cache a miss, so a freshly
-                # provisioned schema is picked up on its next request.
-                return $raw unless $from_subdomain;
+                # A verified custom domain is deliberate and not second-guessed
+                # here. Cache positive (schema-exists) results per process to
+                # bound the catalog query to once per valid tenant; never cache a
+                # miss, so a freshly provisioned schema is picked up on its next
+                # request.
+                return $host_tenant unless $source eq 'subdomain';
                 state %schema_exists;
-                unless ( $schema_exists{$raw} ) {
+                unless ( $schema_exists{$host_tenant} ) {
                     my $found = eval {
                         my $registry_dao = $c->dao('registry');
                         $registry_dao->db->query(
                             'SELECT 1 FROM information_schema.schemata WHERE schema_name = ?',
-                            $raw
+                            $host_tenant
                         )->rows;
                     };
                     my $eval_err = $@;
 
                     if ($found) {
                         # Query succeeded and found the schema -- cache the hit.
-                        $schema_exists{$raw} = 1;
+                        $schema_exists{$host_tenant} = 1;
                     }
                     elsif ($eval_err) {
                         # The eval threw: a DB or infrastructure error, not a
@@ -483,18 +464,18 @@ class Registry :isa(Mojolicious) {
                         # tell "tenant schema genuinely absent" from "DB is down".
                         # Resilience is preserved either way (serve registry).
                         $c->app->log->error(
-                            "schema-existence check failed for tenant '$raw': $eval_err; serving registry");
+                            "schema-existence check failed for tenant '$host_tenant': $eval_err; serving registry");
                         return 'registry';
                     }
                     else {
                         # Query succeeded but returned 0 rows: schema genuinely absent.
                         $c->app->log->warn(
-                            "tenant '$raw' resolved but has no schema; serving registry");
+                            "tenant '$host_tenant' resolved but has no schema; serving registry");
                         return 'registry';
                     }
                 }
 
-                return $raw;
+                return $host_tenant;
             }
         );
 
@@ -614,6 +595,40 @@ class Registry :isa(Mojolicious) {
             }
             return $static->file($rel) ? 1 : 0;
         };
+        # A request of a great many small parts is refused before anything reads it.
+        # A form of millions of fields, or JSON of as many lists, fits in the size
+        # that a request may have, but took 15 seconds and over 2 GB to read, for
+        # anyone who sent it, signed in or not. So its separators are counted first,
+        # which takes no time. No Content-Type is trusted for this. Text in a form
+        # does not count: it arrives with its separators encoded. Mojolicious
+        # itself limits the parts of a multipart form, which is how a file comes.
+        #
+        # Mojolicious reads a body that calls itself a stream of events while it
+        # arrives, before any hook, event by event, also in a part of a form. No
+        # page takes one, so it loses its type and is read as a text like any other.
+        $self->hook(
+            after_build_tx => sub ( $tx, $app ) {
+                my $read_as_text = sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse };
+                my $content      = $tx->req->content;
+                $content->on( body    => $read_as_text );
+                $content->on( upgrade => sub ( $, $multipart ) {
+                    # A part may call itself one too, and no form of ours has parts within parts.
+                    $multipart->on( part => sub ( $, $part ) { $part->auto_upgrade(0)->on( body => $read_as_text ) } );
+                } );
+            }
+        );
+        # Registered before every other around_dispatch hook, so it runs first.
+        my $MOST_PARTS = 10_000;
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                my $content = $c->req->content;
+                return $next->() if $content->is_multipart || $content->body_size <= $MOST_PARTS;
+                return $next->() if $content->asset->slurp =~ tr/&,[{// <= $MOST_PARTS;
+                $c->app->log->warn( 'Refused a request of too many parts: ' . $content->body_size . ' bytes' );
+                $c->render( text => 'This request has too many parts.', status => 413 );
+            }
+        );
+
         $self->hook(
             around_dispatch => sub ( $next, $c ) {
                 $c->stash( 'registry.sessionless' => 1 )
@@ -918,8 +933,8 @@ class Registry :isa(Mojolicious) {
         # (errors/forbidden) in the shell, or alone to an htmx request, which
         # already sits in a page and swaps it in where the request's content
         # would have gone (layouts/app's htmx-config swaps a 403); no reload,
-        # which a refused panel would repeat. None of a refused page's own choices (layout,
-        # title, content blocks) reach it. 403 rather than 404 on the
+        # which a refused panel would repeat. None of a refused page's own choices (handler,
+        # layout, title, content blocks) reach it. 403 rather than 404 on the
         # platform's screens too: hiding a route from a signed-in tenant admin
         # buys nothing, since they can read the same refusal from the status
         # code either way. Returns 0.
@@ -930,10 +945,60 @@ class Registry :isa(Mojolicious) {
                     $c->render( json => { error => 'Forbidden' }, status => 403 );
                     return 0;
                 }
-                delete $c->stash->@{qw( layout extends title mojo.content )};
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
                 $c->render( template => 'errors/forbidden', format => 'html', status => 403,
                     layout => $headers->header('HX-Request') ? undef : 'app' );
                 return 0;
+            }
+        );
+
+        # Did a page of this very address send the request, by its Origin or else its Referer: the same
+        # scheme, host and port? One that names neither, or `null`, did not.
+        $self->helper(
+            is_from_here => sub ($c) {
+                my $headers = $c->req->headers;
+                my $from    = $headers->origin || $headers->referrer or return 0;
+                my ( $src, $own ) = ( Mojo::URL->new($from), $c->req->url->to_abs );
+                return 0 if lc( $src->host // '' ) ne lc( $own->host // '' );
+                return 0 if ( $src->port // '' ) ne ( $own->port // '' );
+                return ( $src->scheme // '' ) eq ( $own->scheme // '' ) ? 1 : 0;
+            }
+        );
+
+        # A save of the page editor whose sign-in ended reaches no step, and the typed text is nowhere else. So the
+        # refusal shows it, to copy: status 403, true. The editor's other buttons send no text, and are told that nothing
+        # was changed. For any other request it does nothing and returns false. Asked wherever such a request can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
+        # the page holds nothing that saves, begins no session, and is given to a form of this address only.
+        $self->helper(
+            typed_text_back => sub ( $c, %opt ) {
+                my $req = $c->req;
+                return 0 if $req->method ne 'POST' || $req->url->path->to_route !~ m{\A/page-editor/} || !$c->is_from_here;
+
+                # The end of a request that is too long never came, and `do` is the last field of the form.
+                my $is_cut = $req->is_limit_exceeded;
+                my $do      = $is_cut ? 'save' : $req->param('do') // '';
+                my $is_save = $do eq 'save';
+                return 0 if !$is_save && !grep { $do eq $_ } qw( put-back start-again use-shipped use-own );
+                my $text = $is_cut || !$is_save ? undef : $req->param('source');
+                return 0 if $is_save && !$is_cut && !defined $text;
+
+                # As long as a page may be, a line end counted once. What cannot be shown is dropped before anything goes
+                # through it: twice as much and one more is always too long, however its lines end.
+                my $most    = 102_400;
+                my $is_more = 0;
+                if ( defined $text ) {
+                    $text    = Registry::PageReader->with_lf( substr $text, 0, 2 * $most + 1 );
+                    $is_more = length $text > $most;
+                    $text    = substr $text, 0, $most;
+                }
+                my $why = !$c->stash('current_user') ? 'signed_out'
+                  : !$c->has_role('admin')           ? 'no_admin'
+                  : $opt{run_is_not_theirs}          ? 'other'
+                  :                                    'signed_out';    # the token ended
+                $c->res->headers->cache_control('no-store');
+                $c->render( template => 'page-editor/ended', format => 'html', status => 403,
+                    ended => { why => $why, is_save => $is_save, text => $text, is_more => $is_more } );
+                return 1;
             }
         );
 
@@ -1003,7 +1068,7 @@ class Registry :isa(Mojolicious) {
                 }
                 # To htmx, the page without the shell: the shell's htmx config swaps a 403 where the content would
                 # have gone. No HX-Refresh, which would have a refused load-triggered panel request itself forever.
-                delete $c->stash->@{qw( layout extends title mojo.content )};
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
                 return $c->render( template => 'workflow-not-included', format => 'html', status => 403, message => $copy,
                     layout => $c->req->headers->header('HX-Request') ? undef : 'app' );
             }
@@ -1152,6 +1217,7 @@ class Registry :isa(Mojolicious) {
                 }
                 return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
                 if ( $why eq 'role' ) {
+                    return 0 if $c->typed_text_back;
                     return 0 unless $c->require_auth;
                     return $c->render_forbidden;
                 }
@@ -1219,20 +1285,29 @@ class Registry :isa(Mojolicious) {
         $self->hook(
             before_server_start => sub ( $server, @ ) {
                 $self->import_schemas;
-                $self->import_templates;
                 $self->import_workflows(); # Use defaults: schema='registry', files=undef, verbose=0
                 $self->setup_recurring_jobs;
             }
         );
 
-        # DB-first template resolution handled in Controller::render.
+        # A form that another site sends comes without our cookie (SameSite=Lax),
+        # and never begins a session: its cookie would take the place of the one
+        # the browser has, and sign its person out. Whatever the answer did,
+        # nothing of a session is kept.
+        $self->hook( after_dispatch => sub ($c) {
+            return if uc( $c->req->method ) =~ /\A(?:GET|HEAD)\z/;
+            my $origin = $c->req->headers->origin // return;
+            return if ( Mojo::URL->new($origin)->host_port // '' ) eq ( $c->req->url->to_abs->host_port // '' );
+            return if defined $c->signed_cookie( $c->app->sessions->cookie_name );
+            delete @{ $c->stash }{qw( mojo.session mojo.active_session )};
+        } );
 
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
         # Accepts token from the csrf_token form field or the X-CSRF-Token header.
         $self->hook(
             before_dispatch => sub ($c) {
-                my $method = $c->req->method;
+                my $method = uc $c->req->method;    # as the router takes it
 
                 # Only validate state-changing HTTP methods
                 return unless $method =~ /\A(?:POST|PUT|PATCH|DELETE)\z/;
@@ -1267,31 +1342,28 @@ class Registry :isa(Mojolicious) {
                 # come from this app's own origin, by Origin or else Referer, or
                 # carry a token. A tokenless request with neither is refused, as
                 # a tokenless cross-site one is.
-                if ( $c->req->url->path =~ m{^/platform/jobs/} ) {
-                    my $own  = $c->req->url->to_abs;
-                    my $from = $c->req->headers->origin
-                        || $c->req->headers->referrer || '';
-                    my $src  = Mojo::URL->new($from);
-                    return if length $from
-                        && lc( $src->host // '' ) eq lc( $own->host // '' )
-                        && ( $src->port // '' ) eq ( $own->port // '' )
-                        && ( $src->scheme // '' ) eq ( $own->scheme // '' );
-                }
+                return if $c->req->url->path =~ m{^/platform/jobs/} && $c->is_from_here;
 
                 my $supplied =
                      $c->req->param('csrf_token')
                   || $c->req->headers->header('X-CSRF-Token')
                   || '';
 
+                # A form that another site sends comes without our cookie. No
+                # token is made for it: that would begin a new session, whose
+                # cookie takes the place of the one the browser has, and so
+                # signs its person out.
+                my $held = $c->session->{csrf_token};
+
                 # Mojolicious masks each issued token afresh (BREACH), so
                 # compare through its own unmasking check, never with eq.
-                $c->csrf_token;    # ensures the session holds a token
-                my $check = $c->app->validator->validation
-                    ->csrf_token( $c->session->{csrf_token} // '' )
+                my $check = defined $held && $c->app->validator->validation
+                    ->csrf_token($held)
                     ->input( { csrf_token => $supplied } )
                     ->csrf_protect;
 
-                if ( $check->has_error('csrf_token') ) {
+                if ( !$check || $check->has_error('csrf_token') ) {
+                    return if $c->typed_text_back;
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
@@ -1299,16 +1371,19 @@ class Registry :isa(Mojolicious) {
         );
 
         # Set security headers on every response
-        # Build CSP with optional static asset origin
+        # Build CSP with optional static asset origin. Scripts come from files
+        # only: a script or event attribute written into a page does not run.
         my $static_origin = $static_url ? " $static_url" : '';
         my $csp = join( '; ',
             "default-src 'self'$static_origin",
-            "script-src 'self' 'unsafe-inline' js.stripe.com$static_origin",
+            "script-src 'self' js.stripe.com$static_origin",
             "style-src 'self' 'unsafe-inline' fonts.googleapis.com$static_origin",
             "connect-src 'self' api.stripe.com",
             "frame-src js.stripe.com",
             "img-src 'self' data:$static_origin",
             "font-src 'self' fonts.googleapis.com fonts.gstatic.com$static_origin",
+            "object-src 'none'",
+            "base-uri 'none'",
         );
         $self->hook(
             after_dispatch => sub ($c) {
@@ -1342,10 +1417,6 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Database-first template resolution: check the tenant's schema for a
-        # customized template before falling back to the filesystem default.
-        # This is the mechanism that enables the workflow marketplace -- tenants
-        # can customize templates without modifying platform files.
         # Inject the CSRF hidden input into every HTML form in the rendered response.
         # This covers all templates without requiring each one to be updated individually.
         # The token value comes from the session-bound csrf_token helper.
@@ -1354,6 +1425,9 @@ class Registry :isa(Mojolicious) {
                 return unless $format && $format eq 'html';
                 return unless ref $output eq 'SCALAR';
                 return if $c->stash('registry.sessionless');
+
+                # A token begins a session, so only a form is a reason for one.
+                return unless $$output =~ /<form\b/i;
 
                 my $token = $c->csrf_token;
                 my $hidden = qq{<input type="hidden" name="csrf_token" value="$token">};
@@ -1529,10 +1603,6 @@ class Registry :isa(Mojolicious) {
         # admin and a guard only in the template is not a guard.
         $admin->post('/people/:id/role')->to('people#role')->name('admin_people_role');
 
-        # The template editor is template-editor's page; the old address goes there. A fixed
-        # same-host path: nothing in the request chooses where this goes.
-        $admin->get('/templates' => sub ($c) { $c->redirect_to('/template-editor') })->name('admin_templates');
-
         # Publish / unpublish programs and sessions.
         $admin->post('/programs/:id/status')
             ->to('admin_dashboard#set_program_status')
@@ -1679,6 +1749,7 @@ class Registry :isa(Mojolicious) {
         $auth->post('/magic/poll/:token_hash/complete')->to('Auth#magic_link_complete_by_hash');
         $auth->get('/magic/:token')->to('Auth#verify_magic_link');
         $auth->post('/magic/:token/complete')->to('Auth#complete_magic_link');
+        $auth->post('/magic/:token/approve')->to('Auth#approve_magic_link');
         $auth->post('/logout')->to('Auth#logout');
         $auth->get('/verify-email/:token')->to('Auth#verify_email');
         $auth->get('/register-passkey')->to('Auth#register_passkey');
@@ -1838,20 +1909,13 @@ class Registry :isa(Mojolicious) {
         return $permitted ? $requested : undef;
     }
 
-    # The storefront $tenant serves: the first of registry-storefront and tenant-storefront that is
-    # installed in its schema, enabled, and one its instance can run (Workflow->can_run, as a visitor
-    # would, or as %runner (started_by, user_id) says: the gate passes the signed-in person); undef if
-    # neither. $db is any handle: the tenant's rows are read through its own schema.
+    # The slug of the storefront $tenant serves (Workflow->storefront, which %runner is for: the gate passes
+    # the signed-in person), or undef. $db is any handle: the tenant's rows are read through its own schema.
     method storefront_workflow ( $db, $tenant, %runner ) {
         require Registry::DAO::Tenant;
         require Registry::DAO::Workflow;
         my $holder = Registry::DAO::Tenant->find( $db, { slug => $tenant } ) or return undef;
-        my $tdb    = $self->dao($tenant)->db;
-        for my $storefront (qw( registry-storefront tenant-storefront )) {
-            my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => $storefront } ) or next;
-            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { %runner, tenant_id => $holder->id } ) )[0];
-        }
-        return undef;
+        return Registry::DAO::Workflow->storefront( $self->dao($tenant)->db, $holder, %runner );
     }
 
     method import_workflows ($schema = 'registry', $files = undef, $verbose = 0) {
@@ -1872,24 +1936,6 @@ class Registry :isa(Mojolicious) {
             for my $line (split /\n/, $output) {
                 $self->log->debug($line) if $line;
             }
-        }
-    }
-
-    method import_templates () {
-        # Delegate to Registry::Command::template for consistent logic
-        my $template_cmd = Registry::Command::template->new(app => $self);
-
-        # Capture output and log it instead of printing to stdout
-        my $output = '';
-        {
-            local *STDOUT;
-            open STDOUT, '>', \$output;
-            $template_cmd->load('registry');
-        }
-
-        # Log each imported template
-        for my $line (split /\n/, $output) {
-            $self->log->debug($line) if $line;
         }
     }
 
@@ -1932,27 +1978,42 @@ class Registry :isa(Mojolicious) {
         return Registry::Utility::BaseDomain::base_domains();
     }
 
-    method _extract_tenant_from_subdomain ($c) {
-        my $host = lc( $c->req->headers->host || '' );
-        # Remove port if present
-        $host =~ s/:\d+$//;
+    # The tenant the request's host names, as ( $slug, $source ). $slug is undef
+    # when it names none. $source says how it was worked out:
+    #   subdomain   <slug>.<base domain>
+    #   domain      a verified custom domain
+    #   none        the platform's own address, or a host nobody has claimed
+    #   unverified  a custom domain some tenant added and has not verified
+    #   unknown     the custom domain lookup failed
+    method _host_tenant ($c) {
+        my $host = lc( $c->req->headers->host // '' ) =~ s/:\d+\z//r =~ s/\.\z//r;
+        return ( undef, 'none' ) unless length $host;
 
-        # Don't extract tenant from IP addresses
-        return if $host =~ /^\d+\.\d+\.\d+\.\d+$/;
+        # The platform's own domains come before any lookup: a row naming one of
+        # them, whoever owns it, must not take the platform's address away.
+        my @bases = $self->_base_domains;
+        return ( undef, 'none' ) if grep { $host eq $_ || $host eq "www.$_" } @bases;
 
-        # A tenant subdomain is exactly one label under a known base domain:
-        # <slug>.<base> -> slug. The bare apex (<base>) has no subdomain, and a
-        # host under no configured base is a custom domain (resolved elsewhere).
-        for my $base ( $self->_base_domains ) {
-            next unless length $base;
-            return if $host eq $base;                       # apex: no subdomain
-            if ( $host =~ /\A([^.]+)\.\Q$base\E\z/ ) {
-                my $subdomain = $1;
-                return $subdomain unless $subdomain eq 'www';
-                return;
-            }
+        # A tenant subdomain is exactly one label under a base domain.
+        for my $base (@bases) {
+            return ( $1, 'subdomain' ) if $host =~ /\A([^.]+)\.\Q$base\E\z/;
         }
-        return;
+
+        try {
+            require Registry::DAO::TenantDomain;
+            # Held while its handle is in use: the handle dies with its DAO.
+            my $registry_dao = $c->dao('registry');
+            my $db           = $registry_dao->db;
+            my $domain = Registry::DAO::TenantDomain->find_by_domain( $db, $host )
+                or return ( undef, 'none' );
+            my $slug = Registry::DAO::Tenant->find( $db, { id => $domain->tenant_id } )->slug;
+            return ( $slug, 'domain' ) if $domain->status eq 'verified';
+            return ( undef, $slug eq 'registry' ? 'none' : 'unverified' );
+        }
+        catch ($e) {
+            $c->app->log->warn("Custom domain lookup failed: $e");
+            return ( undef, 'unknown' );
+        }
     }
 }
 

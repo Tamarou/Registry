@@ -14,5 +14,9 @@
   {
     "spec": "ui-walkthrough.spec.js",
     "reason": "The walkthrough's platform-* pages are the platform admin's, on the platform host; every tenant page is walked on a signed-up tenant's host."
+  },
+  {
+    "spec": "page-editor.spec.js",
+    "reason": "The platform's admin finds the page editor in the menu of the platform's home, which only the platform host has."
   }
 ]

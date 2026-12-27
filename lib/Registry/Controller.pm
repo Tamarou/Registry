@@ -24,40 +24,18 @@ class Registry::Controller :isa(Mojolicious::Controller) {
         return $workflow;
     }
 
-    # TODO make this smarter about Registry things like workflows and steps etc.
+    # A page of the theme takes the place of the .ep file of its name, unless the caller names a handler.
     method render(@args) {
-        # Handle Mojolicious's include helper which passes a positional
-        # template name as the first argument (odd arg count).
+        # Mojolicious's include helper passes the template's name first, alone.
         unshift @args, 'template' if @args % 2;
         my %args = @args;
-        my $dao = $self->dao;
 
-        if ( $args{workflow} ) {
-            if ( my $workflow = $self->workflow( $args{workflow} ) ) {
-                $args{step} //=
-                  $self->workflow($workflow)->first_step( $dao->db );
-            }
+        # The slug of a stored step is part of a name, and must not lead to a file that is no template.
+        Carp::croak "the template name $args{template} leads out of the folder of templates" if ( $args{template} // '' ) =~ m{(?:\A|/)\.\.(?:/|\z)};
+
+        if ( $args{template} && !defined( $args{handler} // $self->stash('handler') ) && $self->page_for( $args{template} ) ) {
+            $args{handler} = 'page';
         }
-
-        if ( my $step = $args{step} ) {
-            unless ( $step isa Registry::DAO::WorkflowStep ) {
-                my $workflow = $self->workflow( $args{workflow} );
-                die "no workflow" unless $workflow;
-                $step = $workflow->get_step( $dao->db, { slug => $step } );
-            }
-            $args{template} //= $step->template( $dao->db );
-        }
-
-        if ( my $template = $args{template} ) {
-            unless ( $template isa Registry::DAO::Template ) {
-                # Template resolution (filesystem and DB) is handled by
-                # Mojolicious::Plugin::DBTemplates in the renderer pipeline.
-                return $self->SUPER::render( template => $template, %args );
-            }
-            # Direct Template object (from step->template) -- render inline
-            return $self->SUPER::render( inline => $template->content, %args );
-        }
-
         $self->SUPER::render(%args);
     }
 }

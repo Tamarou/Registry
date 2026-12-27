@@ -86,27 +86,4 @@
     </div>
 </form>
 
-<script>
-// Form validation
-document.addEventListener('DOMContentLoaded', function() {
-    const form = document.querySelector('form');
-    const capacityInputs = document.querySelectorAll('input[type="number"][name*="[capacity]"]');
-    const submitBtn = document.querySelector('button[type="submit"]');
-
-    function validateForm() {
-        let isValid = true;
-        capacityInputs.forEach(input => {
-            if (!input.value || parseInt(input.value) <= 0) {
-                isValid = false;
-            }
-        });
-        submitBtn.disabled = !isValid;
-    }
-
-    capacityInputs.forEach(input => {
-        input.addEventListener('input', validateForm);
-    });
-
-    validateForm(); // Initial validation
-});
-</script>
+<script src="<%= static_url %>/js/pages/configure-location.js"></script>

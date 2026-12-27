@@ -46,6 +46,7 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    # This also puts cpanm and carton on the PATH, so no job downloads them.
     - name: Setup Perl
       uses: shogo82148/actions-setup-perl@v1
       with:
@@ -56,16 +57,12 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
           libz-dev
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # No cache step. local/ is built here, fresh, on the same pinned image
     # every consumer runs on, and passed on as an artifact (#501).
@@ -137,16 +134,12 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
           libz-dev
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -188,14 +181,12 @@ jobs:
         export PGPASSWORD=postgres
         carton exec sqitch deploy db:pg://postgres@localhost/registry_test
 
-    - name: Import workflows and templates
+    - name: Import workflows
       run: |
         export PGPASSWORD=postgres
         export DB_URL="postgresql://postgres:postgres@localhost:5432/registry_test"
         echo "Importing workflows..."
         carton exec ./registry workflow import registry || echo "Workflow import failed, continuing..."
-        echo "Importing templates..."
-        carton exec ./registry template import registry || echo "Template import failed, continuing..."
         echo "Import phase completed"
 
     - name: Clean test database
@@ -284,11 +275,16 @@ jobs:
       with:
         perl-version: '5.42'
 
-    - name: Install Perl::Critic
+    # Perl::Critic only advises, so CPAN failing to give it must not fail the
+    # job, nor keep the check below from running.
+    - name: Install Perl::Critic (non-blocking)
+      id: critic
+      continue-on-error: true
       run: |
         cpanm --notest Perl::Critic
 
     - name: Run Perl::Critic (non-blocking)
+      if: steps.critic.outcome == 'success'
       run: |
         # Run perlcritic but don't fail the build on warnings
         # since Object::Pad code doesn't follow traditional Perl conventions
@@ -371,7 +367,7 @@ jobs:
     - name: Smoke-check the image
       run: |
         docker run --rm --entrypoint perl registry-ci \
-          -e 'use Mojolicious; use DBD::Pg; use IO::Socket::SSL; use Registry; print "ok\n"'
+          -e 'use Mojolicious; use DBD::Pg; use CommonMark; use IO::Socket::SSL; use Registry; print "ok\n"'
         # What the worker (`./registry minion worker`) loads
         docker run --rm --entrypoint perl registry-ci \
           -e 'use Minion; use Minion::Backend::Pg; use Mojolicious::Command::daemon; print "ok\n"'
@@ -432,14 +428,10 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
           libxml2-dev \
           postgresql-client \
           build-essential
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -511,12 +503,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential
-
-    - name: Install dependencies and tools
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential
 
     # local/ comes from the install job (see there for why there is no cache).
     # `carton check` below verifies it satisfies the cpanfile.
@@ -621,12 +608,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
-
-    - name: Install cpanm and Carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -739,12 +721,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
-
-    - name: Install cpanm and Carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/

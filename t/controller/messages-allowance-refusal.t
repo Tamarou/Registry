@@ -25,7 +25,7 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 
 my $SLUG  = 'cm_studio';
-my $admin = $dao->create( User => { username => 'cm_admin', name => 'CM Admin', email => 'cm_admin@test.local', user_type => 'admin', password => 'x' } );
+my $admin = $dao->create( User => { username => 'cm_admin', name => 'CM Admin', email => 'cm_admin@test.local', user_type => 'admin' } );
 my $tenant = Registry::DAO::Tenant->provision( $db, { name => 'CM Studio', slug => $SLUG, users => [$admin] } );
 accept_solo( $db, $tenant );
 join_tenant( $dao, $admin, undef, $SLUG );
@@ -76,7 +76,7 @@ subtest 'an emergency is not refused' => sub {
 # A teacher is staff (ADR 008); instructor was never a role. check_tenant_user_role refuses one now, so the
 # row is written as a database from before that CHECK could hold it, and it must grant nothing.
 subtest 'legacy instructor gains nothing' => sub {
-    my $legacy = $dao->create( User => { username => 'cm_legacy', name => 'Legacy', email => 'cm_legacy@test.local', user_type => 'parent', password => 'x' } );
+    my $legacy = $dao->create( User => { username => 'cm_legacy', name => 'Legacy', email => 'cm_legacy@test.local', user_type => 'parent' } );
     join_tenant( $dao, $legacy, 'parent', $SLUG );
     $db->query('ALTER TABLE registry.tenant_users DROP CONSTRAINT check_tenant_user_role');
     $db->query( q{UPDATE registry.tenant_users SET role = 'instructor' WHERE user_id = ?}, $legacy->id );

@@ -32,7 +32,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username => 'return_to_user',
     email    => 'return_to@example.com',
     name     => 'Return To',
-    password => 'test_password',
 } );
 
 # Sign-in needs a role here (the platform), and a platform admin with nowhere to
@@ -73,6 +72,7 @@ subtest 'a magic link completed in the requesting browser lands on return_to' =>
     my ( $tok, $plaintext ) = token();
     $t->get_ok("/auth/login?return_to=$enc")->status_is(200);
     $t2->get_ok("/auth/magic/$plaintext")->status_is(200);    # the link opened elsewhere
+    $tok->verify( $db->db );                                  # and the code typed there
     $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete' )
       ->status_is(302)->header_is( Location => $return_to );
 };
@@ -104,7 +104,7 @@ subtest 'passkey completion returns redirect_to' => sub {
     Registry::DAO::Passkey->create( $db->db, { user_id => $user->id, credential_id => $cred_id, public_key => $cose } );
 
     $t->get_ok("/auth/login?return_to=$enc")->status_is(200);
-    $t->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $user->email } )
+    $t->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => {} )
       ->status_is(200);
     my ( $challenge, $rp_id ) = ( $t->tx->res->json->{challenge}, $t->tx->res->json->{rpId} );
 
@@ -160,7 +160,7 @@ subtest 'a session return_to altered after login is checked again when used' => 
     my $t = browser();
     my ( $tok, $plaintext ) = token();
     $t->get_ok("/auth/login?return_to=$enc");
-    $t->get_ok("/auth/magic/$plaintext");
+    $tok->verify( $db->db );
     $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete', { 'X-Set-Return-To' => '//evil.com' } )
       ->status_is(302)->header_is( Location => $home );
 };
@@ -186,7 +186,7 @@ subtest 'an invite still goes to passkey registration' => sub {
     $t = browser();
     ( $tok, $plaintext ) = token('invite');
     $t->get_ok("/auth/login?return_to=$enc");
-    $t->get_ok("/auth/magic/$plaintext");
+    $tok->verify( $db->db );
     $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete' )
       ->status_is(302)->header_is( Location => '/auth/register-passkey' );
     $t->get_ok('/auth/magic-link-sent')->header_is( 'X-Session-Return-To' => '(none)', 'cleared on the by-hash path too' );

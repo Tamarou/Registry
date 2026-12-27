@@ -77,7 +77,7 @@ subtest 'wide-screen breakpoint provides 4-across feature card layout (issue #13
     my ($wide_block) = ($app_css =~ /\@media[^{]*min-width[^{]*1280px[^{]*\{([^}]+(?:\{[^}]*\}[^}]*)*)\}/s);
     ok($wide_block, 'wide-screen (min-width: 1280px) media query block is present');
 
-    like($wide_block, qr/landing-features-grid|features-grid/,
+    like($wide_block, qr/\.landing-features-grid\b/,
         'wide-screen breakpoint targets the feature grid');
     like($wide_block, qr/repeat\(\s*4\s*,/,
         'wide-screen breakpoint sets 4-column feature grid');
@@ -87,10 +87,25 @@ subtest 'mobile breakpoint collapses feature grid to single column (issue #132)'
     my ($mobile_block) = ($app_css =~ /\@media[^{]*max-width[^{]*768px[^{]*\{(.+)/s);
     ok($mobile_block, 'mobile media query block is present');
 
-    like($mobile_block, qr/landing-features-grid|features-grid/,
+    like($mobile_block, qr/\.landing-features-grid\b/,
         'mobile breakpoint targets the feature grid');
     like($mobile_block, qr/grid-template-columns\s*:\s*1fr/,
         'mobile breakpoint collapses feature grid to 1 column');
+};
+
+# ---------------------------------------------------------------------------
+# The form of a Markdown page (Registry::PageHtml)
+# ---------------------------------------------------------------------------
+subtest 'a lone checkbox stands beside its label' => sub {
+    my ($size) = $app_css =~ /^section\[data-component="workflow-content"\] input:where\(\[type="checkbox"\]\) \{([^}]+)\}/m;
+    like $size // '', qr/\bwidth:\s*auto\b/, 'it is not stretched like a text field';
+    my ($group) = $app_css =~ /^\.form-group:has\(> input\[type="checkbox"\] \+ label\) \{([^}]+)\}/m;
+    like $group // '', qr/\bgrid-template-columns:\s*auto 1fr\b/, 'its label is in the column next to it';
+};
+
+subtest 'a list of errors keeps its bullets inside its box' => sub {
+    my ($list) = $app_css =~ /^ul\.alert \{([^}]+)\}/m;
+    like $list // '', qr/\bpadding-inline-start:\s*var\(--space-8\)/, 'there is room for them';
 };
 
 done_testing;

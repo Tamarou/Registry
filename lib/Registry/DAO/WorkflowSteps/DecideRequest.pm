@@ -83,7 +83,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $decision = $form_data->{decision};
         return again('Choose approve or decline') unless defined $decision && !ref $decision && $decision =~ /\A(?:approve|decline)\z/;
         my $note = $form_data->{note};
-        $note = defined $note && !ref $note ? $note =~ s/\A\s+|\s+\z//gr : '';
+        $note = defined $note && !ref $note ? trim($note) : '';
         return again('Say why you decline, so the family can be told') if $decision eq 'decline' && !length $note;
         my $admin = ( $run->data->{user} // {} )->{id} or return again('Sign in to decide a request');
 

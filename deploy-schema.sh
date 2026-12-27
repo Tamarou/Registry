@@ -7,4 +7,4 @@ echo "Deploying database schema via sqitch..."
 carton exec sqitch deploy
 
 echo "Schema deployment complete!"
-echo "You can now run the workflow and template imports."
+echo "You can now run the workflow import."

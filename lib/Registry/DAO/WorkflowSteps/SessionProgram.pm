@@ -48,7 +48,7 @@ class Registry::DAO::WorkflowSteps::SessionProgram :isa(Registry::DAO::WorkflowS
             return $self->chosen( $run, $program->id, $f{location_id} );
         }
 
-        my $name = $f{program_name} =~ s/\A\s+|\s+\z//gr;
+        my $name = trim( $f{program_name} );
         unshift @errors, 'Name the program' unless length $name;
         return { stay => 1, errors => \@errors } if @errors;
 

@@ -91,10 +91,7 @@ use Carp qw(croak);
                 workflow_id => $new_workflow->id,
                 slug        => $step_data->{slug},
                 description => $step_data->{description} // '',
-                template_id =>
-                  $self->_get_template_id( $db, $step_data->{template} )
-                  // undef,
-                class => $step_data->{class} // 'Registry::DAO::WorkflowStep',
+                class       => $step_data->{class} // 'Registry::DAO::WorkflowStep',
             };
 
             # Add dependency if we have a previous step
@@ -145,16 +142,6 @@ use Carp qw(croak);
             workflow => $new_workflow->id,
             created  => 1,
         };
-    }
-
-    # Helper method to find a template ID by slug
-    method _get_template_id( $db, $template_slug ) {
-        return unless $template_slug;
-
-        my $result =
-          $db->select( 'templates', ['id'], { slug => $template_slug } )->hash;
-
-        return $result ? $result->{id} : undef;
     }
 
 }

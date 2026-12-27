@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
-# ABOUTME: Guards the copy rule that the customer organisation is a "tenant", never a "studio": templates outside %# comments
-# ABOUTME: and the name/label/description/title values of workflows/*.y*ml may say "in-studio" (a physical class) and the listed exceptions only.
+# ABOUTME: Guards the copy rule that the customer organisation is a "tenant", never a "studio": templates outside %# comments, a theme's
+# ABOUTME: pages and the name/label/description/title values of workflows/*.y*ml may say "in-studio" (a physical class) and the listed exceptions only.
 use 5.42.0;
 use warnings;
 use Test::More;
@@ -13,10 +13,6 @@ use experimental 'signatures';
 # matches its file fails the run, so the list cannot go stale.
 my $WORKPLACE = q{marketing line: the studio is where the artist makes art, not the customer organisation (G13)};
 my @EXCEPTIONS = (
-    { file => 'templates/index.html.ep',                       phrase => 'get back to the studio',  reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'More Studio Time',        reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'More Time in the Studio', reason => $WORKPLACE },
-    { file => 'templates/index.html.ep',                       phrase => 'your studio time',        reason => $WORKPLACE },
     { file => 'templates/tenant-signup/index.html.ep',         phrase => 'get back to the studio',  reason => $WORKPLACE },
     { file => 'templates/tenant-signup/landing.html.ep',       phrase => 'get back to the studio',  reason => $WORKPLACE },
     { file => 'templates/registry-storefront/landing.html.ep', phrase => 'More studio time',        reason => $WORKPLACE },
@@ -32,9 +28,10 @@ sub studio_words ($text) {
     return $rest =~ /(\w*studio\w*(?:'s)?)/gi;
 }
 
-# Template lines that use the word, skipping %# comment lines, which never reach a page.
-sub template_hits ($text) {
-    return grep { !/\A\s*%#/ && studio_words($_) } split /\n/, $text;
+# Lines of a template that use the word, skipping %# comment lines, which never
+# reach a page. In a page of Markdown such a line is not a comment, and is shown.
+sub template_hits ( $text, $is_markdown = 0 ) {
+    return grep { ( $is_markdown || !/\A\s*%#/ ) && studio_words($_) } split /\n/, $text;
 }
 
 # "key: value" for each copy key, at any depth, whose value uses the word.
@@ -82,6 +79,7 @@ subtest 'matcher flags every studio form' => sub {
     ok !studio_words($_), "does not flag '$_'" for 'in-studio', 'In-Studio', 'IN-STUDIO day view', 'tenant';
     is scalar( template_hits("<p>Your studio</p>\n") ), 1, 'flags a template line';
     is scalar( template_hits("%# the studio's own time\n  %# a studio comment\n") ), 0, 'does not flag a %# comment';
+    is scalar( template_hits( "%# the studio's own time\n", 1 ) ), 1, 'flags such a line in Markdown, which shows it';
     is scalar( template_hits("<!-- the studio -->\n") ), 1, 'flags an HTML comment, which reaches the page';
     is scalar( yaml_hits("steps:\n  - slug: x\n    description: |\n      Set up the\n      studio's page\n") ), 1,
         'flags studio in a YAML block-scalar description';
@@ -90,7 +88,8 @@ subtest 'matcher flags every studio form' => sub {
 };
 
 my %texts;
-$texts{ $_->to_rel('.')->to_string } = $_->slurp('UTF-8') for path('templates')->list_tree->grep(qr/\.ep\z/)->each;
+$texts{ $_->to_rel('.')->to_string } = $_->slurp('UTF-8') for path('templates')->list_tree->grep(qr/\.ep\z/)->each,
+    path('themes')->list_tree->grep(qr/\.(?:ep|md)\z/)->each;
 my %workflows;
 $workflows{ $_->to_rel('.')->to_string } = $_->slurp('UTF-8') for path('workflows')->list->grep(qr/\.ya?ml\z/)->each;
 
@@ -107,7 +106,7 @@ subtest 'exceptions need a reason and a match' => sub {
 
 my @hits;
 for my $rel ( sort keys %texts ) {
-    push @hits, map {"$rel: $_"} template_hits( without_exceptions( $rel, $texts{$rel}, \@EXCEPTIONS ) );
+    push @hits, map {"$rel: $_"} template_hits( without_exceptions( $rel, $texts{$rel}, \@EXCEPTIONS ), $rel =~ /\.md\z/ );
 }
 for my $rel ( sort keys %workflows ) {
     push @hits, map {"$rel: $_"} yaml_hits( $workflows{$rel} );

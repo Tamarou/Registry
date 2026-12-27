@@ -18,7 +18,7 @@ my $dao  = $t_db->db;
 my $db   = $dao->db;
 
 subtest 'the names the platform needs for itself are reserved' => sub {
-    # www is not a style choice. Registry.pm's _extract_tenant_from_subdomain
+    # www is not a style choice. Registry.pm's _host_tenant
     # returns undef for it explicitly, so a tenant provisioned as www could
     # never be reached at its own URL -- an inert tenant by construction,
     # holding a name forever.
