@@ -480,14 +480,6 @@ section[data-component="workflow-content"] label {
   margin-bottom: var(--space-6);
 }
 
-/* The digits that a sign-in page shows, to be typed on another device */
-.sign-in-code {
-  margin-block: var(--space-4);
-  font-size: var(--font-size-3xl);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.25em;
-}
-
 /* Bare label and control inside a .form-group look like .form-label and .form-input */
 .form-group > label {
   display: block;

@@ -1745,11 +1745,9 @@ class Registry :isa(Mojolicious) {
         $auth->get('/login')->to('Auth#login');
         $auth->get('/magic-link-sent')->to('Auth#magic_link_sent');
         $auth->post('/magic/request')->to('Auth#request_magic_link');
-        $auth->get('/magic/poll/:token_hash')->to('Auth#magic_link_status');
-        $auth->post('/magic/poll/:token_hash/complete')->to('Auth#magic_link_complete_by_hash');
+        $auth->post('/magic/code')->to('Auth#sign_in_with_code');
         $auth->get('/magic/:token')->to('Auth#verify_magic_link');
         $auth->post('/magic/:token/complete')->to('Auth#complete_magic_link');
-        $auth->post('/magic/:token/approve')->to('Auth#approve_magic_link');
         $auth->post('/logout')->to('Auth#logout');
         $auth->get('/verify-email/:token')->to('Auth#verify_email');
         $auth->get('/register-passkey')->to('Auth#register_passkey');

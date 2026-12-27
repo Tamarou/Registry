@@ -4,7 +4,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
-const { newTenant, queryJson } = require('./journey_helpers');
+const { helper, newTenant, queryJson } = require('./journey_helpers');
 
 // A tenant signed up through the funnel: its people are accounts of its own schema, and every
 // page is opened on its host.
@@ -133,7 +133,7 @@ test.describe('Magic link request flow', () => {
 
     // Should land on the magic-link-sent page
     await expect(registryPage.locator('h1')).toContainText('Check Your Email');
-    await expect(registryPage.locator('body')).toContainText('magic link');
+    await expect(registryPage.getByLabel('Code from the mail')).toBeVisible();
     await captureScreens(registryPage, 'auth/magic-link-sent', testInfo);
   });
 
@@ -359,64 +359,47 @@ test.describe('Email verification flow', () => {
 });
 
 // ===========================================================================
-// 7. Cross-device polling awareness
+// 7. The code in the mail
 // ===========================================================================
-// The link is read from the stored notification, as the mail holds it.
-test.describe('Cross-device polling awareness', () => {
-  test('magic-link-sent page has polling target with token hash', async ({ registryPage, testDB }) => {
-    // Create a user so the magic link request generates a real token
+test.describe('The code in the mail', () => {
+  // Asks for a mail on `page` for a new parent of the tenant, and gives the link and the code in it.
+  async function askForMail(page, testDB, tag) {
     const ts = Date.now();
-    const email = `poll_test_${ts}@example.com`;
-    await createUserWithMagicToken(testDB, {
-      email,
-      username: `poll_test_${ts}`,
-    });
-
-    // Submit the email form to trigger magic link generation
-    await registryPage.goto('/auth/login');
-    const emailInput = registryPage.locator('input[name="email"]');
-    await emailInput.fill(email);
-    await registryPage.locator('form button[type="submit"], form input[type="submit"]').first().click();
-    await registryPage.waitForLoadState('networkidle');
-
-    // The sent page should have the poll-target element with a token hash
-    const pollTarget = registryPage.locator('#poll-target');
-    await expect(pollTarget).toBeAttached();
-    const hash = await pollTarget.getAttribute('data-token-hash');
-    expect(hash).toBeTruthy();
-    expect(hash.length).toBeGreaterThan(10);
-  });
-
-  test('the code typed on the phone signs in the laptop, and opening the link does not', async ({ registryPage, browser, testDB }) => {
-    const ts = Date.now();
-    const email = `two_devices_${ts}@example.com`;
-    await createUserWithMagicToken(testDB, { email, username: `two_devices_${ts}` });
-
-    await registryPage.goto('/auth/login');
-    await registryPage.fill('#email', email);
-    await registryPage.click('form[action="/auth/magic/request"] button[type="submit"]');
-    const code = (await registryPage.locator('#sign-in-code').textContent()).trim();
-    expect(code).toMatch(/^\d{4}$/);
-
+    const email = `${tag}_${ts}@example.com`;
+    helper(testDB, ['add-member', tenant.slug, 'parent', `${tag}_${ts}`, 'Code Reader', email]);
+    await page.goto('/auth/login');
+    await page.fill('#email', email);
+    await page.click('form[action="/auth/magic/request"] button[type="submit"]');
+    await expect(page.locator('h1')).toHaveText('Check Your Email');
     const [{ link }] = queryJson(testDB, tenant.slug, `SELECT n.metadata->>'magic_link_url' AS link
       FROM notifications n JOIN user_profiles p USING (user_id) WHERE p.email = ? ORDER BY n.created_at DESC LIMIT 1`, email);
-    const phone = await (await browser.newContext()).newPage();
-    await phone.goto(link);
-    // Two polls' time: the laptop has asked since the link was opened.
-    await registryPage.waitForTimeout(4500);
-    expect(new URL(registryPage.url()).pathname).toBe('/auth/magic/request');
+    return { link, code: helper(testDB, ['mailed-code', tenant.slug, email]) };
+  }
 
-    const wrong = String((Number(code) + 1) % 10000).padStart(4, '0');
-    await phone.fill('#code', wrong);
-    await phone.click('form[action$="/approve"] button');
-    await expect(phone.locator('#code-error')).toContainText('does not match');
-    await phone.fill('#code', code);
-    await phone.click('form[action$="/approve"] button');
-    await expect(phone.locator('h2')).toHaveText('Your other device is signing in');
+  for (const javaScriptEnabled of [true, false]) {
+    test(`typed on the page that asked, it signs that browser in, ${javaScriptEnabled ? 'with' : 'without'} JavaScript`, async ({ browser, testDB }, testInfo) => {
+      const page = await (await browser.newContext({ baseURL: tenant.base, javaScriptEnabled })).newPage();
+      const { link, code } = await askForMail(page, testDB, javaScriptEnabled ? 'code_js' : 'code_nojs');
+      expect(code).toMatch(/^\d{6}$/);
 
-    await registryPage.waitForURL((url) => !url.pathname.startsWith('/auth/'));
-    await registryPage.goto('/auth/register-passkey');
-    await expect(registryPage.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
-    await phone.context().close();
-  });
+      const phone = await (await browser.newContext()).newPage();
+      await phone.goto(link);
+      await expect(phone.locator('main input:not([type="hidden"])'), 'the link has its button only').toHaveCount(0);
+
+      await page.getByLabel('Code from the mail').fill(String((Number(code) + 1) % 1000000).padStart(6, '0'));
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(page.locator('#code-error')).toContainText('did not work');
+      await captureScreens(page, 'auth/wrong-code', testInfo);
+      await page.getByLabel('Code from the mail').fill(`${code.slice(0, 3)} ${code.slice(3)}`);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(page).not.toHaveURL(/\/auth\//);
+      await page.goto('/auth/register-passkey');
+      await expect(page.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
+
+      await phone.reload();
+      await expect(phone.locator('main'), 'the code has spent the link').toContainText('already been used');
+      await phone.context().close();
+      await page.context().close();
+    });
+  }
 });

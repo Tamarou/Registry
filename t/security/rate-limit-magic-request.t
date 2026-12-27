@@ -1,14 +1,20 @@
-# ABOUTME: Tests that /auth/magic/request uses the tight auth rate limit (10/min).
-# ABOUTME: Verifies the magic-link request endpoint is not left on the general 100/min limit.
+# ABOUTME: Tests that asking for a sign-in mail and typing its code use the tight auth rate limit (10/min).
+# ABOUTME: Verifies that neither endpoint is left on the general 100/min limit, and that no sign-in path is exempt.
 
 use 5.42.0;
 use FindBin qw($Bin);
 use lib "$Bin/../../lib", "$Bin/../lib", "lib", "t/lib";
 use experimental qw(defer);
-use Test::More import => [qw( done_testing is isnt ok plan subtest )];
+use Test::More import => [qw( done_testing is is_deeply subtest )];
 defer { done_testing };
 
 use Registry::Middleware::RateLimit;
+use Test::Mojo;
+use Test::Registry::DB;
+
+my $tdb = Test::Registry::DB->new;
+$ENV{DB_URL} = $tdb->uri;
+delete $ENV{REGISTRY_RATE_LIMIT_DISABLED};
 
 # /auth/magic/request issues a magic-link email and consumes a token-generation
 # budget.  It must be limited at the AUTH_LIMIT (10/min), not the GENERAL_LIMIT
@@ -22,14 +28,21 @@ subtest '_limit_for_path returns AUTH_LIMIT for /auth/magic/request' => sub {
         '/auth/magic/request gets the AUTH_LIMIT (10), not the GENERAL_LIMIT (100)';
 };
 
+subtest 'typing a code is held to the sign-in limit' => sub {
+    my $t   = Test::Mojo->new('Registry');
+    my $max = $Registry::Middleware::RateLimit::AUTH_LIMIT;
+    # Refused for its missing token, which is as good: it was let through to be judged.
+    $t->post_ok( '/auth/magic/code' => form => { code => '123456' } )->status_is(403) for 1 .. $max;
+    $t->post_ok( '/auth/magic/code' => form => { code => '123456' } )->status_is(429);
+    $t->post_ok( '/auth/magic/%63ode' => form => { code => '123456' } )->status_is( 429, 'however it is spelt' );
+};
+
+subtest 'no sign-in path is exempt' => sub {
+    is_deeply [ grep {m{\A/auth}} @Registry::Middleware::RateLimit::EXCLUDED_PREFIXES ], [], 'none under /auth';
+};
+
 subtest '_limit_for_path returns GENERAL_LIMIT for unrelated auth paths' => sub {
     my $rl = Registry::Middleware::RateLimit->new;
-
-    # /auth/magic/poll/ is in @EXCLUDED_PREFIXES and never reaches _limit_for_path,
-    # but if it did it must NOT accidentally match the magic/request pattern.
-    my $poll_limit = $rl->_limit_for_path('/auth/magic/poll/abc123');
-    is $poll_limit, $Registry::Middleware::RateLimit::GENERAL_LIMIT,
-        '/auth/magic/poll/... does not match the magic/request auth pattern';
 
     # Other /auth/ paths that are not login, password, magic/request or passkey sign-in
     my $other_limit = $rl->_limit_for_path('/auth/register-passkey');
