@@ -107,7 +107,7 @@ my sub meters () { return $db->query('SELECT count(*) FROM registry.metering_eve
 # The answer is the editor's page.
 my sub editor_ok ( $t, $what ) {
     $t->status_is( 200, "$what: the editor opens" )->text_is( 'main h1' => 'Pages', "$what: with its heading" )
-        ->element_exists( 'body[data-layout="app"] #shell-nav', "$what: on the shell" );
+        ->element_exists( 'body[data-layout="app"] [data-page-editor="list"]', "$what: Registry's own page, on the shell" );
     return $t;
 }
 
@@ -264,13 +264,16 @@ subtest 'no tenant can get it' => sub {
 };
 
 subtest 'no page of a tenant hides the editor' => sub {
-    my %broken = map { $_ => "``` $PLANTED\n" } Registry::Theme->version(1)->page_names->@*;
-    cmp_ok scalar keys %broken, '>=', 2, 'there are pages that can be edited';
+    my @editable = Registry::Theme->version(1)->page_names->@*;
+    cmp_ok scalar @editable, '>=', 2, 'there are pages that can be edited';
+
+    # A page without a mistake for the editor itself, because one with a mistake would not be shown anyway.
+    my %row = ( ( map { $_ => "``` $PLANTED\n" } @editable ), 'page-editor/pages' => "# $PLANTED\n" );
     for (@LET_IN) {
         my ( $who, $t, $host, $schema ) = @$_;
         my $sdb = $dao->connect_schema($schema)->db;
-        for my $page ( 'page-editor/pages', sort keys %broken ) {
-            $sdb->insert( 'theme_pages', { page => $page, source => $broken{$page} // "# $PLANTED\n", base_version => 1, saved_by => $platform->primary_user($db)->id } );
+        for my $page ( sort keys %row ) {
+            $sdb->insert( 'theme_pages', { page => $page, source => $row{$page}, base_version => 1, saved_by => $platform->primary_user($db)->id } );
         }
         editor_ok( $t->get_ok( '/page-editor' => { Host => $host } ), $who )->content_unlike( qr/xyzzy/, 'and nothing of the pages is in it' );
         my ($run) = runs($schema)->@*;
