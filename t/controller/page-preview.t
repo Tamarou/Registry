@@ -28,6 +28,7 @@ use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
+use Registry::Middleware::RateLimit;
 use Registry::PageReader;
 use Registry::Theme;
 
@@ -486,6 +487,58 @@ subtest 'a visitor never sees what is only previewed' => sub {
     $visitor->get_ok('/')->status_is(200)->text_is( h1 => 'Saved words', 'the page that is kept is the saved one' );
     preview($admin)->status_is(200)->text_is( h1 => "$MARK words" );
     $visitor->get_ok('/')->status_is(200)->text_is( h1 => 'Saved words', '... and stays it' );
+};
+
+# A preview is written in the one process that serves everybody. The limiter is switched off for the other subtests.
+subtest 'a tenant may ask for ten previews in a minute' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    my $notes = Mojo::File::tempfile();
+    my $parse = CommonMark->can('parse_document');
+    no warnings 'redefine';
+    local *CommonMark::parse_document = sub (@args) { $notes->open('>>')->syswrite("read\n"); return $parse->(@args) };
+    my sub reads () { return scalar split /\n/, $notes->slurp }
+    my sub wait_ok ( $t, $what ) {
+        $t->status_is( 429, "$what: not now" )->header_like( 'Retry-After' => qr/\A(?:[1-9]|[1-5]\d|60)\z/, '... but in a minute at most' );
+        is said($t), 'Your site has asked for ten previews within a minute. Wait a minute, and press Preview again. Your text is still in the box.', '... which is said in words';
+        framed_ok( $t, $what );
+        $t->content_unlike( qr/$MARK|csrf|<form|<script/i, '... with nothing of the text' );
+        return;
+    }
+
+    # A second admin of the same tenant.
+    my $second = Registry::DAO::User->create( $db, { username => 'clayhouse_second', name => 'Second Admin', user_type => 'admin', email => 'second@clayhouse.test' } );
+    $tenant->add_user( $db, $second, 0, 'admin' );
+    $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'clayhouse', $second->id );
+    local $user{'second admin'} = $second;
+    my @admins = ( browser('admin'), browser('second admin') );
+    my ( $parent, $visitor, $elsewhere ) = ( browser('parent'), browser(), browser( 'kilnyard admin', 'kilnyard' ) );
+    form_of($_) for @admins, $parent, $visitor, $elsewhere;    # each opens the editor
+
+    # Who may not ask uses up nothing.
+    preview($_)->status_is(403) for ( $parent, $visitor ) x 6;
+
+    preview( $admins[ $_ % 2 ] )->status_is( 200, "preview $_" )->text_is( h1 => "$MARK words" ) for 1 .. 10;
+    is reads(), 10, 'each is read';
+    for my $t (@admins) { wait_ok( preview($t), 'the eleventh, whoever asks' ) }
+
+    # The limit comes first: before the page is looked for, and before a request that was cut is.
+    wait_ok( preview( $admins[0], page => 'no/page' ),    'for a page that is not there' );
+    wait_ok( preview( $admins[0], as   => 'nobody' ),     'as somebody who is not there' );
+    wait_ok( preview( $admins[0], source => 'a' x 200_000 ), 'of a text that is too long' );
+    is reads(), 10, 'and none of these is read';
+    preview($parent)->status_is(403);
+    is said($parent), $NO_ADMIN, 'who may not ask is told that, and not to wait';
+
+    preview( $elsewhere, headers => headers('kilnyard') )->status_is( 200, 'another tenant is not held up' )->text_is( h1 => "$MARK words" );
+    for my $path ( '/', '/page-editor', Mojo::URL->new('/page-editor')->query( page => $FRONT ), '/admin-dashboard' ) {
+        $admins[0]->get_ok($path)->status_is( 200, "nor is $path" );
+        $admins[0]->header_is( 'Retry-After' => undef );
+    }
+    $visitor->get_ok('/')->status_is( 200, 'nor a visitor' );
+
+    # Once the minute is over.
+    local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 0;
+    preview( $admins[0] )->status_is(200)->text_is( h1 => "$MARK words" );
 };
 
 # Everybody waits while the server writes the page, and it is never read there.

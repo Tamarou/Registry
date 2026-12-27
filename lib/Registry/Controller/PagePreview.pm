@@ -17,6 +17,9 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
     use Registry::PageFormat::Mistakes;
     use Registry::PageReader;
 
+    # How many previews all admins of a tenant may ask for in a minute, together. Everybody waits while one is written.
+    my $MOST_IN_A_MINUTE = 10;
+
     # Answers with a page of its own that says why there is no preview: { why } or { errors }. It holds no form, which
     # would begin a session.
     my sub tell ( $c, $status, %told ) {
@@ -72,6 +75,12 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
     method show () {
         $self->stash( 'registry.frame' => 'inside' );
         return Registry::Controller::PagePreview->refuse($self) if !may_ask($self);
+
+        # Before anything is read or written, and only of who may ask, so that nobody else uses up a tenant's previews.
+        if ( my $seconds = $self->rate_limiter->seconds_to_wait( 'preview:' . $self->tenant, $MOST_IN_A_MINUTE ) ) {
+            $self->res->headers->header( 'Retry-After' => $seconds );
+            return tell( $self, 429, why => 'wait' );
+        }
 
         # Of a request that was cut, any field may be what is missing.
         return tell( $self, 413, why => 'cut' ) if $self->req->is_limit_exceeded;

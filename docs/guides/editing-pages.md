@@ -104,11 +104,18 @@ real ones. **The people in it are invented.** Their bookings and messages are sa
 
 - Links and buttons in the frame do nothing.
 - **It is always shown in light colours.**
+- You may see a button beside a list or below a form that a visitor does not see. It is for
+  people whose browser has JavaScript turned off, and nothing in the frame uses
+  JavaScript.
 - If there is a mistake, the frame says what it is. See [When it is not
   saved](#10-when-it-is-not-saved).
 
 To look again after another change, press **Preview** again. When you like what you see,
 save it.
+
+You and the other admins of your site can ask for ten previews in a minute, together. If
+the frame says to wait, wait a minute and press **Preview** again. Your text stays in the
+box.
 
 ## 4. Save for the first time
 

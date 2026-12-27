@@ -1461,6 +1461,7 @@ class Registry :isa(Mojolicious) {
         # auth hook first, and the before_dispatch below, registered after it,
         # counts it against its person (300 req/min), or its address if unknown.
         my $rate_limiter = Registry::Middleware::RateLimit->new;
+        $self->helper( rate_limiter => sub ($c) { $rate_limiter } );
         $self->hook(
             around_dispatch => sub ($next, $c) {
                 $rate_limiter->around_dispatch($next, $c);
