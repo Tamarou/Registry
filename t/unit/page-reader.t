@@ -90,10 +90,11 @@ my sub most_at_once (@notes) {
     return $most;
 }
 my sub started (@notes) { return map { $_->[2] } grep { $_->[0] eq 'start' } @notes }
+my sub pids (@notes)    { return map { $_->[1] } grep { $_->[0] eq 'start' } @notes }
 
 # After a case: its processes, and what is left. The test's database is started later, so there is no other child.
 my @ended;
-my sub note_end ( $what, @pids ) { push @ended, [ $what, scalar @pids, waitpid( -1, WNOHANG ), scalar grep { kill 0, $_ } @pids ]; return }
+my sub note_end ( $what, @pids ) { push @ended, [ $what, scalar @pids, waitpid( -1, WNOHANG ), scalar grep { $_ && kill 0, $_ } @pids ]; return }
 
 subtest 'a good page and one with errors' => sub {
     my @texts = map { text($_) } $GOOD, $WRONG;
@@ -101,7 +102,7 @@ subtest 'a good page and one with errors' => sub {
     my @notes = noting( sub { $answers = outcome( read_p( \@texts ) ) } );
     is_deeply $answers, [ map { { errors => errors_here($_) } } @texts ], 'the answers are those of read_source, in order';
     is_deeply codes($answers), [ [], [qw(unknown_value html)] ], 'which are none, and two';
-    my @pids = map { $_->[1] } grep { $_->[0] eq 'start' } @notes;
+    my @pids = pids(@notes);
     is scalar( grep { $_ != $$ } @pids ), 2, 'neither was read in this process';
     isnt $pids[0], $pids[1], 'and each in one of its own';
     is most_at_once(@notes), 1, 'one after the other';
@@ -154,8 +155,8 @@ subtest 'a page that is too slow is stopped' => sub {
     is_deeply $answers,
         [ { errors => [ { code => 'too_slow', message => 'This page takes too long to read. Make it shorter, or take out some `*` and `>` marks.' } ] } ],
         'the one error is that it is too slow';
-    my @pids = map { $_->[1] } @notes;
-    cmp_ok $used / @pids, '<', 1.5, 'its process was stopped near the limit';
+    my @pids = pids(@notes);
+    cmp_ok $used / @pids, '<', 2 * $LIMIT, 'its process was stopped near the limit';
     cmp_ok $used / @pids, '>', $LIMIT / 2, 'and not long before';
     note_end( 'one too slow', @pids );
 };
@@ -164,7 +165,7 @@ subtest 'a page after a slow one is still read' => sub {
     my $answers;
     my @notes = noting( sub { $answers = outcome( read_p( [ slow(), text($WRONG), text($GOOD) ] ) ) }, 0 );
     is_deeply codes($answers), [ ['too_slow'], [qw(unknown_value html)], [] ], 'each has its own answer';
-    note_end( 'one after it', map { $_->[1] } grep { $_->[0] eq 'start' } @notes );
+    note_end( 'one after it', pids(@notes) );
 };
 
 # Reads a slow text, and sends its process this signal.
@@ -177,6 +178,7 @@ my sub read_and_send ($signal) {
         return $read->{status} eq 'fulfilled' ? $read->{value}[0] : { death => $read->{reason}[0] };
     } ) );
     ok $pid, "SIG$signal was sent to the process that reads" or diag explain $result;
+    kill KILL => $pid if $pid && grep { $_ == $pid } children();    # so a failing reader cannot leave a stopped one behind
     return ( $result, $pid );
 }
 
