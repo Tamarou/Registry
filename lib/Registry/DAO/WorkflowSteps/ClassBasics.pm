@@ -41,7 +41,7 @@ class Registry::DAO::WorkflowSteps::ClassBasics :isa(Registry::DAO::WorkflowStep
         return { stay => 1, errors => ['Choose one of your classes, or create one'] }
             unless $f{class_mode} eq 'create';
 
-        my $name = $f{class_name} =~ s/\A\s+|\s+\z//gr;
+        my $name = trim( $f{class_name} );
         my @errors;
         push @errors, 'Name the class' unless length $name;
         push @errors, 'Choose one of your locations'

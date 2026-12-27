@@ -595,6 +595,40 @@ class Registry :isa(Mojolicious) {
             }
             return $static->file($rel) ? 1 : 0;
         };
+        # A request of a great many small parts is refused before anything reads it.
+        # A form of millions of fields, or JSON of as many lists, fits in the size
+        # that a request may have, but took 15 seconds and over 2 GB to read, for
+        # anyone who sent it, signed in or not. So its separators are counted first,
+        # which takes no time. No Content-Type is trusted for this. Text in a form
+        # does not count: it arrives with its separators encoded. Mojolicious
+        # itself limits the parts of a multipart form, which is how a file comes.
+        #
+        # Mojolicious reads a body that calls itself a stream of events while it
+        # arrives, before any hook, event by event, also in a part of a form. No
+        # page takes one, so it loses its type and is read as a text like any other.
+        $self->hook(
+            after_build_tx => sub ( $tx, $app ) {
+                my $read_as_text = sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse };
+                my $content      = $tx->req->content;
+                $content->on( body    => $read_as_text );
+                $content->on( upgrade => sub ( $, $multipart ) {
+                    # A part may call itself one too, and no form of ours has parts within parts.
+                    $multipart->on( part => sub ( $, $part ) { $part->auto_upgrade(0)->on( body => $read_as_text ) } );
+                } );
+            }
+        );
+        # Registered before every other around_dispatch hook, so it runs first.
+        my $MOST_PARTS = 10_000;
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                my $content = $c->req->content;
+                return $next->() if $content->is_multipart || $content->body_size <= $MOST_PARTS;
+                return $next->() if $content->asset->slurp =~ tr/&,[{// <= $MOST_PARTS;
+                $c->app->log->warn( 'Refused a request of too many parts: ' . $content->body_size . ' bytes' );
+                $c->render( text => 'This request has too many parts.', status => 413 );
+            }
+        );
+
         $self->hook(
             around_dispatch => sub ( $next, $c ) {
                 $c->stash( 'registry.sessionless' => 1 )

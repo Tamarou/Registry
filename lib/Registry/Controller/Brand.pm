@@ -52,7 +52,7 @@ class Registry::Controller::Brand :isa(Registry::Controller) {
         my $data = {};
         for my $field (qw(display_name accent_color)) {
             next unless defined( my $value = $self->param($field) );
-            $value =~ s/\A\s+|\s+\z//g;
+            $value = trim($value);
             $data->{$field} = length $value ? $value : undef;
         }
 

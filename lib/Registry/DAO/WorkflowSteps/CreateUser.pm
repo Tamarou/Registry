@@ -19,7 +19,7 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
         # account type is the one the earlier page asked for.
         my $data = { $run->data->%* };
         !ref $form_data->{$_} && length( $form_data->{$_} // '' ) and $data->{$_} = $form_data->{$_} for qw( name email );
-        my ( $name, $email ) = map { ref $_ ? '' : ( $_ // '' ) =~ s/\A\s+|\s+\z//gr } $data->@{qw( name email )};
+        my ( $name, $email ) = map { ref $_ ? '' : trim( $_ // '' ) } $data->@{qw( name email )};
 
         # Sign-in is by a link sent to this address, so an account without one is
         # an account nobody can use.

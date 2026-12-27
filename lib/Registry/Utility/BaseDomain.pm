@@ -13,7 +13,7 @@ our @EXPORT_OK = qw(base_domains primary_base_domain tenant_url);
 # whether an incoming host is a tenant subdomain; link builders want the first.
 sub base_domains {
     my $raw = $ENV{REGISTRY_BASE_DOMAINS} // 'tinyartempire.com,localhost';
-    return grep { length } map { s/^\s+|\s+$//gr } map { lc } split /,/, $raw;
+    return grep { length } map { trim($_) } map { lc } split /,/, $raw;
 }
 
 sub primary_base_domain {
