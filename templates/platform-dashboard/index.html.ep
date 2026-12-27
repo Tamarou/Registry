@@ -13,7 +13,10 @@
 %     [ 'platform-usage',   'Usage' ],
 % );
 <div data-home="platform-dashboard">
-    <h1><%= title %></h1>
+    <div class="stack">
+        <h1><%= title %></h1>
+        %= include 'page-editor/_attention'
+    </div>
 
     <div class="dashboard-grid">
         % for my $panel (@panels) {

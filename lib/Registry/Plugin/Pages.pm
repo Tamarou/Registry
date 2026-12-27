@@ -1,11 +1,11 @@
 # ABOUTME: Shows a theme's Markdown pages, or a tenant's own: the template handler `page`, page_for, which finds a name's page, and page_answers.
-# ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout.
+# ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout. page_state says what an admin is told of a page.
 use 5.42.0;
 use Object::Pad;
 
 class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Carp       qw(croak);
-    use List::Util qw(any first uniq);
+    use List::Util qw(all any first uniq);
     use Mojo::ByteStream;
     use Mojo::File qw(path);
     use Mojo::URL;
@@ -14,10 +14,13 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Registry::DAO::Tenant;
     use Registry::DAO::ThemePage;
     use Registry::DAO::ThemeSettings;
+    use Registry::DAO::WorkflowSteps::PageEditor;
     use Registry::FormNote;
     use Registry::Guard;
     use Registry::PageFormat::Kinds qw($SEEN);
+    use Registry::PageFormat::Mistakes;
     use Registry::PageHtml;
+    use Registry::PageReader;
     use Registry::Theme;
 
     # What a contract's data may give: { name => $text }, { name => [ { value, label } ] },
@@ -61,6 +64,10 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
         # The answers that the forms of $page hold when its step has prepared $step_data: { form => { field => $answer } }.
         $app->helper( page_answers => sub ( $c, $page, $step_data ) { return $self->answers( $page, $step_data ) } );
+
+        # What an admin is told of the page of this name, as state_of gives it, and the pages that they must look at.
+        $app->helper( page_state              => sub ( $c, $name ) { return $self->state_of( $c, $name ) } );
+        $app->helper( pages_needing_attention => sub ($c) { return $self->needing_attention($c) } );
         $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
         return;
     }
@@ -93,26 +100,68 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return ( $slug, $theme, 0 );
     }
 
+    # What theme_of gives, asked once in a request.
+    method theme_here ($c) { return @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] } }
+
     # What page_for gives for the name of a page that ships.
     method find_page ( $c, $name ) {
-        my ( $slug, $version, $is_own ) = @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] };
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
         my $shipped = $version->page($name) // return undef;
         my $row = $is_own && Registry::DAO::ThemePage->current( $c->dao($slug)->db, $name, $version->number );
-        my $own = $row && $self->own_page( $c, $slug, $version, $row );
+        my $own = $row && $self->own_page( $c, $slug, $version, $row )->{page};
         return $own ? { %$own, theme => $version, revision => $row->id } : { %$shipped, theme => $version, revision => undef };
     }
 
-    # The page in this row of the tenant $slug, or undef when it does not keep its contract. A revision never changes, so
-    # each is read once while it is kept, also one that is refused. Two tenants may have revisions of the same id.
+    # Whether the page has lists of programs and none is left: each names a record that is gone, as these errors say.
+    my sub lost_every_list ( $page, $missing ) {
+        my %is_gone = map { $_->{line} => 1 } @$missing;
+        my @lists   = grep { $_->{name} eq 'program-list' } $page->{document}->nodes('component');
+        return @lists && all { any { $is_gone{ $_->{line} } } @{ $_->{options} } } @lists;
+    }
+
+    # What an admin is told of the page $name: { state, errors, visitors_see, nobody_registers }. state is shipped, own,
+    # kept (the tenant has its own version, and its pages are not shown) or attention. Only the last has errors, each with the
+    # line it quotes, and visitors_see, a sentence. A page that is not shown is not read.
+    method state_of ( $c, $name ) {
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
+        my $shipped = $version->source($name) // croak "Version @{[ $version->number ]} of the theme has no page called $name";
+        my $told    = sub ( $state, %more ) { return { state => $state, errors => [], visitors_see => undef, nobody_registers => 0, %more } };
+
+        my $db  = $c->dao($slug)->db;
+        my $row = Registry::DAO::ThemePage->current( $db, $name, $version->number );
+        return $told->('shipped') if !$row || Registry::PageReader->with_lf( $row->source ) eq Registry::PageReader->with_lf($shipped);
+        return $told->('kept')    if !$is_own;
+
+        my ( $page, $errors ) = $self->own_page( $c, $slug, $version, $row )->@{qw(page errors)};
+        $errors = Registry::DAO::ThemePage->missing_records( $db, $page ) if $page;
+        return $told->('own') if !@$errors;
+        return $told->( 'attention',
+            errors           => Registry::PageFormat::Mistakes->with_quotes( $errors, $row->source ),
+            visitors_see     => $page ? 'Visitors see this page without that part' : 'Visitors see the original page',
+            nobody_registers => $page && lost_every_list( $page, $errors ) ? 1 : 0,
+        );
+    }
+
+    # The pages of the request's tenant in the state attention, as the page editor lists them, each with what state_of says.
+    # While the tenant's own pages are not shown, none is, and nothing more is asked.
+    method needing_attention ($c) {
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
+        return [] if !$is_own;
+        my $pages = Registry::DAO::WorkflowSteps::PageEditor->pages_of( $c->dao($slug)->db, $version );
+        return [ grep { $_->{state} eq 'attention' } map { { %$_, $self->state_of( $c, $_->{page} )->%* } } @$pages ];
+    }
+
+    # What was read of this row of the tenant $slug: { page, errors }, whose page is undef when it does not keep its
+    # contract. A revision never changes, so each is read once while it is kept, also one that is refused. Two tenants
+    # may have revisions of the same id.
     method own_page ( $c, $slug, $version, $row ) {
         my $key  = "$slug " . $row->id;
-        my $read = $own_pages{$key} // do {
+        return $own_pages{$key} // do {
             my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
             $self->log_once( $c, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
                     . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
             $self->keep( $key, length $row->source, { page => $page, errors => $errors } );
         };
-        return $read->{page};
     }
 
     # Keeps what was read from a source of this length, in the place of the oldest, and gives it back. What is longer

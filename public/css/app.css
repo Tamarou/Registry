@@ -2511,10 +2511,12 @@ select, input, textarea { max-width: 100%; }
 }
 
 /* So does a long unbroken name (a slug, a room named with a number): in a page's
-   headings, in the rows of a workflow's fieldset, and in the subdomain preview */
+   headings, in the rows of a workflow's fieldset, in the subdomain preview, and in what the
+   page editor quotes */
 .shell-main :is(h1, h2, h3),
 section[data-component="workflow-content"] fieldset > div,
-[data-component="subdomain-preview"] {
+[data-component="subdomain-preview"],
+[data-page-editor] {
   overflow-wrap: anywhere;
 }
 

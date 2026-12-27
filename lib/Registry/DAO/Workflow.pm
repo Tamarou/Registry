@@ -289,6 +289,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return ( undef, $spent ? 'allowance_spent' : 'no_right' );
     }
 
+    # The slug of the workflow that $tenant, whose schema $db is on, serves at /: the first of these that is installed,
+    # enabled, and one it can run (can_run, as a visitor would, or as %runner (started_by, user_id) says), or undef.
+    sub storefront ( $class, $db, $tenant, %runner ) {
+        for my $slug (qw( registry-storefront tenant-storefront )) {
+            my $workflow = $class->find( $db, { slug => $slug } ) or next;
+            return $slug if ( $class->can_run( $db, $workflow, { %runner, tenant_id => $tenant->id } ) )[0];
+        }
+        return undef;
+    }
+
     method first_step_slug ($db) {
         return $first_step;
     }

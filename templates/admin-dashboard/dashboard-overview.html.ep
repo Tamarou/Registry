@@ -86,6 +86,8 @@
             </div>
         % }
 
+        %= include 'page-editor/_attention'
+
         <!-- Overview Stats -->
         <div class="stats-grid">
             <div class="stat-card">

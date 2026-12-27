@@ -1,0 +1,39 @@
+%# ABOUTME: The page editor's list: each page by the name people use, what state it is in, and links to edit it and to see it.
+%# ABOUTME: The step gives the pages (screen), and page_state says the rest. Text that a tenant typed is escaped here.
+% require DateTime::Format::Pg;
+<div class="item-list">
+% for my $page ( $screen->{pages}->@* ) {
+    % my $told  = page_state( $page->{page} );
+    % my $state = $told->{state};
+    <div class="item-card" data-page="<%= $page->{page} %>" data-state="<%= $state %>">
+        <h2 class="item-title"><%= $page->{title} %></h2>
+        % if ( $page->{has_other_front} ) {
+        <p class="item-meta">Your front page is another page, which cannot be changed here yet.</p>
+        % }
+        % if ( $state eq 'shipped' ) {
+        <p class="item-meta">Not changed</p>
+        % } elsif ( $state eq 'kept' ) {
+        <p class="item-meta">You have your own version. Visitors see the original</p>
+        % } elsif ( $state eq 'own' && !$page->{saved} ) {
+            %# Saved for the first time since the step looked, by another process.
+        <p class="item-meta">Changed just now</p>
+        % } elsif ( $state eq 'own' ) {
+            % my $saved = $page->{saved};
+            % my $at    = DateTime::Format::Pg->parse_timestamptz( $saved->{at} )->set_time_zone('UTC');
+        <p class="item-meta">Changed by <%= $saved->{by} // 'someone who has left' %>, <time datetime="<%= $at->strftime('%Y-%m-%dT%H:%M:%SZ') %>"><%= $at->strftime('%B %d, %Y at %I:%M %p UTC') %></time></p>
+        % } else {
+            % my $error = $told->{errors}[0];
+        <p class="item-meta error"><strong>Has a problem</strong></p>
+        <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= $error->{message} %></p>
+        <p class="item-meta"><%= $told->{visitors_see} %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
+        % }
+        <p class="item-meta item-meta-row">
+            <a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>" aria-label="Edit: <%= $page->{title} %>">Edit</a>
+            %# A page of a later step is seen by going there, so this leads to the start.
+            % if ( may_start_workflow( $page->{workflow} ) ) {
+            <a href="<%= $page->{address} %>" aria-label="See it: <%= $page->{title} %>">See it</a>
+            % }
+        </p>
+    </div>
+% }
+</div>
