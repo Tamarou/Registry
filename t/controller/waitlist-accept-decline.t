@@ -167,7 +167,7 @@ subtest 'accept and decline are POSTs with CSRF' => sub {
     my ( $s, $entry ) = offered_to_ann();
     my $t = as($ann);
     $t->get_ok( '/waitlist/' . $entry->id )->status_is(200);
-    my $form = $t->tx->res->dom->find('form')->map( sub { $_->attr('action') } )->to_array;
+    my $form = $t->tx->res->dom->find('main form')->map( sub { $_->attr('action') } )->to_array;
     is_deeply [ sort @$form ], [ map {"/waitlist/@{[ $entry->id ]}/$_"} qw( accept decline ) ], 'the page offers both as forms';
     for my $verb (qw( accept decline )) {
         $t->get_ok("/waitlist/@{[ $entry->id ]}/$verb")->status_is( 404, "GET $verb is no route" );
@@ -190,7 +190,7 @@ subtest 'accept and decline on an entry that is not offered do nothing' => sub {
     }
     is fresh($waiting)->state, 'waiting', 'the waiting entry still waits';
     $t->get_ok( '/waitlist/' . $waiting->id )->status_is(200)->content_like( qr/number 1\b/, 'its page says where it stands' )
-      ->element_exists_not( 'form', 'with nothing to accept or decline' );
+      ->element_exists_not( 'main form', 'with nothing to accept or decline' );
 
     free_seat($booking);
     my $offered = $WAIT->offer_next( $db, $s->id );
@@ -294,7 +294,7 @@ subtest 'an offer whose hold has ended is shown as ended' => sub {
     $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?}, $entry->hold_id );
     my $t = as($ann);
     $t->get_ok( '/waitlist/' . $entry->id )->status_is(200)->content_like( qr/offer has ended/i, 'the page says so' )
-      ->element_exists_not( 'form', 'with nothing to accept or decline' );
+      ->element_exists_not( 'main form', 'with nothing to accept or decline' );
     $t->get_ok('/waitlist/status')->status_is(200)->content_like( qr/offer has ended/i, 'and so does the status page' )
       ->element_exists_not( 'a[href="/waitlist/' . $entry->id . '"]', 'with no link to accept' );
 };

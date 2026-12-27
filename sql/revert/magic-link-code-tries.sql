@@ -16,7 +16,7 @@ BEGIN
         UNION ALL
         SELECT slug::name FROM registry.tenants WHERE slug != 'registry'
     LOOP
-        CONTINUE WHEN to_regnamespace(format('%I', s)) IS NULL;
+        CONTINUE WHEN to_regclass(format('%I.magic_link_tokens', s)) IS NULL;
         EXECUTE format('ALTER TABLE %I.magic_link_tokens DROP COLUMN IF EXISTS code_tries', s);
     END LOOP;
 END $$;
