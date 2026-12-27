@@ -594,6 +594,26 @@ class Registry :isa(Mojolicious) {
             }
             return $static->file($rel) ? 1 : 0;
         };
+        # A request of a great many small parts is refused before anything reads it.
+        # A form of millions of fields, or JSON of as many lists, fits in the size
+        # that a request may have, but took 15 seconds and over 2 GB to read, for
+        # anyone who sent it, signed in or not. So its separators are counted first,
+        # which takes no time. No Content-Type is trusted for this. Text in a form
+        # does not count: it arrives with its separators encoded. Mojolicious
+        # itself limits the parts of a multipart form, which is how a file comes.
+        #
+        # Registered before every other around_dispatch hook, so it runs first.
+        my $MOST_PARTS = 10_000;
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                my $content = $c->req->content;
+                return $next->() if $content->is_multipart || $content->body_size <= $MOST_PARTS;
+                return $next->() if $content->asset->slurp =~ tr/&,[{// <= $MOST_PARTS;
+                $c->app->log->warn( 'Refused a request of too many parts: ' . $content->body_size . ' bytes' );
+                $c->render( text => 'This request has too many parts.', status => 413 );
+            }
+        );
+
         $self->hook(
             around_dispatch => sub ( $next, $c ) {
                 $c->stash( 'registry.sessionless' => 1 )
