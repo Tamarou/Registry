@@ -5,7 +5,7 @@ use Object::Pad;
 
 class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Carp       qw(croak);
-    use List::Util qw(all any first uniq);
+    use List::Util qw(all any first reduce uniq);
     use Mojo::ByteStream;
     use Mojo::File qw(path);
     use Mojo::URL;
@@ -35,8 +35,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     field %is_shipped;         # the names of the pages of every version there
     field %is_version;         # and the numbers of those versions
     field %own_pages;          # the own pages that were read, { page, errors }, whose page is undef for a refused one, by tenant and revision
-    field @kept;               # the key of each of those and the length of its source, oldest first
-    field $kept_length = 0;    # and these lengths added up
+    field %kept;               # by tenant, the key of each of those and the length of its source, oldest first
+    field %kept_of;            # and these lengths added up
+    field $kept_length = 0;    # and those of all tenants
     field %is_told;            # what was logged once and is not again
 
     # Loaded again with another theme, it takes the place of what was there.
@@ -190,21 +191,26 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
             $self->log_once( $c, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
                     . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
-            $self->keep( $key, length $row->source, { page => $page, errors => $errors } );
+            $self->keep( $slug, $key, length $row->source, { page => $page, errors => $errors } );
         };
     }
 
-    # Keeps what was read from a source of this length, in the place of the oldest, and gives it back. What is longer
-    # than all that may be kept takes no place.
-    method keep ( $key, $length, $read ) {
+    # Keeps what was read from a source of this length and gives it back. When there is no room, the oldest goes of the
+    # tenant whose pages take the most, so that nobody's long pages push out the short ones of another. What is longer than
+    # all that may be kept takes no place.
+    method keep ( $slug, $key, $length, $read ) {
         return $read if $length > $MOST_KEPT;
         $own_pages{$key} = $read;
-        push @kept, [ $key, $length ];
+        push $kept{$slug}->@*, [ $key, $length ];
+        $kept_of{$slug} += $length;
         $kept_length += $length;
         while ( $kept_length > $MOST_KEPT ) {
-            my ( $oldest, $its_length ) = @{ shift @kept };
+            my $most = reduce { $kept_of{$b} > $kept_of{$a} ? $b : $a } sort keys %kept_of;
+            my ( $oldest, $its_length ) = @{ shift $kept{$most}->@* };
             delete $own_pages{$oldest};
+            $kept_of{$most} -= $its_length;
             $kept_length -= $its_length;
+            delete $_->{$most} for $kept{$most}->@* ? () : ( \%kept, \%kept_of );
         }
         return $read;
     }

@@ -6,13 +6,14 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 
+use CommonMark;
 use Test::More;
 use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::MadeTheme qw( make_theme write_file write_version );
 use Test::Registry::ReadingChild qw(reading_child);
-use Mojo::File qw(path);
+use Mojo::File qw( path tempdir );
 use Mojo::IOLoop;
 use Mojo::Promise;
 use Mojo::Server::Daemon;
@@ -600,6 +601,55 @@ subtest 'a browser that leaves during the reading' => sub {
     is is_own('east'), 1, 'and is_own set';
     is_deeply \@warned, [], 'no rejection is left over';
     own_off();
+    clear();
+};
+
+# The processes that parse a text while $code runs, this one or another, each as often as it does.
+my sub parsed_by ($code) {
+    my $dir   = tempdir;
+    my $file  = $dir->child('parsed');
+    my $parse = CommonMark->can('parse_document');
+    no warnings 'redefine';
+    local *CommonMark::parse_document = sub ( $class, $source, @more ) {
+        open my $handle, '>>', "$file" or die "$file: $!";
+        syswrite $handle, "$$\n";
+        return $class->$parse( $source, @more );
+    };
+    $code->();
+    return -f $file ? [ split /\n/, $file->slurp ] : [];
+}
+
+subtest 'the server itself reads no text, and nobody reads one that cannot be stored' => sub {
+    my $front = 'tenant-storefront/program-listing';
+    my $list  = sub ($words) { return "# $words\n\n``` program-list\nprogram-type afterschool\n```\n" };
+    my $given = sub ( $words, %but ) { return given( page => $front, source => $list->($words), %but ) };
+    my $by    = parsed_by( sub { saved_ok( $db{east}, $given->('One') ) } );
+    is scalar @$by, 1, 'a page that names a record is read once';
+    is_deeply [ grep { $_ == $$ } @$by ], [], 'by another process';
+    $by = parsed_by( sub { refused_ok( 'a record that is not there', ['4 unknown_record'], $db{east}, $given->( 'x', source => $list->('x') =~ s/afterschool/no-such/r ) ) } );
+    is_deeply [ scalar @$by, scalar grep { $_ == $$ } @$by ], [ 1, 0 ], 'and so is one that names none there is';
+
+    my $newest = $PAGES->current( $db{east}, $front, 1 )->id;
+    $by = parsed_by( sub { is_deeply [ keys settle( $PAGES->save_p( $db{east}, $given->( 'Late', opened => undef ) ) )->%* ], ['newer'], 'one that is late is told of the newer one' } );
+    is_deeply $by, [], 'and is not read';
+
+    plant_aged( map { $_ / 2 } 1 .. 60 );
+    $by = parsed_by( sub { refused_ok( 'after sixty', [' too_many_saves'], $db{east}, $given->('Too many') ) } );
+    is_deeply $by, [], 'nor is one too many';
+    clear();
+};
+
+subtest 'what changed while a text was read counts' => sub {
+    my $opened = plant('east');
+    for my $case ( [ newer => sub { plant( 'east', source => "Meanwhile\n\n$SOURCE" ) } ], [ errors => sub { plant_aged( (1) x 60 ) } ] ) {
+        my ( $what, $meanwhile ) = @$case;
+        reading_child()->then( sub ($) { $meanwhile->() } );
+        my $before = rows('east')->@*;
+        my $saved  = settle( $PAGES->save_p( $db{east}, given( source => "Mine\n\n$SOURCE", opened => $opened ) ) );
+        is_deeply [ keys %$saved ], [$what], "$what: it is asked again under the lock";
+        is_deeply [ grep { $_->{source} =~ /\AMine/ } rows('east')->@* ], [], 'and not stored';
+        $db{east}->query( 'DELETE FROM theme_pages WHERE id <> ?', $opened );
+    }
     clear();
 };
 
