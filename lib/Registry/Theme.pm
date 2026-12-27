@@ -25,7 +25,7 @@ my $SCRIPT = qr{\A/js/(?:[\w-]+/)*[\w.-]+\.js\z}a;
 
 # What a contract holds: what Registry::PageFormat::Check takes, and what only a theme reads.
 my @CHECKED = qw(values lists photos forms components);
-my @OWN     = qw(title layout description frame data describe);
+my @OWN     = qw(title layout description frame data example describe);
 my %LAYOUTS = map { $_ => 1 } qw(workflow app);
 my %FRAMES  = map { $_ => 1 } qw(contained full);
 
@@ -192,7 +192,8 @@ my sub complete ( $contract, $components, $general ) {
         die "the $key is $given: it can be @{[ sort keys %$known ]}\n" if !$known->{$given};
     }
     die "the description must be text\n" if exists $whole{description} && !is_text( $whole{description} );
-    die "data must be code\n"            if exists $whole{data}        && ref $whole{data} ne 'CODE';
+    for my $key ( grep { exists $whole{$_} && ref $whole{$_} ne 'CODE' } qw(data example) ) { die "$key must be code\n" }
+    die "it has data, so it needs example: code that gives what its step would prepare, for nobody real\n" if $whole{data} && !$whole{example};
     check( \%whole );
 
     my %uses = ( ( map { $_ => {} } @$general ), %{ $whole{components} // {} } );

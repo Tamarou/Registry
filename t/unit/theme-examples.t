@@ -33,4 +33,19 @@ subtest 'a component for a role needs an example' => sub {
     like component_death( example => '{}' ), qr/made-note: .*\bexample\b.*everyone/, 'and may have none, because nothing would ever ask for it';
 };
 
+subtest 'a page with data needs an example' => sub {
+    my sub page_death ($more) {
+        return death_of( { 'pages/made/page.md' => "# Made\n" }, contracts => "{ 'made/page' => { title => 'Made', layout => 'app', describe => { page => 'Made page' }, $more } }" );
+    }
+    my $DATA = 'data => sub { return {} }';
+    like page_death($DATA), qr/::V1: page made\/page: .*\bexample\b/, 'it dies and names the page';
+    is page_death("$DATA, example => sub { return {} }"), '', 'with an example it is loaded';
+    is page_death(''), '', 'one without data needs none';
+    is page_death('example => sub { return {} }'), '', 'but may have one, for its components';
+    for my $case ( [ 'a hash' => '{}' ], [ 'text' => q{'Ann'} ], [ 'undef' => 'undef' ] ) {
+        my ( $what, $example ) = @$case;
+        like page_death("$_ example => $example"), qr/page made\/page: example must be code/, "an example that is $what, " . ( $_ ? 'with data' : 'without' ) for '', "$DATA,";
+    }
+};
+
 done_testing;

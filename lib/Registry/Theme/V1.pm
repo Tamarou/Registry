@@ -4,6 +4,8 @@ use 5.42.0;
 
 package Registry::Theme::V1;
 
+use Registry::DAO::Location;
+
 # { $page_name => \%contract }, one for each file under themes/1/pages. The sentences of describe are shown to a
 # tenant's admin who writes no code.
 sub contracts ($class) {
@@ -51,6 +53,23 @@ sub contracts ($class) {
                     values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
                     lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },
                     fields => { location => { %$step_data{@answers} } },
+                };
+            },
+
+            # The same for nobody real: a new location, with an address that is invented and the time zones there are.
+            example => sub ($db) {
+                return {
+                    editing        => 0,
+                    time_zones     => Registry::DAO::Location->time_zones($db),
+                    name           => 'Sample Hall',
+                    time_zone      => 'America/New_York',
+                    street_address => '1 Example Street',
+                    unit           => 'Room 2',
+                    city           => 'Sampleville',
+                    state          => 'NY',
+                    postal_code    => '00000',
+                    country        => 'USA',
+                    capacity       => 20,
                 };
             },
         },
