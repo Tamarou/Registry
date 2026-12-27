@@ -132,4 +132,11 @@ subtest 'Verify authentication response validates origin' => sub {
     } 'Rejects wrong origin for authentication';
 };
 
+subtest 'a response far longer than any authenticator gives is not read' => sub {
+    my $long = encode_base64url( '[' . '[],' x 10_000 . '1]' );
+    my $why  = qr/too long/;
+    ok !eval { $webauthn->verify_registration_response( 'c', $long, '' ); 1 } && $@ =~ $why, 'at registration';
+    ok !eval { $webauthn->verify_authentication_response( 'c', $long, '', '', '', 0 ); 1 } && $@ =~ $why, 'and at sign-in';
+};
+
 done_testing();

@@ -17,7 +17,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use MIME::Base64 qw(decode_base64url);
     use Crypt::URandom qw(urandom);
     use Digest::SHA qw(hmac_sha256);
-    use Mojo::Util qw(secure_compare trim);
+    use Mojo::Util qw(secure_compare);
 
     method login {
         # Where to come back to after signing in: a same-host path or nothing, held

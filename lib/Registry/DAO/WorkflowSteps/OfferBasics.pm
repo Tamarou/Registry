@@ -38,7 +38,7 @@ class Registry::DAO::WorkflowSteps::OfferBasics :isa(Registry::DAO::WorkflowStep
 
     method process ( $db, $form_data, $run = undef ) {
         my ( $resource_id, $name ) = $form_data->@{qw( resource_id offer_name )};
-        $name = ref $name ? '' : ( $name // '' ) =~ s/\A\s+|\s+\z//gr;
+        $name = ref $name ? '' : trim( $name // '' );
 
         # Session mode: a new offer over some of the program's sessions.
         if ( $run && $run->data->{session_program} ) {

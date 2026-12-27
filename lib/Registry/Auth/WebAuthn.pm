@@ -63,8 +63,16 @@ class Registry::Auth::WebAuthn {
         };
     }
 
+    # What a browser sends is a few hundred bytes, or a few thousand with an
+    # attestation. JSON and CBOR of many small parts take far more memory than
+    # their size, so a long one is not read.
+    sub _within_limit ($encoded) {
+        croak 'The response of the authenticator is too long' if length( $encoded // '' ) > 20_000;
+        return $encoded // '';
+    }
+
     method verify_registration_response ($expected_challenge, $client_data_b64, $attestation_object_b64) {
-        my $client_data_json = decode_base64url($client_data_b64);
+        my $client_data_json = decode_base64url( _within_limit($client_data_b64) );
         my $client_data = decode_json($client_data_json);
 
         croak "Wrong ceremony type: expected webauthn.create, got $client_data->{type}"
@@ -76,7 +84,7 @@ class Registry::Auth::WebAuthn {
         croak "Challenge mismatch"
             unless $client_data->{challenge} eq $expected_challenge;
 
-        my $att_obj_bytes = decode_base64url($attestation_object_b64);
+        my $att_obj_bytes = decode_base64url( _within_limit($attestation_object_b64) );
         my $att_obj = decode_cbor($att_obj_bytes);
 
         my $auth_data = Registry::Auth::WebAuthn::AuthenticatorData->parse(
@@ -103,7 +111,7 @@ class Registry::Auth::WebAuthn {
         $expected_challenge, $client_data_b64, $authenticator_data_bytes,
         $signature, $credential_public_key_cbor, $stored_sign_count
     ) {
-        my $client_data_json = decode_base64url($client_data_b64);
+        my $client_data_json = decode_base64url( _within_limit($client_data_b64) );
         my $client_data = decode_json($client_data_json);
 
         croak "Wrong ceremony type: expected webauthn.get, got $client_data->{type}"

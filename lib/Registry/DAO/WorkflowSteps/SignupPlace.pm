@@ -87,7 +87,7 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email tenant );
         my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', tenant => "Please enter your tenant's name." };
         for my $field (qw( name email tenant )) {
-            $given{$field} = ( $given{$field} // '' ) =~ s/\A\s+|\s+\z//gr;
+            $given{$field} = trim( $given{$field} // '' );
             return { stay => 1, waitlist_error => $ask->{$field} } unless length $given{$field};
         }
         require Registry::DAO::Notification;

@@ -611,7 +611,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         return 90 unless defined $raw && $raw =~ /\S/;
 
         my $v = lc $raw;
-        $v =~ s/^\s+|\s+$//g;
+        $v = trim($v);
 
         # 0 is never. The words are accepted too, because "never" is what a
         # person types when a form asks them, and refusing it would make the
