@@ -75,11 +75,22 @@ subtest 'a form from another site signs nobody out' => sub {
     my $t = admin();
     $t->get_ok( '/location-management' => $host )->status_is( 200, 'signed in' );
 
-    my $other = Test::Mojo->new( $t->app );
-    $other->post_ok( '/location-management' => { %$host, Origin => 'https://elsewhere.test' } => form => { action => 'new' } )->status_is(403);
-    is_deeply $other->tx->res->cookies, [], 'the refusal sets no cookie';
-
+    # The last ones skip the check of the token, and answer with a page that holds one, or keep something in the session.
+    for my $path (qw( /location-management / /auth/logout /no/such/page /webhooks/nowhere /auth/webauthn/nowhere /auth/webauthn/auth/begin )) {
+        for my $origin ( 'https://elsewhere.test', 'null' ) {
+            my $other = Test::Mojo->new( $t->app );
+            $other->post_ok( $path => { %$host, Origin => $origin, 'Content-Type' => 'text/plain' } => '{"email":"admin@clay.test"}' );
+            is_deeply $other->tx->res->cookies, [], "$path, from $origin: no cookie";
+        }
+    }
     $t->get_ok( '/location-management' => $host )->status_is( 200, 'still signed in' );
+};
+
+subtest 'a first visit that posts from our own site still gets a session' => sub {
+    my $t   = Test::Mojo->new('Registry');
+    my $own = 'http://127.0.0.1:' . $t->ua->server->url->port;
+    $t->post_ok( '/auth/webauthn/auth/begin' => { Origin => $own } => json => { email => 'admin@clay.test' } )->status_is(200);
+    ok scalar $t->tx->res->cookies->@*, 'its sign-in can go on';
 };
 
 done_testing;

@@ -79,7 +79,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # given nothing of the address but the names it says a link may carry.
         my $sent = $self->req->params->to_hash;
         $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
-            if $self->req->method =~ /\A(?:GET|HEAD)\z/;
+            unless uc( $self->req->method ) eq 'POST';
 
         $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ) );
         return $run;

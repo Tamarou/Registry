@@ -1204,12 +1204,24 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # A form that another site sends comes without our cookie (SameSite=Lax),
+        # and never begins a session: its cookie would take the place of the one
+        # the browser has, and sign its person out. Whatever the answer did,
+        # nothing of a session is kept.
+        $self->hook( after_dispatch => sub ($c) {
+            return if uc( $c->req->method ) =~ /\A(?:GET|HEAD)\z/;
+            my $origin = $c->req->headers->origin // return;
+            return if ( Mojo::URL->new($origin)->host_port // '' ) eq ( $c->req->url->to_abs->host_port // '' );
+            return if defined $c->signed_cookie( $c->app->sessions->cookie_name );
+            delete @{ $c->stash }{qw( mojo.session mojo.active_session )};
+        } );
+
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
         # Accepts token from the csrf_token form field or the X-CSRF-Token header.
         $self->hook(
             before_dispatch => sub ($c) {
-                my $method = $c->req->method;
+                my $method = uc $c->req->method;    # as the router takes it
 
                 # Only validate state-changing HTTP methods
                 return unless $method =~ /\A(?:POST|PUT|PATCH|DELETE)\z/;
