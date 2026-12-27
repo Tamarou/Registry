@@ -195,7 +195,9 @@ class Registry::DAO::ThemePage {
     # Stores a page that has no mistake, unless it is there or somebody else saved, in the transaction that is open.
     my sub store ( $class, $db, $page, $shipped, $opened ) {
 
-        # For all pages of the tenant, because the limit counts them all.
+        # For all pages of the tenant, because the limit counts them all. The server waits here with everybody in it, so not
+        # for long: a save that cannot have the lock is refused, and nothing is stored.
+        $db->query(q{SET LOCAL lock_timeout = '5s'});
         $db->query(q{SELECT pg_advisory_xact_lock( hashtextextended( 'theme_pages:' || current_schema(), 0 ) )});
 
         # The same text comes first: Save pressed twice must not say that somebody else saved.
@@ -216,8 +218,8 @@ class Registry::DAO::ThemePage {
 
     # save_p( $db, { page, source, base_version, saved_by, opened, make_own } ) -> a promise of { errors => [...] }, of
     # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision }, whose revision is
-    # undef when there is none and the text is the shipped one. opened is the id of the newest revision there was when the
-    # page was opened, or undef, and make_own shows the tenant's own pages from now on. The promise is rejected for a fault
+    # undef when there is none and the text is the shipped one. opened is the id of the newest revision of this version, as
+    # current gives it, that there was when the page was opened, or undef, and make_own shows the tenant's own pages from now on. The promise is rejected for a fault
     # of the caller. $db is on the tenant's schema, with no transaction open, and does one save at a time. %where is what
     # Registry::Theme->version takes. No other code may store a page.
     sub save_p ( $class, $db, $data, %where ) {

@@ -170,9 +170,10 @@ my sub savers ($root) {
     my @found;
     for my $file ( map { $root->child($_)->list_tree->each } qw( lib templates themes ) ) {
         my $name = $file->to_rel($root)->to_string;
-        next if $name eq 'lib/Registry/DAO/ThemePage.pm' || $name eq $EDITOR;
+        next if $name eq 'lib/Registry/DAO/ThemePage.pm';
         my $code = $file->slurp =~ s/^[ \t]*#.*$//gmr;
-        push @found, $name if $code =~ /theme_pages/i || $code =~ /ThemePage/ && $code =~ /\bsave(?:_p)?\b|->\s*(?:\$\w+|\$?\{)\s*\(/;
+        my $calls = $code =~ /\bsave_p\b/ || $code =~ /ThemePage/ && $code =~ /\bsave(?:_p)?\b|->\s*(?:\$\w+|\$?\{)\s*\(/;
+        push @found, $name if $code =~ /theme_pages/i || $calls && $name ne $EDITOR;    # the editor calls it, and has no SQL
     }
     return \@found;
 }
@@ -203,6 +204,7 @@ subtest 'only the page editor saves a page' => sub {
         [ 'a method found with can',      $controller, q{Registry::DAO::ThemePage->can('save_p')->( 'Registry::DAO::ThemePage', $db, {} );} ],
         [ 'a method by a variable',       $controller, q{Registry::DAO::ThemePage->$method( $db, {} );} ],
         [ 'a call beside those for show', $plugin,     q{Registry::DAO::ThemePage->save_p( $db, {} );} ],
+        [ 'a class that is not named',    $controller, q{$self->pages_class->save_p( $db, {} );} ],
         [ 'the old name',                 $controller, q{Registry::DAO::ThemePage->save( $db, {} );} ],
         [ 'another step',                 'lib/Registry/DAO/WorkflowSteps/AccountCheck.pm', q{Registry::DAO::ThemePage->save_p( $db, {} );} ],
         [ 'a template',                   $template,   q{% Registry::DAO::ThemePage->save_p( $db, {} );} ],
@@ -220,6 +222,8 @@ subtest 'only the page editor saves a page' => sub {
 
     $copy->child($EDITOR)->spew(qq{Registry::DAO::ThemePage->save_p( \$db, {} );\n});
     is_deeply savers($copy), [], 'the step of the page editor may';
+    $copy->child($EDITOR)->spew(qq{\$db->query('DELETE FROM theme_pages');\n});
+    is_deeply savers($copy), [$EDITOR], 'but not with SQL of its own';
 };
 
 done_testing;

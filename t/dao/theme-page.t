@@ -461,13 +461,11 @@ subtest 'one tenant never waits for the lock of another' => sub {
     my $holder = connect_to('east');
     my $tx     = $holder->begin;
     $holder->query(q{SELECT pg_advisory_xact_lock( hashtextextended( 'theme_pages:east', 0 ) )});
-    $_->query(q{SET lock_timeout = '1s'}) for @db{qw( east west )};
-    fails_ok( 'its own tenant waits for it', qr/lock timeout/, $db{east}, given() );
+    fails_ok( 'its own tenant waits for it, and not for ever', qr/lock timeout/, $db{east}, given() );
     saved_ok( $db{west}, given() );
     is scalar rows('west')->@*, 1, 'another is stored meanwhile';
     $tx->commit;
     saved_ok( $db{east}, given() );
-    $_->query('RESET lock_timeout') for @db{qw( east west )};
     clear();
 };
 
