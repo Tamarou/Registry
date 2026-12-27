@@ -4,7 +4,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
-const { newTenant } = require('./journey_helpers');
+const { newTenant, queryJson } = require('./journey_helpers');
 
 // A tenant signed up through the funnel: its people are accounts of its own schema, and every
 // page is opened on its host.
@@ -361,13 +361,7 @@ test.describe('Email verification flow', () => {
 // ===========================================================================
 // 7. Cross-device polling awareness
 // ===========================================================================
-// NOTE: The full cross-device scenario (Context A polls while Context B clicks
-// the link in a separate browser/device) requires a plaintext token that is
-// only available server-side once the email is sent.  The integration tests
-// in t/integration/auth-flow.t cover that scenario using real DAO calls.
-// This Playwright test validates that the UI polling mechanism wires up
-// correctly by checking the #poll-target element and the /auth/magic/poll/
-// endpoint respond as expected.
+// The link is read from the stored notification, as the mail holds it.
 test.describe('Cross-device polling awareness', () => {
   test('magic-link-sent page has polling target with token hash', async ({ registryPage, testDB }) => {
     // Create a user so the magic link request generates a real token
@@ -393,7 +387,36 @@ test.describe('Cross-device polling awareness', () => {
     expect(hash.length).toBeGreaterThan(10);
   });
 
-  // NOTE: Full cross-device scenario (Context A polls while Context B clicks
-  // the link) requires a plaintext token only available server-side. The
-  // integration tests in t/integration/auth-flow.t cover that scenario.
+  test('the code typed on the phone signs in the laptop, and opening the link does not', async ({ registryPage, browser, testDB }) => {
+    const ts = Date.now();
+    const email = `two_devices_${ts}@example.com`;
+    await createUserWithMagicToken(testDB, { email, username: `two_devices_${ts}` });
+
+    await registryPage.goto('/auth/login');
+    await registryPage.fill('#email', email);
+    await registryPage.click('form[action="/auth/magic/request"] button[type="submit"]');
+    const code = (await registryPage.locator('#sign-in-code').textContent()).trim();
+    expect(code).toMatch(/^\d{4}$/);
+
+    const [{ link }] = queryJson(testDB, tenant.slug, `SELECT n.metadata->>'magic_link_url' AS link
+      FROM notifications n JOIN user_profiles p USING (user_id) WHERE p.email = ? ORDER BY n.created_at DESC LIMIT 1`, email);
+    const phone = await (await browser.newContext()).newPage();
+    await phone.goto(link);
+    // Two polls' time: the laptop has asked since the link was opened.
+    await registryPage.waitForTimeout(4500);
+    expect(new URL(registryPage.url()).pathname).toBe('/auth/magic/request');
+
+    const wrong = String((Number(code) + 1) % 10000).padStart(4, '0');
+    await phone.fill('#code', wrong);
+    await phone.click('form[action$="/approve"] button');
+    await expect(phone.locator('#code-error')).toContainText('does not match');
+    await phone.fill('#code', code);
+    await phone.click('form[action$="/approve"] button');
+    await expect(phone.locator('h2')).toHaveText('Your other device is signing in');
+
+    await registryPage.waitForURL((url) => !url.pathname.startsWith('/auth/'));
+    await registryPage.goto('/auth/register-passkey');
+    await expect(registryPage.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
+    await phone.context().close();
+  });
 });

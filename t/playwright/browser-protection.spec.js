@@ -905,28 +905,26 @@ test.describe('sign-in', () => {
   test('sign-in: an unopened magic link completes nothing', async ({ page, testDB }) => {
     const staff = newStaff(testDB);
     await stopClock(page);
-    for (const last of ['consumed', 'not_found']) {
-      const seen = await askForLink(page, staff);
-      const url = page.url();
-      const answers = [{ json: { status: 'pending' } }, 'offline', { status: 500, body: 'no' }, { json: {} },
-        { json: { status: last } }];
-      for (const answer of answers) await nextPoll(page, seen, answer);
+    const seen = await askForLink(page, staff);
+    const url = page.url();
+    const answers = [{ json: { status: 'pending' } }, 'offline', { status: 500, body: 'no' }, { json: {} },
+      { json: { status: 'consumed' } }];
+    for (const answer of answers) await nextPoll(page, seen, answer);
 
-      await page.clock.runFor(10000);
-      await settled(page);
-      expect(seen.polls, `every other answer polls again, ${last} does not`).toBe(answers.length);
-      expect(seen.posts).toEqual([]);
-      expect(page.url()).toBe(url);
-      await expect(page.locator('h1')).toHaveText('Check Your Email');
-      await page.unrouteAll();
-    }
+    await page.clock.runFor(10000);
+    await settled(page);
+    expect(seen.polls, 'every other answer polls again, consumed does not').toBe(answers.length);
+    expect(seen.posts).toEqual([]);
+    expect(page.url()).toBe(url);
+    await expect(page.locator('h1')).toHaveText('Check Your Email');
   });
 
   test('sign-in: the passkey buttons are set up', async ({ page, testDB }) => {
     const staff = newStaff(testDB);
     await page.goto(`${staff.base}/auth/login`);
+    const asked = page.waitForRequest('**/auth/webauthn/auth/begin');
     await page.click('#passkey-login-btn');
-    await expect(page.locator('#passkey-login-message')).toHaveText('Enter your email address first.');
+    expect((await asked).method()).toBe('POST');
 
     await loginWithToken(page, staff.token, staff.base);
     await page.goto(`${staff.base}/auth/register-passkey`);

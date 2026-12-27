@@ -40,9 +40,10 @@ test('a signed-in user registers a passkey', { tag: ['@route:registerpasskey'] }
   expect(credentials).toHaveLength(1);
 });
 
-async function signInWithPasskey(page, origin, email) {
+// The email field stays empty: the passkey says whose it is.
+async function signInWithPasskey(page, origin) {
   await page.goto(`${origin}/auth/login`);
-  await page.fill('#email', email);
+  await expect(page.locator('#email')).toHaveValue('');
   await page.click('#passkey-login-btn');
 }
 
@@ -51,21 +52,11 @@ test('a registered passkey signs in', async ({ page, testDB }, testInfo) => {
   await addVirtualAuthenticator(page);
   await registerPasskey(page, ORIGIN, user.token);
   await page.context().clearCookies();
-  await signInWithPasskey(page, ORIGIN, user.email);
+  await signInWithPasskey(page, ORIGIN);
   await page.waitForURL((url) => !url.pathname.startsWith('/auth/'));
   await page.goto(`${ORIGIN}/auth/register-passkey`);
   await expect(page.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
   await captureScreens(page, 'auth/register-passkey', testInfo);
-});
-
-test('passkey sign-in with no email asks for one', async ({ page }) => {
-  await addVirtualAuthenticator(page);
-  const asked = [];
-  page.on('request', (r) => { if (r.url().includes('/auth/webauthn/')) asked.push(r.url()); });
-  await page.goto(`${ORIGIN}/auth/login`);
-  await page.click('#passkey-login-btn');
-  await expect(page.locator('#passkey-login-message')).toHaveText('Enter your email address first.');
-  expect(asked).toEqual([]);
 });
 
 test('a prompt with no passkey to offer leaves the page usable', async ({ page, testDB }) => {
@@ -74,7 +65,7 @@ test('a prompt with no passkey to offer leaves the page usable', async ({ page, 
   await registerPasskey(page, ORIGIN, user.token);
   await client.send('WebAuthn.clearCredentials', { authenticatorId });
   await page.context().clearCookies();
-  await signInWithPasskey(page, ORIGIN, user.email);
+  await signInWithPasskey(page, ORIGIN);
   await expect(page.locator('#passkey-login-message')).toContainText('Could not sign in with a passkey');
   await expect(page.locator('form[action="/auth/magic/request"] button[type="submit"]')).toBeEnabled();
 });
@@ -85,7 +76,7 @@ test('a deactivated account is refused', async ({ page, testDB }) => {
   await registerPasskey(page, ORIGIN, user.token);
   execSql(testDB, 'registry', 'UPDATE users SET deactivated_at = now() WHERE id = ?', user.user_id);
   await page.context().clearCookies();
-  await signInWithPasskey(page, ORIGIN, user.email);
+  await signInWithPasskey(page, ORIGIN);
   await expect(page.locator('#passkey-login-message')).toContainText('This account is no longer active.');
   expect(new URL(page.url()).pathname).toBe('/auth/login');
 });
@@ -105,7 +96,6 @@ test('the MCP connector consent is reached by passkey', { tag: ['@route:oauthaut
   });
   await page.goto(`${origin}/oauth/authorize?${authorize}`);
   await expect(page).toHaveURL(/\/auth\/login/);
-  await page.fill('#email', staff.email);
   await page.click('#passkey-login-btn');
   await expect(page.locator('button[name="decision"][value="approve"]')).toBeVisible();
   await captureScreens(page, 'oauth/mcp-connector-consent', testInfo);

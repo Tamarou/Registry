@@ -1,4 +1,4 @@
-// ABOUTME: Waits on the page shown after asking for a magic link until the link is opened, on any device.
+// ABOUTME: Waits on the page shown after asking for a magic link until its code is typed where the link was opened.
 // ABOUTME: Then posts once to /auth/magic/poll/<hash>/complete, which signs this browser in.
 (function () {
     'use strict';
@@ -39,7 +39,7 @@
                 if (status === 'verified') {
                     stopPolling();
                     complete();
-                } else if (status === 'consumed' || status === 'not_found') {
+                } else if (status === 'consumed') {
                     stopPolling();
                 }
                 // 'pending' -- keep polling
