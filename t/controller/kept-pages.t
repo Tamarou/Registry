@@ -120,6 +120,13 @@ subtest 'the oldest goes first by size' => sub {
     is scalar errors_logged( sub { is shown($double), undef, 'one of 200,000 characters is refused' } )->@*, 1, 'and logged';
     is_deeply [ map { reads($_) } @ids[ 5, 0, 1 ] ], [ (0) x 3 ], 'three stay beside it';
     is reads( $ids[4] ), 1, 'and it took the place of two';
+
+    start_again();
+    @ids    = map { plant( text_of("Page $_") ) } 1 .. 5;
+    $double = plant( text_of( 'Refused', 200_000 ) );
+    errors_logged( sub { shown($double) } );
+    reads($_) for @ids;
+    is_deeply [ map { reads($_) } @ids ], [ (0) x 5 ], 'once it has gone, there is room for five again';
 };
 
 subtest 'a page longer than all of it is read and not kept' => sub {
