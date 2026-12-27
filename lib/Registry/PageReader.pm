@@ -66,6 +66,11 @@ my sub errors_p ($text) {
             # The signal's own action stops the process in the middle of CommonMark too, where a handler would wait.
             local $SIG{VTALRM} = 'DEFAULT';
             setitimer( ITIMER_VIRTUAL, $PROCESSOR_TIME );
+
+            # The clock is the server's. Should the server end first, the process still does not outlive it for long,
+            # because it holds the server's port and the connections of its visitors.
+            local $SIG{ALRM} = 'DEFAULT';
+            alarm( $CLOCK_TIME + 1 );
             return ( $theme->read_source( $name, $source ) )[0];
         },
         sub ( $, $failure, $errors = undef ) {
