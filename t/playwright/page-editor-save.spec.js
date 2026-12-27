@@ -182,6 +182,27 @@ test.describe('editing a page', () => {
     await page.context().close();
   });
 
+  test('a text that is far too long is still there after Back', { tag: ['@journey:page-editor'] }, async ({ browser, testDB }) => {
+    startAgain(testDB, true);
+    const { page, asked } = await adminPage(browser);
+
+    // The first is cut on its way, and the second arrives whole.
+    for (const size of [17 * 1024 * 1024, 1000 * 1000]) {
+      const long = `# Long ${'x'.repeat(size)}`;
+      await page.goto(`${tenant.base}${ADDRESS}`);
+      await box(page).evaluate((node, text) => { node.value = text; }, long);
+      await save(page);
+      await expect(alert(page)).toHaveText('What you sent is too long to show here, and nothing is saved. Press Back to have your text whole, and make it shorter.');
+      await expect(alert(page)).toBeFocused();
+      await page.goBack();
+      expect(await box(page).evaluate((node) => node.value) === long, `${size}: the text is whole`).toBe(true);
+      await box(page).fill('');
+    }
+    expect(stored(testDB)).toEqual([]);
+    expect(new Set(asked).size).toBeLessThanOrEqual(1);
+    await page.context().close();
+  });
+
   test('a long page is edited on a phone', { tag: ['@journey:page-editor'] }, async ({ browser, testDB }) => {
     startAgain(testDB, true);
     const long = `# Long\n\n${'word '.repeat(400)}\n\n${'x'.repeat(600)}\n\n${'A line of words.\n\n'.repeat(300)}${LIST}`;

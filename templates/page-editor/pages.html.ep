@@ -8,5 +8,9 @@
     % if ( $screen->{name} eq 'list' ) {
     <p>Here you change the words, the order, the questions and the ready-made parts of your pages.</p>
     % }
+    %# A request that is longer than the server takes is cut, and any of its fields may be what is missing.
+    % if ( $screen->{is_too_much} || $self->req->is_limit_exceeded ) {
+    <div class="alert alert-error" role="alert" tabindex="-1" autofocus>What you sent is too long to show here, and nothing is saved. Press Back to have your text whole, and make it shorter.</div>
+    % }
     %= include "page-editor/_$screen->{name}"
 </div>

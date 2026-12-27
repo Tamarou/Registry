@@ -33,10 +33,6 @@
 % } elsif (@$errors) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     <p><%= $screen->{is_opened} ? "This page has a problem. $told->{visitors_see}." : 'Nothing is saved.' %></p>
-    %# What is longer than the server takes is cut, and then it is longer than a page may be.
-    % if ( $self->req->is_limit_exceeded ) {
-    <p>Only the start of your text came here. Press Back to have it whole.</p>
-    % }
     <ul class="page-errors">
         % for my $error (@$errors) {
         <li><%= $where->($error) %> <%= $error->{message} %></li>

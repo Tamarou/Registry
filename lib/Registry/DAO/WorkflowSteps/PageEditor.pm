@@ -14,6 +14,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     use Registry::DAO::User;
     use Registry::DAO::Workflow;
     use Registry::Guard;
+    use Registry::PageFormat;
     use Registry::PageFormat::Kinds qw(cut);
     use Registry::PageFormat::Mistakes;
     use Registry::PageReader;
@@ -22,6 +23,10 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
 
     # The workflow whose page is a tenant's front page, unless / shows another.
     my $STOREFRONT = 'tenant-storefront';
+
+    # How many characters of a refused text are shown again. Every tenant waits while the server writes them, and a request
+    # may hold sixteen million. What is longer is still in the browser, one step back.
+    my $MOST_SHOWN = 500_000;
 
     # A POST to the workflow's own address would start a run and drop the promise of a save, so it is
     # answered 405. A form posts to its run. A GET starts a run, because there is no landing page.
@@ -157,10 +162,12 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # The first line of what a save died of, for the log. The lines after it may hold what was typed.
     my sub reason_of ($death) { return substr "$death" =~ s/\R.*//sr, 0, 200 }
 
-    # Saves the page of the form. Whatever comes of it, the answer has the typed text, because it is nowhere else.
+    # Saves the page of the form. Whatever comes of it, the answer has the typed text, because it is nowhere else. One
+    # that is too long for a page is only shown again: nothing here goes through it.
     my sub save ( $class, $db, $form ) {
-        my $name = $form->{page};
-        my $text = Registry::PageReader->with_lf( $form->{source} );
+        my $name     = $form->{page};
+        my $too_long = Registry::PageFormat->too_long( $form->{source} );
+        my $text     = $too_long ? $form->{source} : Registry::PageReader->with_lf( $form->{source} );
         my ( $theme, $was_own ) = theme_of($db);
 
         my $is_ticked = ( $form->{make_own} // '' ) eq '1';
@@ -177,6 +184,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my $seen = Registry::DAO::ThemePage->revision( $db, $name, ref $form->{opened} ? undef : $form->{opened} );
         $opened = $seen->id if $seen;
         return $told->( asks => 1 ) if !$was_own && !$is_ticked;
+        return $told->( errors => [ { message => $too_long->{message} } ] ) if $too_long;
 
         return Registry::DAO::ThemePage->save_p( $db, {
             page         => $name,
@@ -204,8 +212,9 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     method process ( $db, $form, $run = undef ) {
         refuse_unless_admin( $db, $form->{user} );    # the controller's; it drops a posted one
         my $is_whole = !grep { !defined || ref } @$form{qw(page source)};
-        return save( ref $self, $db, $form ) if ( $form->{do} // '' ) eq 'save' && $is_whole;
-        return answer( list_screen( ref $self, $db ) );
+        my $is_shown = $is_whole && length $form->{source} <= $MOST_SHOWN;
+        return save( ref $self, $db, $form ) if ( $form->{do} // '' ) eq 'save' && $is_shown;
+        return answer( { list_screen( ref $self, $db )->%*, is_too_much => $is_whole && !$is_shown } );
     }
 
     # All under one key, because an .ep page gets each key as a variable, and some names are taken.

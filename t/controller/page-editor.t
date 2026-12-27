@@ -15,6 +15,7 @@ use Mojo::URL;
 use Mojo::Util qw(steady_time url_escape);
 use Test::More;
 use Test::Registry::Audiences;
+use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::Mojo;
@@ -92,8 +93,8 @@ my sub start_again ( $is_own = 0 ) {
 my sub words_of ($node)            { return $node->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr }
 my sub at       ( $t, $selector ) { return $t->tx->res->dom->at($selector) }
 
-# What a browser takes from a textarea or a pre: it drops the first line break.
-my sub text_in ( $t, $selector ) { my $node = at( $t, $selector ); return $node && $node->text =~ s/\A\n//r }
+# What a browser takes from a textarea or a pre: it makes all line ends one kind, and drops the first line break.
+my sub text_in ( $t, $selector ) { my $node = at( $t, $selector ); return $node && $node->text =~ s/\r\n?/\n/gr =~ s/\A\n//r }
 my sub said ( $t, $role = 'alert' ) { my $node = at( $t, "[data-page-editor] [role=$role]" ); return $node ? words_of($node) : '' }
 
 # Nothing that was typed is in a run or in the log. The word may stand there percent-encoded or in JSON.
@@ -528,13 +529,75 @@ subtest 'a page at the limit and one over it come back whole' => sub {
     like said($mine), qr/more mistakes than the 100 told here/, 'and more than a hundred mistakes';
     text_kept_ok( $mine, $html, 'more than a hundred mistakes' );
     is scalar rows()->@*, 1, 'nothing more is stored';
+};
 
-    # A request that is longer than the server takes arrives without its end.
-    my $size = 17 * 1024 * 1024;
-    $mine->post_ok( $form->{action} => {%HOST} => form => { $form->{fields}->%*, source => "$MARK " . 'x' x $size } )->status_is(200);
-    cmp_ok length text_in( $mine, 'textarea[name=source]' ), '<', $size, 'a text that is cut on its way';
-    like said($mine), qr/Only the start of your text came here\. Press Back to have it whole\./, 'is not shown as if it were whole';
-    is scalar rows()->@*, 1, 'nor stored';
+# Sends this body as it is, and returns the answer.
+my sub send_body ( $address, $type, $body ) {
+    my $ua = $mine->ua;
+    $mine->tx( $ua->start( $ua->build_tx( POST => $address => { %HOST, 'Content-Type' => $type } => $body ) ) );
+    return $mine->tx->res;
+}
+
+# The fields of the form with this text, in the order of the page, as a browser sends them.
+my sub in_order ( $form, $source, %but ) {
+    my %fields = ( $form->{fields}->%*, make_own => 1, %but, source => $source );
+    return map { [ $_ => $fields{$_} ] } qw( csrf_token page opened source make_own do );
+}
+
+subtest 'a request that is cut says so' => sub {
+    start_again(1);
+    my $form   = open_page( $mine, $FRONT );
+    my $too    = 'x' x ( 17 * 1024 * 1024 );
+    my %fields = map { @$_ } in_order( $form, "$MARK $too" );
+    my %order  = (
+        "the browser's" => [qw( csrf_token page opened source make_own do )],
+        'do first'      => [qw( csrf_token page opened make_own do source )],
+        'page last'     => [qw( csrf_token do source opened page )],
+    );
+    for my $what ( sort keys %order ) {
+        @logged = ();
+        my $res = send_body( $form->{action}, 'application/x-www-form-urlencoded', join '&', map { "$_=" . url_escape $fields{$_} } $order{$what}->@* );
+        is $res->code, 200, "$what: it is answered";
+        is said($mine), 'What you sent is too long to show here, and nothing is saved. Press Back to have your text whole, and make it shorter.', "$what: and says that it was cut";
+        ok at( $mine, '[data-page-editor] [role=alert][tabindex="-1"][autofocus]' ), "$what: with the focus on it";
+        cmp_ok length $res->body, '<', 100_000, "$what: the part that came is not shown as if it were whole";
+        is_deeply sources(), [], "$what: nor stored";
+        nothing_kept_ok($what);
+    }
+};
+
+subtest 'a text far over the limit does not hold the server up' => sub {
+    start_again(1);
+    my $form = open_page( $mine, $FRONT );
+    my $many = 15_500_000;
+    my $part = 'part-of-a-form';
+    my $time_of = sub ($source, %but) {
+        my $body = join( '', map {"--$part\r\nContent-Disposition: form-data; name=\"$_->[0]\"\r\n\r\n$_->[1]\r\n"} in_order( $form, $source, %but ) ) . "--$part--\r\n";
+        my $res;
+        my $time = least_cpu_time( 1, sub { $res = send_body( $form->{action}, "multipart/form-data; boundary=$part", $body ) } );
+        return ( $time, $res );
+    };
+
+    # A post that asks for nothing takes a sixth of a second, and the slowest of these took 7.8.
+    my %text = ( 'line breaks' => "\n" x $many . 'a', x => 'x' x $many, 'ampersands' => '&' x $many, quotes => '"' x $many, 'carriage returns' => "\r" x $many, 'both line ends' => "\r\n" x ( $many / 2 ) );
+    for my $what ( sort keys %text ) {
+        for my $page ( $FRONT, 'no/such' ) {
+            my ( $time, $res ) = $time_of->( $text{$what}, page => $page );
+            is $res->code, 200, "$what, $page: it is answered";
+            like said($mine), qr/\AWhat you sent is too long to show here, and nothing is saved\./, 'and says so';
+            cmp_ok $time, '<', 1, 'in less than a second of the processor';
+        }
+    }
+
+    # The most that is shown again, and one more.
+    my $most = '&' x 500_000;
+    my ( $time, $res ) = $time_of->($most);
+    ok text_in( $mine, 'textarea[name=source]' ) eq $most, 'half a million characters are shown again, to the letter';
+    like said($mine), qr/\ANothing is saved\. This page is too long to read/, 'with what is wrong';
+    cmp_ok $time, '<', 1, 'in less than a second too';
+    $time_of->("&$most");
+    ok !at( $mine, 'textarea' ), 'one more is not';
+    is_deeply sources(), [], 'nothing is stored';
 };
 
 subtest 'a browser that has left loses no save' => sub {
