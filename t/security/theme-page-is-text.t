@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: What a tenant stores as its own page is only ever text: no Perl in it runs, and no HTML or script in it reaches a browser.
-# ABOUTME: And nothing that the web can reach stores one, until reading a page has a time limit.
+# ABOUTME: And only the page editor's step may store one.
 BEGIN { @ENV{qw( EMAIL_SENDER_TRANSPORT REGISTRY_RATE_LIMIT_DISABLED )} = ( 'Test', 1 ) }
 
 use 5.42.0;
@@ -160,22 +160,25 @@ subtest 'a script in a stored page never reaches the browser' => sub {
     }
 };
 
-# The files under this folder's lib, templates and themes that may store a page: those that name the table, and
+# The step of the page editor, the one file that may store a page. It need not be there.
+my $EDITOR = 'lib/Registry/DAO/WorkflowSteps/PageEditor.pm';
+
+# The other files under this folder's lib, templates and themes that could store a page: those that name the table, and
 # those that name the class and save something, or call a method whose name is worked out. A comment on lines of
 # its own does not count. A class or a table whose name is put together from pieces is not found.
 my sub savers ($root) {
     my @found;
     for my $file ( map { $root->child($_)->list_tree->each } qw( lib templates themes ) ) {
         my $name = $file->to_rel($root)->to_string;
-        next if $name eq 'lib/Registry/DAO/ThemePage.pm';
+        next if $name eq 'lib/Registry/DAO/ThemePage.pm' || $name eq $EDITOR;
         my $code = $file->slurp =~ s/^[ \t]*#.*$//gmr;
-        push @found, $name if $code =~ /theme_pages/i || $code =~ /ThemePage/ && $code =~ /\bsave\b|->\s*(?:\$\w+|\$?\{)\s*\(/;
+        push @found, $name if $code =~ /theme_pages/i || $code =~ /ThemePage/ && $code =~ /\bsave(?:_p)?\b|->\s*(?:\$\w+|\$?\{)\s*\(/;
     }
     return \@found;
 }
 
-subtest 'nothing on the web saves a page' => sub {
-    is_deeply savers( path('.') ), [], 'no file but its own does';
+subtest 'only the page editor saves a page' => sub {
+    is_deeply savers( path('.') ), [], 'no other file does';
 
     my $copy = tempdir;
     for my $file ( map { path($_)->list_tree->each } qw( lib templates themes ) ) {
@@ -192,15 +195,17 @@ subtest 'nothing on the web saves a page' => sub {
         [ 'the table, in SQL',            $controller, q{$db->query('INSERT INTO theme_pages (page) VALUES (?)');} ],
         [ 'the table, in capitals',       $controller, q{$db->query('insert into "east".THEME_PAGES values (1)');} ],
         [ 'the table, by insert',         $controller, q{$db->insert( theme_pages => {} );} ],
-        [ 'a call',                       $controller, q{Registry::DAO::ThemePage->save( $db, {} );} ],
-        [ 'a call over two lines',        $controller, qq{Registry::DAO::ThemePage\n    ->save(\$db, {});} ],
-        [ 'a call of a named class',      $controller, q{my $class = 'Registry::DAO::ThemePage'; $class->save( $db, {} );} ],
-        [ 'an indirect call',             $controller, q{save Registry::DAO::ThemePage( $db, {} );} ],
-        [ 'a function',                   $controller, q{Registry::DAO::ThemePage::save( 'Registry::DAO::ThemePage', $db, {} );} ],
-        [ 'a method found with can',      $controller, q{Registry::DAO::ThemePage->can('save')->( 'Registry::DAO::ThemePage', $db, {} );} ],
+        [ 'a call',                       $controller, q{Registry::DAO::ThemePage->save_p( $db, {} );} ],
+        [ 'a call over two lines',        $controller, qq{Registry::DAO::ThemePage\n    ->save_p(\$db, {});} ],
+        [ 'a call of a named class',      $controller, q{my $class = 'Registry::DAO::ThemePage'; $class->save_p( $db, {} );} ],
+        [ 'an indirect call',             $controller, q{save_p Registry::DAO::ThemePage( $db, {} );} ],
+        [ 'a function',                   $controller, q{Registry::DAO::ThemePage::save_p( 'Registry::DAO::ThemePage', $db, {} );} ],
+        [ 'a method found with can',      $controller, q{Registry::DAO::ThemePage->can('save_p')->( 'Registry::DAO::ThemePage', $db, {} );} ],
         [ 'a method by a variable',       $controller, q{Registry::DAO::ThemePage->$method( $db, {} );} ],
-        [ 'a call beside those for show', $plugin,     q{Registry::DAO::ThemePage->save( $db, {} );} ],
-        [ 'a template',                   $template,   q{% Registry::DAO::ThemePage->save( $db, {} );} ],
+        [ 'a call beside those for show', $plugin,     q{Registry::DAO::ThemePage->save_p( $db, {} );} ],
+        [ 'the old name',                 $controller, q{Registry::DAO::ThemePage->save( $db, {} );} ],
+        [ 'another step',                 'lib/Registry/DAO/WorkflowSteps/AccountCheck.pm', q{Registry::DAO::ThemePage->save_p( $db, {} );} ],
+        [ 'a template',                   $template,   q{% Registry::DAO::ThemePage->save_p( $db, {} );} ],
     );
     for my $case (@planted) {
         my ( $what, $name, $code ) = @$case;
@@ -208,10 +213,13 @@ subtest 'nothing on the web saves a page' => sub {
         my $was  = $file->slurp;
         $file->spew("$was\n$code\n");
         is_deeply savers($copy), [$name], "$what is found";
-        $file->spew("$was\n# theme_pages, Registry::DAO::ThemePage->save\n");
+        $file->spew("$was\n# theme_pages, Registry::DAO::ThemePage->save_p\n");
         is_deeply savers($copy), [], "$what: a comment is not";
         $file->spew($was);
     }
+
+    $copy->child($EDITOR)->spew(qq{Registry::DAO::ThemePage->save_p( \$db, {} );\n});
+    is_deeply savers($copy), [], 'the step of the page editor may';
 };
 
 done_testing;
