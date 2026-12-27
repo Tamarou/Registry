@@ -1,11 +1,11 @@
 %# ABOUTME: The page editor's list: each page by the name people use, what state it is in, and links to edit it and to see it.
 %# ABOUTME: The step gives the pages (screen), and page_state says the rest. Text that a tenant typed is escaped here.
 % require DateTime::Format::Pg;
-<ul class="item-list">
+<div class="item-list">
 % for my $page ( $screen->{pages}->@* ) {
     % my $told  = page_state( $page->{page} );
     % my $state = $told->{state};
-    <li class="item-card" data-page="<%= $page->{page} %>" data-state="<%= $state %>">
+    <div class="item-card" data-page="<%= $page->{page} %>" data-state="<%= $state %>">
         <h2 class="item-title"><%= $page->{title} %></h2>
         % if ( $page->{has_other_front} ) {
         <p class="item-meta">Your front page is another page, which cannot be changed here yet.</p>
@@ -31,6 +31,6 @@
             <a href="<%= $page->{address} %>" aria-label="See it: <%= $page->{title} %>">See it</a>
             % }
         </p>
-    </li>
+    </div>
 % }
-</ul>
+</div>

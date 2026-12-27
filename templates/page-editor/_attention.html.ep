@@ -4,10 +4,10 @@
 % if (@pages) {
 <div class="alert-grid" id="pages-needing-attention">
     <h2>Pages with a problem</h2>
-    <ul class="alert-items">
+    <div class="alert-items">
         % for my $page (@pages) {
-        <li><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $page->{visitors_see} %>.<%= $page->{nobody_registers} ? ' Nobody can register on this page.' : '' %></li>
+        <div class="alert-item"><div><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $page->{visitors_see} %>.<%= $page->{nobody_registers} ? ' Nobody can register on this page.' : '' %></div></div>
         % }
-    </ul>
+    </div>
 </div>
 % }
