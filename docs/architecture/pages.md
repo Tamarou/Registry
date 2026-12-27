@@ -965,6 +965,11 @@ and links in one paragraph.
 | `form` | Only with a `lost` field: the id of its form, if that is known |
 | `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
 
+`Registry::PageFormat::Mistakes->with_quotes( \@errors, $text )` gives copies of
+the errors, each with a `quote`: up to 60 characters of its line, for a reader who
+sees no line numbers. An error on a blank line has none. A quote is what was
+typed, so escape it.
+
 CommonMark loses count of lines in a paragraph or heading, for example after a
 code span that runs over two lines. Then every error and node in that paragraph
 or heading has a `to`.
@@ -1400,6 +1405,7 @@ else                    { $saved->{page}->id }     # the new revision
 |---|---|
 | `save( $db, \%page )` | `{ errors => [ ... ] }`, or `{ page => $revision }` once it is stored. It needs all four keys and takes no other |
 | `current( $db, $name, $base_version )` | The newest revision made from that version, or undef |
+| `missing_records( $db, $page )` | An arrayref of errors, one for each option that names a record the tenant does not have, with the line of the option. `$page` is what `read_source` or `page_for` gives. `save` asks this too, and a page that was right may lack a record later |
 | `revisions( $db, $name )` | An arrayref of all revisions, newest first, whatever version they were made from |
 
 A revision is an object with a method for each column of `theme_pages`.
@@ -1425,7 +1431,7 @@ Registry::DAO::ThemePage->save( $db, {
 |---|---|
 | `unknown_page` | `base_version` has no page of that name |
 | `unreadable` | The source holds a character that PostgreSQL does not store as text, such as a zero byte |
-| `unknown_record` | An option names a location or a program type that the tenant does not have. This is looked for only when the page has no other mistake |
+| `unknown_record` | An option names a location or a program type that the tenant does not have. The message gives the short name to type: that of the record with this name, the nearest one, or some of those there are. This is looked for only when the page has no other mistake |
 
 **`save` dies** when it is called wrongly: a key is missing, is a reference or is
 one it does not know; there is no version `base_version`; or a page without
@@ -1852,6 +1858,7 @@ every example in this document and checks it.
 | `t/unit/page-list.t` | Which pages are converted, and which are not |
 | `t/controller/platform-components.t` | `family-home` and `program-list` in the real application |
 | `t/dao/theme-page.t`, `t/dao/theme-settings.t` | Saving a tenant's own page, and its settings |
+| `t/dao/theme-page-records.t` | The locations and program types that a page names, and what is said of one that is not there |
 | `t/database/theme-pages.t` | The two tables in every tenant's schema |
 | `t/controller/own-pages.t` | Which page a tenant is shown |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
