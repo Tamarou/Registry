@@ -66,6 +66,9 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
         return $exp < DateTime->now(time_zone => 'UTC');
     }
 
+    # Approves the sign-in for the browser that asked for the link. Only the code
+    # which that browser shows, typed where the link was opened, may lead here:
+    # opening the link proves nothing about who asked for it.
     method verify ($db) {
         # Fast-path checks (not authoritative -- the atomic UPDATE is the real guard)
         croak "Token already verified" if $verified_at;
@@ -85,13 +88,14 @@ class Registry::DAO::MagicLinkToken :isa(Registry::DAO::Object) {
         return blessed($self)->new($result->%*);
     }
 
-    method consume ($db) {
+    # `opened` says that who spends the token holds the link itself, which is the
+    # proof. Without it a login needs the approval of verify().
+    method consume ($db, %how) {
         croak "Token already consumed" if $consumed_at;
         croak "Token has expired"      if $self->is_expired;
 
-        # login and recovery tokens must go through the verify step first.
         # invite and verify_email tokens bypass this check.
-        if ($purpose eq 'login' || $purpose eq 'recovery') {
+        if ( !$how{opened} && ( $purpose eq 'login' || $purpose eq 'recovery' ) ) {
             croak "Token not yet verified" unless $verified_at;
         }
 

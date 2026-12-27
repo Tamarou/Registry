@@ -37,8 +37,9 @@ subtest 'Generate registration options' => sub {
     is($options->{user}{name}, 'testuser', 'Correct user name');
     is($options->{user}{displayName}, 'Test User', 'Correct display name');
 
-    is($options->{authenticatorSelection}{residentKey}, 'preferred',
-        'Requests discoverable credentials');
+    is($options->{authenticatorSelection}{residentKey}, 'required',
+        'Requires a credential that signs in without an email');
+    ok(${ $options->{authenticatorSelection}{requireResidentKey} }, 'and says so to older browsers');
 
     my @alg_ids = map { $_->{alg} } @{$options->{pubKeyCredParams}};
     ok((grep { $_ == -7 } @alg_ids), 'Supports ES256');
@@ -52,16 +53,7 @@ subtest 'Generate authentication options' => sub {
     ok($options, 'Got authentication options');
     ok($options->{challenge}, 'Has challenge');
     is($options->{rpId}, 'example.com', 'Correct RP ID');
-    is(ref $options->{allowCredentials}, 'ARRAY', 'Has allowCredentials array');
-};
-
-subtest 'Generate authentication options with credential list' => sub {
-    my @cred_ids = (pack('H*', 'aabbccdd'), pack('H*', '11223344'));
-    my $options = $webauthn->generate_authentication_options(
-        allow_credentials => \@cred_ids,
-    );
-
-    is(scalar @{$options->{allowCredentials}}, 2, 'Two allowed credentials');
+    is_deeply($options->{allowCredentials}, [], 'Lists no credential');
 };
 
 subtest 'Verify registration response validates origin' => sub {

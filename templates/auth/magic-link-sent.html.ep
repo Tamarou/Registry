@@ -1,14 +1,18 @@
 %# ABOUTME: Confirmation page shown after a magic link login request.
-%# ABOUTME: Displays the same message regardless of whether the email matched a user.
+%# ABOUTME: Says the same, with a code for another device, whether or not the email matched a user.
 % layout 'app';
 % title 'Check Your Email';
 
 <h1><%= title %></h1>
 
 <div class="card">
-    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>">
+    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>" data-wait-minutes="<%= stash('wait_minutes') // '' %>">
         <p>If an account exists for that email address, we have sent a magic link.
            Please check your email and click the link to sign in.</p>
+% if (my $code = stash('code')) {
+        <p>If you open the link on another device, type this code there to sign in here:</p>
+        <p class="sign-in-code" id="sign-in-code"><%= $code %></p>
+% }
         <p>The link will expire shortly.</p>
         <p><a href="/auth/login">Back to sign in</a></p>
     </div>

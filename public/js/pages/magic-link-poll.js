@@ -1,4 +1,4 @@
-// ABOUTME: Waits on the page shown after asking for a magic link until the link is opened, on any device.
+// ABOUTME: Waits on the page shown after asking for a magic link until its code is typed where the link was opened.
 // ABOUTME: Then posts once to /auth/magic/poll/<hash>/complete, which signs this browser in.
 (function () {
     'use strict';
@@ -8,7 +8,7 @@
     if (!hash) return;
 
     var POLL_INTERVAL_MS  = 2000;
-    var MAX_POLL_MS       = 30 * 60 * 1000; // 30 minutes
+    var MAX_POLL_MS       = Number(target.dataset.waitMinutes) * 60 * 1000; // as long as the link lasts
     var startedAt         = Date.now();
     var intervalId        = null;
 
@@ -39,7 +39,7 @@
                 if (status === 'verified') {
                     stopPolling();
                     complete();
-                } else if (status === 'consumed' || status === 'not_found') {
+                } else if (status === 'consumed') {
                     stopPolling();
                 }
                 // 'pending' -- keep polling

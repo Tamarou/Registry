@@ -15,8 +15,9 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     use Registry::Auth::WebAuthn::Challenge;
     use Registry::Utility::ReturnTo;
     use MIME::Base64 qw(decode_base64url);
+    use Crypt::URandom qw(urandom);
     use Digest::SHA qw(hmac_sha256);
-    use Mojo::Util qw(encode);
+    use Mojo::Util qw(secure_compare trim);
 
     method login {
         # Where to come back to after signing in: a same-host path or nothing, held
@@ -95,11 +96,26 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         return;
     }
 
+    # The four digits that the browser which asked for a link shows, and that must
+    # be typed where the link is opened. Made from what that browser polls with, so
+    # nothing is stored, and with the app's secret, so the link does not give it
+    # away. The fixed word keeps this apart from what else the secret signs.
+    method _sign_in_code ($hash) {
+        return sprintf '%04d', unpack( 'N', hmac_sha256( "sign-in-code:$hash", $self->app->secrets->[0] ) ) % 10_000;
+    }
+
     method request_magic_link {
         my $email = $self->param('email') // '';
 
-        # Always show the same confirmation page regardless of whether
-        # the email matched a user.  This prevents user enumeration.
+        # The same page whether or not the address has an account, with a code and
+        # something to poll with: a page without them would say it has none. This
+        # one belongs to no link, so it stays pending for ever.
+        my $hash = unpack 'H*', urandom(32);
+
+        # Per tenant, falling back to the same hour the column and
+        # MagicLinkToken default to (#450). The page waits as long as this.
+        my $tenant = Registry::DAO::Tenant->find( $self->dao->db, { slug => $self->tenant } );
+        my $expiry = ( $tenant && $tenant->magic_link_expiry_hours ) // 1;
         if ($email) {
             try {
                 my $dao  = $self->dao;
@@ -113,11 +129,6 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                 undef $user if $user && !$user->is_active;
 
                 if ($user) {
-                    my $tenant = Registry::DAO::Tenant->find($db, { slug => $self->tenant });
-                    # Per tenant, falling back to the same hour the column and
-                    # MagicLinkToken default to (#450).
-                    my $expiry = $tenant ? $tenant->magic_link_expiry_hours : 1;
-
                     my ($token, $plaintext) =
                         Registry::DAO::MagicLinkToken->generate($db, {
                             user_id    => $user->id,
@@ -147,7 +158,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                     });
                     $notification->send($db);
                     $self->app->log->info("Magic link email sent to $email");
-                    $self->stash(token_hash => $token->token_hash);
+                    $hash = $token->token_hash;
                 }
             }
             catch ($e) {
@@ -155,153 +166,133 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
             }
         }
 
+        $self->stash( token_hash => $hash, code => $self->_sign_in_code($hash), wait_minutes => $expiry * 60 );
         $self->render(template => 'auth/magic-link-sent');
     }
 
-    method verify_magic_link {
-        my $plaintext = $self->param('token') // '';
-        my $dao       = $self->dao;
-        my $db        = $dao->db;
-
-        my $token = Registry::DAO::MagicLinkToken->find_by_plaintext($db, $plaintext);
-
-        unless ($token) {
-            $self->stash(error => 'This link is invalid.');
-            return $self->render(template => 'auth/magic-link-error');
+    # The token of the link in the address, when it can still sign its person in.
+    # Otherwise nothing, and the page that says why has been rendered.
+    method _usable_token ($db) {
+        my $token = Registry::DAO::MagicLinkToken->find_by_plaintext( $db, $self->param('token') // '' );
+        if ( $token && $token->consumed_at ) {
+            $self->_used_link;
+            return;
         }
 
-        if ($token->consumed_at) {
-            return $self->_used_link;
-        }
+        # Told plainly, unlike the request step: whoever holds the link has proved
+        # that they control the address, so there is nothing left to give away. A
+        # link already in an inbox stops working the moment its account does.
+        my $error = !$token            ? 'This link is invalid.'
+                  : $token->is_expired ? 'This link has expired. Please request a new one.'
+                  :                      $self->_login_refusal( $db, $token->user_id );
+        return $token unless $error;
 
-        if ($token->is_expired) {
-            $self->stash(error => 'This link has expired. Please request a new one.');
-            return $self->render(template => 'auth/magic-link-error');
-        }
-
-        # Told here, at the click, rather than after it. This method only renders
-        # the confirmation page -- the session is established by the POST that
-        # follows -- so without this guard a deactivated person gets a cheerful
-        # "confirm your sign-in" button and the refusal only on pressing it.
-        if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
-            $self->stash( error => $refused );
-            return $self->render( template => 'auth/magic-link-error' );
-        }
-
-        try {
-            $token = $token->verify($db);
-        }
-        catch ($e) {
-            # Already verified is harmless -- render the confirmation page anyway
-            $self->app->log->debug("verify_magic_link: $e") if $e =~ /already verified/i;
-        }
-
-        $self->stash(plaintext => $plaintext);
-        $self->render(template => 'auth/magic-link-confirm');
+        $self->stash( error => $error );
+        $self->render( template => 'auth/magic-link-error' );
+        return;
     }
 
-    method complete_magic_link {
-        my $plaintext = $self->param('token') // '';
-        my $dao       = $self->dao;
-        my $db        = $dao->db;
+    # GET /auth/magic/:token -- the link in the mail. It changes nothing: mail
+    # scanners open links, and so do people who did not ask for one. The page has
+    # two forms, one to sign in here and one for the code of another device.
+    method verify_magic_link {
+        my $token = $self->_usable_token( $self->dao->db ) // return;
+        $self->_ask_to_confirm($token);
+    }
 
-        my $token = Registry::DAO::MagicLinkToken->find_by_plaintext($db, $plaintext);
+    # Only a login was asked for on some device, which shows the code. An invite
+    # or a verification comes from us.
+    method _ask_to_confirm ( $token, %more ) {
+        $self->render(
+            template   => 'auth/magic-link-confirm',
+            plaintext  => $self->param('token'),
+            takes_code => $token->purpose eq 'login',
+            %more,
+        );
+    }
 
-        unless ($token) {
-            $self->stash(error => 'This link is invalid.');
-            return $self->render(template => 'auth/magic-link-error');
-        }
+    # POST /auth/magic/:token/approve -- lets the browser that asked for the link
+    # go on, by the code it shows. Tries are not counted: whoever gets here holds
+    # the link, and could sign in with it.
+    method approve_magic_link {
+        my $db    = $self->dao->db;
+        my $token = $self->_usable_token($db) // return;
 
-        if ($token->is_expired) {
-            $self->stash(error => 'This link has expired. Please request a new one.');
-            return $self->render(template => 'auth/magic-link-error');
-        }
-
-        # A link already sitting in an inbox must stop working the moment the
-        # account is deactivated: the token is valid, the account is not. Told
-        # plainly, unlike the request step -- whoever holds this token has already
-        # proved they control the address, so there is no enumeration left to
-        # protect and silence would just look broken.
-        if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
-            $self->stash( error => $refused );
-            return $self->render( template => 'auth/magic-link-error' );
+        unless ( secure_compare( trim( $self->param('code') // '' ), $self->_sign_in_code( $token->token_hash ) ) ) {
+            return $self->_ask_to_confirm( $token,
+                code_error => 'That code does not match. Check the other device, and type the 4 digits it shows.',
+                status     => 422,
+            );
         }
 
         try {
-            $token->consume($db);
-
-            $self->session(
-                user_id          => $token->user_id,
-                tenant_schema    => $self->tenant,
-                authenticated_at => time(),
-            );
-
-            if ($token->purpose eq 'invite') {
-                $self->_landing;    # an invite lands on registration; the unused return_to goes too
-                return $self->redirect_to('/auth/register-passkey');
-            }
-
-            $self->redirect_to( $self->_landing );
+            $token->verify($db) unless $token->verified_at;
         }
         catch ($e) {
-            if ($e =~ /already consumed/i) {
-                return $self->_used_link;
-            }
-            if ($e =~ /not yet verified/i) {
-                $self->stash(error => 'Please click the magic link in your email first.');
-                return $self->render(template => 'auth/magic-link-error');
-            }
+            # Pressed twice: the first press approved it.
+            die $e unless $e =~ /already verified/;
+        }
+        $self->render( template => 'auth/magic-link-confirm', approved => 1 );
+    }
+
+    # Signs this browser in as the token's person and sends them on.
+    method _sign_in_with ($token) {
+        $self->session(
+            user_id          => $token->user_id,
+            tenant_schema    => $self->tenant,
+            authenticated_at => time(),
+        );
+
+        if ( $token->purpose eq 'invite' ) {
+            $self->_landing;    # an invite lands on registration; the unused return_to goes too
+            return $self->redirect_to('/auth/register-passkey');
+        }
+        return $self->redirect_to( $self->_landing );
+    }
+
+    # POST /auth/magic/:token/complete -- signs in the browser that opened the link.
+    method complete_magic_link {
+        my $db    = $self->dao->db;
+        my $token = $self->_usable_token($db) // return;
+
+        try {
+            $token->consume( $db, opened => 1 );
+        }
+        catch ($e) {
+            return $self->_used_link if $e =~ /already consumed/i;
             $self->app->log->warn("Error completing magic link: $e");
             $self->stash(error => 'This link is invalid or has expired.');
-            $self->render(template => 'auth/magic-link-error');
+            return $self->render(template => 'auth/magic-link-error');
         }
+        return $self->_sign_in_with($token);
     }
 
+    # What the page that asked for a link polls. Something that belongs to no link
+    # is pending, as a link that nobody approved is: any other answer would say
+    # that the address has no account.
     method magic_link_status {
-        my $hash = $self->param('token_hash') // '';
-        my $dao  = $self->dao;
-        my $db   = $dao->db;
-
-        my $token = Registry::DAO::MagicLinkToken->find_by_hash($db, $hash);
-
-        unless ($token) {
-            return $self->render(json => { status => 'not_found' });
-        }
-
-        # Expired tokens report not_found to avoid leaking token existence
-        if ($token->is_expired) {
-            return $self->render(json => { status => 'not_found' });
-        }
-
-        my $status = $token->consumed_at  ? 'consumed'
-                   : $token->verified_at  ? 'verified'
-                   :                        'pending';
+        my $token = Registry::DAO::MagicLinkToken->find_by_hash( $self->dao->db, $self->param('token_hash') // '' );
+        my $status = !$token || $token->is_expired ? 'pending'
+                   : $token->consumed_at           ? 'consumed'
+                   : $token->verified_at           ? 'verified'
+                   :                                 'pending';
 
         $self->render(json => { status => $status });
     }
 
+    # POST /auth/magic/poll/:token_hash/complete -- signs in the browser that asked
+    # for the link, once its code was typed where the link was opened.
     method magic_link_complete_by_hash {
-        my $hash = $self->param('token_hash') // '';
-        my $dao  = $self->dao;
-        my $db   = $dao->db;
+        my $db    = $self->dao->db;
+        my $token = Registry::DAO::MagicLinkToken->find_by_hash( $db, $self->param('token_hash') // '' );
 
-        my $token = Registry::DAO::MagicLinkToken->find_by_hash($db, $hash);
-
-        unless ($token) {
-            $self->stash(error => 'This link is invalid.');
-            return $self->render(template => 'auth/magic-link-error');
+        # One answer for all of these, and before anything is said of the account:
+        # who asks here has proved nothing yet.
+        unless ( $token && $token->verified_at && !$token->is_expired ) {
+            $self->stash( error => 'This sign-in has not been approved, or it took too long. Please request a new link.' );
+            return $self->render( template => 'auth/magic-link-error' );
         }
 
-        if ($token->is_expired) {
-            $self->stash(error => 'This link has expired. Please request a new one.');
-            return $self->render(template => 'auth/magic-link-error');
-        }
-
-        # A link already sitting in an inbox must stop working the moment the
-        # account is deactivated: the token is valid, the account is not. Told
-        # plainly, unlike the request step -- whoever holds this token has already
-        # proved they control the address, so there is no enumeration left to
-        # protect and silence would just look broken.
         if ( my $refused = $self->_login_refusal( $db, $token->user_id ) ) {
             $self->stash( error => $refused );
             return $self->render( template => 'auth/magic-link-error' );
@@ -309,32 +300,14 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
 
         try {
             $token->consume($db);
-
-            $self->session(
-                user_id          => $token->user_id,
-                tenant_schema    => $self->tenant,
-                authenticated_at => time(),
-            );
-
-            if ($token->purpose eq 'invite') {
-                $self->_landing;    # an invite lands on registration; the unused return_to goes too
-                return $self->redirect_to('/auth/register-passkey');
-            }
-
-            $self->redirect_to( $self->_landing );
         }
         catch ($e) {
-            if ($e =~ /already consumed/i) {
-                return $self->render(json => { ok => 1 });
-            }
-            if ($e =~ /not yet verified/i) {
-                $self->stash(error => 'Please click the magic link in your email first.');
-                return $self->render(template => 'auth/magic-link-error');
-            }
+            return $self->_used_link if $e =~ /already consumed/i;
             $self->app->log->warn("Error completing magic link by hash: $e");
             $self->stash(error => 'This link is invalid or has expired.');
-            $self->render(template => 'auth/magic-link-error');
+            return $self->render(template => 'auth/magic-link-error');
         }
+        return $self->_sign_in_with($token);
     }
 
     method verify_email {
@@ -429,15 +402,13 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $db   = $dao->db;
         my $wa   = $self->$build_webauthn($db);
 
-        # Retrieve existing passkeys so we can exclude them from registration
-        my @existing = Registry::DAO::Passkey->for_user($db, $user->{id});
-        my @cred_ids = map { $_->credential_id } @existing;
-
+        # The passkeys they have are not excluded: a device that holds one of the
+        # older kind, which cannot sign in without an email, must be able to make
+        # a new one. One of the newer kind is replaced on the device.
         my $options = $wa->generate_registration_options(
             $user->{id},
             $user->{username},
             $user->{name},
-            exclude_credentials => \@cred_ids,
         );
 
         Registry::Auth::WebAuthn::Challenge->store($self, $options->{challenge});
@@ -501,44 +472,12 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     }
 
     # Begin WebAuthn authentication ceremony (no auth required -- this IS login).
-    # Accepts an email to look up the user's passkeys, then generates options.
+    # Nobody says who they are first: the browser offers the passkeys it holds for
+    # this site, and the one that answers names its person. So this says nothing
+    # about any account either.
     method webauthn_auth_begin {
-        my $body  = $self->req->json;
-        my $email = ref $body eq 'HASH' ? $body->{email} : undef;
-
-        # One address: a list would be looked up as any of them.
-        if ( ref $email || !$email ) {
-            return $self->render(
-                json   => { error => 'Email is required' },
-                status => 400,
-            );
-        }
-
-        my $dao  = $self->dao;
-        my $db   = $dao->db;
-        my $user = Registry::DAO::User->find($db, { email => $email });
-
-        my @cred_ids;
-        if ($user) {
-            my @passkeys = Registry::DAO::Passkey->for_user($db, $user->id);
-            @cred_ids = map { $_->credential_id } @passkeys;
-        }
-        # An email with no passkey, or no account, is offered one credential
-        # id all the same, fixed per tenant and email, so the answer does not
-        # say which addresses have a passkey. The email is taken as it was
-        # typed, because that is how the account is looked up. No authenticator
-        # holds the id, so it signs nobody in.
-        # The fixed word keeps this apart from what else the secret signs, session
-        # cookies among them: the answer is a signature that anyone may ask for.
-        @cred_ids = ( hmac_sha256( encode( 'UTF-8', join ':', 'passkey-decoy', $self->tenant, $email ), $self->app->secrets->[0] ) ) unless @cred_ids;
-
-        my $wa      = $self->$build_webauthn($db);
-        my $options = $wa->generate_authentication_options(
-            allow_credentials => \@cred_ids,
-        );
-
+        my $options = $self->$build_webauthn->generate_authentication_options;
         Registry::Auth::WebAuthn::Challenge->store($self, $options->{challenge});
-
         $self->render(json => $options);
     }
 

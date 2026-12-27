@@ -178,7 +178,7 @@ subtest 'POST /auth/magic/:token/complete establishes session' => sub {
       ->status_is(302, 'Redirects after consuming');
 };
 
-subtest 'POST /auth/magic/:token/complete without prior verify fails' => sub {
+subtest 'POST /auth/magic/:token/complete needs no approval: the link is the proof' => sub {
     my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
@@ -187,8 +187,7 @@ subtest 'POST /auth/magic/:token/complete without prior verify fails' => sub {
     });
 
     $t->post_ok("/auth/magic/$plaintext/complete")
-      ->status_is(200)
-      ->content_like(qr/invalid|expired/i, 'Shows error for unverified token');
+      ->status_is(302, 'Signs in');
 };
 
 subtest 'POST /auth/magic/:token/complete on already-consumed token shows already-signed-in' => sub {
@@ -248,13 +247,13 @@ subtest 'GET /auth/magic/poll/:hash returns consumed after consume()' => sub {
       ->json_is('/status', 'consumed');
 };
 
-subtest 'GET /auth/magic/poll/:hash returns not_found for unknown hash' => sub {
+subtest 'GET /auth/magic/poll/:hash returns pending for unknown hash' => sub {
     $t->get_ok("/auth/magic/poll/thisisnotarealhashvalue")
       ->status_is(200)
-      ->json_is('/status', 'not_found');
+      ->json_is('/status', 'pending', 'as a real one that nobody approved, so it says nothing of the account');
 };
 
-subtest 'GET /auth/magic/poll/:hash returns not_found for expired token' => sub {
+subtest 'GET /auth/magic/poll/:hash returns pending for expired token' => sub {
     my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
@@ -265,7 +264,7 @@ subtest 'GET /auth/magic/poll/:hash returns not_found for expired token' => sub 
 
     $t->get_ok("/auth/magic/poll/" . $token_obj->token_hash)
       ->status_is(200)
-      ->json_is('/status', 'not_found', 'Expired token reports not_found to avoid leaking existence');
+      ->json_is('/status', 'pending', 'Expired token reports pending to avoid leaking existence');
 };
 
 subtest 'POST /auth/magic/poll/:hash/complete establishes session after verify' => sub {
@@ -291,10 +290,10 @@ subtest 'POST /auth/magic/poll/:hash/complete on unverified token shows error' =
 
     $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
       ->status_is(200)
-      ->content_like(qr/Please click the magic link/i, 'Shows not-yet-verified message, not 500');
+      ->content_like(qr/has not been approved/i, 'Shows not-yet-approved message, not 500');
 };
 
-subtest 'POST /auth/magic/poll/:hash/complete on already-consumed returns ok JSON' => sub {
+subtest 'POST /auth/magic/poll/:hash/complete on already-consumed says the link was used' => sub {
     my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
 
     my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
@@ -306,7 +305,7 @@ subtest 'POST /auth/magic/poll/:hash/complete on already-consumed returns ok JSO
 
     $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
       ->status_is(200)
-      ->json_is('/ok', 1, 'Returns ok:true gracefully');
+      ->content_like(qr/already/i, 'on a page, as the browser goes there itself');
 };
 
 subtest 'magic-link-sent page has CSRF token field' => sub {
