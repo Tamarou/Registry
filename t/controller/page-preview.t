@@ -191,12 +191,12 @@ subtest 'only the roles that can open the page are offered' => sub {
     my $dom = dom($admin);
     is_deeply [ map { $_->text } $dom->find('select[name=as] option')->each ], [ 'Visitor', 'Parent', 'Student', 'Staff member', 'Admin' ], 'by the words that people use';
     ok $dom->at('label[for=as]'), 'and the list has a label';
-    my $button = $dom->at('form[data-page-form] button[formaction]');
-    is_deeply { %$button }, { type => 'submit', class => 'btn btn-outline', formaction => '/page-editor/preview', formtarget => 'preview', formnovalidate => undef },
+    is_deeply { $dom->at('button[formaction]')->%* }, { type => 'submit', class => 'btn btn-outline', form => 'page-form', formaction => '/page-editor/preview', formtarget => 'preview', formnovalidate => undef },
         'the button sends the form into the frame, and says nothing of a save';
-    is $dom->at('form[data-page-form] [type=submit]')->text, 'Save', 'the first button, which Enter presses, is still Save';
+    is_deeply [ $dom->at('select[name=as]')->{form}, $dom->at('form[data-page-form]')->{id} ], [ ('page-form') x 2 ], '... which is the one with the text';
+    is $dom->at('main [type=submit]')->text, 'Save', 'the first button, which Enter presses, is still Save';
     is_deeply { $dom->at('iframe')->%* }, { name => 'preview', title => 'Preview', sandbox => '', class => 'page-preview' }, 'the frame allows nothing';
-    like words_of( $dom->at('section[aria-label=Preview]') ), qr/\ANobody else sees this yet\. The people in it are invented\. It is always shown in light colours\.\z/, 'and what it shows is said beside it';
+    like words_of( $dom->at('section[aria-label=Preview]') ), qr/Preview Nobody else sees this yet\. The people in it are invented\. It is always shown in light colours\.\z/, 'and what it shows is said beside it';
 
     is_deeply offered($DETAILS), [qw( staff admin )], 'only the staff and an admin can open the form of a location';
     for my $case ( map( { [ $DETAILS, $_ ] } qw( visitor parent student ) ), map { [ $FRONT, $_ ] } 'operator', '', 'Admin', 'everyone', 'x<b>' ) {

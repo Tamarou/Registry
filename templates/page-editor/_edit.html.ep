@@ -74,7 +74,7 @@
         %# form when that looks like the old one. It must not stand beside the id of a revision that its writer never
         %# saw, or a save would replace that unseen. So the form is another one after each save: Chromium goes by the
         %# names of the first two fields, and Firefox by the name of the form.
-        <form method="post" action="<%= $action %>" name="after-<%= $screen->{opened} %>" data-page-form>
+        <form id="page-form" method="post" action="<%= $action %>" name="after-<%= $screen->{opened} %>" data-page-form>
             <input type="hidden" name="after-<%= $screen->{opened} %>">
             <input type="hidden" name="page" value="<%= $name %>">
             <input type="hidden" name="opened" value="<%= $screen->{opened} %>">
@@ -89,18 +89,19 @@
                 % }
                 <span class="form-help"><%= $is_open ? 'Everyone sees this at once. Preview it first.' : $closed->($has_own) %></span>
             </div>
-            %# Below Save, which is the button that Enter presses in a field. It sends the same form into the frame.
+        </form>
+        %# These two belong to the form above, which they send into the frame. Below Save, because Enter in a field presses
+        %# the first button of a form.
+        <section class="stack" aria-label="Preview">
             <div class="form-actions">
                 <label for="as">See it as</label>
-                <div><select id="as" name="as" class="form-select">
+                <div><select id="as" name="as" class="form-select" form="page-form">
                     % for my $who ( $page->{seen_by}->@* ) {
                     <option value="<%= $who %>"><%= $called{$who} %></option>
                     % }
                 </select></div>
-                <button type="submit" class="btn btn-outline" formaction="/page-editor/preview" formtarget="preview" formnovalidate>Preview</button>
+                <button type="submit" class="btn btn-outline" form="page-form" formaction="/page-editor/preview" formtarget="preview" formnovalidate>Preview</button>
             </div>
-        </form>
-        <section class="stack" aria-label="Preview">
             <p class="form-help">Nobody else sees this yet. The people in it are invented. It is always shown in light colours.</p>
             <iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
         </section>
