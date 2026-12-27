@@ -12,12 +12,12 @@ use Registry::PageFormat::Values;
 my $UNSEEN = qr/(?:\s|$HIDDEN)/;
 
 my %MESSAGE = (
-    name => 'The name of a platform web component holds only small letters, digits and single hyphens, with no spaces, and starts with a letter, as in program-list:'
+    name => 'The name of a ready-made part (platform web component) holds only small letters, digits and single hyphens, with no spaces, and starts with a letter, as in program-list:'
         . ' write it that way, or take it out to show this block as it is typed.',
-    opening => 'Only its name stands on the opening line of a platform web component: a name has no spaces, as in program-list,'
+    opening => 'Only its name stands on the opening line of a ready-made part (platform web component): a name has no spaces, as in program-list,'
         . ' and a heading and each option go on lines of their own below it.',
     heading => 'Write a heading as one #, a space and its words, as in "# Open for registration".',
-    second  => 'A platform web component has one heading: take this one out.',
+    second  => 'A ready-made part (platform web component) has one heading: take this one out.',
     option  => "Start this line with the name of an option in $NAMES{option}{holds}, then a space and its value,"
         . ' as in "location main-studio"',
 );

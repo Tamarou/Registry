@@ -70,6 +70,7 @@ class Registry::Theme::V1::ProgramList :isa(Registry::Theme::Component) {
             others => [ map { { name => $_, value => $query->{$_} } }
                 grep { my $block = block_of($_); $block && $block != $number && $block <= $count } sort keys %$query ],
             is_filtered => !!%filters,
+            has_title   => $request->{has_title},
             groups      => [ map {
                 my $type = $groups->{$_}[0]{program_type};
                 { name => $type ? $type->name : ucfirst s/-/ /gr, programs => $groups->{$_} }

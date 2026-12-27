@@ -28,6 +28,7 @@ class Registry::PageHtml :strict(params) {
     field $level = 1;                              # the level of the last heading so far; 1 is the title's
     field $title;                                  # the node of the heading that is the page's title, if it has one
     field $title_html;                             # and what is inside it
+    field $has_title;                              # whether the reader sees a main heading, of the page or its layout
 
     # A misspelt key, or answers that are not kept by form, would lose something without a word.
     my sub check_keys ( $what, $hash, @keys ) {
@@ -76,6 +77,9 @@ class Registry::PageHtml :strict(params) {
         } @{ $node->{children} };
     }
 
+    # Whether a heading with this HTML inside it shows something: words or a photo. Typed text has no < here.
+    method is_seen ( $node, $html ) { return $self->text_in($node) =~ $SEEN || $html =~ /<img / }
+
     # The HTML of what is inside this node.
     method html_in ($node) { return join '', map { $self->html_of($_) } @{ $node->{children} } }
 
@@ -107,8 +111,8 @@ class Registry::PageHtml :strict(params) {
         heading => method ($node) {
             my $html = $self->html_in($node);
 
-            # A heading with no words is left out, unless it shows a photo. Typed text has no < here.
-            return '' if $self->text_in($node) !~ $SEEN && $html !~ /<img /;
+            # A heading that shows nothing is left out.
+            return '' if !$self->is_seen( $node, $html );
 
             # A page has one h1.
             my $is_title = $title && $node == $title;
@@ -147,7 +151,7 @@ class Registry::PageHtml :strict(params) {
                 '<button type="submit">', escaped( $node->{submit} ), "</button></form>\n";
         },
         component => method ($node) {
-            my $html = $component && $component->( $node, ++$many{ $node->{name} }, min( $level + 1, 6 ) );
+            my $html = $component && $component->( $node, ++$many{ $node->{name} }, min( $level + 1, 6 ), $has_title );
             croak "This page was not given the HTML of the component $node->{name} as a Mojo::ByteStream" if !( $html isa Mojo::ByteStream );
             return $html;
         },
@@ -290,6 +294,7 @@ class Registry::PageHtml :strict(params) {
 
     method write ($document) {
         $title = first { $_->{type} eq 'heading' && $_->{level} == 1 } @{ $document->tree->{children} };
+        $has_title = !!( $title_is_shown || $title && $self->is_seen( $title, $self->html_in($title) ) );
         my $html = $self->html_of( $document->tree );
         my $text = $title && $self->text_in($title);
         return {

@@ -535,12 +535,13 @@ subtest 'what a page was not given' => sub {
 
 subtest 'components' => sub {
     my $render = sub ( $source, $with = {} ) {
-        my @calls;
-        my $html = html( $source, { %$with, component => sub ( $node, $number, $level ) {
+        my ( @calls, @has_title );
+        my $html = html( $source, { %$with, component => sub ( $node, $number, $level, $has_title ) {
             push @calls, "$node->{name} $number $level";
+            push @has_title, $has_title ? 1 : 0;
             return Mojo::ByteStream->new("<section>$node->{name}</section>");
         } } );
-        return ( \@calls, $html );
+        return ( \@calls, $html, \@has_title );
     };
     my ( $calls, $html ) = $render->(<<~'END');
         ``` program-list
@@ -575,6 +576,23 @@ subtest 'components' => sub {
         is_deeply +( $render->( $source, { title_is_shown => 1 } ) )[0], ["program-list 1 $level"], '... also when the layout prints the title';
     }
     is_deeply +( $render->("- ## A\n\n  ``` program-list\n  ```\n") )[0], ['program-list 1 3'], 'one in a list is told the same';
+
+    # Whether the page has a main heading, which a component may otherwise give it.
+    for my $case (
+        [ 'a title above',                     "# A\n\n$list",                   1 ],
+        [ 'a title further down',              "$list# A\n",                     1 ],
+        [ 'a title that is only a photo',      "# ![{{made.blank}}](kiln)\n\n$list",           1 ],
+        [ 'no heading',                        "A\n\n$list",                     0 ],
+        [ 'a lower heading',                   "## A\n\n$list",                  0 ],
+        [ 'a # in a quotation, which is an h2', "> # A\n\n$list",                0 ],
+        [ 'a title that shows nothing',        "# {{made.blank}}\n\n$list",      0 ],
+        )
+    {
+        my ( $what, $source, $has_title ) = @$case;
+        my %with = ( photo => sub ($photo) {"/$photo"}, values => { 'made.blank' => '' } );
+        is_deeply +( $render->( $source, \%with ) )[2], [$has_title], "$what: " . ( $has_title ? 'the page has a main heading' : 'the page has none' );
+        is_deeply +( $render->( $source, { %with, title_is_shown => 1 } ) )[2], [1], '... and with a layout that prints one it has';
+    }
 };
 
 subtest 'a form with errors' => sub {
@@ -748,7 +766,7 @@ subtest 'one document, two tenants' => sub {
         return {
             values    => { 'tenant.name' => $name },
             photo     => sub ($photo) {"/$name/$photo"},
-            component => sub ( $node, $number, $level ) { Mojo::ByteStream->new("<p>$name $number $level</p>") },
+            component => sub ( $node, $number, $level, @ ) { Mojo::ByteStream->new("<p>$name $number $level</p>") },
             %more,
         };
     };

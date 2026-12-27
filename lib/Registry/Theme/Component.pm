@@ -33,6 +33,7 @@ class Registry::Theme::Component {
     #   number         this block's number among those of its name
     #   count          how many blocks of its name the page has
     #   heading_level  the level its heading has on the page
+    #   has_title      whether the page shows a main heading, an h1, of its own or its layout's
     #   errors         { $field_id => $text }
     #   typed          the refused answers by field, or undef
     # A component with nothing to show, such as one whose option names a record that is

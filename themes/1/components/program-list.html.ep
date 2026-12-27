@@ -98,8 +98,8 @@
   % }
   % if (!@$groups) {
   %# The page's own heading, when nothing else can be one.
-  % my $words_level = $number == 1 && !defined $heading ? 1 : $type_level;
-  <section class="landing-hero">
+  % my $words_level = $number == 1 && !defined $heading && !$has_title ? 1 : $type_level;
+  <section class="landing-hero is-compact">
     % if ($is_filtered) {
     %= tag "h$words_level" => 'No programs match your filters'
     <p class="landing-hero-subtitle">Try adjusting your filters or <a href="<%= $path %>">view all programs</a>.</p>

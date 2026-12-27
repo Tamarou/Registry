@@ -138,7 +138,7 @@ subtest 'a storefront without its programs is not saved' => sub {
     my $saved  = save( clayhouse => "# Spring at {{tenant.name}}\n\nNothing to register for.\n" );
     is_deeply [ sort keys %$saved ], ['errors'], 'no page comes back';
     is_deeply [ map { $_->{code} } $saved->{errors}->@* ], ['missing_component'], 'there is one error';
-    like $saved->{errors}[0]{message}, qr/needs the platform web component `program-list`/, 'which names what is missing';
+    like $saved->{errors}[0]{message}, qr/needs the ready-made part \(platform web component\) `program-list`/, 'which names what is missing';
     is stored('clayhouse'), $before, 'nothing is stored';
     is_deeply listed( storefront('clayhouse') ), [ ['East at clayhouse'], ['West at clayhouse'] ], 'and the page is as it was';
 };

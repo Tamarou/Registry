@@ -304,7 +304,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $text_of = sub (@nodes) {
             return join '', map { $_->{type} eq 'value' ? $values->{ $_->{name} } // croak "the value $_->{name} is missing" : $_->{text} } @nodes;
         };
-        return sub ( $node, $number, $heading_level ) {
+        return sub ( $node, $number, $heading_level, $has_title ) {
             my $name      = $node->{name};
             my $component = $page->{theme}->component($name);
             my $roles     = $component->roles;
@@ -326,6 +326,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     number        => $number,
                     count         => $count{$name},
                     heading_level => $heading_level,
+                    has_title     => $has_title,
 
                     # Its own copies, as %$known is every component's.
                     errors        => { $known->{errors}->%* },

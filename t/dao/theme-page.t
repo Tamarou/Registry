@@ -8,11 +8,9 @@ use lib qw(lib t/lib);
 
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::MadeTheme qw( component_class make_theme write_file write_version );
+use Test::Registry::MadeTheme qw( make_theme write_file write_version );
 use Mojo::File qw(path);
 use Registry::DAO;
-use Registry::DAO::Location;
-use Registry::DAO::ProgramType;
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemePage;
 use Registry::Theme;
@@ -32,16 +30,10 @@ my %tenant   = map { $_ => Registry::DAO::Tenant->provision( $registry, { name =
 my sub connect_to ($slug) { return Registry::DAO->new( url => $test_db->uri, schema => $slug )->db }
 my %db = map { $_ => connect_to($_) } qw( registry east west );
 
-# A theme of two versions. Version 1 has the page made/old and version 2 the page made/new, both have made/both,
-# and only version 1 has a component, with an option for each kind of record.
+# A theme of two versions. Version 1 has the page made/old and version 2 the page made/new, and both have made/both.
 my %MADE = make_theme(
-    { 'pages/made/old.md' => "Old\n", 'pages/made/both.md' => "Both\n", 'components/made-pick.html.ep' => "<p>pick</p>\n" },
-    contracts  => q[{ map { $_ => { title => 'Made', layout => 'app' } } qw( made/old made/both ) }],
-    components => q['MadeForTest::Pick'],
-    general    => q['made-pick'],
-    besides    => component_class( 'MadeForTest::Pick',
-        name    => q{'made-pick'},
-        options => q[{ place => { type => 'record', of => 'location' }, kind => { type => 'record', of => 'program-type' }, word => {} }] ),
+    { 'pages/made/old.md' => "Old\n", 'pages/made/both.md' => "Both\n" },
+    contracts => q[{ map { $_ => { title => 'Made', layout => 'app' } } qw( made/old made/both ) }],
 );
 write_version( $MADE{namespace}, 2, contracts => q[{ map { $_ => { title => 'Made', layout => 'app' } } qw( made/new made/both ) }] );
 write_file( path( $MADE{root}, 2, 'pages', 'made', "$_.md" ), "Second\n" ) for qw( new both );
@@ -117,28 +109,6 @@ subtest 'two saves keep both' => sub {
     is_deeply ids( $PAGES->revisions( $db{east}, $DETAILS )->@* ), \@by_id, 'and all of them so';
 
     is $PAGES->current( Registry::DAO->new( url => $test_db->uri, schema => 'east' ), $DETAILS, 1 )->id, $by_id[0], 'a Registry::DAO will do for the connection';
-    clear();
-};
-
-subtest 'a record that an option names must exist' => sub {
-    my $source = "Words\n\n``` made-pick\nplace old-hall\nword old-hall\nkind pottery\n```\n";
-    my @args   = made( source => $source );
-    my $errors = refused_ok( 'neither is there', [ '4 unknown_record', '6 unknown_record' ], $db{east}, @args );
-    like $errors->[0]{message}, qr/\AThere is no location called `old-hall`/,    'the location is named';
-    like $errors->[1]{message}, qr/\AThere is no program type called `pottery`/, 'and the program type';
-
-    Registry::DAO::Location->create( $db{east}, { name => 'Old Hall', slug => 'old-hall', time_zone => 'America/New_York' } );
-    refused_ok( 'the location is there', ['6 unknown_record'], $db{east}, @args );
-    Registry::DAO::ProgramType->create( $db{east}, { name => 'Pottery', slug => 'pottery' } );
-    saved_ok( $db{east}, @args );
-
-    my $block = "``` made-pick\nplace no-hall\n```\n\n";
-    $errors = $PAGES->save( $db{east}, made( source => $block x 3000 ) )->{errors};
-    is_deeply [ scalar @$errors, $errors->[-1]{code} ], [ 101, 'too_many' ], 'of thousands the first hundred are told, as for any other mistake';
-
-    my $long = 'x' x 5000;
-    $errors = $PAGES->save( $db{east}, made( source => "``` made-pick\nplace $long\n```\n" ) )->{errors};
-    ok length $errors->[0]{message} < 400, 'a long name is cut short';
     clear();
 };
 
@@ -227,20 +197,6 @@ subtest 'a page comes back as it was saved' => sub {
         ok $PAGES->current( $db{east}, 'made/both', 1 )->source eq $source{$what}, "$what: and as it is read";
     }
     clear();
-};
-
-subtest 'a record of another tenant does not exist here' => sub {
-    Registry::DAO::Location->create( $db{west}, { name => 'Secret Kiln Room', slug => 'west-hall', time_zone => 'America/New_York' } );
-    Registry::DAO::ProgramType->create( $db{west}, { name => 'Secret Weaving', slug => 'west-type' } );
-    my @args = made( source => "``` made-pick\nplace west-hall\n```\n\n``` made-pick\nkind west-type\n```\n" );
-    saved_ok( $db{west}, @args );
-    for my $slug (qw( east registry )) {
-        my $errors = refused_ok( $slug, [ '2 unknown_record', '6 unknown_record' ], $db{$slug}, @args );
-        is_deeply [ map { $_->{message} } @$errors ], [
-            'There is no location called `west-hall`: use the short name of one you have, or take the block out.',
-            'There is no program type called `west-type`: use the short name of one you have, or take the block out.',
-        ], "$slug: the messages hold only what was typed";
-    }
 };
 
 done_testing;

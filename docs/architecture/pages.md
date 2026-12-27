@@ -414,6 +414,7 @@ Wednesday   3:30 to 5:00
 | Fields in a form | 100 |
 | Choices in one list | 200 |
 | Quotations, lists, links, photos, bold and italics inside each other | 20 |
+| Ready-made parts (platform web components) in a page, forms not counted | 20 |
 | Mistakes listed at one time | 100 |
 
 ### How to fix a mistake
@@ -833,7 +834,7 @@ Take out the colon. Code: `component`.
 
 **A name with a space**
 
-> Only its name stands on the opening line of a platform web component: a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
+> Only its name stands on the opening line of a ready-made part (platform web component): a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
 
 <!-- error: component -->
 ````markdown
@@ -846,7 +847,7 @@ Write `program-list`. Code: `component`.
 
 **A name the page does not know**
 
-> This page cannot hold a platform web component called `programs-list`. Did you mean `program-list`?
+> This page cannot hold a ready-made part (platform web component) called `programs-list`. Did you mean `program-list`?
 
 <!-- error: unknown_component -->
 ````markdown
@@ -859,7 +860,7 @@ Correct the name. Code: `unknown_component`.
 
 **An option it does not have**
 
-> The platform web component `example-list` does not have the option `limits`. Did you mean `limit`?
+> The ready-made part (platform web component) `example-list` does not have the option `limits`. Did you mean `limit`?
 
 <!-- error: option -->
 ````markdown
@@ -885,7 +886,7 @@ Write `limit 5`. Code: `option`.
 
 **A platform web component that is missing**
 
-> This page needs the platform web component `program-list`: add a block that starts with ` ``` program-list`.
+> This page needs the ready-made part (platform web component) `program-list`: add a block that starts with ` ``` program-list`.
 
 <!-- error: missing_component -->
 ```markdown
@@ -904,6 +905,7 @@ The page does not work without it. Put it back. Code: `missing_component`.
 | `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
 | `There are too many photos and links in this paragraph` | Put a blank line between some of them | `too_deep` |
 | `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then check the page again. Your number may differ | `too_many` |
+| `A page may hold 20 ready-made parts (platform web components)` | Take some out, or make two pages of it. The line is that of the 21st | `too_many_components` |
 
 ## For developers
 
@@ -962,6 +964,11 @@ and links in one paragraph.
 | `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
 | `form` | Only with a `lost` field: the id of its form, if that is known |
 | `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
+
+`Registry::PageFormat::Mistakes->with_quotes( \@errors, $text )` gives copies of
+the errors, each with a `quote`: up to 60 characters of its line, for a reader who
+sees no line numbers. An error on a blank line has none. A quote is what was
+typed, so escape it.
 
 CommonMark loses count of lines in a paragraph or heading, for example after a
 code span that runs over two lines. Then every error and node in that paragraph
@@ -1086,7 +1093,7 @@ The types of an option:
 | `number` | No more than 15 digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
-| `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. `check` does not look whether the record exists, but [`save`](#saving-a-page) does |
+| `record` | The short name of a record: any text of one line that can be seen, of no more than 200 characters, such as `main-hall` or `st._mary's_hall`. `check` does not look whether the record exists, but [`save`](#saving-a-page) does |
 
 A key that a contract does not take makes `check` die, so a misspelling there is
 found at once. So does a name that no page can use:
@@ -1398,6 +1405,7 @@ else                    { $saved->{page}->id }     # the new revision
 |---|---|
 | `save( $db, \%page )` | `{ errors => [ ... ] }`, or `{ page => $revision }` once it is stored. It needs all four keys and takes no other |
 | `current( $db, $name, $base_version )` | The newest revision made from that version, or undef |
+| `missing_records( $db, $page )` | An arrayref of errors, one for each option that names a record the tenant does not have, with the line of the option. `$page` is what `read_source` or `page_for` gives. `save` asks this too, and a page that was right may lack a record later |
 | `revisions( $db, $name )` | An arrayref of all revisions, newest first, whatever version they were made from |
 
 A revision is an object with a method for each column of `theme_pages`.
@@ -1423,7 +1431,7 @@ Registry::DAO::ThemePage->save( $db, {
 |---|---|
 | `unknown_page` | `base_version` has no page of that name |
 | `unreadable` | The source holds a character that PostgreSQL does not store as text, such as a zero byte |
-| `unknown_record` | An option names a location or a program type that the tenant does not have. This is looked for only when the page has no other mistake |
+| `unknown_record` | An option names a location or a program type that the tenant does not have. The message gives the short name to type: that of the record with this name, the nearest one, or some of those there are. This is looked for only when the page has no other mistake |
 
 **`save` dies** when it is called wrongly: a key is missing, is a reference or is
 one it does not know; there is no version `base_version`; or a page without
@@ -1602,6 +1610,7 @@ in. An option that the page leaves out is not there.
 | `number` | Which block of this name it is on the page: 1 for the first |
 | `count` | How many blocks of this name the page has |
 | `heading_level` | The level for its heading, one below the heading before it |
+| `has_title` | Whether the page shows a main heading: a `#` heading of its own, or the one its layout prints. A page has one `h1`, so a component may only write one when this is false |
 | `errors` | `{ $field => $text }` for a refused form. Empty when nothing was refused |
 | `typed` | `{ $field => $answer }` for a refused form. Undef when nothing was refused |
 
@@ -1850,9 +1859,11 @@ every example in this document and checks it.
 | `t/unit/page-list.t` | Which pages are converted, and which are not |
 | `t/controller/platform-components.t` | `family-home` and `program-list` in the real application |
 | `t/dao/theme-page.t`, `t/dao/theme-settings.t` | Saving a tenant's own page, and its settings |
+| `t/dao/theme-page-records.t` | The locations and program types that a page names, and what is said of one that is not there |
 | `t/database/theme-pages.t` | The two tables in every tenant's schema |
 | `t/controller/own-pages.t` | Which page a tenant is shown |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
+| `t/playwright/page-styles.spec.js` | How a page's words look on a phone and in a wide window |
 | `t/playwright/back-to-a-filtered-page.spec.js` | Going Back to a filtered page shows the whole page |
 | `t/controller/own-storefront.t`, `t/playwright/own-storefront.spec.js` | A tenant's own storefront with two program lists |
 | `t/controller/theme-moves.t` | A tenant's own pages, moved to another install |
