@@ -19,6 +19,8 @@ sub new ( $class, %args ) {
         pk     => $pk,
         id     => join( '', map { chr int rand 256 } 1 .. 32 ),
         count  => 0,
+        # The user-verified flag: off for a device that was only touched.
+        verified => ( $args{verifies_user} // 1 ) ? 0x04 : 0,
     }, $class;
 }
 
@@ -34,8 +36,8 @@ sub _flags_and_count ( $self, $flags ) {
 sub attestation ( $self, $options ) {
     my $raw  = $self->{pk}->export_key_raw('public');    # 0x04 || x || y
     my $cose = encode_cbor( { 1 => 2, 3 => -7, -1 => 1, -2 => substr( $raw, 1, 32 ), -3 => substr( $raw, 33, 32 ) } );
-    # 0x45: user present, user verified, attested credential data included.
-    my $auth_data = $self->_flags_and_count(0x45) . ( "\0" x 16 ) . pack( 'n', length $self->{id} ) . $self->{id} . $cose;
+    # User present, attested credential data included, and user verified when it does that.
+    my $auth_data = $self->_flags_and_count( 0x41 | $self->{verified} ) . ( "\0" x 16 ) . pack( 'n', length $self->{id} ) . $self->{id} . $cose;
     my $id = encode_base64url( $self->{id} );
     return {
         id => $id, rawId => $id, type => 'public-key',
@@ -50,7 +52,7 @@ sub attestation ( $self, $options ) {
 sub assertion ( $self, $options ) {
     $self->{count}++;
     my $client_data = $self->_client_data( 'webauthn.get', $options );
-    my $auth_data   = $self->_flags_and_count(0x05);    # user present, user verified
+    my $auth_data   = $self->_flags_and_count( 0x01 | $self->{verified} );
     my $id          = encode_base64url( $self->{id} );
     return {
         id => $id, rawId => $id, type => 'public-key',

@@ -189,6 +189,16 @@ enter their email/username first. The browser's credential picker shows
 available passkeys for the domain. This enables the ideal UX: visit site →
 biometric prompt → logged in.
 
+### User Verification
+
+The passkey is the only proof at sign-in, so a device that was merely touched is
+not enough. Registration and sign-in ask for `userVerification: required`, and the
+server refuses a response without the user-verified flag. This shuts out security
+keys that cannot check who holds them (U2F keys, and FIDO2 keys with no PIN set and
+no fingerprint reader), and phones or computers with no screen lock. A passkey
+added earlier goes on working where its device can verify; elsewhere its person
+signs in by email.
+
 ## Magic Links Implementation
 
 ### Token Generation

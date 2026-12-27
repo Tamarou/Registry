@@ -87,7 +87,7 @@ subtest 'the page for a passkey is marked in the menu' => sub {
 subtest 'who is not signed in has neither' => sub {
     my $t = Test::Registry::Mojo->new('Registry');
     $t->get_ok( '/auth/login' => $HOST )->status_is(200)
-      ->element_exists_not('form[action="/auth/logout"]')->element_exists_not('button[form=sign-out]')->element_exists_not('a[href="/auth/register-passkey"]');
+      ->element_exists_not('form[action="/auth/logout"]')->element_exists_not('button[form=sign-out]')->element_exists_not('.shell-bar a[href="/auth/register-passkey"]');
 };
 
 subtest 'signing out ends the session and shows the public front page' => sub {

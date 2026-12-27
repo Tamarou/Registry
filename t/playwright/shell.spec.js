@@ -488,7 +488,7 @@ test.describe('the group Account', () => {
       await page.goBack();
       await expect(page.locator('#register-passkey-btn'), 'the page is asked for again').toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
-      await expect(page).toHaveURL(/\/auth\/login$/);
+      await expect(page).toHaveURL(/\/auth\/login\?/);
       await page.context().close();
     });
   }
