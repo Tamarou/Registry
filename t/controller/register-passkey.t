@@ -60,7 +60,7 @@ subtest 'invite magic link lands on a passkey page that renders' => sub {
       ->status_is( 200, 'Passkey registration page renders for the invitee' )
       ->content_like( qr/id="register-passkey-btn"/,
         'Page contains the passkey registration control' )
-      ->content_like( qr/You confirm with Face ID, a fingerprint or the code of your device\./, 'and says how it is confirmed' )
+      ->content_like( qr/A passkey lets you sign in with Face ID, a fingerprint or the code of your device, without an email\./, 'and says what it is for' )
       ->content_like( qr/Add a Passkey/,
         'Page shows the passkey registration heading' );
 };
@@ -70,6 +70,7 @@ subtest 'the sign-in page says how to get one' => sub {
     $visitor->app->helper( dao => sub { $db } );
     $visitor->get_ok('/auth/login')->status_is(200);
     my $said = $visitor->tx->res->dom->at('#passkey-section')->all_text =~ s/\s+/ /gr;
+    like $said, qr/Or use Face ID, a fingerprint or a passkey you have added\. You do not need your email address\. Sign in with Face ID, fingerprint or passkey /;
     like $said, qr/No passkey yet\? Sign in by email first, then choose Add a passkey in the menu\./;
     $visitor->element_exists('#passkey-section a[href="/auth/register-passkey"]');
 };

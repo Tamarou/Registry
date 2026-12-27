@@ -43,9 +43,7 @@ class Registry::Auth::WebAuthn {
                 # says the same to older browsers.
                 residentKey        => 'required',
                 requireResidentKey => \1,
-                # And there is no other proof, so a device that anybody may touch is
-                # not enough: it must ask for a face, a finger or its code.
-                userVerification   => 'required',
+                userVerification   => 'preferred',
             },
             timeout     => 60000,
             attestation => 'none',
@@ -60,7 +58,7 @@ class Registry::Auth::WebAuthn {
             challenge        => $challenge,
             rpId             => $rp_id,
             allowCredentials => [],
-            userVerification => 'required',
+            userVerification => 'preferred',
             timeout          => 60000,
         };
     }
@@ -98,7 +96,6 @@ class Registry::Auth::WebAuthn {
             unless $auth_data->rp_id_hash eq $expected_rp_hash;
 
         croak "User not present" unless $auth_data->user_present;
-        croak "User not verified" unless $auth_data->user_verified;
 
         croak "No attested credential data in registration response"
             unless $auth_data->has_attested_credential_data;
@@ -135,7 +132,6 @@ class Registry::Auth::WebAuthn {
             unless $auth_data->rp_id_hash eq $expected_rp_hash;
 
         croak "User not present" unless $auth_data->user_present;
-        croak "User not verified" unless $auth_data->user_verified;
 
         if ($stored_sign_count > 0 && $auth_data->sign_count <= $stored_sign_count) {
             croak "Sign count regression: stored=$stored_sign_count, received="

@@ -117,7 +117,7 @@ subtest 'passkey completion returns redirect_to' => sub {
     my ( $challenge, $rp_id ) = ( $t->tx->res->json->{challenge}, $t->tx->res->json->{rpId} );
 
     my $client_data = encode_json( { type => 'webauthn.get', challenge => $challenge, origin => 'http://' . $t->tx->req->url->to_abs->host_port } );
-    my $auth_data   = sha256($rp_id) . pack( 'C N', 0x05, 1 );    # user present, user verified
+    my $auth_data   = sha256($rp_id) . pack( 'C N', 0x01, 1 );
     my $sig         = $pk->sign_message( $auth_data . sha256($client_data), q{SHA256} );
     $t->post_ok( '/auth/webauthn/auth/complete', { Accept => 'application/json' }, json => {
         id       => encode_base64url($cred_id),

@@ -19,8 +19,8 @@
 
     <div id="passkey-section" class="stack" style="display:none;">
         <hr>
-        <p>Or sign in with a passkey. You do not need to enter your email address.</p>
-        <button id="passkey-login-btn" type="button" class="btn btn-secondary">Sign in with Passkey</button>
+        <p>Or use Face ID, a fingerprint or a passkey you have added. You do not need your email address.</p>
+        <button id="passkey-login-btn" type="button" class="btn btn-secondary">Sign in with Face ID, fingerprint or passkey</button>
         <p id="passkey-login-message" role="status"></p>
         <p>No passkey yet? Sign in by email first, then choose <a href="/auth/register-passkey">Add a passkey</a> in the menu.</p>
     </div>

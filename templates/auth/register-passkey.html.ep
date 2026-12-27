@@ -6,8 +6,7 @@
 <h1><%= title %></h1>
 
 <div class="card">
-    <p>With a passkey you sign in on this device without a password and without a mail.
-       You confirm with Face ID, a fingerprint or the code of your device.</p>
+    <p>A passkey lets you sign in with Face ID, a fingerprint or the code of your device, without an email.</p>
 
     <button id="register-passkey-btn" type="button" class="btn btn-primary">Add a passkey</button>
 
