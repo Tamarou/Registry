@@ -21,3 +21,4 @@ steps:
         - { slug: platform-settings, label: Settings, group: Platform }
         - { slug: user-creation, label: People, group: Platform tenant }
         - { slug: offer-publishing, label: Payments, group: Platform tenant }
+        - { slug: page-editor, label: Pages, group: Platform tenant }

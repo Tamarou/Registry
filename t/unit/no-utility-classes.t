@@ -178,6 +178,7 @@ my @MOVED = (
       templates/offer-publishing/refund-policy.html.ep
       templates/offer-publishing/resource.html.ep
       templates/offer-publishing/use-policy.html.ep
+      templates/page-editor/pages.html.ep
       templates/platform-fee-refund-exception/apply.html.ep
       templates/platform-fee-refund-exception/complete.html.ep
       templates/platform-fee-refund-exception/confirm.html.ep

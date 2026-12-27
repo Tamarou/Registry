@@ -63,10 +63,10 @@ my $sam = $on_tenant{staff};
 my $tdb = Registry::DAO->new( url => $test_db->uri, schema => $slug )->db;
 
 # The platform home's menu, listed here rather than read from its metadata: the five platform
-# pages, then the platform's own people and payments pages.
+# pages, then the platform's own people, payments and page editor.
 my @PLATFORM_MENU = qw(
     /platform-tenants /platform-revenue /platform-usage /platform-runbook /platform-settings
-    /user-creation /offer-publishing
+    /user-creation /offer-publishing /page-editor
 );
 my %NEEDS_OPERATOR = map { $_ => 1 } qw( /platform-revenue /platform-usage );
 
@@ -156,17 +156,23 @@ subtest 'each embedded panel answers 200 as a fragment' => sub {
 };
 
 subtest 'platform menu sweep leaves no runs' => sub {
-    # Every entry is a page workflow with an index template, so its GET renders the landing page
-    # and starts nothing: no run, and no metering event.
+    # Every entry but one is a page workflow with an index template, so its GET renders the landing page
+    # and starts nothing: no run, and no metering event. The page editor has no landing page: its GET
+    # starts a run, so it is left out here and asked for below.
     # Counted after signing in: authenticate_as primes the session with a GET of / (the storefront).
     my $t = app_as($alex);
     my ( $runs, $meters ) = ( run_count(), meter_count() );
-    for my $url ( @PLATFORM_MENU, @SETTINGS_LINKS, '/messages', '/platform/jobs' ) {
+    for my $url ( ( grep { $_ ne '/page-editor' } @PLATFORM_MENU ), @SETTINGS_LINKS, '/messages', '/platform/jobs' ) {
         $t->get_ok($url);
         cmp_ok $t->tx->res->code, '<', 400, "$url answers below 400 (@{[ $t->tx->res->code ]})";
     }
     is run_count(),   $runs,   'no workflow_runs row outlives the sweep';
     is meter_count(), $meters, 'no metering event either';
+
+    $t->get_ok('/page-editor')->status_is( 200, 'the page editor opens' );
+    is_deeply [ run_count(), meter_count() ], [ $runs + 1, $meters + 1 ], 'and starts one run, with one metering event';
+    $t->get_ok('/page-editor')->status_is( 200, 'and again' );
+    is_deeply [ run_count(), meter_count() ], [ $runs + 1, $meters + 1 ], 'which goes on with that run and is metered no more';
 };
 
 subtest 'revoked entries are hidden and refused' => sub {
