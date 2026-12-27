@@ -99,7 +99,7 @@ subtest 'a menu that was changed is kept and named' => sub {
             like $out, qr/\{ "slug": "page-editor", "label": "Pages", "group": "Platform tenant" \}/, 'and the entry';
         }
 
-        # Straight back to before the change, without its revert, which a later subtest looks at.
+        # The revert is looked at below. Here it must find nothing to take out.
         set_menu( $kept{$how} && { $kept{$how}->%*, reverted => 1 } );
         revert();
     }

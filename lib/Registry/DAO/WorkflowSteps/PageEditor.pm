@@ -15,10 +15,10 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
 
     # A form says in `do` what it asks for. Nothing is built yet, so the answer is always the list.
     method process ( $db, $form, $run = undef ) {
-        my $user    = $form->{user};
-        my $slug    = Registry::DAO::Tenant->schema_slug($db);
-        my $asker   = { user => $user, tenant => $slug, role => Registry::DAO::Tenant->role_in( $db, $slug, ref $user eq 'HASH' ? $user->{id} : undef ) };
-        my $refusal = Registry::Guard::step_refusal( $db, $asker, 'admin' );
+        my $user    = $form->{user} // {};    # the controller's; it drops a posted one
+        my $tenant  = Registry::DAO::Tenant->schema_slug($db);
+        my $role    = Registry::DAO::Tenant->role_in( $db, $tenant, $user->{id} );
+        my $refusal = Registry::Guard::step_refusal( $db, { user => $user, role => $role, tenant => $tenant }, 'admin' );
         die $refusal if $refusal;
 
         return { stay => 1, template_data => $self->prepare_template_data( $db, $run ) };
