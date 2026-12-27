@@ -331,4 +331,11 @@ subtest 'the registry landing links to tenant signup' => sub {
     $t->content_unlike(qr/Wheel Art Camp|Week 1 - Open/, 'no session is listed');
 };
 
+# Without the workflow's name the address began with two slashes, which a browser takes for another site.
+subtest 'a form sent to / leads to the storefront, on this site' => sub {
+    $t->ua->max_redirects(0);
+    $t->post_ok( '/' => { Host => 'localhost' } => form => {} )->status_is(302)
+        ->header_like( Location => qr{\A/[^/]+/[0-9a-f-]{36}/[^/]+\z}, 'the run of a workflow that is named' );
+};
+
 done_testing;
