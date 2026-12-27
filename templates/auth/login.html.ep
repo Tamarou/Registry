@@ -17,7 +17,7 @@
         <button type="submit" class="btn btn-primary">Send Magic Link</button>
     </form>
 
-    <div id="passkey-section" style="display:none;">
+    <div id="passkey-section" class="stack" style="display:none;">
         <hr>
         <p>Or sign in with a passkey. You do not need to enter your email address.</p>
         <button id="passkey-login-btn" type="button" class="btn btn-secondary">Sign in with Passkey</button>

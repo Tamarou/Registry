@@ -388,13 +388,18 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         my $db   = $dao->db;
         my $wa   = $self->$build_webauthn($db);
 
+        # A password manager shows these, and people tell their passkeys apart by
+        # them. Neither may be empty.
+        my ($account) = grep { ( $_ // '' ) =~ /\S/ } $user->@{qw( email username )};
+        my ($shown)   = grep { ( $_ // '' ) =~ /\S/ } $user->{name}, $account;
+
         # The passkeys they have are not excluded: a device that holds one of the
         # older kind, which cannot sign in without an email, must be able to make
         # a new one. One of the newer kind is replaced on the device.
         my $options = $wa->generate_registration_options(
             $user->{id},
-            $user->{username},
-            $user->{name},
+            $account,
+            $shown,
         );
 
         Registry::Auth::WebAuthn::Challenge->store($self, $options->{challenge});

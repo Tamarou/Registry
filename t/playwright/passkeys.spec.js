@@ -29,7 +29,7 @@ async function registerPasskey(page, origin, token) {
   await loginWithToken(page, token, origin);
   await page.goto(`${origin}/auth/register-passkey`);
   await page.click('#register-passkey-btn');
-  await expect(page.locator('#passkey-message')).toHaveText('Passkey registered.');
+  await expect(page.locator('#passkey-message')).toHaveText('Passkey added. You can now sign in with it on this device.');
 }
 
 test('a signed-in user registers a passkey', { tag: ['@route:registerpasskey'] }, async ({ page, testDB }) => {
@@ -66,8 +66,73 @@ test('a prompt with no passkey to offer leaves the page usable', async ({ page, 
   await client.send('WebAuthn.clearCredentials', { authenticatorId });
   await page.context().clearCookies();
   await signInWithPasskey(page, ORIGIN);
-  await expect(page.locator('#passkey-login-message')).toContainText('Could not sign in with a passkey');
+  await expect(page.locator('#passkey-login-message')).toHaveText('No passkey was used. If this device has none for this site, sign in by email, then add one.');
   await expect(page.locator('form[action="/auth/magic/request"] button[type="submit"]')).toBeEnabled();
+});
+
+// The browser's and the network's own words never reach the page, whatever goes wrong.
+const LOGIN_FAILED = 'Signing in with a passkey did not work. Try again, or sign in by email.';
+const ADD_FAILED = 'The passkey was not added, because something went wrong. Try again later.';
+const fails = (page, method, name) => page.addInitScript(([method, name]) => {
+  navigator.credentials[method] = () => Promise.reject(new DOMException('The user agent says so.', name));
+}, [method, name]);
+
+test('whatever goes wrong at sign-in is said in plain words', async ({ page }) => {
+  const message = page.locator('#passkey-login-message');
+  const press = async () => { await page.goto(`${ORIGIN}/auth/login`); await page.click('#passkey-login-btn'); };
+  await fails(page, 'get', 'SecurityError');
+  await press();
+  await expect(message).toHaveText(LOGIN_FAILED);
+  for (const [answer, says] of [
+    [{ status: 429, json: { error: 'Rate limit exceeded.' } }, 'That was too many tries. Wait a minute, then try again.'],
+    [{ status: 400, json: { error: 'Passkey not found' } }, LOGIN_FAILED],
+    [{ status: 502, body: '<html>Bad gateway</html>' }, LOGIN_FAILED],
+    ['offline', LOGIN_FAILED],
+  ]) {
+    await page.route('**/auth/webauthn/auth/begin', (route) => (answer === 'offline' ? route.abort() : route.fulfill(answer)));
+    await press();
+    await expect(message).toHaveText(says);
+    await page.unroute('**/auth/webauthn/auth/begin');
+  }
+});
+
+for (const [name, says] of [['NotAllowedError', 'No passkey was added. Try again when you are ready.'], ['InvalidStateError', ADD_FAILED]]) {
+  test(`a passkey that was not added says so in plain words: ${name}`, async ({ page, testDB }) => {
+    await fails(page, 'create', name);
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    await page.goto(`${ORIGIN}/auth/register-passkey`);
+    await page.click('#register-passkey-btn');
+    await expect(page.locator('#passkey-message')).toHaveText(says);
+  });
+}
+
+test('adding a passkey after the sign-in ended says so', async ({ page, testDB }) => {
+  await addVirtualAuthenticator(page);
+  await loginWithToken(page, seed(testDB).token, ORIGIN);
+  await page.goto(`${ORIGIN}/auth/register-passkey`);
+  await page.context().clearCookies();
+  await page.click('#register-passkey-btn');
+  await expect(page.locator('#passkey-message')).toHaveText('Your sign-in has ended. Sign in again, then add a passkey.');
+});
+
+test('the buttons stand clear of the sentences around them', async ({ page, testDB }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await addVirtualAuthenticator(page);
+  // The room above and below `button`, between the boxes of the sentences.
+  const room = async (button) => {
+    await page.waitForTimeout(300);
+    return page.locator(button).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const rect = (e) => e.getBoundingClientRect();
+      return [box.top - rect(el.previousElementSibling).bottom, rect(el.nextElementSibling).top - box.bottom];
+    });
+  };
+  await page.goto(`${ORIGIN}/auth/login`);
+  await page.click('#passkey-login-btn');
+  await expect(page.locator('#passkey-login-message')).not.toBeEmpty();
+  for (const px of await room('#passkey-login-btn')) expect(px, 'on the login page').toBeGreaterThanOrEqual(12);
+  await registerPasskey(page, ORIGIN, seed(testDB).token);
+  for (const px of await room('#register-passkey-btn')) expect(px, 'on the page to add one').toBeGreaterThanOrEqual(12);
 });
 
 test('a deactivated account is refused', async ({ page, testDB }) => {

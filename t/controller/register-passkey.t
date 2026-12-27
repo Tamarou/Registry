@@ -60,7 +60,7 @@ subtest 'invite magic link lands on a passkey page that renders' => sub {
       ->status_is( 200, 'Passkey registration page renders for the invitee' )
       ->content_like( qr/id="register-passkey-btn"/,
         'Page contains the passkey registration control' )
-      ->content_like( qr/Register a Passkey/,
+      ->content_like( qr/Add a Passkey/,
         'Page shows the passkey registration heading' );
 };
 
