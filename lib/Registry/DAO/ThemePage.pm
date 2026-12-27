@@ -37,6 +37,10 @@ class Registry::DAO::ThemePage {
     my $MOST_SAVED    = 60;
     my $MOST_PUT_BACK = 120;
 
+    # Among how many of its newest revisions a page's text is looked for, to see whether it is put back. The server waits
+    # for the answer, and texts of one length are compared whole.
+    my $MOST_LOOKED_AT = 500;
+
     # How a record that an option names is found, by the option's "of", how all are listed in the order of their
     # names, and what a message calls one.
     my %RECORDS = (
@@ -123,32 +127,25 @@ class Registry::DAO::ThemePage {
     # The records of this kind (record_kinds of Registry::Theme) that the tenant has, in the order of their names.
     sub records ( $class, $db, $kind ) { return $RECORDS{$kind}{list}->( raw($db) ) }
 
-    # missing_records( $db, $page ) -> \@errors: one for each option of the page's components that names a record this
-    # tenant does not have, with the line of the option. $page is what Registry::Theme's read_source gives, or page_for,
-    # and has no other mistake. The page of today may name what is gone tomorrow, so it can be asked again.
-    sub missing_records ( $class, $db, $page ) {
-        $db = raw($db);
-        my $mistakes   = Registry::PageFormat::Mistakes->new;
-        my $components = $page->{contract}{components};
+    # An error for each of these, which are what records_named of Registry::Theme gives, that this tenant does not have.
+    my sub not_had ( $db, $named ) {
+        my $mistakes = Registry::PageFormat::Mistakes->new;
         my ( %is_there, %all );    # by kind: each short name looked up once, and all records only when one is missing
-        for my $component ( $page->{document}->nodes('component') ) {
-            my $takes = $components->{ $component->{name} }{options};
-            for my $option ( @{ $component->{options} } ) {
-                my $of      = $takes->{ $option->{name} }{of} // next;
-                my $records = $RECORDS{$of};
-                my $slug    = $option->{text};
-                next if $is_there{$of}{$slug} //= $records->{find}->( $db, $slug ) ? 1 : 0;
+        for my $record (@$named) {
+            my ( $of, $slug, $line ) = @$record{qw(of slug line)};
+            my $records = $RECORDS{$of};
+            next if $is_there{$of}{$slug} //= $records->{find}->( $db, $slug ) ? 1 : 0;
 
-                $all{$of} //= offered( $records->{list}->($db)->@* );
-                $mistakes->add( {
-                    line    => $option->{line},
-                    code    => 'unknown_record',
-                    message => not_there( $slug, $records->{called}, $all{$of} ),
-                } );
-            }
+            $all{$of} //= offered( $records->{list}->($db)->@* );
+            $mistakes->add( { line => $line, code => 'unknown_record', message => not_there( $slug, $records->{called}, $all{$of} ) } );
         }
         return [ $mistakes->told ];
     }
+
+    # missing_records( $db, $page ) -> \@errors: one for each option of the page's components that names a record this
+    # tenant does not have, with the line of the option. $page is what Registry::Theme's read_source gives, or page_for,
+    # and has no other mistake. The page of today may name what is gone tomorrow, so it can be asked again.
+    sub missing_records ( $class, $db, $page ) { return not_had( raw($db), Registry::Theme->records_named($page) ) }
 
     # What is wrong with the page that can be told without reading it, as Registry::PageFormat::Check tells it, or undef.
     my sub error_unread ( $theme, $name, $text ) {
@@ -198,7 +195,24 @@ class Registry::DAO::ThemePage {
         return { code => 'too_many_saves', message => "Your pages were saved $times times in the last hour. Try again in $wait " . ( $wait == 1 ? 'minute.' : 'minutes.' ) };
     }
 
-    # Stores a page that has no mistake, unless it is there or somebody else saved, in the transaction that is open.
+    # Whether the page has this text already: that of its $newest revision, or the shipped one when there is none.
+    my sub is_there ( $page, $shipped, $newest ) { return $page->{source} eq ( $newest ? $newest->source : $shipped ) }
+
+    # Why this page is not stored, whatever stands in it: { newer } when somebody else saved, { errors } when the tenant
+    # saved too often, or undef. The same text comes first: Save pressed twice must not say that somebody else saved.
+    my sub refusal ( $db, $page, $shipped, $opened, $newest ) {
+        return undef if is_there( $page, $shipped, $newest );
+        return { newer => $newest } if $newest && $newest->id ne $opened;
+        my $source = $page->{source};
+        my $error  = too_many_saves( $db, sub {
+            return $source eq $shipped || $db->query( <<~"SQL", $page->{page}, $MOST_LOOKED_AT, $source )->array->[0];
+                SELECT EXISTS ( SELECT FROM ( SELECT source FROM theme_pages WHERE page = ? $NEWEST LIMIT ? ) AS lately WHERE source = ? )
+                SQL
+        } );
+        return $error && { errors => [$error] };
+    }
+
+    # Stores a page that has no mistake, unless it is there or refused, in the transaction that is open.
     my sub store ( $class, $db, $page, $shipped, $opened ) {
 
         # For all pages of the tenant, because the limit counts them all. The server waits here with everybody in it, so not
@@ -206,15 +220,10 @@ class Registry::DAO::ThemePage {
         $db->query(q{SET LOCAL lock_timeout = '5s'});
         $db->query(q{SELECT pg_advisory_xact_lock( hashtextextended( 'theme_pages:' || current_schema(), 0 ) )});
 
-        # The same text comes first: Save pressed twice must not say that somebody else saved.
-        my $source = $page->{source};
         my $newest = $class->current( $db, @$page{qw(page base_version)} );
-        if ( $source ne ( $newest ? $newest->source : $shipped ) ) {
-            return { newer => $newest } if $newest && $newest->id ne $opened;
-            my $error = too_many_saves( $db, sub {
-                return $source eq $shipped || $db->query( 'SELECT EXISTS ( SELECT FROM theme_pages WHERE page = ? AND source = ? )', $page->{page}, $source )->array->[0];
-            } );
-            return { errors => [$error] } if $error;
+        my $refusal = refusal( $db, $page, $shipped, $opened, $newest );
+        return $refusal if $refusal;
+        if ( !is_there( $page, $shipped, $newest ) ) {
             my $row = $db->query( "INSERT INTO theme_pages (page, source, base_version, saved_by) VALUES (?, ?, ?, ?) RETURNING $COLUMNS", @$page{@GIVEN} )->hash;
             $newest = $class->new(%$row);
         }
@@ -243,19 +252,21 @@ class Registry::DAO::ThemePage {
                 my $revision = $class->revision( $db, $name, $page->{opened} ) // croak "opened must be the id of a revision of $name";
                 $opened = $revision->id;
             }
+
+            # What refuses it whatever the text says is asked before anybody reads the text, and again before it is stored. A
+            # text that the page has already is read all the same: it may name a record that is gone since.
+            my $shipped = Registry::PageReader->with_lf( $theme->source($name) );
+            my $refusal = refusal( $db, $page, $shipped, $opened, $class->current( $db, $name, $version ) );
+            return Mojo::Promise->resolve($refusal) if $refusal;
             my $tenant = Registry::DAO::Tenant->schema_slug($db);
             Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
-                my $errors = $answers->[0]{errors};
-                return { errors => $errors } if @$errors;
-
-                # The limit has passed this text, so it may be read here.
-                ( $errors, my $read ) = $theme->read_source( $name, $source );
-                $errors = $class->missing_records( $db, $read ) if $read;
+                my ( $errors, $records ) = $answers->[0]->@{qw(errors records)};
+                $errors = not_had( $db, $records ) if $records;
                 return { errors => $errors } if @$errors;
 
                 check_no_transaction($db);
                 my $tx     = $db->begin;
-                my $answer = store( $class, $db, $page, Registry::PageReader->with_lf( $theme->source($name) ), $opened );
+                my $answer = store( $class, $db, $page, $shipped, $opened );
                 $tx->commit;
                 return $answer;
             } );

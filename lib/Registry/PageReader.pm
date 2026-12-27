@@ -9,7 +9,7 @@ use List::Util qw(any first);
 use Mojo::IOLoop;
 use Mojo::IOLoop::Subprocess;
 use Mojo::Promise;
-use POSIX       qw(SIGVTALRM);
+use POSIX       qw(SIGVTALRM nice);
 use Time::HiRes qw(ITIMER_VIRTUAL setitimer);
 use Registry::PageFormat;
 use Registry::Theme;
@@ -17,6 +17,9 @@ use Registry::Theme;
 # How many seconds one text may take: of the processor, and by the clock.
 my $PROCESSOR_TIME = 0.5;
 my $CLOCK_TIME     = 5;
+
+# How far behind the server its reading processes stand when both want the processor.
+my $BEHIND = 5;
 
 # How many calls are read at one time, and how many may wait: of one tenant, and of all.
 my $MOST_READ      = 2;
@@ -51,9 +54,9 @@ my sub texts_of ( $texts, %where ) {
     } @$texts;
 }
 
-# A promise of the errors of one text, read in a process of its own. One that is too long needs none.
-my sub errors_p ($text) {
-    return Mojo::Promise->resolve( [ $text->{too_long} ] ) if $text->{too_long};
+# A promise of the answer to one text, read in a process of its own. One that is too long needs none.
+my sub answer_p ($text) {
+    return Mojo::Promise->resolve( { errors => [ $text->{too_long} ] } ) if $text->{too_long};
     my ( $theme, $name, $source ) = @$text{qw(theme name source)};
     my $promise = Mojo::Promise->new;
     my $process = Mojo::IOLoop::Subprocess->new;
@@ -74,16 +77,20 @@ my sub errors_p ($text) {
             # because it holds the server's port and the connections of its visitors.
             local $SIG{ALRM} = 'DEFAULT';
             alarm( $CLOCK_TIME + 1 );
-            return ( $theme->read_source( $name, $source ) )[0];
+            # Whoever sends one text after another keeps two processes busy, and the server goes before them.
+            nice($BEHIND);
+            my ( $errors, $page ) = $theme->read_source( $name, $source );
+            my $records = $page && Registry::Theme->records_named($page);
+            return { errors => $errors, $records && @$records ? ( records => $records ) : () };
         },
-        sub ( $, $failure, $errors = undef ) {
+        sub ( $, $failure, $answer = undef ) {
             my $signal = $? & 127;
             return $promise->reject("The page $name was not read: no process could start. $failure") if !defined $clock;
             Mojo::IOLoop->remove($clock);
 
             # An answer that came just before the process was stopped still counts.
-            return $promise->resolve($errors) if !$failure && $errors;
-            return $promise->resolve( [ {%TOO_SLOW} ] ) if $is_late || $signal == SIGVTALRM;
+            return $promise->resolve($answer) if !$failure && $answer;
+            return $promise->resolve( { errors => [ {%TOO_SLOW} ] } ) if $is_late || $signal == SIGVTALRM;
 
             # What it died of may quote the page, so it is not told.
             return $promise->reject( "The page $name was not read: its process " . ( $signal ? "was ended by signal $signal" : 'died of an error' ) );
@@ -97,7 +104,7 @@ my sub answers_p ($texts) {
     my @answers;
     my $reading = Mojo::Promise->resolve;
     for my $text (@$texts) {
-        $reading = $reading->then( sub { return errors_p($text) } )->then( sub ($errors) { push @answers, { errors => $errors } } );
+        $reading = $reading->then( sub { return answer_p($text) } )->then( sub ($answer) { push @answers, $answer } );
     }
     return $reading->then( sub { return \@answers } );
 }
@@ -130,7 +137,8 @@ my sub start_waiting () {
 sub with_lf ( $class, $text ) { return $text =~ s/\r\n?/\n/gr }
 
 # read_p( [ { version, name, source }, ... ], { tenant => $slug, %where } ) -> a promise of [ { errors => \@errors }, ... ],
-# in the order of the texts, which are characters. The errors are what read_source of Registry::Theme gives, or the one
+# in the order of the texts, which are characters. An answer without errors has records too, what records_named of
+# Registry::Theme gives, when the page names any: so nobody has to read the text again. The errors are what read_source of Registry::Theme gives, or the one
 # that a text takes too long, or for every text the one that too many wait. %where is what Registry::Theme->version takes.
 # The promise is rejected for a fault of the caller, and when a process dies; that never tells what is in a text.
 sub read_p ( $class, $texts, $for ) {

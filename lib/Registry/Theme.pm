@@ -339,6 +339,21 @@ class Registry::Theme {
         return read_text( $name, $text, $contract );
     }
 
+    # records_named($page) -> [ { of, slug, line }, ... ]: the options of the page's components that name a record of the
+    # tenant, in their order. $page is what page and read_source give. This class asks no database whether they are there.
+    sub records_named ( $class, $page ) {
+        my $components = $page->{contract}{components};
+        my @named;
+        for my $component ( $page->{document}->nodes('component') ) {
+            my $takes = $components->{ $component->{name} }{options};
+            for my $option ( @{ $component->{options} } ) {
+                my $of = $takes->{ $option->{name} }{of} // next;
+                push @named, { of => $of, slug => $option->{text}, line => $option->{line} };
+            }
+        }
+        return \@named;
+    }
+
     # These two are shared by every caller as well.
     method contract  ($name) { return $contracts{ $name  // '' } }
     method component ($name) { return $components{ $name // '' } }
