@@ -1936,7 +1936,7 @@ pre {
 }
 
 /* Text as it was typed: its line breaks count, and no line widens the page */
-.page-editing pre {
+[data-page-editor] pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

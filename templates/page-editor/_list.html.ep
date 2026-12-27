@@ -1,9 +1,17 @@
 %# ABOUTME: The page editor's list: each page by the name people use, what state it is in, and links to edit it and to see it.
 %# ABOUTME: The step gives the pages (screen), and page_state says the rest. Text that a tenant typed is escaped here.
+% if ( $screen->{is_gone} ) {
+<div class="alert alert-error" role="alert" tabindex="-1" autofocus>That page is not here now, so nothing was changed.</div>
+% } elsif ( $screen->{has_none} ) {
+<div class="alert alert-success" role="status" tabindex="-1" autofocus>You have no pages of your own to show: everyone sees the original pages.</div>
+% } elsif ( my $done = $screen->{done} ) {
+<div class="alert alert-success" role="status" tabindex="-1" autofocus><%= $done eq 'own' ? own_pages_told( $screen->{changed}, 1 ) : 'Everyone sees the original pages now. Yours are kept.' %></div>
+% }
 <div class="item-list">
 % for my $page ( $screen->{pages}->@* ) {
     % my $told  = page_state( $page->{page} );
     % my $state = $told->{state};
+    % my $is_open = may_start_workflow( $page->{workflow} );
     <div class="item-card" data-page="<%= $page->{page} %>" data-state="<%= $state %>">
         <h2 class="item-title"><%= $page->{title} %></h2>
         % if ( $page->{has_other_front} ) {
@@ -12,7 +20,7 @@
         % if ( $state eq 'shipped' ) {
         <p class="item-meta">Not changed</p>
         % } elsif ( $state eq 'kept' ) {
-        <p class="item-meta">You have your own version. Visitors see the original</p>
+        <p class="item-meta">You have your own version<%= $is_open ? '. Visitors see the original' : '' %></p>
         % } elsif ( $state eq 'own' && !$page->{saved} ) {
             %# Saved for the first time since the step looked, by another process.
         <p class="item-meta">Changed just now</p>
@@ -23,15 +31,35 @@
             % my $error = $told->{errors}[0];
         <p class="item-meta error"><strong>Has a problem</strong></p>
         <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= $error->{message} %></p>
+            % if ($is_open) {
         <p class="item-meta"><%= $told->{visitors_see} %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
+            % }
+        % }
+        % if ( !$is_open ) {
+        <p class="item-meta">Nobody can open this page now, because it is switched off.</p>
         % }
         <p class="item-meta item-meta-row">
             <a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>" aria-label="Edit: <%= $page->{title} %>">Edit</a>
+            % if ( $page->{saved} ) {
+            <a href="<%= url_for('/page-editor')->query( page => $page->{page}, view => 'history' ) %>" aria-label="History: <%= $page->{title} %>">History</a>
+            % }
             %# A page of a later step is seen by going there, so this leads to the start.
-            % if ( may_start_workflow( $page->{workflow} ) ) {
+            % if ($is_open) {
             <a href="<%= $page->{address} %>" aria-label="See it: <%= $page->{title} %>">See it</a>
             % }
         </p>
     </div>
 % }
 </div>
+%# For the whole site, so these forms name no page.
+% if ( $screen->{is_own} || $screen->{come_back}->@* ) {
+<form method="post" action="<%= $action %>" class="stack">
+    % if ( $screen->{is_own} ) {
+    <p>Everyone sees the original pages at once. Yours are kept, and one button brings them back.</p>
+    <div><button type="submit" name="do" value="use-shipped" class="btn btn-outline">Show the original pages instead of mine</button></div>
+    % } else {
+    <p>Your own pages come back at once. <%= own_pages_told( $screen->{come_back}, 0 ) %></p>
+    <div><button type="submit" name="do" value="use-own" class="btn btn-outline">Show my pages again</button></div>
+    % }
+</form>
+% }

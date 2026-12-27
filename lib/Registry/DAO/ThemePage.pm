@@ -280,6 +280,12 @@ class Registry::DAO::ThemePage {
     sub revisions ( $class, $db, $page, $most = undef ) {
         return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
+
+    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at }: a list needs no text, and
+    # fifty of them may hold five million characters.
+    sub saves ( $class, $db, $page, $most ) {
+        return raw($db)->query( "SELECT id, saved_by, saved_at FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->to_array;
+    }
 }
 
 1;
