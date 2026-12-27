@@ -286,6 +286,15 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         die ref $death && ref $death ne 'Mojo::Exception' ? $death : "$what: $death";
     }
 
+    # What the forms, values and components of an example page are made of, in place of what a step prepared: invented,
+    # and nothing at all where the contract has no example.
+    my sub example_data ( $contract, $db ) {
+        my $example = $contract->{example} // return {};
+        my $data    = $example->($db);
+        croak q{the contract's example gave no hash} if ref $data ne 'HASH';
+        return $data;
+    }
+
     # What the page's contract gives for what its step prepared, with each answer as the text, or the list of
     # text, that the page shows. Its fields are a copy, because a contract may give the same hashes to everyone.
     method given ( $contract, $step_data ) {
@@ -323,12 +332,14 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return $html;
     }
 
-    # The HTML of the page, and what its layout reads from the stash.
+    # The HTML of the page, and what its layout reads from the stash. A page with is_example shows what its contract and its
+    # components invent for people. Only who gives the page can set that: find_page never does, and nothing that is sent
+    # is asked.
     method write ( $c, $page ) {
         my $contract    = $page->{contract};
         my $is_full     = $contract->{frame} eq 'full';
         my $is_fragment = $c->stash('_htmx_fragment');
-        my $step_data   = $c->stash('step_data') // {};
+        my $step_data   = $page->{is_example} ? example_data( $contract, $c->dao->db ) : $c->stash('step_data') // {};
         my $action      = action_of($c);
 
         my $given   = $self->given( $contract, $step_data );
@@ -430,10 +441,11 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             $requester //= $c->requester;
             return Mojo::ByteStream->new('') if $roles ne 'everyone' && !Registry::Guard::has_role( $dao->db, $requester, @$roles );
 
-            my %options = map { $_->{name} => $text_of->( @{ $_->{parts} } ) } @{ $node->{options} };
-            my $heading = $node->{heading} && $text_of->( @{ $node->{heading} } );
+            my $is_invented = $page->{is_example} && $roles ne 'everyone';
+            my %options     = map { $_->{name} => $text_of->( @{ $_->{parts} } ) } @{ $node->{options} };
+            my $heading     = $node->{heading} && $text_of->( @{ $node->{heading} } );
             return naming( "the platform web component $name", sub {
-                my $data = $component->data( $dao->db, \%options, {
+                my %request = (
                     %$known,
                     tenant        => $requester->{tenant},
                     person        => $requester->{user} && { $requester->{user}->%* },
@@ -449,12 +461,14 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     # Its own copies, as %$known is every component's.
                     errors        => { $known->{errors}->%* },
                     typed         => $known->{typed} && { $known->{typed}->%* },
-                } );
+                );
+                my @asked_with = ( $dao->db, \%options, \%request );
+                my $data       = $is_invented ? $component->example(@asked_with) : $component->data(@asked_with);
                 if ( !defined $data ) {
                     $c->log->warn("The page $page->{name} of the tenant $requester->{tenant} is shown without the platform web component $name: it had nothing to show");
                     return Mojo::ByteStream->new('');
                 }
-                croak 'its data is no hash' if ref $data ne 'HASH';
+                croak 'its ' . ( $is_invented ? 'example' : 'data' ) . ' is no hash' if ref $data ne 'HASH';
 
                 push @$scripts, $component->script // ();
                 return Mojo::ByteStream->new( "<$name>\n" . $self->component_html( $c, $page, $name, {
