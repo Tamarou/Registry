@@ -19,7 +19,9 @@
         % if ( $page->{has_other_front} ) {
         <p class="item-meta">Your front page is another page, which cannot be changed here yet.</p>
         % }
-        % if ( $state eq 'shipped' ) {
+        % if ( $state eq 'shipped' && $page->{saved} ) {
+        <p class="item-meta">Back to the original page. Your versions are in the history</p>
+        % } elsif ( $state eq 'shipped' ) {
         <p class="item-meta">Not changed</p>
         % } elsif ( $state eq 'kept' ) {
         <p class="item-meta">You have your own version<%= $is_open ? '. Visitors see the original' : '' %></p>

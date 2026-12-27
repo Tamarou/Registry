@@ -78,7 +78,7 @@
 </div>
 % }
 % if ( !$screen->{is_own} && $screen->{newest} && !$screen->{asks} ) {
-<p class="panel-muted"><%= $is_open ? 'Visitors see the original page now.' : $closed->() %> When you put a version back, you are asked before your own pages are shown. To show them as they are, go to <a href="/page-editor">the list of pages</a>.</p>
+<p class="panel-muted"><%= $is_open ? 'Visitors see the original page now.' : $closed->() %> When you put a version back, you are asked before your own pages are shown.<% if ( $screen->{versions} && $screen->{versions}->@* && !$screen->{versions}[0]{is_original} ) { %> To show them as they are, go to <a href="/page-editor">the list of pages</a>.<% } %></p>
 % }
 % if ($version) {
 <section class="stack">

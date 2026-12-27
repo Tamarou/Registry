@@ -49,6 +49,7 @@ The list also says how each page is doing:
 | The list says | What it means |
 |---|---|
 | **Not changed** | Visitors see the original page, which is the one that comes with Registry |
+| **Back to the original page** | Visitors see the original page. You changed it before and went back. Your versions are in the history |
 | **Changed by**, a name and a time | Visitors see your version |
 | **Changed just now** | Visitors see your version. It was saved a moment ago |
 | **You have your own version** | Your version is kept, but visitors see the original page. To show yours, see [Show the original pages for the whole site](#show-the-original-pages-for-the-whole-site) |
@@ -204,8 +205,9 @@ To show two places, each under its own heading, use two blocks:
 1. Copy the whole `program-list` block, from its first backtick to its last.
 2. Paste it below the first one, with an empty line between them.
 3. Change the short name in the second block.
-4. Change the heading above the first block, and type one above the second.
-5. Press **Save**.
+4. Change the heading above the first block, for example to `## In the Main Hall`.
+5. Type another above the second block, for example `## In the Garden Room`.
+6. Press **Save**.
 
 <!-- page: tenant-storefront/program-listing -->
 ````markdown
@@ -253,8 +255,9 @@ Nothing is lost when you undo. Your versions are all kept.
 2. You see the versions, the newest first. Each has a number: the first that was saved
    is version 1.
 3. Press **Look at it** to read a version.
-4. If it is the one you want, press **Put this one back** right there. If not, press
-   **All versions** and look at another.
+4. If it is the one you want, press **Put this one back** right there. If you see the
+   box **Use my own pages.** above the button, tick it first. If it is not the version
+   you want, press **All versions** and look at another.
 
 You see which version is put back, and **Everyone sees this now.** It gets a new number
 too, because it is now also the newest version. If you put version 2 back and there were

@@ -306,7 +306,7 @@ subtest 'the page is started again' => sub {
     is visit(), $before, 'a visitor sees the original';
     is scalar entries()->@*, 2, 'the history stays';
     list();
-    like words_of( dom()->at(qq{[data-page="$FRONT"]}) ), qr/Not changed/, 'the list says that it is not changed';
+    like words_of( dom()->at(qq{[data-page="$FRONT"]}) ), qr/Back to the original page\. Your versions are in the history/, 'the list says so, and where the versions are';
 
     # While the original pages are shown.
     start_over();
@@ -321,6 +321,12 @@ subtest 'the page is started again' => sub {
     send_form($form);
     is said('status'), 'Visitors already see the original page. See the page', 'an older tab is told so';
     is_deeply stored(), $stored, 'and stores nothing';
+    my $way = q{[data-page-editor] .panel-muted a[href="/page-editor"]};
+    history();
+    ok dom()->at($way), 'a text of their own can be shown again in the list, which is said';
+    plant( $SHIPPED{$FRONT} );
+    history();
+    ok !dom()->at($way), 'but not when the newest is the original, for the list has nothing to show again';
 };
 
 subtest 'the shipped pages are used again and our own return' => sub {

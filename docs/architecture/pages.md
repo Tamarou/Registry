@@ -1440,7 +1440,7 @@ nobody_registers }`. The list of pages says it in words:
 
 | `state` | When | The list says |
 |---|---|---|
-| `shipped` | The tenant has no revision of the page, or the newest has the text of the shipped page | "Not changed" |
+| `shipped` | The tenant has no revision of the page, or the newest has the text of the shipped page | "Not changed", or, with a revision, "Back to the original page" |
 | `own` | Visitors see the tenant's page | "Changed by", with a name and a time |
 | `kept` | The tenant has its own page, but `is_own` is false | "You have your own version. Visitors see the original" |
 | `attention` | `is_own` is true, and the newest revision has a mistake or names a record that is gone | "Has a problem", the first error, and `visitors_see` |
@@ -1898,10 +1898,15 @@ To convert an old one:
    - An inline style becomes a class in `public/css/app.css`.
    - A link or a form that led to the page by a fixed address uses `path`. The same
      page can have several addresses: the storefront is at `/` too.
+
+   A link in the Markdown cannot call `url_for`. Write the path itself: where the old
+   page had `url_for('workflow_start', …)`, that is `/<workflow>`.
 7. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a
    contract, or a contract without a page, stops the application from starting. If
    the old page had an element with the class `landing-page` around it, leave that
-   out and set `frame => 'full'`, which writes it.
+   out and set `frame => 'full'`, which writes it. `title` is the old page's `% title`.
+   A page with no form, no list and no values needs only `title`, `layout` and
+   `describe => { page => '…' }`.
 
    Write `describe` too: the name that people have for the page, and a sentence for
    each value, list and field. An admin who writes no code reads them, so say what a
@@ -1918,11 +1923,13 @@ To convert an old one:
 
    This is shortened: a sentence that is missing stops the application from starting.
    `t/unit/theme-help.t` finds an example that the editor would show and that cannot be
-   used.
+   used. It also lists the names that people have for the pages: add yours there.
 8. **Delete the `.ep` file.**
 9. **Change the lists and the themes of tests.**
    - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
      by one. In `t/unit/no-utility-classes.t`, take the file out of `@MOVED`.
+   - `t/controller/page-editor-list.t` compares the editor's list with the pages there
+     are: add yours.
    - Some tests run the application with a theme of their own: the one in
      `t/fixtures/themes`, or one that `Test::Registry::MadeTheme` makes. That theme
      does not have your page, and the `.ep` file is gone, so a journey that reaches
