@@ -1,0 +1,149 @@
+# ABOUTME: Reads the text of a page in a process of its own, which is stopped when it takes too long, so that the server never waits.
+# ABOUTME: Two texts are read at a time, one for each tenant, and the line behind them is short.
+use 5.42.0;
+
+package Registry::PageReader;
+
+use Carp       qw(croak);
+use List::Util qw(any first);
+use Mojo::IOLoop;
+use Mojo::IOLoop::Subprocess;
+use Mojo::Promise;
+use POSIX       qw(SIGVTALRM);
+use Time::HiRes qw(ITIMER_VIRTUAL setitimer);
+use Registry::Theme;
+
+# How many seconds one text may take: of the processor, and by the clock.
+my $PROCESSOR_TIME = 0.5;
+my $CLOCK_TIME     = 5;
+
+# How many calls are read at one time, and how many may wait: of one tenant, and of all.
+my $MOST_READ      = 2;
+my $MOST_OF_TENANT = 3;
+my $MOST_WAITING   = 20;
+
+# These are about the whole page, so they have no line.
+my %TOO_SLOW = ( code => 'too_slow', message => 'This page takes too long to read. Make it shorter, or take out some `*` and `>` marks.' );
+my %BUSY     = ( code => 'busy',     message => 'We are busy just now. Nothing is saved. Try again in a moment.' );
+
+my %is_read;    # the tenants whose calls are being read
+my @waiting;    # the calls in line, first come first: { tenant, texts, promise }
+
+my sub is_text ($given) { return defined $given && !ref $given }
+
+# What the caller gave as { theme, name, source }, or death for a fault of the caller. The version is loaded here, before
+# there is a process, so that no process has to.
+my sub texts_of ( $texts, %where ) {
+    croak 'read_p takes a list of texts' if ref $texts ne 'ARRAY';
+    my @takes = qw(name source version);
+    return map {
+        my $text = $_;
+        croak 'A text must be a hash' if ref $text ne 'HASH';
+        for my $key (@takes) { croak "A text needs its $key" if !is_text( $text->{$key} ) }
+        for my $key ( sort keys %$text ) {
+            croak "A text cannot hold $key: it takes @takes" if !any { $_ eq $key } @takes;
+        }
+        my $theme = Registry::Theme->version( $text->{version}, %where );
+        croak "Version $text->{version} of the theme has no page called $text->{name}" if !$theme->contract( $text->{name} );
+        { theme => $theme, name => $text->{name}, source => __PACKAGE__->with_lf( $text->{source} ) };
+    } @$texts;
+}
+
+# A promise of the errors of one text, read in a process of its own.
+my sub errors_p ($text) {
+    my ( $theme, $name, $source ) = @$text{qw(theme name source)};
+    my $promise = Mojo::Promise->new;
+    my $process = Mojo::IOLoop::Subprocess->new;
+    my ( $clock, $is_late );
+    $process->on( spawn => sub ($spawned) {
+        $clock = Mojo::IOLoop->timer( $CLOCK_TIME => sub { $is_late = 1; kill KILL => $spawned->pid } );
+    } );
+
+    # Not run_p, because $? tells how the process ended only while the second of these runs.
+    $process->run(
+        sub ($) {
+
+            # The signal's own action stops the process in the middle of CommonMark too, where a handler would wait.
+            local $SIG{VTALRM} = 'DEFAULT';
+            setitimer( ITIMER_VIRTUAL, $PROCESSOR_TIME );
+            return ( $theme->read_source( $name, $source ) )[0];
+        },
+        sub ( $, $failure, $errors = undef ) {
+            my $signal = $? & 127;
+            return $promise->reject("The page $name was not read: no process could start. $failure") if !defined $clock;
+            Mojo::IOLoop->remove($clock);
+
+            # An answer that came just before the process was stopped still counts.
+            return $promise->resolve($errors) if !$failure && $errors;
+            return $promise->resolve( [ {%TOO_SLOW} ] ) if $is_late || $signal == SIGVTALRM;
+
+            # What it died of may quote the page, so it is not told.
+            return $promise->reject( "The page $name was not read: its process " . ( $signal ? "was ended by signal $signal" : 'died of an error' ) );
+        },
+    );
+    return $promise;
+}
+
+# A promise of the answers to these texts, read one after another. The first that fails is the last.
+my sub answers_p ($texts) {
+    my @answers;
+    my $reading = Mojo::Promise->resolve;
+    for my $text (@$texts) {
+        $reading = $reading->then( sub { return errors_p($text) } )->then( sub ($errors) { push @answers, { errors => $errors } } );
+    }
+    return $reading->then( sub { return \@answers } );
+}
+
+# Starts the calls in line that have a place: the first whose tenant is not being read, until there is none or no place.
+my sub start_waiting () {
+    my $start_more = __SUB__;
+    while ( keys %is_read < $MOST_READ ) {
+        my $next = first { !$is_read{ $waiting[$_]{tenant} } } keys @waiting;
+        return if !defined $next;
+        my ($call) = splice @waiting, $next, 1;
+        my ( $tenant, $promise ) = @$call{qw(tenant promise)};
+        $is_read{$tenant} = 1;
+
+        # However it ends, the place is free before the caller hears of it.
+        my $ends = sub ($how) {
+            return sub ($result) {
+                delete $is_read{$tenant};
+                $start_more->();
+                $promise->$how($result);
+                return;
+            };
+        };
+        answers_p( $call->{texts} )->then( $ends->('resolve'), $ends->('reject') );
+    }
+    return;
+}
+
+# with_lf($text) -> the text with one kind of line end. A browser sends another than the one a page is stored with.
+sub with_lf ( $class, $text ) { return $text =~ s/\r\n?/\n/gr }
+
+# read_p( [ { version, name, source }, ... ], { tenant => $slug, %where } ) -> a promise of [ { errors => \@errors }, ... ],
+# in the order of the texts, which are characters. The errors are what read_source of Registry::Theme gives, or the one
+# that a text takes too long, or for every text the one that too many wait. %where is what Registry::Theme->version takes.
+# The promise is rejected for a fault of the caller, and when a process dies; that never tells what is in a text.
+sub read_p ( $class, $texts, $for ) {
+    my ( $tenant, @texts );
+    my $is_right = eval {
+        my %where = %{ $for // {} };
+        $tenant = delete $where{tenant};
+        croak 'read_p needs the tenant whose texts these are' if !is_text($tenant) || $tenant eq '';
+        @texts = texts_of( $texts, %where );
+        1;
+    };
+    return Mojo::Promise->reject($@) if !$is_right;
+    return Mojo::Promise->resolve( [] ) if !@texts;
+
+    my $must_wait = $is_read{$tenant} || keys %is_read >= $MOST_READ;
+    return Mojo::Promise->resolve( [ map { { errors => [ {%BUSY} ] } } @texts ] )
+        if $must_wait && ( @waiting >= $MOST_WAITING || $MOST_OF_TENANT <= grep { $_->{tenant} eq $tenant } @waiting );
+
+    push @waiting, { tenant => $tenant, texts => \@texts, promise => my $promise = Mojo::Promise->new };
+    start_waiting();
+    return $promise;
+}
+
+1;

@@ -164,14 +164,16 @@ my sub read_text ( $name, $text, $contract ) {
     return ( $errors, @$errors ? undef : { name => $name, document => $document, contract => $contract } );
 }
 
-# Reads a page's file, or dies with its first mistake.
-my sub read_page ( $name, $bytes, $contract ) {
+# The characters of a page's file, or death.
+my sub characters_of ( $name, $bytes ) {
 
     # UTF-16 can pass for UTF-8 with a zero byte beside each letter.
-    my $source = $bytes =~ /\0/ ? undef : decode( 'UTF-8', $bytes );
-    die "page $name: its file is not saved as UTF-8\n" if !defined $source;
+    return ( $bytes =~ /\0/ ? undef : decode( 'UTF-8', $bytes ) ) // die "page $name: its file is not saved as UTF-8\n";
+}
 
-    my ( $errors, $page ) = read_text( $name, $source, $contract );
+# Reads a page's file, or dies with its first mistake.
+my sub read_page ( $name, $bytes, $contract ) {
+    my ( $errors, $page ) = read_text( $name, characters_of( $name, $bytes ), $contract );
     die "page $name, line $errors->[0]{line}: $errors->[0]{message}\n" if !$page;
     return $page;
 }
@@ -274,6 +276,12 @@ class Registry::Theme {
         };
         die $read->{death} if !$read->{page};
         return $read->{page};
+    }
+
+    # source($name) -> the text of a shipped page, as characters, or undef when there is no such page.
+    method source ($name) {
+        my $file = $files{ $name // '' } // return undef;
+        return characters_of( $name, $file->slurp );
     }
 
     # read_source( $name, $text ) -> ( \@errors, $page ), for a page's text from elsewhere, as characters. The errors are
