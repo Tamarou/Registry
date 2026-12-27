@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any min);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM $SEEN cut wrong_word);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Nearest;
 
@@ -18,17 +18,25 @@ my $MOST_NAMES = 101;
 # How many choices of an option a message names.
 my $MOST_CHOICES = 10;
 
+# How many platform web components a page may hold: each costs time at every visit.
+my $MOST_COMPONENTS = 20;
+
+# What a message calls one, for an admin who may not know our name for it.
+my $PART = 'ready-made part (platform web component)';
+
 # The types an option of a platform web component may have: what each must be,
 # an example, and which text is one. Those a form has too are the same there. An
-# option that is one_of has its own choices.
-my %OPTION_TYPES = (
+# option that is one_of has its own choices. Registry::Theme::Help shows the examples.
+our %OPTION_TYPES = (
     ( map { $_ => $TYPES{$_} } qw(number yes_no) ),
     text   => { such_as => 'Welcome' },
     one_of => {},
     record => {
-        must_be => 'the short name of a record, in small letters, digits, hyphens and underscores, starting with a letter or a digit, as in main-hall',
+        must_be => 'the short name of a record, of no more than 200 characters, as in main-hall',
         such_as => 'main-hall',
-        is      => sub ($text) { return $text =~ /\A[a-z0-9][a-z0-9_-]*\z/ },
+
+        # A short name is made from a name, so any text of one line that can be seen may be one.
+        is => sub ($text) { return length $text <= 200 && $text =~ $SEEN && $text !~ /\v/ },
     },
 );
 
@@ -203,7 +211,7 @@ my sub check_value_names ( $mistakes, $values, @nodes ) {
 my sub check_photos ( $mistakes, $photos, @nodes ) {
     for my $node ( grep { !$photos->{about}{ $_->{photo} } } @nodes ) {
         $mistakes->add( unknown( $node, 'unknown_photo', $node->{photo}, $photos,
-            'There is no photo called `%s`', 'use the name of one of your photos, or take it out' ) );
+            'There is no photo called `%s`', @{ $photos->{names} } ? 'use the name of one of your photos, or take it out' : 'take it out' ) );
     }
     return;
 }
@@ -265,7 +273,7 @@ my sub check_components ( $mistakes, $components, $is_there, $known, @nodes ) {
         my $about = $components->{about}{$name};
         if ( !$about ) {
             push @unknown, unknown( $component, 'unknown_component', $name, \%blocks,
-                'This page cannot hold a platform web component called `%s`', 'take the block out, or only its name to show it as it is typed', '%s', $is_there, 1 );
+                "This page cannot hold a $PART called `%s`", 'take the block out, or only its name to show it as it is typed', '%s', $is_there, 1 );
             $mistakes->add( $unknown[-1] );
             next;
         }
@@ -279,7 +287,7 @@ my sub check_components ( $mistakes, $components, $is_there, $known, @nodes ) {
             my $is_told = $known->{on_line}{ $option->{line} };
             if ( !$takes ) {
                 push @unread, unknown( $option, 'option', $option->{name}, $options,
-                    "The platform web component `$name` does not have the option `%s`", 'take it out', '%s', \%has );
+                    "The $PART `$name` does not have the option `%s`", 'take it out', '%s', \%has );
                 push @found, $unread[-1] if !$is_told;
                 next;
             }
@@ -287,7 +295,7 @@ my sub check_components ( $mistakes, $components, $is_there, $known, @nodes ) {
                 if !$is_told && is_wrong( $option, $takes );
         }
         missing( $mistakes, $component, 'option', $options, \%has, \@unread, sub ($option) {
-            return "The platform web component `$name` needs the option `$option`: add a line such as `$option $options->{about}{$option}{such_as}`.";
+            return "The $PART `$name` needs the option `$option`: add a line such as `$option $options->{about}{$option}{such_as}`.";
         } ) if $is_all_read;
         $mistakes->add(@found);
     }
@@ -318,6 +326,9 @@ sub check ( $class, $document, $contract ) {
     check_value_names( $mistakes, $may_use{values}, $document->nodes('value') );
     check_photos( $mistakes, $may_use{photos}, $document->nodes('image') );
     my @unknown_forms      = check_forms( $mistakes, @may_use{qw(forms lists)}, \%forms_there, $known, @forms );
+    $mistakes->add( error_at( $components[$MOST_COMPONENTS], 'too_many_components', sub {
+        return "A page may hold $MOST_COMPONENTS ready-made parts (platform web components), and this one has @{[ scalar @components ]}: take some out.";
+    } ) ) if @components > $MOST_COMPONENTS;
     my @unknown_components = check_components( $mistakes, $may_use{components}, \%components_there, $known, @components );
 
     if ( !$known->{may_lack_block} ) {
@@ -326,7 +337,7 @@ sub check ( $class, $document, $contract ) {
             return "This page needs the form `$id`: add a block that starts with ` ``` form $id`.";
         } );
         missing( $mistakes, $page, 'missing_component', $may_use{components}, \%components_there, \@unknown_components, sub ($name) {
-            return "This page needs the platform web component `$name`: add a block that starts with ` ``` $name`.";
+            return "This page needs the $PART `$name`: add a block that starts with ` ``` $name`.";
         } );
     }
 
@@ -334,6 +345,8 @@ sub check ( $class, $document, $contract ) {
     for my $error (@errors) {
         my $tag = $error->{tag};
         $error->{message} .= " Write it as a block that starts with ` ``` $tag`." if defined $tag && $may_use{components}{about}{$tag};
+        my $without = delete $error->{no_photos};
+        $error->{message} = $without if defined $without && !@{ $may_use{photos}{names} };
         delete $error->{near};
         my $say = delete $error->{say} // next;
         $error->{message} = $say->();

@@ -25,9 +25,12 @@ my $SCRIPT = qr{\A/js/(?:[\w-]+/)*[\w.-]+\.js\z}a;
 
 # What a contract holds: what Registry::PageFormat::Check takes, and what only a theme reads.
 my @CHECKED = qw(values lists photos forms components);
-my @OWN     = qw(title layout description frame data);
+my @OWN     = qw(title layout description frame data describe);
 my %LAYOUTS = map { $_ => 1 } qw(workflow app);
 my %FRAMES  = map { $_ => 1 } qw(contained full);
+
+# What the theme says, for people, of the value that it adds to every contract.
+my $TENANT_NAME = 'The name of your business.';
 
 # What an option that is a record may be a record of.
 my %RECORDS = map { $_ => 1 } qw(location program-type);
@@ -66,13 +69,13 @@ my sub page_files ( $root, $number ) {
 
 my sub is_text ($given) { return defined $given && !ref $given && $given =~ $SEEN }
 
-# The options of a component as check takes them, which is without of. What is
+# The options of a component as check takes them, which is without of and describe. What is
 # not a hash is left as it is, for check to refuse.
 my sub checked_options ($options) {
     return $options if ref $options ne 'HASH';
     my %checked = %$options;
     for my $about ( grep { ref eq 'HASH' } values %checked ) {
-        $about = { %$about{ grep { $_ ne 'of' } keys %$about } };
+        $about = { %$about{ grep { !/\A(?:of|describe)\z/ } keys %$about } };
     }
     return \%checked;
 }
@@ -115,6 +118,8 @@ my sub check_component ( $component, $file ) {
         my $of = $about->{of} // 'nothing';
         die "the option $name is a record, and its of is $of: it can be @{[ sort keys %RECORDS ]}\n" if !$RECORDS{$of};
     }
+    my ($missing) = sort grep { !is_text( ( $options->{$_} // {} )->{describe} ) } keys %{ $options // {} };
+    die "there is no sentence for the option $missing: give it describe\n" if defined $missing;
 
     my $roles = $component->roles;
     my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;
@@ -126,6 +131,45 @@ my sub check_component ( $component, $file ) {
     my $script = $component->script // return;
     die "the script $script is not a file under /js/ that Registry serves\n" if $script !~ $SCRIPT || !-f $HOME->child("public$script");
     return;
+}
+
+# The sentences in $given, by name, or death unless there is one for each of @names, and none besides. $called is what
+# a message calls one, with %s where its name stands.
+my sub sentences ( $given, $where, $called, @names ) {
+    $given //= {};
+    die "describe: $where must be a hash\n" if ref $given ne 'HASH';
+    my ($missing) = sort grep { !is_text( $given->{$_} ) } @names;
+    die sprintf( "describe has no sentence for $called\n", $missing ) if defined $missing;
+    my %is_there = map { $_ => 1 } @names;
+    my ($needless) = sort grep { !$is_there{$_} } keys %$given;
+    die sprintf( "describe has a sentence for $called, which the contract lacks\n", $needless ) if defined $needless;
+    return {%$given};
+}
+
+# What a contract says of its page for the people who edit it, or death for what is missing or needless.
+# $whole has passed check, and holds what the theme adds.
+my sub described ($whole) {
+    my $given = $whole->{describe} // {};
+    die "describe must be a hash\n" if ref $given ne 'HASH';
+    my %takes = map { $_ => 1 } qw(page values lists fields);
+    my ($unknown) = sort grep { !$takes{$_} } keys %$given;
+    die "describe cannot hold $unknown: it takes @{[ sort keys %takes ]}\n" if defined $unknown;
+    die "describe needs page, which is what people call the page\n"        if !is_text( $given->{page} );
+
+    my $forms  = $whole->{forms}  // {};
+    my $fields = $given->{fields} // {};
+    die "describe: its fields must be a hash\n" if ref $fields ne 'HASH';
+    my ($needless) = sort grep { !exists $forms->{$_} } keys %$fields;
+    die "describe has sentences for the form $needless, which the contract lacks\n" if defined $needless;
+
+    my $values = $given->{values} // {};
+    $values = { 'tenant.name' => $TENANT_NAME, %$values } if ref $values eq 'HASH';
+    return {
+        page   => $given->{page},
+        values => sentences( $values,        'its values', 'the value %s', @{ $whole->{values} } ),
+        lists  => sentences( $given->{lists}, 'its lists',  'the list %s',  @{ $whole->{lists} // [] } ),
+        fields => { map { $_ => sentences( $fields->{$_}, "its fields of the form $_", "the field %s of the form $_", keys %{ $forms->{$_}{fields} // {} } ) } sort keys %$forms },
+    };
 }
 
 # A contract with all that the theme adds to it, or death for what it may not hold.
@@ -153,7 +197,8 @@ my sub complete ( $contract, $components, $general ) {
         $uses{$name} = { %{ $uses{$name} // {} }, options => $component->options // {} };
     }
     $whole{components} = \%uses;
-    $whole{values}     = [ 'tenant.name', @{ $whole{values} // [] } ];
+    $whole{values}     = [ uniq 'tenant.name', @{ $whole{values} // [] } ];
+    $whole{describe}   = described( \%whole );
     return \%whole;
 }
 
@@ -164,14 +209,16 @@ my sub read_text ( $name, $text, $contract ) {
     return ( $errors, @$errors ? undef : { name => $name, document => $document, contract => $contract } );
 }
 
-# Reads a page's file, or dies with its first mistake.
-my sub read_page ( $name, $bytes, $contract ) {
+# The characters of a page's file, or death.
+my sub characters_of ( $name, $bytes ) {
 
     # UTF-16 can pass for UTF-8 with a zero byte beside each letter.
-    my $source = $bytes =~ /\0/ ? undef : decode( 'UTF-8', $bytes );
-    die "page $name: its file is not saved as UTF-8\n" if !defined $source;
+    return ( $bytes =~ /\0/ ? undef : decode( 'UTF-8', $bytes ) ) // die "page $name: its file is not saved as UTF-8\n";
+}
 
-    my ( $errors, $page ) = read_text( $name, $source, $contract );
+# Reads a page's file, or dies with its first mistake.
+my sub read_page ( $name, $bytes, $contract ) {
+    my ( $errors, $page ) = read_text( $name, characters_of( $name, $bytes ), $contract );
     die "page $name, line $errors->[0]{line}: $errors->[0]{message}\n" if !$page;
     return $page;
 }
@@ -259,6 +306,9 @@ class Registry::Theme {
         return sort { $a cmp $b } uniq( map { keys %{ ( page_files( $root, $_ ) )[0] } } @numbers );
     }
 
+    # What an option of the type record may be a record of.
+    sub record_kinds ($class) { return sort keys %RECORDS }
+
     method _component_path ($name) { return $root->child( $number, 'components', "$name.html.ep" )->to_string }
 
     method page_names { return [ sort keys %files ] }
@@ -276,11 +326,32 @@ class Registry::Theme {
         return $read->{page};
     }
 
+    # source($name) -> the text of a shipped page, as characters, or undef when there is no such page.
+    method source ($name) {
+        my $file = $files{ $name // '' } // return undef;
+        return characters_of( $name, $file->slurp );
+    }
+
     # read_source( $name, $text ) -> ( \@errors, $page ), for a page's text from elsewhere, as characters. The errors are
     # what Registry::PageFormat::Check gives for this version's contract, and $page is undef when there are any.
     method read_source ( $name, $text ) {
         my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
         return read_text( $name, $text, $contract );
+    }
+
+    # records_named($page) -> [ { of, slug, line }, ... ]: the options of the page's components that name a record of the
+    # tenant, in their order. $page is what page and read_source give. This class asks no database whether they are there.
+    sub records_named ( $class, $page ) {
+        my $components = $page->{contract}{components};
+        my @named;
+        for my $component ( $page->{document}->nodes('component') ) {
+            my $takes = $components->{ $component->{name} }{options};
+            for my $option ( @{ $component->{options} } ) {
+                my $of = $takes->{ $option->{name} }{of} // next;
+                push @named, { of => $of, slug => $option->{text}, line => $option->{line} };
+            }
+        }
+        return \@named;
     }
 
     # These two are shared by every caller as well.

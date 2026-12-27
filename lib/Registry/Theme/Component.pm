@@ -6,12 +6,13 @@ use Object::Pad;
 class Registry::Theme::Component {
     use Carp qw(croak);
 
-    # Its name in a page, and a sentence for the editor's list.
+    # Its name in a page, and a sentence that the page editor shows an admin beside the text box: what people see here.
     method name     { croak ref($self) . ' has no name' }
     method describe { croak ref($self) . ' does not describe itself' }
 
-    # Its options, as a contract takes them (docs/architecture/pages.md). One of
-    # the type record also has of, what it is a record of: location or program-type.
+    # Its options, as a contract takes them (docs/architecture/pages.md), each with
+    # describe, a sentence for an admin on what it does. One of the type record also
+    # has of, what it is a record of: location or program-type.
     method options { return {} }
 
     # Who may see it: 'everyone', or an arrayref of roles from
@@ -33,6 +34,7 @@ class Registry::Theme::Component {
     #   number         this block's number among those of its name
     #   count          how many blocks of its name the page has
     #   heading_level  the level its heading has on the page
+    #   has_title      whether the page shows a main heading, an h1, of its own or its layout's
     #   errors         { $field_id => $text }
     #   typed          the refused answers by field, or undef
     # A component with nothing to show, such as one whose option names a record that is

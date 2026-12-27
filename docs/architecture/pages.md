@@ -7,22 +7,28 @@ covers:
   - lib/Registry/Theme
   - lib/Registry/Plugin/Pages.pm
   - lib/Registry/PageHtml.pm
+  - lib/Registry/PageReader.pm
   - lib/Registry/FormNote.pm
   - lib/Registry/DAO/ThemePage.pm
   - lib/Registry/DAO/ThemeSettings.pm
+  - lib/Registry/DAO/WorkflowSteps/PageEditor.pm
+  - templates/page-editor
 ---
 # Pages in Markdown
 
-This is the format in which a tenant's admin will write a page. It cannot run
+This is the format in which a tenant's admin writes a page. It cannot run
 code, so a page cannot use a script to harm Registry or the people who read it.
 
 **Two pages are shown from this format so far:** the storefront, where families
 find a program, and the form where an admin or a staff member adds or changes a
 location.
 
-**You cannot change a page yet.** Registry can keep a tenant's own version of a
-page, but there is no editor to write one in. So everyone still sees the pages that
-come with Registry. The plan for the rest is in the
+**An admin changes a page in the page editor,** which is Pages in the menu. If that
+is you, start with [Editing your pages](../guides/editing-pages.md). It takes you
+through each task. Come here for all that a page can hold.
+
+So far only the platform's admin has the editor, because a save is public at once.
+Tenants get it together with a preview. The plan for that is in the
 [design](../superpowers/specs/2026-12-23-markdown-pages-design.md).
 
 - To write a page, read [Writing a page](#writing-a-page).
@@ -343,7 +349,8 @@ set `location` or `program-type`, the list shows only the programs that fit, and
 visitors are not offered that filter. A filter with only one thing to choose is not
 shown either.
 
-If you delete a location that a list names, the page is shown without that list.
+If a list names a location that has been deleted, the page is shown without that
+list. The admin's home page and the list of pages in the editor say so.
 
 ### Links
 
@@ -414,6 +421,7 @@ Wednesday   3:30 to 5:00
 | Fields in a form | 100 |
 | Choices in one list | 200 |
 | Quotations, lists, links, photos, bold and italics inside each other | 20 |
+| Ready-made parts (platform web components) in a page, forms not counted | 20 |
 | Mistakes listed at one time | 100 |
 
 ### How to fix a mistake
@@ -421,7 +429,7 @@ Wednesday   3:30 to 5:00
 Registry lists every mistake with its line and a message. The message says what
 to do.
 
-Fix what is listed, then check the page again. Some mistakes only come to light
+Fix what is listed, then save again. Some mistakes only come to light
 once others are gone.
 
 Below are the messages you are most likely to see, each with an example of a page
@@ -588,7 +596,8 @@ to a page on the web. Code: `link`.
 
 This photo has no description. Say in the square brackets what it shows. You see
 the same message for an address in place of a name, or for a name such as
-`pottery-wheel.jpg`. Code: `image`.
+`pottery-wheel.jpg`. On a page that cannot hold photos the message is "This page cannot
+hold photos: take this one out." Code: `image`.
 
 **A link or a photo in the description of a photo**
 
@@ -612,7 +621,8 @@ it would be lost. Write `![Children at our kiln](pottery-wheel)`, and put
 ![Children at the pottery wheel](potery-wheel)
 ```
 
-Correct the spelling, or choose another photo. Code: `unknown_photo`.
+Correct the spelling, or choose another photo. On a page that cannot hold photos,
+take it out. Code: `unknown_photo`.
 
 #### In any block
 
@@ -833,7 +843,7 @@ Take out the colon. Code: `component`.
 
 **A name with a space**
 
-> Only its name stands on the opening line of a platform web component: a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
+> Only its name stands on the opening line of a ready-made part (platform web component): a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
 
 <!-- error: component -->
 ````markdown
@@ -846,7 +856,7 @@ Write `program-list`. Code: `component`.
 
 **A name the page does not know**
 
-> This page cannot hold a platform web component called `programs-list`. Did you mean `program-list`?
+> This page cannot hold a ready-made part (platform web component) called `programs-list`. Did you mean `program-list`?
 
 <!-- error: unknown_component -->
 ````markdown
@@ -859,7 +869,7 @@ Correct the name. Code: `unknown_component`.
 
 **An option it does not have**
 
-> The platform web component `example-list` does not have the option `limits`. Did you mean `limit`?
+> The ready-made part (platform web component) `example-list` does not have the option `limits`. Did you mean `limit`?
 
 <!-- error: option -->
 ````markdown
@@ -885,7 +895,7 @@ Write `limit 5`. Code: `option`.
 
 **A platform web component that is missing**
 
-> This page needs the platform web component `program-list`: add a block that starts with ` ``` program-list`.
+> This page needs the ready-made part (platform web component) `program-list`: add a block that starts with ` ``` program-list`.
 
 <!-- error: missing_component -->
 ```markdown
@@ -900,10 +910,11 @@ The page does not work without it. Put it back. Code: `missing_component`.
 
 | The message starts with | What to do | Code |
 |---|---|---|
-| `This page is too long to read` | Shorten it, or make two pages of it | `too_long` |
+| `This page is too long to read` | Shorten it | `too_long` |
 | `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
 | `There are too many photos and links in this paragraph` | Put a blank line between some of them | `too_deep` |
-| `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then check the page again. Your number may differ | `too_many` |
+| `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then save again. Your number may differ | `too_many` |
+| `A page may hold 20 ready-made parts (platform web components)` | Take some out. The line is that of the 21st | `too_many_components` |
 
 ## For developers
 
@@ -959,9 +970,15 @@ and links in one paragraph.
 | `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
+| `no_photos` | Only in what `parse` gives, for some mistakes with a photo: the message for a page whose contract has no photos. `check` puts it in the place of `message` |
 | `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
 | `form` | Only with a `lost` field: the id of its form, if that is known |
 | `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
+
+`Registry::PageFormat::Mistakes->with_quotes( \@errors, $text )` gives copies of
+the errors, each with a `quote`: up to 60 characters of its line, for a reader who
+sees no line numbers. An error on a blank line has none. A quote is what was
+typed, so escape it.
 
 CommonMark loses count of lines in a paragraph or heading, for example after a
 code span that runs over two lines. Then every error and node in that paragraph
@@ -1075,8 +1092,9 @@ This contract, like its `example-list`, is invented. Those in use are in
 **What is not listed is not allowed.** Every part can be left out, and an empty
 contract allows only ordinary Markdown with no photos.
 
-`required` means that the page must have the thing. On a field it does not mean
-that people must answer. That is the author's `required=yes`.
+`required` means that the page must have the thing. On a field it also means that
+people must answer: the page marks it as required, whatever its line says, because
+its step refuses a blank. For any other field that is the author's `required=yes`.
 
 The types of an option:
 
@@ -1086,7 +1104,7 @@ The types of an option:
 | `number` | No more than 15 digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
-| `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. `check` does not look whether the record exists, but [`save`](#saving-a-page) does |
+| `record` | The short name of a record: any text of one line that can be seen, of no more than 200 characters, such as `main-hall` or `st._mary's_hall`. `check` does not look whether the record exists, but [`save_p`](#saving-a-page) does |
 
 A key that a contract does not take makes `check` die, so a misspelling there is
 found at once. So does a name that no page can use:
@@ -1136,6 +1154,7 @@ my $page  = $theme->page('location-management/location-details');    # { name, d
 | `root`, `namespace` | Where this version was found: the folder that holds `1/`, and the name its class starts with. Given to `version`, `newest`, `numbers` and `shipped_page_names` as `root => ..., namespace => ...`, they lead to another theme, which is how the tests use their own. The default is Registry's |
 | `page_names` | The names of this version's pages |
 | `page( $name )` | The page, or undef if there is none of that name |
+| `source( $name )` | The text of the page, as characters, or undef if there is none of that name. The editor opens it, and stores it again when an admin goes back to it |
 | `contract( $name )` | The page's contract, with what the theme adds to it, or undef |
 | `component( $name )` | The platform web component's object, or undef |
 | `component_file( $name )` | The path of its HTML, or undef |
@@ -1168,8 +1187,8 @@ page. [A tenant's own page](#a-tenants-own-page) needs no restart.
 ### A contract in a theme
 
 `Registry::Theme::V1->contracts` returns the contract of each page, by the page's
-name. It holds [what `check` takes](#the-contract), and five keys that only the
-theme and the page handler read:
+name. It holds [what `check` takes](#the-contract), and six keys that `check`
+does not know:
 
 | Key | Holds |
 |---|---|
@@ -1178,6 +1197,7 @@ theme and the page handler read:
 | `description` | A line that the `workflow` layout shows under the heading. Leave it out for none |
 | `frame` | `contained`, which is the default, or `full` for a page as wide as the window, with the background of a landing page. Only the `app` layout can be that wide: `workflow` keeps the page at its own width |
 | `data` | Code that turns what the step prepared into what the page shows |
+| `describe` | What the editor tells an admin about the page. Every contract needs it |
 
 This is the contract of the location form:
 
@@ -1196,17 +1216,53 @@ This is the contract of the location form:
             },
         },
     },
+
+    describe => {
+        page   => 'Adding or changing a location',
+        values => { 'location.heading' => 'The heading: "New Location" or "Edit Location".' },
+        lists  => { time_zones => 'The time zones to choose from.' },
+        fields => {
+            location => {
+                name           => 'What the location is called, such as Main Hall. No two locations can have the same name.',
+                time_zone      => 'The time zone of the location. Its class times are shown in this time zone.',
+                street_address => 'The street and the number of the building.',
+                unit           => 'The part of the building, such as a floor, a suite or a room number.',
+                city           => 'The town or city.',
+                state          => 'The state, province or region.',
+                postal_code    => 'The postal code, which is the ZIP code in the United States.',
+                country        => 'The country. Ask for it if you have locations in more than one.',
+                capacity       => 'How many people there is room for, as a whole number.',
+            },
+        },
+    },
+
+    # What Registry::DAO::WorkflowSteps::LocationDetails prepares. A blank answer of a new location is
+    # none, so that the page's default is shown. The others are what someone typed who comes back.
     data => sub ($step_data) {
-        my @answered = grep { $step_data->{editing} || length $step_data->{$_} }
+        my @answers = grep { $step_data->{editing} || length $step_data->{$_} }
             qw(name time_zone street_address city state postal_code country unit capacity);
         return {
             values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
             lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },
-            fields => { location => { %$step_data{@answered} } },
+            fields => { location => { %$step_data{@answers} } },
         };
     },
 },
 ```
+
+`describe` holds the page's name and up to three kinds of sentences:
+
+| Key | Holds |
+|---|---|
+| `page` | What people call the page. The list of pages and the editor show this name |
+| `values` | `{ $name => $sentence }`, one for each of the contract's `values` |
+| `lists` | `{ $name => $sentence }`, one for each of its `lists` |
+| `fields` | `{ $form => { $field => $sentence } }`, one for each field of each form, also of a field that the shipped page leaves out |
+
+An admin who writes no code reads these sentences beside the text box. So say what
+a thing is, not what type it has. A sentence that is missing or blank stops the
+application from starting. So does one for something that the contract does not
+have.
 
 `data` gets the hash that the step's `prepare_template_data` returned. It gives a
 hash with any of these keys, and any other key is an error:
@@ -1232,7 +1288,8 @@ hash with any of these keys, and any other key is an error:
 
 The theme adds two things to each contract:
 
-- The value `tenant.name`, which every page may use.
+- The value `tenant.name`, which every page may use, and the sentence that
+  describes it.
 - The options of each platform web component, which come from its class. A
   contract says only `components => { 'program-list' => { required => 1 } }`, and
   may not hold `options`.
@@ -1242,7 +1299,7 @@ A field cannot have a name that the workflow controller keeps for itself. See
 
 ### How a page is shown
 
-`Registry::Plugin::Pages` adds the template handler `page`, and two helpers:
+`Registry::Plugin::Pages` adds the template handler `page`, and these helpers:
 
 - `$c->page_for( $name )` returns the page that this request's tenant sees under
   that name, or undef: `{ name, document, contract, theme, revision }`. `theme` is
@@ -1251,6 +1308,13 @@ A field cannot have a name that the workflow controller keeps for itself. See
   that no version ships gets undef without a query, so error pages work without a
   database.
 - `$c->page_answers( $page, $step_data )` returns the answers that its forms hold.
+- `$c->page_state( $name )` returns [what an admin is told of a
+  page](#what-an-admin-is-told). `$c->pages_needing_attention` returns the pages
+  that have a problem, and `$c->own_pages_told( $pages, $when )` says in words
+  what visitors get of the tenant's own pages: `now`, once a button is `pressed`, or
+  `also`, besides the page that is saved.
+- `$c->mistake_told( $message )` returns the message of a mistake as escaped HTML, with
+  what stands between its backticks as code.
 
 Controllers call `render( template => $name )` as before.
 `Registry::Controller::render` asks `page_for` first. If there is a page, the
@@ -1319,9 +1383,6 @@ it is for an `.ep` page.
 
 ### A tenant's own page
 
-This part is for whoever builds the editor. The storage works and is tested, but
-nothing in Registry saves a page yet.
-
 **Where it is.** Two tables hold it, and every tenant has both in its own schema.
 The platform is a tenant too, with the schema `registry`.
 
@@ -1364,7 +1425,7 @@ install of its own and take along what it made and chose. See
 In three cases it is another page:
 
 - The newest revision has errors, because its contract changed or it was not
-  stored with `save`. The shipped page is shown, not an older revision. The log has
+  stored with `save_p`. The shipped page is shown, not an older revision. The log has
   one line about it for each revision and process.
 - `version` has no page of this name, though another version has. Then neither a
   shipped page nor the tenant's own is shown, but the `.ep` file of that name.
@@ -1373,7 +1434,35 @@ In three cases it is another page:
 
 **When it is seen:** at the next request, in every process. Each request asks for
 the newest revision. Its text is read and checked once per process, and the result
-is kept. Each process keeps the last 500 it read, of all tenants together.
+is kept. Each process keeps pages whose texts have 500,000 characters in all, of all
+tenants together. The oldest goes first.
+
+#### What an admin is told
+
+`$c->page_state( $name )` returns `{ state, errors, visitors_see, is_original,
+nobody_registers }`. The list of pages says it in words:
+
+| `state` | When | The list says |
+|---|---|---|
+| `shipped` | The tenant has no revision of the page, or the newest has the text of the shipped page | "Not changed", or, with a revision, "Back to the original page" |
+| `own` | Visitors see the tenant's page | "Changed by", with a name and a time |
+| `kept` | The tenant has its own page, but `is_own` is false | "You have your own version. Visitors see the original" |
+| `attention` | `is_own` is true, and the newest revision has a mistake or names a record that is gone | "Has a problem", the first error, and `visitors_see` |
+
+Only `attention` fills in the other keys:
+
+- `errors` has all the errors, each with the `quote` of its line.
+- `visitors_see` is "Visitors see the original page" or "Visitors see this page
+  without that part". `is_original` is true for the first.
+- `nobody_registers` is true when each `program-list` on the page names a record that
+  is gone. The list then says "Nobody can register on this page." too.
+
+The admin's home lists the pages in this state. A page whose workflow the tenant may
+not run now is marked "Nobody can open this page now, because your plan does not include it."
+
+`Registry::DAO::ThemePage->missing_records( $db, $page )` finds the records that are
+gone. `page_state` asks it each time, because a page that was right yesterday may name
+what is gone today.
 
 #### Saving a page
 
@@ -1383,64 +1472,169 @@ use Registry::DAO::ThemeSettings;
 
 # $db is a connection to the tenant's schema: $dao->connect_schema($slug)->db
 my $settings = Registry::DAO::ThemeSettings->of($db);
-my $saved    = Registry::DAO::ThemePage->save( $db, {
-    page         => 'tenant-storefront/program-listing',
+my $newest   = Registry::DAO::ThemePage->current( $db, $name, $settings->version );    # when the page is opened
+
+Registry::DAO::ThemePage->save_p( $db, {
+    page         => $name,                             # tenant-storefront/program-listing
     source       => $text,
     base_version => $settings->version,
     saved_by     => $user_id,
+    opened       => $newest ? $newest->id : undef,
+    make_own     => 1,
+} )->then( sub ($result) {
+    if    ( $result->{errors} ) { ... }                # nothing was stored
+    elsif ( $result->{newer} )  { ... }                # somebody else saved, and nothing was stored
+    else                        { $result->{page} }    # the newest revision now
 } );
-
-if ( $saved->{errors} ) { ... }                    # nothing was stored
-else                    { $saved->{page}->id }     # the new revision
 ```
 
-| Method of `Registry::DAO::ThemePage` | Returns |
+It gives a promise, because [the text is read in another
+process](#reading-a-text-from-a-browser). The promise has one of four answers:
+
+| Answer | Meaning |
 |---|---|
-| `save( $db, \%page )` | `{ errors => [ ... ] }`, or `{ page => $revision }` once it is stored. It needs all four keys and takes no other |
+| `{ errors => [ ... ] }` | The page has mistakes, or cannot be saved now. Nothing was stored |
+| `{ newer => $revision }` | Somebody saved this revision after the page was opened. Nothing was stored |
+| `{ page => $revision }` | It is stored. If the newest revision had the same text already, this is that one |
+| `{ page => undef }` | The text is that of the shipped page, and there is no revision. Nothing had to be stored |
+
+| Key | Holds |
+|---|---|
+| `source` | The text, as characters and not bytes. It is stored with `\n` as its only line end |
+| `base_version` | The tenant's `version`. A page saved with another one is stored and not shown |
+| `opened` | The id of the newest revision there was when the page was opened, or undef if there was none. This is how a save by somebody else is noticed, so the key is needed even when it is undef |
+| `make_own` | True to show the tenant's own pages from now on. It can be left out |
+
+**What it does, in order:**
+
+1. It checks the call, whether the page exists, its length and its characters.
+2. It reads the text in another process, within a limit.
+3. It looks for the records that the page names.
+4. It opens a transaction and takes the tenant's lock.
+5. If the newest revision, or without one the shipped page, has the same text, it
+   stores nothing. So Save pressed twice is no mistake.
+6. It compares the newest revision with `opened`.
+7. It counts the saves of the last hour.
+8. It stores the revision and, with `make_own`, sets `is_own`.
+
+**The lock** is one for each tenant, so two saves cannot both pass step 6 or 7. A save
+waits for it 5 seconds at most, because the server waits with it.
+
+**The limit** is 60 saves an hour, for all pages of the tenant together. A text that
+the page had before, or the shipped one, can be saved until there are 120, so that an
+admin can still go back.
+
+**The promise is rejected,** and nothing is stored, when:
+
+- the call is wrong: a key is missing or unknown, `saved_by` is not a uuid, `opened`
+  is not a revision of this page, there is no version `base_version`, or `$db` has a
+  transaction open
+- the process that reads the text dies
+- the lock is not free in time, or the database fails
+
+`$db` can do only one save at a time.
+
+| Other methods of `Registry::DAO::ThemePage` | Return |
+|---|---|
 | `current( $db, $name, $base_version )` | The newest revision made from that version, or undef |
-| `revisions( $db, $name )` | An arrayref of all revisions, newest first, whatever version they were made from |
+| `revision( $db, $name, $id )` | The revision of this page with this id, or undef, also for an id that is no uuid |
+| `revisions( $db, $name, $most )` | An arrayref of the `$most` newest revisions, newest first, whatever version they were made from. Without `$most`, all |
+| `saves( $db, $name, $most, $original )` | The same without the texts, for a list: `{ id, saved_by, saved_at, is_original, number }`. `is_original` says whether its text is `$original`, and `number` counts all versions of the page from the oldest, which is 1 |
+| `number_of( $db, $revision )` | That number of one revision |
+| `missing_records( $db, $page )` | An arrayref of errors, one for each option that names a record the tenant does not have, with the line of the option. `$page` is what `read_source` or `page_for` gives |
+| `records( $db, $kind )` | The tenant's records of this kind, `location` or `program-type`, by name |
 
 A revision is an object with a method for each column of `theme_pages`.
 
-`source` is a string of characters, not bytes. `base_version` is the tenant's
-`version`: a page saved with another one is stored and not shown.
-
-**To restore a page,** save its old source again:
+**To restore a page,** save its old text again. This adds a revision, and the history
+stays:
 
 ```perl
-my $old = Registry::DAO::ThemePage->revisions( $db, $name )->[-1];    # the first one
-Registry::DAO::ThemePage->save( $db, {
+my $old = Registry::DAO::ThemePage->revision( $db, $name, $id );
+Registry::DAO::ThemePage->save_p( $db, {
     page         => $name,
-    source       => $old->source,
+    source       => $old->source,                      # $theme->source($name) for the shipped page
     base_version => $settings->version,
     saved_by     => $user_id,
+    opened       => $newest->id,
 } );
 ```
 
-**The errors** are [as `check` returns them](#an-error), and three more:
+**The errors** are [as `check` returns them](#an-error), and six more. The last three
+are about the whole page and have no `line`:
 
 | Code | Cause |
 |---|---|
 | `unknown_page` | `base_version` has no page of that name |
 | `unreadable` | The source holds a character that PostgreSQL does not store as text, such as a zero byte |
-| `unknown_record` | An option names a location or a program type that the tenant does not have. This is looked for only when the page has no other mistake |
+| `unknown_record` | An option names a location or a program type that the tenant does not have. The message gives the short name to type: that of the record with this name, the nearest one, or some of those there are. This is looked for only when the page has no other mistake |
+| `too_slow` | The text takes too long to read |
+| `busy` | Too many texts are waiting to be read |
+| `too_many_saves` | The tenant saved too often in the last hour. The message says in how many minutes it can try again |
 
-**`save` dies** when it is called wrongly: a key is missing, is a reference or is
-one it does not know; there is no version `base_version`; or a page without
-mistakes has a `saved_by` that is not a uuid.
+**What `save_p` does not do:** it does not ask who is saving. Whoever calls it checks
+that first.
 
-**What `save` does not do:**
+**Only the step of the page editor may call it,**
+`Registry::DAO::WorkflowSteps::PageEditor`. It asks again whether the person is an
+admin of the tenant. `t/security/theme-page-is-text.t` fails when any other file in
+`lib`, `templates` or `themes` does.
 
-- It does not ask who is saving. Whoever calls it checks that first.
-- It does not set `is_own`, so a saved page may not be shown yet.
-- It does not notice that someone else saved since the page was opened. Both
-  revisions are kept and the last one is shown. The design wants such a save
-  refused, so the editor has to do that.
+### Reading a text from a browser
 
-**Nothing that a browser can reach may call `save`** until reading a page has a time
-limit. `t/security/theme-page-is-text.t` fails when code in `lib`, `templates` or
-`themes` does. The editor changes that test in the same pull request that brings the
-limit.
+A text can be written so that reading it takes minutes. One server process answers all
+tenants, so it must not wait. `Registry::PageReader` reads the text in a process of
+its own, which can be stopped.
+
+**Read a text from a browser there before you read it anywhere else.** After that you
+may read it in the server too, as `save_p` does.
+
+```perl
+Registry::PageReader->read_p(
+    [ { version => 1, name => 'tenant-storefront/program-listing', source => $text } ],
+    { tenant => $slug },
+)->then( sub ($answers) { $answers->[0]{errors} } );    # as read_source gives them; [] for a right page
+```
+
+- **It can read several texts in one call.** The answers come in the same order. Each
+  text gets its own process.
+- **The limits** for each text are 0.5 seconds of processor time and 5 seconds by the
+  clock.
+- **The line.** Two calls are read at a time, and one of each tenant. Behind them
+  3 calls of one tenant can wait, and 20 in all.
+- **Two errors are its own:** `too_slow` for a text that reached a limit, and `busy`
+  for every text of a call that finds the line full.
+- **The promise is rejected** when the call is wrong, when no process can start, and
+  when one dies of anything but a limit. The reason never holds any of the text.
+
+A browser sends `\r\n` at the end of a line, and pages are stored with `\n`.
+`Registry::PageReader->with_lf($text)` changes that. `read_p` and `save_p` do it
+themselves. Call it wherever else you count, compare or cut a text from a browser.
+
+### What the editor says a page may use
+
+`Registry::Theme::Help->of( $theme, $name, $records )` returns what stands beside the
+text box: `{ values, lists, fields, components }`. Each is a list of
+`{ name, describe, example, required }`.
+
+| Of | `describe` comes from | `example` is |
+|---|---|---|
+| A value | The contract's `describe` | The value in its brackets |
+| A list | The contract's `describe` | A `select` with this list: the shipped page's line, if it has one |
+| A field | The contract's `describe` | The shipped page's line. If the page leaves the field out, a `text-input` |
+| A platform web component | `describe` of its class | Its block with only the options it must have, because any other may leave it with nothing to show |
+
+A value has a `note` too, which says where it can stand. A field has the id of its
+`form`. A platform web component has `options`: the same four keys for each, with a line
+to add to the block as the `example`.
+
+`$records` is what the tenant has, `{ location => [ { name, slug }, ... ],
+'program-type' => [ ... ] }`, in the order to offer it. An option that names a record
+takes its example from there. Its example is undef when the tenant has no record to
+name. One that names a location has a `note` when the page can name others too.
+
+`Registry::Theme::Help->typed($slug)` returns a short name as it must be typed in a
+page, or undef if no page can name it.
 
 ### A refused form
 
@@ -1549,7 +1743,7 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
     method name     { return 'staff-note' }
     method describe { return 'A note that only staff and admins see.' }
     method roles    { return [ 'staff', 'admin' ] }
-    method options  { return { says => { required => 1 } } }
+    method options  { return { says => { required => 1, describe => 'What the note says.' } } }
 
     method data ( $db, $options, $request ) { return { reader => $request->{person}{name} } }
 }
@@ -1575,9 +1769,9 @@ with the code.
 | Method | Returns |
 |---|---|
 | `name` | Its name in a page. The HTML is in an element of that name |
-| `describe` | A sentence for the list in the editor to come |
+| `describe` | A sentence that the editor shows beside the text box. An admin reads it, so say what people see, not how it works |
 | `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. There is no default: a class without it is refused |
-| `options` | Its options, [as a contract holds them](#the-contract). One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
+| `options` | Its options, [as a contract holds them](#the-contract). Each needs `describe`, a sentence for an admin on what it does. One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
@@ -1602,6 +1796,7 @@ in. An option that the page leaves out is not there.
 | `number` | Which block of this name it is on the page: 1 for the first |
 | `count` | How many blocks of this name the page has |
 | `heading_level` | The level for its heading, one below the heading before it |
+| `has_title` | Whether the page shows a main heading: a `#` heading of its own, or the one its layout prints. A page has one `h1`, so a component may only write one when this is false |
 | `errors` | `{ $field => $text }` for a refused form. Empty when nothing was refused |
 | `typed` | `{ $field => $answer }` for a refused form. Undef when nothing was refused |
 
@@ -1707,14 +1902,38 @@ To convert an old one:
    - An inline style becomes a class in `public/css/app.css`.
    - A link or a form that led to the page by a fixed address uses `path`. The same
      page can have several addresses: the storefront is at `/` too.
+
+   A link in the Markdown cannot call `url_for`. Write the path itself: where the old
+   page had `url_for('workflow_start', …)`, that is `/<workflow>`.
 7. **Write its contract** in `lib/Registry/Theme/V1.pm`. A page without a
    contract, or a contract without a page, stops the application from starting. If
    the old page had an element with the class `landing-page` around it, leave that
-   out and set `frame => 'full'`, which writes it.
+   out and set `frame => 'full'`, which writes it. `title` is the old page's `% title`.
+   A page with no form, no list and no values needs only `title`, `layout` and
+   `describe => { page => '…' }`.
+
+   Write `describe` too: the name that people have for the page, and a sentence for
+   each value, list and field. An admin who writes no code reads them, so say what a
+   thing is and not what type it has:
+
+   ```perl
+   describe => {
+       page   => 'Adding or changing a location',
+       values => { 'location.heading' => 'The heading: "New Location" or "Edit Location".' },
+       lists  => { time_zones => 'The time zones to choose from.' },
+       fields => { location => { capacity => 'How many people there is room for, as a whole number.' } },
+   },
+   ```
+
+   This is shortened: a sentence that is missing stops the application from starting.
+   `t/unit/theme-help.t` finds an example that the editor would show and that cannot be
+   used. It also lists the names that people have for the pages: add yours there.
 8. **Delete the `.ep` file.**
 9. **Change the lists and the themes of tests.**
    - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
      by one. In `t/unit/no-utility-classes.t`, take the file out of `@MOVED`.
+   - `t/controller/page-editor-list.t` compares the editor's list with the pages there
+     are: add yours.
    - Some tests run the application with a theme of their own: the one in
      `t/fixtures/themes`, or one that `Test::Registry::MadeTheme` makes. That theme
      does not have your page, and the `.ep` file is gone, so a journey that reaches
@@ -1725,7 +1944,8 @@ To convert an old one:
     form with no note, and people who may not see the page. Then run `t/unit`,
     `t/security` and the tests from step 3.
 11. **Compare it with the pictures,** and list every change that a person can see
-    in the pull request.
+    in the pull request. From now on the page is in the editor's list. Open it there
+    and read what it says the page may use, as an admin would.
 
 ### How blocks are read
 
@@ -1829,10 +2049,6 @@ our additions.
 - **The text of a button cannot hold quotation marks.** Markdown takes the
   backslashes out of a block's opening line before we see it, so `\"` arrives as
   `"`. JSON has no such limit.
-- **Put a time limit on reading a page.** No page we found takes more than two
-  seconds to read, but a search cannot prove that there is none. The limit must come
-  before a browser can save a page. A page is not read each time it is shown, but
-  once when it is saved and then once per process for each revision.
 - **The step still checks every answer.** `required`, `min` and the other rules
   in a page help the person who fills it in. They protect nothing.
 
@@ -1849,14 +2065,28 @@ every example in this document and checks it.
 | `t/controller/pages.t` | Pages, refused forms and platform web components in the real application, with the theme in `t/fixtures/themes` |
 | `t/unit/page-list.t` | Which pages are converted, and which are not |
 | `t/controller/platform-components.t` | `family-home` and `program-list` in the real application |
+| `t/unit/theme-help.t` | What the editor says a page may use, and that every example can be used |
+| `t/unit/page-reader.t` | Reading a text in a process of its own: the limits and the line |
+| `t/unit/editing-guide.t` | [The guide for admins](../guides/editing-pages.md): its examples, its words and its limits |
 | `t/dao/theme-page.t`, `t/dao/theme-settings.t` | Saving a tenant's own page, and its settings |
+| `t/dao/theme-page-records.t` | The locations and program types that a page names, and what is said of one that is not there |
 | `t/database/theme-pages.t` | The two tables in every tenant's schema |
 | `t/controller/own-pages.t` | Which page a tenant is shown |
+| `t/controller/kept-pages.t` | How many pages a process keeps once they are read |
+| `t/controller/page-editor-entry.t` | Who may open the editor, and that no link changes anything |
+| `t/controller/page-editor-list.t` | The list of pages, the state of each, and what the admin's home says |
+| `t/controller/page-editor.t` | Editing and saving |
+| `t/controller/page-editor-history.t` | The history, and every way back |
+| `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
+| `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
+| `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
+| `t/playwright/page-styles.spec.js` | How a page's words look on a phone and in a wide window |
 | `t/playwright/back-to-a-filtered-page.spec.js` | Going Back to a filtered page shows the whole page |
 | `t/controller/own-storefront.t`, `t/playwright/own-storefront.spec.js` | A tenant's own storefront with two program lists |
 | `t/controller/theme-moves.t` | A tenant's own pages, moved to another install |
-| `t/security/theme-page-is-text.t` | That a stored page is only ever text, and that nothing on the web saves one |
+| `t/security/theme-page-is-text.t` | That a stored page is only ever text, and that only the editor saves one |
+| `t/security/page-editor-shows-text.t` | That the editor shows what was typed as text |
 
 To add an example, put it in a fenced block marked `markdown`. A block of Perl
 is marked `perl` and is not tested. Any other mark makes the test fail.

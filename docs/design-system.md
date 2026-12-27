@@ -698,6 +698,7 @@ The Registry design system is consolidated into two CSS files:
 #### `/public/css/app.css`
 - Layout containers (`.container`, `.container-sm`, `.container-md`, `.container-lg`)
 - Landing page components (`.landing-page`, `.landing-hero`, `.landing-features`, `.landing-feature-card`)
+- What an admin writes in any other page (`.page-content`), and its heading (`.page-heading`)
 - Less space around a landing page's section (`.landing-features.is-compact`) and above its button (`.landing-cta-container.is-close`)
 - The lists that filter programs (`.program-filters`, `.program-filters-label`)
 - The elements of platform web components that hold sections (`family-home`, `program-list`), shown as blocks

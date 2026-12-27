@@ -24,8 +24,9 @@ my sub warnings_of ($code) {
     return \@warnings;
 }
 
-my $PLAIN     = q[{ title => 'Made', layout => 'app' }];
-my %ONE_PAGE  = ( contracts => "{ 'made/page' => $PLAIN }" );
+# A contract with nothing left out, so that a fault below is the only one. bare keeps MadeTheme from filling it in.
+my $PLAIN     = q[{ title => 'Made', layout => 'app', describe => { page => 'Made page' } }];
+my %ONE_PAGE  = ( bare => 1, contracts => "{ 'made/page' => $PLAIN }" );
 my %PAGE_FILE = ( 'pages/made/page.md' => "# Made\n" );
 
 subtest 'a page is found by its name' => sub {
@@ -41,10 +42,11 @@ subtest 'a page is found by its name' => sub {
 
     my $plain = $theme->contract('probe/plain');
     is_deeply [ sort @{ $plain->{values} } ], [ 'probe.greeting', 'tenant.name' ], 'the theme adds the name of the tenant';
+    is $plain->{describe}{values}{'tenant.name'}, 'The name of your business.', 'with a sentence of its own';
     is $plain->{frame}, 'contained', 'a frame that is not given is contained';
     is ref $plain->{data}, 'CODE', 'the contract keeps what the theme alone reads';
     my $full = $theme->contract('probe/full');
-    is_deeply $full->{components}{'probe-note'}, { required => 1, options => { says => { required => 1 } } },
+    is_deeply $full->{components}{'probe-note'}, { required => 1, options => { says => { required => 1, describe => 'What the note says.' } } },
         'a component has the options of its class';
 
     is $theme->component('probe-note')->name, 'probe-note', 'a component is found by its name';
@@ -68,6 +70,7 @@ subtest 'what a theme adds to a contract' => sub {
             'pages/made/other.md' => "``` made-place\nwhere main-hall\n```\n",
             map { ( "components/made-$_.html.ep" => '' ) } qw(place note),
         },
+        bare       => 1,
         contracts  => qq[{ 'made/page' => $PLAIN, 'made/other' => { %{ $PLAIN }, components => { 'made-place' => { required => 1 } } } }],
         components => q{qw(MadeForTest::Added::Place MadeForTest::Added::Note)},
         general    => q{('made-place')},
@@ -75,7 +78,7 @@ subtest 'what a theme adds to a contract' => sub {
             . component_class('MadeForTest::Added::Note'),
     );
     my $theme = Registry::Theme->version( 1, %where );
-    my %options = ( options => { where => { type => 'record', of => 'location' } } );
+    my %options = ( options => { where => { type => 'record', of => 'location', describe => 'What where is.' } } );
     is_deeply $theme->contract('made/page')->{components},  { 'made-place' => \%options }, 'every page may use a general component, and no other';
     is_deeply $theme->contract('made/other')->{components}, { 'made-place' => { required => 1, %options } }, 'one that a page must have stays required';
     ok $theme->page('made/other'), 'a page with an option that is a record is read';
@@ -84,6 +87,7 @@ subtest 'what a theme adds to a contract' => sub {
 subtest 'a page with a mistake' => sub {
     my %where = make_theme(
         { %PAGE_FILE, 'pages/made/bad.md' => "# Bad\n\nHello {{tenant.nmae}}\n\n{{nobody}}\n" },
+        bare      => 1,
         contracts => "{ 'made/page' => $PLAIN, 'made/bad' => $PLAIN }",
     );
     my $theme = Registry::Theme->version( 1, %where );
@@ -164,7 +168,11 @@ my sub with_component (%methods) {
     my $class = 'MadeForTest::Faulty::Note' . ++$NOTE_CLASS;
     return ( components => "('$class')", besides => component_class( $class, %methods ) );
 }
-my sub contract_with ($more) { return ( contracts => "{ 'made/page' => { title => 'Made', layout => 'app', $more } }" ) }
+my sub contract_with ($more) { return ( contracts => "{ 'made/page' => { title => 'Made', layout => 'app', describe => { page => 'Made page' }, $more } }" ) }
+
+# A contract that holds $more, with a name for people and these sentences.
+my sub describing ( $more, $sentences = '' ) { return contract_with("$more, describe => { page => 'Made page', $sentences }") }
+my $FORM_OF_WORD = q[forms => { made => { fields => { word => {} } } }];
 
 subtest 'what a theme may not hold' => sub {
     my @faults = (
@@ -179,15 +187,37 @@ subtest 'what a theme may not hold' => sub {
         [ 'a page too deep', qr/made\/too\/deep\.md/, { %PAGE_FILE, 'pages/made/too/deep.md' => '' }, %ONE_PAGE ],
         [ 'contracts that are no hash', qr/contracts/, {}, contracts => '[]' ],
         [ 'a contract that is no hash', qr/made\/page\b.*hash/, \%PAGE_FILE, contracts => q[{ 'made/page' => 'app' }] ],
-        [ 'no title', qr/made\/page\b.*title/, \%PAGE_FILE, contracts => q[{ 'made/page' => { layout => 'app' } }] ],
+        [ 'no title', qr/made\/page\b.*title/, \%PAGE_FILE, contracts => q[{ 'made/page' => { layout => 'app', describe => { page => 'Made page' } } }] ],
         [ 'a blank title', qr/made\/page\b.*title/, \%PAGE_FILE, contract_with(q{title => ' '}) ],
-        [ 'no layout', qr/made\/page\b.*layout/, \%PAGE_FILE, contracts => q[{ 'made/page' => { title => 'Made' } }] ],
+        [ 'no layout', qr/made\/page\b.*layout/, \%PAGE_FILE, contracts => q[{ 'made/page' => { title => 'Made', describe => { page => 'Made page' } } }] ],
         [ 'an unknown layout', qr/made\/page\b.*layout.*wrokflow/, \%PAGE_FILE, contract_with(q{layout => 'wrokflow'}) ],
         [ 'an unknown frame', qr/made\/page\b.*frame.*wide/, \%PAGE_FILE, contract_with(q{frame => 'wide'}) ],
         [ 'a description that is no text', qr/made\/page\b.*description/, \%PAGE_FILE, contract_with(q{description => []}) ],
         [ 'a data that is not code', qr/made\/page\b.*data/, \%PAGE_FILE, contract_with(q{data => {}}) ],
         [ 'an unknown key', qr/made\/page\b.*descripton/, \%PAGE_FILE, contract_with(q{descripton => 'x'}) ],
         [ 'an unknown key further in', qr/made\/page\b.*feilds/, \%PAGE_FILE, contract_with(q[forms => { a => { feilds => {} } }]) ],
+        [ 'no describe', qr/made\/page\b.*describe\b.*\bpage\b/, \%PAGE_FILE, contracts => q[{ 'made/page' => { title => 'Made', layout => 'app' } }] ],
+        [ 'a describe that is no hash', qr/made\/page\b.*describe\b.*hash/, \%PAGE_FILE, contract_with(q{describe => 'Made page'}) ],
+        [ 'an unknown key in describe', qr/made\/page\b.*describe\b.*feilds/, \%PAGE_FILE, contract_with(q[describe => { page => 'Made page', feilds => {} }]) ],
+        [ 'no name for people', qr/made\/page\b.*describe\b.*\bpage\b/, \%PAGE_FILE, contract_with(q[describe => {}]) ],
+        [ 'a blank name for people', qr/made\/page\b.*describe\b.*\bpage\b/, \%PAGE_FILE, contract_with(q[describe => { page => ' ' }]) ],
+        [ 'a name for people that is no text', qr/made\/page\b.*describe\b.*\bpage\b/, \%PAGE_FILE, contract_with(q[describe => { page => ['Made page'] }]) ],
+        [ 'sentences that are no hash', qr/made\/page\b.*describe\b.*values.*hash/, \%PAGE_FILE, describing( q{values => ['made.word']}, q{values => ['A word.']} ) ],
+        [ 'a value without a sentence', qr/made\/page\b.*no sentence.*value made\.word/, \%PAGE_FILE, describing(q{values => ['made.word']}) ],
+        [ 'a list without a sentence', qr/made\/page\b.*no sentence.*list made_list/, \%PAGE_FILE, describing(q{lists => ['made_list']}) ],
+        [ 'a field without a sentence', qr/made\/page\b.*no sentence.*field word of the form made/, \%PAGE_FILE,
+            describing( $FORM_OF_WORD, q[fields => { made => {} }] ) ],
+        [ 'a form without its sentences', qr/made\/page\b.*no sentence.*field word of the form made/, \%PAGE_FILE, describing($FORM_OF_WORD) ],
+        [ 'a blank sentence', qr/made\/page\b.*no sentence.*value made\.word/, \%PAGE_FILE, describing( q{values => ['made.word']}, q[values => { 'made.word' => ' ' }] ) ],
+        [ 'a sentence that is no text', qr/made\/page\b.*no sentence.*list made_list/, \%PAGE_FILE,
+            describing( q{lists => ['made_list']}, q[lists => { made_list => ['Words.'] }] ) ],
+        [ 'a sentence for a value it lacks', qr/made\/page\b.*value made\.wrod\b.*lacks/, \%PAGE_FILE,
+            describing( q{values => ['made.word']}, q[values => { 'made.word' => 'A word.', 'made.wrod' => 'A word.' }] ) ],
+        [ 'a sentence for a list it lacks', qr/made\/page\b.*list made_lsit\b.*lacks/, \%PAGE_FILE, describing( '', q[lists => { made_lsit => 'Words.' }] ) ],
+        [ 'a sentence for a field it lacks', qr/made\/page\b.*field wrod of the form made\b.*lacks/, \%PAGE_FILE,
+            describing( $FORM_OF_WORD, q[fields => { made => { word => 'A word.', wrod => 'A word.' } }] ) ],
+        [ 'sentences for a form it lacks', qr/made\/page\b.*form mdae\b.*lacks/, \%PAGE_FILE,
+            describing( $FORM_OF_WORD, q[fields => { made => { word => 'A word.' }, mdae => {} }] ) ],
         [ 'a component the theme does not have', qr/made\/page\b.*made-nte/, { %PAGE_FILE, $NOTE => '' },
             contract_with(q[components => { 'made-nte' => {} }]), with_component() ],
         [ 'options written in a contract', qr/made\/page\b.*made-note.*options/, { %PAGE_FILE, $NOTE => '' },
@@ -205,16 +235,21 @@ subtest 'what a theme may not hold' => sub {
         [ 'a record of nothing', qr/made-note.*option a\b.*\bof\b/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'record' } }] ) ],
         [ 'a record of an unknown kind', qr/made-note.*option a\b.*planet/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'record', of => 'planet' } }] ) ],
         [ 'an of on another type', qr/made-note.*option a\b.*\bof\b/, { $NOTE => '' }, with_component( options => q[{ a => { type => 'number', of => 'location' } }] ) ],
+        [ 'an option without a sentence', qr/made-note.*no sentence.*option b\b/, { $NOTE => '' },
+            with_component( bare => 1, options => q[{ a => { describe => 'A word.' }, b => {} }] ) ],
+        [ 'an option that is undef', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => undef }] ) ],
+        [ 'an option with a blank sentence', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => { describe => ' ' } }] ) ],
+        [ 'an option whose sentence is no text', qr/made-note.*no sentence.*option a\b/, { $NOTE => '' }, with_component( bare => 1, options => q[{ a => { describe => ['A word.'] } }] ) ],
         [ 'a component without its file', qr/made-note.*file/, {}, with_component() ],
         [ 'a script elsewhere', qr/made-note.*https:\/\/example\.com/, { $NOTE => '' }, with_component( script => q{'https://example.com/js/x.js'} ) ],
         [ 'a script that climbs out', qr/made-note.*theme\.css/, { $NOTE => '' }, with_component( script => q{'/js/../css/theme.css'} ) ],
         [ 'a script that is not there', qr/made-note.*nav-shete/, { $NOTE => '' }, with_component( script => q{'/js/components/nav-shete.js'} ) ],
         [ 'a script that is a folder', qr/made-note.*\/js\/components/, { $NOTE => '' }, with_component( script => q{'/js/components'} ) ],
     );
-    is scalar @faults, 39, 'every fault is tried';
+    is scalar @faults, 60, 'every fault is tried';
     for my $fault (@faults) {
         my ( $what, $message, $files, @has ) = @$fault;
-        my %where = make_theme( $files, @has );
+        my %where = make_theme( $files, bare => 1, @has );
         my $death;
         my $warnings = warnings_of( sub { $death = death_of( sub { Registry::Theme->version( 1, %where ) } ) } );
         like $death, $message, $what;
@@ -222,7 +257,7 @@ subtest 'what a theme may not hold' => sub {
         is_deeply $warnings, [], 'and nothing is warned of';
     }
 
-    my %good = make_theme( { %PAGE_FILE, $NOTE => '', 'pages/made/.page.md.swp' => 'x' },
+    my %good = make_theme( { %PAGE_FILE, $NOTE => '', 'pages/made/.page.md.swp' => 'x' }, bare => 1,
         contract_with(q[components => { 'made-note' => {} }, data => sub { {} }, frame => 'full', description => 'A page.']),
         with_component( script => q{'/js/components/nav-sheet.js'}, options => q[{ a => { type => 'record', of => 'program-type' }, b => undef }] ) );
     is death_of( sub { Registry::Theme->version( 1, %good ) } ), '', 'a theme with none of these is loaded, with an editor\'s hidden file in it';
@@ -297,7 +332,8 @@ subtest 'two versions do not mix' => sub {
         for my $number ( 1, 2 ) {
             my $label = "$namespace $number";
             my $class = "${namespace}::V${number}::Note";
-            write_version( $namespace, $number, components => "('$class')", contracts => "{ 'made/page' => { title => '$label', layout => 'app' } }",
+            write_version( $namespace, $number, components => "('$class')", bare => 1,
+                contracts => "{ 'made/page' => { title => '$label', layout => 'app', describe => { page => '$label' } } }",
                 besides => component_class( $class, describe => "'$label'" ) );
             write_file( $root->child( $number, 'pages/made/page.md' ), "$label\n" );
             write_file( $root->child( $number, $NOTE ),                $label );
@@ -337,7 +373,7 @@ subtest 'a page with accents' => sub {
         latin   => "# Caf\xe9\n",
         wide    => encode( 'UTF-16LE', "# Cafe\n" ),
     );
-    my %where = make_theme( { map { ( "pages/made/$_.md" => $bytes{$_} ) } keys %bytes }, contracts => "{ map { ( \"made/\$_\" => $PLAIN ) } qw(@{[ sort keys %bytes ]}) }" );
+    my %where = make_theme( { map { ( "pages/made/$_.md" => $bytes{$_} ) } keys %bytes }, bare => 1, contracts => "{ map { ( \"made/\$_\" => $PLAIN ) } qw(@{[ sort keys %bytes ]}) }" );
     my $theme = Registry::Theme->version( 1, %where );
 
     my $document = $theme->page('made/utf8')->{document};

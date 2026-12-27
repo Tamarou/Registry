@@ -27,6 +27,11 @@ my @OWN = (
         platform-fee-refund-exception/find-payment platform-revenue/index platform-runbook/index
         platform-settings/index platform-tenants/index platform-usage/index
     ) ],
+    [ 'The page editor: a bad edit must not lock an admin out' => qw(
+        page-editor/_attention page-editor/_closed page-editor/_edit page-editor/_list page-editor/pages
+        page-editor/ended
+        page-editor/_errors page-editor/_history page-editor/_make_own
+    ) ],
     [ 'The terms people agreed to: the text is tied to a version' => qw(
         terms
     ) ],

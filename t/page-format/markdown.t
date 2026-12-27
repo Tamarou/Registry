@@ -473,6 +473,8 @@ subtest 'a definition that is used and gives no address' => sub {
             code    => 'link',
             message => 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
                 . ' Write it as a: /vase.png to show it, with a blank line between such lines, or write the name of one of your photos in small letters, digits and single hyphens.',
+            no_photos => 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
+                . ' Write it as a: /vase.png to show it, with a blank line between such lines, or take this line and the photo out.',
         } ],
         'one that only photos use has to be the name of a photo';
     is_deeply errors("[Kids]: \$1\n[Kids]: \$2\n\n[Kids]"), [ '1 link', '2 link' ], 'both of a name are wrong when the first is';
@@ -597,6 +599,7 @@ subtest 'limits' => sub {
         is_deeply errors( $letter x 102_400 ), [], 'a page of 102,400 characters is read';
         my $page = parse( $letter x 102_401 );
         is_deeply [ map { "$_->{line} $_->{code}" } @{ $page->errors } ], ['1 too_long'], 'one more is one error';
+        is $page->errors->[0]{message}, 'This page is too long to read: shorten it to 102,400 characters or fewer.', '... that an admin can put right';
         is_deeply $page->tree, $empty, '... and nothing is read';
     }
     is_deeply errors( "<b>\n\n" x 30_000 ), ['1 too_long'], 'a page that is too long has no other error';

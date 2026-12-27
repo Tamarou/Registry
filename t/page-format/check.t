@@ -7,6 +7,8 @@ use lib qw(t/lib);
 use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
+use Registry::PageFormat::Kinds qw(cut);
+use Registry::PageFormat::Mistakes;
 
 binmode $_, ':encoding(UTF-8)'
     for Test::More->builder->output, Test::More->builder->failure_output;
@@ -415,10 +417,11 @@ subtest 'options' => sub {
 
     for my $line (
         'note Anything: *at* all, "even" 1', 'note Hi {{tenant.name}}', 'limit 5', 'limit "5"', 'limit -0.5', 'limit 1234567890.12345', 'full yes', 'full no',
-        'sort date', 'location main-hall', 'location 2nd_hall'
+        'sort date', 'location main-hall', 'location 2nd_hall', 'location Main Hall', 'location -main', "location st._mary's_hall",
+        "location caf\x{e9}", 'location the_"big"_hall', "location main\x{200b}-hall", 'location x', 'location ' . 'x' x 200, 'location ' . "\x{e9}" x 200,
         )
     {
-        is_deeply check( $page->($line), $with->() ), [], "$line is right";
+        is_deeply check( $page->($line), $with->() ), [], cut($line) =~ s/\P{ASCII}/?/gr . ' is right';
     }
     for my $case (
         [ 'limit five',              qr/`limit`.*number.*such as 5/ ],
@@ -433,8 +436,9 @@ subtest 'options' => sub {
         [ 'sort dat',                qr/`sort`.*Did you mean `date`\?/ ],
         [ 'sort Price',              qr/`sort`.*Did you mean `price`\?/ ],
         [ 'sort popularity',         qr/`sort`.*one of `name`, `date`, `price`/ ],
-        [ 'location Main Hall',      qr/`location`.*small letters.*as in main-hall/ ],
-        [ 'location -main',          qr/`location`.*starting with/ ],
+        [ 'location ' . 'x' x 201,   qr/`location`.*the short name of a record, of no more than 200 characters, as in main-hall\.\z/ ],
+        [ "location main\x{2028}hall", qr/`location`.*the short name of a record/ ],
+        [ 'location ' . "\x{200b}" . 'x' x 200, qr/cannot be seen: delete "x{60}\x{2026}" and type it again/ ],
         [ 'limit {{tenant.name}}',   qr/`limit`.*number.*cannot hold a \{\{value\}\}/ ],
         [ 'full {{tenant.name}}',    qr/`full`.*cannot hold a \{\{value\}\}/ ],
         [ 'sort {{tenant.name}}',    qr/`sort`.*cannot hold a \{\{value\}\}/ ],
@@ -444,7 +448,7 @@ subtest 'options' => sub {
         )
     {
         my ( $line, $says ) = @$case;
-        my $shown = $line =~ s/\P{ASCII}/?/gr;
+        my $shown = cut($line) =~ s/\P{ASCII}/?/gr;
         is_deeply codes( $page->($line), $with->() ), ['4 option'], "$shown is one error, on its line";
         like message( $page->($line), $with->() ), $says, '... that says what to do';
     }
@@ -522,6 +526,99 @@ subtest 'a page of nothing but mistakes' => sub {
     }
     is_deeply [ map {"$_->{line} $_->{code}"} ( @{ check( "``` form a\n```\n\n" x 60, { forms => { a => { fields => { map { $_ => { required => 1 } } qw(x y) } } } } ) } )[ 0, 1, 2, 3 ] ],
         [ '1 missing_field', '1 missing_field', '4 form', '4 missing_field' ], 'the document\'s own come first on a line';
+};
+
+subtest 'advice about photos fits what the page may use' => sub {
+    my $holds = 'the name of one of your photos in small letters, digits and single hyphens.';
+    my $write = 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
+        . ' Write it as a: /vase.png to show it, with a blank line between such lines, or';
+    for my $case (
+        [
+            '![Kids](kiln)',
+            'There is no photo called `kiln`: take it out.',
+            'There is no photo called `kiln`: use the name of one of your photos, or take it out.',
+        ],
+        [
+            '![](kiln)',
+            'This page cannot hold photos: take this one out.',
+            "Write a photo as ![What it shows](photo-name): it needs a description, and $holds",
+        ],
+        [ "![b][a]\n\n[a]: /vase.png", "$write take this line and the photo out.", "$write write $holds" ],
+        )
+    {
+        my ( $page, $without, $with ) = @$case;
+        is_deeply [ map { $_->{message} } @{ check( $page, {} ) } ], [$without], "$page, where no photo can be";
+        is_deeply [ map { $_->{message} } @{ check( $page, { photos => [] } ) } ], [$without], '... also when the list is empty';
+        is_deeply [ map { $_->{message} } @{ check( $page, { photos => ['pottery-wheel'] } ) } ], [$with], '... and where there are some';
+        is_deeply [ map { sort keys %$_ } @{ check( $page, {} ) } ], [qw( code line message )], '... with nothing else in the error';
+    }
+};
+
+# Each platform web component costs time at every visit. A page may use a block of any name for that.
+subtest 'twenty platform web components at most' => sub {
+    my %may   = ( components => { 'program-list' => {} }, forms => { map { +"f$_" => {} } 1 .. 21 } );
+    my $list  = "``` program-list\n```\n";
+    my $words = sub ($many) { return "A page may hold 20 ready-made parts (platform web components), and this one has $many: take some out." };
+    is_deeply codes( $list x 20, \%may ), [], 'twenty are right';
+    is_deeply codes( $list x 21, \%may ), ['41 too_many_components'], 'twenty-one are an error, on the line of the last';
+    is message( $list x 21, \%may ), $words->(21), '... which says how many there are';
+    is_deeply codes( "Hi.\n\n" . $list x 19 . "> - ``` program-list\n>   ```\n\n$list$list", \%may ), ['44 too_many_components'], '... wherever they stand';
+    is_deeply codes( $list x 30, \%may ), ['41 too_many_components'], 'more give one error too, on the line of the 21st';
+
+    is_deeply codes( "``` nope\n```\n" x 21, \%may ), [ ( map { ( 2 * $_ + 1 ) . ' unknown_component' } 0 .. 19 ), '41 too_many_components', '41 unknown_component' ],
+        'names that are not known count, and are told as before';
+    is_deeply codes( join( '', map {"``` form f$_\n```\n"} 1 .. 21 ) . $list x 20, \%may ), [], 'forms do not count';
+
+    my $errors;
+    my $page = Registry::PageFormat->parse( $list x 2_300 );
+    my $time = least_cpu_time( 2, sub { $errors = Registry::PageFormat::Check->check( $page, \%may ) } );
+    is_deeply [ map { @$_{qw(line message)} } @$errors ], [ 41, $words->(2300) ], 'a page of 2,300 is refused, in one message';
+    cmp_ok $time, '<', 2, '... in under 2 seconds';
+};
+
+# An admin may not know what a platform web component is.
+subtest 'a ready-made part is called so' => sub {
+    my %may = ( components => { 'program-list' => { required => 1, options => { needed => { required => 1 } } } } );
+    my %page = (
+        'its name'                => "``` Program-list\n```\n",
+        'its opening line'        => "``` program list\nneeded a\n```\n",
+        'a second heading'        => "``` program-list\n# One\n# Two\nneeded a\n```\n",
+        'one not known'           => "``` map\n```\n",
+        'an option not known'     => "``` program-list\nneeded a\ncolour red\n```\n",
+        'an option that it needs' => "``` program-list\n```\n",
+        'one that is missing'     => "Hi.\n",
+        'too many'                => "``` program-list\nneeded a\n```\n" x 21,
+    );
+    for my $what ( sort keys %page ) {
+        my ($message) = map { $_->{message} } @{ check( $page{$what}, \%may ) };
+        like $message, qr/ready-made parts? \(platform web components?\)/, "$what: it is called so";
+        unlike $message =~ s/ready-made parts? \(platform web components?\)//gr, qr/component/, '... and nothing else';
+    }
+};
+
+subtest 'an error can quote its line' => sub {
+    my $quotes = sub ( $text, @errors ) { return [ map { $_->{quote} } @{ Registry::PageFormat::Mistakes->with_quotes( \@errors, $text ) } ] };
+    my $text   = join "\n", "  # Hi\t", '', " \x{200b} ", 'b' x 61, '<script>alert("1")</script> & {{x}}', '   ', 'last';
+
+    is_deeply $quotes->( $text, map { +{ line => $_ } } 1, 4, 5, 7 ), [ '# Hi', 'b' x 60 . "\x{2026}", '<script>alert("1")</script> & {{x}}', 'last' ],
+        'its line, with no blanks at its ends, cut when it is long, and as it was typed';
+    my @none = ( { line => 2 }, { line => 3 }, { line => 6 }, { line => 99 }, {}, { line => 2, to => 3 }, { line => 8, to => 9 } );
+    is_deeply [ map { exists $_->{quote} ? 1 : 0 } @{ Registry::PageFormat::Mistakes->with_quotes( \@none, $text ) } ], [ (0) x @none ], 'a blank line, one there is not, and no line give none';
+    is_deeply $quotes->( $text, { line => 2, to => 5 }, { line => 6, to => 7 }, { line => 1, to => 4 } ), [ 'b' x 60 . "\x{2026}", 'last', '# Hi' ], 'of several lines the first that has words';
+    is_deeply $quotes->( "a\r\n\r\nb\r\n", { line => 3 } ), ['b'], 'lines may end as a browser sends them';
+    is_deeply $quotes->( '', { line => 1 } ), [undef], 'an empty text has nothing to quote';
+
+    my $errors = [ { line => 1, code => 'html', message => 'No' }, { code => 'other' } ];
+    my $before = written($errors);
+    my $given  = Registry::PageFormat::Mistakes->with_quotes( $errors, $text );
+    is_deeply $given, [ { line => 1, code => 'html', message => 'No', quote => '# Hi' }, { code => 'other' } ], 'the rest of an error stays';
+    is written($errors), $before, '... and those given do not change';
+
+    my $source = "Hi.\n\n  <b>Bold</b>\n";
+    is_deeply [ map { $_->{quote} } @{ Registry::PageFormat::Mistakes->with_quotes( check($source, {}), $source ) } ], ['<b>Bold</b>'], 'as check tells them';
+
+    my $long = "\n" x 100_000;
+    cmp_ok least_cpu_time( 2, sub { $quotes->( $long, map { +{ line => $_, to => 100_000 } } 1 .. 101 ) } ), '<', 1, 'a hundred errors over many blank lines take little time';
 };
 
 # What a person typed is cut in a message, and no page takes long, however many

@@ -20,9 +20,9 @@ my $DOCUMENT = $DOCS->child('architecture/pages.md');
 my $NEWEST = Registry::Theme->version( Registry::Theme->newest );
 my %SHIPS  = map { $_->name => $_->options } map { $_->new } ( $NEWEST->namespace . '::V' . $NEWEST->number )->components;
 
-# Such options as a contract holds them, which is without what a record is a record of.
+# Such options as a contract holds them, which is without what a record is a record of and the sentence for people.
 sub checked ($options) {
-    return { map { my $about = $options->{$_}; $_ => { %$about{ grep { $_ ne 'of' } keys %$about } } } keys %$options };
+    return { map { my $about = $options->{$_}; $_ => { %$about{ grep { !/\A(?:of|describe)\z/ } keys %$about } } } keys %$options };
 }
 
 # What the examples may use. The component example-list is invented, and program-list is the real one.
@@ -61,9 +61,9 @@ my %CONTRACT_FOR = (
 # Every code there is, and those whose examples would be too long for a document.
 my @CODES = qw(
     too_long too_deep html link image list value unclosed form field component unsupported unknown_value unknown_list unknown_photo
-    unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many
+    unknown_form missing_form unknown_field missing_field unknown_component missing_component option too_many too_many_components
 );
-my @TOO_LONG_TO_SHOW = qw(too_long too_deep too_many);
+my @TOO_LONG_TO_SHOW = qw(too_long too_deep too_many too_many_components);
 
 # The words of a block, with its code between backticks, as a message has them.
 sub words_of ($block) {
@@ -135,7 +135,7 @@ subtest 'the document' => sub {
 # Their examples would be too long for the document, so its table has only how each message starts.
 subtest 'when there is too much' => sub {
     my @rows  = $DOCUMENT->slurp('UTF-8') =~ /^\| `(.+?)` \| .+ \| `(too_\w+)` \|$/gm;
-    my @pages = ( 'a' x 102_401, '> ' x 21 . 'a', '![a](b) [c](d) ' x 5_200, "{{A}}\n" x 120 );
+    my @pages = ( 'a' x 102_401, '> ' x 21 . 'a', '![a](b) [c](d) ' x 5_200, "{{A}}\n" x 120, "``` program-list\n```\n" x 21 );
     is scalar @rows, 2 * @pages, 'the table has a row for each';
     while ( my ( $start, $code ) = splice @rows, 0, 2 ) {
         my $error = errors_of( { source => shift @pages } )->[-1];

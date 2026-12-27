@@ -169,6 +169,28 @@ subtest 'a page in its layout' => sub {
     %stash = ();
 };
 
+subtest 'a field that the contract asks for is marked' => sub {
+    use_theme( theme_of( { 'made/page' => {
+        text     => "# Made\n\n``` form made\ntext-input word \"Word\"\nselect size [S M] label=\"Size\" required=no\ntext-input note \"Note\"\n```\n",
+        contract => 'forms => { made => { fields => { word => { required => 1 }, size => { required => 1 }, note => {} } } }',
+    } } ) );
+    $stash{action} = '/sent';
+    my $dom = page_ok('made/page');
+    is_deeply [ map { exists $dom->at("[name=$_]")->{required} ? 1 : 0 } qw( word size note ) ], [ 1, 1, 0 ], 'a browser asks for what the step needs';
+    is_deeply texts( $dom, 'label.required' ), [qw( Word Size )], 'and people see it';
+    use_theme($PROBE);
+    %stash = ();
+};
+
+subtest 'what an admin writes can be told from what a template writes' => sub {
+    use_theme( theme_of( { 'made/page' => "# Made\n\nWords.\n" } ) );
+    my $dom = page_ok('made/page');
+    is $dom->at('#workflow-content > .page-content > p')->text, 'Words.', 'the words';
+    is $dom->at('h1.page-heading')->text, 'Made', 'and the heading';
+    use_theme($PROBE);
+    ok !page_ok('probe/full')->at('.page-content'), 'a page of full width has its own';
+};
+
 subtest 'one heading' => sub {
     my %pages = map {
         my $layout = $_;
@@ -333,7 +355,7 @@ subtest 'a component asks who is there' => sub {
 class Test::PageProbe::ShowsAll :isa(Registry::Theme::Component) {
     method name     { return 'shows-all' }
     method describe { return 'Shows all it is given.' }
-    method options  { return { says => {} } }
+    method options  { return { says => { describe => 'What the note says.' } } }
     method roles    { return 'everyone' }
     method script   { return '/js/components/nav-sheet.js' }
 
@@ -380,8 +402,8 @@ subtest 'what a component is given' => sub {
     my $dom = $t->get_ok( '/page-probe/made/page?a=1&a=2&b=%3Cb%3E&c[x]=1&d' => $HOST{northpages} )->status_is(200)->tx->res->dom;
     my @seen = map { from_json( $_->text ) } $dom->find('shows-all pre')->each;
     my %same = ( tenant => 'northpages', person => 'Staff Person', roles => ['staff'], run => undef, step_data => { greeting => 'Hi' }, action => '/sent',
-        path => '/page-probe/made/page', count => 2, query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, db => 'Mojo::Pg::Database',
-        keys => [ sort qw( tenant person roles run step_data action path query number count heading_level errors typed ) ] );
+        path => '/page-probe/made/page', count => 2, query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, has_title => 1, db => 'Mojo::Pg::Database',
+        keys => [ sort qw( tenant person roles run step_data action path query number count heading_level has_title errors typed ) ] );
     is_deeply $seen[0], { %same, number => 1, heading_level => 2 }, 'all that it may ask of the request';
     is_deeply $seen[1], { %same, number => 2, heading_level => 3 }, 'and the second block has its own place';
     is_deeply texts( $dom, 'shows-all i' ), [ 'First North Clay|2|1|North Clay & North Clay', 'none|3|2|none' ], 'its heading and options are text, with the values put in';
@@ -394,7 +416,7 @@ subtest 'what a component is given' => sub {
     is $seen[1]{person}, 'Staff Person', 'or who is there';
     unlike $dom->at('head')->to_string, qr/HEAD/, 'or its head';
     is $dom->find('main script[src$="/js/components/nav-sheet.js"][defer]')->size, 1, 'its script is there once';
-    is $dom->at('main shows-all ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
+    is $dom->at('main .page-content:has(shows-all) ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
     %stash = ();
     use_theme($PROBE);
 };

@@ -1,11 +1,11 @@
 # ABOUTME: Shows a theme's Markdown pages, or a tenant's own: the template handler `page`, page_for, which finds a name's page, and page_answers.
-# ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout.
+# ABOUTME: Puts the page's values, answers, errors, forms and platform web components in, and sets its title and layout. page_state says what an admin is told of a page.
 use 5.42.0;
 use Object::Pad;
 
 class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Carp       qw(croak);
-    use List::Util qw(any first uniq);
+    use List::Util qw(all any first reduce uniq);
     use Mojo::ByteStream;
     use Mojo::File qw(path);
     use Mojo::URL;
@@ -14,26 +14,31 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
     use Registry::DAO::Tenant;
     use Registry::DAO::ThemePage;
     use Registry::DAO::ThemeSettings;
+    use Registry::DAO::WorkflowSteps::PageEditor;
     use Registry::FormNote;
     use Registry::Guard;
     use Registry::PageFormat::Kinds qw($SEEN);
+    use Registry::PageFormat::Mistakes;
     use Registry::PageHtml;
+    use Registry::PageReader;
     use Registry::Theme;
 
     # What a contract's data may give: { name => $text }, { name => [ { value, label } ] },
     # { form => { field => $answer } } and { name => $address }.
     my %GIVES = map { $_ => 1 } qw(values lists fields photos);
 
-    # How many of the tenants' own pages are kept once read.
-    my $MOST_KEPT = 500;
+    # How many characters the sources of the tenants' own pages that are kept once read may have in all.
+    my $MOST_KEPT = 500_000;
 
-    field $theme;          # the newest version of its place
-    field %place;          # root and namespace, as Registry::Theme takes them
-    field %is_shipped;     # the names of the pages of every version there
-    field %is_version;     # and the numbers of those versions
-    field %own_pages;      # the own pages that were read, { page }, which is undef for a refused one, by tenant and revision
-    field @kept;           # the keys of those, oldest first
-    field %is_told;        # what was logged once and is not again
+    field $theme;              # the newest version of its place
+    field %place;              # root and namespace, as Registry::Theme takes them
+    field %is_shipped;         # the names of the pages of every version there
+    field %is_version;         # and the numbers of those versions
+    field %own_pages;          # the own pages that were read, { page, errors }, whose page is undef for a refused one, by tenant and revision
+    field %kept;               # by tenant, the key of each of those and the length of its source, oldest first
+    field %kept_of;            # and these lengths added up
+    field $kept_length = 0;    # and those of all tenants
+    field %is_told;            # what was logged once and is not again
 
     # Loaded again with another theme, it takes the place of what was there.
     method register ( $app, $conf ) {
@@ -60,6 +65,23 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
 
         # The answers that the forms of $page hold when its step has prepared $step_data: { form => { field => $answer } }.
         $app->helper( page_answers => sub ( $c, $page, $step_data ) { return $self->answers( $page, $step_data ) } );
+
+        # What an admin is told of the page of this name, as state_of gives it, and the pages that they must look at.
+        $app->helper( page_state              => sub ( $c, $name ) { return $self->state_of( $c, $name ) } );
+        $app->helper( pages_needing_attention => sub ($c) { return $self->needing_attention($c) } );
+        $app->helper( own_pages_told          => sub ( $c, $pages, $when ) { return $self->own_told( $c, $pages, $when ) } );
+
+        # The message of a mistake as HTML. What it has between backticks, which may be typed, is code, and all is escaped.
+        $app->helper( mistake_told => sub ( $c, $message ) {
+            return Mojo::ByteStream->new( xml_escape($message) =~ s{(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)}{'<code>' . trim($2) . '</code>'}gser );
+        } );
+
+        # A request that was cut may hold a form that looks whole. A step cannot see the request, so the page editor's form
+        # says it. A browser that says so itself is only refused.
+        $app->hook( before_dispatch => sub ($c) {
+            my $req = $c->req;
+            $req->params->append( _is_cut => 1 ) if $req->is_limit_exceeded && defined $req->param('do');
+        } );
         $app->add_page_handler( page => sub ( $renderer, $c, $output, $options ) { $$output = $self->show( $c, $options ) } );
         return;
     }
@@ -92,28 +114,115 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         return ( $slug, $theme, 0 );
     }
 
+    # What theme_of gives, asked once in a request.
+    method theme_here ($c) { return @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] } }
+
     # What page_for gives for the name of a page that ships.
     method find_page ( $c, $name ) {
-        my ( $slug, $version, $is_own ) = @{ $c->stash->{'registry.theme'} //= [ $self->theme_of($c) ] };
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
         my $shipped = $version->page($name) // return undef;
         my $row = $is_own && Registry::DAO::ThemePage->current( $c->dao($slug)->db, $name, $version->number );
-        my $own = $row && $self->own_page( $c, $slug, $version, $row );
+        my $own = $row && $self->own_page( $c, $slug, $version, $row )->{page};
         return $own ? { %$own, theme => $version, revision => $row->id } : { %$shipped, theme => $version, revision => undef };
     }
 
-    # The page in this row of the tenant $slug, or undef when it does not keep its contract. A revision never changes, so
-    # each is read once, also one that is refused. Two tenants may have revisions of the same id.
+    # Whether the page has lists of programs and none is left: each names a record that is gone, as these errors say.
+    my sub lost_every_list ( $page, $missing ) {
+        my %is_gone = map { $_->{line} => 1 } @$missing;
+        my @lists   = grep { $_->{name} eq 'program-list' } $page->{document}->nodes('component');
+        return @lists && all { any { $is_gone{ $_->{line} } } @{ $_->{options} } } @lists;
+    }
+
+    # What an admin is told of the page $name: { state, errors, visitors_see, nobody_registers }. state is shipped, own,
+    # kept (the tenant has its own version, and its pages are not shown) or attention. Only the last has errors, each with the
+    # line it quotes, visitors_see, a sentence, and is_original, when that is the shipped page. A page that is not shown is
+    # not read, unless $as_shown asks what would be told if the tenant's own pages were shown.
+    method state_of ( $c, $name, $as_shown = 0 ) {
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
+        $is_own ||= $as_shown;
+        my $shipped = $version->source($name) // croak "Version @{[ $version->number ]} of the theme has no page called $name";
+        my $told    = sub ( $state, %more ) { return { state => $state, errors => [], visitors_see => undef, is_original => 0, nobody_registers => 0, %more } };
+
+        my $db  = $c->dao($slug)->db;
+        my $row = Registry::DAO::ThemePage->current( $db, $name, $version->number );
+        return $told->('shipped') if !$row || Registry::PageReader->with_lf( $row->source ) eq Registry::PageReader->with_lf($shipped);
+        return $told->('kept')    if !$is_own;
+
+        my ( $page, $errors ) = $self->own_page( $c, $slug, $version, $row )->@{qw(page errors)};
+        $errors = Registry::DAO::ThemePage->missing_records( $db, $page ) if $page;
+        return $told->('own') if !@$errors;
+        return $told->( 'attention',
+            errors           => Registry::PageFormat::Mistakes->with_quotes( $errors, $row->source ),
+            visitors_see     => $page ? 'Visitors see this page without that part' : 'Visitors see the original page',
+            is_original      => $page ? 0 : 1,
+            nobody_registers => $page && lost_every_list( $page, $errors ) ? 1 : 0,
+        );
+    }
+
+    # How own_told begins, by $when, and what it says when visitors get none of the pages.
+    my %OWN_TOLD = (
+        now     => [ 'Everyone sees your versions of',                          'Your own pages are in use now.' ],
+        pressed => [ 'If you press this, everyone sees your versions of',       'If you press this, your own pages are in use again.' ],
+        also    => [ 'Visitors will also see your versions of' ],
+    );
+
+    # What visitors get of these pages, as the page editor lists them, whose text the tenant changed: now, once a button is
+    # pressed, or also, besides the page that is saved. In words, and nothing is promised that a mistake or a switch keeps
+    # from them.
+    method own_told ( $c, $pages, $when ) {
+        my ( @seen, @original );
+        for my $page (@$pages) {
+            next if !$c->may_start_workflow( $page->{workflow} );
+            my $is_original = $self->state_of( $c, $page->{page}, 1 )->{is_original};
+            push @{ $is_original ? \@original : \@seen }, $page->{title};
+        }
+        my ( $start, $none ) = $OWN_TOLD{$when}->@*;
+        my $see = $when eq 'now' ? 'see' : 'will see';
+        return join ' ',
+            ( @seen ? "$start: " . join( ', ', @seen ) . '.' : $none // () ),
+            map {qq{Your version of "$_" has a problem, so visitors $see the original.}} @original;
+    }
+
+    # The pages of the request's tenant in the state attention, as the page editor lists them, each with what state_of says.
+    # While the tenant's own pages are not shown, none is, and nothing more is asked.
+    method needing_attention ($c) {
+        my ( $slug, $version, $is_own ) = $self->theme_here($c);
+        return [] if !$is_own;
+        my $pages = Registry::DAO::WorkflowSteps::PageEditor->pages_of( $c->dao($slug)->db, $version );
+        return [ grep { $_->{state} eq 'attention' } map { { %$_, $self->state_of( $c, $_->{page} )->%* } } @$pages ];
+    }
+
+    # What was read of this row of the tenant $slug: { page, errors }, whose page is undef when it does not keep its
+    # contract. A revision never changes, so each is read once while it is kept, also one that is refused. Two tenants
+    # may have revisions of the same id.
     method own_page ( $c, $slug, $version, $row ) {
         my $key  = "$slug " . $row->id;
-        my $read = $own_pages{$key} //= do {
+        return $own_pages{$key} // do {
             my ( $errors, $page ) = $version->read_source( $row->page, $row->source );
             $self->log_once( $c, $key, "Tenant $slug has its own page @{[ $row->page ]}, which cannot be shown, so the shipped one is:"
                     . " revision @{[ $row->id ]}, line $errors->[0]{line}: $errors->[0]{message}" ) if !$page;
-            push @kept, $key;
-            delete $own_pages{ shift @kept } if @kept > $MOST_KEPT;
-            { page => $page };
+            $self->keep( $slug, $key, length $row->source, { page => $page, errors => $errors } );
         };
-        return $read->{page};
+    }
+
+    # Keeps what was read from a source of this length and gives it back. When there is no room, the oldest goes of the
+    # tenant whose pages take the most, so that nobody's long pages push out the short ones of another. What is longer than
+    # all that may be kept takes no place.
+    method keep ( $slug, $key, $length, $read ) {
+        return $read if $length > $MOST_KEPT;
+        $own_pages{$key} = $read;
+        push $kept{$slug}->@*, [ $key, $length ];
+        $kept_of{$slug} += $length;
+        $kept_length += $length;
+        while ( $kept_length > $MOST_KEPT ) {
+            my $most = reduce { $kept_of{$b} > $kept_of{$a} ? $b : $a } sort keys %kept_of;
+            my ( $oldest, $its_length ) = @{ shift $kept{$most}->@* };
+            delete $own_pages{$oldest};
+            $kept_of{$most} -= $its_length;
+            $kept_length -= $its_length;
+            delete $_->{$most} for $kept{$most}->@* ? () : ( \%kept, \%kept_of );
+        }
+        return $read;
     }
 
     # What a visitor sent may have come back from a run as a list, when its name was sent twice, or as a
@@ -260,6 +369,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 revision => $page->{revision},
             } );
         };
+        # Its step refuses these blank, also when an admin took required=yes out of a line.
+        my $forms    = $contract->{forms} // {};
+        my %required = map {
+            my $fields = $forms->{$_}{fields} // {};
+            ( $_ => { map { ( $_ => 1 ) } grep { ( $fields->{$_} // {} )->{required} } keys %$fields } )
+        } keys %$forms;
         my $written = Registry::PageHtml->render( $page->{document}, {
 
             # The answer to a form over HTMX goes where the page is, under its heading.
@@ -267,6 +382,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             values         => \%values,
             lists          => $given->{lists},
             fields         => \%answers,
+            required       => \%required,
             errors         => {
                 form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $c->stash('errors') ) // [] } ],
                 fields => { $refused_form ? ( $refused_id => $refused->{field_errors} ) : () },
@@ -282,7 +398,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             photo          => sub ($photo) { return ( $given->{photos} // {} )->{$photo} },
         } );
 
-        my $html = $is_full ? qq(<div class="landing-page">\n$written->{html}</div>\n) : "$written->{html}";
+        # The class tells the styles that an admin wrote what is in it.
+        my $class = $is_full ? 'landing-page' : 'page-content';
+        my $html  = qq(<div class="$class">\n$written->{html}</div>\n);
         $html .= '<script src="' . xml_escape( $c->static_url . $_ ) . qq(" defer></script>\n) for uniq @scripts;
         return (
             $html,
@@ -304,7 +422,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         my $text_of = sub (@nodes) {
             return join '', map { $_->{type} eq 'value' ? $values->{ $_->{name} } // croak "the value $_->{name} is missing" : $_->{text} } @nodes;
         };
-        return sub ( $node, $number, $heading_level ) {
+        return sub ( $node, $number, $heading_level, $has_title ) {
             my $name      = $node->{name};
             my $component = $page->{theme}->component($name);
             my $roles     = $component->roles;
@@ -326,6 +444,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                     number        => $number,
                     count         => $count{$name},
                     heading_level => $heading_level,
+                    has_title     => $has_title,
 
                     # Its own copies, as %$known is every component's.
                     errors        => { $known->{errors}->%* },

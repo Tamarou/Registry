@@ -11,6 +11,7 @@ use lib qw(lib t/lib);
 use CommonMark;
 use Mojo::File qw(path);
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
 use Test::Registry::MadeTheme qw( component_class make_theme write_file write_version );
@@ -89,7 +90,9 @@ my sub set_theme ( $slug, %to ) {
     return;
 }
 my sub store ( $slug, $source, %but ) {
-    my $saved = Registry::DAO::ThemePage->save( $in{$slug}, { page => $DETAILS, source => $source, base_version => 1, saved_by => $admin{$slug}->id, %but } );
+    my %page   = ( page => $DETAILS, source => $source, base_version => 1, saved_by => $admin{$slug}->id, %but );
+    my $newest = Registry::DAO::ThemePage->current( $in{$slug}, @page{qw( page base_version )} );
+    my $saved  = settle( Registry::DAO::ThemePage->save_p( $in{$slug}, { %page, opened => $newest && $newest->id } ) );
     return $saved->{page} // die "not saved: $saved->{errors}[0]{message}";
 }
 
@@ -114,7 +117,7 @@ my sub sign_in ( $user, $where = $host ) {
 # The words above the form of the location page, as this tenant is shown it.
 my sub words_at ( $slug, $name = $DETAILS ) {
     $host = $slug;
-    return $t->get_ok("/page-probe/$name")->status_is(200)->tx->res->dom->find('#workflow-content > p, main > p')->map('all_text')->join('|')->to_string;
+    return $t->get_ok("/page-probe/$name")->status_is(200)->tx->res->dom->find('#workflow-content > p, .page-content > p')->map('all_text')->join('|')->to_string;
 }
 
 # What the application logs as errors while $code runs, which are then not on stderr.
@@ -219,21 +222,6 @@ subtest 'a stored page is read once' => sub {
     set_theme( $_, is_own => 1 ) for qw( clayhouse kilnyard );
     is_deeply times_read( sub { words_at('clayhouse') for 1 .. 10 } ), { $text => 1 }, 'ten requests read it once';
     is_deeply times_read( sub { words_at($_) for ( 'kilnyard', 'clayhouse' ) x 3 } ), { $text => 1 }, q{another tenant's is read once as well};
-
-    # Of a plugin that has kept nothing yet.
-    use_theme( Registry::Theme->version(1) );
-    my sub ask () { return asked_at('clayhouse')->page_for($DETAILS)->{revision} }
-    my sub newest_is ($id) { $in{clayhouse}->query( 'UPDATE theme_pages SET saved_at = clock_timestamp() WHERE id = ?', $id ) }
-    my sub reads ($id) { newest_is($id); my $times = times_read( sub { is ask(), $id, 'the one asked for' } ); return scalar keys %$times }
-    my ( $first, $second ) = map { store( 'clayhouse', own_text("Number $_") )->id } 1 .. 2;
-    is_deeply [ map { reads($_) } $first, $second, $first ], [ 1, 1, 0 ], 'two are kept beside each other';
-    my sub fill ($many) { plant( 'clayhouse', own_text('Filling') ), ask() for 1 .. $many }
-    fill(498);
-    is reads($_), 0, 'with 500 read, all are kept' for $second, $first;
-    fill(1);
-    is reads($second), 0, 'with one more, the second is kept';
-    is reads($first), 1, 'and the first, the oldest, is not';
-    is reads($second), 1, 'which now took the place of the second';
 };
 
 subtest 'what an own page leaves out is kept' => sub {
@@ -309,7 +297,8 @@ subtest 'all of a page is of one version' => sub {
     use_theme( Registry::Theme->version( 2, %where ) );
     set_theme( 'kilnyard', version => 2 );
     set_theme( 'potworks', is_own => 1 );
-    my $own = Registry::DAO::ThemePage->save( $in{potworks}, { page => 'made/page', source => text_of( 1, 'own-page' ), base_version => 1, saved_by => $admin{potworks}->id }, %where )->{page};
+    my $own = settle( Registry::DAO::ThemePage->save_p( $in{potworks},
+        { page => 'made/page', source => text_of( 1, 'own-page' ), base_version => 1, saved_by => $admin{potworks}->id, opened => undef }, %where ) )->{page};
 
     $t->reset_session;
     $host = 'clayhouse';

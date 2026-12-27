@@ -7,6 +7,7 @@ use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
 use Registry::MCP;
+use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
@@ -951,6 +952,56 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # Did a page of this very address send the request, by its Origin or else its Referer: the same
+        # scheme, host and port? One that names neither, or `null`, did not.
+        $self->helper(
+            is_from_here => sub ($c) {
+                my $headers = $c->req->headers;
+                my $from    = $headers->origin || $headers->referrer or return 0;
+                my ( $src, $own ) = ( Mojo::URL->new($from), $c->req->url->to_abs );
+                return 0 if lc( $src->host // '' ) ne lc( $own->host // '' );
+                return 0 if ( $src->port // '' ) ne ( $own->port // '' );
+                return ( $src->scheme // '' ) eq ( $own->scheme // '' ) ? 1 : 0;
+            }
+        );
+
+        # A save of the page editor whose sign-in ended reaches no step, and the typed text is nowhere else. So the
+        # refusal shows it, to copy: status 403, true. The editor's other buttons send no text, and are told that nothing
+        # was changed. For any other request it does nothing and returns false. Asked wherever such a request can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
+        # the page holds nothing that saves, begins no session, and is given to a form of this address only.
+        $self->helper(
+            typed_text_back => sub ( $c, %opt ) {
+                my $req = $c->req;
+                return 0 if $req->method ne 'POST' || $req->url->path->to_route !~ m{\A/page-editor/} || !$c->is_from_here;
+
+                # The end of a request that is too long never came, and `do` is the last field of the form.
+                my $is_cut = $req->is_limit_exceeded;
+                my $do      = $is_cut ? 'save' : $req->param('do') // '';
+                my $is_save = $do eq 'save';
+                return 0 if !$is_save && !grep { $do eq $_ } qw( put-back start-again use-shipped use-own );
+                my $text = $is_cut || !$is_save ? undef : $req->param('source');
+                return 0 if $is_save && !$is_cut && !defined $text;
+
+                # As long as a page may be, a line end counted once. What cannot be shown is dropped before anything goes
+                # through it: twice as much and one more is always too long, however its lines end.
+                my $most    = 102_400;
+                my $is_more = 0;
+                if ( defined $text ) {
+                    $text    = Registry::PageReader->with_lf( substr $text, 0, 2 * $most + 1 );
+                    $is_more = length $text > $most;
+                    $text    = substr $text, 0, $most;
+                }
+                my $why = !$c->stash('current_user') ? 'signed_out'
+                  : !$c->has_role('admin')           ? 'no_admin'
+                  : $opt{run_is_not_theirs}          ? 'other'
+                  :                                    'signed_out';    # the token ended
+                $c->res->headers->cache_control('no-store');
+                $c->render( template => 'page-editor/ended', format => 'html', status => 403,
+                    ended => { why => $why, is_save => $is_save, text => $text, is_more => $is_more } );
+                return 1;
+            }
+        );
+
         # The rendering wrapper around the named guard $name: sign-in first
         # (require_auth), then the predicate, rendering the refusal on false.
         # An unknown name dies rather than admits. guarded('name') is this as
@@ -1166,6 +1217,7 @@ class Registry :isa(Mojolicious) {
                 }
                 return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
                 if ( $why eq 'role' ) {
+                    return 0 if $c->typed_text_back;
                     return 0 unless $c->require_auth;
                     return $c->render_forbidden;
                 }
@@ -1290,16 +1342,7 @@ class Registry :isa(Mojolicious) {
                 # come from this app's own origin, by Origin or else Referer, or
                 # carry a token. A tokenless request with neither is refused, as
                 # a tokenless cross-site one is.
-                if ( $c->req->url->path =~ m{^/platform/jobs/} ) {
-                    my $own  = $c->req->url->to_abs;
-                    my $from = $c->req->headers->origin
-                        || $c->req->headers->referrer || '';
-                    my $src  = Mojo::URL->new($from);
-                    return if length $from
-                        && lc( $src->host // '' ) eq lc( $own->host // '' )
-                        && ( $src->port // '' ) eq ( $own->port // '' )
-                        && ( $src->scheme // '' ) eq ( $own->scheme // '' );
-                }
+                return if $c->req->url->path =~ m{^/platform/jobs/} && $c->is_from_here;
 
                 my $supplied =
                      $c->req->param('csrf_token')
@@ -1320,6 +1363,7 @@ class Registry :isa(Mojolicious) {
                     ->csrf_protect;
 
                 if ( !$check || $check->has_error('csrf_token') ) {
+                    return if $c->typed_text_back;
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
@@ -1865,20 +1909,13 @@ class Registry :isa(Mojolicious) {
         return $permitted ? $requested : undef;
     }
 
-    # The storefront $tenant serves: the first of registry-storefront and tenant-storefront that is
-    # installed in its schema, enabled, and one its instance can run (Workflow->can_run, as a visitor
-    # would, or as %runner (started_by, user_id) says: the gate passes the signed-in person); undef if
-    # neither. $db is any handle: the tenant's rows are read through its own schema.
+    # The slug of the storefront $tenant serves (Workflow->storefront, which %runner is for: the gate passes
+    # the signed-in person), or undef. $db is any handle: the tenant's rows are read through its own schema.
     method storefront_workflow ( $db, $tenant, %runner ) {
         require Registry::DAO::Tenant;
         require Registry::DAO::Workflow;
         my $holder = Registry::DAO::Tenant->find( $db, { slug => $tenant } ) or return undef;
-        my $tdb    = $self->dao($tenant)->db;
-        for my $storefront (qw( registry-storefront tenant-storefront )) {
-            my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => $storefront } ) or next;
-            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { %runner, tenant_id => $holder->id } ) )[0];
-        }
-        return undef;
+        return Registry::DAO::Workflow->storefront( $self->dao($tenant)->db, $holder, %runner );
     }
 
     method import_workflows ($schema = 'registry', $files = undef, $verbose = 0) {

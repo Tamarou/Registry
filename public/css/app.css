@@ -724,6 +724,7 @@ legend {
 }
 
 .landing-features h2,
+.landing-features .landing-features-title,
 .features h2 {
   text-align: center;
   font-size: 3rem;
@@ -756,6 +757,103 @@ legend {
 family-home,
 program-list {
   display: block;
+}
+
+/* A list of programs with nothing in it is a part of a page, not its first screen */
+.landing-hero.is-compact {
+  margin-top: 0;
+  padding: var(--space-8) var(--space-4);
+  min-height: 0;
+}
+
+.landing-hero.is-compact .landing-hero-subtitle {
+  margin-bottom: 0;
+}
+
+/* A long word pasted into a list's heading, or into a name, breaks */
+program-list {
+  overflow-wrap: break-word;
+}
+
+/* ----------------------------------------------------------------------------
+   What an admin writes in a page of full width stands right in .landing-page:
+   a column that can be read, in the middle, with room at the sides on a phone
+   ---------------------------------------------------------------------------- */
+.landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, img, form) {
+  --page-column: 45rem;
+
+  display: block;
+  inline-size: calc(100% - 2 * var(--space-4));
+  max-inline-size: var(--page-column);
+  margin: var(--space-4) auto;
+  overflow-wrap: anywhere;
+}
+
+.landing-page > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--space-8) var(--space-3);
+}
+
+.landing-page > h1 { font-size: clamp(var(--font-size-4xl), 8vw, var(--font-size-5xl)); }
+.landing-page > h2 { font-size: var(--font-size-3xl); }
+.landing-page > h3 { font-size: var(--font-size-2xl); }
+.landing-page > h4 { font-size: var(--font-size-xl); }
+
+/* Smaller than this they would be smaller than the words below them, so the colour tells the last two apart */
+:where(.landing-page, .page-content, .shell-main) > :is(h5, h6) {
+  font-size: var(--font-size-lg);
+}
+
+:where(.landing-page, .page-content, .shell-main) > h6 {
+  color: var(--color-text-secondary);
+}
+
+/* The theme takes the room for a list's marks away */
+:is(.landing-page, .page-content) > :is(ul, ol),
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) :is(ul, ol) {
+  padding-inline-start: var(--space-8);
+}
+
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) :is(p, ul, ol, blockquote, pre) {
+  margin-block: var(--space-2);
+}
+
+:is(.landing-page, .page-content) > blockquote,
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) blockquote {
+  padding-inline-start: var(--space-4);
+  border-inline-start: var(--space-1) solid var(--landing-accent-purple);
+  color: var(--landing-text-secondary);
+}
+
+:is(.landing-page, .page-content) > img,
+:is(.landing-page, .page-content) > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+/* ----------------------------------------------------------------------------
+   What an admin writes in any other page stands in .page-content, which has the
+   width of its card. The page's own heading is the layout's, .page-heading. The
+   list of errors, .errors, keeps the look of its box
+   ---------------------------------------------------------------------------- */
+.page-content,
+.page-heading {
+  overflow-wrap: anywhere;
+}
+
+.page-content > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, form):where(:not(.errors)) {
+  margin-block: var(--space-4);
+}
+
+.page-content > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--space-8) var(--space-3);
+}
+
+.page-content > :first-child {
+  margin-block-start: 0;
+}
+
+.page-content > :last-child {
+  margin-block-end: 0;
 }
 
 /* The lists that filter a program-list */
@@ -1330,6 +1428,7 @@ footer {
 
   /* Features */
   .landing-features h2,
+  .landing-features .landing-features-title,
   .features h2 {
     font-size: 2rem;
   }
@@ -1840,6 +1939,74 @@ pre {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
   }
+}
+
+/* ----------------------------------------------------------------------------
+   The page editor: the text of a page, and beside it, or below on a phone, what it may use
+   ---------------------------------------------------------------------------- */
+
+.page-editing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+@media (min-width: 1024px) {
+  .page-editing {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+
+.page-source {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
+/* The words of a long button go on in a second line, or it would reach past a phone's edge */
+[data-page-editor] .btn {
+  line-height: var(--line-height-tight);
+  white-space: normal;
+}
+
+/* Text as it was typed: its line breaks count, and no line widens the page */
+[data-page-editor] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-help > summary {
+  min-block-size: var(--shell-touch-target);
+  align-content: center;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.page-help h2 {
+  margin-block: var(--space-6) var(--space-2);
+  font-size: var(--font-size-lg);
+}
+
+.page-help-list {
+  padding: 0;
+  list-style: none;
+}
+
+.page-help-list > li {
+  margin-top: var(--space-4);
+}
+
+.page-help-name {
+  font-weight: var(--font-weight-bold);
+}
+
+.page-errors,
+.page-help-lines {
+  padding-inline-start: var(--space-6);
+}
+
+.page-errors {
+  overflow-wrap: anywhere;
 }
 
 /* ----------------------------------------------------------------------------
@@ -2440,10 +2607,12 @@ select, input, textarea { max-width: 100%; }
 }
 
 /* So does a long unbroken name (a slug, a room named with a number): in a page's
-   headings, in the rows of a workflow's fieldset, and in the subdomain preview */
+   headings, in the rows of a workflow's fieldset, in the subdomain preview, and in what the
+   page editor quotes */
 .shell-main :is(h1, h2, h3),
 section[data-component="workflow-content"] fieldset > div,
-[data-component="subdomain-preview"] {
+[data-component="subdomain-preview"],
+[data-page-editor] {
   overflow-wrap: anywhere;
 }
 

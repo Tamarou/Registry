@@ -116,7 +116,8 @@ subtest 'an early bird crossed before the hold is refused and every hold release
     my ( $run, $hold ) = held_run( [ $kid, $s, $early, 'pay' ], [ $sib, $s, full_price($s), 'pay' ] );
     ok !$run->process( $db, $hold, {} )->{errors}, 'held before the deadline';
     is $s->free_units($db), $cap - 2, 'two seats held';
-    sleep 1 until $db->query( 'SELECT clock_timestamp() > ?::timestamptz', $deadline )->array->[0];
+    # A little past it: the whole-second clock that the step reads is some milliseconds behind the database's.
+    sleep 1 until $db->query( 'SELECT clock_timestamp() > ?::timestamptz + interval \'100 ms\'', $deadline )->array->[0];
     like $run->process( $db, $hold, {} )->{errors}[0], qr/early-bird.*ended|no longer offered/i, 'refused, with a sentence';
     is $s->free_units($db), $cap, 'every hold released';
     is live_holds($run), 0, 'the run holds nothing';

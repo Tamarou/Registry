@@ -18,6 +18,12 @@ sub contracts ($class) {
                     fields   => { name => { required => 1 }, color => {}, notes => {} },
                 },
             },
+            describe => {
+                page   => 'The plain page',
+                values => { 'probe.greeting' => 'The greeting: "Good morning", or another.' },
+                lists  => { colors => 'The colors to choose from.' },
+                fields => { probe => { name => 'Who is asking.', color => 'The color they like.', notes => 'What else they say.' } },
+            },
             data => sub ($step_data) {
                 return {
                     values => { 'probe.greeting' => $step_data->{greeting} // 'Good morning' },
@@ -30,6 +36,7 @@ sub contracts ($class) {
             title      => 'A full page',
             layout     => 'app',
             frame      => 'full',
+            describe   => { page => 'The full page' },
             components => { 'probe-note' => { required => 1 }, 'probe-answer' => {}, 'probe-admins' => {} },
         },
 
@@ -48,6 +55,12 @@ sub contracts ($class) {
                         ( map { $_ => {} } qw(street_address city state postal_code country unit capacity probe_box) ),
                     },
                 },
+            },
+            describe => {
+                page   => 'Adding a location, for tests',
+                values => { 'location.heading' => 'The heading.' },
+                lists  => { time_zones => 'The time zones to choose from.' },
+                fields => { location => { map { $_ => "The $_ of the location." } qw(name time_zone street_address city state postal_code country unit capacity probe_box) } },
             },
             data => sub ($step_data) {
                 my @stored = grep { exists $step_data->{$_} && ( $step_data->{editing} || length $step_data->{$_} ) }

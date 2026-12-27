@@ -76,10 +76,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
 
         # Only a form is checked for its token. A GET may be a link that anyone sent, so its first step is
-        # given nothing of the address but the names it says a link may carry.
-        my $sent = $self->req->params->to_hash;
+        # given nothing of the address but the names it says a link may carry. Nor is a step that is a page and
+        # nothing more given a form here, where the promise it may answer with is dropped (?_method=GET, a callcc).
+        my $sent      = $self->req->params->to_hash;
+        my $page_only = $first_step->can('page_only') && $first_step->page_only;
         $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
-            unless uc( $self->req->method ) eq 'POST';
+            if $page_only || uc( $self->req->method ) ne 'POST';
 
         $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ) );
         return $run;
@@ -541,7 +543,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Same refusal as the GET, through the same run() -- a POST is what a
         # crawler replaying a form does (#431), and what advances a run.
-        my $run = $self->run() or return $self->reply->not_found;
+        # An admin's save in the page editor ends here when another admin signed in meanwhile.
+        my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
         # if we're done, stop now
         return $self->_go_home if $run->completed( $dao->db );
@@ -617,14 +620,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the response can only be rendered once it settles. render_later keeps
         # Mojolicious from closing the transaction in the meantime.
         if ( $result isa Mojo::Promise ) {
-            $self->render_later;
+            # The controller holds its transaction weakly. Without this it goes with a browser that has left, and
+            # what comes of the promise dies of that.
+            my $tx = $self->render_later->tx;
             return $result->then(
                 sub ($resolved) { $self->_render_step_result( $run, $step, $resolved ) },
                 sub ($error) {
                     $self->app->log->error("Workflow step failed: $error");
                     $self->render( text => 'Workflow error', status => 500 );
                 },
-            );
+            )->finally( sub { undef $tx } );
         }
 
         return $self->_render_step_result( $run, $step, $result );

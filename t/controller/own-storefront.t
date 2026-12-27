@@ -9,6 +9,7 @@ use utf8;
 use lib qw(lib t/lib);
 
 use Test::More;
+use Test::Registry::Async qw(settle);
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now import_all_workflows );
@@ -16,10 +17,13 @@ use Test::Registry::Mojo;
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Location;
+use Registry::DAO::ProgramType;
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemePage;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
+use Registry::Theme;
+use Registry::Theme::Help;
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
 
@@ -68,7 +72,9 @@ my $app = $t->app;
 }
 
 my sub save ( $slug, $source ) {
-    return Registry::DAO::ThemePage->save( $in{$slug}, { page => $PAGE, source => $source, base_version => 1, saved_by => $admin->id } );
+    my $newest = Registry::DAO::ThemePage->current( $in{$slug}, $PAGE, 1 );
+    return settle( Registry::DAO::ThemePage->save_p( $in{$slug},
+        { page => $PAGE, source => $source, base_version => 1, saved_by => $admin->id, opened => $newest && $newest->id } ) );
 }
 my sub saved_ok ( $slug, $source ) { return is_deeply save( $slug, $source )->{errors}, undef, "$slug: it is saved" }
 my sub stored   ($slug)            { return scalar Registry::DAO::ThemePage->revisions( $in{$slug}, $PAGE )->@* }
@@ -138,7 +144,7 @@ subtest 'a storefront without its programs is not saved' => sub {
     my $saved  = save( clayhouse => "# Spring at {{tenant.name}}\n\nNothing to register for.\n" );
     is_deeply [ sort keys %$saved ], ['errors'], 'no page comes back';
     is_deeply [ map { $_->{code} } $saved->{errors}->@* ], ['missing_component'], 'there is one error';
-    like $saved->{errors}[0]{message}, qr/needs the platform web component `program-list`/, 'which names what is missing';
+    like $saved->{errors}[0]{message}, qr/needs the ready-made part \(platform web component\) `program-list`/, 'which names what is missing';
     is stored('clayhouse'), $before, 'nothing is stored';
     is_deeply listed( storefront('clayhouse') ), [ ['East at clayhouse'], ['West at clayhouse'] ], 'and the page is as it was';
 };
@@ -167,6 +173,24 @@ subtest 'a location that is deleted afterwards' => sub {
         $t->content_unlike( qr/In the west|\L$place\E-hall/, "$place: with no trace of its own" );
         is scalar @$logged, 1, "$place: one line is logged";
         like $logged->[0], qr/\Awarn: .*\Q$PAGE\E of the tenant clayhouse .* program-list/, "$place: a warning, which says where";
+    }
+};
+
+# An admin copies what stands beside the editor's text box. A line that narrows the list is only ever added on purpose.
+subtest 'copying an example hides no program' => sub {
+    my %has  = ( location => 'Registry::DAO::Location', 'program-type' => 'Registry::DAO::ProgramType' );
+    my $help = Registry::Theme::Help->of( Registry::Theme->version(1), $PAGE,
+        { map { $_ => [ map { { name => $_->name, slug => $_->slug } } $has{$_}->list( $in{kilnyard} )->@* ] } keys %has } );
+    my ($list) = grep { $_->{name} eq 'program-list' } @{ $help->{components} };
+
+    saved_ok( kilnyard => "$list->{example}\n" );
+    is_deeply [ map { sort @$_ } listed( storefront('kilnyard') )->@* ], [ 'East at kilnyard', 'West at kilnyard' ], 'every program is there';
+
+    my %shows = ( location => ['East at kilnyard'], 'program-type' => [] );    # no program is of the first type
+    is_deeply [ map { $_->{name} } @{ $list->{options} } ], [ sort keys %shows ], 'the lines that can be added';
+    for my $option ( @{ $list->{options} } ) {
+        saved_ok( kilnyard => $list->{example} =~ s/\n(?=```\z)/\n$option->{example}\n/r . "\n" );
+        is_deeply [ map {@$_} listed( storefront('kilnyard') )->@* ], $shows{ $option->{name} }, "$option->{example}: it narrows the list, as it says";
     }
 };
 

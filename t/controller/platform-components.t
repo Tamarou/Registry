@@ -499,7 +499,7 @@ subtest 'headings in their order' => sub {
         is $dom->find('program-list h1')->size, 0, "$what: no h1";
         my $empty = shown( \%EMPTY )->at('.landing-hero :is(h1, h2, h3, h4, h5, h6)')->tag;
         my ( undef, $below ) = split / /, $levels;
-        is $empty, $text =~ /Its heading/ ? $below // 'h6' : 'h1', "$what: the words when nothing is listed";
+        is $empty, $text =~ /Its heading/ ? $below // 'h6' : $text =~ /^# Title/ ? ( split / /, $levels )[0] : 'h1', "$what: the words when nothing is listed";
     }
     storefront("## Part\n\n``` family-home\n# Yours\n```\n");
     is_deeply shown()->find('family-home :is(h2, h3, h4)')->map('tag')->uniq->to_array, [qw( h3 h4 )], q{the family's panels are under their heading};
