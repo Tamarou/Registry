@@ -150,6 +150,30 @@ subtest 'a page longer than all of it is read and not kept' => sub {
     is reads( $ids[4] ), 1, 'in the place of all others';
 };
 
+subtest 'the long pages of others leave a short one kept' => sub {
+    start_again();
+    my $short = plant( text_of( 'Short', 5_000 ) );
+    is reads($short), 1, 'it is read, before all others';
+
+    # Three tenants with 200,000 characters each, seen in turn.
+    my %long;
+    for my $slug (qw( tall wide deep )) {
+        Registry::DAO::Tenant->provision( $dao->db, { name => ucfirst $slug, slug => $slug, users => [] } );
+        my $their = $dao->connect_schema($slug)->db;
+        $their->query('UPDATE theme_settings SET is_own = true');
+        $long{$slug} = { db => $their, ids => [ map { $their->insert( 'theme_pages', { page => $PAGE, source => text_of("$slug $_"), base_version => 1, saved_by => $admin }, { returning => 'id' } )->hash->{id} } 1, 2 ] };
+    }
+    for my $id ( 0, 1, 0, 1 ) {
+        for my $slug ( sort keys %long ) {
+            $long{$slug}{db}->query( 'UPDATE theme_pages SET saved_at = clock_timestamp() WHERE id = ?', $long{$slug}{ids}[$id] );
+            my $c = $app->build_controller;
+            $c->req->headers->host("$slug.localhost");
+            is $c->page_for($PAGE)->{revision}, $long{$slug}{ids}[$id], "$slug sees its own";
+        }
+    }
+    is reads($short), 0, 'the short one is still kept';
+};
+
 subtest 'a refused page is kept too' => sub {
     start_again();
     my $text = spoilt( text_of('Spoilt') );
