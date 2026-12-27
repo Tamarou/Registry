@@ -275,10 +275,54 @@ subtest 'no page of a tenant hides the editor' => sub {
         for my $page ( sort keys %row ) {
             $sdb->insert( 'theme_pages', { page => $page, source => $row{$page}, base_version => 1, saved_by => $platform->primary_user($db)->id } );
         }
-        editor_ok( $t->get_ok( '/page-editor' => { Host => $host } ), $who )->content_unlike( qr/xyzzy/, 'and nothing of the pages is in it' );
+        my sub only_quoted_ok ($what) {
+            editor_ok( $t, $what );
+            my $dom = $t->tx->res->dom;
+            is $dom->find('[data-page][data-state="attention"]')->size, scalar @editable, "$what: the list says that each page has a problem";
+            $_->remove for $dom->find('[data-page]')->each;
+            unlike $dom->to_string, qr/xyzzy/, "$what: and nothing of the pages is elsewhere in it";
+        }
+        $t->get_ok( '/page-editor' => { Host => $host } );
+        only_quoted_ok($who);
         my ($run) = runs($schema)->@*;
-        editor_ok( $t->post_ok( "/page-editor/$run->{id}/pages" => { Host => $host } => form => { do => 'save' } ), "$who, a post" )->content_unlike(qr/xyzzy/);
+        $t->post_ok( "/page-editor/$run->{id}/pages" => { Host => $host } => form => { do => 'save' } );
+        only_quoted_ok("$who, a post");
     }
+};
+
+subtest 'the page itself asks who is there' => sub {
+    my $in_tenant = $dao->connect_schema('clayhouse')->db;
+    my $second    = tenant_authored_row( $in_tenant, 'our-second', { slug => 'words', description => 'x', class => 'Registry::DAO::WorkflowStep' },
+        { slug => 'pages', description => 'x', class => 'Registry::DAO::WorkflowSteps::PageEditor' } );
+    $in_tenant->update( 'workflows', { roles => [qw( admin staff )] }, { id => $second->id } );
+    my $step = $second->get_step( $in_tenant, { slug => 'pages' } );
+
+    # A run of each, which waits at the second step.
+    my sub run_of ($who) {
+        my ($user) = map { $_->[1] } grep { $_->[0] eq $who } $audiences->audiences;
+        my $run = $second->new_run( $in_tenant, { system => 1 } );
+        $run->process( $in_tenant, $second->first_step($in_tenant), {} );
+        $run->update_data( $in_tenant, { user => { id => $user->id, role => 'admin', user_type => 'admin' } } ) if $user;
+        is $run->next_step($in_tenant)->slug, 'pages', "$who: the run waits at the editor's step";
+        return $run;
+    }
+
+    # As a browser gets there: the first step by the workflow's address, then a form.
+    my $staff = $audiences->client('tenant staff');
+    $staff->post_ok( '/our-second' => $AT_TENANT )->status_is( 302, 'staff may start the workflow' );
+    my $address = $staff->tx->res->headers->location;
+    like $address, qr{/pages\z}, 'which leads them to its second step';
+    refused_ok( $staff->get_ok( $address => $AT_TENANT ), 'staff', 'staff, at the second step' );
+    $staff->content_unlike( qr/Front page|Adding or changing/, 'and nothing of its data' );
+
+    is $step->prepare_template_data( $in_tenant, run_of('tenant admin') )->{screen}{name}, 'list', 'an admin is given the list';
+    for my $who ( 'platform admin', 'tenant staff', 'tenant parent', 'tenant student', 'visitor, tenant' ) {
+        my $run = run_of($who);
+        ok !eval { $step->prepare_template_data( $in_tenant, $run ); 1 }, "and not: $who";
+        isa_ok $@, 'Registry::Refusal', 'what it dies with';
+    }
+    ok !eval { $step->prepare_template_data( $in_tenant, undef ); 1 }, 'nor anyone without a run';
+    isa_ok $@, 'Registry::Refusal', 'what it dies with';
 };
 
 subtest 'the menu has no dead entry before the import' => sub {

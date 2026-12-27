@@ -6,4 +6,5 @@
 <div class="stack" data-page-editor="<%= $screen->{name} %>">
     <h1><%= title %></h1>
     <p>Here you change the words, the order, the questions and the ready-made parts of your pages.</p>
+    %= include "page-editor/_$screen->{name}"
 </div>
