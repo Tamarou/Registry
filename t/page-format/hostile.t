@@ -29,7 +29,7 @@ my %IS_TYPE = map { $_ => 1 } qw(
 my %IS_CODE = map { $_ => 1 } qw(
     too_long too_deep html link image list value unclosed form field component unsupported
     unknown_value unknown_list unknown_photo unknown_form missing_form unknown_field missing_field
-    unknown_component missing_component option too_many
+    unknown_component missing_component option too_many too_many_components
 );
 
 my %CONTRACT = (
