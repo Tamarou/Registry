@@ -528,11 +528,37 @@ subtest 'a page of nothing but mistakes' => sub {
         [ '1 missing_field', '1 missing_field', '4 form', '4 missing_field' ], 'the document\'s own come first on a line';
 };
 
+subtest 'advice about photos fits what the page may use' => sub {
+    my $holds = 'the name of one of your photos in small letters, digits and single hyphens.';
+    my $write = 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
+        . ' Write it as a: /vase.png to show it, with a blank line between such lines, or';
+    for my $case (
+        [
+            '![Kids](kiln)',
+            'There is no photo called `kiln`: take it out.',
+            'There is no photo called `kiln`: use the name of one of your photos, or take it out.',
+        ],
+        [
+            '![](kiln)',
+            'This page cannot hold photos: take this one out.',
+            "Write a photo as ![What it shows](photo-name): it needs a description, and $holds",
+        ],
+        [ "![b][a]\n\n[a]: /vase.png", "$write take this line and the photo out.", "$write write $holds" ],
+        )
+    {
+        my ( $page, $without, $with ) = @$case;
+        is_deeply [ map { $_->{message} } @{ check( $page, {} ) } ], [$without], "$page, where no photo can be";
+        is_deeply [ map { $_->{message} } @{ check( $page, { photos => [] } ) } ], [$without], '... also when the list is empty';
+        is_deeply [ map { $_->{message} } @{ check( $page, { photos => ['pottery-wheel'] } ) } ], [$with], '... and where there are some';
+        is_deeply [ map { sort keys %$_ } @{ check( $page, {} ) } ], [qw( code line message )], '... with nothing else in the error';
+    }
+};
+
 # Each platform web component costs time at every visit. A page may use a block of any name for that.
 subtest 'twenty platform web components at most' => sub {
     my %may   = ( components => { 'program-list' => {} }, forms => { map { +"f$_" => {} } 1 .. 21 } );
     my $list  = "``` program-list\n```\n";
-    my $words = sub ($many) { return "A page may hold 20 ready-made parts (platform web components), and this one has $many: take some out, or make two pages." };
+    my $words = sub ($many) { return "A page may hold 20 ready-made parts (platform web components), and this one has $many: take some out." };
     is_deeply codes( $list x 20, \%may ), [], 'twenty are right';
     is_deeply codes( $list x 21, \%may ), ['41 too_many_components'], 'twenty-one are an error, on the line of the last';
     is message( $list x 21, \%may ), $words->(21), '... which says how many there are';

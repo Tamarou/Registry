@@ -66,19 +66,25 @@ my sub error_for ( $definition, $used, $by ) {
     my $do       = $is_plain ? 'write it as ' . cut( trim($name) . $rest ) : 'put \ before the [';
     my $Do       = ucfirst $do;
     my $apart    = 'with a blank line between such lines';
+    my $is_photo = !defined $used && defined $by && $by ne 'link';
     my $message  =
         defined $used ? 'Links to "' . cut( trim( $name =~ s/\s+/ /gr ) ) . qq(" use the address on line $used, so this line is not shown. Take it out, or $do to show it.)
         : defined $by ? 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no '
-            . ( $by eq 'link' ? 'address' : 'name of a photo' ) . ". $Do to show it, $apart, or "
+            . ( $is_photo ? 'name of a photo' : 'address' ) . ". $Do to show it, $apart, or "
             . (
-              $by eq 'link'
-            ? 'start the address with / for a page of this site, '
-                . ( $rest =~ /@/ ? 'with https:// for another, or with mailto: for an email address.' : 'or with https:// for another.' )
-            : "write the name of one of your photos in $NAMES{photo}{holds}."
+              $is_photo        ? ''
+            : $rest =~ /@/   ? 'start the address with / for a page of this site, with https:// for another, or with mailto: for an email address.'
+            :                  'start the address with / for a page of this site, or with https:// for another.'
             )
         : 'A line that starts with words in brackets and a colon is not shown: it only gives an address to links, and no link uses this one. '
             . ( $is_plain ? "$Do, or put \\ before the [ to show the brackets too, $apart." : "$Do to show it as it is typed, $apart." );
-    return { line => $line, code => 'link', message => $message };
+    my %error = ( line => $line, code => 'link', message => $message );
+    return \%error if !$is_photo;
+    return {
+        %error,
+        message   => "${message}write the name of one of your photos in $NAMES{photo}{holds}.",
+        no_photos => "${message}take this line and the photo out.",
+    };
 }
 
 # read($source) -> ( \@lines, \@errors, \%refused ): the line on which each
