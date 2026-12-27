@@ -159,6 +159,9 @@ subtest 'the page that asked waits as long as the link lasts' => sub {
         my ($t) = ask($email);
         is $t->tx->res->dom->at('#poll-target')->attr('data-wait-minutes'), 60, $email;
     }
+    $db->query(q{UPDATE registry.tenants SET magic_link_expiry_hours = NULL WHERE slug = 'registry'});
+    my ($t) = ask();
+    is $t->tx->res->dom->at('#poll-target')->attr('data-wait-minutes'), 60, 'the default hour, when the tenant has none';
 };
 
 done_testing;

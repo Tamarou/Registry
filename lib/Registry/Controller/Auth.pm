@@ -115,7 +115,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
         # Per tenant, falling back to the same hour the column and
         # MagicLinkToken default to (#450). The page waits as long as this.
         my $tenant = Registry::DAO::Tenant->find( $self->dao->db, { slug => $self->tenant } );
-        my $expiry = $tenant ? $tenant->magic_link_expiry_hours : 1;
+        my $expiry = ( $tenant && $tenant->magic_link_expiry_hours ) // 1;
         if ($email) {
             try {
                 my $dao  = $self->dao;
