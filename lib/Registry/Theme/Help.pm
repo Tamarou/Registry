@@ -66,16 +66,31 @@ my sub option_example ( $option, $about, $records ) {
     return undef;
 }
 
+# What is said under the example of an option that names a record, by the kind of the record, when a page can name another.
+my %OTHERS = ( location => 'Your other places are listed below.' );
+my sub others_note ( $about, $records ) {
+    my $note   = $OTHERS{ $about->{of} // '' } // return undef;
+    my $can_be = 0;
+    for my $record ( @{ $records->{ $about->{of} } // [] } ) {
+        return $note if defined __PACKAGE__->typed( $record->{slug} ) && ++$can_be > 1;
+    }
+    return undef;
+}
+
 # What the help says of a component. Its block has only the options that it must have: any other may narrow what the
 # component shows, down to nothing, and whoever copies the block would not know why.
 my sub component_help ( $component, $about, $records ) {
     my $takes   = $about->{options};
-    my @options = map { {
-        name     => $_,
-        describe => $takes->{$_}{describe},
-        example  => option_example( $_, $takes->{$_}, $records ),
-        required => $takes->{$_}{required} ? 1 : 0,
-    } } sort keys %$takes;
+    my @options = map {
+        my $note = others_note( $takes->{$_}, $records );
+        {
+            name     => $_,
+            describe => $takes->{$_}{describe},
+            example  => option_example( $_, $takes->{$_}, $records ),
+            required => $takes->{$_}{required} ? 1 : 0,
+            defined $note ? ( note => $note ) : (),
+        }
+    } sort keys %$takes;
     my @lines = map { $_->{example} // "$_->{name} " . such_as( $takes->{ $_->{name} } ) } grep { $_->{required} } @options;
     return {
         name     => $component->name,
@@ -113,7 +128,8 @@ my sub list_example ( $list, $shipped, @fields ) {
 # of( $theme, $page_name, \%records ) -> { values, lists, fields, components }, each a list in the order of names, of
 # { name, describe, example, required }. An entry of values has note too, which says where it cannot stand; one of fields
 # has form, the id of its form; and one of components has options, a list of the same four, where example is the line to
-# add to the block, or undef when the tenant has no record to name. \%records is what the tenant
+# add to the block, or undef when the tenant has no record to name, and which has a note when it names a place and there
+# are others. \%records is what the tenant
 # has, in the order in which it is offered: { location => [ { name, slug }, ... ], 'program-type' => [ ... ] }.
 sub of ( $class, $theme, $page_name, $records = {} ) {
     my $page = $theme->page($page_name) // croak 'The theme has no page called ' . ( $page_name // 'nothing' );

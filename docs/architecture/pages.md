@@ -1451,7 +1451,7 @@ Only `attention` fills in the other keys:
   is gone. The list then says "Nobody can register on this page." too.
 
 The admin's home lists the pages in this state. A page whose workflow the tenant may
-not run now is marked "Nobody can open this page now, because it is switched off."
+not run now is marked "Nobody can open this page now, because your plan does not include it."
 
 `Registry::DAO::ThemePage->missing_records( $db, $page )` finds the records that are
 gone. `page_state` asks it each time, because a page that was right yesterday may name
@@ -1532,7 +1532,7 @@ admin can still go back.
 | `current( $db, $name, $base_version )` | The newest revision made from that version, or undef |
 | `revision( $db, $name, $id )` | The revision of this page with this id, or undef, also for an id that is no uuid |
 | `revisions( $db, $name, $most )` | An arrayref of the `$most` newest revisions, newest first, whatever version they were made from. Without `$most`, all |
-| `saves( $db, $name, $most )` | The same without the texts, for a list: `{ id, saved_by, saved_at }` |
+| `saves( $db, $name, $most, $original )` | The same without the texts, for a list: `{ id, saved_by, saved_at, is_original }`. The last says whether its text is `$original` |
 | `missing_records( $db, $page )` | An arrayref of errors, one for each option that names a record the tenant does not have, with the line of the option. `$page` is what `read_source` or `page_for` gives |
 | `records( $db, $kind )` | The tenant's records of this kind, `location` or `program-type`, by name |
 
@@ -1623,7 +1623,7 @@ to add to the block as the `example`.
 `$records` is what the tenant has, `{ location => [ { name, slug }, ... ],
 'program-type' => [ ... ] }`, in the order to offer it. An option that names a record
 takes its example from there. Its example is undef when the tenant has no record to
-name.
+name. One that names a location has a `note` when the page can name others too.
 
 `Registry::Theme::Help->typed($slug)` returns a short name as it must be typed in a
 page, or undef if no page can name it.

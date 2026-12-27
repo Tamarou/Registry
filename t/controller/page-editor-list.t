@@ -265,6 +265,12 @@ subtest 'where a page can be seen' => sub {
     # A workflow that is switched off is seen nowhere.
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
     is_deeply entry_of( 'clayhouse', $DETAILS )->find('a')->map('text')->to_array, ['Edit'], 'no link leads to a refusal';
+    set_own( 'clayhouse', 1 );
+    for ( [ $SHIPPED{$DETAILS}, '' ], [ $CHANGED, ' Your text is kept.' ], [ $NO_FORM, ' Your text is kept.' ] ) {
+        my ( $source, $kept ) = @$_;
+        plant( 'clayhouse', $DETAILS, $source );
+        like words_of( entry_of( 'clayhouse', $DETAILS ) ), qr/ Nobody can open this page now, because your plan does not include it\.\Q$kept\E Edit/, 'why nobody can open it, and that a text of their own is kept';
+    }
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
 };
 
@@ -296,7 +302,7 @@ subtest 'the home tells of a page that needs attention' => sub {
     is home_says( $staff, $audiences->tenant_host, '/admin-dashboard' ), undef, 'staff see nothing of it';
 
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
-    like admins_home(), qr/location has a problem\. Nobody can open this page now, because it is switched off\./, 'nor is it said that visitors see a page that is switched off';
+    like admins_home(), qr/location has a problem\. Nobody can open this page now, because your plan does not include it\. Your text is kept\./, 'nor is it said that visitors see a page that is switched off';
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
 
     # The statements about pages that a home asks for, counted on the connection of the request.

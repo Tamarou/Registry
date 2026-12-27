@@ -179,6 +179,7 @@ my @MOVED = (
       templates/offer-publishing/resource.html.ep
       templates/offer-publishing/use-policy.html.ep
       templates/page-editor/_attention.html.ep
+      templates/page-editor/_closed.html.ep
       templates/page-editor/_edit.html.ep
       templates/page-editor/_errors.html.ep
       templates/page-editor/_history.html.ep

@@ -41,7 +41,8 @@ Tasks 2 to 6 build on each other, so do them in order the first time.
 3. Press **Edit** below it.
 
 You see the name of the page, and under it a large box called **The text of the
-page**.
+page**. Below the box, **History** shows the versions of this page, and **All
+pages** takes you back to the list.
 
 The list also says how each page is doing:
 
@@ -53,7 +54,7 @@ The list also says how each page is doing:
 | **You have your own version** | Your version is kept, but visitors see the original page. To show yours, see [Show the original pages for the whole site](#show-the-original-pages-for-the-whole-site) |
 | **Has a problem** | Something on the page needs you. See [When a page has a problem](#10-when-a-page-has-a-problem) |
 | **Your front page is another page, which cannot be changed here yet.** | Your site starts with a page that is not in this list. You can still change the page of programs |
-| **Nobody can open this page now, because it is switched off.** | You can change the page and save it, but nobody sees it until it is switched on again. You cannot switch it on here |
+| **Nobody can open this page now, because your plan does not include it.** | You can change the page and save it, but nobody sees it until your plan includes it again. If you have your own version, you also see **Your text is kept.** |
 
 Times are in UTC, which may not be the time on your clock.
 
@@ -243,8 +244,8 @@ Nothing is lost when you undo. Your versions are all kept.
 
 ### Put an earlier version back
 
-1. Choose **Pages** in the menu.
-2. Press **History** below the page. You see every version, the newest first.
+1. Open the page.
+2. Press **History** below the box. You see every version, the newest first.
 3. Press **Look at it** to read a version. To return to the list, press **All
    versions**.
 4. Press **Put this one back** at the version you want.
@@ -254,23 +255,24 @@ is now also the newest version in the list.
 
 ### Go back to the original page
 
-1. Choose **Pages** in the menu.
-2. Press **History** below the page.
+1. Open the page.
+2. Press **History** below the box.
 3. Press **Go back to the original page**.
 
 You see **The original page is back.** and **Everyone sees this now.** The original
-page is now the newest version in the list, and yours are below it.
+page is now the newest version in the list, and yours are below it. In the list it is
+marked **This is the original page.**
 
 ### Show the original pages for the whole site
 
-1. Choose **Pages** in the menu.
+1. Choose **Pages** in the menu, or press **All pages** below the box.
 2. Below the list, press **Show the original pages instead of mine**.
 
 You see **Everyone sees the original pages now.** and **Yours are kept.**
 
 To show yours again, press **Show my pages again** in the same place. You see
 **Everyone sees your own pages now.** If one of your pages has a problem or is
-switched off, you see which pages are shown instead.
+not in your plan, you see which of yours are shown.
 
 If you save a page while the original pages are shown, you are asked again whether
 to use your own pages, as in [task 3](#3-save-for-the-first-time).

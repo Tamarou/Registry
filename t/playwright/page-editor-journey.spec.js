@@ -137,6 +137,7 @@ test.describe('the guide to editing pages', () => {
       if (!javaScriptEnabled) await page.getByText('What this page may use').click();
       await expect(page.getByRole('heading', { name: 'Your places and kinds of program' })).toBeVisible();
       await expect(page.locator('[data-records]')).toContainText('Type main-hall for Main Hall');
+      await expect(page.locator('.page-help')).toContainText('Your other places are listed below.');
       await saveAs(ONE_PLACE);
       await visitorSees(visitor, wordsIn(ONE_PLACE), [inHall]);
       await saveAs(TWO_PLACES);
@@ -146,8 +147,8 @@ test.describe('the guide to editing pages', () => {
 
       // 7. Undo: an earlier version, the original page, and the original pages of the whole site.
       const openHistory = async () => {
-        await openPages(page);
-        await page.getByRole('link', { name: 'History: Front page: programs' }).click();
+        await openFront(page);
+        await page.getByRole('link', { name: 'History', exact: true }).click();
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('History of "Front page: programs"');
       };
       await openHistory();
@@ -163,13 +164,16 @@ test.describe('the guide to editing pages', () => {
       await openHistory();
       await press(page, 'Go back to the original page');
       await expect(status(page)).toContainText('The original page is back. Everyone sees this now.');
+      await expect(versions.first()).toContainText('This is the original page.');
+      await expect(page.getByText('This is the original page.'), 'and no other version is marked').toHaveCount(1);
       await visitorSeesOriginal();
       expect(stored(testDB), 'every version is kept, and the original page is the newest').toEqual([...saves, HEADINGS, shipped]);
 
       await openHistory();
       await versions.nth(1).getByRole('button', { name: 'Put this one back' }).click();
       await visitorSees(visitor, wordsIn(HEADINGS), both);
-      await openPages(page);
+      await openFront(page);
+      await page.getByRole('link', { name: 'All pages' }).click();
       await press(page, 'Show the original pages instead of mine');
       await expect(status(page)).toHaveText('Everyone sees the original pages now. Yours are kept.');
       await visitorSeesOriginal();

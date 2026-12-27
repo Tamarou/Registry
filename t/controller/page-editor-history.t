@@ -180,9 +180,20 @@ subtest 'the versions are listed newest first' => sub {
     like words_of( dom()->at('[data-page-editor]') ), qr/Only the newest 50 versions are listed\./, 'with a sentence';
 
     # Fifty texts are not fetched to show a line about each.
-    my $saves = Registry::DAO::ThemePage->saves( $in{clayhouse}, $FRONT, 2 );
+    my $saves = Registry::DAO::ThemePage->saves( $in{clayhouse}, $FRONT, 2, front(50) );
     is_deeply [ map { $_->{id} } @$saves ], [ @ids[ 50, 49 ] ], 'the database gives as many as are asked for';
-    is_deeply [ sort keys $saves->[0]->%* ], [qw( id saved_at saved_by )], 'and none of the texts';
+    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original saved_at saved_by )], 'and none of the texts';
+
+    # The version that has the original text, wherever it stands.
+    start_over();
+    @ids = map { plant($_) } front('one'), $SHIPPED{$FRONT}, front('two'), $SHIPPED{$FRONT};
+    history();
+    is_deeply [ map { words_of($_) =~ /This is the original page\./ ? 1 : 0 } entries()->@* ], [ 1, 0, 1, 0 ], 'the original page is marked';
+    like words_of( entries()->[0] ), qr/Visitors see this version now\./, 'and still said to be seen';
+    for ( [ $ids[1], 1 ], [ $ids[2], 0 ] ) {
+        history( $FRONT, revision => $_->[0] );
+        is words_of( dom()->at('[data-page-editor]') ) =~ /This is the original page\./ ? 1 : 0, $_->[1], 'also where a version is looked at';
+    }
 
     for my $unknown ( [ 'no/such', view => 'history' ], [ $FRONT, view => 'no-such-view' ], [ $FRONT, view => [ 'history', 'history' ] ] ) {
         my ( $page, %query ) = @$unknown;
@@ -245,7 +256,7 @@ subtest 'an earlier version is put back' => sub {
     plant( details('second'), page => $DETAILS );
     history($DETAILS);
     send_form( form_for( 'put-back', $first ) );
-    is said('status'), 'The version you chose is put back. Nobody can open this page now, because it is switched off.', 'a page that is switched off is not said to be seen';
+    is said('status'), 'The version you chose is put back. Nobody can open this page now, because your plan does not include it. Your text is kept.', 'a page that is switched off is not said to be seen';
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
 
     # Somebody goes back to the original pages while it is read.
@@ -657,12 +668,14 @@ subtest 'a request that is cut does nothing, as it says' => sub {
 };
 
 subtest 'nobody is said to see a page that is switched off' => sub {
-    my $off = 'Nobody can open this page now, because it is switched off.';
+    my $off  = 'Nobody can open this page now, because your plan does not include it.';
+    my $kept = 'Your text is kept.';
     my $said_ok = sub ($what) {
         my $words = words_of( dom()->at('[data-page-editor]') );
         like $words, qr/\Q$off\E/, "$what: it is said that nobody can open it";
         unlike $words, qr/(?:Visitors|Everyone) (?:already |also )?sees? /, "$what: and nobody is said to see anything" or diag $words;
         unlike $words, qr/visitors see/, "$what: anywhere";
+        is scalar( () = $words =~ /\Q$kept\E/g ), 1, "$what: their text is said to be kept, once" if screen() eq 'history';
     };
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
     my $edit = sub () { $mine->get_ok( Mojo::URL->new('/page-editor')->query( page => $DETAILS ) => {%HOST} )->status_is(200) };
@@ -682,15 +695,15 @@ subtest 'nobody is said to see a page that is switched off' => sub {
         send_form($back);
         $said_ok->("$how, putting back without a tick");
         send_form( $back, make_own => 1 );
-        like said('status'), qr/\AThe version you chose is put back\. \Q$off\E\z/, "$how: put back";
+        like said('status'), qr/\AThe version you chose is put back\. \Q$off $kept\E\z/, "$how: put back";
         $said_ok->("$how, putting back");
         history($DETAILS);
         $start //= form_for('start-again');
         send_form( form_for('start-again') );
-        like said('status'), qr/\AThe original page is back\. \Q$off\E\z/, "$how: started again";
+        like said('status'), qr/\AThe original page is back\. \Q$off $kept\E\z/, "$how: started again";
         $said_ok->("$how, starting again");
         send_form($start);
-        like said('status'), qr/\AThis page has its original text already\. \Q$off\E\z/, "$how: twice";
+        like said('status'), qr/\AThis page has its original text already\. \Q$off $kept\E\z/, "$how: twice";
         $said_ok->("$how, starting again twice");
         history($DETAILS);
         send_form( form_for( 'put-back', $old ) );
@@ -712,7 +725,7 @@ subtest 'nobody is said to see a page that is switched off' => sub {
         my $entry = words_of( dom()->at(qq{[data-page="$DETAILS"]}) );
         like $entry, qr/\Q$off\E/, "$how: the list says so";
         unlike $entry, qr/[Vv]isitors/, 'and not that visitors see it';
-        unlike words_of( dom()->at(qq{[data-page="$FRONT"]}) ), qr/switched off/, 'of this page alone';
+        unlike words_of( dom()->at(qq{[data-page="$FRONT"]}) ), qr/your plan/, 'of this page alone';
     }
 
     # Somebody goes back to the original pages while it is read.

@@ -188,14 +188,14 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             opened => $newest ? $newest->id : '',
         );
         if ($revision) {
-            return { %screen, version => { id => $revision->id, text => $revision->source, saved( $db, $revision )->%* }, come_back => come_back( $db, $theme, $is_own, $page, $pages ), %more };
+            return { %screen, version => { id => $revision->id, text => $revision->source, is_original => !is_changed( $theme, $revision ), saved( $db, $revision )->%* }, come_back => come_back( $db, $theme, $is_own, $page, $pages ), %more };
         }
-        my @saves = Registry::DAO::ThemePage->saves( $db, $name, $MOST_LISTED + 1 )->@*;
+        my @saves = Registry::DAO::ThemePage->saves( $db, $name, $MOST_LISTED + 1, Registry::PageReader->with_lf( $theme->source($name) ) )->@*;
         my $left  = @saves > $MOST_LISTED && pop @saves;
         my %name  = map { $_ => name_of( $db, $_ ) } uniq map { $_->{saved_by} } @saves;
         return {
             %screen,
-            versions     => [ map { { id => $_->{id}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
+            versions     => [ map { { id => $_->{id}, is_original => $_->{is_original}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
             most         => $left ? $MOST_LISTED : undef,
             has_original => $is_own && is_changed( $theme, $newest ) ? 1 : 0,
             %more,
