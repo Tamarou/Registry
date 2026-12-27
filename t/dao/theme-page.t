@@ -280,7 +280,7 @@ subtest 'two processes save at once' => sub {
         }
         my $deadline = steady_time() + 20;
         select undef, undef, undef, 0.005 while locks(0) < 2 && steady_time() < $deadline;
-        is locks(0), 2, "round $round: both wait for the lock";
+        my $both_wait = is locks(0), 2, "round $round: both wait for the lock";
         $tx->commit;
         my %told;
         for my $person (@people) {
@@ -293,6 +293,7 @@ subtest 'two processes save at once' => sub {
         is_deeply \%told, { page => [ $rows->[-1]{id} ], newer => [ $rows->[-1]{id} ] }, "round $round: one is stored, and the other is given that one";
         is scalar @$rows, $before + 1, "round $round: there is one row more";
         clear();
+        last if !$both_wait;    # the next rounds would each wait as long
     }
 };
 
