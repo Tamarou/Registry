@@ -43,12 +43,13 @@ template:
 | Kind | Has | `GET /<slug>` | Examples |
 |---|---|---|---|
 | **Page** | `templates/<slug>/index.html.ep` | Renders the landing page. No run starts. | `user-creation` (People), `offer-publishing` (Payments), `platform-dashboard`, `platform-tenants` |
-| **Task** | No `index` template | Starts a run (or resumes the visitor's own unfinished run) and renders its first step. | `program-setup`, `in-studio-day-view`, `session-checkout` |
+| **Task** | No `index` template | Starts a run (or resumes the visitor's own unfinished run) and renders its first step. | `program-setup`, `in-studio-day-view`, `session-checkout`, `page-editor` (Pages) |
 
 A landing page's data comes from its first step's `landing_data`, which is
-told who is asking. A step class that says `page_only` (`Home`,
-`PlatformPage`) is a page and nothing more: a `POST /<slug>` answers 405 and
-starts nothing.
+told who is asking. When the first step's class says `page_only`, a
+`POST /<slug>` answers 405 and starts nothing. `Home` and `PlatformPage` say it,
+because they are pages and nothing more. The page editor says it too, although it
+has no `index` template: a `GET` starts its run, and its forms post to that run.
 
 Two rules decide who sees a page, and both are asked before anything renders:
 
@@ -115,8 +116,8 @@ The default menus:
 
 | Home | Group: entries |
 |---|---|
-| `platform-dashboard` | Platform: Tenants, Revenue, Usage, Runbook, Settings. Platform tenant: People, Payments. |
-| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. Site: Templates. |
+| `platform-dashboard` | Platform: Tenants, Revenue, Usage, Runbook, Settings. Platform tenant: People, Payments, Pages. |
+| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. |
 | `tenant-storefront` | Book: Register for a program, Book a class. My bookings: Change a booking, Drop a booking. |
 
 Each tenant holds its own copy of these workflows, so the operator can change
@@ -126,7 +127,9 @@ equal to the previous default and names each copy it skips in a NOTICE
 (`admin-dashboard-home`, `storefront-family-home`).
 
 The menu is only the bar's list. What a home's page shows (its panels and
-their links) is its template, which only the operator can change (section 8).
+their links) is its page. An `.ep` page only the operator can change. A page in
+Markdown, such as the storefront, an admin with the page editor can change
+(section 8).
 
 ## 3. Showing and setting a home and menu (operator)
 
@@ -217,6 +220,36 @@ The file's shape:
 A menu entry is a slug, never a URL, and its text is escaped when shown. So a
 menu can arrange and hide links, and can never grant a page or inject markup.
 
+### Add Pages to a menu that was changed
+
+Pages opens the page editor. A deploy added it to the platform's menu
+(`platform-pages-menu`), but only if that menu was still the default. If it was
+not, the deploy said so in a NOTICE. Then add the entry yourself:
+
+1. Save what the home is now. `set` replaces all three keys, so start from this
+   file and never from an empty one:
+
+   ```bash
+   carton exec ./registry home show registry platform-dashboard > platform-home.json
+   ```
+
+2. In the file, add this entry at the end of the list `menu`, with a comma before
+   it:
+
+   ```json
+   { "slug": "page-editor", "label": "Pages", "group": "Platform tenant" }
+   ```
+
+3. Make it the home:
+
+   ```bash
+   carton exec ./registry home set registry platform-dashboard platform-home.json
+   ```
+
+It prints the home with the new entry, and Pages is in the platform admin's menu on
+the next page. Tenants do not have the page editor yet. They get their entry
+together with the preview.
+
 ### What `set` refuses
 
 Each refusal exits non-zero, prints the reason and writes nothing:
@@ -268,8 +301,8 @@ these hold. Check them in order:
    [the 403 checklist](workflow-entitlements.md#3-why-a-workflow-url-answers-403-or-404).
    Opening `/<slug>` as that person shows which.
 
-For example, staff do not see Payments, Class setup, Class schedule,
-Requests or Templates on the admin home: those workflows admit `admin` only.
+For example, staff do not see Payments, Class setup, Class schedule or
+Requests on the admin home: those workflows admit `admin` only.
 Students do not see Change a booking or Drop a booking: those admit
 `parent`, `admin` and `staff`.
 
@@ -396,13 +429,20 @@ reach wider than the tenant's choice: compose refuses it with 400 and sends
 nothing. The setting is stored in `registry.tenants.message_reach`; `NULL` is
 the default.
 
-## 8. Changing a home's page (operator)
+## 8. Changing a home's page
 
-A home's page is a file: `templates/admin-dashboard/dashboard-overview.html.ep` for
-admins and staff, and `themes/1/pages/tenant-storefront/program-listing.md` for
-families. Every tenant with that home is shown the same file. To change it, change
-the file and deploy. (Registry can keep a tenant's own version of a page in
-Markdown, but [nobody can write one yet](../architecture/pages.md#a-tenants-own-page).)
+Who can change a home's page depends on its kind:
+
+| Home | Its file | Who changes it |
+|---|---|---|
+| Admins and staff | `templates/admin-dashboard/dashboard-overview.html.ep` | The operator. It is an `.ep` page, and every tenant is shown the same file |
+| Families | `themes/1/pages/tenant-storefront/program-listing.md` | An admin with the page editor, for their own site only. It is a page in Markdown |
+
+To change the file itself, change it and deploy. The page in Markdown is then
+changed only for tenants that show the original.
+
+An admin follows [Editing your pages](editing-pages.md). So far only the platform
+has the page editor.
 
 What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),
