@@ -246,22 +246,41 @@ after asking has a box for it (`POST /auth/magic/code`), which works without
 JavaScript and takes spaces and dashes. The mail asks to give the code to nobody,
 and its subject does not hold it: a lock screen shows the subject.
 
-- **Which request**: the session holds the hash of the token it asked for, so a
-  code works only in the browser that asked. An address with no account, a
-  closed one, or one that has had its mails for the hour gives the session a
-  random hash of the same shape. The session cookie is signed, not encrypted:
-  anybody can read their own.
+- **Which request**: the session holds the hash of the token in the last mail that
+  was sent to this browser for the address it asked for last, so a code works only
+  in the browser that asked. A request that sends no mail leaves it as it was: the
+  code of the mail before goes on working. An address that never got a mail here,
+  because it has no account, a closed one, or one that has had its mails for the
+  hour, gives a random hash instead. The hash is encrypted under the application's
+  secret, anew for each request: the session cookie itself is signed, not
+  encrypted, and anybody can read their own. It would otherwise show whether a mail
+  went. Asking for another address always ends the request before it, or one's own
+  code would tell, by still working, that the other address has no account.
 - **Which code**: an HMAC of the token's hash under the application's secret. No
   row holds it; the mail is given it on the way out.
 - **Five tries**: `magic_link_tokens.code_tries` is raised by one conditional
   UPDATE before the code is looked at, so tries that come together, or to several
   processes, are never more than five. The link in the mail still works after
   them. What is not 6 digits is not counted.
+- **Ten wrong codes a day**: the same UPDATE looks at the sum of `code_tries` over
+  all mails of the account in this tenant, with the account's row locked. After ten,
+  no code is taken for the account, the right one included, until 24 hours after the
+  mails with the wrong tries ended. When each try was made is not stored, so this can
+  be longer than a day by as long as a link lasts. Links and passkeys go on working.
+  A right code takes its own try back when it signs in, and leaves the wrong ones
+  counted; so does a sign-in by the link.
 - **Once**: the code and the link spend the same `consumed_at`. Both end at
   `expires_at`, and both ask whether the account is active and has a role here.
-- **One answer**: a wrong code, a spent one and an address with no account get the
-  same page. Only the right code is told that an account is closed. What remains
+- **One answer**: a wrong code, a spent one, one after too many wrong ones and an
+  address with no account get the same page, which says that the button in the mail
+  works too. Only the right code is told that an account is closed. What remains
   is time: an address with an account is answered later, because a mail is sent.
+
+The forms that ask for a mail, take the code and confirm a link are sent once,
+however often the button is pressed (`public/js/send-once.js`): the browser drops the
+answer to a first press when a second follows, and with it the session. Without
+JavaScript a second press can still lose the sign-in. The server does not answer the
+repeat with a session, because the code would then work twice.
 
 A mail made by the account step of a booking (`AccountCheck`) has no code, and
 the page after it no box: no browser asked for that mail on the sign-in page.
@@ -272,6 +291,7 @@ the page after it no box: no browser asked for that mail on the sign-in page.
 
 - Sign-in mails: 5 an hour for one account (`MagicLinkToken->generate_for_mail`).
   Beyond that the page says the same, and no mail goes
+- Wrong codes: ten a day for one account, see above
 - `/auth/magic/request` and `/auth/magic/code`: the sign-in limit, 10 requests a
   minute for one IP address
 
@@ -514,7 +534,7 @@ Not needed (removed from earlier draft):
 | Token already used | "This link has already been used. Request a new one." |
 | Token not found | Generic "Invalid link" (don't leak whether token existed) |
 | Email not found in tenant, or its account had its mails for the hour | The same page as any other: "If an account exists for that email address, …" (don't leak) |
-| Code wrong, spent or too old, or no account | "That code did not work." and what to do, the same for all |
+| Code wrong, spent or too old, too many wrong ones, or no account | "That code did not work." and what to do, the same for all |
 
 ### API Key Errors
 
