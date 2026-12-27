@@ -36,6 +36,7 @@ The first is useful alone, because a page with a mistake is never saved and any 
 - Only an admin of the tenant edits its pages: the workflow's `roles` is `[admin]`, and each step checks who is asking again before it saves.
 - An admin can always open `/page-editor`. It is an `.ep` page of Registry's, and no page of a tenant can hide it.
 - What a tenant made or chose is kept in its own schema (ADR 009).
+- Only a POST with a good token changes anything. A link gives the step nothing but the names it lists (`link_may_carry`), and this one lists none. That rule is Registry's, and must be on main before task 5.
 - Every screen of the editor works without JavaScript.
 - No SQL outside `lib/Registry/DAO`. Migrations only add. Design system classes only, no inline scripts.
 - "Tenants", never "studios"; "platform web component", never "widget". No customer or AI model names.
@@ -106,9 +107,9 @@ The first is useful alone, because a page with a mistake is never saved and any 
 
 **Files:** Create `workflows/page-editor.yaml`, `lib/Registry/DAO/WorkflowSteps/PageEditor.pm`, `templates/page-editor/pages.html.ep` and `_list.html.ep`, the migration `page-editor`, `t/controller/page-editor.t`, `t/database/page-editor.t`. Modify `workflows/admin-dashboard.yml`, `workflows/platform-dashboard.yml`.
 
-**How:** the workflow has one step, `pages`, which never completes: every action answers with `stay`. Its screens are addresses, `/page-editor`, `/page-editor?page=NAME` and `/page-editor?page=NAME&view=history`, so Back, a second tab and the menu work.
+**How:** the workflow has one step, `pages`, which never completes: every action answers with `stay`. Its screens are addresses, `/page-editor`, `/page-editor?page=NAME` and `/page-editor?page=NAME&view=history`, so Back, a second tab and the menu work. They are read by `prepare_template_data` alone. Test, for each action, as an admin whose session has no run yet: a GET with every field of the form in its address changes no row and no setting.
 
-- [ ] The list, by workflow and then by step, with each page's state. It reads the stored pages as the storefront does, in the server, through the pages that it keeps: each was read within the limit when it was saved.
+- [ ] The list, by workflow and then by step, with each page's state. It reads the stored pages as the storefront does, in the server, through the pages that it keeps: each was read within the limit when it was saved. `ThemePage` also looks up the records that a page's options name, which is a query and no reading. Test: a page whose location is gone needs attention.
 - [ ] The migration publishes Solo's next version with `run:page-editor`, and puts "Pages" into the menus of `admin-dashboard` and `platform-dashboard`, in `registry` and every tenant schema. A menu that differs from the default is kept and named in a NOTICE, and the operator adds the entry with `registry home`.
 - [ ] Who may open it: an admin of the tenant. Not the platform's operator, unless they are one; not staff, a parent, a student, a visitor, or another tenant's admin. For the page and for every POST.
 

@@ -3,7 +3,7 @@
 
 # Assessment minute: the page editor plan
 
-**Recommendation:** open. Round 1 is answered; round 2 follows.
+**Recommendation:** open. Round 2 is answered; round 3 follows.
 
 Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the session that wrote the plan, so not counted as independent. Participants: A (fit with the application), B (security, and the admin who uses it), both on a prototype. `paad` is not installed.
 
@@ -11,18 +11,20 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 
 | id | round | class | consequence if it ships | answer | status |
 |---|---|---|---|---|---|
-| A1 | 1 | blocking | with three steps, "Pages" opens the page edited last, and choosing another does nothing | one step, with addressed screens (task 5) | answered |
-| A2, B4 | 1 | blocking | two tabs share a run, so a save overwrites a newer one without a word | the page and the opened revision are in the form (task 6) | answered |
-| A3, B5 | 1 | blocking | a sign-in that ended loses the text, though the plan promised otherwise | the refusal shows the text to copy (task 6) | answered |
-| A4 | 1 | blocking | the platform's admin, today's only one, gets no link | both homes' menus; the constraint speaks of the address (task 5) | answered |
-| A5 | 1 | blocking | a page that is shown cannot wait for a promise; the answer breaks | the list reads as the storefront does (task 5) | answered |
-| A6 | 1 | blocking | `save_p` cannot set `is_own` in its transaction | `make_own` (task 2) | answered |
-| B1, A8 | 1 | blocking | the preview's frame stays empty: our own headers refuse it | the two headers, for two answers only (task 8) | answered |
-| B2 | 1 | blocking | a link in the preview starts a real run | links have no address there (task 8) | answered |
-| B3 | 1 | blocking | a parent's preview says "Loading…" for ever | made-up content in its place (task 8) | answered |
-| B6 | 1 | blocking | the plan lets the operator in, and `roles` keeps them out | they stay out, as in every tenant's tools (task 5) | answered |
-| B7 | 1 | blocking | Review Focus 3 describes what does not happen | corrected | answered |
-| B8 | 1 | blocking | the preview is missing from what an admin sees, and saving is public at once | both are said | answered |
+| A1 | 1 | blocking | with three steps, "Pages" opens the page edited last, and choosing another does nothing | one step, with addressed screens (task 5) | released, round 2 |
+| A2, B4 | 1 | blocking | two tabs share a run, so a save overwrites a newer one without a word | the page and the opened revision are in the form (task 6) | released, round 2 |
+| A3, B5 | 1 | blocking | a sign-in that ended loses the text, though the plan promised otherwise | the refusal shows the text to copy (task 6) | released, round 2 |
+| A4 | 1 | blocking | the platform's admin, today's only one, gets no link | both homes' menus; the constraint speaks of the address (task 5) | released, round 2 |
+| A5 | 1 | blocking | a page that is shown cannot wait for a promise; the answer breaks | the list reads as the storefront does (task 5) | released, round 2 |
+| A6 | 1 | blocking | `save_p` cannot set `is_own` in its transaction | `make_own` (task 2) | released, round 2 |
+| B1, A8 | 1 | blocking | the preview's frame stays empty: our own headers refuse it | the two headers, for two answers only (task 8) | released, round 2 |
+| B2 | 1 | blocking | a link in the preview starts a real run | links have no address there (task 8) | released, round 2 |
+| B3 | 1 | blocking | a parent's preview says "Loading…" for ever | made-up content in its place (task 8) | released, round 2 |
+| B6 | 1 | blocking | the plan lets the operator in, and `roles` keeps them out | they stay out, as in every tenant's tools (task 5) | released, round 2 |
+| B7 | 1 | blocking | Review Focus 3 describes what does not happen | corrected | released, round 2 |
+| B8 | 1 | blocking | the preview is missing from what an admin sees, and saving is public at once | both are said | released, round 2 |
+| A17, C1 | 2 | blocking | a link on another site publishes a page: a GET that starts a run gives the first step what the address holds | the rule is mended for every workflow, before the editor (a pull request of its own); task 5 tests it | answered |
+| B18 | 2 | blocking | the list never says that a page's location is gone | `ThemePage` looks the records up (task 5) | answered |
 
 ## Residuals, carried to the issues
 
@@ -45,6 +47,20 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | B15 | Task 6 | With JavaScript, warn before unsaved text is left. |
 | B16 | Task 5 | An own page that is not shown any more is told on the admin's home as well, as the design says. |
 | B17 | Task 6 | Plainer: "Your pages will no longer change when Registry improves its own. Everything else still updates, and you can go back at any time." |
+| C2 | Task 3 | **The most important.** A page of 2,300 `program-list` blocks is read in 0.09 s and costs 3.2 s at each visit. At most 20 platform web components in a page, as an error of `Check`. |
+| A18, C8 | Task 5 | The step has no controller. The template asks `page_for`; the records need a method of `ThemePage`. |
+| A19 | Task 6 | Signed out with a good token, the role check redirects and the text is lost. Test both ways. |
+| A20, C3 | Tasks 2, 6 | One's own save is called someone else's after Back, and after "Use Registry's pages again". Say who saved and when. `opened` always names the newest revision there is. |
+| A21, A22 | Task 6 | After a save, link to `/page-editor?page=NAME`. `stay` asks for the page's data without parameters, so the step puts the whole screen into `template_data`. |
+| A23 | Task 5 | `t/database/admin-dashboard-home.t` changes with the menu. |
+| B19 | Task 6 | Show typed text again only to a request whose `Origin` is this site's, and at most 102,400 characters. |
+| B20 | Tasks 6, 8 | Preview pressed after the sign-in ended: say so inside the frame. The sign-in link of the page with the text opens a new tab. |
+| B22 | Task 6 | "Everyone sees this at once" and the link to the page, with a test. |
+| B23 | Task 8 | Only an admin may ask for a preview. The files lack family-home's template. The rule on links covers the finished page with its layout, and `area` and SVG links. |
+| C4 | Task 2 | `theme-page-is-text.t` looks for `save` and would not see `save_p`. It belongs to task 2: only the editor's step may name it. |
+| C5 | Tasks 4, 6 | An example such as `main-hall` passes the check and is refused by the save. List the tenant's own locations and program types, and use a real one. |
+| C9 | Task 5 | As A15. |
+| C10 | Task 5 | The migration moves holders of the version before, as earlier ones did. |
 
 ## Said on the open questions
 
@@ -56,3 +72,4 @@ Subject: `docs/superpowers/plans/2026-12-27-page-editor.md`. Drafter: the sessio
 | Round | Revision | A | B | C, fresh |
 |---|---|---|---|---|
 | 1 | `2eab88ad` | modify | modify | |
+| 2 | `819d3186` | modify | modify | modify |
