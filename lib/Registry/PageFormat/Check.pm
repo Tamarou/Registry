@@ -211,7 +211,7 @@ my sub check_value_names ( $mistakes, $values, @nodes ) {
 my sub check_photos ( $mistakes, $photos, @nodes ) {
     for my $node ( grep { !$photos->{about}{ $_->{photo} } } @nodes ) {
         $mistakes->add( unknown( $node, 'unknown_photo', $node->{photo}, $photos,
-            'There is no photo called `%s`', 'use the name of one of your photos, or take it out' ) );
+            'There is no photo called `%s`', @{ $photos->{names} } ? 'use the name of one of your photos, or take it out' : 'take it out' ) );
     }
     return;
 }
@@ -327,7 +327,7 @@ sub check ( $class, $document, $contract ) {
     check_photos( $mistakes, $may_use{photos}, $document->nodes('image') );
     my @unknown_forms      = check_forms( $mistakes, @may_use{qw(forms lists)}, \%forms_there, $known, @forms );
     $mistakes->add( error_at( $components[$MOST_COMPONENTS], 'too_many_components', sub {
-        return "A page may hold $MOST_COMPONENTS ready-made parts (platform web components), and this one has @{[ scalar @components ]}: take some out, or make two pages.";
+        return "A page may hold $MOST_COMPONENTS ready-made parts (platform web components), and this one has @{[ scalar @components ]}: take some out.";
     } ) ) if @components > $MOST_COMPONENTS;
     my @unknown_components = check_components( $mistakes, $may_use{components}, \%components_there, $known, @components );
 
@@ -345,6 +345,8 @@ sub check ( $class, $document, $contract ) {
     for my $error (@errors) {
         my $tag = $error->{tag};
         $error->{message} .= " Write it as a block that starts with ` ``` $tag`." if defined $tag && $may_use{components}{about}{$tag};
+        my $without = delete $error->{no_photos};
+        $error->{message} = $without if defined $without && !@{ $may_use{photos}{names} };
         delete $error->{near};
         my $say = delete $error->{say} // next;
         $error->{message} = $say->();

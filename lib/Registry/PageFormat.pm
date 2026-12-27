@@ -279,7 +279,7 @@ sub too_long ( $class, $source ) {
         $length-- if $source =~ /\A\x{feff}/;
         return undef if $length <= $MAX_LENGTH;
     }
-    return { line => 1, code => 'too_long', message => 'This page is too long to read: shorten it to 102,400 characters or fewer, or split it into several pages.' };
+    return { line => 1, code => 'too_long', message => 'This page is too long to read: shorten it to 102,400 characters or fewer.' };
 }
 
 # parse($source) -> a Registry::PageFormat::Document. $source is characters, not bytes.
@@ -415,6 +415,7 @@ sub parse ( $class, $source ) {
                     code    => 'image',
                     message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
                         . " and the name of one of your photos in $NAMES{photo}{holds}.",
+                    no_photos => 'This page cannot hold photos: take this one out.',
                 } );
             }
             undef $line if $has_lines_of_text;

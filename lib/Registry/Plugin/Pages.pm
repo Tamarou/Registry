@@ -369,6 +369,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 revision => $page->{revision},
             } );
         };
+        # Its step refuses these blank, also when an admin took required=yes out of a line.
+        my $forms    = $contract->{forms} // {};
+        my %required = map {
+            my $fields = $forms->{$_}{fields} // {};
+            ( $_ => { map { ( $_ => 1 ) } grep { ( $fields->{$_} // {} )->{required} } keys %$fields } )
+        } keys %$forms;
         my $written = Registry::PageHtml->render( $page->{document}, {
 
             # The answer to a form over HTMX goes where the page is, under its heading.
@@ -376,6 +382,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             values         => \%values,
             lists          => $given->{lists},
             fields         => \%answers,
+            required       => \%required,
             errors         => {
                 form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $c->stash('errors') ) // [] } ],
                 fields => { $refused_form ? ( $refused_id => $refused->{field_errors} ) : () },
@@ -391,7 +398,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             photo          => sub ($photo) { return ( $given->{photos} // {} )->{$photo} },
         } );
 
-        my $html = $is_full ? qq(<div class="landing-page">\n$written->{html}</div>\n) : "$written->{html}";
+        # The class tells the styles that an admin wrote what is in it.
+        my $class = $is_full ? 'landing-page' : 'page-content';
+        my $html  = qq(<div class="$class">\n$written->{html}</div>\n);
         $html .= '<script src="' . xml_escape( $c->static_url . $_ ) . qq(" defer></script>\n) for uniq @scripts;
         return (
             $html,

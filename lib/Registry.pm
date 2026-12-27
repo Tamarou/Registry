@@ -966,8 +966,8 @@ class Registry :isa(Mojolicious) {
         );
 
         # A save of the page editor whose sign-in ended reaches no step, and the typed text is nowhere else. So the
-        # refusal shows it, to copy: status 403, true. For any other request it does nothing and returns false. Asked
-        # wherever such a save can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
+        # refusal shows it, to copy: status 403, true. The editor's other buttons send no text, and are told that nothing
+        # was changed. For any other request it does nothing and returns false. Asked wherever such a request can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
         # the page holds nothing that saves, begins no session, and is given to a form of this address only.
         $self->helper(
             typed_text_back => sub ( $c, %opt ) {
@@ -976,9 +976,11 @@ class Registry :isa(Mojolicious) {
 
                 # The end of a request that is too long never came, and `do` is the last field of the form.
                 my $is_cut = $req->is_limit_exceeded;
-                return 0 if !$is_cut && ( $req->param('do') // '' ) ne 'save';
-                my $text = $is_cut ? undef : $req->param('source');
-                return 0 if !$is_cut && !defined $text;
+                my $do      = $is_cut ? 'save' : $req->param('do') // '';
+                my $is_save = $do eq 'save';
+                return 0 if !$is_save && !grep { $do eq $_ } qw( put-back start-again use-shipped use-own );
+                my $text = $is_cut || !$is_save ? undef : $req->param('source');
+                return 0 if $is_save && !$is_cut && !defined $text;
 
                 # As long as a page may be, a line end counted once. What cannot be shown is dropped before anything goes
                 # through it: twice as much and one more is always too long, however its lines end.
@@ -995,7 +997,7 @@ class Registry :isa(Mojolicious) {
                   :                                    'signed_out';    # the token ended
                 $c->res->headers->cache_control('no-store');
                 $c->render( template => 'page-editor/ended', format => 'html', status => 403,
-                    ended => { why => $why, text => $text, is_more => $is_more } );
+                    ended => { why => $why, is_save => $is_save, text => $text, is_more => $is_more } );
                 return 1;
             }
         );

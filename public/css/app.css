@@ -799,35 +799,61 @@ program-list {
 .landing-page > h4 { font-size: var(--font-size-xl); }
 
 /* Smaller than this they would be smaller than the words below them, so the colour tells the last two apart */
-:where(.landing-page, .shell-main) > :is(h5, h6) {
+:where(.landing-page, .page-content, .shell-main) > :is(h5, h6) {
   font-size: var(--font-size-lg);
 }
 
-:where(.landing-page, .shell-main) > h6 {
+:where(.landing-page, .page-content, .shell-main) > h6 {
   color: var(--color-text-secondary);
 }
 
 /* The theme takes the room for a list's marks away */
-.landing-page > :is(ul, ol),
-.landing-page > :is(ul, ol, blockquote) :is(ul, ol) {
+:is(.landing-page, .page-content) > :is(ul, ol),
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) :is(ul, ol) {
   padding-inline-start: var(--space-8);
 }
 
-.landing-page > :is(ul, ol, blockquote) :is(p, ul, ol, blockquote, pre) {
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) :is(p, ul, ol, blockquote, pre) {
   margin-block: var(--space-2);
 }
 
-.landing-page > blockquote,
-.landing-page > :is(ul, ol, blockquote) blockquote {
+:is(.landing-page, .page-content) > blockquote,
+:is(.landing-page, .page-content) > :is(ul, ol, blockquote) blockquote {
   padding-inline-start: var(--space-4);
   border-inline-start: var(--space-1) solid var(--landing-accent-purple);
   color: var(--landing-text-secondary);
 }
 
-.landing-page > img,
-.landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) img {
+:is(.landing-page, .page-content) > img,
+:is(.landing-page, .page-content) > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) img {
   max-inline-size: 100%;
   block-size: auto;
+}
+
+/* ----------------------------------------------------------------------------
+   What an admin writes in any other page stands in .page-content, which has the
+   width of its card. The page's own heading is the layout's, .page-heading. The
+   list of errors, .errors, keeps the look of its box
+   ---------------------------------------------------------------------------- */
+.page-content,
+.page-heading {
+  overflow-wrap: anywhere;
+}
+
+.page-content > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, form):where(:not(.errors)) {
+  margin-block: var(--space-4);
+}
+
+.page-content > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--space-8) var(--space-3);
+}
+
+.page-content > :first-child {
+  margin-block-start: 0;
+}
+
+.page-content > :last-child {
+  margin-block-end: 0;
 }
 
 /* The lists that filter a program-list */

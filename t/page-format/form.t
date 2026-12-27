@@ -574,7 +574,7 @@ subtest 'how many' => sub {
 
     $page = page_of(@lines);
     is_deeply errors_of($page), ['1 form'], '101 are one error, on the opening line';
-    like $page->errors->[0]{message}, qr/100 fields/, '... that says how many there may be';
+    is $page->errors->[0]{message}, 'A form can hold 100 fields at most, so the rest of these are not read: take some out.', '... that says how many there may be';
     like $page->errors->[0]{message}, qr/not read/, '... and what happens to the rest';
     is_deeply [ @{ $page->errors->[0] }{qw(lost form)} ], [qw(field a)], '... and that a field of this form is lost, but not the form';
     is scalar @{ fields_of($page) }, 100, '... which has the first 100';

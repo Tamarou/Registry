@@ -16,7 +16,11 @@
 
     <header data-component="workflow-header">
         %# title_html is a Markdown page's heading, whose links and emphasis `title` lacks.
-        <h1><%= stash('title_html') // ( title || brand->{display_name} ) %></h1>
+        % if (my $written = stash 'title_html') {
+        <h1 class="page-heading"><%= $written %></h1>
+        % } else {
+        <h1><%= title || brand->{display_name} %></h1>
+        % }
         % if (my $description = stash 'description') {
             <p><%= $description %></p>
         % }

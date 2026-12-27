@@ -169,6 +169,28 @@ subtest 'a page in its layout' => sub {
     %stash = ();
 };
 
+subtest 'a field that the contract asks for is marked' => sub {
+    use_theme( theme_of( { 'made/page' => {
+        text     => "# Made\n\n``` form made\ntext-input word \"Word\"\nselect size [S M] label=\"Size\" required=no\ntext-input note \"Note\"\n```\n",
+        contract => 'forms => { made => { fields => { word => { required => 1 }, size => { required => 1 }, note => {} } } }',
+    } } ) );
+    $stash{action} = '/sent';
+    my $dom = page_ok('made/page');
+    is_deeply [ map { exists $dom->at("[name=$_]")->{required} ? 1 : 0 } qw( word size note ) ], [ 1, 1, 0 ], 'a browser asks for what the step needs';
+    is_deeply texts( $dom, 'label.required' ), [qw( Word Size )], 'and people see it';
+    use_theme($PROBE);
+    %stash = ();
+};
+
+subtest 'what an admin writes can be told from what a template writes' => sub {
+    use_theme( theme_of( { 'made/page' => "# Made\n\nWords.\n" } ) );
+    my $dom = page_ok('made/page');
+    is $dom->at('#workflow-content > .page-content > p')->text, 'Words.', 'the words';
+    is $dom->at('h1.page-heading')->text, 'Made', 'and the heading';
+    use_theme($PROBE);
+    ok !page_ok('probe/full')->at('.page-content'), 'a page of full width has its own';
+};
+
 subtest 'one heading' => sub {
     my %pages = map {
         my $layout = $_;
@@ -394,7 +416,7 @@ subtest 'what a component is given' => sub {
     is $seen[1]{person}, 'Staff Person', 'or who is there';
     unlike $dom->at('head')->to_string, qr/HEAD/, 'or its head';
     is $dom->find('main script[src$="/js/components/nav-sheet.js"][defer]')->size, 1, 'its script is there once';
-    is $dom->at('main shows-all ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
+    is $dom->at('main .page-content:has(shows-all) ~ script')->attr('src'), $app->static_url . '/js/components/nav-sheet.js', 'after the page';
     %stash = ();
     use_theme($PROBE);
 };

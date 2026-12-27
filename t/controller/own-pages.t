@@ -117,7 +117,7 @@ my sub sign_in ( $user, $where = $host ) {
 # The words above the form of the location page, as this tenant is shown it.
 my sub words_at ( $slug, $name = $DETAILS ) {
     $host = $slug;
-    return $t->get_ok("/page-probe/$name")->status_is(200)->tx->res->dom->find('#workflow-content > p, main > p')->map('all_text')->join('|')->to_string;
+    return $t->get_ok("/page-probe/$name")->status_is(200)->tx->res->dom->find('#workflow-content > p, .page-content > p')->map('all_text')->join('|')->to_string;
 }
 
 # What the application logs as errors while $code runs, which are then not on stderr.

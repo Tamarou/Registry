@@ -279,7 +279,8 @@ marked **This is the original page.**
    history.
 2. Below the list, press **Show the original pages instead of mine**.
 
-You see **Everyone sees the original pages now.** and **Yours are kept.**
+You see **Everyone sees the original pages now.** If you ever saved a page, you also
+see **Yours are kept.**
 
 To show yours again, press **Show my pages again** in the same place. You see
 **Everyone sees your versions of** and the names of those pages. A page is not named if
@@ -317,7 +318,8 @@ Leave these as they are:
 - The first two words of each question.
 - The straight quotes `"`. Curly ones do not work.
 - The questions `name` and `time_zone`. Under **Questions on the form**, both say
-  **(this page must have it)**.
+  **(this page must have it)**. People must answer them, also if you delete
+  `required=yes`.
 - The last line, which is three backticks.
 
 To try it:
@@ -423,6 +425,10 @@ You see **Saved.** Now you can close the first tab.
 
 Do the same when you read **You are not signed in as an admin of this site, so
 nothing was saved.** or **Somebody else is signed in now, so nothing was saved.**
+
+If you pressed another button, such as **Put this one back**, the page is called
+**Nothing was changed** and has no box. Sign in, go back to **Pages** and press the
+button again.
 
 ### The page takes too long to read
 

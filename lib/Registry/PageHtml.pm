@@ -21,6 +21,7 @@ class Registry::PageHtml :strict(params) {
     field $fields         :param //= {};       # the answers so far, by form and then field
     field $lists          :param //= {};
     field $form           :param //= undef;
+    field $required       :param //= {};       # the fields that must be answered whatever their lines say, by form and then field
     field $refused        :param //= {};
 
     field @untold = @{ $errors->{form} // [] };    # the errors to list, until they are
@@ -258,6 +259,9 @@ class Registry::PageHtml :strict(params) {
     method field_html ( $form_id, $field ) {
         my ( $kind, $id ) = ( $field->{kind}, "$form_id.$field->{id}" );
         my $write  = $CONTROL_OF{$kind} or croak "Nothing writes a field of kind $kind";
+
+        # A copy, because the document is everyone's.
+        $field = { %$field, required => 1 } if ( $required->{$form_id} // {} )->{ $field->{id} };
         my $error  = ( ( $errors->{fields} // {} )->{$form_id} // {} )->{ $field->{id} };
         my $is_set = $kind eq 'button-group' || $kind eq 'select-multi';
         my @notes  = grep { length $_->[2] } (

@@ -348,7 +348,7 @@ my sub form_with ( $line, $form_id, $submit, $written, @wrong_opening ) {
         push @errors, {
             line    => $line,
             code    => 'form',
-            message => "A form can hold $MAX_FIELDS fields at most, so the rest of these are not read: take some out, or ask for them on another page.",
+            message => "A form can hold $MAX_FIELDS fields at most, so the rest of these are not read: take some out.",
             @lost_field,
         };
         $written = [ @$written[ 0 .. $MAX_FIELDS - 1 ] ];

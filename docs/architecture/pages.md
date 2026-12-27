@@ -596,7 +596,8 @@ to a page on the web. Code: `link`.
 
 This photo has no description. Say in the square brackets what it shows. You see
 the same message for an address in place of a name, or for a name such as
-`pottery-wheel.jpg`. Code: `image`.
+`pottery-wheel.jpg`. On a page that cannot hold photos the message is "This page cannot
+hold photos: take this one out." Code: `image`.
 
 **A link or a photo in the description of a photo**
 
@@ -620,7 +621,8 @@ it would be lost. Write `![Children at our kiln](pottery-wheel)`, and put
 ![Children at the pottery wheel](potery-wheel)
 ```
 
-Correct the spelling, or choose another photo. Code: `unknown_photo`.
+Correct the spelling, or choose another photo. On a page that cannot hold photos,
+take it out. Code: `unknown_photo`.
 
 #### In any block
 
@@ -908,11 +910,11 @@ The page does not work without it. Put it back. Code: `missing_component`.
 
 | The message starts with | What to do | Code |
 |---|---|---|
-| `This page is too long to read` | Shorten it, or make two pages of it | `too_long` |
+| `This page is too long to read` | Shorten it | `too_long` |
 | `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
 | `There are too many photos and links in this paragraph` | Put a blank line between some of them | `too_deep` |
 | `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then save again. Your number may differ | `too_many` |
-| `A page may hold 20 ready-made parts (platform web components)` | Take some out, or make two pages of it. The line is that of the 21st | `too_many_components` |
+| `A page may hold 20 ready-made parts (platform web components)` | Take some out. The line is that of the 21st | `too_many_components` |
 
 ## For developers
 
@@ -968,6 +970,7 @@ and links in one paragraph.
 | `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
+| `no_photos` | Only in what `parse` gives, for some mistakes with a photo: the message for a page whose contract has no photos. `check` puts it in the place of `message` |
 | `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
 | `form` | Only with a `lost` field: the id of its form, if that is known |
 | `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
@@ -1089,8 +1092,9 @@ This contract, like its `example-list`, is invented. Those in use are in
 **What is not listed is not allowed.** Every part can be left out, and an empty
 contract allows only ordinary Markdown with no photos.
 
-`required` means that the page must have the thing. On a field it does not mean
-that people must answer. That is the author's `required=yes`.
+`required` means that the page must have the thing. On a field it also means that
+people must answer: the page marks it as required, whatever its line says, because
+its step refuses a blank. For any other field that is the author's `required=yes`.
 
 The types of an option:
 
@@ -2073,7 +2077,7 @@ every example in this document and checks it.
 | `t/controller/page-editor-list.t` | The list of pages, the state of each, and what the admin's home says |
 | `t/controller/page-editor.t` | Editing and saving |
 | `t/controller/page-editor-history.t` | The history, and every way back |
-| `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended |
+| `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
 | `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
 | `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
