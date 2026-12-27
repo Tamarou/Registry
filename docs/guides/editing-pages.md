@@ -426,6 +426,10 @@ nothing was saved.** or **Somebody else is signed in now, so nothing was saved.*
 
 ### The page takes too long to read
 
+If you pressed another button, such as **Put this one back**, the page is called
+**Nothing was changed** and has no box. Sign in, go back to **Pages** and press the
+button again.
+
 You see **This page takes too long to read.**
 
 1. Make the text shorter, or take out marks such as `*` and `>` that you do not

@@ -2073,7 +2073,7 @@ every example in this document and checks it.
 | `t/controller/page-editor-list.t` | The list of pages, the state of each, and what the admin's home says |
 | `t/controller/page-editor.t` | Editing and saving |
 | `t/controller/page-editor-history.t` | The history, and every way back |
-| `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended |
+| `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
 | `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
 | `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |

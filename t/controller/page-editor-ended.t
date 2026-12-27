@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: A save whose sign-in ended is answered with the typed text, to copy, in each of the ways that a sign-in can end.
+# ABOUTME: A save whose sign-in ended is answered with the typed text, to copy, in each of the ways that a sign-in can end; any other button is told.
 # ABOUTME: That page begins no session, holds nothing that saves, and is given to a request of this address only.
 BEGIN { @ENV{qw( EMAIL_SENDER_TRANSPORT REGISTRY_RATE_LIMIT_DISABLED )} = ( 'Test', 1 ) }
 
@@ -74,6 +74,14 @@ my %SAYS = (
 );
 my $REFUSED = 'CSRF token validation failed';
 
+# The buttons of the editor that send no text, and what the page says to them.
+my @WORDS     = qw( put-back start-again use-shipped use-own );
+my %UNCHANGED = (
+    signed_out => 'You were signed out, so nothing was changed.',
+    no_admin   => 'You are not signed in as an admin of this site, so nothing was changed.',
+    other      => 'Somebody else is signed in now, so nothing was changed.',
+);
+
 my sub browser () {
     my $t = Test::Mojo->new($app);
     $t->ua->max_redirects(0);
@@ -116,6 +124,13 @@ my sub shown_ok ( $t, $why, $text = $TEXT ) {
     }
     return;
 }
+my sub told_ok ( $t, $why, $what ) {
+    $t->status_is( 403, $what )->header_is( 'Cache-Control' => 'no-store' )->content_type_like(qr{\Atext/html});
+    $t->text_is( h1 => 'Nothing was changed' )->text_is( '[role=alert]' => $UNCHANGED{$why} );
+    $t->element_exists( 'a[href="/auth/login"]', 'with the way to sign in' );
+    $t->content_unlike( qr/<form|csrf|<script|<button|<input|<textarea|Copy|your text/i, 'and nothing that sends, and no box' );
+    return;
+}
 my sub is_cut ($t) { return words($t) =~ /Only the first 102,400 characters/ ? 1 : 0 }
 my sub nothing_stored_ok () { return is $in_tenant->query('SELECT count(*) FROM theme_pages')->array->[0], 0, 'nothing is stored' }
 
@@ -151,7 +166,38 @@ subtest 'somebody else signed in meanwhile' => sub {
     sign_in( $t, 'second' );
     shown_ok( send_form( $t, $form, csrf_token => token($t) ), 'other' );
     nothing_stored_ok();
-    send_form( $t, $form, csrf_token => token($t), do => 'put-back' )->status_is( 404, 'what is no save is refused as before' );
+    send_form( $t, $form, csrf_token => token($t), do => 'no-such' )->status_is( 404, 'what is no button of the editor is refused as before' );
+};
+
+subtest 'a button that sends no text says that nothing was changed' => sub {
+    my ( $t, $form ) = opened();
+    $form->{fields}->@{qw( source make_own )} = ();
+    $t->reset_session;
+    for my $do (@WORDS) {
+        told_ok( send_form( $t, $form, do => $do ), 'signed_out', "$do, no sign-in and an old token" );
+        is_deeply $t->tx->res->cookies, [], 'no session begins';
+    }
+    my $token = token($t);
+    told_ok( send_form( $t, $form, do => $_, csrf_token => $token ), 'signed_out', "$_, a good token" ) for @WORDS;
+
+    sign_in( $t, 'tenant parent' );
+    $token = token($t);
+    told_ok( send_form( $t, $form, do => $_, csrf_token => $token ), 'no_admin', "$_, a parent" ) for @WORDS;
+    $t->reset_session;
+    sign_in( $t, 'second' );
+    $token = token($t);
+    told_ok( send_form( $t, $form, do => $_, csrf_token => $token ), 'other', "$_, another admin" ) for @WORDS;
+    nothing_stored_ok();
+
+    # A request of another site, a word that is none, and another address.
+    $t->reset_session;
+    for my $do (@WORDS) {
+        for my $headers ( {}, { Origin => 'null' }, { Origin => 'http://elsewhere.test' } ) {
+            send_form( $t, $form, do => $do, headers => $headers )->status_is( 403, "$do from elsewhere" )->content_is($REFUSED);
+        }
+        send_form( $t, { %$form, action => $_ }, do => $do )->status_is( 403, "$do at $_" )->content_is($REFUSED) for qw( /page-editor /location-management );
+    }
+    send_form( $t, $form, do => $_ )->status_is( 403, 'no word of the editor' )->content_is($REFUSED) for undef, '', 'no-such', 'Put-back', "put-back\n";
 };
 
 subtest 'an admin who is no admin any more' => sub {
@@ -262,12 +308,12 @@ subtest 'every other address refuses as before' => sub {
         sign_in( $t, $who ) if $who;
         my $is = $who // 'signed out';
         for my $path (qw( /location-management /page-editor /page-editor/00000000-0000-4000-8000-000000000000/pages )) {
-            my $form = { action => $path, fields => { do => 'put-back', source => $TEXT } };
+            my $form = { action => $path, fields => { do => 'no-such', source => $TEXT } };
             send_form( $t, $form )->status_is( 403, "$path, $is, without a token" )->content_is($REFUSED);
         }
         my $token = token($t);
         for my $path (qw( /page-editor /page-editor/00000000-0000-4000-8000-000000000000/pages )) {
-            send_form( $t, { action => $path, fields => { do => 'put-back', source => $TEXT, csrf_token => $token } } );
+            send_form( $t, { action => $path, fields => { do => 'no-such', source => $TEXT, csrf_token => $token } } );
             if ($who) { $t->status_is( 403, "$path, $is" )->text_is( '.error-reference' => '403 Forbidden' ) }
             else      { $t->status_is( 302, "$path, $is" )->header_is( Location => '/auth/login' ) }
             $t->content_unlike(qr/$MARK/);
