@@ -1808,6 +1808,10 @@ An example shows nothing of a real person, and its words say that it is a sample
 part that a script would load never arrives in an example, so the template shows
 invented content in its place, as that of `family-home` does.
 
+A component for everyone is asked for its `data` in an example too. Its `step_data` is
+then what the contract's `example` gives, or `{}` when the contract has none. On such a
+page no component gets a run, errors or answers, whatever the request holds.
+
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
 
