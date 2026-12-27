@@ -13,7 +13,9 @@ use Mojo::Util   qw(decode);
 use Registry::DAO::User;
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
+use Registry::PageFormat::Document;
 use Registry::PageFormat::Kinds qw($SEEN);
+use Registry::PageFormat::Mistakes;
 use Registry::Theme::Component;
 
 # Found once, while a relative path to this file still leads here.
@@ -343,6 +345,14 @@ class Registry::Theme {
     method read_source ( $name, $text ) {
         my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
         return read_text( $name, $text, $contract );
+    }
+
+    # page_of( $name, $tree ) -> the page that read_source gave, without a mistake, in another process, of its document's
+    # tree. So a long text is not read twice.
+    method page_of ( $name, $tree ) {
+        my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
+        my $document = Registry::PageFormat::Document->new( tree => $tree, mistakes => Registry::PageFormat::Mistakes->new );
+        return { name => $name, document => $document, contract => $contract };
     }
 
     # records_named($page) -> [ { of, slug, line }, ... ]: the options of the page's components that name a record of the
