@@ -163,10 +163,8 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my $text = Registry::PageReader->with_lf( $form->{source} );
         my ( $theme, $was_own ) = theme_of($db);
 
-        # An id that names no revision of this page says that none was seen.
-        my $seen      = Registry::DAO::ThemePage->revision( $db, $name, ref $form->{opened} ? undef : $form->{opened} );
-        my $opened    = $seen ? $seen->id : '';
         my $is_ticked = ( $form->{make_own} // '' ) eq '1';
+        my $opened    = '';
 
         # The text is in the box and nowhere else, until it says otherwise.
         my $told = sub (%more) {
@@ -174,6 +172,10 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
                     // { name => 'edit', title => 'Pages', page => undef, text => $text, is_unsaved => 1, no_page => cut($name) } );
         };
         return $told->() if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
+
+        # An id that names no revision of this page says that none was seen.
+        my $seen = Registry::DAO::ThemePage->revision( $db, $name, ref $form->{opened} ? undef : $form->{opened} );
+        $opened = $seen->id if $seen;
         return $told->( asks => 1 ) if !$was_own && !$is_ticked;
 
         return Registry::DAO::ThemePage->save_p( $db, {

@@ -128,6 +128,8 @@ subtest 'typed text is shown as text' => sub {
     # As the other fields of the form.
     start_again();
     $form = open_it();
+    send_it( $form, source => "$LIST\0", page => "$FRONT\0", opened => "\0" );
+    is_only_text('a zero byte');
     for my $typed (@HOSTILE) {
         $t->get_ok( Mojo::URL->new('/page-editor')->query( page => $typed ) => {%HOST} )->status_is(404)->content_unlike(qr/RAN1337|<b onclick|<img src=x/);
         send_it( $form, source => $LIST . $typed, page => $typed );
