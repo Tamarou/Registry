@@ -140,6 +140,7 @@ test.describe('the guide to editing pages', () => {
       await expect(page.locator('.page-help')).toContainText('Your other places are listed below.');
       await saveAs(ONE_PLACE);
       await visitorSees(visitor, wordsIn(ONE_PLACE), [inHall]);
+      await expect(visitor.getByLabel('Location'), 'and choose no location themselves').toHaveCount(0);
       await saveAs(TWO_PLACES);
       await visitorSees(visitor, wordsIn(TWO_PLACES), [inHall], [inGarden]);
       const saves = [SENTENCE, CHANGED, HEADINGS, ONE_PLACE, TWO_PLACES];
@@ -156,9 +157,9 @@ test.describe('the guide to editing pages', () => {
       await expect(versions).toHaveCount(saves.length);
       await versions.nth(2).getByRole('link', { name: 'Look at it' }).click();
       expect(await page.locator('[data-version-source]').evaluate((node) => node.textContent)).toBe(HEADINGS);
-      await page.getByRole('link', { name: 'All versions' }).click();
-      await versions.nth(2).getByRole('button', { name: 'Put this one back' }).click();
-      await expect(status(page)).toContainText('The version you chose is put back. Everyone sees this now.');
+      await expect(page.getByRole('heading', { level: 2 })).toHaveText('Version 3');
+      await press(page, 'Put this one back: version 3');
+      await expect(status(page)).toContainText('Version 3 is put back as version 6. Everyone sees this now.');
       await visitorSees(visitor, wordsIn(HEADINGS), both);
 
       await openHistory();
@@ -178,7 +179,7 @@ test.describe('the guide to editing pages', () => {
       await expect(status(page)).toHaveText('Everyone sees the original pages now. Yours are kept.');
       await visitorSeesOriginal();
       await press(page, 'Show my pages again');
-      await expect(status(page)).toHaveText('Everyone sees your own pages now.');
+      await expect(status(page)).toHaveText('Everyone sees your versions of: Front page: programs.');
       await visitorSees(visitor, wordsIn(HEADINGS), both);
 
       await visitor.context().close();
@@ -237,7 +238,7 @@ test.describe('the guide to editing pages', () => {
 
     const alert = page.locator('[data-page-editor]').getByRole('alert');
     await expect(alert).toContainText('This page has a problem. Visitors see this page without that part.');
-    await expect(alert).toContainText('"location old-barn": There is no location called `old-barn`.');
+    await expect(alert).toContainText('"location old-barn": There is no location called old-barn.');
     expect(await horizontalOverflow(page), 'nothing is wider than the window').toBeLessThanOrEqual(0);
     await captureScreens(page, 'page-editor/edit-problem', testInfo);
     await page.getByText('What this page may use').tap();

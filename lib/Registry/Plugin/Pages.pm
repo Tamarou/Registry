@@ -69,7 +69,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         # What an admin is told of the page of this name, as state_of gives it, and the pages that they must look at.
         $app->helper( page_state              => sub ( $c, $name ) { return $self->state_of( $c, $name ) } );
         $app->helper( pages_needing_attention => sub ($c) { return $self->needing_attention($c) } );
-        $app->helper( own_pages_told          => sub ( $c, $pages, $is_shown ) { return $self->own_told( $c, $pages, $is_shown ) } );
+        $app->helper( own_pages_told          => sub ( $c, $pages, $when ) { return $self->own_told( $c, $pages, $when ) } );
+
+        # The message of a mistake as HTML. What it has between backticks, which may be typed, is code, and all is escaped.
+        $app->helper( mistake_told => sub ( $c, $message ) {
+            return Mojo::ByteStream->new( xml_escape($message) =~ s{(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)}{'<code>' . trim($2) . '</code>'}gser );
+        } );
 
         # A request that was cut may hold a form that looks whole. A step cannot see the request, so the page editor's form
         # says it. A browser that says so itself is only refused.
@@ -154,22 +159,27 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         );
     }
 
-    # What visitors get of these pages, as the page editor lists them, whose text the tenant changed: when its own pages are
-    # shown ($is_shown), or once they are. In words, and nothing is promised that a mistake or a switch keeps from them.
-    method own_told ( $c, $pages, $is_shown ) {
+    # How own_told begins, by $when, and what it says when visitors get none of the pages.
+    my %OWN_TOLD = (
+        now     => [ 'Everyone sees your versions of',                          'Your own pages are in use now.' ],
+        pressed => [ 'If you press this, everyone sees your versions of',       'If you press this, your own pages are in use again.' ],
+        also    => [ 'Visitors will also see your versions of' ],
+    );
+
+    # What visitors get of these pages, as the page editor lists them, whose text the tenant changed: now, once a button is
+    # pressed, or also, besides the page that is saved. In words, and nothing is promised that a mistake or a switch keeps
+    # from them.
+    method own_told ( $c, $pages, $when ) {
         my ( @seen, @original );
         for my $page (@$pages) {
             next if !$c->may_start_workflow( $page->{workflow} );
             my $is_original = $self->state_of( $c, $page->{page}, 1 )->{is_original};
             push @{ $is_original ? \@original : \@seen }, $page->{title};
         }
-        my $titles = join ', ', @seen;
-        my $see    = $is_shown ? 'see' : 'will see';
+        my ( $start, $none ) = $OWN_TOLD{$when}->@*;
+        my $see = $when eq 'now' ? 'see' : 'will see';
         return join ' ',
-            !$is_shown ? ( @seen ? "Visitors will also see your versions of: $titles." : () )
-            : @seen == @$pages ? 'Everyone sees your own pages now.'
-            : @seen            ? "Everyone sees your versions of: $titles."
-            :                    'Your own pages are in use now.',
+            ( @seen ? "$start: " . join( ', ', @seen ) . '.' : $none // () ),
             map {qq{Your version of "$_" has a problem, so visitors $see the original.}} @original;
     }
 

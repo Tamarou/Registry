@@ -7,7 +7,7 @@
 <section class="landing-features is-compact">
   <div class="landing-features-container">
     % if (defined $heading) {
-    %= tag "h$heading_level" => $heading
+    %= tag "h$heading_level", class => 'landing-features-title', $heading
     % }
     %# A plain form (GET). With a script, choosing in a list asks for the page with what is chosen in every
     %# block's lists, and never with the hidden fields: htmx makes what is in <noscript> live after Back.
@@ -42,7 +42,7 @@
   % for my $group (@$groups) {
   <section class="landing-features">
     <div class="landing-features-container">
-      %= tag "h$type_level" => $group->{name}
+      %= tag "h$type_level", class => 'landing-features-title', $group->{name}
       <div class="landing-features-grid">
         % for my $program (@{ $group->{programs} }) {
         % my $project = $program->{project};

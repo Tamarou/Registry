@@ -10,6 +10,12 @@ test.describe.configure({ mode: 'serial', timeout: 240000 });
 const FRONT = 'tenant-storefront/program-listing';
 const LIST = '``` program-list\n```\n';
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+
+// The buttons of the editor that reach out of the window, or whose words reach out of the button.
+const tooWide = (page) => page.locator('[data-page-editor] :is(button, .btn)').evaluateAll((all) => all.filter((button) => {
+  const { left, right } = button.getBoundingClientRect();
+  return left < 0 || right > innerWidth || button.scrollWidth > button.clientWidth;
+}).map((button) => button.textContent));
 let tenant;
 let storageState;
 
@@ -47,6 +53,10 @@ test.describe('going back', () => {
       const fits = async (what, title) => {
         await expect(page.getByRole('heading', { level: 1 }), 'the page has come').toHaveText(title);
         expect(await horizontalOverflow(page), `${what}: nothing is wider than the window`).toBeLessThanOrEqual(0);
+        for (const width of [320, PHONE.viewport.width]) {
+          await page.setViewportSize({ ...PHONE.viewport, width });
+          expect(await tooWide(page), `${what}, ${width}: every button is inside`).toEqual([]);
+        }
       };
       const HISTORY = 'History of "Front page: programs"';
       await visitorSees('Summer classes');
@@ -69,7 +79,7 @@ test.describe('going back', () => {
       await expect(text).toContainText('# Spring classes');
       await captureScreens(page, 'page-editor/history-version', testInfo);
       await page.getByRole('button', { name: 'Put this one back' }).tap();
-      await expect(status).toContainText('The version you chose is put back. Everyone sees this now.');
+      await expect(status).toContainText('Version 2 is put back as version 4. Everyone sees this now.');
       await expect(status, 'the focus is on the message').toBeFocused();
       await expect(versions).toHaveCount(4);
       await visitorSees('Spring classes');
@@ -93,7 +103,7 @@ test.describe('going back', () => {
       await page.getByRole('link', { name: 'All pages' }).tap();
 
       await page.getByRole('button', { name: 'Show my pages again' }).tap();
-      await expect(status).toHaveText('Everyone sees your own pages now.');
+      await expect(status).toHaveText('Everyone sees your versions of: Front page: programs.');
       await visitorSees('Spring classes');
       expect(queryJson(testDB, tenant.slug, 'SELECT source FROM theme_pages ORDER BY saved_at').at(-1).source).toBe(fine);
       await visitor.context().close();

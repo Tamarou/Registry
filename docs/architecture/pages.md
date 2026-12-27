@@ -1306,8 +1306,11 @@ A field cannot have a name that the workflow controller keeps for itself. See
 - `$c->page_answers( $page, $step_data )` returns the answers that its forms hold.
 - `$c->page_state( $name )` returns [what an admin is told of a
   page](#what-an-admin-is-told). `$c->pages_needing_attention` returns the pages
-  that have a problem, and `$c->own_pages_told( $pages, $is_shown )` says in words
-  what visitors get of the tenant's own pages.
+  that have a problem, and `$c->own_pages_told( $pages, $when )` says in words
+  what visitors get of the tenant's own pages: `now`, once a button is `pressed`, or
+  `also`, besides the page that is saved.
+- `$c->mistake_told( $message )` returns the message of a mistake as escaped HTML, with
+  what stands between its backticks as code.
 
 Controllers call `render( template => $name )` as before.
 `Registry::Controller::render` asks `page_for` first. If there is a page, the
@@ -1532,7 +1535,8 @@ admin can still go back.
 | `current( $db, $name, $base_version )` | The newest revision made from that version, or undef |
 | `revision( $db, $name, $id )` | The revision of this page with this id, or undef, also for an id that is no uuid |
 | `revisions( $db, $name, $most )` | An arrayref of the `$most` newest revisions, newest first, whatever version they were made from. Without `$most`, all |
-| `saves( $db, $name, $most, $original )` | The same without the texts, for a list: `{ id, saved_by, saved_at, is_original }`. The last says whether its text is `$original` |
+| `saves( $db, $name, $most, $original )` | The same without the texts, for a list: `{ id, saved_by, saved_at, is_original, number }`. `is_original` says whether its text is `$original`, and `number` counts all versions of the page from the oldest, which is 1 |
+| `number_of( $db, $revision )` | That number of one revision |
 | `missing_records( $db, $page )` | An arrayref of errors, one for each option that names a record the tenant does not have, with the line of the option. `$page` is what `read_source` or `page_for` gives |
 | `records( $db, $kind )` | The tenant's records of this kind, `location` or `program-type`, by name |
 

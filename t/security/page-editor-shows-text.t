@@ -96,7 +96,7 @@ subtest 'typed text is shown as text' => sub {
         }
         next if $typed =~ /\{\{|"|\A%|'/;
         send_it( $form, source => "``` program-list\nlocation $typed\n```\n" );
-        like words_of( dom()->at('.page-errors') ), qr/Line 2, "location \Q$typed\E": There is no location called `\Q$typed\E`/, 'an error of an option quotes it as text';
+        like words_of( dom()->at('.page-errors') ), qr/Line 2, "location \Q$typed\E": There is no location called \Q$typed\E/, 'an error of an option quotes it as text';
     }
 
     # In both versions of a clash, and in the box of an own page that has a problem.

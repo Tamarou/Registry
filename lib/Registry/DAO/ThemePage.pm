@@ -292,10 +292,24 @@ class Registry::DAO::ThemePage {
         return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
-    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original }: whether it
-    # has the text $original. A list needs no text, and fifty of them may hold five million characters.
+    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original, number }:
+    # whether it has the text $original, and its place among all of the page, of which the oldest is 1. A list needs no
+    # text, and fifty of them may hold five million characters.
     sub saves ( $class, $db, $page, $most, $original ) {
-        return raw($db)->query( "SELECT id, saved_by, saved_at, source = ? AS is_original FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $original, $page, $most )->hashes->to_array;
+        my $saves = raw($db)->query( <<~"SQL", $original, $page, $page, $most )->hashes->to_array;
+            SELECT id, saved_by, saved_at, source = ? AS is_original, ( SELECT count(*) FROM theme_pages WHERE page = ? ) AS number
+            FROM theme_pages WHERE page = ? $NEWEST LIMIT ?
+            SQL
+        $saves->[$_]{number} -= $_ for keys @$saves;
+        return $saves;
+    }
+
+    # The number that saves gives this revision.
+    sub number_of ( $class, $db, $revision ) {
+        return raw($db)->query( <<~'SQL', $revision->page, $revision->id )->array->[0];
+            SELECT count(*) FROM theme_pages
+            WHERE page = ? AND ( saved_at, id ) <= ( SELECT saved_at, id FROM theme_pages WHERE id = ? )
+            SQL
     }
 }
 

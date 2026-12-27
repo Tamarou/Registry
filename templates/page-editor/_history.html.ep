@@ -28,7 +28,7 @@
 % end
 %# A form that goes back. It knows the newest version that its reader has seen, so that nobody's save is replaced unseen.
 % my $form = begin
-    % my ( $do, $label, $id ) = @_;
+    % my ( $do, $label, $id, $number ) = @_;
 <form method="post" action="<%= $action %>">
     <input type="hidden" name="page" value="<%= $name %>">
     <input type="hidden" name="opened" value="<%= $screen->{opened} %>">
@@ -38,7 +38,7 @@
     % if ( $version && !$screen->{is_own} ) {
     %= include 'page-editor/_make_own'
     % }
-    <button type="submit" name="do" value="<%= $do %>" class="btn btn-outline"><%= $label %></button>
+    <button type="submit" name="do" value="<%= $do %>" class="btn btn-outline"<% if ($number) { %> aria-label="<%= $label %>: version <%= $number %>"<% } %>><%= $label %></button>
 </form>
 % end
 % if ( defined $screen->{failed} ) {
@@ -51,14 +51,14 @@
 % } elsif ( my $newer = $screen->{newer} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     % if ( $newer->{is_yours} ) {
-    You saved this page on <%= $when->( $newer->{at} ) %>, in another tab or before you pressed Back, so nothing was put back. Look at the list again.
+    You saved this page on <%= $when->( $newer->{at} ) %>, in another tab or before you pressed Back, so nothing was put back. That is version <%= $newer->{number} %>. Look at the list again.
     % } else {
-    <bdi><%= $newer->{by} // 'Someone who has left' %></bdi> saved this page on <%= $when->( $newer->{at} ) %>, so nothing was put back. Look at the list again.
+    <bdi><%= $newer->{by} // 'Someone who has left' %></bdi> saved this page on <%= $when->( $newer->{at} ) %>, so nothing was put back. That is version <%= $newer->{number} %>. Look at the list again.
     % }
 </div>
 % } elsif ( my $errors = $screen->{errors} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
-    <p>Nothing was changed.</p>
+    <p>Nothing was changed.<%= $screen->{chosen} ? " Version $screen->{chosen} is not put back." : '' %></p>
     %= include 'page-editor/_errors', errors => $errors
 </div>
 % } elsif ( my $done = $screen->{done} ) {
@@ -66,11 +66,11 @@
     % if ( $done eq 'original already' || $done eq 'original' && !$screen->{is_own} ) {
     <p><%= $is_open ? 'Visitors already see the original page.' : 'This page has its original text already. ' . $closed->() %></p>
     % } elsif ( $done eq 'same' ) {
-    <p>Nothing was changed: the newest version has the same text.</p>
+    <p>Nothing was changed: version <%= $screen->{now} %>, the newest, has the same text.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>The version you chose is the newest one now, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->() %></p>
+    <p>Version <%= $screen->{chosen} %> is put back as version <%= $screen->{now} %>, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->() %></p>
     % } else {
-    <p><%= $done eq 'original' ? 'The original page is back.' : 'The version you chose is put back.' %> <%= $is_open ? 'Everyone sees this now.' : $closed->() %></p>
+    <p><%= $done eq 'original' ? 'The original page is back.' : "Version $screen->{chosen} is put back as version $screen->{now}." %> <%= $is_open ? 'Everyone sees this now.' : $closed->() %></p>
     % }
     % if ($is_open) {
     <p><a href="<%= $page->{address} %>">See the page</a></p>
@@ -82,12 +82,13 @@
 % }
 % if ($version) {
 <section class="stack">
+    <h2>Version <%= $version->{number} %></h2>
     <p>Saved by <%= $who->( $version->{by} ) %> on <%= $when->( $version->{at} ) %>.<%= $version->{is_original} ? ' This is the original page.' : '' %></p>
     % if ( $version->{id} ne $screen->{newest} || $screen->{asks} ) {
         % if ( !$is_open && ( $screen->{is_own} || $screen->{asks} ) ) {
     <p><%= $closed->() %></p>
         % }
-    <%= $form->( 'put-back', 'Put this one back', $version->{id} ) %>
+    <%= $form->( 'put-back', 'Put this one back', $version->{id}, $version->{number} ) %>
     % } elsif ( $screen->{is_own} ) {
     <p><%= $seen->() %></p>
     % }
@@ -111,8 +112,8 @@
 <div class="item-list">
     % for my $one ( $screen->{versions}->@* ) {
     <div class="item-card" data-revision="<%= $one->{id} %>">
-        <h2 class="item-title"><%= $when->( $one->{at} ) %></h2>
-        <p class="item-meta">Saved by <%= $who->( $one->{by} ) %></p>
+        <h2 class="item-title">Version <%= $one->{number} %></h2>
+        <p class="item-meta">Saved by <%= $who->( $one->{by} ) %> on <%= $when->( $one->{at} ) %>.</p>
         % if ( $one->{is_original} ) {
         <p class="item-meta">This is the original page.</p>
         % }
@@ -121,9 +122,9 @@
         <p class="item-meta"><%= $seen->() %></p>
         % }
         <div class="stack">
-            <p class="item-meta"><a href="<%= $here->clone->query( { revision => $one->{id} } ) %>" aria-label="Look at it: <%= $one->{at}{words} %>">Look at it</a></p>
+            <p class="item-meta"><a href="<%= $here->clone->query( { revision => $one->{id} } ) %>" aria-label="Look at it: version <%= $one->{number} %>">Look at it</a></p>
             % if ( !$is_newest ) {
-            <%= $form->( 'put-back', 'Put this one back', $one->{id} ) %>
+            <%= $form->( 'put-back', 'Put this one back', $one->{id}, $one->{number} ) %>
             % }
         </div>
     </div>
