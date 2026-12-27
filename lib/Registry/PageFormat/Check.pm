@@ -26,8 +26,8 @@ my $PART = 'ready-made part (platform web component)';
 
 # The types an option of a platform web component may have: what each must be,
 # an example, and which text is one. Those a form has too are the same there. An
-# option that is one_of has its own choices.
-my %OPTION_TYPES = (
+# option that is one_of has its own choices. Registry::Theme::Help shows the examples.
+our %OPTION_TYPES = (
     ( map { $_ => $TYPES{$_} } qw(number yes_no) ),
     text   => { such_as => 'Welcome' },
     one_of => {},

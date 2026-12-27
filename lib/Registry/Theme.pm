@@ -304,6 +304,9 @@ class Registry::Theme {
         return sort { $a cmp $b } uniq( map { keys %{ ( page_files( $root, $_ ) )[0] } } @numbers );
     }
 
+    # What an option of the type record may be a record of.
+    sub record_kinds ($class) { return sort keys %RECORDS }
+
     method _component_path ($name) { return $root->child( $number, 'components', "$name.html.ep" )->to_string }
 
     method page_names { return [ sort keys %files ] }
