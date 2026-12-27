@@ -25,11 +25,34 @@ sub write_file ( $file, $bytes ) {
     return $file;
 }
 
+# Contracts, each with a name for people and a sentence for all that it holds, unless it has a describe of its own.
+# What is no contract is left as it is, for the theme to refuse.
+sub with_sentences ($contracts) {
+    return $contracts if ref $contracts ne 'HASH';
+    my %whole = %$contracts;
+    for my $name ( grep { ref $whole{$_} eq 'HASH' && !exists $whole{$_}{describe} } keys %whole ) {
+        my ( $values, $lists, $forms ) = map { $_ // {} } $whole{$name}->@{qw(values lists forms)};
+        my $say = sub (@things) { return { map { $_ => "What $_ is." } @things } };
+        $whole{$name} = {
+            $whole{$name}->%*,
+            describe => {
+                page   => "The page $name",
+                values => $say->( ref $values eq 'ARRAY' ? @$values : () ),
+                lists  => $say->( ref $lists eq 'ARRAY'  ? @$lists  : () ),
+                fields => { map { $_ => $say->( keys %{ $forms->{$_}{fields} // {} } ) } keys %$forms },
+            },
+        };
+    }
+    return \%whole;
+}
+
 # Writes the class of version $number of a theme. %has holds the Perl that each
-# method returns, and besides, more Perl for the file.
+# method returns, and besides, more Perl for the file. A contract without describe
+# gets one, unless bare is true.
 sub write_version ( $namespace, $number, %has ) {
     my %returns = ( contracts => '{}', components => '()', general => '()', %has );
     my $besides = delete $returns{besides} // '';
+    $returns{contracts} = __PACKAGE__ . "::with_sentences($returns{contracts})" if !delete $returns{bare};
     my $methods = join '', map {"sub $_ { return $returns{$_} }\n"} sort keys %returns;
     write_file( $classes->child( split( /::/, $namespace ), "V$number.pm" ),
         "use 5.42.0;\nuse Object::Pad;\nuse Registry::Theme::Component;\n$besides\npackage ${namespace}::V$number;\n$methods\n1;\n" );

@@ -25,9 +25,12 @@ my $SCRIPT = qr{\A/js/(?:[\w-]+/)*[\w.-]+\.js\z}a;
 
 # What a contract holds: what Registry::PageFormat::Check takes, and what only a theme reads.
 my @CHECKED = qw(values lists photos forms components);
-my @OWN     = qw(title layout description frame data);
+my @OWN     = qw(title layout description frame data describe);
 my %LAYOUTS = map { $_ => 1 } qw(workflow app);
 my %FRAMES  = map { $_ => 1 } qw(contained full);
+
+# What the theme says, for people, of the value that it adds to every contract.
+my $TENANT_NAME = 'The name of your business.';
 
 # What an option that is a record may be a record of.
 my %RECORDS = map { $_ => 1 } qw(location program-type);
@@ -128,6 +131,45 @@ my sub check_component ( $component, $file ) {
     return;
 }
 
+# The sentences in $given, by name, or death unless there is one for each of @names, and none besides. $called is what
+# a message calls one, with %s where its name stands.
+my sub sentences ( $given, $where, $called, @names ) {
+    $given //= {};
+    die "describe: $where must be a hash\n" if ref $given ne 'HASH';
+    my ($missing) = sort grep { !is_text( $given->{$_} ) } @names;
+    die sprintf( "describe has no sentence for $called\n", $missing ) if defined $missing;
+    my %is_there = map { $_ => 1 } @names;
+    my ($needless) = sort grep { !$is_there{$_} } keys %$given;
+    die sprintf( "describe has a sentence for $called, which the contract lacks\n", $needless ) if defined $needless;
+    return {%$given};
+}
+
+# What a contract says of its page for the people who edit it, or death for what is missing or needless.
+# $whole has passed check, and holds what the theme adds.
+my sub described ($whole) {
+    my $given = $whole->{describe} // {};
+    die "describe must be a hash\n" if ref $given ne 'HASH';
+    my %takes = map { $_ => 1 } qw(page values lists fields);
+    my ($unknown) = sort grep { !$takes{$_} } keys %$given;
+    die "describe cannot hold $unknown: it takes @{[ sort keys %takes ]}\n" if defined $unknown;
+    die "describe needs page, which is what people call the page\n"        if !is_text( $given->{page} );
+
+    my $forms  = $whole->{forms}  // {};
+    my $fields = $given->{fields} // {};
+    die "describe: its fields must be a hash\n" if ref $fields ne 'HASH';
+    my ($needless) = sort grep { !exists $forms->{$_} } keys %$fields;
+    die "describe has sentences for the form $needless, which the contract lacks\n" if defined $needless;
+
+    my $values = $given->{values} // {};
+    $values = { 'tenant.name' => $TENANT_NAME, %$values } if ref $values eq 'HASH';
+    return {
+        page   => $given->{page},
+        values => sentences( $values,        'its values', 'the value %s', @{ $whole->{values} } ),
+        lists  => sentences( $given->{lists}, 'its lists',  'the list %s',  @{ $whole->{lists} // [] } ),
+        fields => { map { $_ => sentences( $fields->{$_}, "its fields of the form $_", "the field %s of the form $_", keys %{ $forms->{$_}{fields} // {} } ) } sort keys %$forms },
+    };
+}
+
 # A contract with all that the theme adds to it, or death for what it may not hold.
 my sub complete ( $contract, $components, $general ) {
     die "the contract must be a hash\n" if ref $contract ne 'HASH';
@@ -153,7 +195,8 @@ my sub complete ( $contract, $components, $general ) {
         $uses{$name} = { %{ $uses{$name} // {} }, options => $component->options // {} };
     }
     $whole{components} = \%uses;
-    $whole{values}     = [ 'tenant.name', @{ $whole{values} // [] } ];
+    $whole{values}     = [ uniq 'tenant.name', @{ $whole{values} // [] } ];
+    $whole{describe}   = described( \%whole );
     return \%whole;
 }
 
