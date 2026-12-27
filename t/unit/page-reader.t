@@ -358,7 +358,8 @@ subtest 'one text has one length whatever its line ends' => sub {
     is_deeply $answers, [ ( { errors => $here } ) x 3 ], 'read_p gives the same errors on the same lines';
     is_deeply [ map { $_->{line} } @$here ], [ 3, 5 ], 'which are these';
 
-    my $long = "word\n" x ( $MOST_CHARS / 5 );
+    # In long lines, which take little time to read: this is about the length.
+    my $long = ( 'x' x 99 . "\n" ) x ( $MOST_CHARS / 100 );
     is length $long, $MOST_CHARS, 'a page as long as it may be';
     is_deeply codes( outcome( read_p( [ map { text( with_ends( "\r\n", $_ ) ) } $long, "$long." ] ) ) ), [ [], ['too_long'] ], 'is not too long with CRLF, and one longer is';
 };
