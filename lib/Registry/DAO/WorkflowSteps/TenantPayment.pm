@@ -350,7 +350,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             @user_data = ($admin);
             for my $member (@$team) {
                 next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/@.*$//r =~ s/[^a-zA-Z0-9]//gr;
+                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
                 push @user_data, {
                     name          => $member->{name},
                     email         => $member->{email},
