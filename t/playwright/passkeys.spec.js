@@ -40,6 +40,38 @@ test('a signed-in user registers a passkey', { tag: ['@route:registerpasskey'] }
   expect(credentials).toHaveLength(1);
 });
 
+// Scripts and pages are served apart, so for some minutes of a deploy they can be of two releases.
+test.describe('a passkey is added while a deploy is under way', () => {
+  test('by this script on the page of the release before', async ({ page, testDB }) => {
+    await addVirtualAuthenticator(page);
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    await page.route('**/auth/register-passkey', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/(<button id="register-passkey-btn")[^]*?(?=<script src="[^"]*passkeys\.js")/, `$1 class="btn btn-primary">Register Passkey</button>
+        <div id="passkey-status" style="display:none;"><p id="passkey-message"></p></div></div>`);
+      await route.fulfill({ response, body });
+    });
+    await page.goto(`${ORIGIN}/auth/register-passkey`);
+    await page.getByRole('button', { name: 'Register Passkey' }).click();
+    await expect(page.locator('#passkey-message')).toHaveText('Passkey added. You can now sign in with it on this device.');
+    await expect(page.locator('#passkey-message')).toBeVisible();
+  });
+
+  test('by the script of the release before on this page', async ({ page, testDB }) => {
+    await addVirtualAuthenticator(page);
+    await loginWithToken(page, seed(testDB).token, ORIGIN);
+    // That script began with this, and wrote to #passkey-message.
+    await page.route('**/js/pages/passkeys.js', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+      document.getElementById('register-passkey-btn').addEventListener('click', function () {
+        document.getElementById('passkey-status').style.display = 'block';
+        document.getElementById('passkey-message').textContent = 'Passkey registered.';
+      });` }));
+    await page.goto(`${ORIGIN}/auth/register-passkey`);
+    await page.click('#register-passkey-btn');
+    await expect(page.locator('#passkey-message')).toHaveText('Passkey registered.');
+  });
+});
+
 // The email field stays empty: the passkey says whose it is.
 async function signInWithPasskey(page, origin) {
   await page.goto(`${origin}/auth/login`);

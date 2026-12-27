@@ -10,7 +10,10 @@
 
     <button id="register-passkey-btn" type="button" class="btn btn-primary">Add a passkey</button>
 
-    <p id="passkey-message" role="status"></p>
+    %# #passkey-status is for the script of the release before, which can still be served during a deploy.
+    <div id="passkey-status">
+        <p id="passkey-message" role="status"></p>
+    </div>
     <p id="passkey-go-on" hidden><a class="btn btn-secondary" href="<%= home_url %>">Go on</a></p>
 </div>
 

@@ -64,6 +64,10 @@
 
     function setUpRegistration(registerBtn) {
         var msgEl = document.getElementById('passkey-message');
+        // During a deploy the page can still be the one of the release before: its message is hidden, and it has no way on.
+        var statusEl = document.getElementById('passkey-status');
+        if (statusEl) statusEl.style.display = 'block';
+        var goOnEl = document.getElementById('passkey-go-on');
         if (!window.PublicKeyCredential) {
             registerBtn.disabled = true;
             msgEl.textContent = 'This browser does not support passkeys.';
@@ -84,7 +88,7 @@
                     }
                 });
                 msgEl.textContent = 'Passkey added. You can now sign in with it on this device.';
-                document.getElementById('passkey-go-on').hidden = false;
+                if (goOnEl) goOnEl.hidden = false;
                 // Back to the page that offered this must not offer it again (passkey-offer.js).
                 try { sessionStorage.setItem('can-use-face-id', '0'); } catch (closed) { /* nothing is remembered */ }
             } catch (e) {
