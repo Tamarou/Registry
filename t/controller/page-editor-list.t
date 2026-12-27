@@ -295,6 +295,10 @@ subtest 'the home tells of a page that needs attention' => sub {
     is $admin{clayhouse}[0]->tx->res->dom->find('#pages-needing-attention a')->size, 2, 'each has its own';
     is home_says( $staff, $audiences->tenant_host, '/admin-dashboard' ), undef, 'staff see nothing of it';
 
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
+    like admins_home(), qr/location has a problem\. Nobody can open this page now, because it is switched off\./, 'nor is it said that visitors see a page that is switched off';
+    $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
+
     # The statements about pages that a home asks for, counted on the connection of the request.
     my @sql;
     my $app     = $admin{clayhouse}[0]->app;

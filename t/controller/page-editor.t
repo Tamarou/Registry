@@ -46,6 +46,8 @@ my %SHIPPED = map { $_ => Registry::Theme->version(1)->source($_) } $FRONT, $DET
 my $MARK = 'xyzzy';
 my $LIST = "``` program-list\n```\n";
 my sub front   ($words) { return "# $MARK $words\n\n$LIST" }
+# One that takes some tenths of a second to read, so that a signal reaches the process that reads it, on a busy machine too.
+my sub long_front ($words) { return front($words) . "\n" . ( '*a ' x 20_000 ) }
 my sub details ($words) { return $SHIPPED{$DETAILS} =~ s/\n\n/\n\n$MARK $words\n\n/r }
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
@@ -425,9 +427,9 @@ subtest 'a page that is too slow keeps the text' => sub {
 
     # Held, so that the clock stops it whatever the machine.
     reading_child()->then( sub ($pid) { kill STOP => $pid } );
-    send_form( $mine, $form, source => front('slow') );
+    send_form( $mine, $form, source => long_front('slow') );
     like said($mine), qr/\ANothing is saved\. This page takes too long to read\./, 'too slow, without a line';
-    text_kept_ok( $mine, front('slow'), 'too slow' );
+    text_kept_ok( $mine, long_front('slow'), 'too slow' );
 
     my $held;
     reading_child()->then( sub ($pid) { $held = $pid; kill STOP => $pid } );
@@ -444,9 +446,9 @@ subtest 'a reading that fails keeps the text' => sub {
     start_again(1);
     my $form = open_page( $mine, $FRONT );
     reading_child()->then( sub ($pid) { kill KILL => $pid } );
-    my $back = send_form( $mine, $form, source => front('killed') );
+    my $back = send_form( $mine, $form, source => long_front('killed') );
     is said($mine), 'Something went wrong, and nothing was saved. Try again.', 'the process dies';
-    text_kept_ok( $mine, front('killed'), 'the process dies' );
+    text_kept_ok( $mine, long_front('killed'), 'the process dies' );
     my @errors = grep {/\A\[error\]/} @logged;
     is scalar @errors, 1, 'one line in the log';
     like $errors[0], qr/The page \Q$FRONT\E was not saved: .*ended by signal 9/, 'says why';

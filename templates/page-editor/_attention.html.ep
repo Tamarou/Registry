@@ -6,7 +6,9 @@
     <h2>Pages with a problem</h2>
     <div class="alert-items">
         % for my $page (@pages) {
-        <div class="alert-item"><div><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $page->{visitors_see} %>.<%= $page->{nobody_registers} ? ' Nobody can register on this page.' : '' %></div></div>
+            % my $says = !may_start_workflow( $page->{workflow} ) ? 'Nobody can open this page now, because it is switched off.'
+            %     : "$page->{visitors_see}." . ( $page->{nobody_registers} ? ' Nobody can register on this page.' : '' );
+        <div class="alert-item"><div><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $says %></div></div>
         % }
     </div>
 </div>
