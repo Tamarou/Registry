@@ -279,7 +279,14 @@ async function followMenu(page, group, name) {
   await page.waitForLoadState('networkidle');
 }
 
+// The options of a phone's window. Playwright's Firefox knows a small window and touch, but not isMobile.
+const phoneOf = (browser) => ({
+  viewport: { width: 390, height: 844 }, hasTouch: true,
+  ...(browser.browserType().name() === 'firefox' ? {} : { isMobile: true }),
+});
+
 module.exports = {
+  phoneOf,
   helper, loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, openMenu,
   uniqueTag, signUpTenant, seedFamily, signedInState, homePage, followMenu,
   PLATFORM, tenantBase, newTenant, seedTenant, platformAdminId,
