@@ -9,10 +9,12 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Mojo;
+use Digest::SHA qw(hmac_sha256);
 use Email::Sender::Simple;
 use MIME::Base64 qw(decode_base64);
 use MIME::QuotedPrint qw(decode_qp);
 use Mojo::JSON qw(decode_json);
+use Registry::Controller::Auth;
 use Registry::DAO;
 use Registry::DAO::MagicLinkToken;
 use Registry::DAO::Tenant;
@@ -295,15 +297,50 @@ subtest 'a request belongs to its tenant' => sub {
     $asker->post_ok( '/auth/magic/code' => form => { code => $code } )->status_is( 302, 'and is good where it was asked for' );
 };
 
-subtest 'the code is not kept in clear' => sub {
-    my $user = account();
-    ask( $user->email );
+subtest 'the code is written nowhere but in the mail' => sub {
+    my $user  = account();
+    my $asker = browser();
+    my $log   = $asker->app->log->capture('trace');
+    ask( $user->email, $asker );
     my $mail = last_mail();
-    unlike $mail->{email}->get_header("Subject"), qr/\d{4}/, 'the subject does not hold it';
-    my $kept = $db->query( q{SELECT to_jsonb(n)::text || to_jsonb(t)::text FROM notifications n, magic_link_tokens t
-        WHERE n.user_id = t.user_id AND t.user_id = ?}, $user->id )->array->[0];
-    ok length $kept, 'there are rows';
-    unlike $kept, qr/$mail->{code}/, 'which do not hold it';
+    my $slip = wrong( $mail->{code} );
+    type_in( $asker, $slip )->status_is(422);
+    type_in( $asker, $mail->{code} )->status_is(302);
+    my @kept = map { $_->{row} } $db->query( q{SELECT to_jsonb(n)::text AS row FROM notifications n WHERE n.user_id = $1
+        UNION ALL SELECT to_jsonb(t)::text FROM magic_link_tokens t WHERE t.user_id = $1}, $user->id )->hashes->@*;
+    is scalar @kept, 2, 'there is a row of the mail and one of its link';
+    like "$log", qr/Magic link email sent/, 'and a log, at its finest level';
+    for my $code ( $mail->{code}, $slip ) {
+        unlike $_, qr/(?<![0-9])$code(?![0-9])/, 'no row holds it' for @kept;
+        unlike "$log", qr/(?<![0-9])$code(?![0-9])/, 'nor does the log';
+        unlike $mail->{email}->get_header('Subject'), qr/$code/, 'nor the subject';
+    }
+};
+
+# What stands between a stranger who knows the hash of a request and its code is the app's secret alone.
+subtest 'a code cannot be made without the secret of the app' => sub {
+    my ( @hashes, @codes, $app );
+    for ( 1 .. 3 ) {
+        my $user = account();
+        $app = ask( $user->email )->app;
+        push @codes,  last_mail()->{code};
+        push @hashes, $db->select( 'magic_link_tokens', 'token_hash', { user_id => $user->id } )->hash->{token_hash};
+    }
+    my sub made_with ($secret) { return [ map { sprintf '%06d', unpack( 'N', hmac_sha256( "code-in-sign-in-mail:$_", $secret ) ) % 1_000_000 } @hashes ] }
+    is_deeply made_with( $app->secrets->[0] ), \@codes, 'this is how the codes are made';
+    isnt "@{ made_with($_) }", "@codes", 'and not so with ' . ( $_ || 'an empty secret' ) for '', 'another secret';
+};
+
+subtest 'the codes are any number of six digits' => sub {
+    my $app = browser()->app;
+    $app->secrets( ['the same for every run of this test'] );
+    my $auth  = Registry::Controller::Auth->new( app => $app );
+    my @codes = map { $auth->_sign_in_code($_) } 1 .. 5000;
+    is scalar( grep { !/\A[0-9]{6}\z/ } @codes ), 0, 'six digits each, also those that begin with 0';
+    my ( %seen, @begins );
+    $seen{$_}++, $begins[ substr $_, 0, 2 ]++ for @codes;
+    cmp_ok scalar( keys %seen ), '>', 4950, 'hardly one comes twice';
+    is scalar( grep { ( $begins[$_] // 0 ) < 20 } 0 .. 99 ), 0, 'and no part of the numbers is left out';
 };
 
 subtest 'five mails an hour for one account' => sub {
