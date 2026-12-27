@@ -543,7 +543,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Same refusal as the GET, through the same run() -- a POST is what a
         # crawler replaying a form does (#431), and what advances a run.
-        my $run = $self->run() or return $self->reply->not_found;
+        # An admin's save in the page editor ends here when another admin signed in meanwhile.
+        my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
         # if we're done, stop now
         return $self->_go_home if $run->completed( $dao->db );
