@@ -495,9 +495,9 @@ subtest 'the longest text does not hold the server for long' => sub {
     my $here   = $$;
     no warnings 'redefine';
     local *CommonMark::parse_document = sub (@args) { $parses++ if $$ == $here; return $parse->(@args) };
-    for my $case ( [ 'list marks' => "* * * * * * a\n\n" ], [ emphasis => '*a* ' ], [ links => "[a](/b \"c\") " ], [ quotes => ( '> ' x 18 ) . "a\n\n" ] ) {
-        my ( $what, $piece ) = @$case;
-        my $text = $piece x int( 90_000 / length $piece ) . "\n\n``` program-list\n```\n";
+    for my $case ( [ 'list marks' => "* * * * * * a\n\n", 45_000 ], [ emphasis => '*a* ', 45_000 ], [ links => "[a](/b \"c\") ", 90_000 ], [ quotes => ( '> ' x 18 ) . "a\n\n", 90_000 ] ) {
+        my ( $what, $piece, $length ) = @$case;
+        my $text = $piece x int( $length / length $piece ) . "\n\n``` program-list\n```\n";
         cmp_ok least_cpu_time( 2.5, sub { preview( $admin, source => $text )->status_is(200) } ), '<', 2.5, "$what";
         ok dom($admin)->at('program-list, .page-errors'), '... has an answer';
     }

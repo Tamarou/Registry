@@ -1650,6 +1650,9 @@ nothing is stored.
   puts in the stash under `registry.made_up_role`, and only while the page is written.
 - **It runs and sends nothing.** The answer has the usual policy with `sandbox` before
   it. A sandbox does not stop links, so no `a` and no `area` keeps its address.
+- **The server waits while it writes the page,** at worst for about a second. That is
+  the time to go through a hundred thousand marks for their links. The text itself is
+  read elsewhere, one of each tenant at a time.
 - **Every answer can be shown in the frame,** the refusals too.
   `templates/page-editor/preview.html.ep` has their words.
 
