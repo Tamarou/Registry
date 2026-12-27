@@ -41,10 +41,11 @@ class Registry::DAO::ThemePage {
     # A name as it is compared: capitals, more than one space and what cannot be seen make no difference.
     my sub plain ($name) { return fc join ' ', split ' ', $name =~ s/(?!\s)$HIDDEN//gr }
 
-    # How a message shows this short name: as it must be typed, so in quotes when the format would take some of it away.
+    # How a message shows this short name: as it must be typed, so whole, and in quotes when the format would take
+    # some of it away.
     my sub shown ($slug) {
-        my $is_bare = $slug =~ /\A(?!$HIDDEN)\w/ && $slug !~ /\s\z/;
-        return '`' . cut( $is_bare ? $slug : '"' . $slug =~ s/(["\\])/\\$1/gr . '"' ) . '`';
+        my $is_bare = $slug =~ /\A(?!$HIDDEN)[^\s":=\x{2018}-\x{201f}]/ && $slug !~ /\s\z/;
+        return '`' . ( $is_bare ? $slug : '"' . $slug =~ s/(["\\])/\\$1/gr . '"' ) . '`';
     }
 
     # Up to $MOST_NAMED of these short names, joined by commas and, before the last, $and. Then how many more there are.
@@ -56,33 +57,56 @@ class Registry::DAO::ThemePage {
         return @shown ? join( ', ', @shown ) . $and . $last : $last;
     }
 
-    # What to write in place of $typed, which is the short name of none of these $records. They are { slugs, by_name }:
-    # all short names in the order of the names, and the records of each name as plain() makes it.
-    my sub instead_of ( $typed, $called, $records ) {
+    # The records that a message may offer, in the order of their names, and by name and by short name as plain()
+    # makes them. No page can name one whose short name is longer than an option of the type record takes.
+    my $LONGEST = 200;
+    my sub offered (@records) {
+        my @short = grep { length $_->slug <= $LONGEST } @records;
+        my %offer = ( slugs => [ map { $_->slug } @short ], by_name => {}, by_slug => {}, has_any => !!@records );
+        for my $record (@short) {
+            push $offer{by_name}{ plain( $record->name ) }->@*, $record;
+            push $offer{by_slug}{ plain( $record->slug ) }->@*, $record;
+        }
+        return \%offer;
+    }
+
+    # What is wrong with $typed, which is the short name of no record, and what to write in place of it.
+    my sub not_there ( $typed, $called, $offer ) {
+        my $problem = "There is no $called called `" . cut($typed) . '`.';
         my ( $say, @slugs );
-        if ( my $same = $records->{by_name}{ plain($typed) } ) {
+        my $same = $offer->{by_name}{ plain($typed) };
+        if ( $typed =~ $HIDDEN && ( my $looks_like = $offer->{by_slug}{ plain($typed) } ) ) {
+            $same    = $looks_like;
+            $problem = 'There is a character in `' . cut( $typed =~ s/$HIDDEN//gr ) . '` that cannot be seen.';
+        }
+        if ($same) {
             my @records = sort { $a->slug cmp $b->slug } @$same;
             my $name    = cut( $records[0]->name );
             @slugs = map { $_->slug } @records;
             $say = @slugs == 1 ? "Type @{[ shown(@slugs) ]} for $name."
                 : 'Type ' . ( @slugs > $MOST_NAMED ? 'one of ' : '' ) . some_of( ' or ', @slugs ) . ": @{[ scalar @slugs ]} ${called}s are called $name.";
         }
-        elsif ( defined( my $near = Registry::PageFormat::Nearest::nearest( $typed, $records->{slugs}->@* ) ) ) {
+        elsif ( $typed =~ $HIDDEN ) {
+            return wrong_word( $typed, $problem );
+        }
+        elsif ( defined( my $near = Registry::PageFormat::Nearest::nearest( $typed, $offer->{slugs}->@* ) ) ) {
             @slugs = $near;
             $say   = "Did you mean @{[ shown($near) ]}?";
         }
-        elsif ( @slugs = $records->{slugs}->@* ) {
+        elsif ( @slugs = $offer->{slugs}->@* ) {
             $say = 'You have ' . some_of( ', ', @slugs ) . '.';
         }
         else {
-            return 'You have none yet: take the line out, or add one first.';
+            return "$problem " . ( $offer->{has_any}
+                ? "Those you have cannot be named in a page, because their short names have more than $LONGEST characters: take the line out."
+                : 'You have none yet: take the line out, or add one first.' );
         }
 
         # Such a short name looks the same as one that is not there, and typing what is seen would not give it.
         splice @slugs, $MOST_NAMED if @slugs > $MOST_NAMED;
         my $hidden = grep { $_ =~ $HIDDEN } @slugs;
-        return $say if !$hidden;
-        return "$say Copy it from here, because " . ( @slugs == 1 ? 'it' : 'one of them' ) . ' holds a character that cannot be seen.';
+        return "$problem $say" if !$hidden;
+        return "$problem $say Copy it from here, because " . ( @slugs == 1 ? 'it' : 'one of them' ) . ' holds a character that cannot be seen.';
     }
 
     # missing_records( $db, $page ) -> \@errors: one for each option of the page's components that names a record this
@@ -101,16 +125,11 @@ class Registry::DAO::ThemePage {
                 my $slug    = $option->{text};
                 next if $is_there{$of}{$slug} //= $records->{find}->( $db, $slug ) ? 1 : 0;
 
-                my $all = $all{$of} //= do {
-                    my $list = $records->{list}->($db);
-                    my %by_name;
-                    push $by_name{ plain( $_->name ) }->@*, $_ for @$list;
-                    { slugs => [ map { $_->slug } @$list ], by_name => \%by_name };
-                };
+                $all{$of} //= offered( $records->{list}->($db)->@* );
                 $mistakes->add( {
                     line    => $option->{line},
                     code    => 'unknown_record',
-                    message => wrong_word( $slug, "There is no $records->{called} called `" . cut($slug) . '`. ' . instead_of( $slug, $records->{called}, $all ) ),
+                    message => not_there( $slug, $records->{called}, $all{$of} ),
                 } );
             }
         }

@@ -147,14 +147,38 @@ subtest 'the message names the closest ones' => sub {
         clear();
 
         my ( $long, $slug ) = ( 'N' x 200, 's' x 200 );
-        my %cut = ( name => 'N' x 60 . "\x{2026}", slug => 's' x 60 . "\x{2026}" );
+        my $cut = 'N' x 60 . "\x{2026}";
         $make->( $long, $slug );
-        is message("$option $long"), "$none `$cut{name}`. Type `$cut{slug}` for $cut{name}.", "$called: what is long is cut, in each place";
-        is message("$option library"), "$none `library`. You have `$cut{slug}`.", '... and in a list';
+        is message("$option $long"), "$none `$cut`. Type `$slug` for $cut.", "$called: a long name is cut, and a short name to type is whole";
+        is message("$option library"), "$none `library`. You have `$slug`.", '... and in a list';
         my ($told) = refused_ok( '5,000 characters', ['2 option'], $db{east}, block( "$option " . 'x' x 5_000 ) );
         cmp_ok length $told, '<', 200, "$called: a name of 5,000 characters is not repeated";
         clear();
     }
+};
+
+subtest 'what a message shows can be typed' => sub {
+    my $name = "The Community Arts Center at the Old Saint Mary's Elementary School Gymnasium";
+    my %make = ( place => \&place, kind => \&kind );
+    for my $option ( sort keys %make ) {
+        for my $case ( [ $name, $name ], [ '"Old" ' . $name, 'library' ], [ '"' . 'Q' x 100 . '"', 'library' ] ) {
+            my ( $called, $typed ) = @$case;
+            my $slug = $make{$option}->($called)->slug;
+            for my $wrong ( $typed, $slug =~ s/["\\]//gr =~ s/.\z//r ) {
+                my ($shown) = message("$option $wrong") =~ /(?:Type|mean|have) `(.+?)`/;
+                saved_ok( $db{east}, block("$option $shown"), "$option: the short name in the message is taken" );
+            }
+            clear();
+        }
+    }
+
+    # No page can name one of more than 200 characters, so none is offered.
+    place( 'Endless', 'e' x 201 );
+    my $none = 'Those you have cannot be named in a page, because their short names have more than 200 characters: take the line out.';
+    is message("place $_"), "There is no location called `$_`. $none", "$_: one that is too long is not shown" for qw( Endless library );
+    place( 'Main Hall', 'main-hall' );
+    is message('place Endless'), 'There is no location called `Endless`. You have `main-hall`.', 'but another is';
+    clear();
 };
 
 subtest 'two records of one name are both named' => sub {
@@ -176,11 +200,21 @@ subtest 'a character that cannot be seen is told' => sub {
     place( 'Main Hall', 'main-hall' );
     for my $mark ( "\x{200b}", "\x{200f}", "\x{ad}" ) {
         for my $typed ( "main$mark-hall", "main-hall$mark", "${mark}main-hall", "Main$mark Hall" ) {
-            my $seen = $typed =~ s/$mark//r;
-            is message("place $typed"), qq(There is a character here that cannot be seen: delete "$seen" and type it again.), 'it says that one is there, and to type it again';
+            my $says = $typed =~ /Hall/ ? "There is no location called `$typed`." : 'There is a character in `main-hall` that cannot be seen.';
+            is message("place $typed"), "$says Type `main-hall` for Main Hall.", 'what it is without the mark is found, and what to type';
         }
+        is message("place lib${mark}rary"), 'There is a character here that cannot be seen: delete "library" and type it again.', 'what is like none is to be typed again';
     }
     clear();
+
+    # A name may rightly hold one, and deleting it would lead nowhere.
+    for my $name ( "\x{2764}\x{fe0f} Studio", "\x{646}\x{6cc}\x{645}\x{200c}\x{631}\x{648}\x{632} \x{647}\x{646}\x{631}" ) {
+        my $slug = place($name)->slug;
+        my $told = message("place $name");
+        is $told, "There is no location called `$name`. Type `$slug` for $name. Copy it from here, because it holds a character that cannot be seen.", 'the name of a record gives its short name';
+        saved_ok( $db{east}, block( 'place ' . ( $told =~ /Type `(.+?)`/ )[0] ), 'which is taken' );
+        clear();
+    }
 
     # The name of a place may have been pasted, and its short name is made from it.
     my $slug = place("Main\x{200b} Hall")->slug;
