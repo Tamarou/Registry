@@ -214,6 +214,8 @@ number-input capacity "Capacity" min=1
 
 ### Task 9: A tenant's own pages
 
+**Changed on 2026-12-26:** `theme_version` and `theme_is_own` are not columns of `registry.tenants`. They are the row of `theme_settings` in the tenant's schema, because a tenant can leave (`docs/decisions/009-a-tenant-can-leave.md`).
+
 **Files:** Create migration `theme-pages`, `lib/Registry/DAO/ThemePage.pm`, `t/dao/theme-page.t`, `t/database/theme-pages.t`. Modify `lib/Registry/DAO/Tenant.pm`, `lib/Registry/Plugin/Pages.pm`.
 
 **The migration** adds, in `registry` and every tenant schema, `theme_pages`: `id`, `page` (text), `source` (text), `base_version` (integer), `saved_by` (uuid of a user), `saved_at`. An index on `(page, saved_at desc)`. It adds to `registry.tenants`: `theme_version` (integer, not null, default 1) and `theme_is_own` (boolean, not null, default false). Follow `metering-events-holder-in-registry` for the loop over schemas. The verify script checks that every tenant schema has the table.

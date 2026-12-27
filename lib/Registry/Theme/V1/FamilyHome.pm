@@ -1,0 +1,31 @@
+# ABOUTME: The platform web component family-home: a signed-in parent's or student's panels, each fetched from its own route.
+# ABOUTME: Its HTML is in themes/1/components/family-home.html.ep. The family's menu is the shell's.
+use 5.42.0;
+use Object::Pad;
+
+use Registry::Theme::Component;
+
+class Registry::Theme::V1::FamilyHome :isa(Registry::Theme::Component) {
+    use List::Util qw(any);
+
+    method name     { return 'family-home' }
+    method describe { return q{The family's panels: a parent sees bookings, events, attendance, waitlist and messages, and a student bookings and messages.} }
+    method roles    { return [ 'parent', 'student' ] }
+
+    # A student has only the panels that show what they hold themselves or what is addressed to them
+    # (ADR 008, decision 10).
+    my @PANELS = (
+        { name => 'bookings',          title => 'My bookings',       url => '/parent/dashboard/bookings', for_student => 1 },
+        { name => 'upcoming_events',   title => 'Upcoming events',   url => '/parent/dashboard/upcoming_events' },
+        { name => 'recent_attendance', title => 'Recent attendance', url => '/parent/dashboard/recent_attendance' },
+        { name => 'waitlist',          title => 'Waitlist',          url => '/waitlist/status' },
+        { name => 'messages',          title => 'Messages',          url => '/parent/dashboard/messages', for_student => 1 },
+    );
+
+    method data ( $db, $options, $request ) {
+        my $is_parent = any { $_ eq 'parent' } $request->{roles}->@*;
+        return { panels => [ grep { $is_parent || $_->{for_student} } @PANELS ] };
+    }
+}
+
+1;

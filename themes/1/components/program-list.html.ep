@@ -1,0 +1,112 @@
+%# ABOUTME: The HTML of the platform web component program-list: the lists that filter, and the programs by their types.
+%# ABOUTME: Registry::Theme::V1::ProgramList gives it both, and the words' reason when nothing is listed.
+% my $id_end     = $number > 1 ? "-$number" : '';
+% my $catalog_id = "program-catalog$id_end";
+% my $type_level = List::Util::min( 6, $heading_level + ( defined $heading ? 1 : 0 ) );
+% my $name_level = List::Util::min( 6, $type_level + 1 );
+<section class="landing-features is-compact">
+  <div class="landing-features-container">
+    % if (defined $heading) {
+    %= tag "h$heading_level" => $heading
+    % }
+    %# A plain form (GET). With a script, choosing in a list asks for the page with what is chosen in every
+    %# block's lists, and never with the hidden fields: htmx makes what is in <noscript> live after Back.
+    %# hx-history: what htmx keeps of a page has lost what was chosen, so Back asks for the page again.
+    %# autocomplete: Firefox would put the last choice back into the lists of a page that it loads again.
+    <div hx-get="<%= $path %>" hx-target="#<%= $catalog_id %>" hx-select="#<%= $catalog_id %>"
+         hx-trigger="change" hx-push-url="true" hx-history="false" hx-include="program-list form select">
+      <form method="GET" action="<%= $path %>" class="program-filters" autocomplete="off">
+        % for my $list (@$lists) {
+        <div>
+          <label for="<%= $list->{id} . $id_end %>" class="program-filters-label"><%= $list->{label} %></label>
+          <select name="<%= $list->{name} %>" id="<%= $list->{id} . $id_end %>" class="form-select">
+            <option value=""><%= $list->{all} %></option>
+            % for my $choice (@{ $list->{choices} }) {
+            <option value="<%= $choice->{value} %>"<%= $choice->{value} eq $list->{chosen} ? ' selected' : '' %>><%= $choice->{label} %></option>
+            % }
+          </select>
+        </div>
+        % }
+        <noscript>
+          % for my $other (@$others) {
+          <input type="hidden" name="<%= $other->{name} %>" value="<%= $other->{value} %>">
+          % }
+          <button type="submit" class="btn btn-primary">Filter</button>
+        </noscript>
+      </form>
+    </div>
+  </div>
+</section>
+
+<div id="<%= $catalog_id %>">
+  % for my $group (@$groups) {
+  <section class="landing-features">
+    <div class="landing-features-container">
+      %= tag "h$type_level" => $group->{name}
+      <div class="landing-features-grid">
+        % for my $program (@{ $group->{programs} }) {
+        % my $project = $program->{project};
+        <article class="landing-feature-card">
+          %= tag "h$name_level", class => 'landing-feature-title', $project->name
+          % if ($project->notes) {
+          <p class="landing-feature-description"><%= $project->notes %></p>
+          % }
+          <ul class="landing-feature-description">
+            % for my $session (@{ $program->{sessions} }) {
+            <li>
+              <strong><%= $session->{name} %></strong>
+              <br><%= $session->{location} %>
+              <br><%= $session->{first_day} %> &ndash; <%= $session->{last_day} %>,
+              <%= join ', ', @{ $session->{weekdays} } %> from <%= $session->{start} %>
+
+              %# What a parent decides on. The price is the one anyone can get;
+              %# cheaper prices that need something of the family are announced,
+              %# never advertised. Free seats are the session resource's.
+              <p class="landing-feature-meta">
+                % if (defined $session->{from_price}) {
+                <span class="landing-feature-price">From <%= $session->{from_price} %></span>
+                % if ($session->{conditions_words}) {
+                <span class="landing-feature-conditions"><%= $session->{conditions_words} %></span>
+                % }
+                % } elsif ($session->{conditions_words}) {
+                %# Only conditioned prices: say so where the price would be.
+                <span class="landing-feature-price"><%= $session->{conditions_words} %></span>
+                % }
+                % if ($session->{free} <= 0) {
+                <span class="landing-feature-availability is-full"><%= $session->{waitlist} ? 'Full: a waitlist is open' : 'Full' %></span>
+                % } else {
+                %# One text node, not three: a number on its own line reads the same
+                %# to a person and differently to anything matching the phrase.
+                <span class="landing-feature-availability"><%= $session->{free} %> <%= $session->{free} == 1 ? 'spot' : 'spots' %> left</span>
+                % }
+              </p>
+
+              %# A full session with a queue is joined from the same cart.
+              % if ($session->{free} > 0 || $session->{waitlist}) {
+              <div class="landing-cta-container is-close">
+                <a href="<%= $session->{checkout_url} %>" class="landing-cta-button"><%= $session->{free} > 0 ? 'Register' : 'Join the waitlist' %></a>
+              </div>
+              % }
+            </li>
+            % }
+          </ul>
+        </article>
+        % }
+      </div>
+    </div>
+  </section>
+  % }
+  % if (!@$groups) {
+  %# The page's own heading, when nothing else can be one.
+  % my $words_level = $number == 1 && !defined $heading ? 1 : $type_level;
+  <section class="landing-hero">
+    % if ($is_filtered) {
+    %= tag "h$words_level" => 'No programs match your filters'
+    <p class="landing-hero-subtitle">Try adjusting your filters or <a href="<%= $path %>">view all programs</a>.</p>
+    % } else {
+    %= tag "h$words_level" => 'Coming Soon'
+    <p class="landing-hero-subtitle">No programs currently available. Check back soon!</p>
+    % }
+  </section>
+  % }
+</div>
