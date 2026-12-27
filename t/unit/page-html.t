@@ -296,6 +296,18 @@ subtest 'a required field is marked' => sub {
     is form_dom("$_ x \"Name\"")->at('.form-group')->children->map('tag')->first, 'label', "... and the label of a $_ first" for qw(text-input textarea file-input);
 };
 
+subtest 'a field that must be answered is marked whatever its line says' => sub {
+    for my $kind ( sort keys %KINDS ) {
+        my $line = "$kind x " . ( $kind eq 'slider' ? '1 10 ' : $KINDS{$kind}{needs} ? '[r b] ' : '' ) . 'label="Name"';
+        my $as_typed = form_dom("$line required=yes")->to_string;
+        is form_dom( $line . $_, { required => { a => { x => 1 } } } )->to_string, $as_typed, "$kind$_ is as with required=yes" for '', ' required=no', ' required=yes';
+        is form_dom( $line, { required => $_ } )->to_string, form_dom($line)->to_string, "... and as typed when another is asked for" for {}, { a => { y => 1 } }, { b => { x => 1 } };
+    }
+    my $document = document( form_source('text-input x "Name"') );
+    Registry::PageHtml->render( $document, { form => undef, required => { a => { x => 1 } } } );
+    ok !( $document->nodes('form') )[0]{fields}[0]{required}, 'the document, which everyone is shown, does not change';
+};
+
 subtest 'where a form goes' => sub {
     my $source = form_source( 'text-input x "X"', 'a' ) . form_source( 'text-input x "X"', 'b' );
     my $form   = sub ($node) { { action => "/run/$node->{id}?c=1&d=2", $node->{id} eq 'a' ? ( hidden => { zeta => 1, Note => 'a "b"', alpha => '' } ) : () } };

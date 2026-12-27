@@ -369,6 +369,12 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
                 revision => $page->{revision},
             } );
         };
+        # Its step refuses these blank, also when an admin took required=yes out of a line.
+        my $forms    = $contract->{forms} // {};
+        my %required = map {
+            my $fields = $forms->{$_}{fields} // {};
+            ( $_ => { map { ( $_ => 1 ) } grep { ( $fields->{$_} // {} )->{required} } keys %$fields } )
+        } keys %$forms;
         my $written = Registry::PageHtml->render( $page->{document}, {
 
             # The answer to a form over HTMX goes where the page is, under its heading.
@@ -376,6 +382,7 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             values         => \%values,
             lists          => $given->{lists},
             fields         => \%answers,
+            required       => \%required,
             errors         => {
                 form   => [ map { ref eq 'HASH' ? $_->{message} : $_ } @{ ( $refused ? $refused->{errors} : $c->stash('errors') ) // [] } ],
                 fields => { $refused_form ? ( $refused_id => $refused->{field_errors} ) : () },

@@ -318,7 +318,8 @@ Leave these as they are:
 - The first two words of each question.
 - The straight quotes `"`. Curly ones do not work.
 - The questions `name` and `time_zone`. Under **Questions on the form**, both say
-  **(this page must have it)**.
+  **(this page must have it)**. People must answer them, also if you delete
+  `required=yes`.
 - The last line, which is three backticks.
 
 To try it:

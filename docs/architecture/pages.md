@@ -1092,8 +1092,9 @@ This contract, like its `example-list`, is invented. Those in use are in
 **What is not listed is not allowed.** Every part can be left out, and an empty
 contract allows only ordinary Markdown with no photos.
 
-`required` means that the page must have the thing. On a field it does not mean
-that people must answer. That is the author's `required=yes`.
+`required` means that the page must have the thing. On a field it also means that
+people must answer: the page marks it as required, whatever its line says, because
+its step refuses a blank. For any other field that is the author's `required=yes`.
 
 The types of an option:
 
