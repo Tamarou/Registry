@@ -11,6 +11,7 @@ use lib qw(lib t/lib);
 use List::Util qw(uniq);
 use Mojo::DOM;
 use Mojo::Pg::Database;
+use Mojolicious::Controller;
 use Test::Mojo;
 use Test::More;
 use Test::Registry::Audiences;
@@ -21,7 +22,6 @@ use Test::Registry::MadeTheme qw( component_class make_theme );
 use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::Sessions qw( book_child make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
-use Registry::Controller::PagePreview;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Message;
 use Registry::DAO::Tenant;
@@ -138,12 +138,16 @@ my sub names_in ( $html, $words ) { return [ grep { index( lc $html, lc $_ ) >= 
 my sub ids_in ( $bound, $ids ) { my %is_real = map { $_ => 1 } @$ids; return [ uniq grep { defined && $is_real{$_} } @$bound ] }
 
 # The preview of this text: its HTML, and what was asked of the database for it while the request was the made-up person's.
-my $written = Registry::Controller::PagePreview->can('_written');
+# That is while the page is rendered to a string, with all that it includes.
+my $render = Mojolicious::Controller->can('render_to_string');
 my sub preview ( $page, $role, $source ) {
     my @bound;
+    our $is_inside;
     no warnings 'redefine';
-    local *Registry::Controller::PagePreview::_written = sub (@args) {
-        my ( $bound, $html ) = bound_in( sub { return $written->(@args) } );
+    local *Mojolicious::Controller::render_to_string = sub (@args) {
+        return $render->(@args) if $is_inside;
+        local $is_inside = 1;
+        my ( $bound, $html ) = bound_in( sub { return scalar $render->(@args) } );
         push @bound, @$bound;
         return $html;
     };

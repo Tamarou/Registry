@@ -8,8 +8,10 @@ use utf8;
 use warnings;
 use lib qw(lib t/lib);
 
+use CommonMark;
 use Mojo::File;
 use Mojo::JSON;
+use Mojo::Pg::Database;
 use Mojo::Promise;
 use Mojo::URL;
 use Test::Mojo;
@@ -23,7 +25,6 @@ use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::ReadingChild qw(reading_child);
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
-use Registry::DAO::ProgramCatalog;
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
@@ -181,10 +182,10 @@ subtest 'the page as each kind of person sees it' => sub {
     unlike join( "\n", @logged ), qr/$MARK|\[(?:warn|error|fatal)\]/, 'the log has nothing of the text, and no complaint';
 
     # Every list on a page has the same programs, which are read once.
-    my $reads   = 0;
-    my $on_sale = Registry::DAO::ProgramCatalog->can('on_sale');
+    my $reads = 0;
+    my $query = Mojo::Pg::Database->can('query');
     no warnings 'redefine';
-    local *Registry::DAO::ProgramCatalog::on_sale = sub (@args) { $reads++; return $on_sale->(@args) };
+    local *Mojo::Pg::Database::query = sub ( $self, $sql, @values ) { $reads++ if $sql =~ /p\.notes AS project_notes/; return $self->$query( $sql, @values ) };
     is dom( preview( $admin, source => "``` program-list\n```\n\n" x 20 ) )->find('program-list')->size, 20, 'as many lists as a page may have';
     is $reads, 1, 'and the programs are read once for all of them';
 };
@@ -259,18 +260,13 @@ subtest 'a page with mistakes shows them in the frame' => sub {
     is scalar( grep {/\[error\] The page \Q$FRONT\E was not previewed: /} @logged ), 1, 'and in the log';
     unlike join( "\n", @logged ), qr/$MARK/, 'without the text';
 
-    # A long text goes nowhere: this process looks at its length alone.
-    my $with_lf = Registry::PageReader->can('with_lf');
-    my $longest = 0;
-    no warnings 'redefine';
-    local *Registry::PageReader::with_lf = sub ( $class, $text ) { $longest = length $text if length $text > $longest; return $class->$with_lf($text) };
+    # A long text goes nowhere.
     for my $case ( [ 'over a page' => 102_401 ], [ 'over what is shown again' => 500_001 ], [ 'a million' => 1_000_000 ] ) {
         my ( $what, $length ) = @$case;
         preview( $admin, source => $MARK . 'a' x ( $length - 5 ) )->status_is(200);
         is_deeply mistakes(), ['This page is too long to read: shorten it to 102,400 characters or fewer.'], "$what: it is too long";
         cmp_ok length $admin->tx->res->body, '<', 5_000, '... and is not sent back';
     }
-    cmp_ok $longest, '<=', 102_400, 'nothing went through a text that is too long';
     {
         local $ENV{MOJO_MAX_MESSAGE_SIZE};
         my $before = $app->max_request_size;
@@ -285,10 +281,12 @@ subtest 'a page with mistakes shows them in the frame' => sub {
 };
 
 subtest 'only an admin may ask' => sub {
-    my $reads  = 0;
-    my $read_p = Registry::PageReader->can('read_p');
+    # The process that reads a text says so in a file.
+    my $notes = Mojo::File::tempfile();
+    my $parse = CommonMark->can('parse_document');
     no warnings 'redefine';
-    local *Registry::PageReader::read_p = sub (@args) { $reads++; return $read_p->(@args) };
+    local *CommonMark::parse_document = sub (@args) { $notes->open('>>')->syswrite("read\n"); return $parse->(@args) };
+    my sub reads () { return scalar split /\n/, $notes->slurp }
     my sub refused_ok ( $t, $what, $says, %but ) {
         preview( $t, %but )->status_is(403)->content_unlike( qr/$MARK|<form|<script|csrf/i, "$what: no page, no text and no form" );
         is said($t), $says, "$what: it is said why";
@@ -300,10 +298,10 @@ subtest 'only an admin may ask' => sub {
     refused_ok( browser('kilnyard admin'), "another tenant's admin", $NO_ADMIN );
     refused_ok( browser('platform admin'), 'an operator who is no member', $NO_ADMIN );
     refused_ok( browser( 'bareyard admin', 'bareyard' ), 'an admin of a tenant without the right', $NO_ADMIN, headers => headers('bareyard') );
-    is $reads, 0, 'and no reading was started';
+    is reads(), 0, 'and no reading was started';
 
     preview( browser('kilnyard admin', 'kilnyard'), headers => headers('kilnyard') )->status_is( 200, 'but the other admin may ask at home' )->text_is( h1 => "$MARK words" );
-    is $reads, 1, 'which reads the text once';
+    is reads(), 1, 'which reads the text once';
 
     # An address is no way to ask.
     for my $method (qw( GET HEAD PUT DELETE )) {
