@@ -1963,6 +1963,15 @@ pre {
   resize: vertical;
 }
 
+/* The preview is always in light colours, also before there is one */
+.page-preview {
+  inline-size: 100%;
+  block-size: 80vh;
+  background-color: var(--color-white);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
 /* The words of a long button go on in a second line, or it would reach past a phone's edge */
 [data-page-editor] .btn {
   line-height: var(--line-height-tight);

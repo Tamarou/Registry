@@ -5,6 +5,7 @@ use 5.42.0;
 package Registry::Theme::V1;
 
 use Registry::DAO::Location;
+use Registry::DAO::ProgramCatalog;
 
 # { $page_name => \%contract }, one for each file under themes/1/pages. The sentences of describe are shown to a
 # tenant's admin who writes no code.
@@ -79,6 +80,9 @@ sub contracts ($class) {
             frame      => 'full',
             describe   => { page => 'Front page: programs' },
             components => { 'family-home' => {}, 'program-list' => { required => 1 } },
+
+            # The programs are the real ones. Read once here, as by the page's step, for every list on the page.
+            example => sub ($db) { return { catalog => Registry::DAO::ProgramCatalog->on_sale($db) } },
         },
     };
 }

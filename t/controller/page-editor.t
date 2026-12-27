@@ -156,7 +156,7 @@ subtest 'a page is opened with its text and its help' => sub {
         is_deeply [ $form->{fields}->@{qw( page opened do )} ], [ $page, '', 'save' ], 'and a form that knows of no revision';
         ok !at( $mine, '[data-unsaved]' ), 'nothing is unsaved';
         is said($mine), '', 'and nothing is wrong';
-        like words_of( at( $mine, 'form[data-page-form]' ) ), qr/Everyone sees this at once\./, 'it is said that saving is public';
+        like words_of( at( $mine, 'form[data-page-form]' ) ), qr/Everyone sees this at once\. Preview it first\./, 'it is said that saving is public';
     }
     my sub headings () { return $mine->tx->res->dom->find('.page-help h2')->map( sub { words_of($_) } )->to_array }
     open_page( $mine, $DETAILS );

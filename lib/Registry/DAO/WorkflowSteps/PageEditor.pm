@@ -52,10 +52,13 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         return;
     }
 
+    # Every kind of person who may open a page, in the order in which the preview offers them.
+    my @ANYONE = qw(visitor parent student staff admin);
+
     # pages_of( $db, $theme ) -> the pages of this version whose workflow the tenant has, each { page, title, workflow,
-    # address, has_other_front }: first the one at /, then by the workflow's slug and in the order of its steps. address
+    # address, has_other_front, seen_by }: first the one at /, then by the workflow's slug and in the order of its steps. address
     # is where it is seen, or where the way to it starts. has_other_front says that / shows another page than this one,
-    # which is made to be the front page.
+    # which is made to be the front page. seen_by has each kind of person who can open it, of @ANYONE.
     sub pages_of ( $class, $db, $theme ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => Registry::DAO::Tenant->schema_slug($db) } );
@@ -71,6 +74,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             my $workflow = Registry::DAO::Workflow->find( $db, { slug => $slug } ) // next;
             my $ordered  = $workflow->get_ordered_steps($db);
             my %place    = map { $ordered->[$_]{slug} => $_ } keys @$ordered;
+            my %may_open = map { $_ => 1 } $workflow->public ? @ANYONE : @{ $workflow->roles // [] };
             for my $step ( sort { ( $place{$a} // @$ordered ) <=> ( $place{$b} // @$ordered ) || $a cmp $b } $steps{$slug}->@* ) {
                 my $contract  = $theme->contract("$slug/$step");
                 my $has_other = $slug eq $STOREFRONT && $front && $front ne $slug;
@@ -80,6 +84,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
                     workflow        => $slug,
                     address         => $slug eq $front ? '/' : "/$slug",
                     has_other_front => $has_other ? 1 : 0,
+                    seen_by         => [ grep { $may_open{$_} } @ANYONE ],
                 };
             }
         }
@@ -93,6 +98,14 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my $is_here  = any { $_ eq $settings->version } Registry::Theme->numbers;
         my $theme    = Registry::Theme->version( $is_here ? $settings->version : Registry::Theme->newest );
         return ( $theme, $is_here && $settings->is_own ? 1 : 0, $is_here );
+    }
+
+    # page_called( $db, $name ) -> the page of this name as pages_of gives it, and the version of the theme in which it is
+    # edited, or nothing when the tenant has none of that name.
+    sub page_called ( $class, $db, $name ) {
+        my ($theme) = theme_of($db);
+        my $page    = first { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
+        return $page ? ( $page, $theme ) : ();
     }
 
     # The name of the user $id in the tenant's own users, or undef when they are not there.
