@@ -1,4 +1,4 @@
-// ABOUTME: The guide docs/guides/editing-pages.md, followed in a browser: its tasks 1 to 7 in their order, typing its own examples,
+// ABOUTME: The guide docs/guides/editing-pages.md, followed in a browser: its tasks 1 to 8 in their order, typing its own examples,
 // ABOUTME: with JavaScript and without, while a visitor looks on. Then a sign-in that ended, and a broken page mended on a phone.
 const fs = require('fs');
 const path = require('path');
@@ -18,9 +18,9 @@ const examples = (task) => {
   return [...part.matchAll(/^<!-- page: \S+ -->\n````markdown\n([^]*?)^````$/gm)].map((found) => found[1]);
 };
 const [SENTENCE] = examples(2);
-const [CHANGED] = examples(4);
-const [HEADINGS] = examples(5);
-const [ONE_PLACE, TWO_PLACES] = examples(6);
+const [CHANGED] = examples(5);
+const [HEADINGS] = examples(6);
+const [ONE_PLACE, TWO_PLACES] = examples(7);
 
 // The words of a page that are neither a mark nor in a block.
 const wordsIn = (text) => text.replace(/^``` [^]*?^```$/gm, '').split('\n').filter((line) => line !== '');
