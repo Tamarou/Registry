@@ -9,7 +9,7 @@ class Registry::Theme::V1::FamilyHome :isa(Registry::Theme::Component) {
     use List::Util qw(any);
 
     method name     { return 'family-home' }
-    method describe { return q{The family's panels: a parent sees bookings, events, attendance, waitlist and messages, and a student bookings and messages.} }
+    method describe { return 'Shown only to a parent or student who is signed in. A parent sees bookings, events, attendance, waitlist and messages, and a student sees bookings and messages.' }
     method roles    { return [ 'parent', 'student' ] }
 
     # A student has only the panels that show what they hold themselves or what is addressed to them

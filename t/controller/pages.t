@@ -333,7 +333,7 @@ subtest 'a component asks who is there' => sub {
 class Test::PageProbe::ShowsAll :isa(Registry::Theme::Component) {
     method name     { return 'shows-all' }
     method describe { return 'Shows all it is given.' }
-    method options  { return { says => {} } }
+    method options  { return { says => { describe => 'What the note says.' } } }
     method roles    { return 'everyone' }
     method script   { return '/js/components/nav-sheet.js' }
 

@@ -20,9 +20,9 @@ my $DOCUMENT = $DOCS->child('architecture/pages.md');
 my $NEWEST = Registry::Theme->version( Registry::Theme->newest );
 my %SHIPS  = map { $_->name => $_->options } map { $_->new } ( $NEWEST->namespace . '::V' . $NEWEST->number )->components;
 
-# Such options as a contract holds them, which is without what a record is a record of.
+# Such options as a contract holds them, which is without what a record is a record of and the sentence for people.
 sub checked ($options) {
-    return { map { my $about = $options->{$_}; $_ => { %$about{ grep { $_ ne 'of' } keys %$about } } } keys %$options };
+    return { map { my $about = $options->{$_}; $_ => { %$about{ grep { !/\A(?:of|describe)\z/ } keys %$about } } } keys %$options };
 }
 
 # What the examples may use. The component example-list is invented, and program-list is the real one.
