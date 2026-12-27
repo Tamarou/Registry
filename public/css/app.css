@@ -750,6 +750,77 @@ program-list {
   display: block;
 }
 
+/* A list of programs with nothing in it is a part of a page, not its first screen */
+.landing-hero.is-compact {
+  margin-top: 0;
+  padding: var(--space-8) var(--space-4);
+  min-height: 0;
+}
+
+.landing-hero.is-compact .landing-hero-subtitle {
+  margin-bottom: 0;
+}
+
+/* A long word pasted into a list's heading, or into a name, breaks */
+program-list {
+  overflow-wrap: break-word;
+}
+
+/* ----------------------------------------------------------------------------
+   What an admin writes in a page of full width stands right in .landing-page:
+   a column that can be read, in the middle, with room at the sides on a phone
+   ---------------------------------------------------------------------------- */
+.landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, img, form) {
+  --page-column: 45rem;
+
+  display: block;
+  inline-size: calc(100% - 2 * var(--space-4));
+  max-inline-size: var(--page-column);
+  margin: var(--space-4) auto;
+  overflow-wrap: anywhere;
+}
+
+.landing-page > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--space-8) var(--space-3);
+}
+
+.landing-page > h1 { font-size: clamp(var(--font-size-4xl), 8vw, var(--font-size-5xl)); }
+.landing-page > h2 { font-size: var(--font-size-3xl); }
+.landing-page > h3 { font-size: var(--font-size-2xl); }
+.landing-page > h4 { font-size: var(--font-size-xl); }
+
+/* Smaller than this they would be smaller than the words below them, so the colour tells the last two apart */
+:where(.landing-page, .shell-main) > :is(h5, h6) {
+  font-size: var(--font-size-lg);
+}
+
+:where(.landing-page, .shell-main) > h6 {
+  color: var(--color-text-secondary);
+}
+
+/* The theme takes the room for a list's marks away */
+.landing-page > :is(ul, ol),
+.landing-page > :is(ul, ol, blockquote) :is(ul, ol) {
+  padding-inline-start: var(--space-8);
+}
+
+.landing-page > :is(ul, ol, blockquote) :is(p, ul, ol, blockquote, pre) {
+  margin-block: var(--space-2);
+}
+
+.landing-page > blockquote,
+.landing-page > :is(ul, ol, blockquote) blockquote {
+  padding-inline-start: var(--space-4);
+  border-inline-start: var(--space-1) solid var(--landing-accent-purple);
+  color: var(--landing-text-secondary);
+}
+
+.landing-page > img,
+.landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
 /* The lists that filter a program-list */
 .program-filters {
   display: flex;

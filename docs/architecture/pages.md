@@ -1863,6 +1863,7 @@ every example in this document and checks it.
 | `t/database/theme-pages.t` | The two tables in every tenant's schema |
 | `t/controller/own-pages.t` | Which page a tenant is shown |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
+| `t/playwright/page-styles.spec.js` | How a page's words look on a phone and in a wide window |
 | `t/playwright/back-to-a-filtered-page.spec.js` | Going Back to a filtered page shows the whole page |
 | `t/controller/own-storefront.t`, `t/playwright/own-storefront.spec.js` | A tenant's own storefront with two program lists |
 | `t/controller/theme-moves.t` | A tenant's own pages, moved to another install |
