@@ -192,7 +192,7 @@ subtest 'a page is opened with its text and its help' => sub {
     $form = open_page( $mine, $FRONT );
     ok $form->{fields}{source} eq $SHIPPED{$FRONT}, 'while visitors see the original, that is what opens';
     is $form->{fields}{opened}, rows()->[-1]{id}, 'and the form knows the newest revision all the same';
-    like words_of( at( $mine, '[data-page-editor]' ) ), qr/You are looking at the original page, which visitors see\. You have your own version of \w+ \d+, \d{4} at [\d:]+ [AP]M UTC: see its history\./, 'which is said';
+    like words_of( at( $mine, '[data-page-editor]' ) ), qr/You are looking at the original page, which visitors see\. You have your own version, version 2, of \w+ \d+, \d{4} at [\d:]+ [AP]M UTC: see its history\./, 'which is said';
     is at( $mine, '[data-page-editor] .panel-muted a' )->{href}, '/page-editor?page=tenant-storefront%2Fprogram-listing&view=history', 'with a link to it';
 
     for my $unknown ( 'no/such', '', "$FRONT\n", 'page-editor/pages', '../x' ) {
@@ -299,8 +299,12 @@ subtest 'a mistake keeps the text and lists every error' => sub {
     }
     my $record = front('x') =~ s/(program-list\n)/$1location old-hal\n/r;
     send_form( $mine, $form, source => $record );
-    like said($mine), qr/Line 4, "location old-hal": There is no location called `old-hal`\. Did you mean `old-hall`\?/, 'also what only the tenant can tell';
+    like said($mine), qr/Line 4, "location old-hal": There is no location called old-hal\. Did you mean old-hall\?/, 'also what only the tenant can tell';
+    is_deeply $mine->tx->res->dom->find('.page-errors code')->map('text')->to_array, [qw( old-hal old-hall )], 'what stands between backticks is code';
     text_kept_ok( $mine, $record, 'a record' );
+    send_form( $mine, open_page( $mine, $DETAILS ), source => "# $MARK\n" );
+    is_deeply $mine->tx->res->dom->find('.page-errors code')->map('text')->to_array, [ 'location', '``` form location' ], 'also when backticks stand in it';
+    unlike said($mine) =~ s/``` form location//r, qr/`/, 'and no backtick is left over';
     send_form( $mine, $form, source => '' );
     like said($mine), qr/Nothing is saved\. Line 1: \S/, 'an empty text has a line without a quote';
 
@@ -377,6 +381,7 @@ subtest 'somebody else saved meanwhile' => sub {
     like said($mine), qr/\ASecond <Admin> saved this page on \w+ \d\d, \d{4} at [\d:]+ [AP]M UTC, after you opened it\. Nothing of yours is saved\.\z/, 'who and when';
     text_kept_ok( $mine, front('mine'), 'a clash' );
     is text_in( $mine, 'pre[data-saved-source]' ), "\n" . front('theirs'), 'their text is beside it, to the letter';
+    is words_of( at( $mine, '.saved-version h2' ) ), 'The saved one: version 1', 'with its number in the history';
     is_deeply sources(), [ "\n" . front('theirs') ], 'nothing of mine is stored';
     is words_of( at( $mine, 'button[name=do]' ) ), 'Replace it with mine', 'the button says what it does';
 

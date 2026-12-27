@@ -6,7 +6,7 @@
         % if ( defined $error->{line} ) {
         <%= ( $error->{to} // $error->{line} ) > $error->{line} ? "Lines $error->{line} to $error->{to}" : "Line $error->{line}" %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>:
         % }
-        <%= $error->{message} %>
+        <%= mistake_told( $error->{message} ) %>
     </li>
     % }
 </ul>

@@ -196,12 +196,12 @@ subtest 'a page whose location is gone needs attention' => sub {
     $in{clayhouse}->delete( 'locations', { id => $place->id } );
     my $entry = entry_of( 'clayhouse', $FRONT );
     is $entry->{'data-state'}, 'attention', 'once it is gone';
-    like words_of($entry), qr/Has a problem Line 6, "location old-hall": There is no location called `old-hall`\./, 'with the line and what was typed';
+    like words_of($entry), qr/Has a problem Line 6, "location old-hall": There is no location called old-hall\./, 'with the line and what was typed';
     is visit()->find('program-list')->size, 1, 'the storefront goes on with the other list';
 
     plant( 'clayhouse', $FRONT, storefront( $OLD =~ s{old-hall}{<i>hall</i>}r, $LIST ) );
     $entry = entry_of( 'clayhouse', $FRONT );
-    like words_of($entry), qr{"location <i>hall</i>": There is no location called `<i>hall</i>`}, 'marks in it are text';
+    like words_of($entry), qr{"location <i>hall</i>": There is no location called <i>hall</i>}, 'marks in it are text';
     is $entry->find('i')->size, 0, 'and nothing else';
 };
 

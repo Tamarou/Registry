@@ -109,6 +109,27 @@ test.describe('the look of an own storefront', () => {
     }
   });
 
+  test('the title of a kind of program looks the same at every level', { tag: ['@journey:tenant-storefront'] }, async ({ browser }) => {
+    const look = async (page, level) => {
+      const title = page.locator('.landing-features-title', { hasText: 'Summer Camp' });
+      await expect(title).toHaveCount(1);
+      expect(await title.evaluate((node) => node.tagName)).toBe(`H${level}`);
+      return title.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return Object.fromEntries([...style].filter((name) => !name.startsWith('--')).map((name) => [name, style.getPropertyValue(name)]));
+      });
+    };
+    for (const viewport of WINDOWS) {
+      const looks = [];
+      for (const [source, level] of [[LIST, 2], [`# Clay\n\n## Now\n\n${LIST}`, 3], [`# Clay\n\n### Now\n\n${LIST}`, 4]]) {
+        show(source);
+        await inEachWindow(browser, [viewport], async (page) => { looks.push(await look(page, level)); });
+      }
+      expect(looks[1], `${viewport.width}: under a heading`).toEqual(looks[0]);
+      expect(looks[2], `${viewport.width}: and a smaller one`).toEqual(looks[0]);
+    }
+  });
+
   test('a long word and a wide block stay inside a phone', { tag: ['@journey:tenant-storefront'] }, async ({ browser }) => {
     const address = `https://www.example.com/${'a'.repeat(176)}`;
     const arabic = 'الطين يُستخرج ويُجفف ويُخلط ثم يُترك ليرتاح قبل أن يشكله أحد، وما يُصنع منه يُحرق مرتين.';

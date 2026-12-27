@@ -5,7 +5,9 @@
 % } elsif ( $screen->{has_none} ) {
 <div class="alert alert-success" role="status" tabindex="-1" autofocus>You have no pages of your own to show: everyone sees the original pages.</div>
 % } elsif ( my $done = $screen->{done} ) {
-<div class="alert alert-success" role="status" tabindex="-1" autofocus><%= $done eq 'own' ? own_pages_told( $screen->{changed}, 1 ) : 'Everyone sees the original pages now. Yours are kept.' %></div>
+    %# Visitors see the original of a page whose newest version is that, also while the tenant's own pages are shown.
+    % my @original = map {qq{The newest version of "$_->{title}" is the original page.}} grep { $_->{saved} && page_state( $_->{page} )->{state} eq 'shipped' } $screen->{pages}->@*;
+<div class="alert alert-success" role="status" tabindex="-1" autofocus><%= $done eq 'own' ? join( ' ', own_pages_told( $screen->{changed}, 'now' ), @original ) : 'Everyone sees the original pages now. Yours are kept.' %></div>
 % }
 <div class="item-list">
 % for my $page ( $screen->{pages}->@* ) {
@@ -30,7 +32,7 @@
         % } else {
             % my $error = $told->{errors}[0];
         <p class="item-meta error"><strong>Has a problem</strong></p>
-        <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= $error->{message} %></p>
+        <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= mistake_told( $error->{message} ) %></p>
             % if ($is_open) {
         <p class="item-meta"><%= $told->{visitors_see} %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
             % }
@@ -55,11 +57,13 @@
 % if ( $screen->{is_own} || $screen->{come_back}->@* ) {
 <form method="post" action="<%= $action %>" class="stack">
     % if ( $screen->{is_own} ) {
-    <p>Everyone sees the original pages at once. Yours are kept, and one button brings them back.</p>
+    <p>If you press this, <%= $screen->{changed}->@* ? 'everyone sees the original pages at once. Yours are kept, and one button brings them back.' : 'everyone still sees the original pages. Your earlier versions stay in the history of each page.' %></p>
     <div><button type="submit" name="do" value="use-shipped" class="btn btn-outline">Show the original pages instead of mine</button></div>
     % } else {
-    <p>Your own pages come back at once. <%= own_pages_told( $screen->{come_back}, 0 ) %></p>
+    <p><%= own_pages_told( $screen->{come_back}, 'pressed' ) %></p>
     <div><button type="submit" name="do" value="use-own" class="btn btn-outline">Show my pages again</button></div>
     % }
 </form>
+% } elsif ( grep { $_->{saved} } $screen->{pages}->@* ) {
+<p class="panel-muted">You have no page of your own to show. Your earlier versions are in the history of each page.</p>
 % }

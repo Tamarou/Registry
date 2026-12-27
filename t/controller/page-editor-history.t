@@ -146,8 +146,8 @@ subtest 'the versions are listed newest first' => sub {
     is words_of( dom()->at('h1') ), 'History of "Front page: programs"', 'the page by its name';
     is_deeply [ map { $_->{'data-revision'} } entries()->@* ], [ reverse @ids ], 'newest first, and none of another page';
     my @said = map { words_of($_) } entries()->@*;
-    like $said[0], qr/\A\w+ \d\d, \d{4} at [\d:]+ [AP]M UTC Saved by Tenant Admin Visitors see this version now\. Look at it\z/, 'who and when, and that people see it';
-    like $said[1], qr/ Saved by Second <Admin> Look at it Put this one back\z/, 'another person';
+    like $said[0], qr/\AVersion 3 Saved by Tenant Admin on \w+ \d\d, \d{4} at [\d:]+ [AP]M UTC\. Visitors see this version now\. Look at it\z/, 'its number, who and when, and that people see it';
+    like $said[1], qr/\AVersion 2 Saved by Second <Admin> on [^.]+ UTC\. Look at it Put this one back\z/, 'another person';
     like words_of( dom()->at('[data-page-editor]') ), qr/Everyone sees an earlier version as soon as you put it back\./, 'it is said that putting back is public';
     unlike "@said[1, 2]", qr/Visitors/, 'the others are not seen';
     ok !form_for( 'put-back', $ids[2] ), 'the newest cannot be put back';
@@ -173,16 +173,31 @@ subtest 'the versions are listed newest first' => sub {
     @ids = map { plant( front($_) ) } 1 .. 50;
     history();
     is scalar entries()->@*, 50, 'fifty are listed';
+    my sub numbers () { return [ map { words_of($_) =~ /\AVersion (\d+) / } entries()->@* ] }
+    is_deeply numbers(), [ reverse 1 .. 50 ], 'the oldest is version 1';
     unlike words_of( dom()->at('[data-page-editor]') ), qr/newest 50/, 'and nothing more is said';
     push @ids, plant( front(51) );
     history();
     is_deeply [ map { $_->{'data-revision'} } entries()->@* ], [ reverse @ids[ 1 .. 50 ] ], 'of 51 the newest fifty are';
     like words_of( dom()->at('[data-page-editor]') ), qr/Only the newest 50 versions are listed\./, 'with a sentence';
 
+    is_deeply numbers(), [ reverse 2 .. 51 ], 'and have the numbers that they had';
+    for ( [ 0, 1 ], [ 30, 31 ], [ 50, 51 ] ) {
+        history( $FRONT, revision => $ids[ $_->[0] ] );
+        is words_of( dom()->at('[data-page-editor] h2') ), "Version $_->[1]", 'as on the page of a version, also of one that is not listed';
+    }
+    $in{clayhouse}->query('UPDATE theme_pages SET saved_at = now()');
+    history();
+    my %listed;
+    @listed{ map { $_->{'data-revision'} } entries()->@* } = numbers()->@*;
+    my ($one) = grep { $listed{$_} == 30 } keys %listed;
+    history( $FRONT, revision => $one );
+    is words_of( dom()->at('[data-page-editor] h2') ), 'Version 30', 'and when all were saved at the same moment';
+
     # Fifty texts are not fetched to show a line about each.
     my $saves = Registry::DAO::ThemePage->saves( $in{clayhouse}, $FRONT, 2, front(50) );
-    is_deeply [ map { $_->{id} } @$saves ], [ @ids[ 50, 49 ] ], 'the database gives as many as are asked for';
-    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original saved_at saved_by )], 'and none of the texts';
+    is_deeply [ map { $_->{id} } @$saves ], [ ( sort { $b cmp $a } @ids )[ 0, 1 ] ], 'the database gives as many as are asked for';
+    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original number saved_at saved_by )], 'and none of the texts';
 
     # The version that has the original text, wherever it stands.
     start_over();
@@ -227,7 +242,7 @@ subtest 'an earlier version is put back' => sub {
     history();
     send_form( form_for( 'put-back', $old ) );
     is screen(), 'history', 'the answer is the history';
-    is said('status'), 'The version you chose is put back. Everyone sees this now. See the page', 'it says so';
+    is said('status'), 'Version 1 is put back as version 3. Everyone sees this now. See the page', 'it says so';
     is dom()->at('[data-page-editor] [role=status] a')->{href}, '/', 'with a link';
     is_deeply sources(), [ map { front($_) } qw( Spring Summer Spring ) ], 'a new revision has the old text, and nothing is gone';
     is rows()->[2]{saved_by}, $me->id, 'by the one who pressed';
@@ -242,12 +257,12 @@ subtest 'an earlier version is put back' => sub {
     my $form = form_for('put-back');
     for ( 1 .. 2 ) {
         send_form($form);
-        like said('status'), qr/\AThe version you chose is put back\. Everyone sees this now\./, 'the same form, sent twice, says the same';
+        like said('status'), qr/\AVersion \d+ is put back as version \d+\. Everyone sees this now\./, 'the same form, sent twice, says the same';
         is scalar rows()->@*, 4, 'and stores one row';
     }
     history();
     send_form( form_for( 'put-back', $middle ) );
-    is said('status'), 'Nothing was changed: the newest version has the same text. See the page', 'the text that is there already is told as that';
+    is said('status'), 'Nothing was changed: version 4, the newest, has the same text. See the page', 'the text that is there already is told as that';
     is scalar rows()->@*, 4, 'and stored once';
 
     # Nobody can open the page.
@@ -256,7 +271,7 @@ subtest 'an earlier version is put back' => sub {
     plant( details('second'), page => $DETAILS );
     history($DETAILS);
     send_form( form_for( 'put-back', $first ) );
-    is said('status'), 'The version you chose is put back. Nobody can open this page now, because your plan does not include it. Your text is kept.', 'a page that is switched off is not said to be seen';
+    is said('status'), 'Version 1 is put back as version 3. Nobody can open this page now, because your plan does not include it. Your text is kept.', 'a page that is switched off is not said to be seen';
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
 
     # Somebody goes back to the original pages while it is read.
@@ -266,7 +281,7 @@ subtest 'an earlier version is put back' => sub {
     history();
     reading_child()->then( sub ($) { set_own(0) } );
     send_form( form_for( 'put-back', $old ) );
-    like said('status'), qr/\AThe version you chose is the newest one now, but visitors see the original page: somebody went back to the original pages meanwhile\./, 'which is said';
+    like said('status'), qr/\AVersion 1 is put back as version 3, but visitors see the original page: somebody went back to the original pages meanwhile\./, 'which is said';
     nobody_is_told_ok('the original pages');
     is settings()->{is_own}, 0, 'and what they decided stays';
 };
@@ -318,7 +333,7 @@ subtest 'the shipped pages are used again and our own return' => sub {
     list();
     my $shipped = form_for('use-shipped');
     is $shipped->{button}, 'Show the original pages instead of mine', 'the button';
-    like $shipped->{words}, qr/Everyone sees the original pages at once\. Yours are kept, and one button brings them back\./, 'and what it does';
+    like $shipped->{words}, qr/\AIf you press this, everyone sees the original pages at once\. Yours are kept, and one button brings them back\./, 'and what it does';
     ok !form_for('use-own'), 'without its opposite';
 
     # Somebody saves meanwhile, which does not matter.
@@ -339,13 +354,13 @@ subtest 'the shipped pages are used again and our own return' => sub {
 
     my $own = form_for('use-own');
     is $own->{button}, 'Show my pages again', 'and its opposite there';
-    like $own->{words}, qr/Visitors will also see your versions of: Front page: programs, Adding or changing a location\./, 'with the pages that come back';
+    like $own->{words}, qr/\AIf you press this, everyone sees your versions of: Front page: programs, Adding or changing a location\. Show/, 'with the pages that come back';
     plant( front('newest'), saved_by => $second->id );
     $rows   = stored()->{clayhouse}[0];
     @answer = ();
     for ( 1 .. 2 ) {
         send_form($own);
-        is said('status'), 'Everyone sees your own pages now.', 'it says who sees what';
+        is said('status'), 'Everyone sees your versions of: Front page: programs, Adding or changing a location.', 'it says who sees what';
         is_deeply stored()->{clayhouse}, [ $rows, { version => 1, is_own => 1 } ], 'one setting has changed';
         push @answer, words_of( dom()->at('main') );
     }
@@ -362,10 +377,30 @@ subtest 'the shipped pages are used again and our own return' => sub {
     plant( $SHIPPED{$FRONT} );
     list();
     ok !form_for('use-own') && !form_for('use-shipped'), 'without a changed page there is nothing to show again';
+    like words_of( dom()->at('[data-page-editor]') ), qr/You have no page of your own to show\. Your earlier versions are in the history of each page\./, 'which is said, and where the work is';
     my $stored = stored();
     send_form($own);
     is said('status'), 'You have no pages of your own to show: everyone sees the original pages.', 'an older tab is told so';
     is_deeply stored(), $stored, 'and changes nothing';
+
+    # One page's newest version is the original.
+    start_over(0);
+    list();
+    unlike words_of( dom()->at('[data-page-editor]') ), qr/earlier versions/, 'nothing is said while no page was ever changed';
+    plant( front('ours') );
+    plant( $SHIPPED{$FRONT} );
+    plant( details('ours'), page => $DETAILS );
+    list();
+    like form_for('use-own')->{words}, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Show/, 'only the other is promised';
+    send_form( form_for('use-own') );
+    is said('status'), 'Everyone sees your versions of: Adding or changing a location. The newest version of "Front page: programs" is the original page.', 'and the answer names both';
+    start_over();
+    plant( front('ours') );
+    plant( $SHIPPED{$FRONT} );
+    list();
+    like form_for('use-shipped')->{words}, qr/\AIf you press this, everyone still sees the original pages\. Your earlier versions stay in the history of each page\. Show/, 'what the button does when nothing of theirs is shown';
+    send_form( form_for('use-shipped') );
+    like words_of( dom()->at('[data-page-editor]') ), qr/You have no page of your own to show\. Your earlier versions are in the history of each page\./, 'and where the work is after it';
 
     # A version of the theme that this release lacks, as after a deploy that was taken back.
     plant( front('ours') );
@@ -411,7 +446,7 @@ subtest 'putting back asks before pages are shown' => sub {
     is form_for( 'put-back', $old )->{words}, $form->{words}, 'the page of the version asks the same';
 
     send_form( $form, make_own => 1 );
-    is said('status'), 'The version you chose is put back. Everyone sees this now. See the page', 'with the tick it is put back';
+    is said('status'), 'Version 1 is put back as version 3. Everyone sees this now. See the page', 'with the tick it is put back';
     is_deeply [ sources()->@[ 0, 1, 3 ], settings()->{is_own} ], [ map( { front($_) } qw( Spring Summer Spring ) ), 1 ], 'and the own pages are shown';
     like visit(), qr/$MARK Spring/, 'as a visitor finds';
 };
@@ -426,7 +461,7 @@ subtest 'somebody saved before it was put back' => sub {
         my $new  = plant( front('Autumn'), saved_by => $second->id );
         my $stored = stored();
         send_form($form);
-        like said(), qr/\ASecond <Admin> saved this page on \w+ \d\d, \d{4} at [\d:]+ [AP]M UTC, so nothing was put back\. Look at the list again\.\z/, "$do: who and when";
+        like said(), qr/\ASecond <Admin> saved this page on \w+ \d\d, \d{4} at [\d:]+ [AP]M UTC, so nothing was put back\. That is version 3\. Look at the list again\.\z/, "$do: who and when";
         is_deeply stored(), $stored, 'nothing is stored';
         is entries()->[0]{'data-revision'}, $new, 'the list is as it is now';
         nobody_is_told_ok($do);
@@ -440,7 +475,7 @@ subtest 'somebody saved before it was put back' => sub {
 
         plant( front('Winter') );
         send_form($form);
-        like said(), qr/\AYou saved this page on .* UTC, in another tab or before you pressed Back, so nothing was put back\. Look at the list again\.\z/, 'my own save is told as mine';
+        like said(), qr/\AYou saved this page on .* UTC, in another tab or before you pressed Back, so nothing was put back\. That is version 5\. Look at the list again\.\z/, 'my own save is told as mine';
     }
 
     # Somebody goes back to the original pages while the original text of one is read.
@@ -474,7 +509,7 @@ subtest 'putting back works after sixty saves' => sub {
     like said(), qr/Your pages were saved 60 times in the last hour\./, 'a new text is refused';
     history();
     send_form( form_for( 'put-back', $ids[20] ) );
-    like said('status'), qr/\AThe version you chose is put back\. Everyone sees this now\./, 'an earlier one is put back';
+    like said('status'), qr/\AVersion \d+ is put back as version \d+\. Everyone sees this now\./, 'an earlier one is put back';
     is sources()->[60], front(21), 'as it was';
     send_form( form_for('start-again') );
     like said('status'), qr/\AThe original page is back\. Everyone sees this now\./, 'and so is the original';
@@ -572,7 +607,7 @@ subtest 'an earlier version that is not right any more is not put back' => sub {
     my $gone   = front('at the hall') =~ s/(program-list\n)/$1location old-hall\n/r;
     my %why    = (
         'a location that is gone' => [ $FRONT,   $gone . "\n{{no.such}}\n",    [ qr/\ALine 7, "\{\{no\.such\}\}": \S/ ] ],
-        'only the location'       => [ $FRONT,   $gone,                        [ qr/\ALine 4, "location old-hall": There is no location called `old-hall`\./ ] ],
+        'only the location'       => [ $FRONT,   $gone,                        [ qr/\ALine 4, "location old-hall": There is no location called old-hall\./ ] ],
         'what it must have'       => [ $DETAILS, "# $MARK\n\n{{no.such}}\n",   [ qr/\ALine 1/, qr/\ALine 3, "\{\{no\.such\}\}": \S/ ] ],
     );
     $in{clayhouse}->delete( 'locations', { id => $hall->id } );
@@ -587,7 +622,7 @@ subtest 'an earlier version that is not right any more is not put back' => sub {
             history($page);
             send_form( form_for( 'put-back', $old ), $is_own ? () : ( make_own => 1 ) );
             my $name = "$what, " . ( $is_own ? 'own pages shown' : 'the box ticked' );
-            like said(), qr/\ANothing was changed\. Line /, "$name: it says so";
+            like said(), qr/\ANothing was changed\. Version 1 is not put back\. Line /, "$name: it says so";
             my @said = map { words_of($_) } dom()->find('.page-errors li')->each;
             is scalar @said, scalar @$errors, "$name: every error" or diag explain \@said;
             like $said[$_], $errors->[$_], 'with its line, and how that starts' for keys @$errors;
@@ -624,7 +659,7 @@ subtest 'a reading that fails puts nothing back and says so' => sub {
     reading_child()->then( sub ($pid) { $held = $pid; kill STOP => $pid } );
     my @line = map { Registry::PageReader->read_p( [ { version => 1, name => $FRONT, source => $LIST } ], { tenant => 'clayhouse' } ) } 1 .. 4;
     send_form($form);
-    like said(), qr/\ANothing was changed\. We are busy just now\./, 'a full line';
+    like said(), qr/\ANothing was changed\. Version 1 is not put back\. We are busy just now\./, 'a full line';
     $is_as_it_was->('a full line');
     kill CONT => $held;
     Mojo::Promise->all(@line)->wait;
@@ -695,7 +730,7 @@ subtest 'nobody is said to see a page that is switched off' => sub {
         send_form($back);
         $said_ok->("$how, putting back without a tick");
         send_form( $back, make_own => 1 );
-        like said('status'), qr/\AThe version you chose is put back\. \Q$off $kept\E\z/, "$how: put back";
+        like said('status'), qr/\AVersion \d+ is put back as version \d+\. \Q$off $kept\E\z/, "$how: put back";
         $said_ok->("$how, putting back");
         history($DETAILS);
         $start //= form_for('start-again');
@@ -763,7 +798,7 @@ subtest 'only what visitors will get is promised' => sub {
     plant($broken);
     plant( details('fine'), page => $DETAILS );
     my $words = $press->();
-    like $words, qr/Visitors will also see your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
+    like $words, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
     is said('status'), 'Everyone sees your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
     unlike visit(), qr/$MARK/, 'which a visitor finds';
 
@@ -789,7 +824,7 @@ subtest 'only what visitors will get is promised' => sub {
     plant( details('off'), page => $DETAILS );
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'location-management'});
     $words = $press->();
-    like $words, qr/Visitors will also see your versions of: Front page: programs\. Show my pages again\z/, 'one without a part is seen, and one that is switched off is not promised';
+    like $words, qr/\AIf you press this, everyone sees your versions of: Front page: programs\. Show my pages again\z/, 'one without a part is seen, and one that is switched off is not promised';
     is said('status'), 'Everyone sees your versions of: Front page: programs.', 'as the answer says';
     $in{clayhouse}->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
     start_over();

@@ -110,6 +110,9 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # Who saved this revision, and when.
     my sub saved ( $db, $revision ) { return { by => name_of( $db, $revision->saved_by ), at => time_of( $revision->saved_at ) } }
 
+    # The same with its number in the history of its page.
+    my sub version_of ( $db, $revision ) { return { saved( $db, $revision )->%*, number => Registry::DAO::ThemePage->number_of( $db, $revision ) } }
+
     # Whether this revision, if there is one, is another text than the shipped one.
     my sub is_changed ( $theme, $revision ) {
         return $revision && $revision->source ne Registry::PageReader->with_lf( $theme->source( $revision->page ) );
@@ -175,7 +178,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             text      => Registry::PageReader->with_lf( $is_shown ? $newest->source : $theme->source($name) ),
             opened    => $newest ? $newest->id : '',
             is_opened => 1,
-            kept      => !$is_own && is_changed( $theme, $newest ) ? saved( $db, $newest )->{at} : undef,
+            kept      => !$is_own && is_changed( $theme, $newest ) ? version_of( $db, $newest ) : undef,
         );
     }
 
@@ -195,14 +198,14 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             opened => $newest ? $newest->id : '',
         );
         if ($revision) {
-            return { %screen, version => { id => $revision->id, text => $revision->source, is_original => !is_changed( $theme, $revision ), saved( $db, $revision )->%* }, come_back => come_back( $db, $theme, $is_own, $page, $pages ), %more };
+            return { %screen, version => { id => $revision->id, text => $revision->source, is_original => !is_changed( $theme, $revision ), version_of( $db, $revision )->%* }, come_back => come_back( $db, $theme, $is_own, $page, $pages ), %more };
         }
         my @saves = Registry::DAO::ThemePage->saves( $db, $name, $MOST_LISTED + 1, Registry::PageReader->with_lf( $theme->source($name) ) )->@*;
         my $left  = @saves > $MOST_LISTED && pop @saves;
         my %name  = map { $_ => name_of( $db, $_ ) } uniq map { $_->{saved_by} } @saves;
         return {
             %screen,
-            versions     => [ map { { id => $_->{id}, is_original => $_->{is_original}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
+            versions     => [ map { { $_->%{qw(id is_original number)}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
             most         => $left ? $MOST_LISTED : undef,
             has_original => $is_own && is_changed( $theme, $newest ) ? 1 : 0,
             %more,
@@ -259,7 +262,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             sub ($result) {
                 return $told->( errors => Registry::PageFormat::Mistakes->with_quotes( $result->{errors}, $text ) ) if $result->{errors};
                 if ( my $newer = $result->{newer} ) {
-                    return $told->( opened => $newer->id, newer => { saved( $db, $newer )->%*, text => $newer->source, is_yours => $newer->saved_by eq $form->{user}{id} } );
+                    return $told->( opened => $newer->id, newer => { version_of( $db, $newer )->%*, text => $newer->source, is_yours => $newer->saved_by eq $form->{user}{id} } );
                 }
                 my $page = $result->{page};
                 return $told->( opened => $page ? $page->id : '', is_unsaved => 0, is_ticked => 0, done => $page ? 'saved' : $was_own ? 'nothing' : 'shown' );
@@ -279,7 +282,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         # An id that names no revision of this page says that none was seen.
         my $seen   = Registry::DAO::ThemePage->revision( $db, $name, $form->{opened} );
         my $opened = $seen ? $seen->id : '';
-        my $text;
+        my ( $text, $number );
         if ($is_original) {
             return $told->( done => 'original already' ) if !$was_own || !is_changed( $theme, Registry::DAO::ThemePage->current( $db, $name, $theme->number ) );
             $text = $theme->source($name);
@@ -287,7 +290,8 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         else {
             my $revision = Registry::DAO::ThemePage->revision( $db, $name, $form->{revision} ) // return $told->( is_missing => 1 );
             return answer( history_screen( $class, $db, $name, $revision, opened => $opened, asks => 1 ) ) if !$was_own && ( $form->{make_own} // '' ) ne '1';
-            $text = $revision->source;
+            $text   = $revision->source;
+            $number = Registry::DAO::ThemePage->number_of( $db, $revision );
         }
         return Registry::DAO::ThemePage->save_p( $db, {
             page         => $name,
@@ -298,11 +302,13 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             make_own     => !$was_own,
         } )->then(
             sub ($result) {
-                return $told->( errors => Registry::PageFormat::Mistakes->with_quotes( $result->{errors}, $text ) ) if $result->{errors};
+                return $told->( chosen => $number, errors => Registry::PageFormat::Mistakes->with_quotes( $result->{errors}, $text ) ) if $result->{errors};
                 if ( my $newer = $result->{newer} ) {
-                    return $told->( newer => { saved( $db, $newer )->%*, is_yours => $newer->saved_by eq $form->{user}{id} } );
+                    return $told->( newer => { version_of( $db, $newer )->%*, is_yours => $newer->saved_by eq $form->{user}{id} } );
                 }
-                return $told->( done => $is_original ? 'original' : $was_own && $result->{page}->id eq $opened ? 'same' : 'put back' );
+                return $told->( done => 'original' ) if $is_original;
+                my $page = $result->{page};
+                return $told->( done => $was_own && $page->id eq $opened ? 'same' : 'put back', chosen => $number, now => Registry::DAO::ThemePage->number_of( $db, $page ) );
             },
             sub ($death) { return $told->( failed => reason_of($death) ) },
         );

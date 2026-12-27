@@ -724,6 +724,7 @@ legend {
 }
 
 .landing-features h2,
+.landing-features .landing-features-title,
 .features h2 {
   text-align: center;
   font-size: 3rem;
@@ -1401,6 +1402,7 @@ footer {
 
   /* Features */
   .landing-features h2,
+  .landing-features .landing-features-title,
   .features h2 {
     font-size: 2rem;
   }
@@ -1933,6 +1935,12 @@ pre {
 .page-source {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   resize: vertical;
+}
+
+/* The words of a long button go on in a second line, or it would reach past a phone's edge */
+[data-page-editor] .btn {
+  line-height: var(--line-height-tight);
+  white-space: normal;
 }
 
 /* Text as it was typed: its line breaks count, and no line widens the page */

@@ -54,7 +54,7 @@
 </div>
 % }
 % if ( my $kept = $screen->{kept} ) {
-<p class="panel-muted">You are looking at the original page<%= $is_open ? ', which visitors see' : '' %>. You have your own version of <time datetime="<%= $kept->{iso} %>"><%= $kept->{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
+<p class="panel-muted">You are looking at the original page<%= $is_open ? ', which visitors see' : '' %>. You have your own version, version <%= $kept->{number} %>, of <time datetime="<%= $kept->{at}{iso} %>"><%= $kept->{at}{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
 % }
 %# A browser drops the first line break of a textarea and of a pre. So one of ours comes before the text.
 % my $box = begin
@@ -90,7 +90,7 @@
         </form>
         % if ($newer) {
         <section class="saved-version">
-            <h2>The saved one</h2>
+            <h2>The saved one: version <%= $newer->{number} %></h2>
             <pre data-saved-source>
 <%= $newer->{text} %></pre>
         </section>

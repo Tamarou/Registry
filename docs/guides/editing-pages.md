@@ -69,7 +69,7 @@ The original front page has no words of its own. It has two blocks:
 A block starts with three backticks and its name. It ends with three backticks on
 a line of their own. Leave both blocks as they are.
 
-1. Click at the end of the third backtick that closes `family-home`.
+1. Click at the end of the line of three backticks under `family-home`.
 2. Press Enter twice.
 3. Type your sentence. Leave an empty line above it and below it.
 
@@ -112,7 +112,8 @@ If you only want a quick look, press **See the page**. To come back, choose
 
 ## 4. Change the sentence
 
-1. Open the page.
+1. After a save you are still on the page. If you have left it, choose **Pages** in
+   the menu and press **Edit** below the page.
 2. Change the words of your sentence. Leave the blocks as they are.
 3. Press **Save**.
 
@@ -135,7 +136,8 @@ A line that starts with `#` and a space is the main heading of the page. Use one
 A line that starts with `##` and a space is a smaller heading. Use as many as you
 like.
 
-1. Open the page.
+1. After a save you are still on the page. If you have left it, choose **Pages** in
+   the menu and press **Edit** below the page.
 2. Type the main heading on the first line, with an empty line below it.
 3. Type a smaller heading above `program-list`, with an empty line above it and
    below it.
@@ -167,7 +169,8 @@ For lists, links, bold words and more, see
 Each of your places has a short name. The list of programs can show one place
 only, if you give it that short name.
 
-1. Open the page.
+1. After a save you are still on the page. If you have left it, choose **Pages** in
+   the menu and press **Edit** below the page.
 2. Find **What this page may use**. It is beside the box, or below it on a small
    screen. If you see only that line, press it.
 3. Find **Your places and kinds of program**. It gives the short name of each
@@ -193,7 +196,8 @@ location main-hall
 ```
 ````
 
-Visitors see only the programs at that place.
+Visitors see only the programs at that place. In that list they can no longer choose a
+location themselves, because there is only one.
 
 To show two places, each under its own heading, use two blocks:
 
@@ -244,20 +248,23 @@ Nothing is lost when you undo. Your versions are all kept.
 
 ### Put an earlier version back
 
-1. Open the page.
-2. Press **History** below the box. You see every version, the newest first.
-3. Press **Look at it** to read a version. To return to the list, press **All
-   versions**.
-4. Press **Put this one back** at the version you want.
+1. If the page is open, press **History** below the box. If not, choose **Pages** in the
+   menu and press **History** below the page.
+2. You see the versions, the newest first. Each has a number: the first that was saved
+   is version 1.
+3. Press **Look at it** to read a version.
+4. If it is the one you want, press **Put this one back** right there. If not, press
+   **All versions** and look at another.
 
-You see **The version you chose is put back.** and **Everyone sees this now.** It
-is now also the newest version in the list.
+You see which version is put back, and **Everyone sees this now.** It gets a new number
+too, because it is now also the newest version. If you put version 2 back and there were
+five, it is now version 6 as well.
 
 ### Go back to the original page
 
-1. Open the page.
-2. Press **History** below the box.
-3. Press **Go back to the original page**.
+1. If the page is open, press **History** below the box. If not, choose **Pages** in the
+   menu and press **History** below the page.
+2. Press **Go back to the original page**.
 
 You see **The original page is back.** and **Everyone sees this now.** The original
 page is now the newest version in the list, and yours are below it. In the list it is
@@ -265,14 +272,20 @@ marked **This is the original page.**
 
 ### Show the original pages for the whole site
 
-1. Choose **Pages** in the menu, or press **All pages** below the box.
+1. Choose **Pages** in the menu, or press **All pages** at the bottom of a page or its
+   history.
 2. Below the list, press **Show the original pages instead of mine**.
 
 You see **Everyone sees the original pages now.** and **Yours are kept.**
 
 To show yours again, press **Show my pages again** in the same place. You see
-**Everyone sees your own pages now.** If one of your pages has a problem or is
-not in your plan, you see which of yours are shown.
+**Everyone sees your versions of** and the names of those pages. A page is not named if
+your plan does not include it, if it has a problem that keeps it from visitors, or if
+its newest version is the original page.
+
+If that button is not there, the newest version of every page is the original page, so
+there is nothing else to show. You see **You have no page of your own to show.** Your
+work is not lost: [put an earlier version back](#put-an-earlier-version-back).
 
 If you save a page while the original pages are shown, you are asked again whether
 to use your own pages, as in [task 3](#3-save-for-the-first-time).
