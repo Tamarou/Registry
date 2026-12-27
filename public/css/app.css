@@ -1914,6 +1914,68 @@ pre {
 }
 
 /* ----------------------------------------------------------------------------
+   The page editor: the text of a page, and beside it, or below on a phone, what it may use
+   ---------------------------------------------------------------------------- */
+
+.page-editing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+@media (min-width: 1024px) {
+  .page-editing {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+
+.page-source {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
+/* Text as it was typed: its line breaks count, and no line widens the page */
+.page-editing pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-help > summary {
+  min-block-size: var(--shell-touch-target);
+  align-content: center;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.page-help h2 {
+  margin-block: var(--space-6) var(--space-2);
+  font-size: var(--font-size-lg);
+}
+
+.page-help-list {
+  padding: 0;
+  list-style: none;
+}
+
+.page-help-list > li {
+  margin-top: var(--space-4);
+}
+
+.page-help-name {
+  font-weight: var(--font-weight-bold);
+}
+
+.page-errors,
+.page-help-lines {
+  padding-inline-start: var(--space-6);
+}
+
+.page-errors {
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------------------------------------------------------
    Item lists: stacked records with a title, meta lines and a status on the side
    ---------------------------------------------------------------------------- */
 

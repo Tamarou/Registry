@@ -41,6 +41,14 @@ my sub option_line ( $option, $about, $value ) {
     return undef;
 }
 
+# typed($slug) -> this short name as it must be typed after an option, or undef when no page can name it. Nearly all are
+# plain words, which are not tried, because a tenant may have thousands.
+sub typed ( $class, $slug ) {
+    return $slug if $slug =~ /\A[a-z0-9][a-z0-9_-]{0,99}\z/;
+    my $line = may_be_written($slug) ? option_line( 'name', { type => 'record' }, $slug ) : undef;
+    return defined $line ? $line =~ s/\Aname //r : undef;
+}
+
 my sub such_as ($about) { return $Registry::PageFormat::Check::OPTION_TYPES{ $about->{type} // 'text' }{such_as} // $about->{choices}[0] }
 
 # The line to add to a block for this option, or undef when there is none: a record that the tenant does not have would

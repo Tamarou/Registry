@@ -119,6 +119,9 @@ class Registry::DAO::ThemePage {
         return "$problem $say Copy it from here, because " . ( @slugs == 1 ? 'it' : 'one of them' ) . ' holds a character that cannot be seen.';
     }
 
+    # The records of this kind (record_kinds of Registry::Theme) that the tenant has, in the order of their names.
+    sub records ( $class, $db, $kind ) { return $RECORDS{$kind}{list}->( raw($db) ) }
+
     # missing_records( $db, $page ) -> \@errors: one for each option of the page's components that names a record this
     # tenant does not have, with the line of the option. $page is what Registry::Theme's read_source gives, or page_for,
     # and has no other mistake. The page of today may name what is gone tomorrow, so it can be asked again.
