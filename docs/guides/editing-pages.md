@@ -279,7 +279,8 @@ marked **This is the original page.**
    history.
 2. Below the list, press **Show the original pages instead of mine**.
 
-You see **Everyone sees the original pages now.** and **Yours are kept.**
+You see **Everyone sees the original pages now.** If you ever saved a page, you also
+see **Yours are kept.**
 
 To show yours again, press **Show my pages again** in the same place. You see
 **Everyone sees your versions of** and the names of those pages. A page is not named if

@@ -408,6 +408,15 @@ subtest 'the shipped pages are used again and our own return' => sub {
     send_form( form_for('use-shipped') );
     like words_of( dom()->at('[data-page-editor]') ), qr/You have no page of your own to show\. Your earlier versions are in the history of each page\./, 'and where the work is after it';
 
+    # Nothing was ever saved, so no version is promised.
+    start_over();
+    list();
+    like form_for('use-shipped')->{words}, qr/\AIf you press this, everyone still sees the original pages\. Show/, 'without a version none is spoken of';
+    send_form( form_for('use-shipped') );
+    is said('status'), 'Everyone sees the original pages now.', 'nor after it';
+    is settings()->{is_own}, 0, 'and it is done';
+    start_over();
+
     # A version of the theme that this release lacks, as after a deploy that was taken back.
     plant( front('ours') );
     $in{clayhouse}->query('UPDATE theme_settings SET version = 999');
