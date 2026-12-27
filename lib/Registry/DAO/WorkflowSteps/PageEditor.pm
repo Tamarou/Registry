@@ -1,5 +1,5 @@
 # ABOUTME: The page editor's one step, which never completes: every answer is one of its screens.
-# ABOUTME: It asks again who is there before it does or shows anything, because any workflow may name this class.
+# ABOUTME: It asks first whether the workflow is Registry's own and who is there, because any workflow may name this class.
 use 5.42.0;
 use utf8;
 
@@ -19,6 +19,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     use Registry::PageFormat::Mistakes;
     use Registry::PageReader;
     use Registry::Theme;
+    use Registry::Refusal;
     use Registry::Theme::Help;
 
     # The workflow whose page is a tenant's front page, unless / shows another.
@@ -35,8 +36,14 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # answered 405. A form posts to its run. A GET starts a run, because there is no landing page.
     sub page_only ($class) { 1 }
 
-    # Dies with a refusal unless $user, whom the server named, is an admin of the tenant whose schema $db is on.
-    my sub refuse_unless_admin ( $db, $user ) {
+    # The workflow that Registry ships for this step. No tenant can take its slug.
+    my $EDITOR = 'page-editor';
+
+    # Dies with a refusal unless $workflow is Registry's own editor, because a tenant can put this step into a workflow
+    # that it makes, whether it has the editor or not, and unless $user, whom the server named, is an admin of the tenant
+    # whose schema $db is on.
+    my sub refuse_unless_editing ( $db, $workflow, $user ) {
+        die Registry::Refusal->for_guard($EDITOR) if !$workflow || $workflow->slug ne $EDITOR || $workflow->authored_by ne 'registry';
         $user //= {};
         my $tenant  = Registry::DAO::Tenant->schema_slug($db);
         my $role    = Registry::DAO::Tenant->role_in( $db, $tenant, $user->{id} );
@@ -324,7 +331,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
 
     # A form says in `do` what it asks for. One that lacks what its word needs is none of the editor's: it gets the list.
     method process ( $db, $form, $run = undef ) {
-        refuse_unless_admin( $db, $form->{user} );    # the controller's; it drops a posted one
+        refuse_unless_editing( $db, $self->workflow($db), $form->{user} );    # the controller's; it drops a posted one
         return answer( list_screen( ref $self, $db ) ) if $form->{_is_cut};           # its page says so
         if ( my $does = $DOES{ $form->{do} // '' } ) { return $does->( ref $self, $db, $form ) }
         my $is_whole = !grep { !defined || ref } @$form{qw(page source)};
@@ -335,7 +342,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
 
     # All under one key, because an .ep page gets each key as a variable, and some names are taken.
     method prepare_template_data ( $db, $run, $params = {} ) {
-        refuse_unless_admin( $db, $run && $run->data->{user} );    # the controller's too, which no form can send
+        refuse_unless_editing( $db, $self->workflow($db), $run && $run->data->{user} );    # the controller's too, which no form can send
         return { screen => list_screen( ref $self, $db ) } if !exists $params->{page};
         my $screen = exists $params->{view} ? asked_history( ref $self, $db, $params ) : opened_screen( ref $self, $db, $params->{page} );
         return $screen ? { screen => $screen } : { _not_found => 1 };

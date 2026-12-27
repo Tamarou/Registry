@@ -341,18 +341,58 @@ subtest 'no page of a tenant hides the editor' => sub {
     }
 };
 
+subtest 'a workflow of a tenant cannot use the step' => sub {
+    my $before = stored();
+
+    # As an admin makes one, from the menu on.
+    my ( undef, $t, $host ) = $LET_IN[0]->@*;
+    my $class = 'Registry::DAO::WorkflowSteps::PageEditor';
+    $t->get_ok( '/workflow-creation' => { Host => $host } )->post_ok( '/workflow-creation' => { Host => $host } )->status_is(302);
+    my $address = $t->tx->res->headers->location;
+    $t->get_ok( $address => { Host => $host } )->post_ok( $address => { Host => $host } => form => { name => 'My pages', slug => 'my-pages', 'steps[0][slug]' => 'pages', 'steps[0][class]' => $class } )->status_is(302);
+    $address = $t->tx->res->headers->location;
+    $t->get_ok( $address => { Host => $host } )->post_ok( $address => { Host => $host } )->status_is(302);
+    my $sdb  = $dao->connect_schema('clayhouse')->db;
+    my $made = Registry::DAO::Workflow->find( $sdb, { slug => 'my-pages' } );
+    is $made && $made->first_step($sdb)->class, $class, 'the workflow is there, with the step';
+
+    refused_ok( $t->get_ok( '/my-pages' => { Host => $host } ), 'an admin', 'opened' );
+    my $run = $db->query( 'SELECT id FROM clayhouse.workflow_runs WHERE workflow_id = ? LIMIT 1', $made->id )->array;
+    ok $run, 'though it has a run';
+    my %form = ( page => 'tenant-storefront/program-listing', source => "# $PLANTED\n\n``` program-list\n```\n", make_own => 1,
+        opened => Registry::DAO::ThemePage->current( $sdb, 'tenant-storefront/program-listing', 1 )->id );
+    $t->get_ok( '/' => { Host => $host } );
+    for my $do (@DO) {
+        refused_ok( $t->get_ok( "/my-pages/$run->[0]/pages" => { Host => $host } ), 'an admin', "$do, its page" );
+        $t->get_ok( '/' => { Host => $host } );
+        refused_ok( $t->post_ok( "/my-pages/$run->[0]/pages" => { Host => $host } => form => { do => $do, revision => $form{opened}, %form } ), 'an admin', "$do, sent" );
+    }
+
+    # The slug alone does not make it Registry's: a tenant cannot take it, and a row that has it all the same says who wrote it.
+    my $step = $made->first_step($sdb);
+    $sdb->query( 'UPDATE workflows SET slug = ? WHERE id = ?', 'page-editor-kept', Registry::DAO::Workflow->find( $sdb, { slug => 'page-editor' } )->id );
+    $sdb->query( 'UPDATE workflows SET slug = ? WHERE id = ?', 'page-editor', $made->id );
+    my ($admin) = map { $_->[1] } grep { $_->[0] eq 'tenant admin' } $audiences->audiences;
+    ok !eval { $step->process( $sdb, { do => 'save', user => { id => $admin->id }, %form } ); 1 }, 'under the same slug it is refused too';
+    isa_ok $@, 'Registry::Refusal', 'what it dies with';
+    $sdb->query( 'DELETE FROM workflow_runs WHERE workflow_id = ?', $made->id );
+    $sdb->query( q{UPDATE workflows SET slug = 'my-pages' WHERE id = ?}, $made->id );
+    $sdb->query(q{UPDATE workflows SET slug = 'page-editor' WHERE slug = 'page-editor-kept'});
+    is_deeply stored(), $before, 'no page and no setting has changed';
+};
+
 subtest 'the page itself asks who is there' => sub {
     my $in_tenant = $dao->connect_schema('clayhouse')->db;
     my $second    = tenant_authored_row( $in_tenant, 'our-second', { slug => 'words', description => 'x', class => 'Registry::DAO::WorkflowStep' },
         { slug => 'pages', description => 'x', class => 'Registry::DAO::WorkflowSteps::PageEditor' } );
     $in_tenant->update( 'workflows', { roles => [qw( admin staff )] }, { id => $second->id } );
-    my $step = $second->get_step( $in_tenant, { slug => 'pages' } );
+    my $editor = Registry::DAO::Workflow->find( $in_tenant, { slug => 'page-editor' } );
+    my $step   = $editor->first_step($in_tenant);
 
-    # A run of each, which waits at the second step.
+    # A run of the editor for each, as if nobody had asked who they are.
     my sub run_of ($who) {
         my ($user) = map { $_->[1] } grep { $_->[0] eq $who } $audiences->audiences;
-        my $run = $second->new_run( $in_tenant, { system => 1 } );
-        $run->process( $in_tenant, $second->first_step($in_tenant), {} );
+        my $run = $editor->new_run( $in_tenant, { system => 1 } );
         $run->update_data( $in_tenant, { user => { id => $user->id, role => 'admin', user_type => 'admin' } } ) if $user;
         is $run->next_step($in_tenant)->slug, 'pages', "$who: the run waits at the editor's step";
         return $run;
@@ -373,6 +413,8 @@ subtest 'the page itself asks who is there' => sub {
         isa_ok $@, 'Registry::Refusal', 'what it dies with';
     }
     ok !eval { $step->prepare_template_data( $in_tenant, undef ); 1 }, 'nor anyone without a run';
+    isa_ok $@, 'Registry::Refusal', 'what it dies with';
+    ok !eval { $second->get_step( $in_tenant, { slug => 'pages' } )->prepare_template_data( $in_tenant, run_of('tenant admin') ); 1 }, "nor an admin by a workflow of the tenant's own";
     isa_ok $@, 'Registry::Refusal', 'what it dies with';
 };
 
