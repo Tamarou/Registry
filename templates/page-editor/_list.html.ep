@@ -52,7 +52,7 @@
     <p>Everyone sees the original pages at once. Yours are kept, and one button brings them back.</p>
     <div><button type="submit" name="do" value="use-shipped" class="btn btn-outline">Show the original pages instead of mine</button></div>
     % } else {
-    <p>Everyone sees your own pages at once. Visitors will also see your versions of: <%= join ', ', $screen->{come_back}->@* %>.</p>
+    <p>This shows everyone your own pages at once. Visitors will also see your versions of: <%= join ', ', $screen->{come_back}->@* %>.</p>
     <div><button type="submit" name="do" value="use-own" class="btn btn-outline">Show my pages again</button></div>
     % }
 </form>

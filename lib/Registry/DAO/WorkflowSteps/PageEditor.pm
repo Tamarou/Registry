@@ -266,8 +266,8 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     my sub go_back ( $class, $db, $form, $is_original ) {
         my $name = $form->{page} // '';
         my ( $theme, $was_own ) = theme_of($db);
-        return answer( { list_screen( $class, $db )->%*, is_gone => 1 } ) if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
         my $told = sub (%more) { return answer( history_screen( $class, $db, $name, undef, %more ) // { list_screen( $class, $db )->%*, is_gone => 1 } ) };
+        return $told->() if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
 
         # An id that names no revision of this page says that none was seen.
         my $seen   = Registry::DAO::ThemePage->revision( $db, $name, $form->{opened} );

@@ -147,6 +147,7 @@ subtest 'the versions are listed newest first' => sub {
     my @said = map { words_of($_) } entries()->@*;
     like $said[0], qr/\A\w+ \d\d, \d{4} at [\d:]+ [AP]M UTC Saved by Tenant Admin Visitors see this version now\. Look at it\z/, 'who and when, and that people see it';
     like $said[1], qr/ Saved by Second <Admin> Look at it Put this one back\z/, 'another person';
+    like words_of( dom()->at('[data-page-editor]') ), qr/Everyone sees an earlier version as soon as you put it back\./, 'it is said that putting back is public';
     unlike "@said[1, 2]", qr/Visitors/, 'the others are not seen';
     ok !form_for( 'put-back', $ids[2] ), 'the newest cannot be put back';
     is form_for( 'put-back', $_ )->{button}, 'Put this one back', 'and an earlier one can' for @ids[ 0, 1 ];

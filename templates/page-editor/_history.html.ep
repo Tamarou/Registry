@@ -96,6 +96,9 @@ Visitors see this version now.
     % if ( !$screen->{versions}->@* ) {
 <p>You have not changed this page yet.</p>
     % }
+    % if ( $screen->{is_own} && $screen->{versions}->@* > 1 ) {
+<p>Everyone sees an earlier version as soon as you put it back.</p>
+    % }
 <div class="item-list">
     % for my $one ( $screen->{versions}->@* ) {
     <div class="item-card" data-revision="<%= $one->{id} %>">
@@ -105,10 +108,12 @@ Visitors see this version now.
         % if ( $is_newest && $screen->{is_own} ) {
         <p class="item-meta"><%= $seen->() %></p>
         % }
-        <p class="item-meta"><a href="<%= $here->clone->query( { revision => $one->{id} } ) %>" aria-label="Look at it: <%= $one->{at}{words} %>">Look at it</a></p>
-        % if ( !$is_newest ) {
-        <%= $form->( 'put-back', 'Put this one back', $one->{id} ) %>
-        % }
+        <div class="stack">
+            <p class="item-meta"><a href="<%= $here->clone->query( { revision => $one->{id} } ) %>" aria-label="Look at it: <%= $one->{at}{words} %>">Look at it</a></p>
+            % if ( !$is_newest ) {
+            <%= $form->( 'put-back', 'Put this one back', $one->{id} ) %>
+            % }
+        </div>
     </div>
     % }
 </div>
