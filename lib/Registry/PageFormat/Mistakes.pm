@@ -1,9 +1,10 @@
 # ABOUTME: Collects the mistakes of a page: keeps the first of them in line order, and counts all.
-# ABOUTME: Also remembers what every mistake says of the page, so that nothing is lost with those left out.
+# ABOUTME: Also remembers what every mistake says of the page, so that nothing is lost with those left out, and quotes their lines.
 use 5.42.0;
 use Object::Pad;
 
 class Registry::PageFormat::Mistakes {
+    use Registry::PageFormat::Kinds qw($SEEN cut);
 
     # How many errors are told at once.
     my $MOST = 100;
@@ -66,6 +67,25 @@ class Registry::PageFormat::Mistakes {
             code    => 'too_many',
             message => "This page has $more more mistake" . ( $more == 1 ? '' : 's' ) . " than the $MOST told here: correct these, then check it again.",
         };
+    }
+
+    # with_quotes( \@errors, $text ) -> copies of the errors of this text, each with quote: its line, cut, for a
+    # reader who sees no line numbers. One with to gets its first line that has words, and one without such a line
+    # none. It is what was typed, so whoever shows it escapes it.
+    sub with_quotes ( $class, $errors, $text ) {
+        my @lines = ( undef, split /\r\n?|\n/, $text );
+
+        # For each line, the first from it on that has words: errors may span the same thousands of blank lines.
+        my ( $next, @worded );
+        for my $line ( reverse 1 .. $#lines ) {
+            $next = $line if $lines[$line] =~ $SEEN;
+            $worded[$line] = $next;
+        }
+        return [ map {
+            my ( $line, $to ) = @$_{qw(line to)};
+            my $from = defined $line ? $worded[$line] : undef;
+            +{ %$_, defined $from && $from <= ( $to // $line ) ? ( quote => cut( trim( $lines[$from] ) ) ) : () };
+        } @$errors ];
     }
 }
 

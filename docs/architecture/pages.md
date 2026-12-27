@@ -414,6 +414,7 @@ Wednesday   3:30 to 5:00
 | Fields in a form | 100 |
 | Choices in one list | 200 |
 | Quotations, lists, links, photos, bold and italics inside each other | 20 |
+| Ready-made parts (platform web components) in a page, forms not counted | 20 |
 | Mistakes listed at one time | 100 |
 
 ### How to fix a mistake
@@ -833,7 +834,7 @@ Take out the colon. Code: `component`.
 
 **A name with a space**
 
-> Only its name stands on the opening line of a platform web component: a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
+> Only its name stands on the opening line of a ready-made part (platform web component): a name has no spaces, as in program-list, and a heading and each option go on lines of their own below it.
 
 <!-- error: component -->
 ````markdown
@@ -846,7 +847,7 @@ Write `program-list`. Code: `component`.
 
 **A name the page does not know**
 
-> This page cannot hold a platform web component called `programs-list`. Did you mean `program-list`?
+> This page cannot hold a ready-made part (platform web component) called `programs-list`. Did you mean `program-list`?
 
 <!-- error: unknown_component -->
 ````markdown
@@ -859,7 +860,7 @@ Correct the name. Code: `unknown_component`.
 
 **An option it does not have**
 
-> The platform web component `example-list` does not have the option `limits`. Did you mean `limit`?
+> The ready-made part (platform web component) `example-list` does not have the option `limits`. Did you mean `limit`?
 
 <!-- error: option -->
 ````markdown
@@ -885,7 +886,7 @@ Write `limit 5`. Code: `option`.
 
 **A platform web component that is missing**
 
-> This page needs the platform web component `program-list`: add a block that starts with ` ``` program-list`.
+> This page needs the ready-made part (platform web component) `program-list`: add a block that starts with ` ``` program-list`.
 
 <!-- error: missing_component -->
 ```markdown
@@ -904,6 +905,7 @@ The page does not work without it. Put it back. Code: `missing_component`.
 | `Too many quotes, lists, links, photos or pieces of emphasis` | Look for a long row of `>` signs, or a list whose lines move further and further to the right | `too_deep` |
 | `There are too many photos and links in this paragraph` | Put a blank line between some of them | `too_deep` |
 | `This page has 20 more mistakes than the 100 told here` | Fix those in the list, then check the page again. Your number may differ | `too_many` |
+| `A page may hold 20 ready-made parts (platform web components)` | Take some out, or make two pages of it. The line is that of the 21st | `too_many_components` |
 
 ## For developers
 
@@ -1086,7 +1088,7 @@ The types of an option:
 | `number` | No more than 15 digits, such as `5` or `-1.5` |
 | `yes_no` | `yes` or `no` |
 | `one_of` | One of the `choices`, which it must have |
-| `record` | The short name of a record: small letters, digits, hyphens and underscores, starting with a letter or digit. `check` does not look whether the record exists, but [`save`](#saving-a-page) does |
+| `record` | The short name of a record: any text of one line that can be seen, of no more than 200 characters, such as `main-hall` or `st._mary's_hall`. `check` does not look whether the record exists, but [`save`](#saving-a-page) does |
 
 A key that a contract does not take makes `check` die, so a misspelling there is
 found at once. So does a name that no page can use:
