@@ -145,10 +145,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # Keys returned by workflow steps that are control-flow signals, not
     # persistent domain data. These are stripped before merging into the
     # run's JSONB data column to prevent transient metadata from polluting
-    # the workflow state.
+    # the workflow state. An agreement (terms_accepted) counts for the step it was sent to and no other.
     my @TRANSIENT_KEYS = qw(
         next_step errors field_errors data template_data _validation_errors stay redirect
-        retry retry_count retry_delay retry_exceeded should_retry step_outcome
+        retry retry_count retry_delay retry_exceeded should_retry step_outcome terms_accepted
     );
 
     # How $step says that it ended, refused or stayed, or undef when what it gave says neither: with step_outcome, or

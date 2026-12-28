@@ -135,7 +135,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my $subscription_config = $self->get_subscription_config($db, $run);
         
         # Get organization info from workflow data
-        my $org_data = $run->data->{profile} || {};
+        my $org_data = ref $run->data->{profile} eq 'HASH' ? $run->data->{profile} : {};
         my $billing_summary = {
             organization_name => $org_data->{organization_name} || $run->data->{name} || 'Your Organization',
             subdomain => $org_data->{subdomain} || 'your-org',
@@ -189,20 +189,28 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         };
     }
 
-    # Why the applicant cannot have the subdomain they typed, or undef.
-    #
-    # Only for a subdomain they CHOSE. A derived one is suffixed to something
-    # free by available_slug_for_name, and refusing a name nobody asked for
-    # would be a dead end rather than a correction.
-    method _subdomain_unavailable ( $db, $run ) {
-        my $data = $run->data || {};
-        my $typed = $data->{subdomain} // '';
-        return undef unless length $typed;
+    # The name of the tenant that a signup with this data makes.
+    method _name ($data) { return _text( $data->{name} ) || _text( $data->{organization_name} ) }
 
-        my $slug = Registry::DAO::Tenant->slug_for_name($typed);
+    # Its web address. One the applicant typed is their choosing, and wins over one derived from the name. It is
+    # normalised rather than taken verbatim, because the box accepts "Clay Studio" and a slug is a schema name (#443).
+    # The review page shows these two, and they are what is made.
+    method _address ( $db, $data ) {
+        my $typed = _text( $data->{subdomain} ) || _text( $data->{slug} );
+        return length $typed ? Registry::DAO::Tenant->slug_for_name($typed) : Registry::DAO::Tenant->available_slug_for_name( $db, $self->_name($data) );
+    }
+
+    # Why the applicant cannot have the address that would be used, or undef. A derived one is
+    # suffixed to something free, so only its shape can be wrong.
+    method _subdomain_unavailable ( $db, $run ) {
+        my $slug = $self->_address( $db, $run->data || {} );
 
         return "'$slug' is reserved for the platform. Please choose another web address."
             if Registry::DAO::Tenant->slug_is_reserved($slug);
+
+        # No request reaches a tenant whose address begins with a digit.
+        return "'$slug' cannot be a web address, which begins with a letter. Please choose another."
+            unless $slug =~ /\A[a-z]/;
 
         return "'$slug' is already taken. Please choose another web address."
             if Registry::DAO::Tenant->slug_exists( $db, $slug );
@@ -363,12 +371,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$error] };
         }
 
-        # So is this one: the address may have been edited since process() checked it.
-        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
-            return { next_step => $self->id, errors => [$why] };
-        }
-
-        # And this one: a page behind the review may have been emptied since.
+        # So is this one: a page behind the review may have been emptied since.
         if ( my $why = $self->_missing($data) ) {
             return { next_step => $self->id, errors => [$why] };
         }
@@ -384,7 +387,6 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [PLACE_TAKEN] }
                 if $data->{waitlist_entry_id} ? !$held : Registry::DAO::WorkflowSteps::SignupPlace->is_full( $db, $place_resource );
         }
-        my $profile = $data->{profile} || {};
 
         my ( $people, $wrong ) = $self->_people($data);
         return { next_step => $self->id, errors => $wrong } if @$wrong;
@@ -392,6 +394,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # Signups take turns from here, as they do in provision: one that names the
         # same address, or gets the same username, finds what the one before made.
         $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
+
+        # Checked again: the address may have been edited since process() did, or taken by the signup before.
+        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
 
         # Whoever has the address is meant, whatever username was typed beside it.
         # Anyone else gets a new account. A username that is taken gets a number, so
@@ -411,19 +418,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             $told{ $user->id } = $person;
         }
 
-        my $org_name = $profile->{name} || _text( $data->{name} ) || _text( $data->{organization_name} );
-
-        # A subdomain the applicant typed is their choosing, and it wins over
-        # deriving one from the organisation name. Normalised rather than taken
-        # verbatim, because the box accepts "Clay Studio" and a slug is a schema
-        # name (#443).
-        my $slug = $profile->{slug} || $data->{slug};
-        if ( !$slug && ( $data->{subdomain} // '' ) ne '' ) {
-            $slug = Registry::DAO::Tenant->slug_for_name( $data->{subdomain} );
-        }
-
+        my $org_name       = $self->_name($data);
         my %provision_data = (
             name  => $org_name,
+            slug  => $self->_address( $db, $data ),
             users => \@user_objects,
             people => \%told,
         );
@@ -433,7 +431,6 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # a limit the client sets for itself.
         $provision_data{created_from_ip} = $data->{__remote_address}
             if $data->{__remote_address};
-        $provision_data{slug} = $slug if $slug;
 
         # The new tenant accepts its chosen offer from the moment it exists.
         $provision_data{platform_entitlement} =
@@ -534,15 +531,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             %{ $self->prepare_payment_data($db, $run) },
 
             profile => {
-                name          => $raw->{name} || $raw->{organization_name},
-                # The slug provisioning will actually derive, not the literal
-                # 'organization' the template used to fall back to. The review
-                # page names the URL the studio is about to live at; it has to
-                # be the one it gets.
-                subdomain     => $raw->{subdomain}
-                    || $raw->{slug}
-                    || Registry::DAO::Tenant->available_slug_for_name(
-                           $db, $raw->{name} || $raw->{organization_name} || '' ),
+                name          => $self->_name($raw) || undef,
+                # The page names the URL the tenant is about to live at; it has
+                # to be the one it gets.
+                subdomain     => $self->_address( $db, $raw ),
                 description   => $raw->{description},
                 billing_email => $raw->{billing_email},
             },

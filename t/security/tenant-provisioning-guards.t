@@ -54,13 +54,7 @@ my $priced_version_id = $priced_offer->draft( $db, offer_terms( '00000000-0000-0
 sub new_run_with_profile ( $slug, %opt ) {
     my $run = $workflow->new_run($db);
     $run->update_data( $db, {
-        profile => {
-            name              => "Guard Test $slug",
-            slug              => $slug,
-            organization_name => "Guard Test $slug",
-            subdomain         => $slug,
-            billing_email     => "admin\@$slug.example",
-        },
+        subdomain      => $slug,
         name           => "Guard Test $slug",
         admin_username => "admin\@$slug.example",
         admin_name     => 'Admin',

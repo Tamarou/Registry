@@ -164,20 +164,22 @@ subtest 'another workflow with a step called review is not asked' => sub {
     like $url, qr{/review\z}, 'at the step called review';
     $t->post_ok( $url => form => { verdict => 'good' } )->status_is(302);
     like location($t), qr{/hand-in\z}, 'it goes on';
-    my ($id) = $url =~ m{/([0-9a-f-]{36})/};
-    is( Registry::DAO::WorkflowRun->find( $db, { id => $id } )->data->{verdict}, 'good', 'and keeps the answer' );
+    is( Registry::DAO::WorkflowRun->find( $db, { id => ( $url =~ m{/([0-9a-f-]{36})/} )[0] } )->data->{verdict}, 'good', 'and keeps the answer' );
 };
 
+# A signup in a browser of its own, at the review page: the browser and the address.
+my sub at_review (%profile) {
+    my $t = client();
+    $t->post_ok('/tenant-signup')->status_is(302);
+    $t->post_ok( location($t) => form => \%profile )->status_is(302);
+    $t->post_ok( location($t) => form => {%ADMIN} )->status_is(302);
+    my $url = location($t);
+    like $url, qr{/review\z}, 'at the review page';
+    return ( $t, $url );
+}
+my sub run_at ($url) { return Registry::DAO::WorkflowRun->find( $db, { id => ( $url =~ m{/([0-9a-f-]{36})/} )[0] } ) }
+
 subtest 'the browser says what it said before' => sub {
-    my sub at_review (%profile) {
-        my $t = client();
-        $t->post_ok('/tenant-signup')->status_is(302);
-        $t->post_ok( location($t) => form => \%profile )->status_is(302);
-        $t->post_ok( location($t) => form => {%ADMIN} )->status_is(302);
-        my $url = location($t);
-        like $url, qr{/review\z}, 'at the review page';
-        return ( $t, $url );
-    }
     my $before = made();
     my ( $t, $url ) = at_review( name => 'Browsed', subdomain => 'browsed' );
     $t->post_ok( $url => form => { offer_version => $solo } )->status_is(302)->header_is( Location => $url, 'back to the same address' );
@@ -191,6 +193,105 @@ subtest 'the browser says what it said before' => sub {
     $t->post_ok( $url => form => {%AGREED} )->status_is(302);
     like location($t), qr{/complete\z}, 'with the agreement it goes on';
     ok( Registry::DAO::Tenant->find( $db, { slug => 'browsed' } ), 'and the tenant is there' );
+};
+
+subtest 'an agreement sent with an earlier page counts for nothing' => sub {
+    my $before = made();
+    my ( $t, $url ) = at_review( name => 'Early', subdomain => 'early', terms_accepted => 1 );
+    ok !exists run_at($url)->data->{terms_accepted}, 'the run does not keep it';
+    $t->post_ok( $url =~ s{review\z}{profile}r => form => { name => 'Early', subdomain => 'early', terms_accepted => 1 } )->status_is(302);
+    ok !exists run_at($url)->data->{terms_accepted}, 'nor when the page is answered again';
+
+    # The job that carries a run on, with nobody there to agree. One run has the word from a release that kept it.
+    my $minion = $t->app->minion;
+    for my $kept ( {}, { terms_accepted => 1 } ) {
+        run_at($url)->update_data( $db, { selected_offer_version => $solo, %$kept } );
+        my $job = $minion->enqueue( continue_workflow_run => [ { tenant => 'registry', run_id => run_at($url)->id } ] );
+        $minion->perform_jobs( { id => $job } );
+        is_deeply $minion->job($job)->info->{result}, { run_id => run_at($url)->id, stopped_at => 'review', reason => 'needs_person' }, 'the job waits for a person';
+    }
+    is_deeply made(), $before, 'and makes nothing';
+    $t->post_ok( $url => form => {%AGREED} )->status_is(302);
+    like location($t), qr{/complete\z}, 'who agrees goes on';
+};
+
+subtest 'what is made is what the review page showed' => sub {
+    my $taken = 'is already taken. Please choose another web address.';
+    my $kept  = 'is reserved for the platform. Please choose another web address.';
+    my $odd   = 'cannot be a web address, which begins with a letter. Please choose another.';
+    for my $case (    # what is sent with the profile, the address and name that are shown, and why it is refused
+        [ { subdomain => 'shown1', 'profile[name]' => 'Shadow' }, 'shown1' ],
+        [ { subdomain => 'shown2', 'profile[slug]' => 'hidden2' }, 'shown2' ],
+        [ { subdomain => 'shown3', 'profile[slug]' => 'www' }, 'shown3' ],
+        [ { subdomain => 'shown4', 'profile[slug]' => 'shown1' }, 'shown4' ],
+        [ { subdomain => 'shown5', 'profile[slug]' => 'a b"c.d' }, 'shown5' ],
+        [ { subdomain => 'shown6', 'profile[name][x]' => 'y' }, 'shown6' ],
+        [ { subdomain => 'shown7', profile => 'x' }, 'shown7' ],
+        [ { subdomain => 'shown8', 'profile[organization_name]' => 'Other' }, 'shown8' ],
+        [ { subdomain => 'shown9', slug => 'plain9' }, 'shown9' ],
+        [ { slug => 'plain10' }, 'plain10' ],
+        [ { subdomain => ' ', slug => 'plain11' }, 'plain11' ],
+        [ { 'subdomain[x]' => 'y', slug => 'plain12' }, 'plain12' ],
+        [ { subdomain => 'Clay & Kiln' }, 'clay_kiln' ],
+        [ { slug => 'a b"c.d' }, 'a_b_c_d' ],
+        [ { subdomain => '!!!' }, 'organization' ],
+        [ {}, 'shown_name' ],
+        [ {}, 'shown_name_1' ],
+        [ { subdomain => 'x' x 300 }, 'x' x 63 ],
+        [ { subdomain => 'www' }, 'www', $kept ],
+        [ { slug => 'registry' }, 'registry', $kept ],
+        [ { slug => 'pg_clay' }, 'pg_clay', $kept ],
+        [ { subdomain => 'Shown1' }, 'shown1', $taken ],
+        [ { slug => 'shown1' }, 'shown1', $taken ],
+        [ { subdomain => '3d-clay' }, '3d_clay', $odd ],
+        [ { name => '3D Clay' }, '3d_clay', $odd ],
+    ) {
+        my ( $sent, $address, $why ) = @$case;
+        my $name = $sent->{name} // 'Shown Name';
+        my ( $t, $url ) = at_review( name => $name, %$sent );
+        my @shown = $t->get_ok($url)->status_is(200)->tx->res->dom->find('.info-row .value')->map( sub { trim( $_->all_text ) } )->each;
+        is $shown[0], $name, 'the name is shown';
+        like $shown[1], qr/\A\Q$address\E\./, "and the address $address";
+
+        my $before = made();
+        $t->post_ok( $url => form => {%AGREED} )->status_is(302);
+        if ($why) {
+            is location($t), $url, 'it is refused';
+            $t->get_ok($url)->text_is( '[role=alert] p', "'$address' $why", 'in words' );
+            is_deeply made(), $before, 'and nothing is made';
+            next;
+        }
+        like location($t), qr{/complete\z}, 'it is made';
+        my $made = Registry::DAO::Tenant->find( $db, { id => run_at($url)->data->{tenant} } );
+        is_deeply [ $made && ( $made->slug, $made->name ) ], [ $address, $name ], 'with that address and name';
+    }
+};
+
+subtest 'an address that another signup takes at the same moment' => sub {
+    my $run    = signup_run( name => 'Second', subdomain => 'sameplace', %ADMIN );
+    my $other  = Registry::DAO->new( url => $test_db->uri )->db;
+    my $tx     = $other->begin;
+    Registry::DAO::Tenant->provision( $other, { name => 'First', slug => 'sameplace', users => [] } );
+    pipe my $said, my $say or die "no pipe: $!";
+    my $pid = fork // die "no fork: $!";
+    if ( !$pid ) {
+        my $mine   = Registry::DAO->new( url => $test_db->uri )->db;
+        my $result = eval { $review->process( $mine, {%AGREED}, Registry::DAO::WorkflowRun->find( $mine, { id => $run->id } ) ) } // { errors => ["died: $@"] };
+        syswrite $say, "@{ $result->{errors} // ['made'] }";
+        require POSIX;
+        POSIX::_exit(0);
+    }
+    close $say;
+    my $waits = 0;
+    for ( 1 .. 300 ) {
+        $waits = $db->query(q{SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'registry.tenants'::regclass})->array->[0] and last;
+        select undef, undef, undef, 0.1;
+    }
+    ok $waits, 'the second waits for the first';
+    $tx->commit;
+    waitpid $pid, 0;
+    is do { local $/; <$said> },
+        "'sameplace' is already taken. Please choose another web address.", 'and is told so in words';
 };
 
 done_testing;
