@@ -303,10 +303,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # not taken over: that would hand them the platform, or the platform
         # their account. Compared without case, as mail delivery does.
         die "PLATFORM_ADMIN_EMAIL '$email' is already in use by another user" . $UNCHANGED
-          if $db->query( q{
-                SELECT 1 FROM registry.user_profiles
-                 WHERE lower(email) = lower(?) AND user_id IS DISTINCT FROM ?
-            }, $email, $admin && $admin->{user_id} )->rows;
+          if Registry::DAO::User->email_taken( $db, $email, schema => 'registry', except => $admin && $admin->{user_id} );
 
         if ( !$admin ) {
             my $user = Registry::DAO::User->create( $db, {

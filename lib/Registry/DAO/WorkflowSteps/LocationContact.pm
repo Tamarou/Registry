@@ -41,7 +41,7 @@ method process ($db, $form_data, $run = undef) {
     }
     elsif (($form_data->{contact_mode} // '') eq 'new') {
         my $name  = $form_data->{contact_name}  // '';
-        my $email = $form_data->{contact_email} // '';
+        my $email = trim( $form_data->{contact_email} // '' );
         push @errors, 'Contact name is required'  unless length $name;
         push @errors, 'Contact email is required' unless length $email;
 
@@ -49,20 +49,13 @@ method process ($db, $form_data, $run = undef) {
             # Pre-check: if a user already has this email, point Victoria
             # at the existing-user picker instead of hitting the DB
             # unique-constraint error.
-            my $existing = $raw->query(
-                q{SELECT u.id FROM users u
-                  JOIN user_profiles up ON up.user_id = u.id
-                  WHERE up.email = ? LIMIT 1},
-                $email,
-            )->hash;
-
-            if ($existing) {
+            if ( Registry::DAO::User->email_taken( $raw, $email ) ) {
                 push @errors,
                   "A user with email $email already exists. "
                   . "Pick them from the existing-contact list instead.";
             }
             else {
-                my $username = lc($email =~ s/[^a-z0-9_]+/_/gr);
+                my $username = lc($email) =~ s/[^a-z0-9_]+/_/gr;
                 my $user = eval {
                     Registry::DAO::User->create($db, {
                         name      => $name,

@@ -57,7 +57,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
                 type     => 'magic_link_login',
                 channel  => 'email',
                 subject  => 'Sign in to Registry',
-                message  => "Magic link login for " . $form_data->{email},
+                message  => 'Magic link login for ' . $user->email,
                 metadata => {
                     tenant_name      => 'Registry',
                     magic_link_url   => "$base_url/auth/magic/$plaintext",
@@ -134,7 +134,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
 
         if ($action eq 'create_account') {
             my @errors;
-            push @errors, 'Email is required'    unless $form_data->{email};
+            push @errors, 'Email is required'    unless trim( $form_data->{email} // '' );
             push @errors, 'Username is required'  unless $form_data->{username};
             return { errors => \@errors } if @errors;
         }
