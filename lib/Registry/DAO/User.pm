@@ -34,6 +34,24 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
 
     sub table { 'users' }
 
+    # The one rule for when two email addresses are the same: without the spaces
+    # around them and without regard to the capitals of A to Z. Other letters are
+    # compared as they are, so that Perl and every database say the same.
+    # An address is kept, shown and mailed as it was typed; only the spaces go.
+    # Gives the form to compare. $SAME_ADDRESS is the same for a column.
+    sub same_address ( $class, $email ) { return trim( $email // '' ) =~ tr/A-Z/a-z/r }
+
+    my $SAME_ADDRESS = q{lower(btrim(%s, E' \\t\\n\\r\\f\\x0B') COLLATE "C")};
+
+    # Whether somebody has $email already: in the tenant whose schema is given, else
+    # in the one $db is in. The account whose id is given as except does not count.
+    sub email_taken ( $class, $db, $email, %in ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $table = join '.', map { $db->dbh->quote_identifier($_) } grep { defined } $in{schema}, 'user_profiles';
+        return !!$db->query( "SELECT 1 FROM $table WHERE " . sprintf( $SAME_ADDRESS, 'email' ) . ' = ? AND user_id IS DISTINCT FROM ? LIMIT 1',
+            $class->same_address($email), $in{except} )->rows;
+    }
+
     # WHERE for find() and list(), which hand-build their queries because they
     # join user_profiles and SQL::Abstract is not in that path.
     #
@@ -53,6 +71,8 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     #
     # One builder, not a copy in each method. The copies are how the two came to
     # share a defect that had to be fixed in both places.
+    #
+    # An email is compared by same_address and $SAME_ADDRESS.
     sub _where_for ( $class, $filter ) {
         my ( @clauses, @binds );
 
@@ -60,6 +80,10 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             # email and name live on user_profiles; everything else on users.
             my $col = ( $key eq 'email' || $key eq 'name' ) ? "up.$key" : "u.$key";
             my $value = $filter->{$key};
+            if ( $key eq 'email' && defined $value ) {
+                $col   = sprintf $SAME_ADDRESS, $col;
+                $value = ref $value eq 'ARRAY' ? [ map { $class->same_address($_) } @$value ] : $class->same_address($value);
+            }
 
             if ( ref $value eq 'ARRAY' ) {
                 unless (@$value) {
@@ -87,9 +111,28 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         return ( \@clauses, \@binds );
     }
 
+    # By email: the account with exactly that address, else the only one with it in
+    # other capitals. Where several have it so, none: any choice could sign somebody
+    # in to somebody else's account.
+    sub _find_by_email ( $class, $db, $filter ) {
+        my $typed = trim( $filter->{email} );
+        return unless length $typed;
+        my @found = $class->list( $db, $filter )->@*;
+        my ($exact) = grep { $_->email eq $typed } @found;
+        return $exact if $exact;
+        return @found if @found < 2;
+        carp @found . ' accounts have an email address that differs only in capitals or spaces, and none has it as it was typed, so none is used: '
+            . join ', ', map { $_->id } @found;
+        return;
+    }
+
     sub find ( $class, $db, $filter, $order = { -desc => 'u.created_at' } ) {
         $db = $db->db if $db isa Registry::DAO;
-        
+        if ( defined $filter->{email} && !ref $filter->{email} ) {
+            my ($user) = $class->_find_by_email( $db, $filter );
+            return $user // ();
+        }
+
         # Join users and user_profiles tables to get complete user data
         my $query = q{
             SELECT u.id, u.username, u.birth_date, u.user_type, u.grade, u.created_at,
@@ -186,6 +229,8 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                               grep { exists $data->{$_} } 
                               qw(email name phone data);
 
+            $profile_data{email} = trim( $profile_data{email} ) if defined $profile_data{email};
+
             # Validate input lengths for security
             if (exists $profile_data{email} && defined $profile_data{email} && length($profile_data{email}) > 255) {
                 croak "Email address is too long (maximum 255 characters)";
@@ -200,6 +245,15 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             # Atomic insert, joining the caller's transaction (signup's) if any
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
             
+            # The unique constraint on the address knows only its exact capitals. The lock
+            # makes a second account for it wait here until the first is there to be seen.
+            if ( defined $profile_data{email} ) {
+                $db->query( q{SELECT pg_advisory_xact_lock(hashtext(COALESCE(?, current_schema()) || ':email:' || ?))},
+                    $tenant_slug, $class->same_address( $profile_data{email} ) );
+                croak 'An account with this email address already exists'
+                    if $class->email_taken( $db, $profile_data{email}, schema => $tenant_slug );
+            }
+
             # Insert into users table (potentially schema-qualified)
             my $result = $db->insert( $users_table, \%user_data, { returning => '*' } );
             
