@@ -231,14 +231,21 @@ test.describe('editing a page', () => {
       const chosen = () => box(page).evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd));
       // Nothing, or where the line is and what it had to be between.
       const outOfSight = () => box(page).evaluate((node) => {
-        const row = parseFloat(getComputedStyle(node).lineHeight);
-        const copy = node.cloneNode();
-        copy.removeAttribute('id');
-        copy.rows = 1;
-        copy.value = node.value.slice(0, node.selectionEnd);
-        node.after(copy);
-        const bottom = copy.scrollHeight - node.scrollTop;
-        copy.remove();
+        // The same words in a plain block of the same width say how high the line ends. A copy of the box does not: Firefox
+        // gives it the height of a part of its text.
+        const style = getComputedStyle(node);
+        const row = parseFloat(style.lineHeight);
+        const block = document.createElement('div');
+        block.textContent = node.value.slice(0, node.selectionEnd);
+        for (const name of ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'tab-size', 'padding-left', 'padding-right']) {
+          block.style.setProperty(name, style.getPropertyValue(name));
+        }
+        for (const [name, value] of Object.entries({ 'box-sizing': 'border-box', width: `${node.clientWidth}px`, 'white-space': 'pre-wrap', 'overflow-wrap': 'break-word' })) {
+          block.style.setProperty(name, value);
+        }
+        document.body.append(block);
+        const bottom = parseFloat(style.paddingTop) + block.getBoundingClientRect().height - node.scrollTop;
+        block.remove();
         const { top } = node.getBoundingClientRect();
         const bar = document.querySelector('.shell-bar').getBoundingClientRect().bottom;
         const seen = bottom - row >= 0 && bottom <= node.clientHeight + row && top + bottom - row >= bar && top + bottom <= window.innerHeight;

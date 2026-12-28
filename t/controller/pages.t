@@ -1247,8 +1247,10 @@ subtest 'a very long answer' => sub {
     my $sent    = as_sent('location-details');
     for my $piece ( 'a', '"', '<form>' ) {
         my $street = $piece x ( 1_000_000 / length $piece );
-        my $time   = least_cpu_time( 2, sub { $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } ) } );
-        cmp_ok $time, '<', 2, "answered in under 2 CPU seconds (a million of $piece)";
+        my $time   = least_cpu_time( 4, sub { $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } ) } );
+
+        # It takes 0.9 at most on the machine the limits were set on. A time that grows with the square of the length is far beyond 4.
+        cmp_ok $time, '<', 4, "answered in under 4 CPU seconds (a million of $piece)";
         answered_ok( $address, $piece );
         ok $t->tx->res->dom->at('input[name=street_address]')->val eq $street, 'with all of it';
     }

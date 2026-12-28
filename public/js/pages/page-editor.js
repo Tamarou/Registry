@@ -5,20 +5,28 @@
     if (!box) { return; }
     const barHeight = () => document.querySelector('.shell-bar').offsetHeight;
 
-    // Selects these lines of the box, and brings the first of them into sight. A copy of the box with the lines above says
-    // how high they are, because a long line takes more than one row.
+    // How high these words are in the box: a plain block of the same width and letters holds them. Firefox gives a copy of
+    // the box the height of a part of its text.
+    const heightOf = (words) => {
+        const style = getComputedStyle(box);
+        const block = document.createElement('div');
+        block.textContent = words;
+        for (const name of ['font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'tab-size', 'padding-left', 'padding-right']) {
+            block.style.setProperty(name, style.getPropertyValue(name));
+        }
+        const itself = { 'box-sizing': 'border-box', width: `${box.clientWidth}px`, 'white-space': 'pre-wrap', 'overflow-wrap': 'break-word' };
+        for (const [name, value] of Object.entries(itself)) { block.style.setProperty(name, value); }
+        document.body.append(block);
+        const { height } = block.getBoundingClientRect();
+        block.remove();
+        return height;
+    };
+
+    // Selects these lines of the box, and brings the first of them into sight.
     const goTo = (from, to) => {
         const lines = box.value.split('\n');
         const above = lines.slice(0, from).map((line) => `${line}\n`).join('');
-        const copy = box.cloneNode();
-        copy.removeAttribute('id');
-        copy.removeAttribute('name');
-        copy.rows = 1;
-        copy.value = above;
-        box.after(copy);
-        const { lineHeight, paddingBottom } = getComputedStyle(box);
-        const height = copy.scrollHeight - parseFloat(lineHeight) - parseFloat(paddingBottom);
-        copy.remove();
+        const height = parseFloat(getComputedStyle(box).paddingTop) + heightOf(above);
 
         box.focus({ preventScroll: true });
         box.setSelectionRange(above.length, above.length + lines.slice(from, to + 1).join('\n').length);
