@@ -1,6 +1,7 @@
 #!/usr/bin/env perl
 # ABOUTME: What the address of a workflow shows to somebody who has been there before: an unfinished run goes on, a
 # ABOUTME: finished one does not come back, and a workflow that begins with a list shows the list, where each choice counts.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 use 5.42.0;
 use warnings;
 use utf8;
@@ -9,10 +10,22 @@ use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
+use Test::Registry::Fixtures;
+use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::SessionCheckout qw( started_charge post_succeeded drive );
+use Test::Registry::Sessions qw( make_session session_offer held_cart );
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
 use Registry::DAO::Location;
+use Registry::DAO::Offer;
 use Registry::DAO::ProgramType;
+use Registry::DAO::Project;
+use Registry::DAO::Resource;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::Terms;
+use Registry::Utility::WorkflowProcessor;
 
 my $tdb = Test::Registry::DB->new;
 my $dao = $tdb->db;
@@ -88,23 +101,71 @@ subtest 'a last page that has answers defined is answered' => sub {
     $db->update( 'workflow_steps', { outcome_definition_id => undef }, { id => $last->id } );
 };
 
-subtest 'a form that is sent again when all is saved' => sub {
-    my $said = 'This was saved before, so nothing was changed. Open it from the list to change it.';
-    for my $slug (qw( program-creation session-setup in-studio-schedule makeup-booking session-checkout )) {
+subtest 'a form that is sent again when all is answered leads to the last page' => sub {
+    for my $slug (qw( program-creation session-setup in-studio-schedule makeup-booking )) {
         my $workflow = workflow($slug);
         my ( undef, $id ) = stand_at( $workflow, -1 );
         my $steps  = $workflow->get_ordered_steps($db);
         my $before = $db->select( 'workflow_runs', '*', { id => $id } )->hash;
-        $t->post_ok( "/$slug/$id/$steps->[-2]{slug}" => form => { name => 'Again' } )->status_is(200)
-          ->text_is( '#workflow-content p', $said, $slug )->text_is( h1 => 'Nothing was changed' );
-        is_deeply $db->select( 'workflow_runs', '*', { id => $id } )->hash, $before, 'and nothing was';
-        my %link = map { $_->text => $_->attr('href') } $t->tx->res->dom->find('#workflow-content a')->each;
-        is_deeply \%link, { 'Begin again' => "/$slug", 'See what was done' => "/$slug/$id/$steps->[-1]{slug}" }, 'with the ways on';
+        $t->post_ok( "/$slug/$id/$steps->[-2]{slug}" => form => { name => 'Again' } )->status_is(200)->content_unlike(qr/Sending it again/);
+        is $t->tx->req->url->path, "/$slug/$id/$steps->[-1]{slug}", $slug;
+        is_deeply $db->select( 'workflow_runs', '*', { id => $id } )->hash, $before, 'and changes nothing';
     }
-    my $workflow = workflow('program-creation');
-    my ( undef, $id ) = stand_at( $workflow, -2 );
-    $t->post_ok( "/program-creation/$id/program-type-selection" => form => {} )->status_is(200);
-    is step_shown(), 4, 'one that is not finished shows where it stands';
+};
+
+subtest 'somebody who paid gets to what they booked' => sub {
+    local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_start_page';
+    local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_start_page_connect';
+    my $seller = Test::Registry::Fixtures::platform_seller($db);
+    $db->query( 'UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE WHERE slug = ?', $seller );
+    state_platform_terms( $db, $seller, { rate => '0.025' } );
+    my $parent = Test::Registry::Fixtures::create_user( $db, { username => 'start_parent', name => 'Pat', email => 'pat@start.test' } );
+    my $web    = Test::Registry::Mojo->new('Registry');
+    $web->ua->max_redirects(5);
+    authenticate_as( $web, $parent );
+
+    my $child   = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kiddo', birth_date => '2016-01-01' } );
+    my $session = make_session($db);
+    my ($cart, $pay) = held_cart( $dao, $parent->id, [ $child->id, $session->id, session_offer( $db, $session, price_cents => 30000 )->id, 'pay' ] );
+
+    my $room = Registry::DAO::Location->create( $db, { name => 'Wheel Hut', time_zone => 'America/New_York', address_info => {} } );
+
+    # A class next week, a seat of which is chosen, agreed to and held.
+    my $class = Registry::DAO::Project->create( $db, { name => 'Throwing', seats_per_occurrence => 6, metadata => { location_id => $room->id } } );
+    my $event = $db->query( q{INSERT INTO events (project_id, location_id, teacher_id, time, duration, capacity, status)
+        VALUES (?, ?, ?, now() + interval '7 days', 90, 6, 'published') RETURNING id}, $class->id, $room->id, $admin->id )->array->[0];
+    my $seat  = Registry::DAO::Resource->for_occurrence( $db, $event );
+    my $offer = Registry::DAO::Offer->create( $db, { name => 'Wheel' } )->draft( $db, offer_terms( undef, class_project_id => $class->id, price_cents => 4500,
+        policies => { refund => { kind => 'none' }, change => { kind => 'none' }, use => { kind => 'none' }, expiry => { kind => 'end_of_occurrence' } } ) )->publish($db);
+    my $booking = Registry::WorkflowProcessor->new( dao => $dao )->new_run( workflow('in-studio-booking'),
+        { user => { id => $parent->id, name => 'Pat' }, user_id => $parent->id, __tenant_slug => $seller } );
+    my $step = sub ($slug) { workflow('in-studio-booking')->get_step( $db, { slug => $slug } ) };
+    for ( [ occurrence => { occurrence_id => $seat->id } ],
+        [ offer => { offer_version_id => $offer->id, count => 1, agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } ],
+        [ account => { action => 'continue_logged_in' } ], [ hold => {} ] ) {
+        my $result = $booking->process( $db, $step->( $_->[0] ), $_->[1] );
+        ok !$result->{errors}, "booking: $_->[0]" or diag explain $result;
+    }
+    $booking = Registry::DAO::WorkflowRun->find( $db, { id => $booking->id } );
+
+    for ( [ 'session-checkout', $cart, $pay ], [ 'in-studio-booking', $booking, $step->('payment') ] ) {
+        my ( $slug, $run, $payment_step ) = @$_;
+        my $address = "/$slug/" . $run->id;
+        my $payment = started_charge( $db, $run, $payment_step );
+        post_succeeded( $web, $payment, 'acct_platform_test' )->status_is(200);
+        drive( $web->app->minion );
+        ok scalar( Registry::DAO::Entitlement->created_by_payment( $db, $payment->id ) ), "$slug: the webhook made the booking";
+        my @steps = map { $_->{id} } workflow($slug)->get_ordered_steps($db)->@*;
+        my @press = ( [ 'Check again' => 'complete' ], [ 'paying' => 'payment' ], [ 'paying a second time' => 'payment' ] );
+        for my $press ( @press, undef, @press ) {
+
+            # Then as the person's own return leaves it, which stops before the last page.
+            if ( !$press ) { $db->update( 'workflow_runs', { latest_step_id => $steps[-2] }, { id => $run->id } ); next }
+            $web->post_ok( "$address/$press->[1]" => form => {} )->status_is(200)->text_is( h1 => 'You are booked', "$slug: after $press->[0]" );
+            is $web->tx->req->url->path, "$address/done", 'on the last page';
+        }
+        is scalar( my @made = Registry::DAO::Entitlement->created_by_payment( $db, $payment->id ) ), 1, 'which was booked once';
+    }
 };
 
 # The workflows that begin with a list, and how each names, makes and finds what is in it.
@@ -160,8 +221,10 @@ for my $slug ( sort keys %LIST ) {
         my $back = $t->tx->res->dom->at('#workflow-content a')->attr('href');
         my $now  = $is{all}->();
         $t->post_ok( $form => form => { name => 'Wheel Hall', $is{more}->%* } )->status_is(200)
-          ->content_like( qr/This was saved before, so nothing was changed\. Open it from the list to change it\./, 'its form sent again' )
-          ->content_unlike( qr/has been saved/, 'is not said to be saved' )->text_is( '#workflow-content a', 'Open the list' );
+          ->content_like( qr/This is already saved\. Sending it again changed nothing\./, 'its form sent again' )
+          ->content_unlike( qr/has been saved/, 'is not said to be saved now' );
+        is_deeply [ $t->tx->res->dom->find('#workflow-content a')->map( sub { ( $_->text, $_->attr('href') ) } )->each ],
+            [ 'Open the list', "/$slug", 'See what was saved', $form =~ s/$is{step}/complete/r ], 'with the ways on';
         is_deeply $is{all}->(), $now, 'and changes nothing';
         $t->get_ok($back);
         is_list('by the link on the last page');

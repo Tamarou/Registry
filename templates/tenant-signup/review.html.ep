@@ -395,12 +395,6 @@
     margin-top: 0.25rem;
 }
 
-.user-username {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-    margin-top: 0.25rem;
-}
-
 .role-badge {
     padding: 0.25rem 0.75rem;
     border-radius: 20px;

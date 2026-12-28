@@ -547,27 +547,29 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # An admin's save in the page editor ends here when another admin signed in meanwhile.
         my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
-        # if we're done, stop now
-        return $self->_go_home if $run->completed( $dao->db );
+        # if we're done, stop now. An earlier form of a run whose last page says what was done, such as a
+        # booking that was made while its person waited, still leads there.
+        my $posted = $self->param('step');
+        my $last   = $run->completed( $dao->db ) && $run->latest_step( $dao->db );
+        return $self->_go_home if $last && ( $posted eq $last->slug || !$last->only_tells( $dao->db ) );
 
         # we're not done so process the next step
-        my ($step) = $run->next_step( $dao->db );
+        my ($step) = $last || $run->next_step( $dao->db );
         die "No step found" unless $step;
 
         # A step behind the run: an edit when the run's step offers one there, else a
         # replay (back button, double submit), which changes nothing. Both go to where the run is.
-        if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
+        if ( $posted ne $step->slug ) {
             my $show  = $step->slug;
             my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
 
             # Another choice from the list that this run began with.
             return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
 
-            # A form that is sent again when all is saved, as from a page the Back button showed.
-            if ( $run->rests( $dao->db ) ) {
-                return $self->render( template => 'saved-before', last_step => $step->slug,
-                    is_list => $self->workflow->first_step( $dao->db )->is_list );
-            }
+            # A record from a list that is saved, and its form sent again, as from a page the Back button
+            # showed. The last page would say that this was saved.
+            return $self->render( template => 'saved-before', last_step => $step->slug )
+                if ( $last || $run->rests( $dao->db ) ) && $self->workflow->first_step( $dao->db )->is_list;
 
             if ( $step->can('revises') ) {
                 my $data = $self->req->params->to_hash;
