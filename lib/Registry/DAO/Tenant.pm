@@ -97,7 +97,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # Derive a slug from an organisation name. The single place that does this.
     #
     # There used to be three, and they disagreed: the profile page's live
-    # preview and Workflows::_generate_subdomain_slug both stripped punctuation
+    # preview and the check behind it both stripped punctuation
     # and joined with hyphens, while provision only replaced whitespace. So
     # "Clay & Kiln Studio" was previewed as clay-kiln-studio, told the applicant
     # it was Available, and then provisioned as clay_&_kiln_studio -- a schema
@@ -137,6 +137,22 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             last if ++$n > 999;
         }
         return $slug;
+    }
+
+    # The slug of a signup: from the web address that was typed, or else derived from the name.
+    sub slug_for_signup ( $class, $db, $typed, $name ) {
+        return length $typed ? $class->slug_for_name($typed) : $class->available_slug_for_name( $db, $name );
+    }
+
+    # Why nobody can have this slug as a web address, or undef. No request reaches a tenant whose slug begins with a digit.
+    sub slug_misshapen ( $class, $slug ) {
+        return $slug =~ /\A[a-z]/ ? undef : "A web address must begin with a letter, and '$slug' does not.";
+    }
+
+    # Why a signup cannot have it, or undef.
+    sub slug_refused ( $class, $db, $slug ) {
+        return "'$slug' is reserved for the platform." if $class->slug_is_reserved($slug);
+        return $class->slug_misshapen($slug) // ( $class->slug_exists( $db, $slug ) ? "'$slug' is already taken." : undef );
     }
 
     # create does NOT normalise a supplied slug, deliberately. Rewriting a value
@@ -303,14 +319,11 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # not taken over: that would hand them the platform, or the platform
         # their account. Compared without case, as mail delivery does.
         die "PLATFORM_ADMIN_EMAIL '$email' is already in use by another user" . $UNCHANGED
-          if $db->query( q{
-                SELECT 1 FROM registry.user_profiles
-                 WHERE lower(email) = lower(?) AND user_id IS DISTINCT FROM ?
-            }, $email, $admin && $admin->{user_id} )->rows;
+          if Registry::DAO::User->email_taken( $db, $email, schema => 'registry', except => $admin && $admin->{user_id} );
 
         if ( !$admin ) {
             my $user = Registry::DAO::User->create( $db, {
-                username  => $email,
+                username  => Registry::DAO::User->username_for_email( $db, $email, schema => 'registry' ),
                 user_type => 'admin',
                 email     => $email,
                 name      => 'Platform Admin',
@@ -686,14 +699,14 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
     # A new membership takes the user's user_type as its role, as add_user's
     # does; an existing one keeps the role it has.
-    method set_primary_user ( $db, $user ) {
+    method set_primary_user ( $db, $user, $role = undef ) {
         $db->insert(
             'registry.tenant_users',
             {
                 tenant_id  => $id,
                 user_id    => $user->id,
                 is_primary => 1,
-                role       => $user->user_type,
+                role       => $role // $user->user_type,
             },
             {
                 on_conflict => [
@@ -1326,7 +1339,9 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # schema.  Returns the created Tenant object.
     #
     # $data must contain: name (required), slug (optional), users (arrayref of
-    # Registry::DAO::User objects or hashrefs with {id}).
+    # Registry::DAO::User objects or hashrefs with {id}, the first the primary admin),
+    # people (optional, user id => what this tenant was told of them: name, email,
+    # username, role, invite_pending).
     sub provision($class, $db, $data) {
         $db = $db->db if $db isa Registry::DAO;    # its transaction check needs the database handle
         my $users    = delete $data->{users} // [];
@@ -1405,23 +1420,40 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             my $first = $users->[0];
             my $first_id = ref $first eq 'HASH' ? $first->{id} : $first->id;
             my ($primary_user) = Registry::DAO::User->find($db, { id => $first_id });
-            $tenant->set_primary_user($db, $primary_user) if $primary_user;
+            $tenant->set_primary_user( $db, $primary_user, 'admin' ) if $primary_user;
         }
 
         # Copy each supplied user into the tenant schema, and make them a
         # member: their role in the tenant is the membership's (ruling 4), so a
-        # team member copied in without one would have none. The role is the
-        # user_type chosen for them at signup; the primary's membership is
-        # already there and is kept.
+        # team member copied in without one would have none. The role is the one
+        # $data->{people} has for their id, else their user_type; an account that
+        # was there before may be something else elsewhere. Who is in it is copied
+        # with what it says and nothing more of the account. The primary's
+        # membership is already there and is kept: a tenant has an admin. The copy
+        # in the tenant's schema says the same as the membership.
         for my $user (@$users) {
             my $user_id = ref $user eq 'HASH' ? $user->{id} : $user->id;
-            $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
-                $tenant->slug, $user_id);
-            $db->query( <<~'SQL', $tenant->id, $user_id );
+            my $told    = ( $data->{people} // {} )->{$user_id};
+            if ($told) {
+                $db->query( qq{INSERT INTO ${schema}.users (id, username, user_type, invite_pending) VALUES (?, ?, ?, ?)},
+                    $user_id, Registry::DAO::User->free_username( $db, $told->{username}, schema => $tenant->slug ),
+                    $told->{role}, $told->{invite_pending} ? 1 : 0 );
+                $db->query( qq{INSERT INTO ${schema}.user_profiles (user_id, email, name) VALUES (?, ?, ?)},
+                    $user_id, $told->@{qw( email name )} );
+            }
+            else {
+                $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
+                    $tenant->slug, $user_id);
+            }
+            $db->query( <<~'SQL', $tenant->id, $told && $told->{role}, $user_id );
                 INSERT INTO registry.tenant_users (tenant_id, user_id, is_primary, role)
-                SELECT ?, u.id, false, u.user_type FROM registry.users u WHERE u.id = ?
+                SELECT ?, u.id, false, COALESCE(?, u.user_type) FROM registry.users u WHERE u.id = ?
                 ON CONFLICT (tenant_id, user_id) DO NOTHING
                 SQL
+            $db->query( qq{
+                UPDATE ${schema}.users u SET user_type = tu.role FROM registry.tenant_users tu
+                 WHERE tu.tenant_id = ? AND tu.user_id = u.id AND u.id = ? AND u.user_type <> tu.role
+            }, $tenant->id, $user_id );
         }
 
         # $data->{platform_entitlement} names { offer_version_id,

@@ -96,6 +96,9 @@ my sub block_at ( $text, $from ) {
     return ( $from, $to + 1 );
 }
 
+# The words of a node, without marks.
+my sub words_in ($node) { return $node->{text} // join '', map { __SUB__->($_) } $node->{children}->@* }
+
 my sub nodes ( $text, $type ) { return Registry::PageFormat->parse($text)->nodes($type) }
 
 # The page with this example in the place of what it is about, or beside it.
@@ -222,6 +225,40 @@ subtest 'every example can be used' => sub {
     my $value = $help->{values}[0];
     like $value->{note}, qr/not inside a form/, 'a value says where it cannot stand';
     is_deeply errors_in( $made, 'made/page', $made->source('made/page') =~ s/Your name/$value->{example}/r ), ['line 8: A form cannot hold a {{value}}: write the words out.'], 'which is so';
+};
+
+subtest 'the examples of how to write come out as they say' => sub {
+    my $writing = Registry::Theme::Help->writing;
+    my %comes = (
+        'A paragraph'            => sub ($page) { [ map { words_in($_) } $page->nodes('paragraph') ] },
+        'A heading'              => sub ($page) { [ map { [ $_->{level}, words_in($_) ] } $page->nodes('heading') ] },
+        'A list'                 => sub ($page) { [ map { words_in($_) } map { $_->{children}->@* } $page->nodes('list') ] },
+        'Bold words'             => sub ($page) { [ map { words_in($_) } $page->nodes('strong') ] },
+        'A link'                 => sub ($page) { [ map { [ $_->{url}, words_in($_) ] } $page->nodes('link') ] },
+        'A link to write to you' => sub ($page) { [ map { [ $_->{url}, words_in($_) ] } $page->nodes('link') ] },
+    );
+    my %is = (
+        'A paragraph'            => [ 'Welcome to our classes!', 'We open in May.' ],
+        'A heading'              => [ [ 1, 'Spring classes' ], [ 2, 'What to bring' ] ],
+        'A list'                 => [ 'an apron', 'a snack' ],
+        'Bold words'             => ['messy'],
+        'A link'                 => [ [ 'https://example.com/map', 'See our map' ] ],
+        'A link to write to you' => [ [ 'mailto:hello@example.com', 'Write to us' ] ],
+    );
+    is_deeply [ sort map { $_->{name} } @$writing ], [ sort keys %is ], 'each has a test';
+    for my $page (@PAGES) {
+        my ( $theme, $name ) = @$page;
+        is_deeply errors_in( $theme, $name, $theme->source($name) . "\n\n$_->{example}\n" ), [], "$name can hold: $_->{name}" for @$writing;
+    }
+    for my $about (@$writing) {
+        my $read = Registry::PageFormat->parse( $about->{example} );
+        is_deeply $comes{ $about->{name} }->($read), $is{ $about->{name} }, "$about->{name} comes out";
+        like $about->{describe}, qr/\A\p{Lu}.*[.]\z/, '... and is said in sentences';
+    }
+
+    # What is said besides.
+    is scalar( () = nodes( "Welcome!\nWe open in May.", 'paragraph' ) ), 1, 'lines without an empty line between them are one paragraph';
+    is scalar( () = nodes( "Go to https://example.com or hello\@example.com or www.example.com", 'link' ) ), 0, 'an address typed alone is no link';
 };
 
 subtest 'a field shows the line of the shipped page' => sub {

@@ -90,6 +90,6 @@ subtest 'profile data persists through workflow and appears on review step' => s
           'review page shows admin name from users step')
       ->content_like(qr/jane\@portlandart\.com/,
           'review page shows admin email from users step')
-      ->content_like(qr/janeartist/,
-          'review page shows admin username from users step');
+      ->content_unlike(qr/janeartist/,
+          'and not the username, which gets a number if it is taken');
 };

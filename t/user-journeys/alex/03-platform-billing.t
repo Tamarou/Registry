@@ -75,9 +75,8 @@ $t->app->helper(dao => sub { $dao });
 #                 by the step's process() (WorkflowStep base class stores
 #                 whatever it receives); 'admin_user_type' must be 'admin' to
 #                 avoid the invite-pending warning path in _provision_tenant.
-#   review      — 'terms_accepted' required by the controller (Workflows.pm:337-
-#                 358) BEFORE calling step->process; 'offer_version', the
-#                 preselected Solo, is required by the step. This POST also
+#   review      — 'terms_accepted' and 'offer_version', the preselected Solo,
+#                 are required by the step (TenantPayment). This POST also
 #                 provisions: nothing is charged, so review is the commit point.
 # ---------------------------------------------------------------------------
 
@@ -142,12 +141,12 @@ my ($displayed_rate_str) =
 my $preselected = $t->tx->res->dom->at('input[name="offer_version"][checked]');
 
 # -- Step: review (POST) --------------------------------------------------
-# The controller (Workflows.pm:337-358) validates terms_accepted and checks
+# The step (TenantPayment) validates terms_accepted and checks
 # for accumulated admin_name/admin_email/name in run data before advancing.
 # terms_accepted is the only field the user must explicitly submit here;
 # all other required data must have been collected in earlier steps.
 $t->post_ok($review_url => form => {
-    terms_accepted => 1,    # required by controller review-step validation
+    terms_accepted => 1,    # required by the review step
     offer_version  => $preselected && $preselected->attr('value'),
 })->status_is(302);
 

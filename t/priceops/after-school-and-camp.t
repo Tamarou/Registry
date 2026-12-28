@@ -80,7 +80,7 @@ my $run       = $processor->new_run( $signup, {
 } );
 $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
 $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'review' } ),
-    { offer_version => Registry::PriceOps::PlatformTerms::platform_offers_to_tenants($db)->[0]{id} } );
+    { terms_accepted => 1, offer_version => Registry::PriceOps::PlatformTerms::platform_offers_to_tenants($db)->[0]{id} } );
 $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'complete' } ), {} );
 $db->query('SET search_path = registry, public');
 my $sacp = Registry::DAO::Tenant->find( $db, { slug => 'sacp' } );
@@ -776,7 +776,7 @@ subtest 'another tenant sees none of it' => sub {
     } );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => 'review' } ),
-        { offer_version => Registry::PriceOps::PlatformTerms::platform_offers_to_tenants($db)->[0]{id} } );
+        { terms_accepted => 1, offer_version => Registry::PriceOps::PlatformTerms::platform_offers_to_tenants($db)->[0]{id} } );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => 'complete' } ), {} );
     $db->query('SET search_path = registry, public');
     my $other_admin = Registry::DAO::User->find( $db, { username => 'clay_other_admin' } );

@@ -20,9 +20,10 @@ $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$CHANGE^" );
 my $db = Mojo::Pg->new( $pg->uri )->db;
 
 # The home the YAML declares now, and the one it declared when the change shipped, which the
-# deploy must write: retire-template-editor has since taken the last entry from both.
+# deploy must write: retire-template-editor has since taken the last entry from both, and
+# solo-grants-page-editor put another there.
 my $HOME_NOW = YAML::XS::LoadFile('workflows/admin-dashboard.yml')->{steps}[0]{metadata};
-my $HOME     = { %$HOME_NOW, menu => [ $HOME_NOW->{menu}->@*, { slug => 'template-editor', label => 'Templates', group => 'Site' } ] };
+my $HOME     = { %$HOME_NOW, menu => [ ( grep { $_->{slug} ne 'page-editor' } $HOME_NOW->{menu}->@* ), { slug => 'template-editor', label => 'Templates', group => 'Site' } ] };
 
 sub tenant ($slug) {
     $db->query( q{INSERT INTO registry.tenants (name, slug) VALUES (?, ?)}, "Tenant $slug", $slug );

@@ -16,6 +16,8 @@ class Test::Registry::Theme::V1::ProbeAdmins :isa(Registry::Theme::Component) {
         die "probe-admins was asked for someone who is not an admin\n" if !any { $_ eq 'admin' } @{ $request->{roles} };
         return { who => $request->{person}{name} };
     }
+
+    method example ( $db, $options, $request ) { return { who => 'Sample Admin' } }
 }
 
 1;

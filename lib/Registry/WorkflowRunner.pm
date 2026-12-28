@@ -5,7 +5,11 @@ use utf8;
 use Object::Pad;
 
 class Registry::WorkflowRunner :strict(params) {
+    use Carp qw( confess croak );
+    use Mojo::Promise ();
+    use Registry::DAO::WorkflowStep;
     use Registry::FormNote;
+    use Registry::WorkflowRunner::Result;
 
     field $app            :param;                 # its log and its minion
     field $dao            :param;                 # the tenant's; held, because a handle dies with its DAO
@@ -16,6 +20,190 @@ class Registry::WorkflowRunner :strict(params) {
 
     # An id that cannot be one names no run, and never reaches a query: there a hash would be an operator.
     my $RUN_ID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    # A slip of the caller dies: a name that $method does not know, and one it needs that is missing.
+    my sub check_options ( $method, $given, $needed, $optional = [] ) {
+        my %known = map { $_ => 1 } @$needed, @$optional;
+        croak "$method has no option $_" for grep { !$known{$_} } sort keys %$given;
+        croak "$method needs $_" for grep { !exists $given->{$_} } @$needed;
+        return;
+    }
+
+    # Who the record of processed steps (Registry::DAO::WorkflowRunStep) says did it: a visitor is nobody.
+    method _by () { return { person => $user ? $user->{id} : undef } }
+
+    # Makes a run of $workflow, which waits at its first step. With continuation_id, that run waits until this one is
+    # finished. Nobody owns the run of a visitor, so the caller notes whose it is, and then calls begin.
+    method create_run ( $workflow, $opt = {} ) {
+        confess 'Missing workflow parameter' unless $workflow;
+        check_options( create_run => $opt, [], ['continuation_id'] );
+
+        # Asked first, because a run is metered.
+        $workflow->first_step( $dao->db ) or confess "Workflow ${\ $workflow->slug} has no first step";
+
+        # The person whose own right may admit the run; not the user_id column, which is a key into
+        # this schema's users (see WorkflowRun->create).
+        return $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+    }
+
+    # Processes the first step of a run that create_run made, with { sent => \%params, is_form => $bool }.
+    # Only a form was checked for its token. A link may come from anyone, so of what it carries the step gets nothing
+    # but the names it says a link may carry. Nor is a step that is a page and nothing more given a form here,
+    # where nobody waits for the promise it may answer with. Gives a Result or a promise of one. No step is passed
+    # over, and no job is queued.
+    method begin ( $run, $opt ) {
+        check_options( begin => $opt, [qw( sent is_form )] );
+        croak 'begin is for a run that has not begun' if $run->latest_step( $dao->db );
+        my $first = $run->workflow( $dao->db )->first_step( $dao->db );
+        my $sent  = { $opt->{sent}->%* };
+        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first->link_may_carry }
+            if !$opt->{is_form} || ( $first->can('page_only') && $first->page_only );
+
+        # Asked before the server adds names of its own.
+        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
+        my $given = $run->process( $dao->db, $first, $self->_ready( $run, $first, $sent ), $self->_by, is_unanswered => $is_unanswered );
+        return $self->_once_given( $given, sub ($settled) { $self->_result( $run, $run->last_outcome, $settled ) } );
+    }
+
+    # Gives $answers to $step, which the person was asked, or undef when what they were sent for is no step of the
+    # workflow. "page", which has to be given, is the theme's page that the form came from, or undef for an .ep page:
+    # what it did not show is kept (add_unshown). is_return says that the person comes back from paying, which may be
+    # after the run moved on. Then queues what has to follow and passes over the steps that have nothing to ask.
+    # Gives a Result or a promise of one, which is rejected with what the step died of. $answers stays as it is.
+    method submit ( $run, $step, $answers, $opt = {} ) {
+        check_options( submit => $opt, ['page'], ['is_return'] );
+        my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
+        my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
+        return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
+
+        # In this order: the note says what to add, and then goes with the names that no form may send.
+        my $data = {%$answers};
+        $self->add_unshown( $run, $step, $opt->{page}, $data ) if $opt->{page};
+        my $given = $run->process( $dao->db, $step, $self->_ready( $run, $step, $data ), $self->_by );
+        return $self->_once_given( $given, sub ($settled) { $self->_go_on( $run, $step, $settled ) } );
+    }
+
+    # Gives $answers to the earlier step $slug again, when $at, where the run waits, allows it (revises). The run stays
+    # there. "page" is as submit has it. Gives a Result.
+    method revise ( $run, $at, $slug, $answers, $opt = {} ) {
+        check_options( revise => $opt, ['page'] );
+        my $db        = $dao->db;
+        my $elsewhere = sub { $self->_result( $run, 'stayed', {}, not_taken => 'elsewhere' ) };
+        return $elsewhere->() unless $at->can('revises') && grep { $_ eq $slug } $at->revises($run);
+
+        my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $run->workflow_id, slug => $slug } );
+        my $data = {%$answers};
+        $self->add_unshown( $run, $step, $opt->{page}, $data ) if $opt->{page};
+        my $refused = $run->revise( $db, $at, $slug, $self->_ready( $run, $step, $data ), $self->_by );
+
+        # Without an outcome the run had moved on in the meantime, and nothing was processed.
+        my $outcome = $run->last_outcome // return $elsewhere->();
+
+        # Read again, because what the step wrote before it refused was undone.
+        ($run) = $dao->find( WorkflowRun => { id => $run->id } ) if $refused;
+        return $self->_result( $run, $outcome, $refused // {} );
+    }
+
+    # What $step gets of $sent: without the names that only the server sets, and with those that it does. A step may
+    # limit how often all people of a tenant press what its form asks for. Whether they must wait, only the server says.
+    method _ready ( $run, $step, $sent ) {
+        my $data = $self->server_owned( $sent, $run );
+        if ( my $most = $step->can('most_in_a_minute') && $step->most_in_a_minute($data) ) {
+            $data->{_must_wait} = 1 if $app->rate_limiter->seconds_to_wait( join( ':', 'step', $tenant // 'registry', $step->slug ), $most );
+        }
+        return $data;
+    }
+
+    # Steps that talk to Stripe give a promise, and the others what came of them.
+    method _once_given ( $given, $code ) { return $given isa Mojo::Promise ? $given->then($code) : $code->($given) }
+
+    # Why answers to $step are given to no step, as Registry::WorkflowRunner::Result->not_taken has it, or undef when the
+    # run waits for them. An earlier step that is answered again would take the run back, or change what it is about.
+    method _not_taken ( $run, $step ) {
+        my $db      = $dao->db;
+        my $last    = $run->completed($db) && $run->latest_step($db);
+        my $at      = $last || $run->next_step($db) || die 'No step found';
+        my $is_here = $step && $step->id eq $at->id;
+
+        # An earlier form of a run whose last page says what was done, such as a booking that was made while its
+        # person waited, still leads there.
+        return 'over' if $last && ( $is_here || !$last->only_tells($db) );
+        return undef if $is_here;
+        return 'another_choice' if $step && $step->is_list;
+        return 'saved_before' if ( $last || $run->rests($db) ) && $run->workflow($db)->first_step($db)->is_list;
+        return 'elsewhere';
+    }
+
+    # What follows once $step gave $given: the jobs, and the steps that have nothing to ask.
+    method _go_on ( $run, $step, $given ) {
+        my $outcome = $run->last_outcome;
+
+        # A step that could not finish its Stripe work (a refund that failed)
+        # asks to be retried; nobody may come back, so the run's driver does.
+        $self->drive_later($run) if $given->{retry};
+
+        # A step that settled what another run was waiting on (an admin's decision)
+        # names it; its driver queues now that the step has committed.
+        if ( $step->can('parked_run') && ( my $parked = $step->parked_run($given) ) ) {
+            my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
+            $self->drive_later( $waiting, 'decision' ) if $waiting;
+        }
+
+        $self->_pass_over($run) unless grep { $given->{$_} } qw( _validation_errors errors redirect stay );
+        return $self->_result( $run, $outcome, $given );
+    }
+
+    # A step with nothing to ask this run (a change's pay step on a zero
+    # fee) is processed rather than shown; one that refuses is shown.
+    method _pass_over ($run) {
+        my $db = $dao->db;
+        while ( !$run->completed($db) ) {
+            my $next = $run->next_step($db);
+            last unless $next && $next->can('nothing_to_ask') && $next->nothing_to_ask( $db, $run );
+            my $passed = $run->process( $db, $next, {}, $self->_by );
+            # Not waited on here: Stripe work in flight (a promise, such as a
+            # refund) that fails, or a step asking to be retried, is finished
+            # by the run's driver, which re-enters the step; its work is keyed.
+            # Queued only then, so a driver never races work that succeeds.
+            if ( $passed isa Mojo::Promise ) {
+                $passed->then(
+                    sub ($settled) { $self->drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
+                    sub (@)        { $self->drive_later($run) },
+                );
+            }
+            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->drive_later($run) }
+            last if ref $passed ne 'HASH' || $passed->{errors} || $passed->{stay} || $passed->{redirect};
+        }
+        return;
+    }
+
+    # What a step returns for its caller. A step that moved the run on gives all the run's data besides, which is not
+    # for whoever only wants to know what came of it.
+    my @FOR_CALLER = qw( _validation_errors errors field_errors typed redirect stay template_data );
+
+    # The Result for $run, whose step ended with $outcome, as the record has it, and gave $given.
+    method _result ( $run, $outcome, $given, %more ) {
+        my $db   = $dao->db;
+        my %told = map { exists $given->{$_} ? ( $_ => $given->{$_} ) : () } @FOR_CALLER;
+        my $is_over = $run->completed($db);
+
+        my $parent;
+        if ( $is_over && $run->has_continuation ) {
+            my ($waited) = $run->continuation($db);
+
+            # A workflow of a single step, such as the tenant storefront, has no next one.
+            $parent = { workflow => $waited->workflow($db), run => $waited, step => scalar( $waited->next_step($db) || $waited->latest_step($db) ) };
+        }
+
+        return Registry::WorkflowRunner::Result->new(
+            kind   => $outcome eq 'refused' ? 'refused' : $told{redirect} ? 'redirected' : $is_over && !$told{stay} ? 'finished' : $outcome,
+            run    => $run,
+            step   => $is_over ? undef : scalar( $run->next_step($db) ),
+            given  => \%told,
+            parent => $parent,
+            %more,
+        );
+    }
 
     # The run with this id, only if it belongs to $workflow. The
     # gate checks the slug, so a run of any other workflow -- admin-only, or one
@@ -112,9 +300,10 @@ class Registry::WorkflowRunner :strict(params) {
         # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
         # returns to say where the run goes and what is shown, and step_outcome how it ended (WorkflowRun->process).
         # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see note_sent).
+        # _must_wait says that a form was sent too often; only what counts the sending sets it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -171,6 +360,13 @@ class Registry::WorkflowRunner :strict(params) {
     method page_data ( $step, $run, @params ) {
         my %data = ( $step->prepare_template_data( $dao->db, $run, @params ) // {} )->%*;
         delete $data{$_} for grep { exists( ( $run->data // {} )->{$_} ) } @DIRECTIONS;
+        return \%data;
+    }
+
+    # The same for a page that was refused and shows what was typed: $typed takes the place of what the run has.
+    method page_data_typed ( $step, $run, $typed ) {
+        my %data = ( $self->page_data( $step, $run )->%*, %$typed );
+        delete @data{@DIRECTIONS};
         return \%data;
     }
 

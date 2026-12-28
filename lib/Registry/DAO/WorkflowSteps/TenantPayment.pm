@@ -41,6 +41,14 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => 'complete', tenant_created => 1, %$done };
         }
 
+        # Asked here, before anything is written, so that no caller of this step can pass it by. Only the
+        # form with the button agrees: the run may hold a word that was sent to an earlier page.
+        return { next_step => $self->id, errors => ['Terms of Service must be accepted to continue'] }
+            unless _text( $form_data->{terms_accepted} ) eq '1';
+        if ( my $why = $self->_missing( $run->data ) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
+
         # The choice, refused before any user is written. The review page
         # posts it; a post without one re-checks the one carried. Only listed
         # offers are accepted, and none is listed with a monthly base.
@@ -104,16 +112,18 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # published, nothing is served. perigrin settled that in #289: an email
         # round-trip is satisfied by a throwaway address anyway, and the
         # verification that matters is Stripe's before any money moves.
-        if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
-            return { next_step => $self->id, errors => [$error] };
-        }
+        my $refused = $self->_provisioning_rate_limited( $db, $run );
 
-        # A subdomain the applicant asked for and cannot have. Refused here, at
+        # An address the applicant asked for and cannot have. Refused here, at
         # the commit, so they are told which word is the problem -- rather than
         # discovering a silent _1 suffix on the confirmation page, or hitting
         # tenants_slug_key as a 500 (#443).
-        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
-            return { next_step => $self->id, errors => [$why] };
+        $refused ||= $self->_subdomain_unavailable( $db, $run );
+        if ($refused) {
+            # What took the place or the address may be this run's own first press. The empty merge reads the run again.
+            $run->update_data( $db, {} );
+            my $done = $self->_provisioned( $db, $run );
+            return $done ? { next_step => 'complete', tenant_created => 1, %$done } : { next_step => $self->id, errors => [$refused] };
         }
 
         # Nothing to collect and nothing to charge: every listed offer has no
@@ -128,7 +138,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my $subscription_config = $self->get_subscription_config($db, $run);
         
         # Get organization info from workflow data
-        my $org_data = $run->data->{profile} || {};
+        my $org_data = ref $run->data->{profile} eq 'HASH' ? $run->data->{profile} : {};
         my $billing_summary = {
             organization_name => $org_data->{organization_name} || $run->data->{name} || 'Your Organization',
             subdomain => $org_data->{subdomain} || 'your-org',
@@ -182,25 +192,20 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         };
     }
 
-    # Why the applicant cannot have the subdomain they typed, or undef.
-    #
-    # Only for a subdomain they CHOSE. A derived one is suffixed to something
-    # free by available_slug_for_name, and refusing a name nobody asked for
-    # would be a dead end rather than a correction.
+    # The name of the tenant that a signup with this data makes.
+    method _name ($data) { return _text( $data->{name} ) || _text( $data->{organization_name} ) }
+
+    # Its web address. One the applicant typed is their choosing, and wins over one derived from the name. It is
+    # normalised rather than taken verbatim, because the box accepts "Clay Studio" and a slug is a schema name (#443).
+    # The review page shows these two, and they are what is made.
+    method _address ( $db, $data ) { return Registry::DAO::Tenant->slug_for_signup( $db, $self->_address_typed($data), $self->_name($data) ) }
+    method _address_typed ($data) { return ( grep { length } map { _text( $data->{$_} ) } qw( subdomain slug ) )[0] // '' }
+
+    # Why the applicant cannot have the address that would be used, or undef. A derived one is
+    # suffixed to something free, so only its shape can be wrong.
     method _subdomain_unavailable ( $db, $run ) {
-        my $data = $run->data || {};
-        my $typed = $data->{subdomain} // '';
-        return undef unless length $typed;
-
-        my $slug = Registry::DAO::Tenant->slug_for_name($typed);
-
-        return "'$slug' is reserved for the platform. Please choose another web address."
-            if Registry::DAO::Tenant->slug_is_reserved($slug);
-
-        return "'$slug' is already taken. Please choose another web address."
-            if Registry::DAO::Tenant->slug_exists( $db, $slug );
-
-        return undef;
+        my $why = Registry::DAO::Tenant->slug_refused( $db, $self->_address( $db, $run->data || {} ) ) // return undef;
+        return "$why Please choose another web address.";
     }
 
     use constant SIGNUPS_PER_IP_PER_DAY_DEFAULT => 1;
@@ -273,9 +278,58 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             'Parent communication tools',
             'Payment processing',
             'Waitlist management',
-            'Staff scheduling',
-            'Custom reporting'
+            'Teachers assigned to programs and classes',
+            'Enrollment, attendance and waitlist lists to download'
         ];
+    }
+
+    # What was typed, without the spaces around it; nothing for what is no text.
+    sub _text ($value) { return defined $value && !ref $value ? trim($value) : '' }
+
+    # Says what a signup must have and the run's data lacks, or undef.
+    method _missing ($data) {
+        my $has = sub (@names) { return grep { _text( $data->{$_} ) } @names };
+        my @missing;
+        push @missing, 'Organization name' unless $has->(qw( name organization_name ));
+        push @missing, 'Contact email'     unless $has->(qw( billing_email admin_email ));
+        push @missing, 'Admin name'        unless $has->('admin_name');
+        push @missing, 'Admin email'       unless $has->('admin_email');
+        return @missing ? 'Missing required information: ' . join( ', ', @missing ) : undef;
+    }
+
+    # The people a signup names, the administrator first, as { name, email, username, role, invite_pending },
+    # and what is wrong with them. It looks nobody up, so what it says is about what was typed.
+    # The names are in the admin_* fields and team_members.
+    method _people ($data) {
+        my $team  = $data->{team_members};
+        my @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email username ) },
+            grep { ref eq 'HASH' && length( _text( $_->{name} ) . _text( $_->{email} ) ) } ref $team eq 'ARRAY' ? @$team : () );
+
+        my ( @people, @wrong );
+        for my $typed (@typed) {
+            my $is_admin = !@people;
+            my %person   = map { $_ => _text( $typed->{$_} ) } qw( name email username );
+            my $who      = $is_admin ? 'the administrator' : length $person{name} ? substr( $person{name}, 0, 50 ) : substr( $person{email}, 0, 50 );
+            $person{role} = $is_admin ? 'admin' : _text( $typed->{user_type} ) || 'staff';
+            $person{invite_pending} = $is_admin ? 0 : 1;
+            push @wrong, "Give a name for $who."           unless length $person{name};
+            push @wrong, "Give an email address for $who." unless length $person{email};
+            push @wrong, "Choose Staff or Administrator as the role of $who." unless $person{role} =~ /\A(?:staff|admin)\z/;
+            push @wrong, map {"The $_ of $who is too long: 255 characters at most."} grep { length $person{$_} > 255 } qw( name email username );
+            $person{username} = Registry::DAO::User->username_wanted( $person{email} ) unless length $person{username};
+            push @people, \%person;
+        }
+        return ( \@people, \@wrong );
+    }
+
+    # The two steps before this one ask who the people are, and for the name and the address. Whether an
+    # address is free is asked when the tenant is made: until then somebody else may take it or give it up.
+    method refuse_answers ( $slug, $data ) {
+        return ( $self->_people($data) )[1]->@* if $slug eq 'users';
+        return if $slug ne 'profile';
+        my $typed = $self->_address_typed($data);
+        my $why   = Registry::DAO::Tenant->slug_misshapen( Registry::DAO::Tenant->slug_for_name( length $typed ? $typed : $self->_name($data) ) );
+        return $why ? "$why You can type another one below." : ();
     }
 
     # _provision_tenant: builds the user list from run data, calls Tenant->provision,
@@ -314,8 +368,8 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$error] };
         }
 
-        # So is this one: the address may have been edited since process() checked it.
-        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+        # So is this one: a page behind the review may have been emptied since.
+        if ( my $why = $self->_missing($data) ) {
             return { next_step => $self->id, errors => [$why] };
         }
 
@@ -330,60 +384,43 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [PLACE_TAKEN] }
                 if $data->{waitlist_entry_id} ? !$held : Registry::DAO::WorkflowSteps::SignupPlace->is_full( $db, $place_resource );
         }
-        my $profile = $data->{profile} || {};
 
-        # Resolve user list — support both the old 'users' array format and the
-        # new admin_*/team_members format stored across workflow steps.
-        my @user_data;
-        if (exists $data->{users} && ref $data->{users} eq 'ARRAY') {
-            # Old format: flat users array stored directly in run data
-            @user_data = @{ $data->{users} };
-            for my $u (@user_data) { $u->{user_type} //= 'admin' }
-        } else {
-            # New format: admin_* fields plus optional team_members
-            my $admin = {
-                name      => $data->{admin_name},
-                email     => $data->{admin_email},
-                username  => $data->{admin_username},
-                user_type => $data->{admin_user_type} || 'admin',
-            };
-            my $team = $data->{team_members} || [];
-            @user_data = ($admin);
-            for my $member (@$team) {
-                next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
-                push @user_data, {
-                    name          => $member->{name},
-                    email         => $member->{email},
-                    username      => $username,
-                    user_type     => $member->{user_type} || 'staff',
-                    invite_pending => 1,
-                };
-            }
+        my ( $people, $wrong ) = $self->_people($data);
+        return { next_step => $self->id, errors => $wrong } if @$wrong;
+
+        # Signups take turns from here, as they do in provision: one that names the
+        # same address, or gets the same username, finds what the one before made.
+        $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
+
+        # Checked again: the address may have been edited since process() did, or taken by the signup before.
+        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$why] };
         }
 
-        # Resolve user objects: find existing or create
-        my @user_objects;
-        for my $ud (@user_data) {
-            my $user = Registry::DAO::User->find($db, { username => $ud->{username} })
-                    // Registry::DAO::User->find_or_create($db, $ud);
-            push @user_objects, $user if $user;
+        # Whoever has the address is meant, whatever username was typed beside it.
+        # Anyone else gets a new account. A username that is taken gets a number, so
+        # the answer is the same for both. Someone named twice, as the admin and in
+        # the team, is one person, as named first.
+        my ( @user_objects, %told );
+        for my $person (@$people) {
+            my ($user) = Registry::DAO::User->find( $db, { email => $person->{email} } );
+            $user //= Registry::DAO::User->create( $db, {
+                $person->%{qw( name email invite_pending )},
+                username       => Registry::DAO::User->free_username( $db, $person->{username} ),
+                user_type      => $person->{role},
+                beside_similar => 1,
+            } );
+            next if $told{ $user->id };
+            push @user_objects, $user;
+            $told{ $user->id } = $person;
         }
 
-        my $org_name = $profile->{name} || $data->{name} || 'Organization';
-
-        # A subdomain the applicant typed is their choosing, and it wins over
-        # deriving one from the organisation name. Normalised rather than taken
-        # verbatim, because the box accepts "Clay Studio" and a slug is a schema
-        # name (#443).
-        my $slug = $profile->{slug} || $data->{slug};
-        if ( !$slug && ( $data->{subdomain} // '' ) ne '' ) {
-            $slug = Registry::DAO::Tenant->slug_for_name( $data->{subdomain} );
-        }
-
+        my $org_name       = $self->_name($data);
         my %provision_data = (
             name  => $org_name,
+            slug  => $self->_address( $db, $data ),
             users => \@user_objects,
+            people => \%told,
         );
 
         # Server-derived, from WorkflowRunner->server_owned -- see the rate limit
@@ -391,7 +428,6 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # a limit the client sets for itself.
         $provision_data{created_from_ip} = $data->{__remote_address}
             if $data->{__remote_address};
-        $provision_data{slug} = $slug if $slug;
 
         # The new tenant accepts its chosen offer from the moment it exists.
         $provision_data{platform_entitlement} =
@@ -429,7 +465,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # itself proof they hold the address the tenant was created with. Nothing
         # leaves the building on an anonymous request.
 
-        my $admin_email = $user_data[0]->{email} || $user_data[0]->{username};
+        my $admin_email = $people->[0]{email};
         my $result = {
             tenant            => $tenant->id,
             organization_name => $org_name,
@@ -492,15 +528,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             %{ $self->prepare_payment_data($db, $run) },
 
             profile => {
-                name          => $raw->{name} || $raw->{organization_name},
-                # The slug provisioning will actually derive, not the literal
-                # 'organization' the template used to fall back to. The review
-                # page names the URL the studio is about to live at; it has to
-                # be the one it gets.
-                subdomain     => $raw->{subdomain}
-                    || $raw->{slug}
-                    || Registry::DAO::Tenant->available_slug_for_name(
-                           $db, $raw->{name} || $raw->{organization_name} || '' ),
+                name          => $self->_name($raw) || undef,
+                # The page names the URL the tenant is about to live at; it has
+                # to be the one it gets.
+                subdomain     => $self->_address( $db, $raw ),
                 description   => $raw->{description},
                 billing_email => $raw->{billing_email},
             },

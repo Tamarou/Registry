@@ -7,7 +7,7 @@ package Registry::PageFormat::Check;
 use Carp         qw(croak);
 use List::Util   qw(any min);
 use Scalar::Util qw(blessed);
-use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM $SEEN cut wrong_word);
+use Registry::PageFormat::Kinds qw(%KINDS %NAMES %TYPES $FORM $NO_PHOTOS $SEEN cut wrong_word);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Nearest;
 
@@ -210,8 +210,9 @@ my sub check_value_names ( $mistakes, $values, @nodes ) {
 
 my sub check_photos ( $mistakes, $photos, @nodes ) {
     for my $node ( grep { !$photos->{about}{ $_->{photo} } } @nodes ) {
-        $mistakes->add( unknown( $node, 'unknown_photo', $node->{photo}, $photos,
-            'There is no photo called `%s`', @{ $photos->{names} } ? 'use the name of one of your photos, or take it out' : 'take it out' ) );
+        $mistakes->add( @{ $photos->{names} }
+            ? unknown( $node, 'unknown_photo', $node->{photo}, $photos, 'There is no photo called `%s`', 'use the name of one of your photos, or take it out' )
+            : error_at( $node, 'unknown_photo', sub { return $NO_PHOTOS } ) );
     }
     return;
 }
@@ -303,7 +304,7 @@ my sub check_components ( $mistakes, $components, $is_there, $known, @nodes ) {
 }
 
 # check( $document, \%contract ) -> \@errors, those of the document too, each a
-# copy. For one line, the document's own come first.
+# copy. For one line, the document's own come first, and the same words are there once.
 sub check ( $class, $document, $contract ) {
     croak 'check needs a document, as parse returns it' if !blessed $document || !$document->isa('Registry::PageFormat::Document');
     croak 'check needs a contract'                      if !defined $contract;
@@ -351,7 +352,11 @@ sub check ( $class, $document, $contract ) {
         my $say = delete $error->{say} // next;
         $error->{message} = $say->();
     }
-    return \@errors;
+
+    # Two tags or photos on one line are told once. Not when some are left out: the last error counts from those told.
+    return \@errors if any { $_->{code} eq 'too_many' } @errors;
+    my %is_told;
+    return [ grep { !$is_told{ join ' ', $_->{line}, $_->{to} // '', $_->{message} }++ } @errors ];
 }
 
 1;

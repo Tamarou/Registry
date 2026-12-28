@@ -233,3 +233,12 @@ What this decision says of template rows no longer holds. No page, layout or
 partial is read from the database, no tenant is given a template row, and the
 template editor is gone. The step metadata, homes and menus are as described.
 See [Templates](../architecture/templates.md).
+
+## Amendment, 2026-12-28: a tenant's admin edits pages in Markdown
+
+This decision says that only the operator may change a template. That holds for `.ep`
+files, which are Perl. A page in Markdown cannot run code, and the admin of a tenant
+changes it in the page editor, for that tenant alone. perigrin approved this on
+2026-12-23 with [the design](../superpowers/specs/2026-12-23-markdown-pages-design.md).
+What the admin saves is kept in the tenant's own schema
+([ADR 009](009-a-tenant-can-leave.md)). Homes and menus are still the operator's.

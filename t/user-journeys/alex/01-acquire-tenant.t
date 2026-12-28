@@ -85,7 +85,7 @@ $t->app->helper(dao => sub { $dao });
 #                 'admin' to avoid the invite-pending warn() path in
 #                 _provision_tenant (pristine-output hazard noted in spec).
 #                 Team kept admin-only here to preserve pristine output.
-#   review      — 'terms_accepted' required by the controller (Workflows.pm)
+#   review      — 'terms_accepted' required by the step (TenantPayment)
 #                 BEFORE calling step->process; 'offer_version', the plan the
 #                 page preselects, is required by the step.  This POST is also
 #                 what provisions: nothing is charged, so review is the commit
@@ -168,8 +168,8 @@ $t->get_ok($review_url)
       'review page names the plan the tenant is about to be put on');
 
 # -- Step: review (POST) -- accept terms ----------------------------------
-# The controller validates terms_accepted before calling step->process; the
-# step takes the plan the page preselected. All else accumulated earlier.
+# The step asks for terms_accepted before it writes anything, and then
+# takes the plan the page preselected. All else accumulated earlier.
 # Expected: 302 -> /tenant-signup/<run-id>/complete
 $t->post_ok($review_url => form => {
     terms_accepted => 1,

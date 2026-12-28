@@ -31,6 +31,7 @@ sub contracts ($class) {
                     fields => { probe            => $step_data->{answers} // {} },
                 };
             },
+            example => sub ($db) { return { greeting => 'Sample greeting', answers => { name => 'Sample Person' } } },
         },
         'probe/full' => {
             title      => 'A full page',
@@ -71,6 +72,7 @@ sub contracts ($class) {
                     fields => { location   => { %$step_data{@stored} } },
                 };
             },
+            example => sub ($db) { return { editing => 0, time_zones => ['UTC'], name => 'Sample Hall', time_zone => 'UTC' } },
         },
     };
 }

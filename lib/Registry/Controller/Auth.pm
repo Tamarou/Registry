@@ -126,11 +126,11 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
     # each time: whether it is another one than before would say that a mail went, and so
     # that the address has an account.
     #
-    # It belongs to the address it was asked for. A request for another address ends it
-    # whether or not that one gets a mail: else the code of one's own account would still
-    # work, or not, and say which.
+    # It belongs to the address it was asked for, in any capitals. A request for another
+    # address ends it whether or not that one gets a mail: else the code of one's own
+    # account would still work, or not, and say which.
     method _remember_request ($email, $sent) {
-        my $address = sha256_hex( encode 'UTF-8', $email );
+        my $address = sha256_hex( encode 'UTF-8', Registry::DAO::User->same_address($email) );
         my ( $last, $asked_for ) = $self->_request_here;
         my $hash = $sent                           ? $sent->token_hash
                  : $last && $asked_for eq $address ? $last
@@ -182,7 +182,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                         type     => 'magic_link_login',
                         channel  => 'email',
                         subject  => "Sign in to $tenant_name",
-                        message  => "Magic link login for $email",
+                        message  => 'Magic link login for ' . $user->email,
                         metadata => {
                             tenant_name      => $tenant_name,
                             magic_link_url   => $magic_link_url,
@@ -192,7 +192,7 @@ class Registry::Controller::Auth :isa(Registry::Controller) {
                     # Passed on for the mail alone: the row keeps no code.
                     if ( $notification->send( $db, sign_in_code => $self->_sign_in_code( $token->token_hash ) ) ) {
                         $sent = $token;
-                        $self->app->log->info("Magic link email sent to $email");
+                        $self->app->log->info('Magic link email sent to ' . $user->email);
                     }
                 }
             }

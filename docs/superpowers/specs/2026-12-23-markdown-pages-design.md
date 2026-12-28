@@ -513,19 +513,21 @@ because until then there is nothing to upgrade to.
 The page editor is a workflow for a tenant's admins, `page-editor`. (Another one,
 `template-editor`, edited `.ep` templates for the platform's operator. It was
 removed on 2026-12-26.) How an admin uses it is in
-[Editing your pages](../../guides/editing-pages.md). All of this is built but the
-preview.
+[Editing your pages](../../guides/editing-pages.md). All of this is built.
 
 - **List:** every page the tenant owns, by the name people see, marked as
   shipped, edited, or needing attention.
 - **Edit:** a text box, with the page's values, lists, fields and platform web
   components listed beside it, each with an example to copy.
-- **Preview:** the page as a visitor, parent, staff member or admin would see
-  it; the author picks which. The tenant's own programs, classes, locations and
+- **Preview:** the page as a visitor, parent, student, staff member or admin would
+  see it, in a frame below the text box; the author picks one of those who can open
+  the page. The tenant's own programs, classes, locations and
   prices are real. **Anything about a person, a booking or a payment is made
   up,** supplied by each platform web component and contract. This is what lets
   a checkout page be previewed without a cart, and it keeps families' details
-  out of previews. The preview's forms cannot be submitted.
+  out of previews. In the frame no script runs, no form is sent and no link leads
+  anywhere, and nothing is stored. A tenant can ask for ten previews in a minute. See
+  [How a preview is made](../../architecture/pages.md#how-a-preview-is-made).
 - **Save:** refused with every error and its line number. The text is kept. If
   someone else saved the page since it was opened, the save is refused and both
   versions are shown.
@@ -707,9 +709,8 @@ too, because its steps now have pages. Its answers page is off limits, as above.
 3. **Rendering, contracts and storage,** proven on two pages: the location form
    and the storefront. Done. A tenant's own pages are
    [stored and shown](../../architecture/pages.md#a-tenants-own-page).
-4. **The editor,** for converted pages. It is built, and the platform's admin has it.
-   **Next come the preview and, with it, the tenants:** until there is a preview, a
-   save is public before its author has seen it. What was settled:
+4. **The editor,** for converted pages. Done, with the preview, and every tenant on
+   Solo has it. What was settled:
    - A text from a browser is read in a process of its own, within a time limit,
      before anything else reads it: see
      [Reading a text from a browser](../../architecture/pages.md#reading-a-text-from-a-browser).

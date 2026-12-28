@@ -2,7 +2,7 @@
 -- ABOUTME: Who did it, through which app or job, and how it ended. The answers are in the run and are not kept here.
 
 -- Deploy registry:workflow-run-steps to pg
--- requires: magic-link-code-tries
+-- requires: solo-grants-page-editor
 
 BEGIN;
 

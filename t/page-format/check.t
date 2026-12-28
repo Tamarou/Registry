@@ -529,29 +529,65 @@ subtest 'a page of nothing but mistakes' => sub {
 };
 
 subtest 'advice about photos fits what the page may use' => sub {
-    my $holds = 'the name of one of your photos in small letters, digits and single hyphens.';
+    my $not_yet = 'Photos cannot be used yet: leave them out.';
+    my $holds   = 'the name of one of your photos in small letters, digits and single hyphens.';
     my $write = 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
         . ' Write it as a: /vase.png to show it, with a blank line between such lines, or';
     for my $case (
         [
             '![Kids](kiln)',
-            'There is no photo called `kiln`: take it out.',
+            $not_yet,
             'There is no photo called `kiln`: use the name of one of your photos, or take it out.',
         ],
         [
             '![](kiln)',
-            'This page cannot hold photos: take this one out.',
+            $not_yet,
             "Write a photo as ![What it shows](photo-name): it needs a description, and $holds",
         ],
-        [ "![b][a]\n\n[a]: /vase.png", "$write take this line and the photo out.", "$write write $holds" ],
+        [ "![b][a]\n\n[a]: /vase.png", $not_yet, "$write write $holds" ],
+        [
+            '![Kids](/kiln.jpg)', $not_yet, "Write a photo as ![What it shows](photo-name): it needs a description, and $holds",
+        ],
+        [
+            '![a [b](/c)](pottery-wheel)', $not_yet, 'The description of a photo holds only words: take this link out of it, and put it before or after the photo.',
+        ],
+        [
+            '![Kids](my kiln.jpg)', $not_yet,
+            'This would show as it is typed, because an address cannot hold a space, a bracket or a quotation mark: correct the address, or put a space between ] and ( when no link is meant.',
+        ],
+        [ '<img src="kiln.jpg">', $not_yet, 'A page cannot hold HTML: take it out, and write what you need in Markdown.' ],
         )
     {
         my ( $page, $without, $with ) = @$case;
         is_deeply [ map { $_->{message} } @{ check( $page, {} ) } ], [$without], "$page, where no photo can be";
         is_deeply [ map { $_->{message} } @{ check( $page, { photos => [] } ) } ], [$without], '... also when the list is empty';
         is_deeply [ map { $_->{message} } @{ check( $page, { photos => ['pottery-wheel'] } ) } ], [$with], '... and where there are some';
-        is_deeply [ map { sort keys %$_ } @{ check( $page, {} ) } ], [qw( code line message )], '... with nothing else in the error';
+        is_deeply [ map { sort keys %$_ } @{ check( $page, {} ) } ], [grep { $_ ne 'tag' || $page =~ /</ } qw( code line message tag )], '... with nothing else in the error';
     }
+};
+
+subtest 'the same words are told once for a line' => sub {
+    my sub told ($page) { return [ map {"$_->{line} $_->{message}"} @{ check( $page, { components => { 'program-list' => {} } } ) } ] }
+    my $html  = 'A page cannot hold HTML: take it out, and write what you need in Markdown.';
+    my $photo = 'Photos cannot be used yet: leave them out.';
+    is_deeply told('<b>Sale!</b> <center>Now</center>'), ["1 $html"], 'two tags';
+    is_deeply told("Buy <b>it</b>\n<i>now</i>"), [ "1 $html", "2 $html" ], '... but each line';
+    is_deeply told('<b>a</b> <program-list>'), [ "1 $html", "1 $html Write it as a block that starts with ` ``` program-list`." ], '... and other words';
+    is_deeply told($_), ["1 $photo"], "photos: $_" for '![a](b) ![](c.jpg) <img src="d">', '![a **b** c](my d.jpg)', '![**a** *b*](my d.jpg)';
+    unlike told('![a **b**] and [c](d e)')->[0], qr/Photos/, 'and a link after one that is none';
+};
+
+subtest 'a block whose end lost a mark' => sub {
+    my %may = ( components => { 'program-list' => {}, 'family-home' => {} }, forms => { a => { fields => { x => { required => 1 } } } } );
+    my sub told ($page) { return [ map {"$_->{line} $_->{code}: $_->{message}"} @{ check( $page, \%may ) } ] }
+    my sub short ( $line, $name, $from ) {
+        return "$line unclosed: The block `$name` that starts on line $from has no end, because this line has too few marks: write as many as the block starts with, such as ```.";
+    }
+    is_deeply told("``` family-home\n``\n\n``` program-list\n```\n"), [ short( 2, 'family-home', 1 ) ], 'before the next block, it is the one mistake';
+    is_deeply told("``` family-home\n```\n\n``` program-list\n`\n\nWords\n"), [ short( 5, 'program-list', 4 ) ], 'and in the last block';
+    is_deeply told("``` form a\ntext-input x \"X\"\n``\n\n``` program-list\n```\n"), [ short( 3, 'form', 1 ) ], 'and in a form';
+    is_deeply told("~~~ family-home\n~\n\n~~~ program-list\n~~~\n"), [ short( 2, 'family-home', 1 ) ], 'with the other marks';
+    is_deeply [ map {/\A(\d+ \w+)/} @{ told("``` family-home\n\n``` program-list\n```\n") } ], ['3 unclosed'], 'one that is lost whole is told as before';
 };
 
 # Each platform web component costs time at every visit. A page may use a block of any name for that.

@@ -238,7 +238,7 @@ subtest 'the address cannot be chosen by the client' => sub {
     new_day();
 
     # Both spellings: the flat key, and the bracketed form that used to survive
-    # _apply_server_owned_data and get rebuilt downstream by expand_form_params.
+    # WorkflowRunner->server_owned and get rebuilt downstream by expand_form_params.
     sign_up( 'Rate Planted Studio',
         __remote_address         => $planted,
         '__remote_address[!=]'   => $planted,

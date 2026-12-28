@@ -1,10 +1,11 @@
 %# ABOUTME: The errors of a page: each with its line, or lines, and how that starts, because an admin sees no line numbers.
-%# ABOUTME: What it quotes was typed, so it is escaped.
+%# ABOUTME: What it quotes was typed, so it is escaped. page-editor.js makes a button of the line, which goes there in the box.
 <ul class="page-errors">
     % for my $error (@$errors) {
     <li>
         % if ( defined $error->{line} ) {
-        <%= ( $error->{to} // $error->{line} ) > $error->{line} ? "Lines $error->{line} to $error->{to}" : "Line $error->{line}" %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>:
+        % my $to = $error->{to} // $error->{line};
+        <span data-line="<%= $error->{line} %>" data-to="<%= $to %>"><%= $to > $error->{line} ? "Lines $error->{line} to $to" : "Line $error->{line}" %></span><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>:
         % }
         <%= mistake_told( $error->{message} ) %>
     </li>

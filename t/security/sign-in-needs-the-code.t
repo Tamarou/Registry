@@ -346,6 +346,41 @@ subtest 'the own code tells nothing about another address' => sub {
     }
 };
 
+subtest 'the address in other capitals or with spaces is the same address' => sub {
+    my $user = account();
+    for my $typed ( uc $user->email, ' ' . $user->email . ' ' ) {
+        my $sent  = mails();
+        my $asker = ask($typed);
+        is scalar( mails() ), $sent + 1, "a mail goes for '$typed'";
+        is_deeply last_mail()->{email}->get_header('To') =~ /([^<>\s]+\@[^<>\s]+)/ ? $1 : undef, $user->email, 'to the address of the account';
+        type_in( $asker, last_mail()->{code} )->status_is(302);
+        ok is_in($asker), 'and its code signs in';
+    }
+
+    $user = account();
+    my $asker = browser();
+    ask( $user->email, $asker ) for 1 .. 5;
+    my $code = last_mail()->{code};
+    ask( ' ' . ucfirst $user->email, $asker );
+    type_in( $asker, $code )->status_is( 302, 'asked for once more in other capitals, with no mail left, the last code works on' );
+};
+
+subtest 'two accounts that differ only in capitals are kept apart' => sub {
+    my ( $one, $two ) = ( account(), account() );
+    $db->update( 'user_profiles', { email => ucfirst $one->email }, { user_id => $two->id } );
+    for my $case ( [ $one, $one->email ], [ $two, ucfirst $one->email ] ) {
+        my ( $user, $typed ) = @$case;
+        my $asker = ask($typed);
+        type_in( $asker, last_mail()->{code} )->status_is(302);
+        is session_of($asker)->{user_id}, $user->id, "$typed signs in its own";
+    }
+    my $sent = mails();
+    my @warned;
+    { local $SIG{__WARN__} = sub { push @warned, @_ }; ask( uc $one->email ) }
+    is scalar( mails() ), $sent, 'a third way to write it sends nothing';
+    like "@warned", qr/2 accounts/, 'and is logged';
+};
+
 subtest 'a code ends with its link' => sub {
     my $user  = account();
     my $asker = ask( $user->email );
@@ -498,11 +533,15 @@ my sub all_said_to ( $address, $has_mail ) {
 }
 
 subtest 'an address that cannot sign in here is answered as any other' => sub {
-    my %address = ( real => account()->email, none => 'nobody@example.test', closed => account()->email, roleless => account(undef)->email, empty => '' );
+    my @alike = ( account(), account() );
+    $db->update( 'user_profiles', { email => ucfirst $alike[0]->email }, { user_id => $alike[1]->id } );
+    my %address = ( real => account()->email, capitals => uc( account()->email ), no_capitals => 'NOBODY.HERE@example.test', alike => uc( $alike[0]->email ), none => 'nobody@example.test', closed => account()->email, roleless => account(undef)->email, empty => '' );
     Registry::DAO::User->find( $db, { email => $address{closed} } )->update( $db, { deactivated_at => \'now()' } );
     my $before = mails();
-    my %said   = map { $_ => all_said_to( $address{$_}, !!m/real|roleless/ ) } sort keys %address;
-    is mails() - $before, 10, 'two of them had their five mails';
+    # Two accounts that only capitals keep apart are logged, and nobody but the log is told.
+    local $SIG{__WARN__} = sub { warn @_ unless $_[0] =~ /2 accounts/ };
+    my %said   = map { $_ => all_said_to( $address{$_}, !!m/real|roleless|\Acapitals/ ) } sort keys %address;
+    is mails() - $before, 15, 'three of them had their five mails';
     is_deeply $said{$_}, $said{real}, $_ for grep { $_ ne 'real' } sort keys %said;
     cmp_ok $said{real}[0]{session}{sign_in_request}, '>', 64, 'the session holds a request';
     my @from = map { $_->{request_from} } $said{real}->@*;

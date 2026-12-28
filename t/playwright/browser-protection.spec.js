@@ -599,16 +599,12 @@ test.describe('forms that change as they are filled in', () => {
       await expectStored(page, testDB, ['Bea', 'Cal']);
     });
 
-    test('forms: signup waits for the terms', async ({ page }) => {
+    test('forms: signup takes the agreement by its button', async ({ page }) => {
       await teamPage(page);
       await nextPage(page);
-      const create = page.locator('#create-tenant');
-      const terms = page.locator('#terms-accepted');
-      await expect(create).toBeDisabled();
-      await terms.check();
-      await expect(create).toBeEnabled();
-      await terms.uncheck();
-      await expect(create).toBeDisabled();
+      await expect(page.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service');
+      await expect(page.locator('input[type="checkbox"][name="terms_accepted"]')).toHaveCount(0);
+      await expect(page.locator('#create-tenant')).toBeEnabled();
     });
 
     test('rows: rows the server rendered do not collide with new ones', async ({ page, testDB }) => {

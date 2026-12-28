@@ -77,7 +77,7 @@ subtest 'a signup on the preselected Solo is granted the published platform offe
     my ($review) = $workflow->get_step( $db, { slug => 'review' } );
     ok $review, 'found the review step';
 
-    $run->process( $db, $review, { offer_version => $SOLO_CURRENT } );
+    $run->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
 
     ok $db->query( 'SELECT 1 FROM registry.tenants WHERE slug = ?', $slug )->hash,
         'the review button provisioned the tenant';
@@ -118,7 +118,7 @@ subtest 'the subdomain the applicant is shown is the one they get' => sub {
     my $shown = $review->prepare_template_data( $db, $run )->{profile}{subdomain};
     is $shown, $previewed, 'the review page shows that same slug';
 
-    $run->process( $db, $review, { offer_version => $SOLO_CURRENT } );
+    $run->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     is $run->data->{subdomain}, $previewed,
         'and provisioning uses it rather than deriving a different one';
 };

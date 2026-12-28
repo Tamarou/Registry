@@ -234,7 +234,9 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   The waitlist offer is made only when `can_run` passes for a parent at that
   studio; otherwise the entry keeps waiting and no email is sent.
 - **Lapse.** `Registry::DAO::Tenant->reconcile_granted_workflows` (run by the
-  `expire_entitlements` job and when terms are accepted) sets `disabled_at` on
+  `expire_entitlements` job and after a workflow import into `registry`; accepting
+  terms does the same for that tenant) copies each granted workflow that the tenant
+  lacks, sets `disabled_at` on
   a registry-authored copy whose right the tenant no longer holds, and clears
   it on renewal. Nothing is deleted.
 - **One at a time.** A holder holds at most one in-effect run right per
@@ -252,14 +254,16 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   workflows. Its deploy also grants any workflow imported since the backfill.
 - **How a new workflow reaches a Solo holder.** perigrin's ruling (a) in
   ADR 004: "(a) New Solo version". A new Solo version lists the workflow set
-  as a set version, published through offer-publishing, and holders move to
-  it. The rule for moving them waits until real holders exist. Day one still
-  sells a single-resource Solo.
-- **Studios hold their run rights through Solo.** Solo v2's set
-  (`solo-grants-workflow-set`) lists a run right for every shipped workflow
-  but `tenant-signup` and `registry-storefront`, which only `registry` runs:
-  the signup funnel and the apex storefront are `registry`'s. A studio gains
-  them by accepting Solo at signup. The backfill refuses to deploy while any
+  as a set version, and holders move to it. So far a migration publishes each
+  such version, and since v3 the same migration moves the active holders at
+  the same price. The sweep (see Lapse) then copies what is new to them.
+  When a holder outside SACP exists, perigrin decides whether that stays the rule.
+- **Tenants hold their run rights through Solo.** The version in force, v7
+  (`solo-grants-page-editor`), lists a run right for every shipped workflow
+  that `Registry::WorkflowDivergence::never_copied` does not name, the page
+  editor (`run:page-editor`) among them. Those it names are `registry`'s: the
+  signup funnel, the apex storefront, the platform's screens and its home. A
+  tenant gains the rights by accepting Solo at signup. The backfill refuses to deploy while any
   studio tenant holds workflow copies, naming each. Production has none.
   A dev database with a seeded SACP tenant must re-create it (see
   `sql/seed/README.md`).
@@ -395,7 +399,23 @@ Workflow runs maintain a JSON document of collected data, which is updated as us
 #### The record of processed steps
 
 Each time a step of a run is processed, `workflow_run_steps` gets one row (`Registry::DAO::WorkflowRunStep`), whoever
-runs it. It is in the schema of the run, and goes when the run is deleted.
+runs it. It is in the schema of the run, and the rows of a run are deleted with it.
+
+To find out what happened to a run, take its id from the address (`/<workflow>/<run id>/<step>`) and list its steps, oldest first:
+
+```sql
+SET search_path TO <the tenant's slug>, public;   -- registry for a signup, and for the platform's own runs
+
+SELECT processed_at, step, outcome, person_id, client_id, job
+  FROM workflow_run_steps
+ WHERE run_id = '<run id>'
+ ORDER BY processed_at, id;
+```
+
+The last row says what happened last. `person_id` is the `id` in `users` of that schema, or in
+`registry.users` for an operator who acts for the tenant. For the reason of a `failed` row, look in the server's log at
+that time, or, when `job` is filled, at the job's result (`minion_jobs`). What a release without this
+table processed has no row.
 
 | Column | Holds |
 |---|---|
@@ -422,7 +442,7 @@ and `PageEditor` do. No form can send that name, no run stores it, and a step th
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
-somebody typed. The controller passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+somebody typed. `Registry::WorkflowRunner` passes the person who is signed in. `continue_workflow_run` passes itself, not the person
 whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
 `errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
 as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
@@ -437,11 +457,46 @@ Not in the record:
 
 - a form that no step got: one for a step that the run has passed and that cannot be answered again, or one that the controller refused itself;
 - a refund for a payment that came too late (`settle_late_payment`), which is no step of the run;
-- screens that are not workflows.
+- screens that are not workflows, and the page editor's preview, which saves nothing.
 
 A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
 step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
 was refused anything (`process( ..., is_unanswered => 1 )`). A start that did send answers can be `refused`.
+
+### Running a Step
+
+`Registry::WorkflowRunner` runs steps for whoever asks on behalf of a person: it knows no request. Call these, and not
+its smaller methods, because the order of what they do matters:
+
+| Call | Does |
+|---|---|
+| `create_run( $workflow, { continuation_id } )`, then `begin( $run, { sent, is_form } )` | Starts a run. Between the two the caller notes whose run it is |
+| `submit( $run, $step, \%answers, { page } )` | Gives the answers to the step, queues what has to follow, and passes over the steps that have nothing to ask |
+| `revise( $run, $at, $slug, \%answers, { page } )` | Answers an earlier step again, if the step `$at`, where the run waits, allows it |
+
+`page` is the theme's page that the form came from, or undef. It has to be given: without it, answers that the page does
+not show would be erased.
+
+Each gives a `Registry::WorkflowRunner::Result`. `begin` and `submit` give a promise of one when the step answers with a
+promise. Its `kind` follows the outcome above:
+
+| `kind` | Means |
+|---|---|
+| `moved` | The answers are taken, and the run waits at `step`. When `$result->run->rests($db)` is true, that is a last page that only says what was done |
+| `stayed` | Nothing is wrong, and the run stands where it stood |
+| `refused` | Something is wrong. `errors` and `field_errors` say what, unless the step says it on its page only |
+| `redirected` | The person has to go to `given->{redirect}` first |
+| `finished` | The run is over. `parent` is the run that waited for it, with its workflow and step, or undef |
+| `stopped` | The step was not processed, and `stop` says why. Nothing stops a caller yet |
+
+Look at `not_taken` first. When it is filled, no step got the answers and nothing has changed:
+
+| `not_taken` | Why |
+|---|---|
+| `over` | The run is over |
+| `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
+| `saved_before` | It is a form of a record from such a list, and that record is saved |
+| `elsewhere` | The run waits at another step. `revise` may still take the answers |
 
 ### Step Navigation
 
@@ -597,7 +652,7 @@ A tenant that already holds a copy of the slug:
 - has it replaced by the platform's definition only under a `Ruling: replace <tenant>/<slug>` line in `docs/reviews/tenant-workflow-divergence.md`, perigrin's recorded rulings;
 - otherwise keeps it: under a `Ruling: merge <tenant>/<slug>` line, which needs a hand merge, or with no ruling. The accept's result names each kept copy, why, and its differences.
 
-So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two, or the platform's screens (`platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`) its home (`platform-dashboard`) and the page editor (`page-editor`, until it has a preview), to a tenant, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
+So a new tenant's workflows are exactly those its accepted offer's entitlements grant. Provisioning copies no others: it no longer copies every `registry` workflow, nor skips `tenant-signup` and `registry-storefront` by slug. No offer grants those two, or the platform's screens (`platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`) and its home (`platform-dashboard`), to a tenant, and the accept never copies a workflow `Registry::WorkflowDivergence::never_copied` names even if one did. A tenant provisioned without accepting an offer holds no workflows. Migrations that reset a workflow change only `registry`'s copy, so a tenant's copy can fall behind or be edited away from the platform's. To see how, run:
 
 ```bash
 carton exec ./registry workflow divergence registry
@@ -605,7 +660,7 @@ carton exec ./registry workflow divergence registry
 
 It compares every tenant schema in `registry.tenants` with `registry`, and is read-only: it only runs `SELECT`s. For each tenant it reports:
 
-- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens, `platform-dashboard` and `page-editor` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
+- a slug the tenant has that `registry` does not, and a `registry` slug the tenant lacks. `tenant-signup`, `registry-storefront`, the `platform-*` screens and `platform-dashboard` are never copied to a tenant, so their absence is expected and not reported; a tenant that does hold one is reported;
 - for a shared slug, the step order (the `first_step`/`depends_on` walk) and its roles and public mark, and for each shared step its `class`. Its description and its metadata, such as a home's menu, are not compared.
 
 Every difference names the field and both values. `registry` itself is never a section, and a tenant whose schema is missing or unreadable gets an error line while the others are still compared. The output is Markdown, one section per tenant in slug order, and is what `docs/reviews/tenant-workflow-divergence.md` records.
@@ -692,6 +747,25 @@ The Perl codebase implements workflows using the following classes:
 - `Registry::DAO::WorkflowStep` - Base class for all workflow steps
 - `Registry::DAO::WorkflowRun` - Tracks workflow execution and data
 - Specialized step classes (e.g., `Registry::DAO::WorkflowSteps::CreateUser`) - Implement custom logic
+- `Registry::WorkflowRunner` - Runs a step for every caller (see [Running a Step](#running-a-step))
+- `Registry::WorkflowScreen` - Says what a page is given
+- `Registry::Controller::Workflows` - The browser's caller. It keeps the session, the flash, HTMX and the redirects
+
+A new caller goes through the runner and the screen, so that no check is missing and the page is the one a person
+would see. The functions of `Registry::WorkflowScreen` take the controller:
+
+| Function | Gives |
+|---|---|
+| `of_step( $c, $runner, $run, $step, %opt )` | A hash of arguments for `render`, for the page of the step. It is undef when the step has nothing for what was asked, such as an unknown section. `%opt` may have `errors`, `params`, `template_data` and `also` |
+| `of_landing( $c, $workflow, $first_step )` | The same for the page `<slug>/index`, which is shown before there is a run, or a `Registry::Refusal` |
+| `progress( $c, $run, $step )` | Where the step stands in its workflow, for the progress bar |
+| `step_name( $slug )` | A slug as a name |
+
+None of them writes anything itself, but `of_step` has the step prepare its page, and a step may write then. The queue of
+`entitlement-decision` marks the requests moot whose booking has ended, and names the runs that waited for them once, in
+`resume_run_ids`. So a caller must ask the runner for `page_data`, give it to `of_step` as `template_data`, and call the
+runner's `drive_waiting` with the same data, or those runs wait for ever. A caller that must change nothing gives a
+database handle that cannot write.
 
 ## Development Guidelines
 

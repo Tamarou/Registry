@@ -15,6 +15,7 @@ use Mojo::Server;
 use Test::Registry::Audiences;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::OperatorRight qw( grant_in_schema );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
@@ -25,7 +26,7 @@ my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 
-# The editor as the release before stored it, which accepting Solo copies to a tenant.
+# The editor as the release before stored it, and a tenant that has the right to it, as Solo gave it then, and so a copy.
 Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' );
     name: Template Editor
     slug: template-editor
@@ -37,6 +38,8 @@ Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' );
         description: Template Editor
     YAML
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'editor_tenant' );
+grant_in_schema( $dao, 'registry', $audiences->tenant->id, 'run:template-editor' );
+Registry::DAO::Tenant->reconcile_granted_workflows($db);
 my %schema_db = ( registry => $db, editor_tenant => $dao->connect_schema('editor_tenant')->db );
 
 sub stored ($schema) { Registry::DAO::Workflow->find( $schema_db{$schema}, { slug => 'template-editor' } ) }

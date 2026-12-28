@@ -61,7 +61,7 @@ my $solo_offered = Registry::PriceOps::PlatformTerms::platform_offers_to_tenants
     } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'review' } ),
-        { offer_version => $solo_offered } );
+        { terms_accepted => 1, offer_version => $solo_offered } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'complete' } ), {} );
     $db->query('SET search_path = registry, public');
 }

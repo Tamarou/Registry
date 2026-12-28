@@ -4,6 +4,13 @@
 % stash description => "Set up your organization's team members. You'll be created as the primary administrator, and you can invite additional team members with specific roles.";
 
 <section class="team-setup-container">
+    % if (my @errors = @{ stash('errors') // [] }) {
+        <div class="alert alert-error" role="alert">
+            % for my $error (@errors) {
+                <p><%= $error %></p>
+            % }
+        </div>
+    % }
 
     <form action="<%= $action %>" method="POST" class="admin-user-form" id="team-setup-form">
         <section class="primary-admin-section">
@@ -42,7 +49,7 @@
         % my $team_members = stash('team_members') || [];
         <section class="team-members-section" data-repeat data-next-index="<%= $#$team_members + 1 %>">
             <h3>Additional Team Members <span class="optional">(Optional)</span></h3>
-            <p>Invite additional team members to your organization. They'll receive email invitations to set up their accounts.</p>
+            <p>Add the people who work with you. We email nobody now: you send each invitation yourself, once you are signed in.</p>
 
             %# One member's row: rendered here for each member stored, and in the template for the ones added.
             % my $row = begin
