@@ -104,9 +104,9 @@ subtest 'a private element is taken out with its fields' => sub {
         <div hx-get="/program-setup" hx-trigger="load"><p data-private>Zoe</p></div>
         <section data-private><form method="GET" action="/program-setup"><input name="q" value="Zoe"></form></section>
         HTML
-    is_deeply [ map { $_->{name} } @{ $page->{forms}[0]{fields} } ], [qw( kept r who )], 'its fields and buttons are gone';
+    is_deeply [ map { $_->{name} } @{ $page->{forms}[0]{fields} } ], [qw( kept r )], 'its fields and buttons are gone';
     is_deeply $page->{forms}[0]{hidden}, [], 'and its hidden inputs';
-    is_deeply $page->{forms}[0]{withheld}, [qw( gone gone_too action )], 'and the form says which';
+    is $page->{forms}[0]{withheld}, 1, 'and the form says that something is missing';
     is_deeply [ @$page{qw( filters follow_ups )} ], [ [], [] ], 'and its forms';
     is_deeply $page->{panels}, [ { name => '', page => 'program-setup' } ], 'a panel in it is gone, and one that holds it is only named';
     unlike explain_all($page), qr/Zoe/, 'nothing of it is read by another way';
@@ -117,88 +117,32 @@ subtest 'a private element is taken out with its fields' => sub {
     is text_of('<div hidden data-private>Zoe</div><nav><p data-private>Zoe</p></nav>End'), "$PRIVATE\nEnd", 'also when it is hidden';
     is text_of('<div data-private><div data-private>Zoe</div>Zoe</div>End'), "$PRIVATE\nEnd", 'one in another is one';
 
-    # A parser ends a <p> at the next block, and an <a> or <li> with it, so the rest would stand outside.
-    my @blocks = ( map { "<$_>ZOE</$_>" } qw( div p h2 pre section article aside blockquote address details dialog figure footer header hr main menu nav x-new ) );
-    push @blocks, '<ul><li>ZOE</li></ul>', '<ol><li>ZOE', '<dl><dt>ZOE<dd>ZOE</dl>', '<table><tr><td>ZOE</table>', '<fieldset><legend>ZOE</legend><input name="z" value="ZOE"></fieldset>',
-        '<li>ZOE</li>', '<div>ZOE', '<p>ZOE', '<div><div>ZOE</div>', '<b>ZOE<div>ZOE</div>', 'x</div>ZOE', '<div>' x 600 . 'ZOE' . '</div>' x 600 . 'ZOE',
-        '<!-- </p></a></li></div> -->ZOE', '<b title="</p></a></li></div>">ZOE</b>', '<script>"</p></a></li></div>"</script>ZOE', '<textarea></p></a></li></div></textarea><div>ZOE</div>';
-    my %around = ( 'a <p>' => [ '<p %s>x', '</p>' ], ( map { my $in = $_; ( "<$in> in a <p>" => [ "<p>Hi <$in %s>x", "</$in></p>" ] ) } qw( a b span label em ) ),
-        'a <div>' => [ '<div %s>x', '</div>' ], '<li>' => [ '<ul><li %s>x', '</li></ul>' ], '<td>' => [ '<table><tr><td %s>x', '</td></tr></table>' ] );
-    for my $where ( sort keys %around ) {
-        my ( $open, $close ) = @{ $around{$where} };
-        for my $mark ( 'data-private', 'title="a > b" DATA-PRIVATE="1" class=x' ) {
-            my @out = grep { my $page = page( sprintf( $open, $mark ) . $_ . $close . '<p>End</p>' ); $where eq 'a <div>' && /^x<\/div>/ ? 0 : explain_all($page) =~ /ZOE/ } @blocks;
-            is_deeply \@out, [], "no block gets out of $where with $mark";
-        }
-        my $page = page( sprintf( $open, 'data-private' ) . "<div>ZOE</div>$close<p>End</p>" );
-        like $page->{text}, qr/End\z/, 'and what comes after it stays';
-    }
-    is text_of('<!--><p data-private>x<div>ZOE</div></p><!-- -->End'), "$PRIVATE\nEnd", 'also after an empty comment';
-    unlike text_of($_), qr/ZOE/, "one that is never closed hides what follows: $_" for '<p data-private>x<div>ZOE</div>ZOE', '<p>Hi <a data-private>x<div>ZOE</div></p>ZOE';
-    is text_of('<p>a<br data-private>b</p><p title="data-private">c</p><p>&lt;p data-private&gt;d</p><!-- <p data-private> --><p>e</p>'),
-        "a\n${PRIVATE}\nb\nc\n<p data-private>d\ne", 'and what only looks like the mark, or holds nothing, hides nothing more';
-
-    is text_of( '<div>' x 600 . 'Zoe' ), 'This page cannot be read here, because its elements are nested too deeply.', 'a page that no parser keeps in order says why it is not read';
+    # Mojo::DOM makes siblings of elements that are nested too deeply, and their end tags then close what is around them.
+    my $deep = page( '<div data-private>' . '<div>' x 600 . 'Zoe' . '</div>' x 600 . 'Zoe</div><p>End</p>'
+            . qq{<form method="POST" action="$ACTION"><input name="a" value="Zoe"></form>} );
+    unlike explain_all($deep), qr/Zoe/, 'nothing gets out of it by deep nesting';
+    is $deep->{text}, 'This page cannot be read here, because its elements are nested too deeply.', 'and the text says why it is short';
     like text_of( '<div>' x 400 . 'Deep' ), qr/Deep/, 'a page of 400 levels is read';
 };
 
-subtest 'a value that is private is withheld' => sub {
-    my $secret = 'data-private value="5"';
-    my $six    = [ { value => '6', label => 'Six' } ];
-    my %select = (
-        'chosen'                   => qq{<option $secret selected>ZOE</option><option value="6">Six</option>},
-        'the first of none chosen' => qq{<option $secret>ZOE</option><option value="6">Six</option>},
-        'in a private group'       => qq{<optgroup data-private label="ZOE"><option value="5" selected>ZOE</option></optgroup><option value="6">Six</option>},
-        'known by its text alone'  => q{<option selected>5 <b data-private>ZOE</b></option><option value="6">Six</option>},
-    );
-    for my $what ( sort keys %select ) {
-        is_deeply field_of(qq{<label for="s">Who</label><select id="s" name="s">$select{$what}</select>}),
-            { name => 's', label => 'Who', type => 'choice', required => 0, value => undef, withheld => 1, choices => $six }, "an option, $what: no other takes its place";
-        is_deeply form_of(qq{<div hidden><select name="s">$select{$what}</select></div>})->{hidden}, [ { name => 's', withheld => 1 } ], 'nor among the hidden';
+subtest 'a form that holds something private is withheld' => sub {
+    my $rest = '<input name="b"><button>Save</button>';
+    my @rest = ( fields => [ { name => 'b', label => undef, type => 'text', required => 0, value => '' } ], hidden => [] );
+    for my $private (
+        '<span data-private></span>', '<p>Child: <span data-private>ZOE</span></p>', '<div><div data-private><input name="a" value="ZOE"></div></div>',
+        '<div hidden><span data-private></span></div>', '<input type="hidden" name="a" value="ZOE" data-private>',
+        '<select name="a" data-private><option value="5">ZOE</option></select>',
+        '<select name="a"><option value="5" selected data-private>ZOE</option><option value="6">Six</option></select>',
+        '<select name="a"><optgroup label="ZOE" data-private><option value="5">ZOE</option></optgroup><option value="6">Six</option></select>',
+        '<select name="a"><optgroup label="All"><option value="5" data-private>ZOE</option></optgroup><option value="6">Six</option></select>',
+    ) {
+        is_deeply form_of("$private$rest"), { @rest, withheld => 1 }, "with $private, and no other value takes its place";
     }
-    is_deeply field_of(qq{<select name="s" multiple><option $secret selected>ZOE</option><option value="6" selected>Six</option></select>}),
-        { name => 's', label => undef, type => 'choices', required => 0, value => undef, withheld => 1, choices => $six }, 'one of several';
-    ok !exists field_of(qq{<select name="s"><option $secret>ZOE</option><option value="6" selected>Six</option></select>})->{withheld}, 'one that is not chosen withholds nothing';
-
-    for ( [ radio => 'choice' ], [ checkbox => 'choices' ] ) {
-        my ( $kind, $type ) = @$_;
-        my $six_box = qq{<label><input type="$kind" name="s" value="6"> Six</label>};
-        for my $box ( qq{<input type="$kind" name="s" $secret checked>}, qq{<div data-private><p>x<div><label>ZOE <input type="$kind" name="s" value="5" checked></label></div></div>} ) {
-            is_deeply field_of("$box$six_box"), { name => 's', label => undef, type => $type, required => 0, value => undef, withheld => 1, choices => $six }, "a $kind";
-            is_deeply form_of("<div hidden>$box$six_box</div>")->{hidden}, [ { name => 's', withheld => 1 } ], 'also where nobody sees it';
-        }
-        ok !exists field_of(qq{<input type="$kind" name="s" $secret>$six_box})->{withheld}, 'one that is not ticked withholds nothing';
-    }
-    is field_of(qq{<input type="checkbox" name="s" $secret><input type="checkbox" name="s" value="1" checked>})->{type}, 'yes_no', 'an unticked one that is private says nothing';
-    is field_of(qq{<input type="checkbox" name="s" $secret checked><input type="checkbox" name="s" value="1">})->{type}, 'choices', 'a box beside a private one is no yes or no';
-
-    my %lost = (
-        'an input'             => '<input name="a" value="ZOE" data-private>',
-        'one with an id'       => '<input id="q" name="a" value="ZOE" data-private>',
-        'an input further in'  => '<p data-private>x<div><label>ZOE <input name="a" value="ZOE"></label></div></p>',
-        'a hidden one'         => '<div data-private><input type="hidden" name="a" value="ZOE"></div>',
-        'a select'             => '<div data-private><select name="a"><option>ZOE</select></div>',
-        'a private select'     => '<select name="a" data-private><option selected>ZOE</select>',
-        'a textarea'           => '<div data-private><textarea name="a">ZOE</textarea></div>',
-        'a button'             => '<div data-private><button name="a" value="ZOE" aria-label="ZOE">ZOE</button></div>',
-        'a file'               => '<div data-private><input type="file" name="a"></div>',
-        'all radios'           => '<div data-private><input type="radio" name="a" value="5" checked><input type="radio" name="a" value="6"></div>',
-        'an unticked checkbox' => '<div data-private><input type="checkbox" name="a" value="ZOE"></div>',
-        'one nobody sees'      => '<div hidden><b data-private><input name="a" value="ZOE"></b></div>',
-    );
-    for my $what ( sort keys %lost ) {
-        is_deeply form_of("$lost{$what}<input name=\"b\"><button>Save</button>"),
-            { fields => [ { name => 'b', label => undef, type => 'text', required => 0, value => '' } ], hidden => [], withheld => ['a'] }, "$what: the form says that it is gone";
-    }
-    is_deeply page( qq{<div data-private><input name="a" form="f" value="ZOE"></div><form id="f" method="POST" action="$ACTION"></form><input name="b" form="f" data-private>} )->{forms},
-        [ { fields => [], hidden => [], withheld => [ 'a', 'b' ] } ], 'also for one that stands outside its form';
-    is_deeply form_of('<div data-private><input name="b"><input name="a"><input name="b"></div>')->{withheld}, [ 'b', 'a' ], 'each name once, in their order';
-    is_deeply form_of(qq{<div data-private><input name="$_"></div>})->{withheld}, [], "a name that is none is not told, but that one is gone is: $_"
-        for 'Zoe Quill', 'child_0b51c4fa-1fde-e521-2fff-d6fc19c9b111', 'zoe@example.test', 'x' x 65;
-    ok !exists form_of("<div data-private>$_</div>")->{withheld}, "nothing is lost with $_"
-        for 'Zoe', '<input value="1">', '<input name="a" disabled>', '<button type="button" name="a">x</button>', '<select disabled name="a"><option>1</select>';
-    is_deeply [ map { $_->{option} } @{ page( qq{<form method="POST" action="$ACTION"><input type="submit" name="a" value="ZOE" data-private><button>Save</button></form>} x 2 )->{forms} } ],
-        [ 'Save', 'Save (2)' ], 'a private button names no form';
+    is_deeply form_of($rest), {@rest}, 'one without is not';
+    is_deeply page( qq{<div data-private>ZOE</div><form method="POST" action="$ACTION">$rest</form><span data-private></span>} )->{forms}, [ {@rest} ],
+        'nor one that only stands beside it';
+    is_deeply [ map { $_->{withheld} } @{ page( qq{<form method="POST" action="$ACTION">$rest</form><form method="POST" action="$ACTION"><b data-private></b></form>} )->{forms} } ],
+        [ undef, 1 ], 'of two forms the one that holds it';
 };
 
 subtest 'panels and filters are named' => sub {
@@ -350,6 +294,9 @@ subtest 'a value is what a browser would send' => sub {
     my $two = '<input type="radio" name="n" value="1" checked><input type="radio" name="n" value="2" checked';
     is field_of("$two>")->{value}, '2', 'of two ticked radios the last';
     is field_of("$two disabled>")->{value}, undef, 'also when it is disabled, and then none';
+    is_deeply form_of("<input type=\"radio\" checked>$two><input type=\"radio\" checked><input type=\"radio\" name=\"\" value=\"3\" checked>"),
+        { fields => [ { name => 'n', label => undef, type => 'choice', required => 0, value => '2', choices => [ map { { value => $_, label => $_ } } 1, 2 ] } ], hidden => [] },
+        'one without a name is not sent, and unticks no other';
     is_deeply form_of("<div hidden>$two></div>")->{hidden}, [ { name => 'n', value => '2' } ], 'also where nobody sees them';
 
     my $form = form_of( <<~'HTML' );
