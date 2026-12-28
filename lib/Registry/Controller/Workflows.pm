@@ -6,7 +6,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
-    use Registry::FormNote;
     use Registry::Refusal;
     use Registry::Utility::BaseDomain ();
 
@@ -147,9 +146,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # screen showed a location selected above a list that had not been
         # narrowed at all.
         my $params = $self->req->params->to_hash;
-        my $template_data = $self->_page_data( $step, $run, $params );
+        my $template_data = $self->runner->page_data( $step, $run, $params );
         return $self->reply->not_found if delete $template_data->{_not_found};
-        $self->_drive_waiting($template_data);
+        $self->runner->drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
         $self->render(
@@ -297,10 +296,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Get workflow progress data
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
-        my $template_data = $self->_page_data( $step, $run, $params );
+        my $template_data = $self->runner->page_data( $step, $run, $params );
         # A step answers _not_found for a request it has nothing for (an unknown section).
         return $self->reply->not_found if delete $template_data->{_not_found};
-        $self->_drive_waiting($template_data);
+        $self->runner->drive_waiting($template_data);
 
         # If the step returned a _section key, render that section's
         # sub-template instead of the main step template.
@@ -338,34 +337,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->page_for( $self->param('workflow') . '/' . $self->param('step') );
     }
 
-    # The note in the form that was sent, or undef unless it was made for a form of this page in this run.
-    method _note_sent ( $run, $page ) {
-        my $note = Registry::FormNote->open( $self->app->secrets->[0], $self->req->params->to_hash->{_page_note} ) // return undef;
-        my $is_ours = $note->{run} eq $run->id && $note->{page} eq $page->{name} && ( $page->{contract}{forms} // {} )->{ $note->{form} };
-        return $is_ours ? $note : undef;
-    }
-
-    # Adds to $data, the answers sent to $step from its $page, what the form did not show. Some steps take an
-    # answer that was not sent for a blank one, and a page may leave out any field that is not required, so
-    # each of those gets the value it has now. The form's note says what it showed: a field that it did show
-    # and that was not sent was left blank. Without a note nothing is added. Call this before
-    # server_owned, which drops the names that no form may send.
-    method _add_unshown ( $run, $step, $page, $data ) {
-        my $note    = $self->_note_sent( $run, $page ) // return;
-        my $fields  = $page->{contract}{forms}{ $note->{form} }{fields} // {};
-        my %is_told = map { $_ => 1 } $note->{fields}->@*, map {/\A([^\[]+)/} keys %$data;
-        my @unshown = grep { !$is_told{$_} && !( $fields->{$_} // {} )->{required} } keys %$fields or return;
-
-        # A failure here has to end the request, because the step would erase what could not be read.
-        my $now = $self->page_answers( $page, $self->_page_data( $step, $run ) )->{ $note->{form} } // {};
-        for my $field (@unshown) {
-            my $answer = $now->{$field};
-            my @texts  = map {"$_"} grep { defined && length } ref $answer eq 'ARRAY' ? @$answer : $answer;
-            $data->{$field} = @texts > 1 ? \@texts : $texts[0] if @texts;
-        }
-        return;
-    }
-
     # Answers a refused form of $page with the page itself, which holds all that was typed. So nothing that
     # was typed is kept anywhere. $result is what the step gave.
     method _render_refusal ( $run, $step, $page, $result ) {
@@ -378,7 +349,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         my $typed = $self->req->params->to_hash;
-        my $note  = $self->_note_sent( $run, $page );
+        my $note  = $self->runner->note_sent( $run, $page, $typed );
         delete $typed->@{qw( csrf_token _page_note )};
         return $self->_render_asked_step( $run, $step, \@errors, {}, refused => {
             form         => $note && $note->{form},
@@ -412,7 +383,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 my $data  = $self->req->params->to_hash;
                 my $page  = $self->_page_posted_from;
                 my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
-                $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
+                $self->runner->add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
                 $self->runner->server_owned( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
                     if ($page) {
@@ -456,7 +427,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         my $page = $self->_page_posted_from;
-        $self->_add_unshown( $run, $step, $page, $data ) if $page;
+        $self->runner->add_unshown( $run, $step, $page, $data ) if $page;
         return $self->_process_step( $run, $step, $data );
     }
 
@@ -495,17 +466,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         current_user tenant request_started title_html refused
     );
 
-    # The names by which a step's page data directs this controller.
-    my @DIRECTIONS = qw( _not_found _section resume_run_ids status );
-
-    # What $step gives its page, in a hash of its own. A run holds whatever was posted to it, and most steps
-    # give their page all of that, so a direction the run's data has is not taken for the step's.
-    method _page_data ( $step, $run, @params ) {
-        my %data = ( $step->prepare_template_data( $self->dao->db, $run, @params ) // {} )->%*;
-        delete $data{$_} for grep { exists( ( $run->data // {} )->{$_} ) } @DIRECTIONS;
-        return \%data;
-    }
-
     # The entries of $data that may be arguments of render: those that a template can have as variables, and
     # that take the place of nothing. An answer posted under another name is still in data_json.
     method _as_variables ($data) {
@@ -513,51 +473,18 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return map { $_ => $data->{$_} } grep { /\A[a-zA-Z]\w*\z/a && !$IS_NO_DATA{$_} && !exists $stash->{$_} } keys %$data;
     }
 
-    # A page that found runs whose wait is over (a request moot because its booking ended) names them;
-    # each is queued to find that out.
-    method _drive_waiting ($template_data) {
-        for my $id ( @{ $template_data->{resume_run_ids} // [] } ) {
-            my ($waiting) = $self->dao->find( WorkflowRun => { id => $id } );
-            $self->_drive_later( $waiting, 'decision' ) if $waiting;
-        }
-    }
-
-    # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
-    # nobody present, with the attempts the Connect webhook gives it. A queue
-    # that refuses is logged and put before the tenant's admins.
-    method _drive_later ( $run, $what = 'checkout' ) {
-        # The tenant being served: the run is one of its own, whatever its data says.
-        my $slug = $self->tenant // 'registry';
-        try {
-            $self->app->minion->enqueue( continue_workflow_run =>
-                [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
-        }
-        catch ($e) {
-            $self->app->log->error( 'Workflow: could not queue continue_workflow_run for run '
-                  . $run->id . ': ' . ( $e =~ s/\s+\z//r ) );
-            require Registry::DAO::Notification;
-            my $detail = $what eq 'decision'
-                ? 'was waiting on an admin\'s decision, which is made'
-                : 'has Stripe work to finish (such as a refund)';
-            Registry::DAO::Notification->alert_admins( $self->dao->db,
-                "A $what was not carried on: finish it by hand",
-                sprintf( 'Workflow run %s %s but its driver could not be queued. Continue it by hand.', $run->id, $detail ),
-                { workflow_run_id => $run->id } );
-        }
-    }
-
     method _render_step_result ( $run, $step, $result ) {
         my $dao = $self->dao;
 
         # A step that could not finish its Stripe work (a refund that failed)
         # asks to be retried; nobody may come back, so the run's driver does.
-        $self->_drive_later($run) if $result->{retry};
+        $self->runner->drive_later($run) if $result->{retry};
 
         # A step that settled what another run was waiting on (an admin's decision)
         # names it; its driver queues now that the step has committed.
         if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
             my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
-            $self->_drive_later( $waiting, 'decision' ) if $waiting;
+            $self->runner->drive_later( $waiting, 'decision' ) if $waiting;
         }
 
         # Check for validation errors from workflow steps.
@@ -572,7 +499,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 # HTMX: re-render current step (a fragment) with errors
                 my $workflow_slug = $self->param('workflow');
                 my $step_slug    = $self->param('step');
-                my $template_data = $self->_page_data( $step, $run );
+                my $template_data = $self->runner->page_data( $step, $run );
                 return $self->render(
                     template    => $workflow_slug . '/' . $step_slug,
                     errors_json => Mojo::JSON::encode_json($validation_errors),
@@ -602,7 +529,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the step result reaches the template (redirect loses POST context).
         if ($result->{stay}) {
             my $template_data = {
-                %{ $self->_page_data( $step, $run ) },
+                %{ $self->runner->page_data( $step, $run ) },
                 %{ $result->{template_data} || {} },
             };
             my $workflow_slug = $self->param('workflow');
@@ -643,11 +570,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             # Queued only then, so a driver never races work that succeeds.
             if ( $passed isa Mojo::Promise ) {
                 $passed->then(
-                    sub ($settled) { $self->_drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
-                    sub (@)        { $self->_drive_later($run) },
+                    sub ($settled) { $self->runner->drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
+                    sub (@)        { $self->runner->drive_later($run) },
                 );
             }
-            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->_drive_later($run) }
+            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->runner->drive_later($run) }
             last if ref $passed ne 'HASH' || $passed->{errors} || $passed->{stay} || $passed->{redirect};
         }
 
@@ -667,7 +594,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 # HTMX: render next step (a fragment), push URL
                 $self->htmx->res->push_url($next_url);
                 my $workflow_slug = $self->param('workflow');
-                my $template_data = $self->_page_data( $next, $run );
+                my $template_data = $self->runner->page_data( $next, $run );
                 my $workflow_progress = $self->_get_workflow_progress($run, $next);
                 return $self->render(
                     template          => $workflow_slug . '/' . $next->slug,

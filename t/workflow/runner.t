@@ -8,14 +8,21 @@ use utf8;
 use warnings;
 use lib qw(lib t/lib);
 
+use Mojo::Transaction::HTTP;
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( import_all_workflows join_tenant );
 use Test::Registry::Mojo;
+use Registry::Controller::Workflows;
 use Registry::DAO;
+use Registry::DAO::ApiKey;
+use Registry::DAO::Location;
+use Registry::DAO::OAuthToken;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowSteps::AccountCheck;
+use Registry::FormNote;
 use Registry::WorkflowRunner;
 
 my $test_db = Test::Registry::DB->new;
@@ -110,6 +117,103 @@ subtest 'names that only the server sets are dropped' => sub {
     is_deeply stored($run), { cart_lines => ['its own'], user => $ada, __tenant_slug => 'registry' }, 'a run gets the person and the tenant at once, and no more';
     runner_of()->server_owned( $sent->(), $run );
     is_deeply stored($run)->{user}, $ada, 'a visitor does not take the person out of it';
+};
+
+# A place whose unit and country the shipped page does not show, a run that edits it, and that page.
+my $PAGE    = $app->build_controller->page_for('location-management/location-details');
+my $DETAILS = $LOCATIONS->get_step( $db, { slug => 'location-details' } );
+my %ADDRESS = ( street_address => '1 Quay', unit => '4B', city => 'Tampa', state => 'FL', postal_code => '33601', country => 'US' );
+my @SHOWN   = qw( name time_zone street_address city state postal_code capacity );
+my $places  = 0;
+my sub editing_run () {
+    my $place = Registry::DAO::Location->create( $db, { name => 'Pier ' . ++$places, capacity => 12, time_zone => 'America/Chicago', address_info => {%ADDRESS} } );
+    return run_with( { editing_location_id => $place->id } );
+}
+
+# The note of a form of that page in $run, and the answers sent with it.
+my sub note_of ( $run, %other ) {
+    return Registry::FormNote->seal( $app->secrets->[0], { run => $run->id, page => $PAGE->{name}, form => 'location', fields => \@SHOWN, version => 1, %other } );
+}
+my sub answers_with ( $note, %answer ) {
+    return { name => 'Pier', time_zone => 'America/Chicago', city => 'Orlando', ( defined $note ? ( _page_note => $note ) : () ), %answer };
+}
+
+# What add_unshown adds to these answers.
+my sub added ( $run, $sent, $page = $PAGE ) {
+    my $data = {%$sent};
+    runner_of($ada)->add_unshown( $run, $DETAILS, $page, $data );
+    is_deeply { %$data{ keys %$sent } }, $sent, 'what was sent stays as it was';
+    return { map { $_ => $data->{$_} } grep { !exists $sent->{$_} } keys %$data };
+}
+
+subtest 'what the page did not show is kept' => sub {
+    my $run  = editing_run();
+    my $sent = answers_with( note_of($run) );
+    is_deeply added( $run, $sent ), { unit => '4B', country => 'US' }, 'what is stored is added, and a field that was shown and not sent stays blank';
+    is_deeply added( $run, { %$sent, unit => '' } ), { country => 'US' }, 'an answer that was sent counts, also a blank one';
+    is_deeply added( $run, answers_with( note_of( $run, fields => [ @SHOWN, 'unit' ] ) ) ), { country => 'US' }, 'a field that the note says was shown is left blank';
+
+    my $of_few = { _page_note => note_of( $run, fields => ['city'] ) };
+    is_deeply added( $run, $of_few ), { %ADDRESS{qw( street_address unit state postal_code country )}, capacity => 12 }, 'one that is required is not filled in: the step asks for it';
+
+    my $runner = runner_of($ada);
+    $runner->add_unshown( $run, $DETAILS, $PAGE, $sent );
+    $run->process( $db, $DETAILS, $runner->server_owned( $sent, $run ) );
+    is_deeply stored($run)->{location_pending}{address_info}, { city => 'Orlando', unit => '4B', country => 'US' }, 'the step keeps both';
+    ok !exists stored($run)->{_page_note}, 'and the note is not stored';
+};
+
+subtest 'a note of another run counts for nothing' => sub {
+    my ( $run, $other ) = ( editing_run(), editing_run() );
+    my $note = note_of($run);
+    my %page = ( %$PAGE, name => 'location-management/select-contact' );
+    my %bad  = (
+        'no note'                  => undef,
+        'the note of another run'  => note_of($other),
+        'the note of another page' => note_of( $run, page => $page{name} ),
+        'one of a form it has not' => note_of( $run, form => 'contact' ),
+        'one signed by another'    => Registry::FormNote->seal( 'not the secret', { run => $run->id, page => $PAGE->{name}, form => 'location', fields => [], version => 1 } ),
+        'a changed one'            => $note =~ s/\A(.)/$1 eq 'e' ? 'f' : 'e'/er,
+        'two at once'              => [ $note, $note ],
+    );
+    for my $what ( sort keys %bad ) {
+        my $sent = answers_with( $bad{$what} );
+        is_deeply added( $run, $sent ), {}, "$what: nothing is added";
+        is runner_of($ada)->note_sent( $run, $PAGE, $sent ), undef, "$what: and it is no note";
+    }
+    is_deeply added( $run, answers_with($note), \%page ), {}, 'nor when another page is asked about';
+    is_deeply runner_of($ada)->note_sent( $run, $PAGE, answers_with($note) )->{fields}, \@SHOWN, 'its own is one';
+};
+
+subtest 'no token gets into a run' => sub {
+    my ($api_key) = Registry::DAO::ApiKey->generate( $db, { user_id => $ada->{id}, name => 'runner' } );
+    my $token = Registry::DAO::OAuthToken->new( ( map { $_ => "THE $_" } qw( id token_hash kind grant_id client_id tenant_id resource expires_at created_at ) ),
+        user_id => $ada->{id}, scopes => ['registry:read'] );
+
+    # A run as a controller starts it and goes on with it.
+    my $tx         = Mojo::Transaction::HTTP->new;
+    my $controller = Registry::Controller::Workflows->new( app => $app, tx => $tx );
+    $controller->stash( current_user => { %$ada, oauth_token => $token, api_key => $api_key } );
+    $controller->req->method('POST');
+    my $run    = $controller->new_run( workflow_named('user-creation') );
+    my $runner = $controller->runner;
+    $run->process( $db, 'landing', $runner->server_owned( { sent => 'x' }, $run ) );
+
+    my $at_account = run_with();
+    $runner->record_signed_in_user( $at_account, Registry::DAO::WorkflowSteps::AccountCheck->new( id => $run->id, slug => 'account', workflow_id => $run->workflow_id, description => 'Account', class => 'Registry::DAO::WorkflowSteps::AccountCheck' ) );
+
+    is_deeply stored($run)->{user}, $ada, 'the run has the person';
+    is_deeply stored($at_account), { user_id => $ada->{id}, user_name => $ada->{name}, user_email => $ada->{email} }, 'the account step of another has who they are';
+    unlike $db->query( 'SELECT data::text FROM workflow_runs WHERE id = ?', $_->id )->array->[0], qr/oauth|api_?key|token|THE /i, 'and it holds neither a token nor the name of its class'
+        for $run, $at_account;
+    is ref $controller->stash('current_user')->{oauth_token}, 'Registry::DAO::OAuthToken', 'the request still has it';
+
+    is $controller->runner, $runner, 'a request has one runner';
+    my $other = $controller->runner( user => undef );
+    isnt $other, $runner, 'one that is asked for with more is its own';
+    is_deeply $other->server_owned( {} ), { __tenant_slug => 'registry' }, 'and takes what it is given';
+    is $controller->runner, $runner, 'and is not kept';
+    ok !eval { $controller->runner( usr => undef ); 1 }, 'a name that it does not know is refused';
 };
 
 done_testing;

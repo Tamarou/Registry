@@ -4,7 +4,9 @@ use 5.42.0;
 use utf8;
 use Object::Pad;
 
-class Registry::WorkflowRunner {
+class Registry::WorkflowRunner :strict(params) {
+    use Registry::FormNote;
+
     field $app            :param;                 # its log and its minion
     field $dao            :param;                 # the tenant's; held, because a handle dies with its DAO
     field $tenant         :param;                 # its slug
@@ -159,5 +161,77 @@ class Registry::WorkflowRunner {
         $run->update_data( $dao->db, { user_id => $user->{id},
             user_name => $user->{name} || '', user_email => $user->{email} || '' } );
         return $run;
+    }
+
+    # The names by which a step's page data directs the caller.
+    my @DIRECTIONS = qw( _not_found _section resume_run_ids status );
+
+    # What $step gives its page, in a hash of its own. A run holds whatever was posted to it, and most steps
+    # give their page all of that, so a direction the run's data has is not taken for the step's.
+    method page_data ( $step, $run, @params ) {
+        my %data = ( $step->prepare_template_data( $dao->db, $run, @params ) // {} )->%*;
+        delete $data{$_} for grep { exists( ( $run->data // {} )->{$_} ) } @DIRECTIONS;
+        return \%data;
+    }
+
+    # The note in the form that was sent, whose fields are $sent, or undef unless it was made for a form of this page in this run.
+    method note_sent ( $run, $page, $sent ) {
+        my $note = Registry::FormNote->open( $app->secrets->[0], $sent->{_page_note} ) // return undef;
+        my $is_ours = $note->{run} eq $run->id && $note->{page} eq $page->{name} && ( $page->{contract}{forms} // {} )->{ $note->{form} };
+        return $is_ours ? $note : undef;
+    }
+
+    # Adds to $data, the answers sent to $step from its $page, what the form did not show. Some steps take an
+    # answer that was not sent for a blank one, and a page may leave out any field that is not required, so
+    # each of those gets the value it has now. The form's note says what it showed: a field that it did show
+    # and that was not sent was left blank. Without a note nothing is added. Call this before
+    # server_owned, which drops the names that no form may send.
+    method add_unshown ( $run, $step, $page, $data ) {
+        my $note    = $self->note_sent( $run, $page, $data ) // return;
+        my $fields  = $page->{contract}{forms}{ $note->{form} }{fields} // {};
+        my %is_told = map { $_ => 1 } $note->{fields}->@*, map {/\A([^\[]+)/} keys %$data;
+        my @unshown = grep { !$is_told{$_} && !( $fields->{$_} // {} )->{required} } keys %$fields or return;
+
+        # A failure here has to end the request, because the step would erase what could not be read.
+        my $now = $app->page_answers( $page, $self->page_data( $step, $run ) )->{ $note->{form} } // {};
+        for my $field (@unshown) {
+            my $answer = $now->{$field};
+            my @texts  = map {"$_"} grep { defined && length } ref $answer eq 'ARRAY' ? @$answer : $answer;
+            $data->{$field} = @texts > 1 ? \@texts : $texts[0] if @texts;
+        }
+        return;
+    }
+
+    # A page that found runs whose wait is over (a request moot because its booking ended) names them;
+    # each is queued to find that out.
+    method drive_waiting ($page_data) {
+        for my $id ( @{ $page_data->{resume_run_ids} // [] } ) {
+            my ($waiting) = $dao->find( WorkflowRun => { id => $id } );
+            $self->drive_later( $waiting, 'decision' ) if $waiting;
+        }
+    }
+
+    # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
+    # nobody present, with the attempts the Connect webhook gives it. A queue
+    # that refuses is logged and put before the tenant's admins.
+    method drive_later ( $run, $what = 'checkout' ) {
+        # The tenant being served: the run is one of its own, whatever its data says.
+        my $slug = $tenant // 'registry';
+        try {
+            $app->minion->enqueue( continue_workflow_run =>
+                [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
+        }
+        catch ($e) {
+            $app->log->error( 'Workflow: could not queue continue_workflow_run for run '
+                  . $run->id . ': ' . ( $e =~ s/\s+\z//r ) );
+            require Registry::DAO::Notification;
+            my $detail = $what eq 'decision'
+                ? 'was waiting on an admin\'s decision, which is made'
+                : 'has Stripe work to finish (such as a refund)';
+            Registry::DAO::Notification->alert_admins( $dao->db,
+                "A $what was not carried on: finish it by hand",
+                sprintf( 'Workflow run %s %s but its driver could not be queued. Continue it by hand.', $run->id, $detail ),
+                { workflow_run_id => $run->id } );
+        }
     }
 }
