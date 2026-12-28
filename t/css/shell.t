@@ -10,7 +10,7 @@ my $theme_css = $root->child('public/css/theme.css')->slurp('UTF-8');
 
 my @SHELL_CLASSES = qw(
     shell shell-skip shell-bar shell-brand shell-menu-button shell-nav shell-sheet shell-sheet-close
-    shell-group shell-link shell-main shell-footer
+    shell-group shell-link shell-offer shell-main shell-footer
 );
 
 my %LAYERS = map { $_ => 1 } ( 768, 1280 );

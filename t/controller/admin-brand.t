@@ -229,7 +229,7 @@ subtest 'admin of another tenant cannot save' => sub {
     $t->get_ok( '/admin/brand' => \%HB );
     ok $t->tx->res->code == 403 || $t->tx->res->code == 302, 'GET on B: 403 or sign-in';
     # The 403 page carries B's public brand in its bar, as any page on B's host does; not B's form.
-    $t->element_exists_not( 'form, input[name="display_name"]', "B's brand form is not shown" );
+    $t->element_exists_not( 'main form, input[name="display_name"]', "B's brand form is not shown" );
     $t->post_ok( '/admin/brand' => \%HB => form => { display_name => 'From A', accent_color => '#000000' } );
     ok $t->tx->res->code == 403 || $t->tx->res->code == 302, 'POST on B: 403 or sign-in';
     is_deeply row_of( $B->{tenant} ), $before, "B's row is unchanged";

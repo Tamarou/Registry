@@ -19,8 +19,18 @@
             body: JSON.stringify(body || {})
         });
         var json = await res.json().catch(function () { return {}; });
-        if (!res.ok) throw new Error(json.error || 'The server refused the request.');
+        if (!res.ok) throw Object.assign(new Error(json.error), { status: res.status });
         return json;
+    }
+
+    // What to tell the person. Never the browser's own words, which speak of user agents and
+    // platforms. Of the server's, only a 403's: why this account may not sign in.
+    function sentenceFor(error, notUsed, failed) {
+        if (error.name === 'NotAllowedError') return notUsed;
+        if (error.status === 401) return 'Your sign-in has ended. Sign in again, then add a passkey.';
+        if (error.status === 403 && error.message) return error.message;
+        if (error.status === 429) return 'That was too many tries. Wait a minute, then try again.';
+        return failed;
     }
 
     function setUpSignIn(loginBtn) {
@@ -45,21 +55,25 @@
                 });
                 window.location.assign(done.redirect_to || '/');
             } catch (e) {
-                msgEl.textContent = 'Could not sign in with a passkey: ' + e.message;
+                msgEl.textContent = sentenceFor(e,
+                    'No passkey was used. If this device has none for this site, sign in by email, then add one.',
+                    'Signing in with a passkey did not work. Try again, or sign in by email.');
             }
         });
     }
 
     function setUpRegistration(registerBtn) {
-        var statusEl = document.getElementById('passkey-status');
         var msgEl = document.getElementById('passkey-message');
+        // During a deploy the page can still be the one of the release before: its message is hidden, and it has no way on.
+        var statusEl = document.getElementById('passkey-status');
+        if (statusEl) statusEl.style.display = 'block';
+        var goOnEl = document.getElementById('passkey-go-on');
         if (!window.PublicKeyCredential) {
             registerBtn.disabled = true;
-            statusEl.style.display = 'block';
             msgEl.textContent = 'This browser does not support passkeys.';
         }
         registerBtn.addEventListener('click', async function () {
-            statusEl.style.display = 'block';
+            msgEl.textContent = '';
             try {
                 var options = await postJson('/auth/webauthn/register/begin');
                 options.challenge = b64urlToBuf(options.challenge);
@@ -73,9 +87,14 @@
                         attestationObject: bufToB64url(cred.response.attestationObject)
                     }
                 });
-                msgEl.textContent = 'Passkey registered.';
+                msgEl.textContent = 'Passkey added. You can now sign in with it on this device.';
+                if (goOnEl) goOnEl.hidden = false;
+                // Back to the page that offered this must not offer it again (passkey-offer.js).
+                try { sessionStorage.setItem('can-use-face-id', '0'); } catch (closed) { /* nothing is remembered */ }
             } catch (e) {
-                msgEl.textContent = 'Could not register a passkey: ' + e.message;
+                msgEl.textContent = sentenceFor(e,
+                    'No passkey was added. Try again when you are ready.',
+                    'The passkey was not added, because something went wrong. Try again later.');
             }
         });
     }

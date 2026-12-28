@@ -1,9 +1,10 @@
 # Magic Link Verification Flow
 
-> **Changed 2026-12-27.** Opening the link no longer verifies it: that let in
-> whoever had asked for it. The asking page shows a 4-digit code, and
-> `POST /auth/magic/:token/approve` takes it. See `docs/specs/auth-system.md`,
-> "Verification Flow", for what is true now.
+> **Replaced 2026-12-27.** Opening the link no longer verifies it: that let in
+> whoever had asked for it. No page polls any more, either. The mail holds a
+> 6-digit code, and typing it on the page that asked signs that browser in
+> (`POST /auth/magic/code`). See `docs/specs/auth-system.md`, "Verification Flow"
+> and "The Code in the Mail", for what is true now.
 
 ## Overview
 

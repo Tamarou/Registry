@@ -1,19 +1,20 @@
 %# ABOUTME: Passkey registration page; passkeys.js creates the credential and says how it went.
 %# ABOUTME: Requires an authenticated session to register a new passkey.
 % layout 'app';
-% title 'Register a Passkey';
+% title 'Add a Passkey';
 
 <h1><%= title %></h1>
 
 <div class="card">
-    <p>Passkeys let you sign in securely without a password, using your
-       device's built-in authentication (fingerprint, face, PIN).</p>
+    <p>A passkey lets you sign in with Face ID, a fingerprint or the code of your device, without an email.</p>
 
-    <button id="register-passkey-btn" class="btn btn-primary">Register Passkey</button>
+    <button id="register-passkey-btn" type="button" class="btn btn-primary">Add a passkey</button>
 
-    <div id="passkey-status" style="display:none;">
-        <p id="passkey-message"></p>
+    %# #passkey-status is for the script of the release before, which can still be served during a deploy.
+    <div id="passkey-status">
+        <p id="passkey-message" role="status"></p>
     </div>
+    <p id="passkey-go-on" hidden><a class="btn btn-secondary" href="<%= home_url %>">Go on</a></p>
 </div>
 
 <script src="<%= static_url %>/js/pages/passkeys.js"></script>
