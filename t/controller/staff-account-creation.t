@@ -158,7 +158,7 @@ subtest 'a staff member cannot create an administrator' => sub {
 # The gate above trusts $run->data->{user}. This proves a client cannot supply
 # it: posting a caller identity that claims admin does not get you an admin.
 #
-# What protects it is that _apply_server_owned_data OVERWRITES user and user_id
+# What protects it is that WorkflowRunner->server_owned OVERWRITES user and user_id
 # from the session on every request (and deletes them when nobody is signed
 # in), so a posted value is discarded whether or not the strip catches it.
 # I first wrote this comment claiming it pinned the strip regex as well; it

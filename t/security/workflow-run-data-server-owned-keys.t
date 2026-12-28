@@ -184,7 +184,7 @@ subtest 'a posted seller slug on a later step does not change the stored seller'
 subtest 'a bracketed variant cannot smuggle a structure into a server-owned key' => sub {
     my $run = run_on_second_step();
 
-    # _apply_server_owned_data vets the FLAT param hash and touches only the
+    # WorkflowRunner->server_owned vets the FLAT param hash and touches only the
     # exact keys. expand_form_params runs afterwards, inside WorkflowStep, and
     # its bracket branch does `$ref->{$p} = {} unless ref $ref->{$p} eq 'HASH'`
     # -- destroying whatever scalar the server just put there and replacing it

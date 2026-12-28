@@ -3,7 +3,6 @@ use utf8;
 use Object::Pad;
 
 class Registry::Controller::Workflows :isa(Registry::Controller) {
-    use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
     use Registry::Refusal;
@@ -32,41 +31,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->session->{workflow_runs} = \@runs;
     }
 
-    # Who this request's run is for the meter and can_run: the app's started_by, from the session alone.
-    method _started_by () { $self->started_by }
-
-    # The signed-in person whose own right may admit the run; not the user_id column, which is a key into
-    # this schema's users (see WorkflowRun->create).
-    method _runner_user_id () {
-        my $user = $self->stash('current_user');
-        return ref $user ? $user->{id} : undef;
-    }
-
-    # Who the record of processed steps (Registry::DAO::WorkflowRunStep) says did it: a visitor is nobody.
-    method _by () { return { person => $self->_runner_user_id } }
-
     method new_run ( $workflow, $config //= {} ) {
-        my $dao = $self->dao;
-        confess "Missing workflow parameter" unless $workflow;
-        
-        my $first_step = $workflow->first_step($dao->db)
-          or confess "Workflow ${\ $workflow->slug} has no first step";
+        my $run = $self->runner->create_run( $workflow, $config );
 
-        my $run = $workflow->new_run( $dao->db, { %$config, system => undef, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
-        # Bound before its first step runs: a signed-in starter by the `user`
-        # written below, anyone else by this session.
+        # Bound before its first step runs: a signed-in starter by the `user` that begin
+        # writes, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
-
-        # Only a form is checked for its token. A GET may be a link that anyone sent, so its first step is
-        # given nothing of the address but the names it says a link may carry. Nor is a step that is a page and
-        # nothing more given a form here, where the promise it may answer with is dropped (?_method=GET, a callcc).
-        my $sent      = $self->req->params->to_hash;
-        my $page_only = $first_step->can('page_only') && $first_step->page_only;
-        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
-            if $page_only || uc( $self->req->method ) ne 'POST';
-
-        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
-        $run->process( $dao->db, $first_step, $self->runner->server_owned( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
+        $self->runner->begin( $run, { sent => $self->req->params->to_hash, is_form => uc( $self->req->method ) eq 'POST' } );
         return $run;
     }
 
@@ -269,7 +240,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         if ( $step && $step->can('handle_payment_callback')
              && ( my $intent = $self->param('payment_intent') ) ) {
             return $self->_process_step( $run, $step,
-                { payment_intent_id => $intent } );
+                { payment_intent_id => $intent }, { page => undef, is_return => 1 } );
         }
 
         $run = $self->runner->record_signed_in_user( $run, $step );
@@ -341,24 +312,18 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     }
 
     # Answers a refused form of $page with the page itself, which holds all that was typed. So nothing that
-    # was typed is kept anywhere. $result is what the step gave.
-    method _render_refusal ( $run, $step, $page, $result ) {
-        my %field_errors = ( $result->{field_errors} // {} )->%*;
-        my @errors;
-        for my $error ( ( $result->{_validation_errors} || $result->{errors} )->@* ) {
-            my $of_base = ref $error eq 'HASH';
-            push @errors, $of_base ? $error->{message} : $error;
-            $field_errors{ $error->{field} } //= $error->{message} if $of_base;
-        }
-
-        my $typed = $self->req->params->to_hash;
-        my $note  = $self->runner->note_sent( $run, $page, $typed );
+    # was typed is kept anywhere. $result is the Registry::WorkflowRunner::Result.
+    method _render_refusal ( $step, $page, $result ) {
+        my $run    = $result->run;
+        my @errors = $result->errors;
+        my $typed  = $self->req->params->to_hash;
+        my $note   = $self->runner->note_sent( $run, $page, $typed );
         delete $typed->@{qw( csrf_token _page_note )};
         return $self->_render_asked_step( $run, $step, \@errors, {}, refused => {
             form         => $note && $note->{form},
             shown        => $note && $note->{fields},
             errors       => \@errors,
-            field_errors => \%field_errors,
+            field_errors => $result->field_errors,
             typed        => $typed,
         } );
     }
@@ -371,69 +336,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # An admin's save in the page editor ends here when another admin signed in meanwhile.
         my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
-        # if we're done, stop now. An earlier form of a run whose last page says what was done, such as a
-        # booking that was made while its person waited, still leads there.
-        my $posted = $self->param('step');
-        my $last   = $run->completed( $dao->db ) && $run->latest_step( $dao->db );
-        return $self->_go_home if $last && ( $posted eq $last->slug || !$last->only_tells( $dao->db ) );
-
-        # we're not done so process the next step
-        my ($step) = $last || $run->next_step( $dao->db );
-        die "No step found" unless $step;
-
-        # A step behind the run: an edit when the run's step offers one there, else a
-        # replay (back button, double submit), which changes nothing. Both go to where the run is.
-        if ( $posted ne $step->slug ) {
-            my $show  = $step->slug;
-            my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
-
-            # Another choice from the list that this run began with.
-            return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
-
-            # A record from a list that is saved, and its form sent again, as from a page the Back button
-            # showed. The last page would say that this was saved.
-            return $self->render( template => 'saved-before', last_step => $step->slug )
-                if ( $last || $run->rests( $dao->db ) ) && $self->workflow->first_step( $dao->db )->is_list;
-
-            if ( $step->can('revises') ) {
-                my $data = $self->req->params->to_hash;
-                my $page = $asked && $self->_page_posted_from;
-                $self->runner->add_unshown( $run, $asked, $page, $data ) if $page && grep { $_ eq $posted } $step->revises($run);
-                $self->runner->server_owned( $data, $run );
-                if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
-                    if ($page) {
-
-                        # Read again, because what the step wrote before it refused was undone.
-                        return $self->_render_refusal( $self->run, $asked, $page, $refused );
-                    }
-                    return $self->_render_asked_step( $self->run, $asked, $refused->{errors}, {}, typed => $refused->{typed} ) if $refused->{typed};
-                    $self->flash( validation_errors => $refused->{_validation_errors} || $refused->{errors} );
-                    $show = $posted;
-                }
-            }
-            return $self->redirect_to( $self->url_for(
-                'workflow_step', workflow => $self->param('workflow'), run => $run->id, step => $show ) );
-        }
-
-        my $data = $self->req->params->to_hash;
-        my $page = $self->_page_posted_from;
-        $self->runner->add_unshown( $run, $step, $page, $data ) if $page;
-        return $self->_process_step( $run, $step, $data );
+        my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $self->param('step') } );
+        return $self->_process_step( $run, $asked, $self->req->params->to_hash, { page => $asked && $self->_page_posted_from } );
     }
 
-    # Run a step and render whatever it hands back. Shared by the POST path and
-    # by the Stripe return leg, which arrives as a GET.
-    method _process_step ( $run, $step, $data ) {
-        $self->runner->server_owned( $data, $run );
+    # Run a step and render whatever came of it. Shared by the POST path and
+    # by the Stripe return leg, which arrives as a GET. %$opt is that of WorkflowRunner->submit.
+    method _process_step ( $run, $step, $data, $opt ) {
+        my $result = $self->runner->submit( $run, $step, $data, $opt );
 
-        # A step may limit how often all people of a tenant press what this form asks for. Whether they must wait, only the server says.
-        if ( my $most = $step->can('most_in_a_minute') && $step->most_in_a_minute($data) ) {
-            $data->{_must_wait} = 1 if $self->rate_limiter->seconds_to_wait( join( ':', 'step', $self->tenant, $step->slug ), $most );
-        }
-
-        my $result = $run->process( $self->dao->db, $step, $data, $self->_by );
-
-        # Steps that talk to Stripe hand back a promise rather than a hashref;
+        # Steps that talk to Stripe hand back a promise;
         # the response can only be rendered once it settles. render_later keeps
         # Mojolicious from closing the transaction in the meantime.
         if ( $result isa Mojo::Promise ) {
@@ -441,16 +353,51 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             # what comes of the promise dies of that.
             my $tx = $self->render_later->tx;
             return $result->then(
-                sub ($resolved) { $self->_render_step_result( $run, $step, $resolved ) },
+                sub ($settled) { $self->_render_step_result( $step, $settled ) },
                 sub ($error) {
                     $self->app->log->error("Workflow step failed: $error");
-                    $self->render( text => 'Workflow error', status => 500 );
+                    $self->reply->exception($error);
                 },
             )->finally( sub { undef $tx } );
         }
 
-        return $self->_render_step_result( $run, $step, $result );
+        return $self->_render_step_result( $step, $result );
     }
+
+    # The answer to a form that no step was given, because the run does not wait for it ($result->not_taken).
+    method _render_not_taken ( $asked, $result ) {
+        my ( $run, $why ) = ( $result->run, $result->not_taken );
+        return $self->_go_home if $why eq 'over';
+
+        # Another choice from the list that this run began with.
+        return $self->start_workflow( continuation_id => $run->continuation_id ) if $why eq 'another_choice';
+
+        # A record from a list that is saved, and its form sent again, as from a page the Back button
+        # showed. The last page would say that this was saved.
+        my $at = $result->step // $run->latest_step( $self->dao->db );
+        return $self->render( template => 'saved-before', last_step => $at->slug ) if $why eq 'saved_before';
+
+        # A step behind the run: an edit when the run's step offers one there, else a
+        # replay (back button, double submit), which changes nothing. Both go to where the run is.
+        my $show = $at->slug;
+        if ($asked) {
+            my $page    = $self->_page_posted_from;
+            my $revised = $self->runner->revise( $run, $at, $asked->slug, $self->req->params->to_hash, { page => $page } );
+            if ( my $errors = _refusal($revised) ) {
+                return $self->_render_refusal( $asked, $page, $revised ) if $page;
+                my $typed = $revised->given->{typed};
+                return $self->_render_asked_step( $revised->run, $asked, $errors, {}, typed => $typed ) if $typed;
+                $self->flash( validation_errors => $errors );
+                $show = $asked->slug;
+            }
+        }
+        return $self->redirect_to( $self->url_for(
+            'workflow_step', workflow => $self->param('workflow'), run => $run->id, step => $show ) );
+    }
+
+    # The errors with which the step sent its form back, as it gave them. One that shows them on a page
+    # of its own (template_data) did not.
+    sub _refusal ($result) { return $result->given->{_validation_errors} || $result->given->{errors} }
 
     # Names that say what is rendered and how, or that this controller gives a page itself. Mojolicious runs
     # an argument named inline as Perl, and self and c are the controller in every template. The last line is
@@ -468,28 +415,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return map { $_ => $data->{$_} } grep { /\A[a-zA-Z]\w*\z/a && !$IS_NO_DATA{$_} && !exists $stash->{$_} } keys %$data;
     }
 
-    method _render_step_result ( $run, $step, $result ) {
-        my $dao = $self->dao;
+    method _render_step_result ( $step, $result ) {
+        return $self->_render_not_taken( $step, $result ) if $result->not_taken;
+        my $run   = $result->run;
+        my $given = $result->given;
 
-        # A step that could not finish its Stripe work (a refund that failed)
-        # asks to be retried; nobody may come back, so the run's driver does.
-        $self->runner->drive_later($run) if $result->{retry};
-
-        # A step that settled what another run was waiting on (an admin's decision)
-        # names it; its driver queues now that the step has committed.
-        if ( $step->can('parked_run') && ( my $parked = $step->parked_run($result) ) ) {
-            my ($waiting) = $dao->find( WorkflowRun => { id => $parked } );
-            $self->runner->drive_later( $waiting, 'decision' ) if $waiting;
-        }
-
-        # Check for validation errors from workflow steps.
-        # Steps may use either '_validation_errors' or 'errors' key.
-        my $validation_errors = $result->{_validation_errors} || $result->{errors};
-        if ($validation_errors) {
+        if ( my $validation_errors = _refusal($result) ) {
             if ( my $page = $self->_page_posted_from ) {
-                return $self->_render_refusal( $run, $step, $page, $result );
+                return $self->_render_refusal( $step, $page, $result );
             }
-            return $self->_render_asked_step( $run, $step, $validation_errors, {}, typed => $result->{typed} ) if $result->{typed};
+            return $self->_render_asked_step( $run, $step, $validation_errors, {}, typed => $given->{typed} ) if $given->{typed};
 
             if ($self->is_htmx_request) {
                 # HTMX: re-render current step (a fragment) with errors
@@ -516,25 +451,23 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Step requested an external redirect (e.g. to /auth/magic-link-sent
         # after account creation). The workflow pointer stays on the current
         # step so the user can resume after authenticating.
-        if ($result->{redirect}) {
-            return $self->redirect_to($result->{redirect});
+        if ($given->{redirect}) {
+            return $self->redirect_to($given->{redirect});
         }
 
         # Check for stay -- step wants to remain on the current page.
         # Render directly instead of redirecting so template_data from
         # the step result reaches the template (redirect loses POST context).
-        if ($result->{stay}) {
+        if ($given->{stay}) {
             my $template_data = {
                 %{ $self->runner->page_data( $step, $run ) },
-                %{ $result->{template_data} || {} },
+                %{ $given->{template_data} || {} },
             };
             my $workflow_slug = $self->param('workflow');
             my $step_slug = $self->param('step');
 
             my $data_json = Mojo::JSON::encode_json($run->data || {});
-            my $errors_json = Mojo::JSON::encode_json(
-                $result->{errors} || $self->flash('validation_errors') || []
-            );
+            my $errors_json = Mojo::JSON::encode_json( $self->flash('validation_errors') || [] );
             my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
             return $self->render(
@@ -554,36 +487,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             );
         }
 
-        # A step with nothing to ask this run (a change's pay step on a zero
-        # fee) is processed rather than shown; one that refuses is shown.
-        while ( !$run->completed( $dao->db ) ) {
-            my $next = $run->next_step( $dao->db );
-            last unless $next && $next->can('nothing_to_ask') && $next->nothing_to_ask( $dao->db, $run );
-            my $passed = $run->process( $dao->db, $next, {}, $self->_by );
-            # Not waited on here: Stripe work in flight (a promise, such as a
-            # refund) that fails, or a step asking to be retried, is finished
-            # by the run's driver, which re-enters the step; its work is keyed.
-            # Queued only then, so a driver never races work that succeeds.
-            if ( $passed isa Mojo::Promise ) {
-                $passed->then(
-                    sub ($settled) { $self->runner->drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
-                    sub (@)        { $self->runner->drive_later($run) },
-                );
-            }
-            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->runner->drive_later($run) }
-            last if ref $passed ne 'HASH' || $passed->{errors} || $passed->{stay} || $passed->{redirect};
-        }
-
         # if we're still not done, redirect to the next step
-        if ( !$run->completed( $dao->db ) ) {
-            my ($next) = $run->next_step( $dao->db );
-
-            unless ($next) {
-                $self->app->log->error("Workflow run " . $run->id
-                    . " is not completed but has no next step");
-                return $self->render(text => 'Workflow error', status => 500);
-            }
-
+        if ( my $next = $result->step ) {
             my $next_url = $self->url_for( step => $next->slug );
 
             if ($self->is_htmx_request) {
@@ -613,20 +518,19 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         # if this is a continuation, redirect to the continuation
-        if ( $run->has_continuation ) {
-            my ($parent_run)  = $run->continuation( $dao->db );
-            my ($workflow)    = $parent_run->workflow( $dao->db );
-            # Use next_step if parent has one, otherwise re-render latest step
-            # (handles single-step parent workflows like the tenant storefront)
-            my ($step)        = $parent_run->next_step( $dao->db )
-                             || $parent_run->latest_step( $dao->db );
-            my $url           = $self->url_for(
+        if ( my $parent = $result->parent ) {
+            return $self->redirect_to( $self->url_for(
                 'workflow_step',
-                workflow => $workflow->slug,
-                run      => $parent_run->id,
-                step     => $step->slug,
-            );
-            return $self->redirect_to($url);
+                workflow => $parent->{workflow}->slug,
+                run      => $parent->{run}->id,
+                step     => $parent->{step}->slug,
+            ) );
+        }
+
+        if ( !$run->completed( $self->dao->db ) ) {
+            $self->app->log->error("Workflow run " . $run->id
+                . " is not completed but has no next step");
+            return $self->render(text => 'Workflow error', status => 500);
         }
 
         return $self->_go_home;

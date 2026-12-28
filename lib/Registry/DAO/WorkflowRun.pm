@@ -23,6 +23,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     field $data :param //= {};
     field $created_at :param;
 
+    # How the step that this object processed last ended, as its row says, or undef when no step was processed or it is
+    # not done yet.
+    field $last_outcome :reader = undef;
+
     sub table { 'workflow_runs' }
 
     # Every run is a metered use of its author's run:<slug> (ADR 004): admitted only when Workflow->can_run
@@ -166,6 +170,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # Adds the row of a step that was processed. $by is who did it, as WorkflowRunStep->record takes it.
     method _record ( $db, $step, $outcome, $by ) {
+        $last_outcome = $outcome;
         Registry::DAO::WorkflowRunStep->record( $db, { run_id => $id, step => $step->slug, outcome => $outcome, by => $by } );
         return;
     }
@@ -209,6 +214,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         }
 
         $db = $db->db if $db isa Registry::DAO;
+        undef $last_outcome;
 
         # Where the run stood when the step began: its result moves the run on
         # only from there, so one that settles after another process (the
@@ -251,6 +257,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # request at the same moment may have moved it on. Returns what the step gave when it refuses. $by is as process has it.
     method revise ( $db, $at, $slug, $new_data, $by = {} ) {
         $db = $db->db if $db isa Registry::DAO;
+        undef $last_outcome;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # The empty merge takes the run's row lock and re-reads its data.
         $self->update_data( $db, {} );
