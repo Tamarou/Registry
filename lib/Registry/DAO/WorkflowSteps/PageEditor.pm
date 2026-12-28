@@ -250,7 +250,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     }
 
     # What a screen has when its page says that nothing was done. The record of processed steps calls that refused.
-    my @REFUSALS = qw(asks errors failed is_gone is_missing is_too_much newer no_page);
+    my @REFUSALS = qw(asks errors failed is_gone is_missing is_too_much must_wait newer no_page);
 
     my sub answer ($screen) {
         return { stay => 1, template_data => { screen => $screen }, ( any { defined $screen->{$_} } @REFUSALS ) ? ( step_outcome => 'refused' ) : () };

@@ -33,6 +33,7 @@ use Registry::DAO::ThemeSettings;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowRunStep;
+use Registry::Middleware::RateLimit;
 use Registry::Refusal;
 use Registry::Theme;
 
@@ -286,12 +287,14 @@ subtest 'a refusal is recorded' => sub {
         my @told;
         for my $case (
             [ 'without the box ticked' => refused => sub { +{ %save, make_own => '' } } ],
+            [ 'with that and a mistake' => refused => sub { +{ %save, make_own => '', source => "# No list\n" } } ],
             [ 'with a mistake'         => refused => sub { +{ %save, source => "# No list\n" } } ],
             [ 'of no page'             => refused => sub { +{ %save, page => 'no/page' } } ],
             [ 'far too long'           => refused => sub { +{ %save, source => 'x' x 600_000 } } ],
             [ 'that is good'           => stayed  => sub { \%save } ],
             [ 'after somebody else'    => refused => sub { +{ %save, source => "$own\nMore\n" } } ],
             [ 'that changes nothing'   => stayed  => sub { +{ %save, opened => $newest->() } } ],
+            [ 'that gets a hint'       => stayed  => sub { +{ %save, opened => $newest->(), source => "$own\n    in a box\n" } } ],
             [ 'of a version not there' => refused => sub { +{ do => 'put-back', page => $FRONT, revision => 'none' } } ],
             [ 'of a page not there'    => refused => sub { +{ do => 'put-back', page => 'no/page' } } ],
             [ 'back to the original'   => stayed  => sub { +{ do => 'start-again', page => $FRONT, opened => $newest->() } } ],
@@ -303,9 +306,23 @@ subtest 'a refusal is recorded' => sub {
             is last_of( $url, $in )->[1], $outcome, "a form $what: $outcome";
             my $is_alert = $t->tx->res->dom->at('[data-page-editor] .alert-error') ? 1 : 0;
             is $is_alert, $outcome eq 'refused' ? 1 : 0, 'which is what the page says';
+            $t->element_exists( '[data-hints]', 'and the hint is there' ) if $what =~ /hint/;
             push @told, last_of( $url, $in )->[2];
         }
         is_deeply [ grep { $_ ne ( grep { $_->[0] eq 'tenant admin' } $audiences->audiences )[0][1]->id } @told ], [], 'each with the admin who sent it';
+
+        my $rows = all_rows($in);
+        $t->post_ok( '/page-editor/preview' => {%HOST} => form => { page => $FRONT, source => $own, as => 'visitor' } )->status_is(200);
+        is all_rows($in), $rows, 'a preview is no step, and is not recorded';
+
+        # More saves in a minute than the editor takes.
+        local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+        local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 600;    # no minute ends in the middle
+        $t->post_ok( $url => {%HOST} => form => { %save, source => "# No list\n" } ) for 1 .. 20;
+        for my $form ( \%save, { do => 'put-back', page => $FRONT, revision => $newest->() }, { do => 'start-again', page => $FRONT } ) {
+            $t->post_ok( $url => {%HOST} => form => $form )->text_like( '[data-page-editor] .alert-error' => qr/too often within a minute/ );
+            is last_of( $url, $in )->[1], 'refused', "a $form->{do} that must wait: refused";
+        }
     };
 };
 
