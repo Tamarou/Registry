@@ -47,7 +47,7 @@ studio gets through Solo. For a workflow a studio wrote, the author is the
 studio, and it holds its own default $0 right (section 2).
 
 The right may come from a single-resource offer version or from a version
-that buys a set of resources, as Solo v2 does.
+that buys a set of resources, as Solo does.
 
 `registry` follows the same rule. It holds a run right to each of its own
 workflows. It never passes by being called `registry`.
@@ -67,36 +67,48 @@ tenant's schema. A copy without a run right is refused by the gate anyway
 
 ### What Solo grants
 
-Solo v2 is the offer a studio accepts. The migration `solo-grants-workflow-set`
-published it. Its stored set is:
+A tenant accepts Solo. The version in force is v7, which the migration
+`solo-grants-page-editor` published. Its stored set is:
 
-- `payment processing`;
-- a run right for each non-draft workflow in `workflows/` when that migration
-  was written, except `tenant-signup` and `registry-storefront`. That is 35
-  workflows, `tenant-storefront` among them. `retire-stale-workflows` later
-  retired `__default__`, `event-creation`, `location-creation`,
-  `outcome-definition-creation`, `program-creation-enhanced`,
-  `project-creation` and `workflow-step-creation`, and Solo v6 lists no run
-  right for them.
+- `payment processing` and `email sending`;
+- a run right for each non-draft workflow in `workflows/`, such as
+  `tenant-storefront`, `admin-dashboard` and the page editor (`page-editor`), but for
+  those in the next paragraph.
 
-`tenant-signup` and `registry-storefront` are `registry`'s alone: accepting
-never copies them, even under an offer that granted them. The same holds for every
-workflow that `Registry::WorkflowDivergence::never_copied` names: the platform's own
-screens and home, and `page-editor`. The page editor is on that list only until it
-has a preview, because what is saved in it is public at once. Then a Solo version
-will list it.
+Some workflows are `registry`'s alone: `tenant-signup`, `registry-storefront`, the
+platform's own screens and its home. `Registry::WorkflowDivergence::never_copied`
+names them. Accepting never copies them, even under an offer that granted them.
 
 The set is data stored on the offer version. Nothing works out "every
-workflow" when a tenant accepts. A workflow shipped later reaches a studio
+workflow" when a tenant accepts. A workflow shipped later reaches a tenant
 only when a new Solo version lists it (section 4).
+
+How the set came to be:
+
+| Version | Migration | What changed in the set |
+|---|---|---|
+| v2 | `solo-grants-workflow-set` | The first with a set: payment processing, and a run right for each workflow of then |
+| v3 | `solo-grants-session-workflows` | The four session workflows came |
+| v4 | `retire-old-workflows` | Workflows that were retired went |
+| v5 | `solo-v5-metering` | `email sending` came |
+| v6 | `retire-stale-workflows` | Seven more retired workflows went |
+| v7 | `solo-grants-page-editor` | `page-editor` came, and `template-editor`, which was deleted, went |
+
+From v3 on, each of these migrations also moved every active holder of the version
+before onto the new one, at the same price.
 
 ### When it happens
 
-In the shipped code a studio accepts Solo once, at signup. The `tenant-signup`
+In the shipped code a tenant accepts Solo once, at signup. The `tenant-signup`
 workflow's payment step provisions the tenant and accepts the chosen offer
 together. Provisioning copies no workflow of its own: a new tenant holds
 copies of exactly the workflows its accepted offer grants, and a tenant
 provisioned without accepting an offer holds none.
+
+A tenant that a migration moved to a new version gets its copies of what is new from a
+sweep (`Registry::DAO::Tenant->reconcile_granted_workflows`). It runs after the
+workflows are imported into `registry`, and again with the `expire_entitlements` job
+every few minutes.
 
 There is no screen for an existing tenant to accept an offer later. A
 development database's SACP is re-created by signing up, as
@@ -254,9 +266,10 @@ For Alex, shipping a new `workflows/<slug>.yml`:
    workflow runs on the platform host. A workflow present when
    `workflow-run-entitlements` deployed got its right from that backfill.
 3. **Publish it to tenants through an offer.** Per ADR 004 ruling (a), "New
-   Solo version": a new Solo version lists the workflow, and studios gain the
-   workflow by accepting it. Until a new Solo version lists the slug, no
-   studio is granted it, and `t/priceops/solo-lists-every-shipped-workflow.t`
+   Solo version": a new Solo version lists the workflow. New tenants gain the
+   workflow by accepting it, and a migration moves those who hold the version
+   before, as `solo-grants-page-editor` does. Until a new Solo version lists the
+   slug, no tenant is granted it, and `t/priceops/solo-lists-every-shipped-workflow.t`
    fails the build. The test passes over a YAML with `draft: true`, and a workflow
    that `never_copied` names, which is left out of Solo on purpose.
 
@@ -331,5 +344,6 @@ These are filed and not yet decided. The guide describes only today's code.
   did.
 - `01a215ed-1ef6`: whether platform-operator workflows, such as
   `platform-fee-refund-exception`, stay in Solo's set.
-- How existing holders move to a new offer version is deferred by ADR 004
-  ruling (a) until the first holder outside SACP exists.
+- How holders move to a new offer version as a rule is deferred by ADR 004
+  ruling (a) until the first holder outside SACP exists. So far each migration that
+  published a version moved them.

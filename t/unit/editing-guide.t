@@ -106,12 +106,18 @@ sub shown_by ($template) {
 
 subtest 'the words of the screens are right' => sub {
     my @screens = map { shown_by( $_->slurp('UTF-8') ) } $HOME->child('templates/page-editor')->list->each;
-    for my $file (qw(DAO/WorkflowSteps/PageEditor PageReader DAO/ThemePage Plugin/Pages)) {
+    for my $file (qw(DAO/WorkflowSteps/PageEditor Controller/PagePreview PageReader DAO/ThemePage Plugin/Pages)) {
         push @screens, literals( $HOME->child("lib/Registry/$file.pm")->slurp('UTF-8') =~ s/(?:^|\s)#.*$//gmr );
     }
     push @screens, map { $_->{title}, $_->{describe}{page} } map { $THEME->contract($_) } $THEME->page_names->@*;
-    my $platform = YAML::XS::Load( $HOME->child('workflows/platform-dashboard.yml')->slurp );
-    push @screens, map { @$_{qw(group label)} } $platform->{steps}[0]{metadata}{menu}->@*;
+
+    # Where Pages is in the menu: of a tenant's admin, and of the platform's.
+    my %menu = map { $_ => YAML::XS::Load( $HOME->child("workflows/$_.yml")->slurp )->{steps}[0]{metadata}{menu} } qw(admin-dashboard platform-dashboard);
+    push @screens, map { @$_{qw(group label)} } map {@$_} values %menu;
+    my %under = map { $_ => ( grep { $_->{slug} eq 'page-editor' } $menu{$_}->@* )[0] } keys %menu;
+    is $under{'admin-dashboard'}{label}, 'Pages', "the entry in a tenant's menu";
+    like $TEXT, qr/open \*\*\Q$under{'admin-dashboard'}{group}\E\*\* and choose \*\*Pages\*\*/, '... is where the guide says';
+    like $TEXT, qr/platform itself, \*\*Pages\*\* is under \*\*\Q$under{'platform-dashboard'}{group}\E\*\*/, "and so is the platform's";
     @screens = map { trim( html_unescape($_) =~ s/\s+/ /gr ) } @screens;
 
     # A whole text, or whole sentences or parts of one.
@@ -119,14 +125,30 @@ subtest 'the words of the screens are right' => sub {
     ok !$stands->($_), qq{"$_" does not stand there} for 'Save the page', 'Everyone sees', 'saved';
     cmp_ok scalar @bold, '>=', 20, 'the guide names many words of the screens';
     ok $stands->($_), qq{"$_" stands on a screen} for uniq @bold;
+
+    # The preview has a file of its own for what its frame says, and stands beside the box.
+    my %words_of = map {
+        my $file = $_;
+        $file => join "\0", map { trim( html_unescape($_) =~ s/\s+/ /gr ) } shown_by( $HOME->child("templates/page-editor/$file.html.ep")->slurp('UTF-8') );
+    } qw(_edit preview);
+    for ( [ _edit => 'See it as', 'Preview', 'The people in it are invented.', 'It is always shown in light colours.' ],
+        [ preview => 'There is no preview yet.', 'You were signed out.', 'Your text is still in the box.' ] )
+    {
+        my ( $file, @words ) = @$_;
+        for my $words (@words) {
+            like $words_of{$file}, qr/\Q$words\E/, qq{"$words" is said by $file};
+            ok +( any { $_ eq $words } @bold ), '... and by the guide';
+        }
+    }
 };
 
 subtest 'the limits are right' => sub {
     my ($part) = $TEXT =~ /^## [^\n]*Limits\n(.*)/ms;
     my %limit = ( $part // '' ) =~ /^\| ([^|]+?) \| ([\d,]+) \|$/gm;
     tr/,//d for values %limit;
-    is_deeply [ sort keys %limit ], [ 'Characters in one page', 'Ready-made parts in one page', 'Saves in one hour, all pages together' ],
-        'the table has the three limits';
+    is_deeply [ sort keys %limit ],
+        [ 'Characters in one page', 'Previews in one minute, all admins together', 'Ready-made parts in one page', 'Saves and pages put back in one minute, all admins together', 'Saves in one hour, all pages together' ],
+        'the table has the five limits';
 
     my $characters = $limit{'Characters in one page'} // 0;
     ok !Registry::PageFormat->too_long( 'a' x $characters ),     'so many characters are not too long';
@@ -139,6 +161,13 @@ subtest 'the limits are right' => sub {
 
     my ($saves) = $HOME->child('lib/Registry/DAO/ThemePage.pm')->slurp =~ /^\s*my \$MOST_SAVED\s*= (\d+);$/m;
     is $limit{'Saves in one hour, all pages together'}, $saves, 'the saves in an hour are those of the code';
+
+    my ($pressed) = $HOME->child('lib/Registry/DAO/WorkflowSteps/PageEditor.pm')->slurp =~ /^\s*my \$MOST_PRESSED = (\d+);$/m;
+    is $limit{'Saves and pages put back in one minute, all admins together'}, $pressed, '... and the presses of Save';
+    like $TEXT, qr/put one back $pressed times in a minute/, '... also where the saves of an hour are told';
+
+    my ($previews) = $HOME->child('lib/Registry/Controller/PagePreview.pm')->slurp =~ /^\s*my \$MOST_IN_A_MINUTE = (\d+);$/m;
+    is $limit{'Previews in one minute, all admins together'}, $previews, 'and so are the previews in a minute';
 };
 
 done_testing;

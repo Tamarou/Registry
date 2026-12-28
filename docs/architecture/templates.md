@@ -40,9 +40,9 @@ To change one, change its file and deploy.
 
 A page in Markdown is different: a tenant can have
 [its own version](pages.md#a-tenants-own-page), which is kept in the tenant's
-schema. That is text and is never compiled as a template. An admin writes it in the
-page editor: see [Editing your pages](../guides/editing-pages.md). So far only the
-platform's admin has the editor, and tenants will get it. For each name, the first of these that exists is shown:
+schema. That is text and is never compiled as a template. A tenant's admin writes it in
+the page editor: see [Editing your pages](../guides/editing-pages.md). For each name, the
+first of these that exists is shown:
 
 1. the tenant's own page, if the tenant's settings say that its pages are its own
 2. the Markdown page that comes with Registry

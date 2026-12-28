@@ -63,6 +63,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return ref $user ? $user->{id} : undef;
     }
 
+    # Who the record of processed steps (Registry::DAO::WorkflowRunStep) says did it: a visitor is nobody.
+    method _by () { return { person => $self->_runner_user_id } }
+
     method new_run ( $workflow, $config //= {} ) {
         my $dao = $self->dao;
         confess "Missing workflow parameter" unless $workflow;
@@ -83,7 +86,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
             if $page_only || uc( $self->req->method ) ne 'POST';
 
-        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ) );
+        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
+        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
         return $run;
     }
 
@@ -149,11 +153,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
         # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
         # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
-        # returns to say where the run goes and what is shown. The base step returns what it was sent, so a posted
-        # one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
+        # returns to say where the run goes and what is shown, and step_outcome how it ended (WorkflowRun->process).
+        # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|_page_note)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -576,7 +580,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 my $page = $asked && $self->_page_posted_from;
                 $self->_add_unshown( $run, $asked, $page, $data ) if $page && grep { $_ eq $posted } $step->revises($run);
                 $self->_apply_server_owned_data( $data, $run );
-                if ( my $refused = $run->revise( $dao->db, $step, $posted, $data ) ) {
+                if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
                     if ($page) {
 
                         # Read again, because what the step wrote before it refused was undone.
@@ -627,7 +631,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     method _process_step ( $run, $step, $data ) {
         $self->_apply_server_owned_data( $data, $run );
 
-        my $result = $run->process( $self->dao->db, $step, $data );
+        # A step may limit how often all people of a tenant press what this form asks for. Whether they must wait, only the server says.
+        delete $data->{_must_wait};
+        if ( my $most = $step->can('most_in_a_minute') && $step->most_in_a_minute($data) ) {
+            $data->{_must_wait} = 1 if $self->rate_limiter->seconds_to_wait( join( ':', 'step', $self->tenant, $step->slug ), $most );
+        }
+
+        my $result = $run->process( $self->dao->db, $step, $data, $self->_by );
 
         # Steps that talk to Stripe hand back a promise rather than a hashref;
         # the response can only be rendered once it settles. render_later keeps
@@ -798,7 +808,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         while ( !$run->completed( $dao->db ) ) {
             my $next = $run->next_step( $dao->db );
             last unless $next && $next->can('nothing_to_ask') && $next->nothing_to_ask( $dao->db, $run );
-            my $passed = $run->process( $dao->db, $next, {} );
+            my $passed = $run->process( $dao->db, $next, {}, $self->_by );
             # Not waited on here: Stripe work in flight (a promise, such as a
             # refund) that fails, or a step asking to be retried, is finished
             # by the run's driver, which re-enters the step; its work is keyed.

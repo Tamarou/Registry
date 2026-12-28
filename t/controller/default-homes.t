@@ -77,7 +77,7 @@ my @SETTINGS_LINKS = qw( /admin/domains /admin/connections /admin/brand );
 # admin task workflows a tenant runs, in order. Staff see those whose rows admit staff.
 my @ADMIN_MENU = qw(
     /in-studio-day-view /makeup-booking /program-setup /in-studio-class-setup /in-studio-schedule
-    /location-management /user-creation /offer-publishing /entitlement-decision
+    /location-management /user-creation /offer-publishing /entitlement-decision /page-editor
 );
 my @STAFF_MENU = qw( /in-studio-day-view /makeup-booking /program-setup /location-management /user-creation );
 my %STAFF_SEES = map { $_ => 1 } @STAFF_MENU;

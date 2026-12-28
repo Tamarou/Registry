@@ -258,6 +258,21 @@ line-height: 1.6;
 }
 ```
 
+### 3.6 Preview Frame
+
+`page-preview` is the page editor's frame. It is as wide as its column and `80vh` high.
+Its background is always `--color-white`, also in dark mode, because no script runs in
+the frame and the page in it stays in light colours.
+
+The frame is not shown before **Preview** was pressed. The hidden checkbox before it, of the
+same form, tells the stylesheet: it is `:user-valid` once the form was sent, so no script is
+needed.
+
+```html
+<input type="checkbox" class="preview-was-asked" form="page-form" hidden>
+<iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
+```
+
 ## 4. Layout System
 
 ### 4.1 Spacing Scale

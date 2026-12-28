@@ -74,7 +74,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         # Handed back on the page, never flashed to a redirect: the redirect would lose which request this was.
         my sub again ( @errors ) {
             my $now = $request && _request( $db, $request->{id} );    # as it stands now, not as it was read
-            return { stay => 1, template_data => $now
+            return { stay => 1, step_outcome => 'refused', template_data => $now
                 ? $self->_page( $db, $now, errors => \@errors )
                 : { request => undef, queue => Registry::DAO::EntitlementRequest->pending($db), errors => \@errors } };
         }
@@ -94,7 +94,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
             my $pending = Registry::DAO::EntitlementRequest->find( $db, { id => $request->{id} } );
             my $moot    = $request->{state} eq 'pending' && $pending->moot($db);
             my $waiting = $moot && $refusal =~ /booking has ended/;
-            return { stay => 1, template_data => $self->_page( $db, _request( $db, $request->{id} ),
+            return { stay => 1, step_outcome => 'refused', template_data => $self->_page( $db, _request( $db, $request->{id} ),
                 ( $waiting ? ( resume_run_id => $request->{workflow_run_id} ) : () ) ) };
         }
 

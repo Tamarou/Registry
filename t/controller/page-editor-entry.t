@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: The way into the page editor: who may open it and post to it, that a link does nothing there, and that its one step waits.
-# ABOUTME: Only the platform has it. A tenant here has it from the test, and no offer, sweep or workflow of its own gives it to one.
+# ABOUTME: The platform has it, and a tenant on Solo. No workflow of a tenant's own gives it to anybody.
 BEGIN { @ENV{qw( EMAIL_SENDER_TRANSPORT REGISTRY_RATE_LIMIT_DISABLED )} = ( 'Test', 1 ) }
 
 use 5.42.0;
@@ -15,8 +15,6 @@ use Test::Registry::Audiences;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows tenant_authored_row );
 use Test::Registry::Mojo;
-use Test::Registry::OperatorRight qw(grant_in_schema);
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemePage;
@@ -42,7 +40,6 @@ my $PLANTED = 'xyzzy planted words';
 my $platform  = Registry::DAO::Tenant->platform($db);
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
 my $tenant    = $audiences->tenant;
-give_page_editor( $dao, $tenant );
 
 # A signed-in client for $user, or a visitor's, which follows no redirect.
 my sub client ( $user = undef ) {
@@ -286,25 +283,10 @@ subtest 'every run waits at its one step' => sub {
     }
 };
 
-subtest 'no tenant can get it' => sub {
-    ok +Registry::DAO::Tenant->holds( $db, $platform->id, 'run:page-editor' ), 'the platform holds the right since the import';
-
-    my ( $granted, $granted_admin ) = another_tenant( 'potshed', solo => 1 );
-    grant_in_schema( $dao, 'registry', $granted->id, 'run:page-editor' );
-    ok +Registry::DAO::Tenant->holds( $db, $granted->id, 'run:page-editor' ), 'one tenant is given the right to it';
-    Registry::DAO::Tenant->reconcile_granted_workflows($db);
+subtest 'a tenant cannot make it for itself' => sub {
     my ( $bare, $bare_admin ) = another_tenant('barehouse');
-
-    for ( [ 'with Solo', $other, $others_admin ], [ 'with the right too', $granted, $granted_admin ], [ 'without an offer', $bare, $bare_admin ] ) {
-        my ( $which, $it, $admin ) = @$_;
-        my $slug = $it->slug;
-        is $db->query("SELECT count(*) FROM $slug.workflows WHERE slug = 'page-editor'")->array->[0], 0, "a tenant $which has no such workflow";
-        is $db->query("SELECT count(*) FROM $slug.workflow_steps WHERE metadata::text LIKE '%page-editor%'")->array->[0], 0, 'and no menu that names it';
-        my $t = client($admin);
-        $t->get_ok( '/page-editor' => { Host => "$slug.localhost" } )->status_is( 404, 'its admin does not find it' );
-    }
-    my $home = client($others_admin)->get_ok( '/admin-dashboard' => { Host => 'glasshouse.localhost' } )->status_is(200);
-    $home->element_exists( '#shell-nav a[data-menu-entry]', "a tenant's menu" )->element_exists_not( 'a[href*="page-editor"]', 'has no link to it' );
+    my $t = client($bare_admin);
+    $t->get_ok( '/page-editor' => { Host => 'barehouse.localhost' } )->status_is( 404, 'the admin of a tenant without Solo does not find it' );
 
     my $in_other = $dao->connect_schema('glasshouse')->db;
     my $making   = Registry::DAO::Workflow->find( $in_other, { slug => 'workflow-creation' } );

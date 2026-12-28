@@ -231,8 +231,23 @@ class Registry::DAO::ThemePage {
         return { page => $newest };
     }
 
+    # read_p( $db, { page, source, base_version }, %where ) -> a promise of { errors, hints }: what is wrong with this page for the
+    # tenant whose schema $db is on, and, when nothing is, what it may show otherwise than was meant (Registry::PageFormat::Hints).
+    sub read_p ( $class, $db, $page, %where ) {
+        my ( $name, $source, $version ) = @$page{qw(page source base_version)};
+        my $error = error_unread( Registry::Theme->version( $version, %where ), $name, $source );
+        return Mojo::Promise->resolve( { errors => [$error] } ) if $error;
+        $db = raw($db);
+        my $tenant = Registry::DAO::Tenant->schema_slug($db);
+        return Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
+            my ( $errors, $records, $hints ) = $answers->[0]->@{qw(errors records hints)};
+            $errors = not_had( $db, $records ) if $records;
+            return { errors => $errors, hints => $hints // [] };
+        } );
+    }
+
     # save_p( $db, { page, source, base_version, saved_by, opened, make_own } ) -> a promise of { errors => [...] }, of
-    # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision }, whose revision is
+    # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision, hints => [...] }, hints as read_p gives them, if any, whose revision is
     # undef when there is none and the text is the shipped one. opened is the id of the newest revision of this version, as
     # current gives it, that there was when the page was opened, or undef, and make_own shows the tenant's own pages from now on. The promise is rejected for a fault
     # of the caller. $db is on the tenant's schema, with no transaction open, and does one save at a time. %where is what
@@ -258,17 +273,14 @@ class Registry::DAO::ThemePage {
             my $shipped = Registry::PageReader->with_lf( $theme->source($name) );
             my $refusal = refusal( $db, $page, $shipped, $opened, $class->current( $db, $name, $version ) );
             return Mojo::Promise->resolve($refusal) if $refusal;
-            my $tenant = Registry::DAO::Tenant->schema_slug($db);
-            Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
-                my ( $errors, $records ) = $answers->[0]->@{qw(errors records)};
-                $errors = not_had( $db, $records ) if $records;
-                return { errors => $errors } if @$errors;
+            $class->read_p( $db, $page, %where )->then( sub ($read) {
+                return { errors => $read->{errors} } if $read->{errors}->@*;
 
                 check_no_transaction($db);
                 my $tx     = $db->begin;
                 my $answer = store( $class, $db, $page, $shipped, $opened );
                 $tx->commit;
-                return $answer;
+                return $answer->{page} && $read->{hints}->@* ? { %$answer, hints => $read->{hints} } : $answer;
             } );
         };
         return $saving // Mojo::Promise->reject($@);
@@ -292,15 +304,21 @@ class Registry::DAO::ThemePage {
         return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
-    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original, number }:
-    # whether it has the text $original, and its place among all of the page, of which the oldest is 1. A list needs no
-    # text, and fifty of them may hold five million characters.
+    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original, number,
+    # same_as }: whether it has the text $original, its place among all of the page, of which the oldest is 1, and the
+    # number of the first of these revisions that has the same text, or undef when that is itself. A list needs no text,
+    # and fifty of them may hold five million characters, so the database gives a hash of each.
     sub saves ( $class, $db, $page, $most, $original ) {
         my $saves = raw($db)->query( <<~"SQL", $original, $page, $page, $most )->hashes->to_array;
-            SELECT id, saved_by, saved_at, source = ? AS is_original, ( SELECT count(*) FROM theme_pages WHERE page = ? ) AS number
+            SELECT id, saved_by, saved_at, source = ? AS is_original, md5(source) AS hash, ( SELECT count(*) FROM theme_pages WHERE page = ? ) AS number
             FROM theme_pages WHERE page = ? $NEWEST LIMIT ?
             SQL
         $saves->[$_]{number} -= $_ for keys @$saves;
+        my %first;
+        for my $save ( reverse @$saves ) {
+            my $first = $first{ delete $save->{hash} } //= $save->{number};
+            $save->{same_as} = $first == $save->{number} ? undef : $first;
+        }
         return $saves;
     }
 

@@ -18,8 +18,8 @@
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>Something went wrong, and nothing was saved. Try again.</div>
 % } elsif ( defined $screen->{no_page} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>There is no page called "<bdi><%= $screen->{no_page} %></bdi>" here now. Nothing is saved: copy your text before you leave.</div>
-% } elsif ( $screen->{asks} ) {
-<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Tick the box to use your own pages. Nothing is saved yet.</div>
+% } elsif ( $screen->{must_wait} ) {
+<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Your pages were saved or put back too often within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.</div>
 % } elsif ($newer) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     <% my $when = begin %><time datetime="<%= $newer->{at}{iso} %>"><%= $newer->{at}{words} %></time><% end %>
@@ -31,7 +31,7 @@
 </div>
 % } elsif (@$errors) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
-    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? "$told->{visitors_see}." : $closed->(0) ) : 'Nothing is saved.' %></p>
+    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? said_of_page( $page, "$told->{visitors_see}." ) : $closed->(0) ) : 'Nothing is saved.' %></p>
     %= include 'page-editor/_errors', errors => $errors
 </div>
 % } elsif ( my $done = $screen->{done} ) {
@@ -39,11 +39,11 @@
     % if ( $done eq 'nothing' ) {
     <p>Nothing was changed.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>Your text is saved, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->(0) %> To show yours, tick the box and save again.</p>
+    <p>Your text is saved, but <%= $is_open ? said_of_page( $page, 'visitors see the original page' ) : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->(0) %> To show yours, tick the box and save again.</p>
     % } elsif ( $done eq 'shown' ) {
     <p>This page was not changed. Your own pages are shown from now on.</p>
     % } else {
-    <p>Saved.<%= $is_open ? ' Everyone sees this now.' : ' ' . $closed->(1) %></p>
+    <p>Saved.<%= $is_open ? ' ' . said_of_page( $page, 'Everyone sees this now.' ) : ' ' . $closed->(1) %></p>
     % }
     <p class="item-meta-row">
         % if ($is_open) {
@@ -52,10 +52,14 @@
         <a href="<%= $here %>">Go on with this page</a>
     </p>
 </div>
+    % if ( ( $screen->{hints} // [] )->@* ) {
+    %= include 'page-editor/_hints', hints => $screen->{hints}
+    % }
 % }
 % if ( my $kept = $screen->{kept} ) {
-<p class="panel-muted">You are looking at the original page<%= $is_open ? ', which visitors see' : '' %>. You have your own version, version <%= $kept->{number} %>, of <time datetime="<%= $kept->{at}{iso} %>"><%= $kept->{at}{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
+<p class="panel-muted">You are looking at the original page<%= $is_open ? said_of_page( $page, ', which visitors see' ) : '' %>. You have your own version, version <%= $kept->{number} %>, of <time datetime="<%= $kept->{at}{iso} %>"><%= $kept->{at}{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
 % }
+% my %called = ( visitor => 'Visitor', parent => 'Parent', student => 'Student', staff => 'Staff member', admin => 'Admin' );
 %# A browser drops the first line break of a textarea and of a pre. So one of ours comes before the text.
 % my $box = begin
 <label for="source"><%= $newer ? 'Your text, which is not saved' : 'The text of the page' %></label>
@@ -66,26 +70,43 @@
 <div class="form-group"><%= $box->() %></div>
 <p><a href="/page-editor">All pages</a></p>
 % } else {
+% stash 'registry.frame' => 'around';
 <div class="page-editing">
     <div class="stack">
         %# A browser that goes Back to a page it no longer has asks for it again, and puts what was typed into the new
         %# form when that looks like the old one. It must not stand beside the id of a revision that its writer never
         %# saw, or a save would replace that unseen. So the form is another one after each save: Chromium goes by the
         %# names of the first two fields, and Firefox by the name of the form.
-        <form method="post" action="<%= $action %>" name="after-<%= $screen->{opened} %>" data-page-form>
+        <form id="page-form" method="post" action="<%= $action %>" name="after-<%= $screen->{opened} %>" class="stack" data-page-form>
             <input type="hidden" name="after-<%= $screen->{opened} %>">
             <input type="hidden" name="page" value="<%= $name %>">
             <input type="hidden" name="opened" value="<%= $screen->{opened} %>">
             <div class="form-group"><%= $box->() %></div>
+            %# Preview stands before Save, so Enter in a field presses it, which saves nothing.
+            <section class="stack" aria-label="Preview">
+                <div class="form-actions">
+                    <label for="as">See it as</label>
+                    <div><select id="as" name="as" class="form-select">
+                        % for my $who ( $page->{seen_by}->@* ) {
+                        <option value="<%= $who %>"><%= $called{$who} %></option>
+                        % }
+                    </select></div>
+                    <button type="submit" class="btn btn-outline" formaction="/page-editor/preview" formtarget="preview" formnovalidate>Preview</button>
+                </div>
+                <p class="form-help">Nobody else sees this yet. The people in it are invented. It is always shown in light colours. It is narrower than the page, so menus may look as they do on a phone.</p>
+                %# It has no name, so no request holds it. Once the form was sent a browser calls it :user-valid, and app.css shows the frame then.
+                <input type="checkbox" class="preview-was-asked" hidden>
+                <iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
+            </section>
             % if ( !$screen->{is_own} ) {
-            %= include 'page-editor/_make_own'
+            %= include 'page-editor/_make_own', not_done => 'Nothing is saved yet.'
             % }
             <div class="form-actions">
                 <button type="submit" name="do" value="save" class="btn btn-primary"><%= $newer ? 'Replace it with mine' : 'Save' %></button>
                 % if ($newer) {
                 <a href="<%= $here %>">Keep the saved one</a>
                 % }
-                <span class="form-help"><%= $is_open ? 'Everyone sees this at once.' : $closed->($has_own) %></span>
+                <span class="form-help"><%= $is_open ? said_of_page( $page, 'Everyone sees this at once. Preview it first.' ) : $closed->($has_own) %></span>
             </div>
         </form>
         % if ($newer) {
@@ -101,7 +122,27 @@
         </p>
     </div>
     <details class="page-help">
-        <summary>What this page may use</summary>
+        <summary>How to write, and what this page may use</summary>
+        <h2>How to write</h2>
+        <p>Type your words above, below or between the blocks, which begin and end with <code>```</code>. These marks give them a look:</p>
+        <ul class="page-help-list">
+            % for my $about ( $screen->{help}{writing}->@* ) {
+            <li>
+                <strong><%= $about->{name} %></strong>
+                <p><%= $about->{describe} %></p>
+                <pre>
+<%= $about->{example} %></pre>
+            </li>
+            % }
+            <li>
+                <strong>Pasted text</strong>
+                <p>Text pasted from a word processor loses its lists, tables and bold words: begin each line of a list with - and a space, and take out the spaces before a line.</p>
+            </li>
+            <li>
+                <strong>Photos</strong>
+                <p>Photos cannot be used yet.</p>
+            </li>
+        </ul>
         % my $help  = $screen->{help};
         % my $entry = begin
             % my $about = shift;
