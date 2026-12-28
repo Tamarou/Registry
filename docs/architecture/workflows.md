@@ -423,12 +423,15 @@ and `PageEditor` do. No form can send that name, no run stores it, and a step th
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
 somebody typed. The controller passes the person who is signed in. `continue_workflow_run` passes itself, not the person
-whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `stayed` when its answer
-is saved, `refused` when it is not.
+whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
+`errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
+as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
 
-A `moved` or `stayed` row is saved together with what the step gave, or neither is. A `failed` row is written after the
-step's own transaction is gone, and the step's error goes on to the caller unchanged; if the row cannot be written, that
-is only logged. Inside a transaction of the caller a failure leaves no row, because the caller rolls back.
+A `moved` or `stayed` row is saved together with what the step gave, or neither is. A `refused` row is written after
+that, and a `failed` row after the step's own transaction is gone. If either cannot be written, that is only logged: the
+person still gets the refusal, and the caller the step's error, unchanged. Inside a transaction of the caller a failure
+leaves no row, because the caller rolls back, and a `refused` row that cannot be written dies, because the database
+takes nothing more there.
 
 Not in the record:
 
@@ -437,7 +440,8 @@ Not in the record:
 - screens that are not workflows.
 
 A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
-step with no answers yet: a first step that needs some records `refused` or `stayed` there.
+step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
+was refused anything (`process( ..., is_unanswered => 1 )`). A start that did send answers can be `refused`.
 
 ### Step Navigation
 

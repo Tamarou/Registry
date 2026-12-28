@@ -11,7 +11,7 @@ use lib qw(lib t/lib);
 use Mojo::Promise;
 use Mojo::URL;
 use Object::Pad;
-use Scalar::Util qw(refaddr);
+use Scalar::Util qw( refaddr weaken );
 use Test::More;
 use Test::Registry::Async qw(settle);
 use Test::Registry::Audiences;
@@ -144,13 +144,22 @@ my sub death ($code) {
     return ( $lived ? undef : $@, @warned );
 }
 
+# Whatever is written to the record is refused from here on, until the block ends.
+my sub broken ($code) {
+    $db->query(q{CREATE FUNCTION no_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the record is broken'; END $$});
+    $db->query('CREATE TRIGGER no_record BEFORE INSERT ON workflow_run_steps FOR EACH ROW EXECUTE FUNCTION no_record()');
+    my @result = $code->();
+    $db->query('DROP FUNCTION no_record CASCADE');
+    return @result;
+}
+
 subtest 'a start and each step are recorded with who did it' => sub {
     my $t = client($admin);
     is_deeply outcomes( start( $t, 'user-creation' ) ), [ [ landing => 'moved', $admin->id, undef ] ], 'a start is recorded, with who did it';
 
     my ( $url, $offer ) = at_offer($t);
     is_deeply outcomes($url), [
-        [ program  => 'refused', $admin->id, undef ],    # a start, which answers nothing
+        [ program  => 'stayed', $admin->id, undef ],    # a start with nothing sent refuses nobody
         [ program  => 'moved',  $admin->id, undef ],
         [ sessions => 'stayed', $admin->id, undef ],
         [ sessions => 'moved',  $admin->id, undef ],
@@ -248,7 +257,11 @@ subtest 'a refusal is recorded' => sub {
     my $visitor = client();
     signups_at( $db, 'now', 10 );
     my $signup = start( $visitor, 'tenant-signup' );
-    is_deeply last_of($signup), [ landing => 'refused', undef, undef ], 'a signup without a name when today is full';
+    is_deeply last_of($signup), [ landing => 'stayed', undef, undef ], 'a signup that is only opened when today is full is not refused';
+    is_deeply last_of( start( $visitor, 'tenant-signup', { waitlist_name => '' } ) ), [ landing => 'refused', undef, undef ], 'one that is sent without a name is';
+    is_deeply last_of( start( $t, 'session-setup', { program_mode => 'create', program_name => '' } ) ), [ program => 'refused', $admin->id, undef ], 'as is any other start that sends an answer that will not do';
+    post( $visitor, $signup, {} );
+    is last_of($signup)->[1], 'refused', 'and an empty form after the start is refused';
     my %wait = ( waitlist_name => 'Ana', waitlist_email => 'no address', waitlist_tenant => 'Ana Clay' );
     post( $visitor, $signup, \%wait );
     is last_of($signup)->[1], 'refused', 'with no address';
@@ -314,6 +327,12 @@ subtest 'an earlier step answered again is recorded' => sub {
     is post( $t, $details, { %HALL, name => '' } ), $details, 'one that is refused is shown again';
     is_deeply last_of($contact), [ 'location-details' => 'refused', $admin->id, undef ], 'and recorded, though what it wrote is undone';
 
+    my $twice = find_run($contact);
+    my ( $result, $error, @said ) = broken( sub { my $r; my @d = death( sub { $r = $twice->revise( $db, $twice->next_step($db), 'location-details', { %HALL, name => '' } ) } ); return ( $r, @d ) } );
+    is $error, undef, 'a refusal that cannot be recorded does not die';
+    is_deeply $result->{errors}, ['Location name is required'], 'and says why';
+    like "@said", qr/step location-details of workflow run \S+ as refused: .*the record is broken/s, 'which is logged';
+
     my $before = outcomes($contact);
     is post( $t, $list, { action => 'new' } ), $contact, 'a step that cannot be answered again is not';
     is_deeply outcomes($contact), $before, 'and not recorded';
@@ -339,7 +358,7 @@ subtest 'an earlier step answered again is recorded' => sub {
     # One that dies.
     $run = find_run( post( $t, post( $t, step_url( start( $t, 'location-management' ), 'list-or-create' ), { action => 'new' } ), { %HALL, name => 'Shed' } ) );
     $at  = $run->next_step($db);
-    my ($error) = death( sub { $run->revise( $db, $at, 'location-details', { name => "nul \0 byte", time_zone => 'UTC' }, { person => $admin->id } ) } );
+    ($error) = death( sub { $run->revise( $db, $at, 'location-details', { name => "nul \0 byte", time_zone => 'UTC' }, { person => $admin->id } ) } );
     ok $error, 'one that dies';
     is_deeply last_of($run), [ 'location-details' => 'failed', $admin->id, undef ], 'is recorded as failed';
     my $tx = $db->begin;
@@ -381,15 +400,6 @@ subtest 'a job is recorded as itself' => sub {
 
 # --- errors ------------------------------------------------------------------
 
-# Whatever is written to the record is refused from here on, until the block ends.
-my sub broken ($code) {
-    $db->query(q{CREATE FUNCTION no_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the record is broken'; END $$});
-    $db->query('CREATE TRIGGER no_record BEFORE INSERT ON workflow_run_steps FOR EACH ROW EXECUTE FUNCTION no_record()');
-    my @result = $code->();
-    $db->query('DROP FUNCTION no_record CASCADE');
-    return @result;
-}
-
 my sub is_same ( $error, $with ) { return ref $with ? ( refaddr($error) // 0 ) == refaddr($with) : $error eq $with }
 
 subtest 'a step that dies leaves its error as it was' => sub {
@@ -408,7 +418,7 @@ subtest 'a step that dies leaves its error as it was' => sub {
             ( $error, @warned ) = broken( sub { death($process) } );
             ok is_same( $error, $with ), "$what: the same error when the record is broken";
             is scalar @warned, 1, "$what: which is said";
-            like $warned[0], qr/step two of workflow run \S+ failed: .*the record is broken/s, "$what: with the step and why";
+            like $warned[0], qr/step two of workflow run \S+ as failed: .*the record is broken/s, "$what: with the step and why";
             unlike $warned[0], qr/kiln/, "$what: and not what the step died of";
             is scalar outcomes($run)->@*, 2, "$what: and leaves no row";
         }
@@ -422,7 +432,32 @@ subtest 'a step that dies leaves its error as it was' => sub {
         is $as->latest_step($db)->slug, 'one', 'the run is where it was';
         is $as->data->{kept}, undef, 'without the answer';
     }
-    ( $error, my @warned ) = death( sub { $run->process( $db, $ENDS, { how => 'gives', with => { kept => 1 } }, { persn => $admin->id } ) } );
+    ($error) = death( sub { $run->process( $db, $ENDS, {}, {}, is_unanswerd => 1 ) } );
+    like $error, qr/process has no option is_unanswerd/, 'nor is a slip in an option';
+
+    # A refusal is told also when it cannot be recorded.
+    for my $with ( { errors => ['5.00 is paid back'] }, { stay => 1, kept_too => 1, template_data => { errors => ['5.00 is paid back'] } } ) {
+        my $answer;
+        ( $error, my @said ) = broken( sub { death( sub { $answer = $run->process( $db, $ENDS, { how => 'gives', with => $with } ) } ) } );
+        is $error, undef, 'a refusal that cannot be recorded does not die';
+        is_deeply $answer->{errors} // $answer->{template_data}{errors}, ['5.00 is paid back'], 'and says why it refused';
+        is scalar @said, 1, 'the record that is broken is logged';
+        like $said[0], qr/step two of workflow run \S+ as refused: .*the record is broken/s, 'with the step';
+    }
+    is find_run($run)->data->{kept_too}, 1, 'what the step gave with it is saved';
+    ($error) = broken( sub {
+        my $tx = $db->begin;
+        return death( sub { $run->process( $db, $ENDS, { how => 'gives', with => { errors => ['no'] } } ) } );
+    } );
+    like $error, qr/the record is broken/, 'in a transaction of the caller, which can save nothing more, it dies';
+
+    # A promise that is never kept goes when nobody waits for it.
+    my $pending = Mojo::Promise->new;
+    $run->process( $db, $ENDS, { how => 'gives', with => $pending } );
+    weaken $pending;
+    is $pending, undef, 'a promise that never settles is freed';
+
+    ($error) = death( sub { $run->process( $db, $ENDS, { how => 'gives', with => { kept => 1 } }, { persn => $admin->id } ) } );
     like $error, qr/by has no persn/, 'a slip in who did it is not passed over';
     is find_run($run)->latest_step($db)->slug, 'one', 'and does not move the run either';
 
@@ -437,7 +472,7 @@ subtest 'a step that dies leaves its error as it was' => sub {
     is last_of($run)->[1], 'stayed', 'before its errors';
     $run->process( $db, $ENDS, { how => 'gives', with => { stay => 1, template_data => { errors => [] } } } );
     is last_of($run)->[1], 'stayed', 'an empty list of errors refuses nothing';
-    is_deeply find_run($run)->data, { kept => 2 }, 'and the word is not kept';
+    is_deeply find_run($run)->data, { kept => 2, kept_too => 1 }, 'and the word is not kept';
 };
 
 subtest 'inside a transaction that fails nothing is written' => sub {

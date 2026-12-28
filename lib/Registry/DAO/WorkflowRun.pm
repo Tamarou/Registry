@@ -154,18 +154,40 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return;
     }
 
+    # The same for a row with which nothing is saved. When it cannot be written, that is only logged, because what the step
+    # said is what counts. In a transaction of the caller it dies: nothing more can be saved there.
+    method _record_alone ( $db, $step, $outcome, $by ) {
+        try { $self->_record( $db, $step, $outcome, $by ) }
+        catch ($e) {
+            die $e unless $db->dbh->{AutoCommit};
+            warn sprintf "could not record step %s of workflow run %s as %s: %s\n", $step->slug, $id, $outcome, $e =~ s/\s+\z//r;
+        }
+        return;
+    }
+
     # The same for one that died. Call it once the step's own transaction is gone. In a transaction of the caller there is
-    # nothing to write: it ends with the step's error. Whatever goes wrong here is only logged, because that error is what counts.
+    # nothing to write: it ends with the step's error.
     method _record_failed ( $db, $step, $by ) {
-        return unless $db->dbh->{AutoCommit};
-        try { $self->_record( $db, $step, 'failed', $by ) }
-        catch ($e) { warn sprintf "could not record that step %s of workflow run %s failed: %s\n", $step->slug, $id, $e =~ s/\s+\z//r }
+        $self->_record_alone( $db, $step, 'failed', $by ) if $db->dbh->{AutoCommit};
+        return;
+    }
+
+    # Commits what a step gave, in $tx unless that is the caller's, with its row: both or neither. Only the row of a
+    # refusal comes after, so that the person is told why also when it cannot be written.
+    method _commit_with_row ( $db, $tx, $step, $outcome, $by ) {
+        my $is_refused = $outcome eq 'refused';
+        $self->_record( $db, $step, $outcome, $by ) unless $is_refused;
+        $tx->commit if $tx;
+        $self->_record_alone( $db, $step, $outcome, $by ) if $is_refused;
         return;
     }
 
     # Runs $step on $new_data and saves what it gives. $by is who does it, { person, client, job }, each optional: a
-    # visitor who is not signed in is none of them.
-    method process ( $db, $step, $new_data = {}, $by = {} ) {
+    # visitor who is not signed in is none of them. is_unanswered => 1 says that this is a start with which nobody sent
+    # anything: what the step then misses is no refusal, and is recorded as stayed.
+    method process ( $db, $step, $new_data = {}, $by = {}, %opt ) {
+        my $is_unanswered = delete $opt{is_unanswered};
+        croak "process has no option $_" for sort keys %opt;
         unless ( $step isa Registry::DAO::WorkflowStep ) {
             $step = Registry::DAO::WorkflowStep->find( $db, { slug => $step } );
         }
@@ -189,7 +211,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         my $step_result;
         try {
             $step_result = $step->process( $db, $new_data, $self );
-            return $self->_persist_step_result( $db, $step, $step_result, $from, $by ) unless $step_result isa Mojo::Promise;
+            return $self->_persist_step_result( $db, $step, $step_result, $from, $by, $is_unanswered ) unless $step_result isa Mojo::Promise;
         }
         catch ($e) {
             $self->_record_failed( $db, $step, $by );
@@ -201,10 +223,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         # daemon's event loop never settles. Persisting its outcome has to wait
         # for it; every other step is unaffected and stays synchronous.
         return $step_result->then( sub ($resolved) {
-            $self->_persist_step_result( $db, $step, $resolved, $from, $by );
+            $self->_persist_step_result( $db, $step, $resolved, $from, $by, $is_unanswered );
         })->catch( sub (@why) {
             $self->_record_failed( $db, $step, $by );
-            return $step_result->clone->reject(@why);
+            return Mojo::Promise->reject(@why);
         });
     }
 
@@ -228,8 +250,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             unless ( $result->{_validation_errors} || $result->{errors} ) {
                 delete $result->@{@TRANSIENT_KEYS};
                 $self->update_data( $db, $result );
-                $self->_record( $db, $step, $said // 'stayed', $by );
-                $tx->commit if $tx;
+                $self->_commit_with_row( $db, $tx, $step, $said // 'stayed', $by );
                 return;
             }
         }
@@ -241,18 +262,19 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         # What the step wrote before it refused is undone, and that it refused is not.
         undef $tx;
-        $self->_record( $db, $step, $said, $by );
+        $self->_record_alone( $db, $step, $said, $by );
         return $result;
     }
 
-    method _persist_step_result ( $db, $step, $step_result, $from, $by ) {
+    method _persist_step_result ( $db, $step, $step_result, $from, $by, $is_unanswered ) {
         my $said = outcome_said( $step, $step_result );
+        $said = 'stayed' if $said && $is_unanswered;
 
         # Don't persist validation errors or advance the step pointer on
         # failure. The controller inspects these keys and redirects; the
         # user retries the same step.
         if ($step_result->{_validation_errors} || $step_result->{errors}) {
-            $self->_record( $db, $step, $said, $by );
+            $self->_record_alone( $db, $step, $said, $by );
             return $step_result;
         }
 
@@ -283,8 +305,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 )->expand->hash;
                 croak "WorkflowRun id=$id not found during stay" unless $result;
             }
-            $self->_record( $db, $step, $said // 'stayed', $by );
-            $tx->commit if $tx;
+            $self->_commit_with_row( $db, $tx, $step, $said // 'stayed', $by );
             $data = $result->{data} if $result;
 
             # Return stay signal plus template_data so the controller can
@@ -316,8 +337,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         croak "WorkflowRun id=$id not found during process" unless $result;
 
-        $self->_record( $db, $step, $said // ( $result->{latest_step_id} eq $step->id ? 'moved' : 'stayed' ), $by );
-        $tx->commit if $tx;
+        $self->_commit_with_row( $db, $tx, $step, $said // ( $result->{latest_step_id} eq $step->id ? 'moved' : 'stayed' ), $by );
 
         $data = $result->{data};
         $latest_step_id = $result->{latest_step_id};

@@ -86,7 +86,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
             if $page_only || uc( $self->req->method ) ne 'POST';
 
-        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ), $self->_by );
+        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
+        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
         return $run;
     }
 
