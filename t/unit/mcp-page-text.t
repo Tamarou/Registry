@@ -65,9 +65,11 @@ subtest 'headings lists and tables become lines' => sub {
         <form method="POST" action="$ACTION"><p>About it</p><label for="n">Zebra name</label><input id="n" name="n">
         <fieldset><legend>Zebra days</legend><label><input type="checkbox" name="d" value="mon"> Zebra Monday</label></fieldset></form>
         <form method="GET" action="/program-setup"><label>Zebra day <input type="date" name="day"></label></form>
-        <form method="POST" action="/admin/other"><label for="o">Limit</label><input id="o" name="o"></form>
+        <form method="POST" action="/admin/other"><p>Limit</p><label><input type="checkbox" name="o" value="1"> Zebra sees finances</label></form>
+        <label for="nothing">Of nothing</label>
         HTML
-    is $page->{text}, "About it\nLimit", 'the labels and choices that are given as fields are left out, and no other';
+    is $page->{text}, "About it\nLimit\nOf nothing",
+        'the labels and choices of fields are left out, also of a form that is not given: they would say that it is so';
 
     is_deeply [ map { Registry::MCP::PageText->read( $_, {} )->{text} }
             '<body><p>Bar</p><main>Page</main></body>', '<body><p>Bar</p></body>', '<p>Bar</p>', '', "<?xml version='1.0'?><MAIN>Page</MAIN>" ],
@@ -226,6 +228,8 @@ subtest 'each kind of field' => sub {
     is_deeply fields_of("<h2>Go on</h2>$buttons" . '<button type="button" name="b" value="1">x</button><button name="c" value="1" disabled>x</button><input type="reset" name="d">'),
         [ { %buttons, required => 1 } ], 'named buttons are a choice, and none is pressed yet';
     is_deeply fields_of("<h2>Go on</h2>$buttons<button>Save</button>"), [ { %buttons, required => 0 } ], 'which is not needed where another button has no name';
+
+    is fields_of('<h2>Schedule</h2><button name="confirm" value="1">Create program</button>')->[0]{label}, 'Create program', 'one named button alone is called by its own words';
 
     is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><label>Seats <input name="$_"></label><label>Notes $_ <input name="n$_"></label></fieldset>} } qw( Hall Annex ) ) } ],
         [ 'Hall: Seats', 'Notes Hall', 'Annex: Seats', 'Notes Annex' ], 'fields with the same label take their legend too';

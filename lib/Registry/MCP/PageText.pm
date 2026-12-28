@@ -39,13 +39,16 @@ sub read ( $class, $html, $opt ) {
     my $dom  = Mojo::DOM->new->xml(0)->parse( $html // '' );    # holds the tree, whose own links up are weak
     my $page = {
         gone    => {},    # what is not read at all, by address: the line that stands for it, or ''
-        dropped => {},    # the labels that are given with a field
+        dropped => {},    # labels and legends, which say nothing without their control
         id      => {}, label => {}, forms => [], controls => [], panels => [],
     };
     my $from = _take_out_private( $page, $dom->tree )
         // return { text => $TOO_DEEP, map { $_ => [] } qw( forms filters panels follow_ups ) };
     _collect( $page, $from, {} );
-    push @{ $_->{form}{controls} }, $_ for grep { $_->{form} } @{ $page->{controls} };
+    for my $control ( @{ $page->{controls} } ) {
+        push @{ $control->{form}{controls} }, $control if $control->{form};
+        $page->{dropped}{ refaddr $_ } = 1 for _labels( $page, $control );
+    }
 
     my %own = map { $_ => _path( $opt->{$_} ) } qw( action own_path );
     my ( @forms, @steps, @filters, @follow_ups, %followed );
@@ -266,9 +269,8 @@ sub _field ( $page, $controls, $has_plain_button ) {
             if $kind eq 'checkbox' && @$controls == 1 && _value($control) =~ /\A(?:1|on|yes)\z/;
     }
 
-    $field{label} = $field{choices} && $kind ne 'select' && $field{type} ne 'yes_no'
-        ? _question( $page, $controls )
-        : _label( $page, $control );
+    my $is_group = $kind eq 'radio' || ( $kind eq 'checkbox' && $field{type} ne 'yes_no' ) || ( $kind eq 'button' && @$controls > 1 );
+    $field{label} = $is_group ? _question( $page, $controls ) : _label( $page, $control );
     $field{$_} = $attr->{$_} for grep { defined $attr->{$_} } qw( min max );
     my $described = first { defined } map { $_->{attr}{'aria-describedby'} } @$controls;
     my $help      = _named( $page, $described );
@@ -315,18 +317,21 @@ sub _options ( $page, $node, $is_disabled = 0 ) {
     return \@options;
 }
 
-# The label of one control: that of its <label>, else the name that ARIA gives it.
-sub _label ( $page, $control ) {
-    my $attr  = $control->{attr};
-    my $id    = $attr->{id} // '';
-    my @label = length $id ? @{ $page->{label}{$id} // [] } : ();
+# The <label> elements of a control: those that name it, and the one around it.
+sub _labels ( $page, $control ) {
+    my $id     = $control->{attr}{id} // '';
     my $around = $control->{label};
-    push @label, $around if $around && !defined $around->[2]{for};
-    $page->{dropped}{ refaddr $_ } = 1 for @label;
+    return (
+        length $id                               ? @{ $page->{label}{$id} // [] } : (),
+        $around && !defined $around->[2]{for} ? $around                         : (),
+    );
+}
 
-    my $text = join ' ', grep { length } map { _plain( $page, $_ ) } @label;
+# What a control is called: by its labels, else by the name that ARIA gives it.
+sub _label ( $page, $control ) {
+    my $text = join ' ', grep { length } map { _plain( $page, $_ ) } _labels( $page, $control );
     $text = _button_words( $page, $control ) if $control->{kind} eq 'button' && !length $text;
-    return length $text ? $text : _aria_label( $page, $attr );
+    return length $text ? $text : _aria_label( $page, $control->{attr} );
 }
 
 sub _aria_label ( $page, $attr ) {
