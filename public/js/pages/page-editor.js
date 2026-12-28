@@ -22,9 +22,15 @@
 
         box.focus({ preventScroll: true });
         box.setSelectionRange(above.length, above.length + lines.slice(from, to + 1).join('\n').length);
-        box.scrollTop = height - box.clientHeight / 3;
-        const top = box.getBoundingClientRect().top + height - box.scrollTop;
-        if (top < barHeight() || top > window.innerHeight - 100) { window.scrollBy(0, top - window.innerHeight / 3); }
+        const show = () => {
+            box.scrollTop = height - box.clientHeight / 3;
+            const top = box.getBoundingClientRect().top + height - box.scrollTop;
+            if (top < barHeight() || top > window.innerHeight - 100) { window.scrollBy(0, top - window.innerHeight / 3); }
+        };
+        show();
+
+        // Firefox brings a new selection into sight by itself a moment later, to the edge of the window or below the bar.
+        requestAnimationFrame(() => requestAnimationFrame(show));
     };
 
     // Makes a button of the line of each mistake. The text that came with the page is the one that was read. When lines were
