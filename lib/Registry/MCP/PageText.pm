@@ -5,7 +5,7 @@ use warnings;
 
 package Registry::MCP::PageText;
 
-use List::Util   qw(any first);
+use List::Util   qw(any first uniq);
 use Scalar::Util qw(refaddr);
 use Mojo::DOM;
 use Registry::MCP::Stops;
@@ -56,7 +56,7 @@ sub read ( $class, $html, $opt ) {
     _collect( $page, $from, {} );
     for my $control ( @{ $page->{controls} } ) {
         my $form = delete $control->{form};    # each would keep the other in memory
-        push @{ $form->{controls} }, $control if $form;
+        push @{ $form->{ $control->{is_private} ? 'private' : 'controls' } }, $control if $form;
 
         # Of the radios with one name a browser leaves the last ticked, whatever else is said of it.
         if ( $form && $control->{kind} eq 'radio' && $control->{is_checked} ) {
@@ -145,7 +145,7 @@ sub _loads_itself ($attr) { return ( $attr->{'hx-trigger'} // '' ) =~ /(?:\A|,)\
 # another starts, a <p> at a <div>, and what follows would then stand outside. So
 # this is done in the text: an element goes on to the end tag that belongs to it,
 # counting those of its name, or to the end of the page. What stays in it are the
-# tags that may be a private answer to a question of the form (see _withheld).
+# tags of its controls, for the form must say that they are gone (see _withheld).
 sub _empty_private ($html) {
     return $html unless $html =~ /data-private/i;
     my ( $out, $from, $name, $depth, %unclosed ) = ( '', 0 );
@@ -160,7 +160,9 @@ sub _empty_private ($html) {
         my $end = pos $html;
 
         if ( defined $name ) {
-            $out .= substr $html, $at, $end - $at if !$is_end && $tag eq ( $name eq 'optgroup' ? 'option' : 'input' );
+            if ( !$is_end && ( $name eq 'optgroup' ? $tag eq 'option' : $CONTROL{$tag} ) ) {
+                $out .= substr( $html, $at, $end - $at ) . ( $EMPTY{$tag} ? '' : "</$tag>" );
+            }
             $depth += $is_end ? -1 : 1 if $tag eq $name;
             ( $name, $from ) = ( undef, $at ) unless $depth;
         }
@@ -263,12 +265,12 @@ sub _collect ( $page, $node, $in ) {
     return;
 }
 
-# The ticked radios and checkboxes in a private element: they are what a browser
-# would send, so the question they answer must not seem to have another answer.
+# The controls in a private element. A browser would send them, so what is submitted
+# without them would change what is stored.
 sub _withheld ( $page, $node, $in ) {
-    my @controls = $node->[1] eq 'input' ? _control( $page, $node, $in ) : ();
+    my @controls = $CONTROL{ $node->[1] } ? _control( $page, $node, $in ) : ();
     push @controls, map { _withheld( $page, $_, $in ) } grep { $_->[0] eq 'tag' } _children($node);
-    return map { { %$_, is_private => 1 } } grep { $_->{is_checked} } @controls;
+    return map { { %$_, is_private => 1 } } @controls;
 }
 
 sub _control ( $page, $node, $in ) {
@@ -292,12 +294,20 @@ sub _control ( $page, $node, $in ) {
 sub _is_for_browser ($form) { return any { $_->{kind} eq 'file' } @{ $form->{controls} } }
 
 # What a form holds, as { fields, hidden }. What the person cannot see or change is
-# sent as it is: it is among the hidden, by name and value, and is no field.
+# sent as it is: it is among the hidden, by name and value, and is no field. With
+# withheld it has the names of the controls that are private, if it has such: the
+# list may be empty, since a name that could tell of a person is not in it.
 sub _fields ( $page, $form ) {
+    my ( $shown, $private ) = map { [ grep { _can_be_sent($_) } @{ $_ // [] } ] } @$form{qw( controls private )};
+
+    # A private radio or checkbox beside others of its name is an answer to their question.
+    my %is_asked = map { ( "$_->{kind} $_->{attr}{name}" => 1 ) } grep { $_->{kind} =~ /\A(?:radio|checkbox)\z/ } @$shown;
+    my ( @answers, @lost );
+    push @{ $is_asked{"$_->{kind} $_->{attr}{name}"} ? \@answers : \@lost }, $_ for @$private;
+
     my ( @groups, %group, @hidden );
-    for my $control ( grep { !$_->{is_disabled} && length( $_->{attr}{name} // '' ) } @{ $form->{controls} } ) {
+    for my $control ( @$shown, grep { $_->{is_checked} } @answers ) {
         my ( $name, $kind ) = ( $control->{attr}{name}, $control->{kind} );
-        next if $kind eq 'none';
         if ( $kind eq 'hidden' || $control->{is_unseen} || ( $kind =~ /\A(?:text|textarea)\z/ && exists $control->{attr}{readonly} ) ) {
             push @hidden, map { { name => $name, defined ? ( value => $_ ) : ( withheld => 1 ) } } _sent( $page, $control );
         }
@@ -307,9 +317,6 @@ sub _fields ( $page, $form ) {
         }
         else { push @groups, [$control] }
     }
-    @groups = grep {
-        any { !$_->{is_private} } @$_
-    } @groups;
     my $has_plain_button = any { $_->{kind} eq 'button' && !$_->{is_disabled} && !length( $_->{attr}{name} // '' ) } @{ $form->{controls} };
     my @fields = map { _field( $page, $_, $has_plain_button ) } @groups;
 
@@ -321,7 +328,14 @@ sub _fields ( $page, $form ) {
         my $label  = $fields[$i]{label} // next;
         $fields[$i]{label} = "$legend: $label" if $alike{$label} > 1 && defined $legend && $legend ne $label;
     }
-    return { fields => \@fields, hidden => \@hidden };
+    return {
+        fields => \@fields, hidden => \@hidden,
+        @lost ? ( withheld => [ uniq grep { /\A[a-z_][a-z0-9_]{0,63}\z/ai } map { $_->{attr}{name} } @lost ] ) : (),
+    };
+}
+
+sub _can_be_sent ($control) {
+    return !$control->{is_disabled} && $control->{kind} ne 'none' && length( $control->{attr}{name} // '' );
 }
 
 # One field, of one control or of several radios, checkboxes or buttons with one name.

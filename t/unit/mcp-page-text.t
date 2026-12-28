@@ -103,6 +103,7 @@ subtest 'a private element is taken out with its fields' => sub {
         HTML
     is_deeply [ map { $_->{name} } @{ $page->{forms}[0]{fields} } ], [qw( kept r who )], 'its fields and buttons are gone';
     is_deeply $page->{forms}[0]{hidden}, [], 'and its hidden inputs';
+    is_deeply $page->{forms}[0]{withheld}, [qw( gone gone_too action )], 'and the form says which';
     is_deeply [ @$page{qw( filters follow_ups )} ], [ [], [] ], 'and its forms';
     is_deeply $page->{panels}, [ { name => '', page => 'program-setup' } ], 'a panel in it is gone, and one that holds it is only named';
     unlike explain_all($page), qr/Zoe/, 'nothing of it is read by another way';
@@ -167,7 +168,33 @@ subtest 'a value that is private is withheld' => sub {
     }
     is field_of(qq{<input type="checkbox" name="s" $secret><input type="checkbox" name="s" value="1" checked>})->{type}, 'yes_no', 'an unticked one that is private says nothing';
     is field_of(qq{<input type="checkbox" name="s" $secret checked><input type="checkbox" name="s" value="1">})->{type}, 'choices', 'a box beside a private one is no yes or no';
-    is_deeply fields_of(qq{<div data-private><input type="radio" name="s" value="5" checked></div>}), [], 'a field that is private as a whole is gone';
+
+    my %lost = (
+        'an input'             => '<input name="a" value="ZOE" data-private>',
+        'an input further in'  => '<p data-private>x<div><label>ZOE <input name="a" value="ZOE"></label></div></p>',
+        'a hidden one'         => '<div data-private><input type="hidden" name="a" value="ZOE"></div>',
+        'a select'             => '<div data-private><select name="a"><option>ZOE</select></div>',
+        'a private select'     => '<select name="a" data-private><option selected>ZOE</select>',
+        'a textarea'           => '<div data-private><textarea name="a">ZOE</textarea></div>',
+        'a button'             => '<div data-private><button name="a" value="ZOE" aria-label="ZOE">ZOE</button></div>',
+        'a file'               => '<div data-private><input type="file" name="a"></div>',
+        'all radios'           => '<div data-private><input type="radio" name="a" value="5" checked><input type="radio" name="a" value="6"></div>',
+        'an unticked checkbox' => '<div data-private><input type="checkbox" name="a" value="ZOE"></div>',
+        'one nobody sees'      => '<div hidden><b data-private><input name="a" value="ZOE"></b></div>',
+    );
+    for my $what ( sort keys %lost ) {
+        is_deeply form_of("$lost{$what}<input name=\"b\"><button>Save</button>"),
+            { fields => [ { name => 'b', label => undef, type => 'text', required => 0, value => '' } ], hidden => [], withheld => ['a'] }, "$what: the form says that it is gone";
+    }
+    is_deeply page( qq{<div data-private><input name="a" form="f" value="ZOE"></div><form id="f" method="POST" action="$ACTION"></form><input name="b" form="f" data-private>} )->{forms},
+        [ { fields => [], hidden => [], withheld => [ 'a', 'b' ] } ], 'also for one that stands outside its form';
+    is_deeply form_of('<div data-private><input name="b"><input name="a"><input name="b"></div>')->{withheld}, [ 'b', 'a' ], 'each name once, in their order';
+    is_deeply form_of(qq{<div data-private><input name="$_"></div>})->{withheld}, [], "a name that is none is not told, but that one is gone is: $_"
+        for 'Zoe Quill', 'child_0b51c4fa-1fde-e521-2fff-d6fc19c9b111', 'zoe@example.test', 'x' x 65;
+    ok !exists form_of("<div data-private>$_</div>")->{withheld}, "nothing is lost with $_"
+        for 'Zoe', '<input value="1">', '<input name="a" disabled>', '<button type="button" name="a">x</button>', '<select disabled name="a"><option>1</select>';
+    is_deeply [ map { $_->{option} } @{ page( qq{<form method="POST" action="$ACTION"><input type="submit" name="a" value="ZOE" data-private><button>Save</button></form>} x 2 )->{forms} } ],
+        [ 'Save', 'Save (2)' ], 'a private button names no form';
 };
 
 subtest 'panels and filters are named' => sub {
