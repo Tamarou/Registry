@@ -726,7 +726,9 @@ It is `'open'` or the reason why the step is closed:
 
 - **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
 - Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
-- What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself.
+- A page that shows children, parents or payers is `people` until its template marks them. `admin-dashboard` and `platform-runbook` are closed for that, and the change that marks them opens them.
+- `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
+- What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself, and an empty `CONNECTOR` is `not yet`.
 - A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
 - Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.
-- Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for code that reaches money, accounts, roles, terms or families, and asks for a reason where it finds some.
+- Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for words that reach money, accounts, roles, terms or people, and asks for a reason where it finds some. It cannot see what a called DAO does, so it does not replace reading the class.

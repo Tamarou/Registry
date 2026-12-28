@@ -47,7 +47,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # cannot say what a step of it is for, so Registry::MCP::Stops does.
     method connector_stop ( $db, $run = undef ) {
         my $stated = do { no strict 'refs'; defined &{ ref($self) . '::CONNECTOR' } };
-        my $says   = $stated ? $self->CONNECTOR : 'not yet';
+        my $says   = $stated && $self->CONNECTOR || 'not yet';    # also when it states nothing or ''
         return $says eq 'open' ? undef : $says;
     }
     

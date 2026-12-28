@@ -6,7 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PlatformRunbook :isa(Registry::DAO::WorkflowSteps::PlatformPage) {
-    use constant CONNECTOR => 'open';
+    use constant CONNECTOR => 'people';    # until its page marks who must not be read
     use Registry::DAO::Tenant;
 
     use constant AUTHORITY => 'platform_admin';

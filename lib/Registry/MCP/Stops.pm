@@ -29,15 +29,20 @@ our %BASE_STEP = (
     'session-setup/complete'                 => 'open',
     'tenant-signup/profile'                  => 'not yet',
     'tenant-signup/users'                    => 'not yet',
-    'user-creation/info'                     => 'open',         # the account is made by the step after it
+    'user-creation/info'                     => 'open',         # see below
     'workflow-creation/info'                 => 'not yet',
     'workflow-creation/landing'              => 'not yet',
 );
 
-# The workflows whose first page can be read without starting a run.
+# user-creation/info is open though the person it asks for may be a parent: whoever
+# asks gives the name and address themselves, the page shows nothing that is stored,
+# and the step that makes the account is closed.
+
+# The workflows whose first page can be read without starting a run. admin-dashboard
+# and platform-runbook show children, parents and payers: they join once those are marked.
 our %PAGE = map { $_ => 1 } qw(
-    admin-dashboard program-setup offer-publishing user-creation tenant-storefront registry-storefront
-    platform-dashboard platform-tenants platform-revenue platform-usage platform-runbook platform-settings
+    program-setup offer-publishing user-creation tenant-storefront registry-storefront
+    platform-dashboard platform-tenants platform-revenue platform-usage platform-settings
 );
 
 # The reasons at which a run may stand, for the person to go on in the browser.
@@ -58,7 +63,8 @@ sub reason ( $class, $db, $workflow, $step, $run = undef ) {
     return 'not yet'
         unless $SHIPPED{ $workflow->slug }
         && ( $workflow->authored_by // '' ) eq 'registry'
-        && $step->workflow_id eq $workflow->id;
+        && $step->workflow_id eq $workflow->id
+        && ref $step eq $step->class;    # add_step returns an object of the base class, whatever its row's class
     return $step->connector_stop( $db, $run ) unless ref $step eq $BASE;
 
     my $says = $BASE_STEP{ $workflow->slug . '/' . $step->slug } // 'not yet';
