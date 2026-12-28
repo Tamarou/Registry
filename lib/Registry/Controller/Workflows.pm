@@ -333,7 +333,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run_id = $self->session->{$session_key};
         if ($run_id) {
             my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && !$run->completed($dao->db) && $self->_may_act_on($run)) {
+            if ($run && $run->resumable($dao->db) && $self->_may_act_on($run)) {
                 return $run;
             }
         }
@@ -344,7 +344,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $run;
     }
 
-    method start_workflow() {
+    # %config goes into the new run, as the run it was called from.
+    method start_workflow (%config) {
         my $dao = $self->dao;
         my $workflow_slug = $self->param('workflow')
           // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant, $self->_runner )
@@ -362,7 +363,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         # A first step that fails (a refused class, a dying process) surfaces as the error it is.
-        my $run = $self->new_run($workflow);
+        my $run = $self->new_run( $workflow, \%config );
 
         # Get the next step
         my $next_step = $run->next_step($dao->db);
@@ -556,12 +557,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # A step behind the run: an edit when the run's step offers one there, else a
         # replay (back button, double submit), which changes nothing. Both go to where the run is.
         if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
-            my $show = $step->slug;
+            my $show  = $step->slug;
+            my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+
+            # Another choice from the list that this run began with.
+            return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
+
             if ( $step->can('revises') ) {
-                my $data  = $self->req->params->to_hash;
-                my $page  = $self->_page_posted_from;
-                my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
-                $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
+                my $data = $self->req->params->to_hash;
+                my $page = $asked && $self->_page_posted_from;
+                $self->_add_unshown( $run, $asked, $page, $data ) if $page && grep { $_ eq $posted } $step->revises($run);
                 $self->_apply_server_owned_data( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data ) ) {
                     if ($page) {

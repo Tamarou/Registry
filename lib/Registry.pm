@@ -1117,7 +1117,7 @@ class Registry :isa(Mojolicious) {
                 return 0 unless $c->req->method eq 'GET';
                 my $id = $c->session("workflow_run_$slug") or return 0;
                 my $run = eval { $c->dao->find( 'Registry::DAO::WorkflowRun', { id => $id } ) } or return 0;
-                return $run->completed( $c->dao->db ) ? 0 : 1;
+                return $run->resumable( $c->dao->db );
             }
         );
 

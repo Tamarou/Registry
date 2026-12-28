@@ -102,6 +102,18 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         $latest->slug eq $last->slug;
     }
 
+    # Whether the address of the workflow goes on with this run, for whoever has it in their session.
+    # A finished run is over, also while its last page, which nobody answers, is the one that is shown.
+    # A run that began with a choice from a list goes on at its own address only.
+    method resumable ($db) {
+        return 0 if $self->completed($db);
+        return 1 unless $latest_step_id;
+        my $first = $self->workflow($db)->first_step($db);
+        return 0 if $first && $first->is_list;
+        my $next = $self->next_step($db);
+        return $next && $next->only_tells($db) ? 0 : 1;
+    }
+
     method latest_step ($db) {
         Registry::DAO::WorkflowStep->find( $db, { id => $latest_step_id } );
     }
