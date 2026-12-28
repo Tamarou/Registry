@@ -361,12 +361,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             }
         }
 
-        # Resolve user objects: find existing or create
-        my @user_objects;
+        # Resolve user objects: find existing or create. Whoever has the address is
+        # meant, whatever username was typed beside it. Someone named twice, as the
+        # admin and in the team, is one person.
+        my ( @user_objects, %named );
         for my $ud (@user_data) {
-            my $user = Registry::DAO::User->find($db, { username => $ud->{username} })
-                    // Registry::DAO::User->find_or_create($db, $ud);
-            push @user_objects, $user if $user;
+            my ($user) = defined $ud->{email} ? Registry::DAO::User->find($db, { email => $ud->{email} }) : ();
+            $user //= Registry::DAO::User->find($db, { username => $ud->{username} })
+                   // Registry::DAO::User->find_or_create($db, $ud);
+            push @user_objects, $user if $user && !$named{ $user->id }++;
         }
 
         my $org_name = $profile->{name} || $data->{name} || 'Organization';
