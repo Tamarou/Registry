@@ -5,7 +5,7 @@ use 5.42.0;
 package Registry::PageFormat::Definitions;
 
 use CommonMark qw(:event);
-use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES cut);
+use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES $NO_PHOTOS cut);
 
 # Lines that may start a definition, with any quotes and lists they stand in, and
 # its name. This only finds what to ask about: CommonMark decides what is one.
@@ -83,7 +83,7 @@ my sub error_for ( $definition, $used, $by ) {
     return {
         %error,
         message   => "${message}write the name of one of your photos in $NAMES{photo}{holds}.",
-        no_photos => "${message}take this line and the photo out.",
+        no_photos => $NO_PHOTOS,
     };
 }
 

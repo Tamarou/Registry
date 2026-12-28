@@ -49,8 +49,6 @@ Wear clothes that can get **messy**! Every class includes:
 - an apron to borrow
 - a snack
 
-![Children at the pottery wheel](pottery-wheel)
-
 New here? [Read about our teachers](/teachers).
 
 ``` program-list
@@ -338,7 +336,7 @@ own options. A platform web component cannot go inside a form.
 | `family-home` | The family's own panels: bookings, events, attendance, waitlist and messages. A student has only bookings and messages | Parents and students who are signed in | None |
 | `program-list` | The programs on sale, with lists to filter them and a button to register | Everyone | `location` and `program-type`, each a short name |
 
-Each page takes only some of them. **What this page may use**, beside the text box of the
+Each page takes only some of them. **How to write, and what this page may use**, beside the text box of the
 editor, says which, and which of them the page must have. The storefront must have a
 `program-list`: without one nobody could register.
 
@@ -379,20 +377,8 @@ browser. Some emoji and some languages have such characters.
 
 ### Photos
 
-```markdown
-![Children at the pottery wheel](pottery-wheel)
-```
-
-A photo is written like a link with `!` before it. The square brackets hold a
-description, for people who cannot see the photo. The round brackets hold the
-photo's name.
-
-The description can hold only words. They may be bold or in italics, and may be a
-`{{value}}`, but it cannot hold a link or another photo. To make the photo itself
-a link, put the whole photo between a link's square brackets.
-
-You can use only your own photos, not one from another site. A photo's name
-has small letters, digits and single hyphens.
+Photos cannot be used yet. Whatever you write for one, you see "Photos cannot be used
+yet: leave them out." and the page is not saved.
 
 ### No HTML
 
@@ -586,42 +572,22 @@ to a page on the web. Code: `link`.
 
 **A photo**
 
-> Write a photo as !\[What it shows\]\(photo-name): it needs a description, and the name of one of your photos in small letters, digits and single hyphens.
+> Photos cannot be used yet: leave them out.
 
 <!-- error: image -->
 ```markdown
-![](pottery-wheel)
+![Our kiln](kiln.jpg)
 ```
 
-This photo has no description. Say in the square brackets what it shows. You see
-the same message for an address in place of a name, or for a name such as
-`pottery-wheel.jpg`. On a page that cannot hold photos the message is "This page cannot
-hold photos: take this one out." Code: `image`.
-
-**A link or a photo in the description of a photo**
-
-> The description of a photo holds only words: take this link out of it, and put it before or after the photo.
-
-<!-- error: image -->
-```markdown
-![Children at [our kiln](/kiln)](pottery-wheel)
-```
-
-People who cannot see the photo hear the description as plain words, so a link in
-it would be lost. Write `![Children at our kiln](pottery-wheel)`, and put
-`[our kiln](/kiln)` in the text beside it. Code: `image`.
-
-**A photo you do not have**
-
-> There is no photo called `potery-wheel`. Did you mean `pottery-wheel`?
+> Photos cannot be used yet: leave them out.
 
 <!-- error: unknown_photo -->
 ```markdown
-![Children at the pottery wheel](potery-wheel)
+![Our kiln](kiln)
 ```
 
-Correct the spelling, or choose another photo. On a page that cannot hold photos,
-take it out. Code: `unknown_photo`.
+Take out all that was written for it, also when it was
+written as HTML. Code: `image`, `unknown_photo`, `link` or `html`, by how it was written.
 
 #### In any block
 
@@ -638,6 +604,22 @@ We answer within a day.
 ````
 
 Put three backticks on a line of their own after the last field.
+Code: `unclosed`.
+
+**A block whose last line lost a mark**
+
+> The block `family-home` that starts on line 1 has no end, because this line has too few marks: write as many as the block starts with, such as ```.
+
+<!-- error: unclosed -->
+````markdown
+``` family-home
+``
+
+``` program-list
+```
+````
+
+The mistake is listed on the line with too few marks. Here, type the third backtick.
 Code: `unclosed`.
 
 **A block that is not closed before the next one**
@@ -969,10 +951,10 @@ and links in one paragraph.
 | `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
-| `no_photos` | Only in what `parse` gives, for some mistakes with a photo: the message for a page whose contract has no photos. `check` puts it in the place of `message` |
+| `no_photos` | Only in what `parse` gives, for a mistake with a photo: the message for a page whose contract has no photos, as none has yet. `check` puts it in the place of `message` |
 | `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
 | `form` | Only with a `lost` field: the id of its form, if that is known |
-| `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
+| `opened` | Only for a block that is not closed before the next one, or whose end has too few marks: the line where it starts. `line` is then where the next one starts, or the line of that end |
 
 `Registry::PageFormat::Mistakes->with_quotes( \@errors, $text )` gives copies of
 the errors, each with a `quote`: up to 60 characters of its line, for a reader who
@@ -991,7 +973,8 @@ it.
 
 `parse` and `check` each tell the first 100 errors at most. When there are more,
 one last error with the code `too_many` says how many are left out. `check` counts
-those that `parse` left out, so its list never has two of these.
+those that `parse` left out, so its list never has two of these. When none is left out,
+`check` tells the same message only once for a line.
 
 CommonMark leaves link definitions, such as `[map]: /find-us "Our map"`, out of
 its tree. An author who writes `[Adults]: $40` would lose the words, so a
@@ -1006,6 +989,15 @@ name. If not, the definition has the error, and what uses it has none for
 the address; a link in a photo's description still has its own. The rest
 of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
 CommonMark about marked copies of the page.
+
+### Hints
+
+`Registry::PageFormat::Hints->of( $document, $source )` gives what a page without a
+mistake may show otherwise than its writer meant: lines that begin with a pasted
+bullet, rows of a table that run together, and indented lines, which show in a grey
+box. Each hint is a hash like an error, with the code `bullet`, `row` or `indent`, and
+there are ten at most. A hint refuses nothing. The page editor shows them after a save
+and at the top of a preview.
 
 ### The tree
 
@@ -1632,6 +1624,7 @@ Registry::PageReader->read_p(
 - **With `tree => 1`** beside `tenant`, the answer to a page without a mistake has its
   `tree` too. `page_of( $name, $tree )` of the theme makes the page of it, so the
   server does not read the text again.
+- **With `hints`** if there are any: see [Hints](#hints).
 
 A browser sends `\r\n` at the end of a line, and pages are stored with `\n`.
 `Registry::PageReader->with_lf($text)` changes that. `read_p` and `save_p` do it
@@ -1659,6 +1652,9 @@ to add to the block as the `example`.
 takes its example from there. Its example is undef when the tenant has no record to
 name. One that names a location has a `note` when the page can name others too.
 
+`Registry::Theme::Help->writing` returns how to write a paragraph, a heading and so on,
+the same for every page: `{ name, describe, example }` each.
+
 `Registry::Theme::Help->typed($slug)` returns a short name as it must be typed in a
 page, or undef if no page can name it.
 
@@ -1672,10 +1668,14 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
 - **Who may ask:** an admin of the tenant who may start `page-editor`, with a good token.
   Only the roles that can open the page are offered, and any other is refused.
 - **The text is read as a save reads it:** by `Registry::PageReader` with `tree => 1`, in
-  the same line. A mistake is listed in the frame.
+  the same line. A mistake is listed in the frame. With JavaScript, `page-editor.js` asks
+  for the preview, shows a mistake above the text box, and puts a page into the frame's
+  `srcdoc`, where the frame's `sandbox` still holds.
 - **Nobody in it is real.** The page has `is_example`, so contracts and platform web
   components give their `example`. `current_user` is an invented person whose id is new
   each time, or nobody for a visitor. Programs, locations and prices are the tenant's own.
+- **The session of the admin stays as it is.** An offer to set up a passkey waits for
+  their next page.
 - **Their role is `registry.made_up_role`** in the stash, only while the page is written.
   The helper `tenant_role`, which otherwise asks the database, believes it. So only this
   controller may set it: whoever else could would have any role they like. No request can,
@@ -1687,7 +1687,9 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
   tenant may ask for ten previews in a minute, all its admins together. After that the
   frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
   asks it before it reads or writes anything. The text itself is read elsewhere, one of
-  each tenant at a time.
+  each tenant at a time. Presses of Save have a limit of 20 in a minute, whatever comes
+  of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
+  asks the limiter.
 
 **Two answers have headers of their own.** `registry.frame` in the stash says which:
 

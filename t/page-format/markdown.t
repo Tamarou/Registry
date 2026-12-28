@@ -473,8 +473,7 @@ subtest 'a definition that is used and gives no address' => sub {
             code    => 'link',
             message => 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
                 . ' Write it as a: /vase.png to show it, with a blank line between such lines, or write the name of one of your photos in small letters, digits and single hyphens.',
-            no_photos => 'This line is not shown: it only gives an address to the words in brackets where they stand on this page, and this is no name of a photo.'
-                . ' Write it as a: /vase.png to show it, with a blank line between such lines, or take this line and the photo out.',
+            no_photos => 'Photos cannot be used yet: leave them out.',
         } ],
         'one that only photos use has to be the name of a photo';
     is_deeply errors("[Kids]: \$1\n[Kids]: \$2\n\n[Kids]"), [ '1 link', '2 link' ], 'both of a name are wrong when the first is';
@@ -576,12 +575,12 @@ subtest 'photos' => sub {
     for my $link ( '[b](/c "T")', '[b][x]', '[x][]', '[x]', '<https://a.example>', '<a@b.example>', '[](/c)', '[b](javascript:c)', '*a [b](/c)*' ) {
         my $source = "Fine\n![a\n$link](kiln) [y][x]\n\n[x]: /c";
         my $page   = parse($source);
-        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('link') } ], "$link in a description is one error";
+        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('link'), no_photos => 'Photos cannot be used yet: leave them out.' } ], "$link in a description is one error";
         is_deeply [ map { $_->{url} } $page->nodes('link') ], ['/c'], '... and only the link outside it is left';
     }
     for my $photo ( '![b](wheel "T")', '![b][x]', '![](wheel)', '![b](/wheel.png)', '![b ![c](d) [e](/f)](wheel)' ) {
         my $page = parse("Fine\n![a\n$photo](kiln) ![y][x]\n\n[x]: oven");
-        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('photo') } ], "$photo in a description is one error, whatever it holds";
+        is_deeply $page->errors, [ { line => 3, code => 'image', message => $only_words->('photo'), no_photos => 'Photos cannot be used yet: leave them out.' } ], "$photo in a description is one error, whatever it holds";
         is_deeply [ map { $_->{photo} } $page->nodes('image') ], [ 'kiln', 'oven' ], '... and only the photos outside it are left';
     }
     is_deeply errors('![a [b](/c) ![d](e)](kiln)'), [ '1 image', '1 image' ], 'each of two has its error';

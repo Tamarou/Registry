@@ -11,7 +11,7 @@ use Registry::PageFormat::Component;
 use Registry::PageFormat::Definitions;
 use Registry::PageFormat::Document;
 use Registry::PageFormat::Form;
-use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES $FORM $HIDDEN $SEEN cut);
+use Registry::PageFormat::Kinds qw(%SCHEMES %NAMES $FORM $HIDDEN $NO_PHOTOS $SEEN cut);
 use Registry::PageFormat::Mistakes;
 use Registry::PageFormat::Values;
 
@@ -102,6 +102,7 @@ my sub _html_errors ( $html, $line, $reported ) {
         code    => 'html',
         message => 'A page cannot hold HTML: take it out, and write what you need in Markdown.',
         ( defined $tag ? ( tag => lc $tag ) : () ),
+        ( lc( $tag // '' ) eq 'img' ? ( no_photos => $NO_PHOTOS ) : () ),
     };
 }
 
@@ -151,10 +152,27 @@ my sub _is_closed ($block) {
         && $block->get_end_line <= $block->parent->get_end_line;
 }
 
+# The error for a named block whose end lost some of its marks, and the text above
+# that end, or nothing. No line of a form or component holds only one or two marks.
+# $line is where the block starts.
+my sub _short_end ( $text, $line, $name ) {
+    return if $text !~ /^[^\S\n]*+(?:`{1,2}|~{1,2})[^\S\n]*+$/m;
+    my $above = substr $text, 0, $-[0];
+    return ( $above, {
+        line    => $line + 1 + $above =~ tr/\n//,
+        code    => 'unclosed',
+        message => 'The block `' . cut($name) . "` that starts on line $line has no end, because this line has too few marks: write as many as the block starts with, such as ```.",
+        lost    => $name =~ $FORM ? 'form' : 'component',
+        opened  => $line,
+    } );
+}
+
 # The error for a fenced block that is never closed. Its name, if it has one,
 # tells what the page has lost with it.
 my sub _unclosed_error ($block) {
     my ($name) = split ' ', $block->get_fence_info;
+    my ( undef, $short ) = defined $name ? _short_end( $block->get_literal, $block->get_start_line, $name ) : ();
+    return $short if $short;
     return {
         line    => $block->get_start_line,
         code    => 'unclosed',
@@ -177,6 +195,8 @@ my sub _until_fence ( $text, $line, $name, $opening ) {
     }
     return $text if $text !~ $fence;
     my ( $above, $holds ) = ( substr( $text, 0, $-[0] ), $name // $1 );
+    my @short = defined $name ? _short_end( $above, $line, $name ) : ();
+    return @short if @short;
     return ( $above, {
         line    => $line + 1 + $above =~ tr/\n//,
         code    => 'unclosed',
@@ -350,6 +370,7 @@ sub parse ( $class, $source ) {
                 code    => 'link',
                 message => 'This would show as it is typed, because an address cannot hold a space, a bracket or a quotation mark:'
                     . ' correct the address, or put a space between ] and ( when no link is meant.',
+                ( $text =~ /!\[[^\[\]]*+\]\(/ ? ( no_photos => $NO_PHOTOS ) : () ),
             } ) if $text =~ /\]\(/;
             $text = '';
         }
@@ -385,6 +406,7 @@ sub parse ( $class, $source ) {
                     line    => $done->{line},
                     code    => 'image',
                     message => "The description of a photo holds only words: take this $what out of it, and put it before or after the photo.",
+                    no_photos => $NO_PHOTOS,
                 } ) if @around == 1;
                 next;
             }
@@ -415,7 +437,7 @@ sub parse ( $class, $source ) {
                     code    => 'image',
                     message => 'Write a photo as ![What it shows](photo-name): it needs a description,'
                         . " and the name of one of your photos in $NAMES{photo}{holds}.",
-                    no_photos => 'This page cannot hold photos: take this one out.',
+                    no_photos => $NO_PHOTOS,
                 } );
             }
             undef $line if $has_lines_of_text;
