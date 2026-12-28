@@ -40,6 +40,14 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => 'complete', tenant_created => 1, %$done };
         }
 
+        # Asked here, before anything is written, so that no caller of this step can pass it by. Only the
+        # form with the button agrees: the run may hold a word that was sent to an earlier page.
+        return { next_step => $self->id, errors => ['Terms of Service must be accepted to continue'] }
+            unless _text( $form_data->{terms_accepted} ) eq '1';
+        if ( my $why = $self->_missing( $run->data ) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
+
         # The choice, refused before any user is written. The review page
         # posts it; a post without one re-checks the one carried. Only listed
         # offers are accepted, and none is listed with a monthly base.
@@ -277,21 +285,34 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         ];
     }
 
+    # What was typed, without the spaces around it; nothing for what is no text.
+    sub _text ($value) { return defined $value && !ref $value ? trim($value) : '' }
+
+    # Says what a signup must have and the run's data lacks, or undef.
+    method _missing ($data) {
+        my $has = sub (@names) { return grep { _text( $data->{$_} ) } @names };
+        my @missing;
+        push @missing, 'Organization name' unless $has->(qw( name organization_name ));
+        push @missing, 'Contact email'     unless $has->(qw( billing_email admin_email ));
+        push @missing, 'Admin name'        unless $has->('admin_name');
+        push @missing, 'Admin email'       unless $has->('admin_email');
+        return @missing ? 'Missing required information: ' . join( ', ', @missing ) : undef;
+    }
+
     # The people a signup names, the administrator first, as { name, email, username, role, invite_pending },
     # and what is wrong with them. It looks nobody up, so what it says is about what was typed.
-    # The names are in the admin_* fields and team_members, or all in users.
+    # The names are in the admin_* fields and team_members.
     method _people ($data) {
-        my $text  = sub ($value) { defined $value && !ref $value ? trim($value) : '' };
-        my $rows  = sub ($value) { ref $value eq 'ARRAY' ? grep { ref eq 'HASH' && ( $text->( $_->{name} ) . $text->( $_->{email} ) ) =~ /\S/ } @$value : () };
-        my @typed = $rows->( $data->{users} );
-        @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email username ) }, $rows->( $data->{team_members} ) ) unless @typed;
+        my $team  = $data->{team_members};
+        my @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email username ) },
+            grep { ref eq 'HASH' && length( _text( $_->{name} ) . _text( $_->{email} ) ) } ref $team eq 'ARRAY' ? @$team : () );
 
         my ( @people, @wrong );
         for my $typed (@typed) {
             my $is_admin = !@people;
-            my %person   = map { $_ => $text->( $typed->{$_} ) } qw( name email username );
+            my %person   = map { $_ => _text( $typed->{$_} ) } qw( name email username );
             my $who      = $is_admin ? 'the administrator' : length $person{name} ? substr( $person{name}, 0, 50 ) : substr( $person{email}, 0, 50 );
-            $person{role} = $is_admin ? 'admin' : $text->( $typed->{user_type} ) || 'staff';
+            $person{role} = $is_admin ? 'admin' : _text( $typed->{user_type} ) || 'staff';
             $person{invite_pending} = $is_admin ? 0 : 1;
             push @wrong, "Give a name for $who."           unless length $person{name};
             push @wrong, "Give an email address for $who." unless length $person{email};
@@ -347,6 +368,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$why] };
         }
 
+        # And this one: a page behind the review may have been emptied since.
+        if ( my $why = $self->_missing($data) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
+
         # The day's places, under their lock to commit: a place held for this run
         # is used up with the studio; with none, the signup needs a free place
         # that nobody waiting is owed. The first page only looked.
@@ -385,7 +411,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             $told{ $user->id } = $person;
         }
 
-        my $org_name = $profile->{name} || $data->{name} || 'Organization';
+        my $org_name = $profile->{name} || _text( $data->{name} ) || _text( $data->{organization_name} );
 
         # A subdomain the applicant typed is their choosing, and it wins over
         # deriving one from the organisation name. Normalised rather than taken

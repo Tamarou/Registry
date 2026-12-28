@@ -61,7 +61,10 @@ sub new_run_with_profile ( $slug, %opt ) {
             subdomain         => $slug,
             billing_email     => "admin\@$slug.example",
         },
-        users => [ { username => "admin\@$slug.example", name => 'Admin', email => "admin\@$slug.example", user_type => 'admin' } ],
+        name           => "Guard Test $slug",
+        admin_username => "admin\@$slug.example",
+        admin_name     => 'Admin',
+        admin_email    => "admin\@$slug.example",
         # A choice carried in run data, as the review page stores it.
         $opt{chosen} ? ( selected_offer_version => $opt{chosen} ) : (),
     } );
@@ -87,7 +90,7 @@ subtest 'production without stripe keys refuses signup' => sub {
         my ($flag) = keys %$form;
         my $slug   = "guard_prod_$flag";
         my $run    = new_run_with_profile($slug);
-        my $result = $step->process( $db, { %$form, offer_version => $SOLO_CURRENT }, $run );
+        my $result = $step->process( $db, { terms_accepted => 1, %$form, offer_version => $SOLO_CURRENT }, $run );
 
         ok !$result->{tenant_created}, "$flag: no tenant is reported as created";
         ok !tenant_exists($slug), "$flag: and none exists in the database";
@@ -101,7 +104,7 @@ subtest 'without Stripe keys, development still provisions' => sub {
     delete local $ENV{STRIPE_PUBLISHABLE_KEY};
 
     my $run    = new_run_with_profile('guard_dev');
-    my $result = $step->process( $db, { offer_version => $SOLO_CURRENT }, $run );
+    my $result = $step->process( $db, { terms_accepted => 1, offer_version => $SOLO_CURRENT }, $run );
 
     ok $result->{tenant_created}, 'the development path is untouched';
     ok tenant_exists('guard_dev'), 'and the tenant is provisioned';
@@ -118,13 +121,13 @@ subtest 'a priced platform offer is not listed and is refused' => sub {
         'a published priced version is not listed';
 
     my $posted = new_run_with_profile('guard_priced_posted');
-    my $result = $step->process( $db, { offer_version => $priced_version_id }, $posted );
+    my $result = $step->process( $db, { terms_accepted => 1, offer_version => $priced_version_id }, $posted );
     ok !$result->{tenant_created}, 'posted: no tenant is reported as created';
     ok !tenant_exists('guard_priced_posted'), 'posted: and none exists';
     like "@{ $result->{errors} // [] }", qr/choose one of the plans/i, 'posted: the review page asks for a listed plan';
 
     my $planted = new_run_with_profile( 'guard_priced_planted', chosen => $priced_version_id );
-    $result = $step->process( $db, {}, $planted );
+    $result = $step->process( $db, { terms_accepted => 1 }, $planted );
     ok !$result->{tenant_created}, 'planted: no tenant is reported as created';
     ok !tenant_exists('guard_priced_planted'), 'planted: and none exists';
     like "@{ $result->{errors} // [] }", qr/choose one of the plans/i, 'planted: the review page asks for a listed plan';

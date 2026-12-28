@@ -125,7 +125,7 @@ subtest 'signing up a tenant' => sub {
     my sub sign_up ( $slug, %data ) {
         my $run = Registry::DAO::WorkflowRun->create( $db, { workflow_id => $workflow->id, data => {
             name => $slug, subdomain => $slug, admin_name => 'Owner', selected_offer_version => $offer->{id}, %data } } );
-        my $result = $review->process( $db, {}, $run );
+        my $result = $review->process( $db, { terms_accepted => 1 }, $run );
         is $result->{next_step}, 'complete', "$slug is made" or diag explain $result;
         return [ map { $_->{username} } $db->query( q{SELECT username FROM users u JOIN tenant_users tu ON tu.user_id = u.id
             JOIN tenants t ON t.id = tu.tenant_id WHERE t.slug = ? ORDER BY tu.is_primary DESC, username}, $slug )->hashes->@* ];

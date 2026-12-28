@@ -413,32 +413,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         my $data = $self->req->params->to_hash;
-        
-        # Special validation for review step
-        if ($step->slug eq 'review') {
-            unless ($data->{terms_accepted}) {
-                $self->flash(validation_errors => ['Terms of Service must be accepted to continue']);
-                return $self->redirect_to($self->url_for);
-            }
-            
-            # Validate that required data exists
-            my $run_data = $run->data || {};
-            my @missing_fields;
-            
-            # Check organization info
-            push @missing_fields, 'Organization name' unless $run_data->{name} || $run_data->{organization_name};
-            push @missing_fields, 'Contact email' unless $run_data->{billing_email} || $run_data->{admin_email};
-            push @missing_fields, 'Admin name' unless $run_data->{admin_name};
-            push @missing_fields, 'Admin email' unless $run_data->{admin_email};
-            
-            if (@missing_fields) {
-                $self->flash(validation_errors => [
-                    'Missing required information: ' . join(', ', @missing_fields)
-                ]);
-                return $self->redirect_to($self->url_for);
-            }
-        }
-
         my $page = $self->_page_posted_from;
         $self->runner->add_unshown( $run, $step, $page, $data ) if $page;
         return $self->_process_step( $run, $step, $data );
