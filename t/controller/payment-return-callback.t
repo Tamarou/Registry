@@ -251,7 +251,6 @@ subtest 'a return that dies shows the error page' => sub {
     local $ENV{MOJO_SECRET} = 'payment-return-test-secret';
     my $live = Test::Registry::Mojo->new( Registry->new( mode => 'production' ) );
     $live->ua->max_redirects(0);
-    $live->app->log->level('debug');    # the access line has the reference
     authenticate_as( $live, $parent );
 
     # The step that takes the return, and one that is passed over after it, once the money is in.
@@ -265,7 +264,7 @@ subtest 'a return that dies shows the error page' => sub {
         $db->query("CREATE TRIGGER cold_kiln BEFORE INSERT ON workflow_run_steps FOR EACH ROW WHEN (NEW.step = '$dies' AND NEW.outcome = 'moved') EXECUTE FUNCTION cold_kiln()");
         my $log = '';
         open my $handle, '>', \$log or die "cannot open scalar handle: $!";
-        $live->app->log->handle($handle);
+        $live->app->log->handle($handle)->level('debug');    # the access line has the reference
         $live->get_ok("/session-checkout/@{[ $run->id ]}/payment?payment_intent=$intent")->status_is( 500, "$dies dies" );
         $db->query('DROP FUNCTION cold_kiln CASCADE');
 
