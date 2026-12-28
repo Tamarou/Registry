@@ -1,11 +1,12 @@
 %# ABOUTME: The page shell every page renders in: the bar (the brand linking home, then Menu or Sign in), the page, the footer.
-%# ABOUTME: Reads helpers and the stash only; the menu is the viewer's home menu (layouts/_menu), each entry gated.
+%# ABOUTME: Reads helpers and the stash only; the menu is the viewer's home menu (layouts/_menu), each entry gated, then Account.
 %#
 %# The interface, for pages (`% layout 'app'`) and layouts that extend this one (`% extends 'layouts/app'`):
 %#   stash title                      the page's name; <title> reads "<title> - <display name>" (brand/_head)
 %#   stash data_layout                body[data-layout], 'app' unless set; a layout extending this names itself
 %#   stash enable_background_effects  the grid background and floating shapes behind the page
 %#   stash no_container               the page in a bare <main>, full width, for pages that set their own (storefronts)
+%#   stash no_offers                  no offer to set up Face ID above this page, though its person has just signed in by email
 %#   stash own_main                   the page brings its own <main> (the workflow layout); the shell adds none
 %#   content 'head'                   more <head>, after the stylesheets, the brand and the CSRF meta
 %#   content 'javascript'             scripts at the end of <body>, after csrf.js, confirm.js and the sheet script
@@ -25,6 +26,8 @@
 % my $home   = $soft->( home => '/', sub { home_url } );
 % my $menu   = ref stash('current_user') ? $soft->( menu => '', sub { include 'layouts/_menu' } ) : undef;
 % my $tenant = $soft->( host => 'registry', sub { tenant } );
+%# Once after each sign-in by email (Controller::Auth), on the first page that is no error.
+% my $offer  = defined $menu && !stash('no_offers') && ( stash('status') // 200 ) < 400 && delete session->{offer_passkey};
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -66,7 +69,19 @@
             %# script on a line of its own. On a phone with script, nav-sheet.js shows Menu, which
             %# moves the menu into the sheet, a modal <dialog>, and back out when it closes.
             <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
-            <div class="shell-nav" id="shell-nav"><%= $menu %></div>
+            <div class="shell-nav" id="shell-nav">
+                <nav aria-label="Main">
+                    <%= $menu %>
+                    %# Not of any home, so everyone signed in has it, also when their home lists nothing.
+                    <details class="shell-group">
+                        <summary>Account</summary>
+                        <ul>
+                            <li><a class="shell-link" href="/auth/register-passkey"<%== $c->req->url->path->to_route eq '/auth/register-passkey' ? ' aria-current="page"' : '' %>>Add a passkey</a></li>
+                            <li><button form="sign-out" class="shell-link">Sign out</button></li>
+                        </ul>
+                    </details>
+                </nav>
+            </div>
             <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
                 <button type="button" class="shell-sheet-close">Close</button>
             </dialog>
@@ -74,12 +89,25 @@
             <a class="shell-link" href="/auth/login">Sign in</a>
             % }
         </header>
+        % if ( $offer ) {
+        %# Shown by its script, where the device can do it. The script stands here so that it has run before the page below is painted.
+        <section class="shell-offer" id="passkey-offer" aria-label="Face ID or a fingerprint" hidden>
+            <p>Use Face ID or a fingerprint next time?</p>
+            <a class="btn btn-primary" href="/auth/register-passkey">Set it up</a>
+            <button type="button" class="btn btn-outline">Not now</button>
+        </section>
+        <script src="<%= static_url %>/js/passkey-offer.js"></script>
+        % }
         % if ( stash 'own_main' ) {
         <%= content %>
         % } elsif ( stash 'no_container' ) {
         <main id="main"><%= content %></main>
         % } else {
         <main class="shell-main" id="main"><%= content %></main>
+        % }
+        % if ( defined $menu ) {
+        %# The form of Sign out, after the page, so that the first form in the document stays the page's own.
+        <form id="sign-out" method="post" action="/auth/logout" hidden></form>
         % }
         % if ( $tenant ne 'registry' ) {
         <footer class="shell-footer">Powered by Registry</footer>
@@ -89,6 +117,9 @@
     <script src="<%= static_url %>/js/csrf.js"></script>
     <script src="<%= static_url %>/js/confirm.js"></script>
     <script src="<%= static_url %>/js/components/nav-sheet.js"></script>
+    % if ( defined $menu ) {
+    <script src="<%= static_url %>/js/sign-out.js"></script>
+    % }
     <%= content 'javascript' %>
 </body>
 </html>

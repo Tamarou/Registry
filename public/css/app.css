@@ -90,7 +90,15 @@ main[data-component="workflow-container"] {
   white-space: nowrap;
 }
 
-.btn:disabled {
+/* A label of many words breaks on a phone instead of leaving it */
+.btn-wrap {
+  max-inline-size: 100%;
+  white-space: normal;
+  line-height: var(--line-height-tight);
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
   pointer-events: none;
@@ -478,14 +486,6 @@ section[data-component="workflow-content"] label {
 /* Form utility classes */
 .form-group {
   margin-bottom: var(--space-6);
-}
-
-/* The digits that a sign-in page shows, to be typed on another device */
-.sign-in-code {
-  margin-block: var(--space-4);
-  font-size: var(--font-size-3xl);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.25em;
 }
 
 /* Bare label and control inside a .form-group look like .form-label and .form-input */
@@ -2578,6 +2578,16 @@ select, input, textarea { max-width: 100%; }
   border-radius: var(--radius-md);
 }
 
+/* Sign out is a button, and looks like the links beside it */
+button.shell-link {
+  inline-size: 100%;
+  font: inherit;
+  text-align: start;
+  border-block: 0;
+  border-inline-end: 0;
+  cursor: pointer;
+}
+
 .shell-link:hover {
   color: var(--color-link-hover);
   background: var(--color-primary-light);
@@ -2586,6 +2596,27 @@ select, input, textarea { max-width: 100%; }
 .shell-link[aria-current="page"] {
   font-weight: var(--font-weight-bold);
   border-inline-start-color: var(--color-primary);
+}
+
+/* One offer above the page, once after a sign-in by email. Its script shows it. */
+.shell-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-primary);
+  background: var(--card-bg);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.shell-offer[hidden] {
+  display: none;
+}
+
+.shell-offer > p {
+  flex: 1 1 18rem;
+  margin: 0;
 }
 
 .shell-main {

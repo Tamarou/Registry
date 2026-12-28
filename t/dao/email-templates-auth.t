@@ -38,6 +38,33 @@ subtest 'magic_link_login contains sign-in link' => sub {
     like($result->{text}, qr{auth/magic/abc123}, 'Text contains magic link URL');
 };
 
+subtest 'magic_link_login has the code after the button, and what to do with it' => sub {
+    my $mail = Registry::Email::Template->render('magic_link_login', %test_vars, sign_in_code => '012345');
+    for my $part (qw( html text )) {
+        like $mail->{$part}, qr/012345/, "$part: the code";
+        like $mail->{$part}, qr/Never give this code to anyone\. We will never ask you for it by phone or message\./, "$part: keep it";
+        my $read = $mail->{$part} =~ s{\A.*<body[^>]*>}{}sr =~ s/<[^>]+>//gr =~ s/\s+/ /gr;
+        cmp_ok index( $read, '012345' ), '>', 150, "$part: below what a lock screen shows";
+    }
+    like $mail->{html}, qr{auth/magic/abc123".*Sign In</a>.*012345}s, 'below the button';
+    like $mail->{html}, qr/font-size:32px[^>]*>012345</, 'and large';
+
+    my $without = Registry::Email::Template->render('magic_link_login', %test_vars);
+    unlike $without->{$_}, qr/\bcode\b/i, "$_: a mail with no code speaks of none" for qw( html text );
+};
+
+subtest 'a mail is no wider than a phone' => sub {
+    like(Registry::Email::Template->render('magic_link_login', %test_vars)->{html}, qr/width="600"[^>]*width:100%;max-width:600px/, 'it shrinks to fit');
+};
+
+subtest 'magic_link_login counts its hours' => sub {
+    for ( [ 1 => '1 hour' ], [ 2 => '2 hours' ], [ 24 => '24 hours' ] ) {
+        my ( $hours, $says ) = @$_;
+        my $mail = Registry::Email::Template->render('magic_link_login', %test_vars, expires_in_hours => $hours);
+        like $mail->{$_}, qr/within $says\./, "$_: $says" for qw( html text );
+    }
+};
+
 subtest 'magic_link_invite contains inviter and role' => sub {
     my $result = Registry::Email::Template->render('magic_link_invite', %test_vars);
     like($result->{html}, qr/Jordan Smith/, 'HTML contains inviter name');

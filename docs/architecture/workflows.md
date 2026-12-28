@@ -234,7 +234,9 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   The waitlist offer is made only when `can_run` passes for a parent at that
   studio; otherwise the entry keeps waiting and no email is sent.
 - **Lapse.** `Registry::DAO::Tenant->reconcile_granted_workflows` (run by the
-  `expire_entitlements` job and when terms are accepted) sets `disabled_at` on
+  `expire_entitlements` job and after a workflow import into `registry`; accepting
+  terms does the same for that tenant) copies each granted workflow that the tenant
+  lacks, sets `disabled_at` on
   a registry-authored copy whose right the tenant no longer holds, and clears
   it on renewal. Nothing is deleted.
 - **One at a time.** A holder holds at most one in-effect run right per
@@ -252,14 +254,16 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   workflows. Its deploy also grants any workflow imported since the backfill.
 - **How a new workflow reaches a Solo holder.** perigrin's ruling (a) in
   ADR 004: "(a) New Solo version". A new Solo version lists the workflow set
-  as a set version, published through offer-publishing, and holders move to
-  it. The rule for moving them waits until real holders exist. Day one still
-  sells a single-resource Solo.
-- **Studios hold their run rights through Solo.** Solo v2's set
-  (`solo-grants-workflow-set`) lists a run right for every shipped workflow
-  but `tenant-signup` and `registry-storefront`, which only `registry` runs:
-  the signup funnel and the apex storefront are `registry`'s. A studio gains
-  them by accepting Solo at signup. The backfill refuses to deploy while any
+  as a set version, and holders move to it. So far a migration publishes each
+  such version, and since v3 the same migration moves the active holders at
+  the same price. The sweep (see Lapse) then copies what is new to them.
+  When a holder outside SACP exists, perigrin decides whether that stays the rule.
+- **Tenants hold their run rights through Solo.** The version in force, v7
+  (`solo-grants-page-editor`), lists a run right for every shipped workflow
+  that `Registry::WorkflowDivergence::never_copied` does not name, the page
+  editor (`run:page-editor`) among them. Those it names are `registry`'s: the
+  signup funnel, the apex storefront, the platform's screens and its home. A
+  tenant gains the rights by accepting Solo at signup. The backfill refuses to deploy while any
   studio tenant holds workflow copies, naming each. Production has none.
   A dev database with a seeded SACP tenant must re-create it (see
   `sql/seed/README.md`).

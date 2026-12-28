@@ -258,6 +258,16 @@ line-height: 1.6;
 }
 ```
 
+### 3.6 Preview Frame
+
+`page-preview` is the page editor's frame. It is as wide as its column and `80vh` high.
+Its background is always `--color-white`, also in dark mode, because no script runs in
+the frame and the page in it stays in light colours.
+
+```html
+<iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
+```
+
 ## 4. Layout System
 
 ### 4.1 Spacing Scale
@@ -344,6 +354,13 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
             <li><a class="shell-link" href="/<slug>" aria-current="page">Entry</a></li>
           </ul>
         </details>
+        <details class="shell-group">  <!-- the shell's own, last, for everyone signed in -->
+          <summary>Account</summary>
+          <ul>
+            <li><a class="shell-link" href="/auth/register-passkey">Add a passkey</a></li>
+            <li><button form="sign-out" class="shell-link">Sign out</button></li>
+          </ul>
+        </details>
       </nav>
     </div>
     <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
@@ -366,7 +383,8 @@ whoever is viewing: the tenant's people, its staff and the platform operator.
 | `.shell-sheet` | A `<dialog>` that holds the menu only while it is open: `showModal()` fills the screen with it, and closing it (Close, Escape, an entry, or widening past 768px) puts the menu back in `.shell-nav`, so the inline menu is never announced as a dialog |
 | `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap |
 | `.shell-group` | A `<details>` per menu group, gathering every entry of that group where its name first appears: an accordion in the sheet, a dropdown from 768px |
-| `.shell-link` | One menu entry; `aria-current="page"` marks the current one with an accent bar |
+| `.shell-link` | One menu entry, a link, or a button (Sign out, whose form stands after the page); `aria-current="page"` marks the current one with an accent bar |
+| `.shell-offer` | One offer above the page, right after a sign-in by email: a labelled region with a sentence, a link and "Not now". Hidden until its script shows it |
 | `.shell-main` | The page's content, centred, at most 1200px wide |
 | `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |
 
@@ -395,6 +413,7 @@ interface:
 | `enable_background_effects` | stash | The grid background and floating shapes behind the page |
 | `no_container` | stash | The page in a bare `<main>`, full width, for pages that set their own width (storefronts) |
 | `own_main` | stash | The page brings its own `<main>` (the workflow layout); the shell adds none |
+| `no_offers` | stash | No offer above this page (the connector's consent) |
 | `head` | content block | More `<head>`, after the stylesheets, the brand and the CSRF meta |
 | `javascript` | content block | Scripts at the end of `<body>` |
 
@@ -405,7 +424,7 @@ belongs in a home's menu or on a home panel.
 
 The error pages render in the shell too, so its lookups (the viewer's home,
 the menu, the host's tenant) fail soft: each failure is logged and the bar
-falls back to `/`, no menu and the platform's host, and the brand to the
+falls back to `/`, only the group Account and the platform's host, and the brand to the
 tenant's or the platform's name. A request whose database errors still gets
 its 500 page in the shell.
 
@@ -452,7 +471,10 @@ The menu is not written into the layout. It is the `menu` in the metadata of
 the viewer's home (the workflow whose `home_for` names the viewer), each entry a plain link to `/<slug>`, shown only if
 `may_start_workflow` admits the viewer. Configuration can hide and arrange
 entries but never grant one. A page never adds its own links to the bar; a page
-that needs one belongs in a home's menu.
+that needs one belongs in a home's menu. The one group that is not from a home is
+Account (Add a passkey, Sign out): the layout writes it last, for everyone who is
+signed in, whatever their home lists. `public/js/sign-out.js` makes a page that the
+browser kept for Back ask the server again once its person has signed out.
 
 ## 5. Animation & Effects
 
@@ -1106,6 +1128,18 @@ A form that needs a yes first carries its question in `data-confirm`. The shell'
 asks it when the form is submitted; a no sends nothing, by HTMX either. Write the
 button `disabled`: `confirm.js` enables it, also in a form HTMX adds later, so if the script does
 not load the action cannot be sent unasked. No page uses `onsubmit` or `onclick` for this.
+
+### Sending a Form Once
+```html
+<form method="post" action="/auth/magic/code" data-send-once="Signing in…">
+  <button type="submit" class="btn btn-primary">Sign in</button>
+</form>
+```
+
+A browser drops the answer to a first press when a second follows. Where that answer matters, as the
+session of a sign-in does, the form says in `data-send-once` what its button shows until the answer
+is here, and the page loads `/js/send-once.js`. A second press then does nothing. The button works
+again when the page comes back with Back, or when no answer came for half a minute.
 
 ## 18. Integration with Registry Application
 

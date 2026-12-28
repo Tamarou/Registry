@@ -91,7 +91,7 @@ sub probe ( $t, $path, %opt ) {
     return $t;
 }
 
-sub menu_hrefs ($t) { $t->tx->res->dom->find('#shell-nav a.shell-link')->map( attr => 'href' )->to_array }
+sub menu_hrefs ($t) { $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->to_array }
 
 # What the menu should hold for $user on $host: their home's menu from its metadata, read from the
 # database, each entry the run gate admits for them, asked on a controller of its own.
@@ -330,6 +330,7 @@ subtest 'error page survives a failing brand lookup' => sub {
               ->element_exists( 'header.shell-bar a.shell-brand .brand-name', "$who, $in: with a brand" )
               ->element_exists( 'main.shell-main .error-page', "$who, $in: and the error page in the main column" )
               ->text_is( 'main h1', $in eq 'production' ? 'Something went wrong' : 'Error', "$who, $in: naming itself" );
+            $t->element_exists( '#shell-nav button[form=sign-out]', "$who, $in: and Sign out" ) if $user;
             $t->element_exists( 'main .error-page a.btn.btn-primary[href="/"]', "$who, $in: its link home falls back to /" )
                 if $in eq 'production';
         }
@@ -373,8 +374,8 @@ subtest 'a group listed twice renders once' => sub {
     } );
     my $t   = probe( client(), '/al-probe', user => $on_tenant{admin} );
     my $nav = $t->tx->res->dom->at('nav[aria-label="Main"]');
-    is_deeply $nav->find('details.shell-group > summary')->map('text')->to_array, [ 'Programs', 'Places' ],
-        'one <details> per group, in first-seen order';
+    is_deeply $nav->find('details.shell-group > summary')->map('text')->to_array, [ 'Programs', 'Places', 'Account' ],
+        'one <details> per group, in first-seen order, and the shell\'s own last';
     is_deeply $nav->find('details.shell-group')->first->find('a')->map( attr => 'href' )->to_array,
         [ '/program-setup', '/program-creation' ], 'holding every entry of its group, in order';
     is_deeply $nav->children('ul')->map( sub { $_->find('a')->map( attr => 'href' )->to_array } )->to_array,

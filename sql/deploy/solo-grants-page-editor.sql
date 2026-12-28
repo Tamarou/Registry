@@ -2,7 +2,7 @@
 -- ABOUTME: Moves each active v6 holder onto it, and puts Pages last in each admin-dashboard menu that is the default; another is kept and named.
 
 -- Deploy registry:solo-grants-page-editor to pg
--- requires: platform-pages-menu
+-- requires: magic-link-code-tries
 -- (logically it needs retire-stale-workflows, which publishes Solo v6)
 
 BEGIN;

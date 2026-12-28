@@ -133,7 +133,7 @@ Markdown, such as the storefront, an admin with the page editor can change
 
 ## 3. Showing and setting a home and menu (operator)
 
-Tenants have no editor for their homes. The operator changes them with the
+Tenants have no editor for their homes and menus. The operator changes them with the
 `registry home` command, run on the deployment (ADR 008, decision 1). Shell
 access to the deployment is the authority; the command asks no other.
 
@@ -291,7 +291,8 @@ these hold. Check them in order:
 
 1. **Is it this person's home?** The menu comes from the home resolved in
    section 2. A person with another role, or one for whom a lower-ranked home
-   was admitted, sees that home's menu. A person with no home sees no menu.
+   was admitted, sees that home's menu. A person with no home sees only the
+   group Account.
 2. **Is the entry in that home's menu?** Run
    `registry home show <tenant> <home>`. A copy the operator changed, or a
    copy a default-home migration skipped, may differ from the default.
@@ -308,8 +309,8 @@ these hold. Check them in order:
    [the 403 checklist](workflow-entitlements.md#3-why-a-workflow-url-answers-403-or-404).
    Opening `/<slug>` as that person shows which.
 
-For example, staff do not see Payments, Class setup, Class schedule or
-Requests on the admin home: those workflows admit `admin` only.
+For example, staff do not see Payments, Class setup, Class schedule,
+Requests or Pages on the admin home: those workflows admit `admin` only.
 Students do not see Change a booking or Drop a booking: those admit
 `parent`, `admin` and `staff`.
 
@@ -325,6 +326,10 @@ What a reader sees:
 - **The bar** holds the brand (logo and display name), which links to the
   viewer's home. Signed in, it also holds the menu. Signed out, it holds
   "Sign in" instead.
+- **Account** is the last group of the menu, for everyone who is signed in, also
+  when their home has no menu: **Add a passkey**, and **Sign out**, which leads to
+  the public front page. It belongs to the shell, so no home's `menu` lists it or
+  can take it away. Do not name a group of your own "Account".
 - **From 768px** each menu group is a dropdown in the bar.
 - **Under 768px**, with script, a Menu button opens the menu as a full-screen
   sheet (a modal `<dialog>`). Close, Escape, choosing an entry, or widening
@@ -448,7 +453,9 @@ Who can change a home's page depends on its kind:
 To change the file itself, change it and deploy. The page in Markdown is then
 changed only for tenants that show the original.
 
-An admin follows [Editing your pages](editing-pages.md).
+So a tenant changes its storefront itself: its admin chooses Pages in the menu, looks at a
+preview and saves. [Editing your pages](editing-pages.md) takes them through it. Every
+tenant on Solo has the page editor.
 
 What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),

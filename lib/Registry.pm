@@ -1345,6 +1345,10 @@ class Registry :isa(Mojolicious) {
                 # WebAuthn endpoints have built-in origin validation via the protocol
                 return if $c->req->url->path =~ m{^/auth/webauthn/};
 
+                # Sign out, on a page that was open until its session ended: there
+                # is nothing to protect any more, and the person gets what they want.
+                return if $c->req->url->path->to_route eq '/auth/logout' && !$c->session('user_id');
+
                 # Minion's dashboard is Minion's own app, and Minion checks the
                 # CSRF token on its job and schedule changes itself. Here its
                 # requests are held to the other standard defence too: they must
@@ -1761,11 +1765,9 @@ class Registry :isa(Mojolicious) {
         $auth->get('/login')->to('Auth#login');
         $auth->get('/magic-link-sent')->to('Auth#magic_link_sent');
         $auth->post('/magic/request')->to('Auth#request_magic_link');
-        $auth->get('/magic/poll/:token_hash')->to('Auth#magic_link_status');
-        $auth->post('/magic/poll/:token_hash/complete')->to('Auth#magic_link_complete_by_hash');
+        $auth->post('/magic/code')->to('Auth#sign_in_with_code');
         $auth->get('/magic/:token')->to('Auth#verify_magic_link');
         $auth->post('/magic/:token/complete')->to('Auth#complete_magic_link');
-        $auth->post('/magic/:token/approve')->to('Auth#approve_magic_link');
         $auth->post('/logout')->to('Auth#logout');
         $auth->get('/verify-email/:token')->to('Auth#verify_email');
         $auth->get('/register-passkey')->to('Auth#register_passkey');
