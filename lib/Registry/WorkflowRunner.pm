@@ -22,7 +22,7 @@ class Registry::WorkflowRunner :strict(params) {
     # with no roles -- would otherwise be reachable through a public slug.
     # undef either way, so callers answer 404 without confirming the run exists.
     method find_run ( $workflow, $id, $session_runs = [] ) {
-        return undef if ref $id || ( $id // '' ) !~ $RUN_ID;
+        return undef if ( $id // '' ) !~ $RUN_ID;
         my ($run) = $dao->find( WorkflowRun => { id => $id, workflow_id => $workflow->id } );
         return $run && $self->may_act_on( $run, $session_runs ) ? $run : undef;
     }
