@@ -111,16 +111,18 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # published, nothing is served. perigrin settled that in #289: an email
         # round-trip is satisfied by a throwaway address anyway, and the
         # verification that matters is Stripe's before any money moves.
-        if ( my $error = $self->_provisioning_rate_limited( $db, $run ) ) {
-            return { next_step => $self->id, errors => [$error] };
-        }
+        my $refused = $self->_provisioning_rate_limited( $db, $run );
 
-        # A subdomain the applicant asked for and cannot have. Refused here, at
+        # An address the applicant asked for and cannot have. Refused here, at
         # the commit, so they are told which word is the problem -- rather than
         # discovering a silent _1 suffix on the confirmation page, or hitting
         # tenants_slug_key as a 500 (#443).
-        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
-            return { next_step => $self->id, errors => [$why] };
+        $refused ||= $self->_subdomain_unavailable( $db, $run );
+        if ($refused) {
+            # What took the place or the address may be this run's own first press. The empty merge reads the run again.
+            $run->update_data( $db, {} );
+            my $done = $self->_provisioned( $db, $run );
+            return $done ? { next_step => 'complete', tenant_created => 1, %$done } : { next_step => $self->id, errors => [$refused] };
         }
 
         # Nothing to collect and nothing to charge: every listed offer has no

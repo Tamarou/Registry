@@ -267,31 +267,59 @@ subtest 'what is made is what the review page showed' => sub {
     }
 };
 
-subtest 'an address that another signup takes at the same moment' => sub {
-    my $run    = signup_run( name => 'Second', subdomain => 'sameplace', %ADMIN );
-    my $other  = Registry::DAO->new( url => $test_db->uri )->db;
-    my $tx     = $other->begin;
-    Registry::DAO::Tenant->provision( $other, { name => 'First', slug => 'sameplace', users => [] } );
+# Presses the button of $run in another process, on a connection called 'second press', and gives what reads
+# how that ends: the errors, or the tenant.
+my sub press_elsewhere ($run) {
     pipe my $said, my $say or die "no pipe: $!";
     my $pid = fork // die "no fork: $!";
     if ( !$pid ) {
-        my $mine   = Registry::DAO->new( url => $test_db->uri )->db;
+        my $mine = Registry::DAO->new( url => $test_db->uri )->db;
+        $mine->query(q{SET application_name = 'second press'});
         my $result = eval { $review->process( $mine, {%AGREED}, Registry::DAO::WorkflowRun->find( $mine, { id => $run->id } ) ) } // { errors => ["died: $@"] };
-        syswrite $say, "@{ $result->{errors} // ['made'] }";
+        syswrite $say, "@{ $result->{errors} // [ $result->{tenant} ] }";
         require POSIX;
         POSIX::_exit(0);
     }
     close $say;
-    my $waits = 0;
+    return sub () { my $told = do { local $/; <$said> }; waitpid $pid, 0; return $told };
+}
+my sub waits_ok ($what) {
+    my $waits;
     for ( 1 .. 300 ) {
-        $waits = $db->query(q{SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'registry.tenants'::regclass})->array->[0] and last;
+        $waits = $db->query(q{SELECT count(*) FROM pg_stat_activity WHERE application_name = 'second press' AND wait_event_type = 'Lock'})->array->[0] and last;
         select undef, undef, undef, 0.1;
     }
-    ok $waits, 'the second waits for the first';
+    ok $waits, $what;
+}
+
+subtest 'an address that another signup takes at the same moment' => sub {
+    my $other = Registry::DAO->new( url => $test_db->uri )->db;
+    my $tx    = $other->begin;
+    Registry::DAO::Tenant->provision( $other, { name => 'First', slug => 'sameplace', users => [] } );
+    my $said = press_elsewhere( signup_run( name => 'Second', subdomain => 'sameplace', %ADMIN ) );
+    waits_ok('the second waits for the first');
     $tx->commit;
-    waitpid $pid, 0;
-    is do { local $/; <$said> },
-        "'sameplace' is already taken. Please choose another web address.", 'and is told so in words';
+    is $said->(), "'sameplace' is already taken. Please choose another web address.", 'and is told so in words';
+};
+
+# The second press has looked whether the run made its tenant, and is held at its next write until the first has.
+subtest 'a press that comes while the first is at work ends with the same tenant' => sub {
+    $db->query($_) for 'CREATE SEQUENCE public.second_press_writes', q{
+        CREATE FUNCTION public.hold_second_press() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            IF current_setting('application_name') = 'second press' AND nextval('public.second_press_writes') = 2 THEN PERFORM pg_advisory_xact_lock(4217); END IF;
+            RETURN NULL;
+        END $$},
+        'CREATE TRIGGER hold_second_press BEFORE UPDATE ON registry.workflow_runs FOR EACH STATEMENT EXECUTE FUNCTION public.hold_second_press()';
+    my $holder = Registry::DAO->new( url => $test_db->uri )->db;
+    $holder->query('SELECT pg_advisory_lock(4217)');
+
+    my $run  = signup_run( name => 'Pressed', subdomain => 'pressed', %ADMIN );
+    my $said = press_elsewhere($run);
+    waits_ok('the second press is at work');
+    my $first = $review->process( $db, {%AGREED}, $run );
+    ok $first->{tenant}, 'the first makes the tenant';
+    $holder->query('SELECT pg_advisory_unlock(4217)');
+    is $said->(), $first->{tenant}, 'and the second ends with it';
 };
 
 done_testing;
