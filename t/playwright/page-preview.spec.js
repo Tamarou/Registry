@@ -208,6 +208,39 @@ test.describe('the preview of a page', () => {
     }
   });
 
+  test('there is no frame before there is a preview', { tag: ['@journey:page-editor'] }, async ({ browser }) => {
+    for (const javaScriptEnabled of [true, false]) {
+      const page = await editor(browser, { javaScriptEnabled });
+      const shown = page.locator('iframe[name=preview]');
+      await expect(shown).toBeHidden();
+
+      // What is typed and chosen shows none.
+      await box(page).fill(TEXT);
+      await page.getByLabel('See it as').selectOption('Parent');
+      await page.getByRole('button', { name: 'Preview', exact: true }).focus();
+      await expect(shown).toBeHidden();
+      await page.keyboard.press('Enter');
+      await expect(heading(page)).toHaveText(WORDS);
+      await expect(shown).toBeVisible();
+      await page.context().close();
+    }
+  });
+
+  test('Sign in stays on one line beside a long name', async ({ browser }) => {
+    const page = await (await browser.newContext(phoneOf(browser))).newPage();
+    await page.goto(`${tenant.base}/`);
+    const link = page.locator('.shell-bar > .shell-link');
+    const lines = () => link.evaluate((node) => {
+      const words = document.createRange();
+      words.selectNodeContents(node);
+      return words.getClientRects().length;
+    });
+    await page.locator('.brand-name').evaluate((name) => { name.textContent = 'A very long name of a place to learn pottery'; });
+    expect(await lines()).toBe(1);
+    expect(await horizontalOverflow(page), 'and the bar is no wider than the phone').toBeLessThanOrEqual(0);
+    await page.context().close();
+  });
+
   test('the text stays when the sign-in ended', { tag: ['@journey:page-editor'] }, async ({ browser }) => {
     for (const javaScriptEnabled of [true, false]) {
       const page = await editor(browser, { javaScriptEnabled });
@@ -215,7 +248,7 @@ test.describe('the preview of a page', () => {
       await box(page).fill(TEXT);
       await page.context().clearCookies();
       expect((await preview(page)).status()).toBe(403);
-      await expect(frame(page).getByRole('alert')).toHaveText('You were signed out. Press Save to get your text back.');
+      await expect(frame(page).getByRole('alert')).toHaveText('You were signed out. Your text is still in the box. Press Save: nothing is saved, and you get your text to copy and a link to sign in.');
       await expect(box(page)).toHaveValue(TEXT);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing was saved');

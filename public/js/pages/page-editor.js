@@ -12,6 +12,9 @@
         if (event.submitter && event.submitter.formTarget === 'preview') {
             const preview = document.querySelector('.page-preview').closest('section');
 
+            // The frame is shown from now on. The stylesheet does it alone where the browser marks the field.
+            preview.querySelector('.preview-was-asked')?.remove();
+
             // Below the bar, whose height depends on the menu: what was chosen and pressed is at the top, and the frame under it.
             preview.style.scrollMarginTop = `calc(${document.querySelector('.shell-bar').offsetHeight}px + var(--space-3))`;
             preview.scrollIntoView();

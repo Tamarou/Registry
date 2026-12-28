@@ -132,7 +132,7 @@ subtest 'the words of the screens are right' => sub {
         $file => join "\0", map { trim( html_unescape($_) =~ s/\s+/ /gr ) } shown_by( $HOME->child("templates/page-editor/$file.html.ep")->slurp('UTF-8') );
     } qw(_edit preview);
     for ( [ _edit => 'See it as', 'Preview', 'The people in it are invented.', 'It is always shown in light colours.' ],
-        [ preview => 'There is no preview yet.', 'You were signed out.', 'Press Save to get your text back.' ] )
+        [ preview => 'There is no preview yet.', 'You were signed out.', 'Your text is still in the box.' ] )
     {
         my ( $file, @words ) = @$_;
         for my $words (@words) {

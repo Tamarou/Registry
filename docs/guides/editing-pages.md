@@ -129,6 +129,8 @@ What is different from the real page:
 
 - Links and buttons in the frame do nothing.
 - **It is always shown in light colours.**
+- What only a **Parent** or a **Student** has, such as bookings, stands above the programs.
+  Scroll down in the frame to see your sentence.
 - You may see a button beside a list or below a form that a visitor does not see. It is for
   people whose browser has JavaScript turned off, and nothing in the frame uses
   JavaScript.
@@ -140,7 +142,7 @@ To look again after another change, press **Preview** again. When you like what 
 save it, as in the next task.
 
 **Preview** does not keep your text. If you leave the page without saving, the text is
-lost.
+lost. Your browser asks you before you leave, unless JavaScript is turned off in it.
 
 You and the other admins of your site can ask for ten previews in a minute, together. If
 the frame says to wait, wait a minute and press **Preview** again. Your text stays in the
@@ -315,14 +317,16 @@ Nothing is lost when you undo. Your versions are all kept.
    menu and press **History** below the page.
 2. You see the versions, the newest first. Each has a number: the first that was saved
    is version 1.
-3. Press **Look at it** to read a version.
+3. Press **Look at it** to read a version. You see its text with its marks, such as `#`
+   and the backticks, and not the page as visitors see it.
 4. If it is the one you want, press **Put this one back** right there. If you see the
    box **Use my own pages.** above the button, tick it first. If it is not the version
    you want, press **All versions** and look at another.
 
 You see which version is put back, and **Everyone sees this now.** It gets a new number
 too, because it is now also the newest version. If you put version 2 back and there were
-five, it is now version 6 as well.
+five, it is now version 6 as well. In the list, version 6 then says **The same text as
+version** 2.
 
 ### Go back to the original page
 
@@ -410,7 +414,8 @@ number-input capacity "Capacity" min=1
 ````
 
 You see **Saved.** To see the form, press **See the page** and then "Create New
-Location".
+Location". If you see the form at once, you are already there: it is one that you began
+earlier.
 
 If you take a question out, the answers you already have are kept. To ask it again,
 copy its line from **What this page may use**. For other kinds of question, see
@@ -483,15 +488,21 @@ You see the same when you saved the page yourself in another tab.
 You see a page called **Nothing was saved**, with your text in a box.
 
 1. Copy all of your text. Do this first.
-2. Press **Sign in, in a new tab** and sign in as an admin of this site.
-3. In the new tab, choose **Pages** in the menu and press **Edit** below your page.
-4. Replace the text in the box with yours.
-5. Press **Save**.
+2. Press **Sign in, in a new tab**.
+3. Sign in as an admin of this site, in one of these ways:
+   - Type your email address and press "Send Magic Link". Then type the 6-digit code from
+     the mail and press "Sign in". You can press the button in the mail instead, if you
+     read the mail on this device.
+   - If you have added a passkey, press "Sign in with Face ID, fingerprint or passkey".
+4. In that tab, choose **Pages** in the menu and press **Edit** below your page.
+5. Replace the text in the box with yours.
+6. Press **Save**.
 
 You see **Saved.** Now you can close the first tab.
 
-If you pressed **Preview**, the frame says **You were signed out.** Your text is still in
-the box. **Press Save to get your text back.** Then do the steps above.
+If you pressed **Preview**, the frame says **You were signed out.** and **Your text is
+still in the box.** Press **Save**. Nothing is saved, and you see the page **Nothing was
+saved**. Then do the steps above.
 
 Do the same when you read **You are not signed in as an admin of this site, so
 nothing was saved.** or **Somebody else is signed in now, so nothing was saved.**
@@ -540,10 +551,16 @@ You see **Something went wrong, and nothing was saved.** Copy your text, then pr
 
 ## 11. When a page has a problem
 
-A page that was right when you saved it can get a problem later. This happens when,
-for example, the page names a location that is gone. Your home page then has the
-heading **Pages with a problem**, and the page is marked **Has a problem** in the
-list.
+A page that was right when you saved it can get a problem later, but this is rare. You
+cannot cause it yourself: no button in Registry removes a location or a kind of program,
+and one that you rename keeps its short name. It can happen in two ways:
+
+- Whoever looks after Registry for you has removed a location or a kind of program that
+  the page names.
+- Registry was updated, and something on the page is not allowed any more.
+
+Your home page then has the heading **Pages with a problem**, and the page is marked
+**Has a problem** in the list.
 
 Both tell you what visitors see until you mend it:
 

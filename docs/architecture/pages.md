@@ -20,9 +20,9 @@ covers:
 This is the format in which a tenant's admin writes a page. It cannot run
 code, so a page cannot use a script to harm Registry or the people who read it.
 
-**Two pages are shown from this format so far:** the storefront, where families
-find a program, and the form where an admin or a staff member adds or changes a
-location.
+**Not every page is shown from this format yet.** Those that are have a file under
+`themes/1/pages`, such as the storefront, where families find a program. The list in the
+page editor has them by name. `t/unit/page-list.t` lists those still to be converted.
 
 **An admin changes a page in the page editor,** which is Pages in the menu. The admin of
 every tenant on Solo has it, and so has the platform's admin. If that is you, start with
@@ -338,8 +338,9 @@ own options. A platform web component cannot go inside a form.
 | `family-home` | The family's own panels: bookings, events, attendance, waitlist and messages. A student has only bookings and messages | Parents and students who are signed in | None |
 | `program-list` | The programs on sale, with lists to filter them and a button to register | Everyone | `location` and `program-type`, each a short name |
 
-Only the storefront can hold them, and it must have a `program-list`: without one
-nobody could register.
+Each page takes only some of them. **What this page may use**, beside the text box of the
+editor, says which, and which of them the page must have. The storefront must have a
+`program-list`: without one nobody could register.
 
 A page can hold several program lists, one for each of your locations for example.
 Each keeps its own filters, so a choice in one does not change the others. When you
@@ -1666,7 +1667,7 @@ page, or undef if no page can name it.
 The editor's form has a second button. It sends the same fields, and the role to see the
 page as, with `POST /page-editor/preview` into the frame below the text box.
 `Registry::Controller::PagePreview` answers with the page. It is no step of the workflow:
-it needs no run and stores nothing.
+it needs no run and stores nothing. The frame is hidden until the button is pressed.
 
 - **Who may ask:** an admin of the tenant who may start `page-editor`, with a good token.
   Only the roles that can open the page are offered, and any other is refused.
@@ -1834,14 +1835,16 @@ with the code.
 |---|---|
 | `name` | Its name in a page. The HTML is in an element of that name |
 | `describe` | A sentence that the editor shows beside the text box. An admin reads it, so say what people see, not how it works |
-| `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. There is no default: a class without it is refused |
+| `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. These are roles in this tenant: someone who is signed in and has no role here has none of them. There is no default: a class without it is refused |
 | `options` | Its options, [as a contract holds them](#the-contract). Each needs `describe`, a sentence for an admin on what it does. One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
 | `example( $db, \%options, \%request )` | The same, invented: it is asked in place of `data` when a page is shown as an example. A class whose `roles` are not `'everyone'` is refused without it, and one for everyone is refused with it, because its `data` is always shown |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
 The handler asks for `roles` every time. Someone with none of them sees nothing in
-its place, and `data` is not called.
+its place, and `data` is not called. So if a person without a role in the tenant must see
+the component, such as whoever pays for a child, use `'everyone'` and let the controller
+or the step decide who gets the page.
 
 An example shows nothing of a real person, and its words say that it is a sample. A
 part that a script would load never arrives in an example, so the template shows
@@ -1850,6 +1853,13 @@ invented content in its place, as that of `family-home` does.
 A component for everyone is asked for its `data` in an example too. Its `step_data` is
 then what the contract's `example` gives, or `{}` when the contract has none. On such a
 page no component gets a run, errors or answers, whatever the request holds.
+
+**So a component for everyone must show some text with an empty `step_data`,** such as
+"There is nothing to show here." `t/unit/theme-examples.t` shows each component alone, on a
+page without an example, and fails when `data` returns undef or the template writes nothing.
+
+A component for some roles gets the same `step_data` in `example`. If the contract's
+`example` has what it needs, read it there and invent it only once.
 
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
@@ -1862,7 +1872,7 @@ in. An option that the page leaves out is not there.
 | `person` | The hash of the person who is signed in, or undef |
 | `roles` | An arrayref of that person's roles |
 | `run` | The workflow run, or undef |
-| `step_data` | What the step prepared |
+| `step_data` | What the step prepared. In an example, what the contract's `example` gives, or `{}` |
 | `action` | The address that takes the answers of one visitor's run: a form that posts goes here |
 | `path` | The path of the page's own address, without its query: a form that filters the page asks for this one |
 | `query` | The query of the page's address, as a hash of text. Of a name that was sent twice it has the last |
@@ -1876,7 +1886,7 @@ in. An option that the page leaves out is not there.
 **When there is nothing to show,** `data` returns undef. The page then has no
 element and no script for this block, and the log has a warning, not an error. Do
 this when the record that an option names is gone: the rest of the page is still
-shown.
+shown. Do not do it only because `step_data` is empty, if the component is for everyone.
 
 The template gets what `data` returned, and `heading`, `heading_level`, `number`
 and `options`. Those four always come from the page. The template prints the
@@ -1885,6 +1895,10 @@ heading itself. A title or a layout that it sets does not reach the page.
 **A platform web component with a form of its own** follows these rules:
 
 - Its form posts to `action`, and the step of the page reads the answers.
+- `action` is one address. If the page has two buttons that post to two addresses, such as
+  accept and decline, the template writes a form for each and gives it its address itself,
+  made from what `data` returned. A `form` block cannot do this: it has one button, and it
+  posts to `action`.
 - When the step refuses them, `data` gets the errors in `errors` and the answers
   in `typed`. Show each error beside its field, and fill in what was typed. The
   page itself lists all errors.
@@ -1922,8 +1936,8 @@ not have that step.
 
 **Styles.** The page has an element with the component's name, and a browser shows an
 element it does not know inline, as it does a word. If yours holds sections or
-blocks, add its name to the rule `family-home, program-list { display: block; }` in
-`public/css/app.css`.
+blocks, add its name to the rule in `public/css/app.css` below the comment that starts
+with "Platform web components that hold sections".
 
 **A new script must be served before the page that needs it,** because the static site
 is deployed on its own. Ship the script in an earlier release. New styles can be
@@ -1935,6 +1949,12 @@ A new page is written in Markdown. `t/unit/page-list.t` refuses a new `.ep` file
 To convert an old one:
 
 1. **Decide whether it can be converted now.**
+   - Convert only pages of a workflow for now, whose names are `<workflow>/<step>`. The
+     editor finds a page by its workflow (`pages_of` in
+     `Registry::DAO::WorkflowSteps::PageEditor`), so one that a controller shows outside a
+     workflow, such as `waitlist/offer`, is not in its list. Nobody could edit or preview
+     it, and `t/security/preview-shows-nobody.t` fails. Before such a page is converted,
+     `pages_of` needs another way to learn its address and who may open it.
    - Back or a reload can send [a refused form](#a-refused-form) again. A step
      that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
@@ -1971,7 +1991,7 @@ To convert an old one:
    that written.
 6. **Write the page** in `themes/1/pages/<workflow>/<step>.md`, and
    [the platform web components](#writing-a-platform-web-component) that it needs.
-   In their HTML:
+   Add each to the table under [The ones there are](#the-ones-there-are). In their HTML:
    - An inline style becomes a class in `public/css/app.css`.
    - A link or a form that led to the page by a fixed address uses `path`. The same
      page can have several addresses: the storefront is at `/` too.
@@ -1982,6 +2002,10 @@ To convert an old one:
    contract, or a contract without a page, stops the application from starting. If
    the old page had an element with the class `landing-page` around it, leave that
    out and set `frame => 'full'`, which writes it. `title` is the old page's `% title`.
+   It is plain text and cannot hold a value. If the old title does, as in "A place is open
+   for Ann", put it into the page as a `#` heading, `# A place is open for {{waitlist.child}}`.
+   The browser's title is then taken from the heading, with the value in it. Give the
+   contract that value, and a `title` without one: "A place is open".
    A page with no form, no list and no values needs only `title`, `layout` and
    `describe => { page => '…' }`.
 

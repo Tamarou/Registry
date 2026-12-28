@@ -86,8 +86,9 @@ my @ROLES   = qw( visitor parent student staff admin );
 my $MARK    = 'xyzzy';    # in every text that is typed here. No token holds it, because tokens are hexadecimal.
 my %TEXT    = ( $FRONT => "# $MARK words\n\n" . $THEME->source($FRONT), $DETAILS => $THEME->source($DETAILS) =~ s/\n\n/\n\n$MARK words\n\n/r );
 
-my $SIGNED_OUT = 'You were signed out. Press Save to get your text back.';
-my $NO_ADMIN   = 'You are not signed in as an admin of this site. Press Save to get your text back.';
+my $KEPT       = 'Your text is still in the box. Press Save: nothing is saved, and you get your text to copy and a link to sign in.';
+my $SIGNED_OUT = "You were signed out. $KEPT";
+my $NO_ADMIN   = "You are not signed in as an admin of this site. $KEPT";
 
 my $POLICY = q{default-src 'self'; script-src 'self' js.stripe.com; style-src 'self' 'unsafe-inline' fonts.googleapis.com; connect-src 'self' api.stripe.com; }
     . q{frame-src js.stripe.com; img-src 'self' data:; font-src 'self' fonts.googleapis.com fonts.gstatic.com; object-src 'none'; base-uri 'none'};

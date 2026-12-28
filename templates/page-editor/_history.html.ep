@@ -116,6 +116,8 @@
         <p class="item-meta">Saved by <%= $who->( $one->{by} ) %> on <%= $when->( $one->{at} ) %>.</p>
         % if ( $one->{is_original} ) {
         <p class="item-meta">This is the original page.</p>
+        % } elsif ( $one->{same_as} ) {
+        <p class="item-meta">The same text as version <%= $one->{same_as} %>.</p>
         % }
         % my $is_newest = $one->{id} eq $screen->{newest};
         % if ( $is_newest && $screen->{is_own} ) {

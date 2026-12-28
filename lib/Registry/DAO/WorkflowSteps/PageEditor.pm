@@ -218,7 +218,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my %name  = map { $_ => name_of( $db, $_ ) } uniq map { $_->{saved_by} } @saves;
         return {
             %screen,
-            versions     => [ map { { $_->%{qw(id is_original number)}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
+            versions     => [ map { { $_->%{qw(id is_original number same_as)}, by => $name{ $_->{saved_by} }, at => time_of( $_->{saved_at} ) } } @saves ],
             most         => $left ? $MOST_LISTED : undef,
             has_original => $is_own && is_changed( $theme, $newest ) ? 1 : 0,
             %more,
