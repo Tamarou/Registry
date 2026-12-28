@@ -142,11 +142,15 @@ A step comes back as structured data:
   on the platform home, is not in the text. It is given as the name of the page
   it shows, if that page is a workflow. The panels on `admin-dashboard` are not,
   and are left out with a note.
-- **Private details are left out.** A page marks an element that shows a child's
-  or family's details, and the reader replaces it with "[hidden: a person's
-  details]". The first uses are the payer on the platform runbook, and on the
-  admin dashboard the waitlist, the approval requests and all of the
-  notifications, whose text can name a child. Screens are unchanged.
+- **Private details are never written.** A template puts what shows a child's or
+  family's details, or a payer's, into a helper. When a page is written for
+  Claude, the helper does not run what it holds and leaves an empty element, for
+  which the text says "[hidden: a person's details]". So the words are not in the
+  HTML that is read, and nothing has to be taken out of it. Only the connector's
+  own code can ask for a page so, and no request can. The first uses are the payer
+  on the platform runbook, and on the admin dashboard the waitlist, the approval
+  requests and all of the notifications, whose text can name a child. A platform
+  web component does the same. Screens are unchanged.
 - **Long pages** are given in parts, and say so. A field's value is never cut:
   sent back, it would delete the rest.
 
@@ -159,6 +163,8 @@ A step comes back as structured data:
 - Labels, required marks, choices, limits and current values come from the form.
 - The hidden row that a script copies for "Add another" is not a field.
 - Buttons with a name and value, such as `action=publish`, are a choice field.
+- A form that holds something private can only be submitted in the browser: Claude
+  is not shown what is missing, and submitting without it could lose it.
 - Hidden fields are never shown. `submit_step` fills them from the freshly
   rendered form.
 - A file field makes the step browser-only. No shipped step has one.
@@ -420,4 +426,4 @@ Each is a pull request that stands on its own. The first five can start now.
 - How long a part of a long page is, and how tables are laid out as text.
 - The wording of tool descriptions and the consent page.
 - How the page on which a new tenant's admin accepts looks.
-- How a page, and later a platform web component, marks a private element.
+- The name of the helper that holds private details.
