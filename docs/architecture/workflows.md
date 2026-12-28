@@ -392,6 +392,57 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 
 Workflow runs maintain a JSON document of collected data, which is updated as users progress through the workflow steps.
 
+#### The record of processed steps
+
+Each time a step of a run is processed, `workflow_run_steps` gets one row (`Registry::DAO::WorkflowRunStep`), whoever
+runs it. It is in the schema of the run, and goes when the run is deleted.
+
+| Column | Holds |
+|---|---|
+| `run_id`, `step` | The run, and the step's slug |
+| `processed_at` | When |
+| `person_id` | Who is signed in. Empty for a visitor and for a job |
+| `client_id` | The app that did it for that person, when it came through the connector |
+| `job` | The task's name, when a job ran the step |
+| `outcome` | `moved`, `stayed`, `refused` or `failed` |
+
+It holds no answer and no message: those are in the run, or on the page, and nowhere else.
+
+The outcome is the first of these that is true:
+
+1. The step died, or its promise was rejected: `failed`.
+2. The step returned `step_outcome`: that, which is `refused` or `stayed`.
+3. It returned `errors` or `_validation_errors`, or `template_data` with a filled `errors`: `refused`.
+4. It answered `stay` (or `redirect`, or itself as `next_step`): `stayed`, also when the run stood on it already.
+5. The run now stands on the step: `moved`.
+6. Otherwise `stayed`: the run was moved on by somebody else while the step worked.
+
+A step whose page shows a refusal in any other way than `errors` returns `step_outcome => 'refused'`, as `SignupPlace`
+and `PageEditor` do. No form can send that name, no run stores it, and a step that returns another word dies.
+
+`WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
+who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
+somebody typed. The controller passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
+`errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
+as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
+
+A `moved` or `stayed` row is saved together with what the step gave, or neither is. A `refused` row is written after
+that, and a `failed` row after the step's own transaction is gone. If either cannot be written, that is only logged: the
+person still gets the refusal, and the caller the step's error, unchanged. Inside a transaction of the caller a failure
+leaves no row, because the caller rolls back, and a `refused` row that cannot be written dies, because the database
+takes nothing more there.
+
+Not in the record:
+
+- a form that no step got: one for a step that the run has passed and that cannot be answered again, or one that the controller refused itself;
+- a refund for a payment that came too late (`settle_late_payment`), which is no step of the run;
+- screens that are not workflows.
+
+A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
+step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
+was refused anything (`process( ..., is_unanswered => 1 )`). A start that did send answers can be `refused`.
+
 ### Step Navigation
 
 Workflow steps are connected in a linear sequence using the `depends_on` field. The workflow system provides methods to:

@@ -212,7 +212,12 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         };
     }
 
-    my sub answer ($screen) { return { stay => 1, template_data => { screen => $screen } } }
+    # What a screen has when its page says that nothing was done. The record of processed steps calls that refused.
+    my @REFUSALS = qw(asks errors failed is_gone is_missing is_too_much newer no_page);
+
+    my sub answer ($screen) {
+        return { stay => 1, template_data => { screen => $screen }, ( any { defined $screen->{$_} } @REFUSALS ) ? ( step_outcome => 'refused' ) : () };
+    }
 
     # What an address with a view asks for: a page's history, or one version of it. Undef when there is no such thing.
     my sub asked_history ( $class, $db, $params ) {
@@ -338,12 +343,12 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # A form says in `do` what it asks for. One that lacks what its word needs is none of the editor's: it gets the list.
     method process ( $db, $form, $run = undef ) {
         refuse_unless_editing( $db, $self->workflow($db), $form->{user} );    # the controller's; it drops a posted one
-        return answer( list_screen( ref $self, $db ) ) if $form->{_is_cut};           # its page says so
+        return answer( { list_screen( ref $self, $db )->%*, is_too_much => 1 } ) if $form->{_is_cut};
         if ( my $does = $DOES{ $form->{do} // '' } ) { return $does->( ref $self, $db, $form ) }
         my $is_whole = !grep { !defined || ref } @$form{qw(page source)};
         my $is_shown = $is_whole && length $form->{source} <= $MOST_SHOWN;
         return save( ref $self, $db, $form ) if ( $form->{do} // '' ) eq 'save' && $is_shown;
-        return answer( { list_screen( ref $self, $db )->%*, is_too_much => $is_whole && !$is_shown } );
+        return answer( { list_screen( ref $self, $db )->%*, is_too_much => $is_whole && !$is_shown ? 1 : undef } );
     }
 
     # All under one key, because an .ep page gets each key as a variable, and some names are taken.
