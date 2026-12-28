@@ -272,8 +272,8 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             'Parent communication tools',
             'Payment processing',
             'Waitlist management',
-            'Staff scheduling',
-            'Custom reporting'
+            'Teachers assigned to programs and classes',
+            'Enrollment, attendance and waitlist lists to download'
         ];
     }
 

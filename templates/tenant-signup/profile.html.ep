@@ -1,6 +1,8 @@
 % page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Organization Profile';
+%# What was typed before, read first: the layout shows the words below under the same name.
+% my $described = stash('description') // '';
 % stash description => "Tell us about your organization. This creates your subdomain and public program page.";
 
 <section data-component="container">
@@ -49,7 +51,7 @@
       <textarea id="description"
                 name="description"
                 placeholder="Describe your programs. This appears on your public page."
-                rows="3"><%= stash('description') // '' %></textarea>
+                rows="3"><%= $described %></textarea>
     </div>
 
     <div>

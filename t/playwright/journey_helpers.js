@@ -187,11 +187,9 @@ async function signUpTenant(page, testDB, state = {}, { onStep = async () => {} 
   await page.click('button[type="submit"]');
   await page.waitForLoadState('networkidle');
 
-  // The review is the last page: checking terms enables the button, and the button provisions.
-  const terms = page.locator('input[name="terms_accepted"]');
-  await expect(terms).toBeVisible({ timeout: 5000 });
+  // The review is the last page: the sentence beside the button says that pressing it accepts the terms, and the button provisions.
+  await expect(page.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service', { timeout: 5000 });
   await onStep('review');
-  await terms.check();
   await expect(page.locator('#create-tenant')).toBeEnabled({ timeout: 5000 });
   await page.locator('#create-tenant').click();
   await page.waitForLoadState('networkidle', { timeout: 15000 });
