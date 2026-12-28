@@ -399,7 +399,23 @@ Workflow runs maintain a JSON document of collected data, which is updated as us
 #### The record of processed steps
 
 Each time a step of a run is processed, `workflow_run_steps` gets one row (`Registry::DAO::WorkflowRunStep`), whoever
-runs it. It is in the schema of the run, and goes when the run is deleted.
+runs it. It is in the schema of the run, and the rows of a run are deleted with it.
+
+To find out what happened to a run, take its id from the address (`/<workflow>/<run id>/<step>`) and list its steps, oldest first:
+
+```sql
+SET search_path TO <the tenant's slug>, public;   -- registry for a signup, and for the platform's own runs
+
+SELECT processed_at, step, outcome, person_id, client_id, job
+  FROM workflow_run_steps
+ WHERE run_id = '<run id>'
+ ORDER BY processed_at, id;
+```
+
+The last row says what happened last. `person_id` is the `id` in `users` of that schema, or in
+`registry.users` for an operator who acts for the tenant. For the reason of a `failed` row, look in the server's log at
+that time, or, when `job` is filled, at the job's result (`minion_jobs`). What a release without this
+table processed has no row.
 
 | Column | Holds |
 |---|---|
@@ -441,7 +457,7 @@ Not in the record:
 
 - a form that no step got: one for a step that the run has passed and that cannot be answered again, or one that the controller refused itself;
 - a refund for a payment that came too late (`settle_late_payment`), which is no step of the run;
-- screens that are not workflows.
+- screens that are not workflows, and the page editor's preview, which saves nothing.
 
 A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
 step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
