@@ -703,3 +703,30 @@ When developing new workflows:
 4. Ensure workflow steps have clear, descriptive names and slugs
 5. Document the purpose and requirements of each workflow
 6. Test workflows thoroughly, especially those with continuation
+7. State in each new step class what it is to the Claude connector, with `CONNECTOR` (below)
+
+### What the Claude connector may do with a step
+
+A step is closed to the connector until its class says otherwise. The class states it on its first line:
+
+```perl
+class Registry::DAO::WorkflowSteps::OfferPrice :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
+```
+
+It is `'open'` or the reason why the step is closed:
+
+| Reason | The step | May a run be brought to it? |
+|---|---|---|
+| `money` | charges or refunds, or decides or asks for it | yes, and the person goes on in the browser |
+| `access` | gives somebody an account | yes, and the person goes on in the browser |
+| `agreement` | takes agreement to terms | yes, and the person goes on in the browser |
+| `people` | shows or takes details of children, families or account holders | no |
+| `not yet` | nobody has judged, or its part of the connector is not built | no |
+
+- **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
+- Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
+- What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself.
+- A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
+- Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.
+- Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for code that reaches money, accounts, roles, terms or families, and asks for a reason where it finds some.
