@@ -12,6 +12,7 @@ use Mojo::Promise;
 use POSIX       qw(SIGVTALRM nice);
 use Time::HiRes qw(ITIMER_VIRTUAL setitimer);
 use Registry::PageFormat;
+use Registry::PageFormat::Hints;
 use Registry::Theme;
 
 # How many seconds one text may take: of the processor, and by the clock.
@@ -84,7 +85,8 @@ my sub answer_p ( $text, $wants_tree ) {
 
             # The text is read. What it takes to send a tree back must not refuse a page that can be saved.
             setitimer( ITIMER_VIRTUAL, 0 );
-            return { errors => $errors, $records && @$records ? ( records => $records ) : (), $page && $wants_tree ? ( tree => $page->{document}->tree ) : () };
+            my $hints = $page && Registry::PageFormat::Hints->of( $page->{document}, $source );
+            return { errors => $errors, $records && @$records ? ( records => $records ) : (), $hints && @$hints ? ( hints => $hints ) : (), $page && $wants_tree ? ( tree => $page->{document}->tree ) : () };
         },
         sub ( $, $failure, $answer = undef ) {
             my $signal = $? & 127;
@@ -141,7 +143,8 @@ sub with_lf ( $class, $text ) { return $text =~ s/\r\n?/\n/gr }
 
 # read_p( [ { version, name, source }, ... ], { tenant => $slug, tree => $wants_tree, %where } ) -> a promise of [ { errors => \@errors }, ... ],
 # in the order of the texts, which are characters. An answer without errors has records too, what records_named of
-# Registry::Theme gives, when the page names any: so nobody has to read the text again. With tree it has the page's tree
+# Registry::Theme gives, when the page names any: so nobody has to read the text again. It has hints when
+# there are any (Registry::PageFormat::Hints). With tree it has the page's tree
 # too, of which page_of of Registry::Theme makes the page. The errors are what read_source of Registry::Theme gives, or the one
 # that a text takes too long, or for every text the one that too many wait. %where is what Registry::Theme->version takes.
 # The promise is rejected for a fault of the caller, and when a process dies; that never tells what is in a text.

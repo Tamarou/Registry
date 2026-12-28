@@ -231,8 +231,23 @@ class Registry::DAO::ThemePage {
         return { page => $newest };
     }
 
+    # read_p( $db, { page, source, base_version }, %where ) -> a promise of { errors, hints }: what is wrong with this page for the
+    # tenant whose schema $db is on, and, when nothing is, what it may show otherwise than was meant (Registry::PageFormat::Hints).
+    sub read_p ( $class, $db, $page, %where ) {
+        my ( $name, $source, $version ) = @$page{qw(page source base_version)};
+        my $error = error_unread( Registry::Theme->version( $version, %where ), $name, $source );
+        return Mojo::Promise->resolve( { errors => [$error] } ) if $error;
+        $db = raw($db);
+        my $tenant = Registry::DAO::Tenant->schema_slug($db);
+        return Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
+            my ( $errors, $records, $hints ) = $answers->[0]->@{qw(errors records hints)};
+            $errors = not_had( $db, $records ) if $records;
+            return { errors => $errors, hints => $hints // [] };
+        } );
+    }
+
     # save_p( $db, { page, source, base_version, saved_by, opened, make_own } ) -> a promise of { errors => [...] }, of
-    # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision }, whose revision is
+    # { newer => $revision } when somebody saved since the page was opened, or of { page => $revision, hints => [...] }, hints as read_p gives them, if any, whose revision is
     # undef when there is none and the text is the shipped one. opened is the id of the newest revision of this version, as
     # current gives it, that there was when the page was opened, or undef, and make_own shows the tenant's own pages from now on. The promise is rejected for a fault
     # of the caller. $db is on the tenant's schema, with no transaction open, and does one save at a time. %where is what
@@ -258,17 +273,14 @@ class Registry::DAO::ThemePage {
             my $shipped = Registry::PageReader->with_lf( $theme->source($name) );
             my $refusal = refusal( $db, $page, $shipped, $opened, $class->current( $db, $name, $version ) );
             return Mojo::Promise->resolve($refusal) if $refusal;
-            my $tenant = Registry::DAO::Tenant->schema_slug($db);
-            Registry::PageReader->read_p( [ { version => $version, name => $name, source => $source } ], { %where, tenant => $tenant } )->then( sub ($answers) {
-                my ( $errors, $records ) = $answers->[0]->@{qw(errors records)};
-                $errors = not_had( $db, $records ) if $records;
-                return { errors => $errors } if @$errors;
+            $class->read_p( $db, $page, %where )->then( sub ($read) {
+                return { errors => $read->{errors} } if $read->{errors}->@*;
 
                 check_no_transaction($db);
                 my $tx     = $db->begin;
                 my $answer = store( $class, $db, $page, $shipped, $opened );
                 $tx->commit;
-                return $answer;
+                return $answer->{page} && $read->{hints}->@* ? { %$answer, hints => $read->{hints} } : $answer;
             } );
         };
         return $saving // Mojo::Promise->reject($@);
